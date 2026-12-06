@@ -1,6 +1,6 @@
 # Architecture
 
-How the code is meant to fit together. Nothing is built yet; this file is updated as each crate lands, so it always describes the code as it is.
+How the code is meant to fit together. This file is updated as each crate lands, so it always describes the code as it is. Built so far: `world` (M0 T1).
 
 ## Data flow
 
@@ -34,7 +34,8 @@ The renderers never see Bedrock types: everything crosses through `world` and `b
 
 ## Conventions
 
-- Coordinates: x east, y up, z south. Chunk = 16 x 16 columns; region = 32 x 32 chunks.
+- Coordinates: x east, y up, z south. Chunk = 16 x 16 columns; region = 32 x 32 chunks (floor division, so chunk -1 is in region -1).
+- Block index in a section: `(y << 8) | (z << 4) | x`; biome index in a chunk: `(z << 4) | x` (decision 22).
 - Every cache file starts with a format version; a changed format bumps it and old files are rebuilt.
 - Every check command prints counts and a checksum.
 - Renders, dumps and reports go to `out/`.
