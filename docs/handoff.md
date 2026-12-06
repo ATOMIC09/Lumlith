@@ -8,12 +8,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
 - M0 T2 done: crate `cli`, binary `chunkray`, `info <world>` (3 integration tests). Decisions 26 and 27. **M0 is complete**; its proof is `chunkray info synthetic:demo`.
 - Other files: `CLAUDE.md` (rules), `docs/brief.md`, `docs/decisions.md`, `docs/method.md`, `.claude/agents/coder.md` (Sonnet), `.claude/settings.json` (no attribution lines), `LICENSE` (AGPLv3).
-- M1 research done: `docs/research/bedrock-database.md`, `docs/research/bedrock-chunks.md` (checked on the test data). M1 tasks T1 to T7 proposed in `docs/plan.md`, **waiting for the user's agreement**.
+- M1 research done: `docs/research/bedrock-database.md`, `docs/research/bedrock-chunks.md` (checked on the test data). M1 tasks T1 to T7 in `docs/plan.md` agreed by the user (decision 28).
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M1 T1 NBT and `level.dat`**, once the user agrees the M1 task list in `plan.md`.
+**M1 T1 NBT and `level.dat`**. The M1 task list is agreed; the user gives the go at the start of the session.
 
 1. Write the task prompt from `plan.md` and the research notes; spawn the `coder` agent (prompts are not shown first, decision 26).
 2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
@@ -38,3 +38,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M0 T1 review | `9c2cd8d` | Decisions 22 to 25 |
 | M0 T2 `cli` | `614a483` | `chunkray info synthetic:demo` prints 21 chunks; errors exit 1; `cargo deny check` ok |
 | M1 research | this commit | Database and chunk formats checked on test data; M1 tasks proposed |
+| M1 plan agreed | this commit | Decision 28 |
