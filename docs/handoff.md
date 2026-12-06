@@ -13,10 +13,9 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 **M0 T1, workspace and `world`** (`docs/plan.md`, M0 tasks).
 
 1. Ask the user for the go.
-2. Ask the user one question first: AGPLv3 "only" or "or later" (decision 9), for the `license` field.
-3. Write the task prompt (`docs/method.md`) and spawn the `coder` agent.
-4. Review it (checklist in `method.md`), log, update this file, commit.
-5. Report the proof and wait for the user before M0 T2.
+2. Write the task prompt (`docs/method.md`), show it to the user, then spawn the `coder` agent.
+3. Review it (checklist in `method.md`), log, update this file, commit.
+4. Report the proof and wait for the user before M0 T2.
 
 ## Starting a session
 
@@ -30,4 +29,5 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 | Task | Commit | Result |
 | --- | --- | --- |
 | Ready for the next session | first commit | Rules, brief, decisions, method, handoff, coder agent, settings, `.gitignore`, licence |
-| Plan | (this commit) | `plan.md`, `architecture.md`, decisions 12 to 19 |
+| Plan | `bca66a7` | `plan.md`, `architecture.md`, decisions 12 to 19 |
+| Licence and author | (this commit) | Decisions 20 and 21 |

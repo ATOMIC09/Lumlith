@@ -35,7 +35,7 @@ Later, not scheduled: denoiser, hardware ray tracing, the user's own resource pa
 Each task is one coder task (template in `method.md`), reviewed before the next.
 
 1. **M0 T1 workspace and `world`.**
-   - Cargo workspace: edition 2024, resolver 3, `publish = false`, licence `AGPL-3.0` (only or later: ask the user first).
+   - Cargo workspace: edition 2024, resolver 3, `publish = false`, licence `AGPL-3.0-only` (decision 20).
    - `deny.toml` with the licence list of decision 19.
    - `.gitignore` already exists.
    - Crate `world`:
