@@ -1,0 +1,63 @@
+# ChunkRay
+
+A native Rust tool that renders Minecraft worlds: a path-traced 3D image, a detailed 2D map (textures when close, colour when far, shading and shadows) and later an isometric view. It has a GUI and a command line, runs on any OS and GPU, and is built for speed on big worlds. Bedrock comes first; world and asset reading sit behind interfaces so other editions can be added. Licence: AGPLv3.
+
+## Start here
+
+When a session starts, read [docs/handoff.md](docs/handoff.md) first (state and next task). Then read:
+
+- [docs/brief.md](docs/brief.md): the user's brief;
+- [docs/decisions.md](docs/decisions.md): decisions and their reasons;
+- [docs/method.md](docs/method.md): task prompt template and review checklist.
+
+## Rules for the main session
+
+- The main session (Opus) researches, designs, writes task prompts and reviews. It does not write or edit source code. The `coder` agent (`.claude/agents/coder.md`) writes it, one small task at a time, from a self-contained task prompt (template in `docs/method.md`).
+- Wait for the user's OK before every step and every task, including read-only runs. After each step, report one proof (an image or a number), what is still unproven and the next step; then stop.
+- Never accept "it works". Re-run each acceptance check yourself and look at the output.
+- When a task fails, do not patch it. Find the cause and write a smaller follow-up task with the evidence.
+- Log every decision in `docs/decisions.md`: what, why, and what it replaced.
+- After every task and step, update `docs/handoff.md` (state, what exists, next task) and commit it, so another session can continue.
+- Rules live in this repository, never in Claude's memory: memory does not move between the user's machines.
+- The user's token budget is tight. Keep messages and task prompts short, and do not re-read what is already known.
+
+## Hard rules
+
+- **Public repository: no personal information** in any file or commit message.
+  - No user names or home paths: write `%USERPROFILE%\...` or `~/...`.
+  - No real names, email addresses, handles or private repository names.
+  - Paths to local test data come from environment variables or command-line options.
+  - Check the staged files before every commit.
+- Worlds are only read, on a copy, with the game closed.
+- Game textures, models and fonts are loaded at runtime from the user's installed game or resource pack. Never bundle, commit or ship them.
+  - Reference screenshots show game textures, so they stay out of git.
+  - The only images in git are renders made by the program.
+- **ChunkRay is 100% original work** (decision 2).
+  - No code, text, data or images from other projects.
+  - No mention of other tools as a model or a source ("like X", "based on X", "inspired by X") in code, comments, docs or commit messages.
+  - The private BedrockRay trial is read only for facts and lessons. Its code is never ported; everything is designed and written anew.
+  - Libraries used as dependencies are fine, for example `wgpu`.
+  - Record every dependency and its licence in the decisions log.
+  - Ask the user before using one that is not free and open source, or not compatible with AGPLv3.
+- Renders, dumps and reports go to `out/`, which git ignores. Test data stays outside the repository.
+
+## Git
+
+- Commit locally on `main`. Never push and never touch GitHub: the user pushes.
+- Commit messages are one short line with a prefix, and a scope where it helps: `feat(world): synthetic world`, `docs(handoff): M1 T3 done`.
+- No co-author or other attribution lines.
+
+## Models
+
+- Main session: Opus.
+- Coder agents: Sonnet only. Split hard work into smaller Sonnet tasks instead of using a larger model.
+
+## Environment
+
+- Windows, with Git Bash and PowerShell.
+- If `cargo` is not found: Bash `export PATH="$USERPROFILE/.cargo/bin:$PATH"`, PowerShell `$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"`.
+- Trial repository, for reference only (start with `docs/lessons.md`): `%USERPROFILE%\Documents\GitHub\BedrockRay`. Its reference screenshots are in `ref_screenshot\`.
+- Test data: `%USERPROFILE%\Documents\BedrockRayData\` (`big-town`, `test-world`, `4-chunks`, `test-blocks` to `test-blocks5`).
+  - Each copy has a SHA-256 manifest beside it.
+  - Check it from that folder after every task that reads a world: `sha256sum -c --quiet <name>.sha256`.
+- Game packs: `C:\XboxGames\Minecraft for Windows\Content\data\resource_packs\`.
