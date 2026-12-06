@@ -8,16 +8,15 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
 - M0 T2 done: crate `cli`, binary `chunkray`, `info <world>` (3 integration tests). Decisions 26 and 27. **M0 is complete**; its proof is `chunkray info synthetic:demo`.
 - Other files: `CLAUDE.md` (rules), `docs/brief.md`, `docs/decisions.md`, `docs/method.md`, `.claude/agents/coder.md` (Sonnet), `.claude/settings.json` (no attribution lines), `LICENSE` (AGPLv3).
-- The remote `origin` is set; the user pushes. Nothing is in progress.
+- M1 research done: `docs/research/bedrock-database.md`, `docs/research/bedrock-chunks.md` (checked on the test data). M1 tasks T1 to T7 proposed in `docs/plan.md`, **waiting for the user's agreement**.
+- The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M1 research**, after the user has accepted M0 (`docs/plan.md`, M1 outline).
+**M1 T1 NBT and `level.dat`**, once the user agrees the M1 task list in `plan.md`.
 
-1. Ask the user for the go.
-2. In the main session: research the game's world database format and the chunk section format; write the findings in `docs/research/` in our own words.
-3. Plan the M1 tasks in `plan.md`, then write each task prompt and spawn the `coder` agent (prompts are not shown first, decision 26).
-4. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
+1. Write the task prompt from `plan.md` and the research notes; spawn the `coder` agent (prompts are not shown first, decision 26).
+2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
 
 Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x and z are below 16 (x = 16 silently reads the next row).
 
@@ -38,3 +37,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M0 T1 workspace and `world` | `16375ec` | 12 tests pass (block counts 536,064 / 43,008 / 2,560, layer 1: 16), `cargo deny check` ok |
 | M0 T1 review | `9c2cd8d` | Decisions 22 to 25 |
 | M0 T2 `cli` | `614a483` | `chunkray info synthetic:demo` prints 21 chunks; errors exit 1; `cargo deny check` ok |
+| M1 research | this commit | Database and chunk formats checked on test data; M1 tasks proposed |

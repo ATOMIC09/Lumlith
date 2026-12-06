@@ -48,17 +48,39 @@ Each task is one coder task (template in `method.md`), reviewed before the next.
    - Prints dimensions, chunk count and bounds for `synthetic:demo`.
    - Errors exit with code 1.
 
-## M1 outline (tasks written when M0 is accepted)
+## M1 tasks (proposed 2026-12-07, after the research)
 
-- **Research first, in the main session:** the game's database format as the installed game writes it (file kinds, block compression, key layout) and the chunk section format (versions, palette, two block layers). Write the findings in `docs/research/` in our own words.
-- **Tasks:**
-  - snapshot copy and world discovery;
-  - read-only table and log reader;
-  - key layout and chunk listing;
-  - section decoding;
-  - little-endian NBT and `level.dat`;
-  - parallel stream and census command.
-- **Acceptance:** the census numbers above, chunks per second, and the world copy's manifest unchanged.
+Research: [research/bedrock-database.md](research/bedrock-database.md) and [research/bedrock-chunks.md](research/bedrock-chunks.md). All code goes in a new crate `bedrock` (plus `cli` for commands). Every task that reads a world ends with the manifest check.
+
+1. **M1 T1 NBT and `level.dat`.**
+   - Little-endian NBT reader: all tag types into a value tree; a fast path that reads a block state compound into `world::BlockState` (name and states, `version` dropped).
+   - `level.dat`: 8-byte header, then NBT; expose the level name and storage version.
+   - Acceptance: unit tests on hand-made bytes; reads big-town's `level.dat` (storage version 10).
+2. **M1 T2 table files and manifest.**
+   - Read `CURRENT` and the manifest (live tables, levels, log number); open a table read-only; footer, index, data blocks (compression 0, 2, 4); iterate a table's records (user key, sequence, kind, value).
+   - New dependency: `flate2` (MIT or Apache-2.0) for inflate.
+   - Acceptance: big-town 151 live tables (levels 0: 1, 2: 3, 3: 147) and 913,155 records; test-blocks 2 tables and 1,387 records.
+3. **M1 T3 log reader and merged view.**
+   - Log blocks, fragments and write batches; a cut tail ends the file quietly.
+   - `Db::open` (read-only): all live tables plus the live log; newest sequence wins; deletions hide keys; full scan in parallel over files.
+   - New dependency: `rayon` (MIT or Apache-2.0).
+   - Acceptance: records, deletions, distinct and alive keys equal the table in `bedrock-database.md` for big-town, 4-chunks and test-blocks.
+4. **M1 T4 key layout and chunk listing.**
+   - Parse chunk keys with the guards in the research; a chunk index (dimension, x, z) to its record locations.
+   - `BedrockWorld` implements `WorldSource` (list chunks, bounds); `chunkray info <folder>` works on a Bedrock world.
+   - Acceptance: big-town per dimension: chunks with any key 49,011 / 3,693 / 2,444, chunks with sub-chunks 48,190 / 3,570 / 1,878, sub-chunk records 460,825 / 26,543 / 7,254.
+5. **M1 T5 sub-chunk decoding.**
+   - Versions 1, 8 and 9; both layers; every `bits` value; palette through T1; Bedrock cell order converted to ours (decision 22); `read_chunk` returns sections.
+   - Acceptance: unit tests on hand-made sections (each `bits` value, one and two layers); every sub-chunk of 4-chunks, test-blocks and big-town decodes with 0 errors; bedrock only in y -64 to -60 of a big-town bottom section.
+6. **M1 T6 snapshot copy and world discovery.**
+   - `chunkray worlds` lists the game's worlds (folder, name from `levelname.txt`), with the worlds folder found from the OS or given by `--worlds-dir`.
+   - A world inside the game's worlds folder is first copied (`level.dat`, `levelname.txt`, `db/`) to a snapshot folder (`--snapshot-dir`, default the OS cache folder) and only the copy is read; other folders are taken as copies already and read in place. A failed copy (game running, file locked) stops with a message.
+   - Acceptance: tests on a temporary fake worlds folder; `chunkray worlds` on this machine lists names only (no paths printed in the report).
+7. **M1 T7 census.**
+   - `chunkray census <world> [--dim]`: parallel scan of every sub-chunk; prints chunks, sub-chunks, non-air blocks per layer, distinct states, bad records skipped, time and chunks per second; writes a state count table to `out/`. A second run gives the same table bytes.
+   - Acceptance: big-town all dimensions 1.70 billion non-air blocks and 3,629 states; overworld in under 60 s; manifest unchanged.
+
+The M1 proof is the census output for big-town.
 
 ## M2 to M7
 
