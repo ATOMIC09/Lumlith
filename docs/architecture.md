@@ -1,6 +1,6 @@
 # Architecture
 
-How the code is meant to fit together. This file is updated as each crate lands, so it always describes the code as it is. Built so far: `world` (M0 T1).
+How the code is meant to fit together. This file is updated as each crate lands, so it always describes the code as it is. Built so far: `world` (M0 T1), `cli` with `chunkray info` (M0 T2; depends on `world` until `project` exists).
 
 ## Data flow
 

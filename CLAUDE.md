@@ -13,7 +13,7 @@ When a session starts, read [docs/handoff.md](docs/handoff.md) first (state and 
 ## Rules for the main session
 
 - The main session (Opus) researches, designs, writes task prompts and reviews. It does not write or edit source code. The `coder` agent (`.claude/agents/coder.md`) writes it, one small task at a time, from a self-contained task prompt (template in `docs/method.md`).
-- Wait for the user's OK before every step and every task, including read-only runs. After each step, report one proof (an image or a number), what is still unproven and the next step; then stop.
+- Wait for the user's OK before every step and every task, including read-only runs. Task prompts are not shown before the coder is spawned; the user reviews the result (decision 26). After each step, report one proof (an image or a number), what is still unproven and the next step; then stop.
 - Never accept "it works". Re-run each acceptance check yourself and look at the output.
 - When a task fails, do not patch it. Find the cause and write a smaller follow-up task with the evidence.
 - Log every decision in `docs/decisions.md`: what, why, and what it replaced.

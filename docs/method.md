@@ -27,6 +27,7 @@ A coder agent starts with no memory of the project. The task prompt is its only 
 ## Constraints
 - Change only <crates/files>.
 - Read-only on world copies. Never bundle or commit game assets.
+- Stage files by name (never `git add -A`).
 - No personal information in code, tests or commit messages.
 
 ## Acceptance check
