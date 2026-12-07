@@ -134,6 +134,7 @@ Families are grouped by geometry so that each task stays small; inside the plan 
     - Acceptance: fallback count drops; sheet.
 11. **M2 T11 attached shapes.**
     - Torch, button, pressure plate, lever, tripwire hook, door, trapdoor, coral wall fans (moved from T7).
+    - Two T10 fixes: fences and fence gates `Cutout` (bamboo textures have holes); the pane post's broad faces use the glass texture, not the edge.
     - Acceptance: fallback count drops; sheet.
 12. **M2 T12 atlas and the M2 proof.**
     - Texture atlas of the textures the models use (padding, mip levels), written to `out/`; the registry refers to atlas places.
