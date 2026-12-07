@@ -15,13 +15,14 @@ const USAGE: &str = "\
 usage: chunkray worlds [--worlds-dir <dir>]
        chunkray info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray packs [--packs-dir <dir>]
+       chunkray packs [--packs-dir <dir>] [--dump <texture>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
   --dim <dim>           census: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
   --packs-dir <dir>     packs: the game's resource packs folder (default: the game's own folder)
+  --dump <texture>      packs: write one block texture to out/texture-<name>.png (a key or a short name)
 ";
 
 /// The command line after the command word.
@@ -36,6 +37,8 @@ struct Options {
     dim_name: &'static str,
     out: Option<PathBuf>,
     packs_dir: Option<PathBuf>,
+    /// `--dump` for `packs`: the texture to write as PNG.
+    dump: Option<String>,
 }
 
 /// The command a command line is parsed for; it decides which options are allowed.
@@ -76,6 +79,9 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             }
             "--packs-dir" if command == Command::Packs => {
                 opts.packs_dir = Some(PathBuf::from(iter.next()?));
+            }
+            "--dump" if command == Command::Packs => {
+                opts.dump = Some(iter.next()?.to_string());
             }
             a if a.starts_with("--") => return None,
             a => opts.positional.push(a.to_string()),
@@ -411,5 +417,46 @@ fn packs_command(opts: &Options) -> Result<String, String> {
         png + tga
     ));
     out.push_str(&format!("texture sets  {sets}\n"));
+
+    let report = stack.decode_block_images();
+    out.push_str(&format!(
+        "images decoded  {} ({} errors); 16 x 16 {}, larger squares {}, strips {}, other {}\n",
+        report.decoded,
+        report.errors.len(),
+        report.small,
+        report.larger_squares,
+        report.strips,
+        report.other
+    ));
+    for (key, message) in report.errors.iter().take(10) {
+        out.push_str(&format!("error  {key}: {message}\n"));
+    }
+    if let Some(texture) = &opts.dump {
+        out.push_str(&dump_texture(&stack, texture)?);
+    }
     Ok(out)
+}
+
+/// Writes one block texture to `out/texture-<last key part>.png` and describes it.
+fn dump_texture(stack: &PackStack, texture: &str) -> Result<String, String> {
+    let key = if texture.contains('/') {
+        texture.to_string()
+    } else {
+        format!("textures/blocks/{texture}")
+    };
+    if !stack.files.contains_key(&key) {
+        return Err(format!("no texture with key {key}"));
+    }
+    let image = stack.image(&key).map_err(|e| e.to_string())?;
+    let png = image.encode_png()?;
+    let name = key.rsplit('/').next().unwrap_or("texture");
+    let path = PathBuf::from("out").join(format!("texture-{name}.png"));
+    std::fs::create_dir_all("out").map_err(|e| format!("out: {e}"))?;
+    std::fs::write(&path, png).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(format!(
+        "dump  {key}  {} x {}  {}\n",
+        image.width,
+        image.height,
+        path.display()
+    ))
 }

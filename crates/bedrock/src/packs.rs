@@ -7,7 +7,11 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use rayon::prelude::*;
 use serde_json::Value;
+
+mod images;
+pub use images::{RgbaImage, decode_image};
 
 /// Magic bytes at the start of a `.brarchive` file.
 const ARCHIVE_MAGIC: [u8; 8] = [0x7d, 0x27, 0x25, 0xb1, 0xa0, 0x52, 0x70, 0x26];
@@ -299,6 +303,23 @@ fn split_extension(name: &str) -> (&str, &str) {
     }
 }
 
+/// The result of decoding every block image of a stack.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ImageReport {
+    /// Images that decoded.
+    pub decoded: usize,
+    /// Keys that did not decode, with the message, in key order.
+    pub errors: Vec<(String, String)>,
+    /// Decoded images of 16 x 16.
+    pub small: usize,
+    /// Decoded squares larger than 16 x 16.
+    pub larger_squares: usize,
+    /// Decoded images taller than wide (animation strips).
+    pub strips: usize,
+    /// Decoded images of any other shape (wider than tall, or empty).
+    pub other: usize,
+}
+
 /// The game's resource packs, merged.
 #[derive(Debug)]
 pub struct PackStack {
@@ -332,6 +353,42 @@ pub fn default_packs_dir() -> Option<PathBuf> {
         "{drive}\\XboxGames\\Minecraft for Windows\\Content\\data\\resource_packs"
     ));
     dir.is_dir().then_some(dir)
+}
+
+/// The bytes of one file of one named pack, from an archive or loose, whatever the stack's
+/// winner is.
+///
+/// `path` has its extension (`textures/blocks/stone.png`). A loose file wins over an archive.
+pub fn read_pack_file(packs_dir: &Path, pack: &str, path: &str) -> Result<Vec<u8>, PackError> {
+    let fail = |e: String| PackError(format!("{pack}/{path}: {e}"));
+    let plain = |part: &str| !part.is_empty() && part != "." && part != "..";
+    if !plain(pack) || pack.contains(['/', '\\']) || !path.split('/').all(plain) {
+        return Err(fail("bad pack or path".to_string()));
+    }
+    let root = packs_dir.join(pack);
+    let loose = root.join(path);
+    if loose.is_file() {
+        return std::fs::read(&loose).map_err(|e| fail(e.to_string()));
+    }
+    // An archive holds the files of one folder: `a/b/c.png` is `c.png` in `a/b.brarchive`.
+    let (folder, name) = path
+        .rsplit_once('/')
+        .ok_or_else(|| fail("no such file".to_string()))?;
+    let archive = root.join("__brarchive").join(format!("{folder}.brarchive"));
+    if !archive.is_file() {
+        return Err(fail("no such file".to_string()));
+    }
+    let entries = read_archive_file(&archive).map_err(fail)?;
+    let entry = entries
+        .iter()
+        .find(|e| e.name == name)
+        .ok_or_else(|| fail("no such file".to_string()))?;
+    let io = |e: std::io::Error| fail(e.to_string());
+    let mut file = File::open(&archive).map_err(io)?;
+    file.seek(SeekFrom::Start(entry.offset)).map_err(io)?;
+    let mut bytes = vec![0u8; entry.size as usize];
+    file.read_exact(&mut bytes).map_err(io)?;
+    Ok(bytes)
 }
 
 /// Merges one `blocks.json` into `blocks`: an entry updates only the fields it has.
@@ -559,6 +616,55 @@ impl PackStack {
                 Ok(bytes)
             }
         }
+    }
+
+    /// Keys of the block images (`textures/blocks/...` whose winning file is `png` or `tga`),
+    /// sorted.
+    pub fn block_image_keys(&self) -> Vec<&str> {
+        let mut keys: Vec<&str> = self
+            .files
+            .iter()
+            .filter(|(key, e)| {
+                key.starts_with("textures/blocks/") && matches!(e.ext.as_str(), "png" | "tga")
+            })
+            .map(|(key, _)| key.as_str())
+            .collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    /// Decodes every block image (in parallel) and counts the results by size.
+    pub fn decode_block_images(&self) -> ImageReport {
+        let keys = self.block_image_keys();
+        let results: Vec<Result<RgbaImage, PackError>> =
+            keys.par_iter().map(|key| self.image(key)).collect();
+        let mut report = ImageReport::default();
+        for (key, result) in keys.iter().zip(results) {
+            match result {
+                Err(e) => report.errors.push((key.to_string(), e.to_string())),
+                Ok(image) => {
+                    report.decoded += 1;
+                    match (image.width, image.height) {
+                        (16, 16) => report.small += 1,
+                        (w, h) if w == h && w > 16 => report.larger_squares += 1,
+                        (w, h) if h > w && w > 0 => report.strips += 1,
+                        _ => report.other += 1,
+                    }
+                }
+            }
+        }
+        report
+    }
+
+    /// The image with this key (for example `textures/blocks/stone`), decoded to RGBA8.
+    pub fn image(&self, key: &str) -> Result<RgbaImage, PackError> {
+        let ext = &self
+            .files
+            .get(key)
+            .ok_or_else(|| PackError(format!("no pack file with key {key}")))?
+            .ext;
+        let bytes = self.read(key)?;
+        decode_image(&bytes, ext).map_err(|e| PackError(format!("{key}: {e}")))
     }
 }
 
@@ -844,5 +950,27 @@ mod tests {
         assert_eq!(stack.read("textures/blocks/sand").unwrap(), b"sand0");
         assert_eq!(stack.read("textures/blocks/deep/x").unwrap(), b"deepx");
         assert!(stack.read("textures/blocks/none").is_err());
+
+        // One named pack, whatever the winner is.
+        let read = |pack, path| read_pack_file(dir, pack, path);
+        assert_eq!(
+            read("vanilla", "textures/blocks/rock.png").unwrap(),
+            b"png0"
+        );
+        assert_eq!(
+            read("vanilla", "textures/blocks/sand.png").unwrap(),
+            b"sand0"
+        );
+        assert_eq!(read("vanilla", "textures/blocks/rock.tga").ok(), None);
+        assert_eq!(
+            read("vanilla_1.10", "textures/blocks/deep/x.png").unwrap(),
+            b"deepx"
+        );
+        assert!(read("vanilla", "textures/blocks/../blocks/rock.png").is_err());
+        assert!(read("..", "textures/blocks/rock.png").is_err());
+        assert!(read("vanilla", "textures/blocks/none.png").is_err());
+        // An undecodable file is an error naming the key.
+        let err = stack.image("textures/blocks/rock").unwrap_err().to_string();
+        assert!(err.starts_with("textures/blocks/rock:"), "{err}");
     }
 }
