@@ -1,6 +1,6 @@
 # Architecture
 
-How the code is meant to fit together. This file is updated as each crate lands, so it always describes the code as it is. Built so far: `world` (M0 T1), `cli` with `chunkray info` (M0 T2; depends on `world` until `project` exists).
+How the code is meant to fit together. This file is updated as each crate lands, so it always describes the code as it is. Built so far: `world` (M0 T1), `cli` (M0 T2 onward; depends on `world` and `bedrock` until `project` exists), `bedrock` (M1; pack stack and block textures in M2), `blocks` (M2 T3: face texture types only).
 
 ## Data flow
 

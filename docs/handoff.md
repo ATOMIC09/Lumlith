@@ -19,11 +19,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M2 research done: `docs/research/bedrock-packs.md` (pack stack, `.brarchive` archives, block to texture data; checked on the installed game 1.26.65) and `docs/research/block-families.md` (families ranked by use in big-town). M2 tasks T1 to T12 agreed (decision 37).
 - M2 T1 done: `bedrock::packs` (`PackStack::open`, archive reader, game JSON, merges), `chunkray packs [--packs-dir]`. Installed game: 57 packs, 395 archives, 0 errors, 1,352 `blocks.json` entries, 1,367 terrain keys, 64 flipbooks, 2,592 block images. Decision 38. Tests need `CHUNKRAY_PACKS` (on this machine the game's `resource_packs` folder, path in CLAUDE.md).
 - M2 T2 done: `RgbaImage`, `decode_image` (own TGA decoder, `image` for PNG), `PackStack::image`, `read_pack_file`, `chunkray packs --dump <texture>`. All 2,592 block images decode, 0 errors. Decision 39. Research note: texture alpha is not always transparency (grass faces use it as a tint mask), so opacity is set by the family (T4).
+- M2 T3 done: new crate `blocks` (`Face`, `Rgb`, `TextureVariant`, `FaceTexture`, `BlockTextures`), `bedrock::blockdata` (`block_textures`, `block_entry`: name to `blocks.json` key by exact, camelCase or alias, faces, terrain variants), `chunkray blocks <world> [--dim] [--packs-dir] [--out]` writing `out/textures-<world>-<dim>.tsv`. big-town: 778 names, 775 resolved, 3 unknown old slab names (149 blocks), 0 missing keys or images. Decision 40.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M2 T3 block textures** (`plan.md`), after the user's go.
+**M2 T4 models, materials, registry, cubes** (`plan.md`), after the user's go.
 
 1. Write the task prompt from `plan.md` and the research notes; spawn the `coder` agent (prompts are not shown first, decision 26).
 2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
@@ -69,4 +70,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M2 T1 pack stack | `a85be97` | 57 packs, 395 archives, 0 errors; 1,352 / 1,367 / 64 JSON entries; 2,592 block images (1,243 PNG, 1,349 TGA), 1,293 texture sets; `cargo deny check` ok; manifests unchanged |
 | M2 T1 review | `76b1888` | Decisions 37 and 38 |
 | M2 T2 images | `64ce67b` | 2,592 decoded, 0 errors (2,368 of 16 x 16, 42 larger squares, 174 strips, 8 other); `grass_side_snowed` PNG and TGA equal in RGB; 8 dumps (one per TGA kind) equal to an independent decoder; `cargo deny check` ok |
-| M2 T2 review | this commit | Decision 39; alpha facts in the research |
+| M2 T2 review | `88fe6da` | Decision 39; alpha facts in the research |
+| M2 T3 block textures | `9cc1f5e` | big-town 778 names: 769 exact, 4 camelCase, 2 alias, 3 unknown (149 blocks); 0 missing keys, 0 missing images; forms 584 / 118 / 73; 104 multi-variant names; same table bytes twice; manifests unchanged |
+| M2 T3 review | this commit | Decision 40 |
