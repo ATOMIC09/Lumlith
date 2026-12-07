@@ -16,11 +16,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M1 T5 done: `bedrock::subchunk::decode_subchunk`, `BedrockWorld::read_chunk_checked` (and `read_chunk`), `BedrockWorld::for_each_subchunk` (parallel stream of live sub-chunks). Decision 33. Open question: 4-chunks has 1 bedrock cell above local y 4 in a bottom section (big-town has 0); probably placed in the world, not checked.
 - M1 T6 done: `bedrock::discover` (worlds folders, `list_worlds`), `bedrock::snapshot` (`snapshot_world`), `chunkray worlds [--worlds-dir]`, `chunkray info <path or folder id> [--worlds-dir] [--snapshot-dir]` with a `source` line. Decision 34. `chunkray worlds` on this machine found 10 worlds (names not recorded here). Not yet tried: `info` on a real game world (it would write a snapshot under `%LOCALAPPDATA%\ChunkRay\snapshots`).
 - M1 T7 done: `bedrock::census`, `chunkray census <world> [--dim] [--out]`. big-town all dimensions: 1,702,309,383 non-air (layer 0) + 1,016,921 (layer 1), 3,736 states, 1.9 s; second run gives the same table bytes. Decision 35 explains the gap to the trial's 3,629 states. **M1 is complete**: accepted by the user (decision 36); 3,736 states is the big-town reference.
+- M2 research done: `docs/research/bedrock-packs.md` (pack stack, `.brarchive` archives, block to texture data; checked on the installed game 1.26.65) and `docs/research/block-families.md` (families ranked by use in big-town). M2 tasks T1 to T12 proposed in `docs/plan.md`, waiting for the user's OK.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M2 research and task plan** (blocks and materials from the installed game): research the game's resource packs (pack stack, block texture files, per-side texture data), rank shape families by use in big-town from `out/census-big-town-all.tsv`, then propose M2 tasks for the user to agree, as was done for M1. Wait for the user's go. Wait for the user's go.
+**M2 T1 pack stack**, once the user agrees the M2 task list (then log the agreement as a decision, as decision 28 did for M1).
 
 1. Write the task prompt from `plan.md` and the research notes; spawn the `coder` agent (prompts are not shown first, decision 26).
 2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
@@ -61,4 +62,5 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M1 T6 review | `dd0b556` | Decision 34 |
 | M1 T7 census | `6f4c086` | big-town 494,622 sub-chunks, 0 bad, 1,702,309,383 + 1,016,921 non-air, 3,736 states, 1.9 s; overworld 1.8 s; same table bytes twice; manifests unchanged |
 | M1 T7 review | `1f0bc6f` | Decision 35 (gap to the trial's 3,629 states explained) |
-| M1 accepted | this commit | Decision 36 |
+| M1 accepted | `30b4fa6` | Decision 36 |
+| M2 research | this commit | Packs and families researched; M2 tasks T1 to T12 proposed |

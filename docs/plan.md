@@ -82,9 +82,68 @@ Research: [research/bedrock-database.md](research/bedrock-database.md) and [rese
 
 The M1 proof is the census output for big-town.
 
-## M2 to M7
+## M2 tasks (proposed 2026-12-07, after the research)
+
+Research: [research/bedrock-packs.md](research/bedrock-packs.md) (pack stack, archives, block to texture data) and [research/block-families.md](research/block-families.md) (families ranked by use in big-town). Pack reading goes in `bedrock::packs`; edition-neutral models, materials, families, registry and atlas go in a new crate `blocks` (it depends on `world` only; `bedrock` fills its texture tables). The packs folder comes from `--packs-dir`, else the default store install path; tests that need the game read `CHUNKRAY_PACKS` and skip when it is unset. Game files are only read, never copied into the repository; images made from them go to `out/`. Every task that reads a world ends with the manifest check.
+
+Families are grouped by geometry so that each task stays small; inside the plan they follow the ranking. States no family handles yet use a fallback model and are listed by the coverage report, so every task shows the fallback count going down.
+
+1. **M2 T1 pack stack.**
+   - Find the packs folder; stack `vanilla`, then `vanilla_<version>` in numeric version order (others ignored).
+   - Strict `.brarchive` reader (magic, version 1, 256-byte entries, bounds); loose files too. File index by path without extension, later pack wins.
+   - JSON with `//` and `/* */` comments, trailing commas and a byte order mark. Merge `blocks.json` per field, `terrain_texture.json` per key, flipbooks per `atlas_tile`.
+   - `chunkray packs [--packs-dir]` prints the counts.
+   - New dependencies: `serde`, `serde_json` (MIT OR Apache-2.0).
+   - Acceptance: unit tests on hand-made archives and JSON; installed game: 57 packs, 1,352 `blocks.json` entries, 1,367 terrain keys, 64 flipbooks, 2,592 block images (1,243 PNG, 1,349 TGA; 134 in subfolders), 1,293 texture sets, 0 archive errors; `orange_terracotta` keeps its textures after the merge.
+2. **M2 T2 images.**
+   - Decode PNG and TGA (all kinds in the research) to RGBA8, top row first (TGA origin bit honoured); frame 0 of flipbook strips.
+   - New dependency: `image` with only the `png` and `tga` features (MIT OR Apache-2.0; its dependencies checked by `cargo deny`).
+   - Acceptance: all 2,592 block images decode with 0 errors (2,368 of 16 x 16, 42 larger squares, 178 strips); `grass_side_snowed` from `vanilla` (PNG) and `vanilla_1.21.90` (TGA) are equal pixel for pixel; `chunkray packs --dump <texture>` writes a PNG to `out/`.
+3. **M2 T3 block textures.**
+   - In `blocks`: edition-neutral face texture tables (per face a list of variants: image, overlay or tint colour; `isotropic`).
+   - In `bedrock`: name to `blocks.json` key (exact, then `camelCase`, then a small alias table), faces (one, up/down/side, six), terrain key to images.
+   - `chunkray blocks <world> [--packs-dir]` starts here: census scan, then texture coverage per name.
+   - Acceptance on big-town: 778 non-air names: 769 exact, 4 `camelCase`, 2 aliases, 3 unknown (old stone slab names, 11 states, 149 blocks); 0 missing terrain keys, 0 missing images; faces one 584, three 118, six 73.
+4. **M2 T4 models, materials, registry, cubes.**
+   - Model: boxes and quads with per-face texture, UV, tint kind and cull face. Material per part: opacity (opaque, cut-out, blend, from texture alpha; overlay masks stay opaque), emission (0 until M3), medium (none, water, lava).
+   - Registry: cell (layer 0 state, layer 1 state) to model id, built once per distinct pair.
+   - Families: cube (one, three or six faces; `pillar_axis`; facing for six-face blocks), leaves (cube, cut-out). Anything else: fallback model (magenta), listed.
+   - Coverage report `out/blocks-<world>.tsv`: per state its family or "fallback", blocks.
+   - Acceptance on big-town: cube and leaves cover at least 1,636 million blocks (96.1%); fallback states listed with counts; second run gives the same bytes.
+5. **M2 T5 model sheet.**
+   - `chunkray models <world> [--family <f>]`: one tile per state, most used first, drawn by a small CPU rasteriser (fixed three-quarter view, nearest texel, fixed shade per face direction) into `out/models-<family>.png`.
+   - Only for checking shapes against the user's screenshots until the M3 tracer exists; not a renderer.
+   - Acceptance: sheet for cube and leaves; the user looks at it beside screenshots.
+6. **M2 T6 liquids and low boxes.**
+   - Water, lava and their flowing forms (height from `liquid_depth`), bubble column as water; layer-1 water added as parts of the layer-0 model.
+   - Snow layer (`height`), carpets, path and farmland (15/16).
+   - Acceptance: fallback drops by those families (3.57% + 0.04% of blocks); sheet.
+7. **M2 T7 plants.**
+   - Cross plant, double plant (`upper_block_bit`), crops (four-quad `#` shape, growth stage textures), coral fans and wall fans, pointed dripstone, kelp, seagrass, hanging vines.
+   - Texture list index rules for these families (for example pointed dripstone up or down).
+   - Acceptance: fallback count drops; sheet.
+8. **M2 T8 flat covers and rails.**
+   - Vine (`vine_direction_bits`), glow lichen and sculk vein (`multi_face_direction_bits`), leaf litter, pink petals, wildflowers, lily pad, ladder, rails (`rail_direction`), redstone wire, trip wire.
+   - Acceptance: fallback count drops; sheet.
+9. **M2 T9 neighbour pass, slabs and stairs.**
+   - A second pass for shapes that depend on neighbours, used only when the state lacks the stored property.
+   - Slabs (half, double), stairs (`weirdo_direction`, `upside_down_bit`, `corner` or neighbours), upgrade of the 3 old stone slab names.
+   - Acceptance: 0 unknown names; fallback count drops; sheet with a corner stair test case.
+10. **M2 T10 connected shapes.**
+    - Fence, wall, pane and bars, fence gate: stored connections, else neighbours.
+    - Acceptance: fallback count drops; sheet.
+11. **M2 T11 attached shapes.**
+    - Torch, button, pressure plate, lever, tripwire hook, door, trapdoor.
+    - Acceptance: fallback count drops; sheet.
+12. **M2 T12 atlas and the M2 proof.**
+    - Texture atlas of the textures the models use (padding, mip levels), written to `out/`; the registry refers to atlas places.
+    - Acceptance (the M2 proof): big-town coverage report with 0 missing textures and the fallback states listed (the "special" family, signs, banners and others left for later, with counts).
+
+The M2 proof is the big-town coverage report.
+
+## M3 to M7
 
 Planned in detail when the milestone before is accepted. Known starting points:
-- **M2:** the shape families are ordered by how often big-town uses them; each family is checked against the user's screenshots.
+- **M3:** "special" shapes (chests, beds, signs, banners, skulls and others) are added as the test-world scenes need them; biome tint uses the game's colour maps and `biomes_client.json`.
 - **M4:** the map draws top-down icons made by the reference tracer, so map and 3D render never disagree.
 - **M7:** the isometric view keeps only the surface shell of the world, cached per region.
