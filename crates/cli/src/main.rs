@@ -8,6 +8,7 @@ use bedrock::BedrockWorld;
 use bedrock::blockdata;
 use bedrock::census;
 use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
+use bedrock::models;
 use bedrock::packs::{PackStack, default_packs_dir};
 use bedrock::snapshot::{default_snapshot_dir, snapshot_world};
 use world::{Dimension, SyntheticWorld, WorldSource};
@@ -23,7 +24,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
   --dim <dim>           census, blocks: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
-                        blocks: the texture table (default: out/textures-<world>-<dim>.tsv)
+                        blocks: the texture table (default: out/textures-<world>-<dim>.tsv);
+                        blocks also writes the model table out/blocks-<world>-<dim>.tsv
   --packs-dir <dir>     packs, blocks: the game's resource packs folder (default: the game's own folder)
   --dump <texture>      packs: write one block texture to out/texture-<name>.png (a key or a short name)
 ";
@@ -397,6 +399,8 @@ fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
     let result = census::run(world, &dims).map_err(|e| e.to_string())?;
     let rows = blockdata::coverage(&stack, &result);
     let s = blockdata::summarize(&rows);
+    let model_rows = models::coverage(&stack, &result);
+    let ms = models::summarize(&model_rows);
 
     let out_path = opts.out.clone().unwrap_or_else(|| {
         PathBuf::from("out").join(format!(
@@ -410,6 +414,14 @@ fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
     }
     std::fs::write(&out_path, blockdata::table_text(&rows))
         .map_err(|e| format!("{}: {e}", out_path.display()))?;
+    let blocks_path = PathBuf::from("out").join(format!(
+        "blocks-{}-{}.tsv",
+        folder_name(spec),
+        opts.dim_name
+    ));
+    std::fs::create_dir_all("out").map_err(|e| format!("out: {e}"))?;
+    std::fs::write(&blocks_path, models::table_text(&model_rows))
+        .map_err(|e| format!("{}: {e}", blocks_path.display()))?;
 
     let dim_names: Vec<&str> = dims.iter().map(|d| dimension_name(*d)).collect();
     let mut out = format!("world  {spec}\n");
@@ -445,7 +457,52 @@ fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
             ));
         }
     }
+    out.push_str(&models_text(&model_rows, &ms));
     Ok(out)
+}
+
+/// The model part of the `blocks` output: totals, one line per family, the biggest fallbacks.
+fn models_text(rows: &[models::StateRow], s: &models::Summary) -> String {
+    let share = if s.non_air_blocks == 0 {
+        0.0
+    } else {
+        s.real_blocks as f64 * 100.0 / s.non_air_blocks as f64
+    };
+    let mut out = format!("distinct models  {}\n", models::distinct_models(rows));
+    out.push_str(&format!(
+        "real models  {} states, {} blocks, {share:.2}% of {} non-air blocks\n",
+        s.real_states, s.real_blocks, s.non_air_blocks
+    ));
+    out.push_str(&format!(
+        "fallback  {} states, {} blocks\n",
+        s.fallback_states, s.fallback_blocks
+    ));
+    out.push_str(&format!(
+        "build errors  {} states, {} blocks\n",
+        s.error_states, s.error_blocks
+    ));
+    for f in &s.families {
+        out.push_str(&format!(
+            "family  {}  {} states  {} blocks  {}\n",
+            f.family.name(),
+            f.states,
+            f.blocks,
+            f.kind()
+        ));
+    }
+    for row in models::sorted_rows(rows)
+        .into_iter()
+        .filter(|r| r.fallback)
+        .take(20)
+    {
+        out.push_str(&format!(
+            "fallback state  {}  {} blocks  {}\n",
+            row.state,
+            row.blocks,
+            row.family.name()
+        ));
+    }
+    out
 }
 
 /// Builds the text printed by `chunkray packs`.

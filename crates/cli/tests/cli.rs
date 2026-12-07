@@ -13,7 +13,8 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
   --dim <dim>           census, blocks: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
-                        blocks: the texture table (default: out/textures-<world>-<dim>.tsv)
+                        blocks: the texture table (default: out/textures-<world>-<dim>.tsv);
+                        blocks also writes the model table out/blocks-<world>-<dim>.tsv
   --packs-dir <dir>     packs, blocks: the game's resource packs folder (default: the game's own folder)
   --dump <texture>      packs: write one block texture to out/texture-<name>.png (a key or a short name)
 ";

@@ -1,7 +1,13 @@
-//! Edition-neutral block data: which textures a block uses on each of its faces.
+//! Edition-neutral block data: which textures a block uses on each of its faces, and the models
+//! and materials built from them.
 //!
-//! Models and materials will join these types later; the readers that fill them live in the
-//! edition crates.
+//! The readers that fill these types live in the edition crates.
+
+mod model;
+
+pub use model::{
+    Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry, Tint, cube_part,
+};
 
 /// One of the six faces of a block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
