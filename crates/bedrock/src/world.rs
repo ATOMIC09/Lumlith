@@ -3,11 +3,14 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use world::{Bounds, Chunk, ChunkPos, Dimension, WorldError, WorldSource};
+use rayon::prelude::*;
+use world::{Biomes, Bounds, Chunk, ChunkPos, Dimension, WorldError, WorldSource};
 
-use crate::db::{Db, DbStats, Entry};
-use crate::key::{TAG_DATA_3D, TAG_SUBCHUNK, TAG_VERSION, parse_chunk_key};
+use crate::db::table::{Kind, Table};
+use crate::db::{Db, DbStats, Entry, Location};
+use crate::key::{ChunkKey, TAG_DATA_3D, TAG_SUBCHUNK, TAG_VERSION, parse_chunk_key};
 use crate::level::LevelDat;
+use crate::subchunk::decode_subchunk;
 
 /// The dimensions in listing order.
 const DIMENSIONS: [Dimension; 3] = [Dimension::Overworld, Dimension::Nether, Dimension::End];
@@ -38,6 +41,15 @@ pub struct DimStats {
     pub subchunk_records: usize,
 }
 
+/// Counts from `BedrockWorld::for_each_subchunk`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScanSummary {
+    /// Sub-chunk records passed to the callback.
+    pub visited: u64,
+    /// Table data blocks that were skipped because they are damaged.
+    pub bad_blocks: u64,
+}
+
 /// What is known about one dimension.
 #[derive(Default)]
 struct DimData {
@@ -46,7 +58,7 @@ struct DimData {
     index_range: Option<(i8, i8)>,
 }
 
-/// An opened Bedrock world folder (listing only; blocks are not decoded yet).
+/// An opened Bedrock world folder.
 pub struct BedrockWorld {
     level_name: Option<String>,
     db: Db,
@@ -149,6 +161,121 @@ impl BedrockWorld {
     pub fn db(&self) -> &Db {
         &self.db
     }
+
+    /// Reads and decodes one chunk, keeping the sections that decode.
+    ///
+    /// Returns `None` when the chunk is not listed. Sections that cannot be
+    /// read or decoded are left out and come back in the list with their
+    /// index. Sections are sorted by y. Biomes are a placeholder for now.
+    #[allow(clippy::type_complexity)]
+    pub fn read_chunk_checked(
+        &self,
+        dim: Dimension,
+        pos: ChunkPos,
+    ) -> Result<Option<(Chunk, Vec<(i8, WorldError)>)>, WorldError> {
+        let Some(rec) = self.chunk_records(dim, pos) else {
+            return Ok(None);
+        };
+        let mut sections = Vec::with_capacity(rec.subchunks.len());
+        let mut errors = Vec::new();
+        for (index, entry) in &rec.subchunks {
+            let key = ChunkKey {
+                dim,
+                pos,
+                tag: TAG_SUBCHUNK,
+                subchunk: Some(*index),
+            }
+            .to_bytes();
+            let decoded = self
+                .db
+                .value(&key, entry)
+                .and_then(|bytes| decode_subchunk(&bytes, *index));
+            match decoded {
+                Ok(section) => sections.push(section),
+                Err(e) => errors.push((*index, e)),
+            }
+        }
+        sections.sort_by_key(|s| s.y);
+        let chunk = Chunk {
+            pos,
+            dimension: dim,
+            sections,
+            biomes: Biomes {
+                palette: vec!["unknown".to_string()],
+                columns: vec![0; 256],
+            },
+        };
+        Ok(Some((chunk, errors)))
+    }
+
+    /// Calls `f(dimension, chunk, section index, value)` once for every live
+    /// sub-chunk record of the given dimensions.
+    ///
+    /// Tables are scanned in parallel, so `f` runs on several threads in no
+    /// particular order. A record is live when it is the one the listing
+    /// holds for its key; older versions of the same key are skipped.
+    pub fn for_each_subchunk<F>(&self, dims: &[Dimension], f: F) -> Result<ScanSummary, WorldError>
+    where
+        F: Fn(Dimension, ChunkPos, i8, &[u8]) + Sync + Send,
+    {
+        // The callback argument if the record is a live sub-chunk of a requested dimension.
+        let live = |user_key: &[u8], sequence: u64, kind: Kind, loc: Location| {
+            if kind != Kind::Put {
+                return None;
+            }
+            let k = parse_chunk_key(user_key)?;
+            let index = k.subchunk?;
+            if k.tag != TAG_SUBCHUNK || !dims.contains(&k.dim) {
+                return None;
+            }
+            let rec = self.chunk_records(k.dim, k.pos)?;
+            let at = rec
+                .subchunks
+                .binary_search_by_key(&index, |(i, _)| *i)
+                .ok()?;
+            let entry = &rec.subchunks[at].1;
+            // The location is checked too, so records that share a sequence
+            // number are still visited once.
+            (entry.sequence == sequence && entry.loc == loc).then_some((k.dim, k.pos, index))
+        };
+
+        let per_table: Vec<(u64, u64)> = self
+            .db
+            .table_paths()
+            .par_iter()
+            .enumerate()
+            .map(|(file, path)| {
+                let table = Table::open(path)?;
+                let mut visited = 0u64;
+                let stats = table.scan(|r| {
+                    let loc = Location::Table {
+                        file: file as u32,
+                        block: r.block,
+                        entry: r.entry,
+                    };
+                    if let Some((dim, pos, index)) = live(r.user_key, r.sequence, r.kind, loc) {
+                        visited += 1;
+                        f(dim, pos, index, r.value);
+                    }
+                })?;
+                Ok((visited, stats.bad_blocks))
+            })
+            .collect::<Result<_, WorldError>>()?;
+
+        let mut summary = ScanSummary::default();
+        for (visited, bad_blocks) in per_table {
+            summary.visited += visited;
+            summary.bad_blocks += bad_blocks;
+        }
+        self.db
+            .for_each_log_op(|loc, sequence, kind, user_key, value| {
+                if let Some((dim, pos, index)) = live(user_key, sequence, kind, loc) {
+                    summary.visited += 1;
+                    f(dim, pos, index, value);
+                }
+            });
+        Ok(summary)
+    }
 }
 
 impl WorldSource for BedrockWorld {
@@ -165,12 +292,8 @@ impl WorldSource for BedrockWorld {
     }
 
     fn read_chunk(&self, dim: Dimension, pos: ChunkPos) -> Result<Option<Chunk>, WorldError> {
-        if self.chunk_records(dim, pos).is_none() {
-            return Ok(None);
-        }
-        Err(WorldError::Unsupported(
-            "sub-chunk decoding is not implemented yet".to_string(),
-        ))
+        // A bad section is skipped, never fatal.
+        Ok(self.read_chunk_checked(dim, pos)?.map(|(chunk, _)| chunk))
     }
 
     fn bounds(&self, dim: Dimension) -> Result<Option<Bounds>, WorldError> {

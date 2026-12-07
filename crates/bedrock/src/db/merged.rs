@@ -148,6 +148,25 @@ impl Db {
         self.logs.len()
     }
 
+    /// Paths of the live tables, in manifest order (the order `Location::Table::file` counts in).
+    pub fn table_paths(&self) -> &[PathBuf] {
+        &self.tables
+    }
+
+    /// Calls `f(location, sequence, kind, key, value)` for every operation of
+    /// the live logs, in log order.
+    pub fn for_each_log_op(&self, mut f: impl FnMut(Location, u64, Kind, &[u8], &[u8])) {
+        for (file, ops) in self.logs.iter().enumerate() {
+            for (op, o) in ops.iter().enumerate() {
+                let loc = Location::Log {
+                    file: file as u32,
+                    op: op as u32,
+                };
+                f(loc, o.sequence, o.kind, &o.key, &o.value);
+            }
+        }
+    }
+
     /// Builds the index of alive keys. Tables are scanned in parallel, one
     /// task per file; the newest record of each key wins.
     pub fn index(&self) -> Result<(KeyIndex, DbStats), WorldError> {

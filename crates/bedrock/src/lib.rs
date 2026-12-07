@@ -4,7 +4,8 @@ pub mod db;
 pub mod key;
 pub mod level;
 pub mod nbt;
+pub mod subchunk;
 mod world;
 
 pub use level::LevelDat;
-pub use world::{BedrockWorld, ChunkRecords, DimStats};
+pub use world::{BedrockWorld, ChunkRecords, DimStats, ScanSummary};
