@@ -10,11 +10,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - Other files: `CLAUDE.md` (rules), `docs/brief.md`, `docs/decisions.md`, `docs/method.md`, `.claude/agents/coder.md` (Sonnet), `.claude/settings.json` (no attribution lines), `LICENSE` (AGPLv3).
 - M1 research done: `docs/research/bedrock-database.md`, `docs/research/bedrock-chunks.md` (checked on the test data). M1 tasks T1 to T7 in `docs/plan.md` agreed by the user (decision 28).
 - M1 T1 done: crate `bedrock` with `nbt` (value tree `Tag`, `read_root`, fast `read_block_state`) and `level` (`LevelDat`: storage version, level name). 21 unit tests plus a big-town test (needs `CHUNKRAY_DATA`). Decision 29.
+- M1 T2 done: `bedrock::db` with `varint`, `logfile` (32 KiB block framing), `manifest` (`CURRENT`, live tables, log number, `find_files`) and `table` (`Table::scan`, records with user key, sequence, kind, value). 40 unit tests plus `tests/db_tables.rs`. Decision 30. Fact for T3: the 4-chunks table holds 3,238 records and 0 deletions, so its live log `000228.log` must add 432 records and all 118 deletions (totals in `bedrock-database.md`).
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M1 T2 table files and manifest** (see `plan.md`; new dependency `flate2`). Wait for the user's go.
+**M1 T3 log reader and merged view** (see `plan.md`; new dependency `rayon`; the log framing already exists). Wait for the user's go.
 
 1. Write the task prompt from `plan.md` and the research notes; spawn the `coder` agent (prompts are not shown first, decision 26).
 2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
@@ -42,4 +43,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M1 research | `6a574e0` | Database and chunk formats checked on test data; M1 tasks proposed |
 | M1 plan agreed | `a38ccec` | Decision 28 |
 | M1 T1 NBT and `level.dat` | `27e09a5` | 21 unit tests; big-town `level.dat` storage version 10, 117 top-level tags, `LevelName` matches `levelname.txt`; `cargo deny check` ok; manifest unchanged |
-| M1 T1 review | this commit | Decision 29 |
+| M1 T1 review | `120dd78` | Decision 29 |
+| M1 T2 tables and manifest | `9ac2252` | big-town 151 tables (0: 1, 2: 3, 3: 147), 913,155 records, 853 deletions; test-blocks 2 tables, 1,387 records; 0 bad blocks; big-town scan 3.2 s on one thread (release); manifests unchanged |
+| M1 T2 review | this commit | Decision 30 |
