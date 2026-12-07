@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use bedrock::BedrockWorld;
+use bedrock::blockdata;
 use bedrock::census;
 use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
 use bedrock::packs::{PackStack, default_packs_dir};
@@ -15,13 +16,15 @@ const USAGE: &str = "\
 usage: chunkray worlds [--worlds-dir <dir>]
        chunkray info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
-  --dim <dim>           census: the dimension to count (default: all)
+  --dim <dim>           census, blocks: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
-  --packs-dir <dir>     packs: the game's resource packs folder (default: the game's own folder)
+                        blocks: the texture table (default: out/textures-<world>-<dim>.tsv)
+  --packs-dir <dir>     packs, blocks: the game's resource packs folder (default: the game's own folder)
   --dump <texture>      packs: write one block texture to out/texture-<name>.png (a key or a short name)
 ";
 
@@ -47,6 +50,7 @@ enum Command {
     Worlds,
     Info,
     Census,
+    Blocks,
     Packs,
 }
 
@@ -65,7 +69,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--snapshot-dir" if !matches!(command, Command::Worlds | Command::Packs) => {
                 opts.snapshot_dir = Some(PathBuf::from(iter.next()?));
             }
-            "--dim" if command == Command::Census => {
+            "--dim" if matches!(command, Command::Census | Command::Blocks) => {
                 (opts.dim, opts.dim_name) = match *iter.next()? {
                     "all" => (None, "all"),
                     "overworld" => (Some(Dimension::Overworld), "overworld"),
@@ -74,10 +78,10 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                     _ => return None,
                 };
             }
-            "--out" if command == Command::Census => {
+            "--out" if matches!(command, Command::Census | Command::Blocks) => {
                 opts.out = Some(PathBuf::from(iter.next()?));
             }
-            "--packs-dir" if command == Command::Packs => {
+            "--packs-dir" if matches!(command, Command::Packs | Command::Blocks) => {
                 opts.packs_dir = Some(PathBuf::from(iter.next()?));
             }
             "--dump" if command == Command::Packs => {
@@ -108,6 +112,10 @@ fn main() -> ExitCode {
         },
         ["census", rest @ ..] => match parse_options(rest, Command::Census) {
             Some(o) if o.positional.len() == 1 => census_command(&o.positional[0], &o),
+            _ => return usage_error(),
+        },
+        ["blocks", rest @ ..] => match parse_options(rest, Command::Blocks) {
+            Some(o) if o.positional.len() == 1 => blocks_command(&o.positional[0], &o),
             _ => return usage_error(),
         },
         ["packs", rest @ ..] => match parse_options(rest, Command::Packs) {
@@ -366,6 +374,76 @@ fn census_command(spec: &str, opts: &Options) -> Result<String, String> {
     ));
     for message in result.errors.iter().take(10) {
         out.push_str(&format!("error  {message}\n"));
+    }
+    Ok(out)
+}
+
+/// Builds the text printed by `chunkray blocks` and writes the texture table.
+fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
+    let opened = open_world(spec, opts)?;
+    let OpenWorld::Bedrock(world, copied) = &opened else {
+        return Err("blocks needs a Bedrock world".to_string());
+    };
+    let dir = opts
+        .packs_dir
+        .clone()
+        .or_else(default_packs_dir)
+        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
+    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
+    let dims = match opts.dim {
+        Some(dim) => vec![dim],
+        None => world.dimensions(),
+    };
+    let result = census::run(world, &dims).map_err(|e| e.to_string())?;
+    let rows = blockdata::coverage(&stack, &result);
+    let s = blockdata::summarize(&rows);
+
+    let out_path = opts.out.clone().unwrap_or_else(|| {
+        PathBuf::from("out").join(format!(
+            "textures-{}-{}.tsv",
+            folder_name(spec),
+            opts.dim_name
+        ))
+    });
+    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    std::fs::write(&out_path, blockdata::table_text(&rows))
+        .map_err(|e| format!("{}: {e}", out_path.display()))?;
+
+    let dim_names: Vec<&str> = dims.iter().map(|d| dimension_name(*d)).collect();
+    let mut out = format!("world  {spec}\n");
+    out.push_str(&format!(
+        "source  {}\n",
+        if *copied { "snapshot copy" } else { "in place" }
+    ));
+    out.push_str(&format!("dimensions  {}\n", dim_names.join(", ")));
+    out.push_str(&format!("names  {} non-air\n", s.names));
+    out.push_str(&format!(
+        "resolved  exact {}, camelCase {}, alias {}, unknown {} ({} states, {} blocks)\n",
+        s.exact, s.camel_case, s.alias, s.unknown, s.unknown_states, s.unknown_blocks
+    ));
+    out.push_str(&format!(
+        "errors  missing terrain keys {}, missing images {}, other {}\n",
+        s.missing_terrain, s.missing_images, s.other_errors
+    ));
+    out.push_str(&format!(
+        "face forms  one key {}, up/down/side {}, six keys {}\n",
+        s.one, s.three, s.six
+    ));
+    out.push_str(&format!("multi-variant names  {}\n", s.multi_variant));
+    out.push_str(&format!(
+        "table  {} ({} rows)\n",
+        out_path.display(),
+        rows.len()
+    ));
+    for row in &rows {
+        if let Err(e) = &row.result {
+            out.push_str(&format!(
+                "failed  {}  {} blocks  {e}\n",
+                row.name, row.blocks
+            ));
+        }
     }
     Ok(out)
 }

@@ -6,13 +6,15 @@ use std::process::{Command, Output};
 const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
-  --dim <dim>           census: the dimension to count (default: all)
+  --dim <dim>           census, blocks: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
-  --packs-dir <dir>     packs: the game's resource packs folder (default: the game's own folder)
+                        blocks: the texture table (default: out/textures-<world>-<dim>.tsv)
+  --packs-dir <dir>     packs, blocks: the game's resource packs folder (default: the game's own folder)
   --dump <texture>      packs: write one block texture to out/texture-<name>.png (a key or a short name)
 ";
 
@@ -83,6 +85,12 @@ fn folder_without_level_dat_is_rejected() {
         )),
         "stderr: {err}"
     );
+}
+
+#[test]
+fn blocks_with_a_missing_world_exits_one() {
+    assert_fails_silently(&["blocks", "no-such-world-folder"]);
+    assert_fails_silently(&["blocks"]);
 }
 
 #[test]
