@@ -6,11 +6,13 @@ use std::process::{Command, Output};
 const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray packs [--packs-dir <dir>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
   --dim <dim>           census: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
+  --packs-dir <dir>     packs: the game's resource packs folder (default: the game's own folder)
 ";
 
 fn run(args: &[&str]) -> Output {
@@ -252,4 +254,11 @@ fn census_needs_a_bedrock_world() {
     assert!(out.stdout.is_empty());
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.contains("census needs a Bedrock world"), "{err}");
+}
+
+#[test]
+fn packs_missing_folder_exits_one() {
+    let tmp = Temp::new("packs-missing");
+    let missing = tmp.0.join("missing");
+    assert_fails_silently(&["packs", "--packs-dir", missing.to_str().unwrap()]);
 }

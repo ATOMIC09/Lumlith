@@ -7,6 +7,7 @@ use std::time::Instant;
 use bedrock::BedrockWorld;
 use bedrock::census;
 use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
+use bedrock::packs::{PackStack, default_packs_dir};
 use bedrock::snapshot::{default_snapshot_dir, snapshot_world};
 use world::{Dimension, SyntheticWorld, WorldSource};
 
@@ -14,11 +15,13 @@ const USAGE: &str = "\
 usage: chunkray worlds [--worlds-dir <dir>]
        chunkray info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray packs [--packs-dir <dir>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
   --dim <dim>           census: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
+  --packs-dir <dir>     packs: the game's resource packs folder (default: the game's own folder)
 ";
 
 /// The command line after the command word.
@@ -32,6 +35,7 @@ struct Options {
     /// The `--dim` text (`all` when not given), for file names.
     dim_name: &'static str,
     out: Option<PathBuf>,
+    packs_dir: Option<PathBuf>,
 }
 
 /// The command a command line is parsed for; it decides which options are allowed.
@@ -40,6 +44,7 @@ enum Command {
     Worlds,
     Info,
     Census,
+    Packs,
 }
 
 /// Parses options (in any order) and positional arguments; `None` on a bad option.
@@ -51,8 +56,10 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match *arg {
-            "--worlds-dir" => opts.worlds_dir = Some(PathBuf::from(iter.next()?)),
-            "--snapshot-dir" if command != Command::Worlds => {
+            "--worlds-dir" if command != Command::Packs => {
+                opts.worlds_dir = Some(PathBuf::from(iter.next()?));
+            }
+            "--snapshot-dir" if !matches!(command, Command::Worlds | Command::Packs) => {
                 opts.snapshot_dir = Some(PathBuf::from(iter.next()?));
             }
             "--dim" if command == Command::Census => {
@@ -66,6 +73,9 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             }
             "--out" if command == Command::Census => {
                 opts.out = Some(PathBuf::from(iter.next()?));
+            }
+            "--packs-dir" if command == Command::Packs => {
+                opts.packs_dir = Some(PathBuf::from(iter.next()?));
             }
             a if a.starts_with("--") => return None,
             a => opts.positional.push(a.to_string()),
@@ -92,6 +102,10 @@ fn main() -> ExitCode {
         },
         ["census", rest @ ..] => match parse_options(rest, Command::Census) {
             Some(o) if o.positional.len() == 1 => census_command(&o.positional[0], &o),
+            _ => return usage_error(),
+        },
+        ["packs", rest @ ..] => match parse_options(rest, Command::Packs) {
+            Some(o) if o.positional.is_empty() => packs_command(&o),
             _ => return usage_error(),
         },
         _ => return usage_error(),
@@ -347,5 +361,55 @@ fn census_command(spec: &str, opts: &Options) -> Result<String, String> {
     for message in result.errors.iter().take(10) {
         out.push_str(&format!("error  {message}\n"));
     }
+    Ok(out)
+}
+
+/// Builds the text printed by `chunkray packs`.
+fn packs_command(opts: &Options) -> Result<String, String> {
+    let dir = opts
+        .packs_dir
+        .clone()
+        .or_else(default_packs_dir)
+        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
+    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
+
+    let prefix = "textures/blocks/";
+    let (mut png, mut tga, mut nested, mut sets) = (0usize, 0usize, 0usize, 0usize);
+    for (key, entry) in &stack.files {
+        let Some(rest) = key.strip_prefix(prefix) else {
+            continue;
+        };
+        match entry.ext.as_str() {
+            "png" | "tga" => {
+                if entry.ext == "png" {
+                    png += 1;
+                } else {
+                    tga += 1;
+                }
+                if rest.contains('/') {
+                    nested += 1;
+                }
+            }
+            "json" if key.ends_with(".texture_set") => sets += 1,
+            _ => {}
+        }
+    }
+
+    let first = stack.packs.first().map_or("", |p| p.name.as_str());
+    let last = stack.packs.last().map_or("", |p| p.name.as_str());
+    let mut out = format!("packs  {} ({first} .. {last})\n", stack.packs.len());
+    out.push_str(&format!(
+        "archives  {} read, {} errors\n",
+        stack.archives_read,
+        stack.archive_errors.len()
+    ));
+    out.push_str(&format!("blocks.json  {} entries\n", stack.blocks.len()));
+    out.push_str(&format!("terrain  {} keys\n", stack.terrain.len()));
+    out.push_str(&format!("flipbooks  {}\n", stack.flipbooks.len()));
+    out.push_str(&format!(
+        "block images  {} (png {png}, tga {tga}, {nested} in subfolders)\n",
+        png + tga
+    ));
+    out.push_str(&format!("texture sets  {sets}\n"));
     Ok(out)
 }
