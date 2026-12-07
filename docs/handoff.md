@@ -24,11 +24,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M2 T5 done: `blocks::sheet` (`draw_model`, two orthographic views, nearest texel, fixed face shade, placeholder tint colours), the face texture convention in the `ModelFace` doc comment, `chunkray models <world> [--family] [--name] [--limit]` writing `out/models-<f>.png` and `.tsv`. Sheets for cube, leaves, oak_log (3 axes), pumpkin and furnace (4 directions each), grass_block look right. Decision 42. Still to check against game screenshots: that `cardinal_direction` names the side the front faces.
 - M2 T6 done: liquids (height from `liquid_depth`, bubble column as water), snow layer, carpet, path, farmland; `Registry::cell` (layer 0 plus layer 1 parts); `census::pairs`; `chunkray blocks` writes `out/pairs-<world>-<dim>.tsv`. big-town: real models 99.71% of non-air blocks; 411 cell pairs (1,016,921 cells), 10 real (the rest have a plant in layer 0, T7). Decision 43. Nit for T9: a liquid in layer 0 plus the same liquid in layer 1 (bubble column with water) gives two overlapping water boxes.
 - M2 T7 done: quad parts (`Shape::Box` / `Shape::Quad`, double-sided), `cross`, `crop`, `Model::turned_up`; plant models (CrossPlant, DoublePlant, Crop) with slot and variant rules per name; chains, fire and `small_dripleaf_block` moved to Special. big-town: real models 99.88%; cell pairs 95 real (978,075 of 1,016,921 cells). Decision 44. Sheet limit: both views look along a diagonal, so one plane of a cross is edge-on; T8 turns the views a little.
+- M2 T8 done: `bedrock::attach` and `chunkray attach <world> --name <n>` (how often each neighbour of a block is solid; proves side mappings from the data), flat covers (vine, glow lichen, sculk vein, resin clump, leaf litter, petals, wildflowers, lily pad, ladder, redstone wire, trip wire) and rails (straight, sloped, curved), `Tint::DryFoliage`, sheet views turned 20 degrees off the diagonals. big-town: real models 99.97%; pairs 165 real (1,001,709 cells). Decision 45.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M2 T8 flat covers and rails** (`plan.md`), after the user's go; it also turns the sheet views off the diagonals.
+**M2 T9 neighbour pass, slabs and stairs** (`plan.md`), after the user's go. Also fix there: liquid under the same liquid at full height, and no double water box when layer 0 is already that liquid.
 
 1. Write the task prompt from `plan.md` and the research notes; spawn the `coder` agent (prompts are not shown first, decision 26).
 2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
@@ -84,4 +85,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M2 T6 liquids, pairs, low boxes | `3df543d` | big-town: Liquid 62 states, SnowLayer 9, Carpet 55, path and farmland real; real 1,698,456,618 blocks (99.71%); 411 pairs, 1,016,921 cells, 10 pairs real; same tables twice; sheets look right; manifests unchanged |
 | M2 T6 review | `5c03700` | Decision 43 |
 | M2 T7 plants | `fce45df` | big-town: CrossPlant 2,734,783, DoublePlant 143,873, Crop 5,375 blocks real; real 1,701,340,649 (99.88%); pairs 95 real, 978,075 cells; same tables twice; sheets look right; manifests unchanged |
-| M2 T7 review | this commit | Decision 44 |
+| M2 T7 review | `2fc641c` | Decision 44 |
+| M2 T8 flat covers and rails | `422d68f` | attach proves the side mappings (vine sides 73 to 77% solid, lichen and sculk vein 99.6 to 100%, ladder 99.8 to 100%); FlatCover 1,363,581 and Rail 58,360 blocks real; real 1,702,762,590 (99.97%); same tables twice; sheets look right; manifests unchanged |
+| M2 T8 review | this commit | Decision 45 |
