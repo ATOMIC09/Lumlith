@@ -164,11 +164,11 @@ Research: [research/m3-tracer.md](research/m3-tracer.md) (trial facts, the six n
    - Beds and standing, wall and hanging signs from the game's entity textures (own box and UV layout; no sign text in M3); chest if not done.
    - Acceptance: 4-chunks and test-world fallback 0 states; views a to f 0 magenta pixels in albedo.
 6. **M3 T6 biome data.**
-   - Decode `Data3D` (checked on the test data first), the numeric id table (needs the user's OK), climate and map tints from the behaviour pack, colour maps and `biomes_client.json`. `chunkray biomes <world>` prints ids, names and cell counts.
-   - Acceptance: 4-chunks all plains; every big-town overworld and nether id has a name; same table bytes twice.
+   - Decode `Data3D` (checked on the test data first) into numeric ids per cell; no names (the id table is deferred to M4, decision 51). Climate and map tints from the behaviour pack, colour maps and `biomes_client.json`, looked up by biome name. `chunkray biomes <world>` prints the numeric ids and cell counts.
+   - Acceptance: 4-chunks, test-world and test-blocks hold one id each; big-town ids and counts printed; same table bytes twice.
 7. **M3 T7 biome tint in the scene.**
-   - Per column tint colours (grass, foliage, dry foliage, water; 5 x 5 mean), used by albedo; lily pad and fixed tints stay constants.
-   - Acceptance: albedo grass-top patch within 6 of 255 per channel of the screenshot patch in views a, d and e; leaves and water beside the screenshots; big-town box shows biome borders.
+   - One biome for the whole render: `--biome <name>` (default `plains`); its grass, foliage, dry foliage and water colours from T6's game data, used by albedo; lily pad and fixed tints stay constants.
+   - Acceptance: albedo grass-top patch within 6 of 255 per channel of the screenshot patch in views a, d and e; leaves and water beside the screenshots.
 8. **M3 T8 sun and sky.**
    - `--mode path`: diffuse bounces, sun disc with direct sampling, sky gradient, upward normal for upright quads, depth, seed, `--time` and sun angles; exposure and clamp only.
    - Acceptance: same bytes twice and with 1 and 20 threads; benchmark view (view b, 1280 x 618, depth 5, 20 threads) at least 5.0 million samples per second; views a to f at noon beside the screenshots.
@@ -193,5 +193,6 @@ The M3 proof: views a to f (and the pool) rendered in path mode beside the scree
 ## M4 to M7
 
 Planned in detail when the milestone before is accepted. Known starting points:
-- **M4:** the map draws top-down icons made by the reference tracer, so map and 3D render never disagree.
+- **M4:** biome tint per column needs the numeric biome id to name table (deferred from M3, decision 51: the wiki table or ids found in-game).
+- **M4 map:** the map draws top-down icons made by the reference tracer, so map and 3D render never disagree.
 - **M7:** the isometric view keeps only the surface shell of the world, cached per region.

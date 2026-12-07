@@ -89,9 +89,9 @@ Shapes are compared by eye; colours by the patch number; magenta, determinism an
 ### Biomes and tint
 
 - Bedrock stores 3D biomes in the `Data3D` chunk record (to be checked on the test data in the task: a 512-byte height map, then per sub-chunk from the bottom a palettised 16 x 16 x 16 grid of numeric ids, with a marker meaning "same as the section below"). M1 left biomes as a placeholder.
-- Numeric id to name: no game file holds the numbers. A small table typed from public Bedrock documentation as facts (the trial did the same; 87 ids) is the only source found. **Needs the user's OK** (decision 2).
+- Numeric id to name: no game file holds the numbers. A small table typed from public Bedrock documentation as facts (the trial did the same; 87 ids) is the only source found (no official file holds the numbers). Deferred to M4 (decision 51): M3 tints a render with one biome chosen by name, default plains, which covers every M3 test world.
 - Climate per biome from the game's behaviour pack `biomes.brarchive` (71 files, `minecraft:climate` temperature and downfall, `minecraft:map_tints` for swamp-like overrides); grass and foliage colours from the colour maps by temperature and downfall; water colours and transparency from `biomes_client.json`. All read at run time.
-- Blend: mean over the 5 x 5 columns around (the trial's choice, a first guess; the game's blend radius is checked later on a biome border in big-town).
+- Blend (M4): mean over the 5 x 5 columns around (the trial's choice, a first guess; the game's blend radius is checked later on a biome border in big-town).
 
 ### New dependencies
 
@@ -100,6 +100,6 @@ Shapes are compared by eye; colours by the patch number; magenta, determinism an
 
 ## Open questions
 
-1. The numeric biome id table (above): may it be typed from public documentation as a fact table?
+1. The numeric biome id table: deferred to M4 (decision 51). Choices then: the community wiki's table, or ids found in-game with `/locate biome` and read back by ChunkRay.
 2. Extra screenshots would make the weak checks strong: the door row, the curved rails and a wall torch close up, with the camera in the file name as for 4-chunks. Optional.
 3. Sign text and the minecart, cow and sheep in views a to d are not drawn in M3; their areas are left out of comparisons.
