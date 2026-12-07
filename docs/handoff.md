@@ -21,11 +21,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M2 T2 done: `RgbaImage`, `decode_image` (own TGA decoder, `image` for PNG), `PackStack::image`, `read_pack_file`, `chunkray packs --dump <texture>`. All 2,592 block images decode, 0 errors. Decision 39. Research note: texture alpha is not always transparency (grass faces use it as a tint mask), so opacity is set by the family (T4).
 - M2 T3 done: new crate `blocks` (`Face`, `Rgb`, `TextureVariant`, `FaceTexture`, `BlockTextures`), `bedrock::blockdata` (`block_textures`, `block_entry`: name to `blocks.json` key by exact, camelCase or alias, faces, terrain variants), `chunkray blocks <world> [--dim] [--packs-dir] [--out]` writing `out/textures-<world>-<dim>.tsv`. big-town: 778 names, 775 resolved, 3 unknown old slab names (149 blocks), 0 missing keys or images. Decision 40.
 - M2 T4 done: `blocks::model` (`Material`, `Opacity`, `Medium`, `Tint`, `ModelFace`, `Part`, `Model`, `Family`, `Registry` keyed by one state), `bedrock::models` (family of a name, `build_model` for cube and leaves with `pillar_axis` and cardinal or `direction` turns, fallback model for the rest, `coverage`), `chunkray blocks` also writes `out/blocks-<world>-<dim>.tsv`. big-town: real models 504 states, 96.10% of non-air blocks; 3,231 fallback states. Decision 41. Orientation rules are unchecked until the T5 model sheet.
+- M2 T5 done: `blocks::sheet` (`draw_model`, two orthographic views, nearest texel, fixed face shade, placeholder tint colours), the face texture convention in the `ModelFace` doc comment, `chunkray models <world> [--family] [--name] [--limit]` writing `out/models-<f>.png` and `.tsv`. Sheets for cube, leaves, oak_log (3 axes), pumpkin and furnace (4 directions each), grass_block look right. Decision 42. Still to check against game screenshots: that `cardinal_direction` names the side the front faces.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M2 T5 model sheet** (`plan.md`), after the user's go.
+**M2 T6 liquids and low boxes** (`plan.md`), after the user's go.
 
 1. Write the task prompt from `plan.md` and the research notes; spawn the `coder` agent (prompts are not shown first, decision 26).
 2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
@@ -75,4 +76,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M2 T3 block textures | `9cc1f5e` | big-town 778 names: 769 exact, 4 camelCase, 2 alias, 3 unknown (149 blocks); 0 missing keys, 0 missing images; forms 584 / 118 / 73; 104 multi-variant names; same table bytes twice; manifests unchanged |
 | M2 T3 review | `d25622c` | Decision 40 |
 | M2 T4 models and cubes | `1482ee4` | big-town: Cube 475 states, Leaves 29, real 1,636,877,605 blocks (96.10%), fallback 3,231 states, 0 build errors; same table bytes twice; manifests unchanged |
-| M2 T4 review | this commit | Decision 41 |
+| M2 T4 review | `fa678ab` | Decision 41 |
+| M2 T5 model sheet | `a61e121` | Sheets: cube 64 tiles, leaves 29, oak_log 3, pumpkin 4, furnace 4, grass_block 1; logs, fronts and grass look right; same PNG bytes twice; manifests unchanged |
+| M2 T5 review | this commit | Decision 42 |
