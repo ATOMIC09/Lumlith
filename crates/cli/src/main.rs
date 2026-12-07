@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use bedrock::BedrockWorld;
+use bedrock::attach;
 use bedrock::blockdata;
 use bedrock::census;
 use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
@@ -19,6 +20,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
@@ -31,6 +33,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --packs-dir <dir>     packs, blocks, models: the game's resource packs folder (default: the game's own folder)
   --family <f>          models: draw the states of this family (default: cube)
   --name <block name>   models: draw all states of this block name instead (with or without minecraft:)
+                        attach: the block to check (with or without minecraft:); for each state, the share of its
+                        cells that have a solid block on each side (default dimension: overworld)
   --limit <n>           models: at most n tiles, most blocks first (default: 64)
                         models writes out/models-<family or name>.png and .tsv
   --dump <texture>      packs: write one block texture to out/texture-<name>.png (a key or a short name)
@@ -66,6 +70,7 @@ enum Command {
     Census,
     Blocks,
     Models,
+    Attach,
     Packs,
 }
 
@@ -84,9 +89,15 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--snapshot-dir" if !matches!(command, Command::Worlds | Command::Packs) => {
                 opts.snapshot_dir = Some(PathBuf::from(iter.next()?));
             }
-            "--dim" if matches!(command, Command::Census | Command::Blocks | Command::Models) => {
+            "--dim"
+                if matches!(
+                    command,
+                    Command::Census | Command::Blocks | Command::Models | Command::Attach
+                ) =>
+            {
                 (opts.dim, opts.dim_name) = match *iter.next()? {
-                    "all" => (None, "all"),
+                    // One dimension at a time for `attach`.
+                    "all" if command != Command::Attach => (None, "all"),
                     "overworld" => (Some(Dimension::Overworld), "overworld"),
                     "nether" => (Some(Dimension::Nether), "nether"),
                     "end" => (Some(Dimension::End), "end"),
@@ -104,7 +115,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--family" if command == Command::Models => {
                 opts.family = Some(iter.next()?.to_string());
             }
-            "--name" if command == Command::Models => {
+            "--name" if matches!(command, Command::Models | Command::Attach) => {
                 opts.name = Some(iter.next()?.to_string());
             }
             "--limit" if command == Command::Models => {
@@ -146,6 +157,12 @@ fn main() -> ExitCode {
         },
         ["models", rest @ ..] => match parse_options(rest, Command::Models) {
             Some(o) if o.positional.len() == 1 => models_command(&o.positional[0], &o),
+            _ => return usage_error(),
+        },
+        ["attach", rest @ ..] => match parse_options(rest, Command::Attach) {
+            Some(o) if o.positional.len() == 1 && o.name.is_some() => {
+                attach_command(&o.positional[0], &o)
+            }
             _ => return usage_error(),
         },
         ["packs", rest @ ..] => match parse_options(rest, Command::Packs) {
@@ -612,6 +629,23 @@ table  {table_name}
 ",
         sheet.tiles
     ))
+}
+
+/// Builds the text printed by `chunkray attach`.
+fn attach_command(spec: &str, opts: &Options) -> Result<String, String> {
+    let opened = open_world(spec, opts)?;
+    let OpenWorld::Bedrock(world, _) = &opened else {
+        return Err("attach needs a Bedrock world".to_string());
+    };
+    let name = opts.name.as_deref().unwrap_or_default();
+    let dim = opts.dim.unwrap_or(Dimension::Overworld);
+    let result = attach::attach(world, dim, name).map_err(|e| e.to_string())?;
+    let label = if name.contains(':') {
+        name.to_string()
+    } else {
+        format!("minecraft:{name}")
+    };
+    Ok(attach::table_text(&label, &result))
 }
 
 /// Builds the text printed by `chunkray packs`.

@@ -63,6 +63,8 @@ pub enum Tint {
     Birch,
     /// The fixed evergreen (spruce) leaf colour.
     Evergreen,
+    /// The biome dry foliage colour (leaf litter).
+    DryFoliage,
     /// The biome water colour.
     Water,
     /// A fixed colour.

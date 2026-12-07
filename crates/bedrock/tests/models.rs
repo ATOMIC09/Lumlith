@@ -45,7 +45,8 @@ fn big_town_models() {
     assert_eq!((s.error_states, s.error_blocks), (0, 0));
     assert_eq!(s.real_states + s.fallback_states, rows.len() - 1);
     assert_eq!(s.real_blocks + s.fallback_blocks, s.non_air_blocks);
-    // Real models: Cube, Leaves, Liquid, SnowLayer, Carpet, path, farmland and the plants.
+    // Real models: Cube, Leaves, Liquid, SnowLayer, Carpet, path, farmland, the plants, the flat
+    // covers and the rails.
     let totals = |family: Family| {
         s.families
             .iter()
@@ -54,9 +55,9 @@ fn big_town_models() {
     };
     assert_eq!(totals(Family::Leaves), Some((29, 8_084_933, 0)));
     assert_eq!(totals(Family::Cube), Some((475, 1_628_792_672, 0)));
-    assert_eq!(s.real_blocks, 1_701_340_649);
+    assert_eq!(s.real_blocks, 1_702_762_590);
     let share = s.real_blocks as f64 * 100.0 / s.non_air_blocks as f64;
-    assert_eq!(format!("{share:.2}"), "99.88");
+    assert_eq!(format!("{share:.2}"), "99.97");
     assert_eq!(totals(Family::Liquid).map(|t| t.1), Some(60_863_760));
     assert_eq!(totals(Family::Liquid), Some((62, 60_863_760, 0)));
     assert_eq!(totals(Family::SnowLayer), Some((9, 626_492, 0)));
@@ -80,6 +81,8 @@ fn big_town_models() {
     assert_eq!(totals(Family::DoublePlant), Some((25, 143_873, 0)));
     assert_eq!(totals(Family::Crop), Some((60, 5_375, 0)));
     assert_eq!(totals(Family::SnowLayer), Some((9, 626_492, 0)));
+    assert_eq!(totals(Family::FlatCover), Some((333, 1_363_581, 0)));
+    assert_eq!(totals(Family::Rail), Some((20, 58_360, 0)));
     // The three old stone slab names contain "slab", so the slab rule takes them first.
     assert_eq!(totals(Family::Unknown), None);
     assert!(rows.iter().all(|r| r.family != Family::Unknown));
@@ -99,8 +102,9 @@ fn big_town_models() {
     assert_eq!(ps.pairs, pairs.len());
     assert_eq!(ps.real_pairs + ps.fallback_pairs, ps.pairs);
     assert_eq!(ps.real_cells + ps.fallback_cells, ps.cells);
-    // Plants in layer 1 are real now; the rest stay fallback until their shapes exist.
-    assert_eq!((ps.real_pairs, ps.real_cells), (95, 978_075));
+    // Plants in layer 1 are real, and so are the covers and rails that share a cell with water;
+    // the rest stay fallback until their shapes exist.
+    assert_eq!((ps.real_pairs, ps.real_cells), (165, 1_001_709));
     assert!(ps.fallback_pairs > 0);
     assert!(pairs.windows(2).all(|w| w[0].cells >= w[1].cells));
     let again = pair_rows(&stack, &census::pairs(&world, &dims).unwrap());

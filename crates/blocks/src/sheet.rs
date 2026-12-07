@@ -13,12 +13,18 @@ const CUBE: f32 = 16.0;
 /// The elevation of the view above the horizon, in degrees.
 const ELEVATION_DEGREES: f32 = 30.0;
 
+/// How far each view is turned away from its diagonal, in degrees. On a diagonal one plane of a
+/// cross of plants is edge-on and cannot be seen.
+const TURN_DEGREES: f32 = 20.0;
+
 /// Where the viewer stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
-    /// Looking from the south-east; shows Up, South and East.
+    /// Looking from the south-east diagonal turned 20 degrees towards south; shows Up, South and
+    /// East.
     SouthEast,
-    /// Looking from the north-west; shows Up, North and West.
+    /// Looking from the north-west diagonal turned 20 degrees towards north; shows Up, North and
+    /// West.
     NorthWest,
 }
 
@@ -52,11 +58,12 @@ struct Camera {
 impl Camera {
     fn new(view: View, size: u32) -> Camera {
         let e = ELEVATION_DEGREES.to_radians();
-        let r = std::f32::consts::FRAC_1_SQRT_2;
-        // The horizontal direction the viewer looks in.
+        // The horizontal direction the viewer looks in: along the diagonal, turned.
+        let a = (45.0 - TURN_DEGREES).to_radians();
+        let (sin, cos) = (a.sin(), a.cos());
         let h: Vec3 = match view {
-            View::SouthEast => [-r, 0.0, -r],
-            View::NorthWest => [r, 0.0, r],
+            View::SouthEast => [-sin, 0.0, -cos],
+            View::NorthWest => [sin, 0.0, cos],
         };
         let forward = [h[0] * e.cos(), -e.sin(), h[2] * e.cos()];
         // forward x up(y), normalised: the horizontal direction turned to the screen's right.
@@ -172,7 +179,8 @@ fn quad_hit(corners: &[Vec3; 4], origin: Vec3, dir: Vec3) -> Option<(f32, f32, f
     // Both sides count, so only a ray parallel to the plane misses.
     let normal = cross3(right, down);
     let denominator = dot(normal, dir);
-    if denominator.abs() < 1e-6 {
+    // `dir` is a unit vector, so this is a relative test on the angle to the plane.
+    if denominator.abs() < 1e-6 * dot(normal, normal).sqrt() {
         return None;
     }
     let t = dot(normal, sub(corners[0], origin)) / denominator;
@@ -289,6 +297,7 @@ fn tint_colour(tint: Tint) -> [u8; 3] {
         Tint::Foliage => hex("#59ae30"),
         Tint::Birch => hex("#80a755"),
         Tint::Evergreen => hex("#619961"),
+        Tint::DryFoliage => hex("#a0843f"),
         Tint::Water => hex("#44aff5"),
         Tint::Fixed(c) => c.0,
     }
@@ -419,7 +428,7 @@ fn project(view: View, size: u32, p: Vec3) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Material, ModelFace, cube_part};
+    use crate::{Material, ModelFace, cross, cube_part};
 
     const SIZE: u32 = 128;
 
@@ -854,22 +863,58 @@ mod tests {
 
     #[test]
     fn quad_edge_on_is_invisible() {
-        // A quad whose plane contains the view direction (x = z) is not drawn.
-        let edge = Part::quad(
-            [
-                [0.0, 16.0, 0.0],
-                [16.0, 16.0, 16.0],
-                [16.0, 0.0, 16.0],
-                [0.0, 0.0, 0.0],
-            ],
-            ModelFace::new("quad"),
-            Material::plain(Opacity::Opaque),
-        );
-        let m = Model {
-            parts: vec![edge],
+        // A vertical quad whose plane contains the horizontal view direction is not drawn.
+        for view in [View::SouthEast, View::NorthWest] {
+            let f = Camera::new(view, SIZE).forward;
+            let n = f[0].hypot(f[2]);
+            let (dx, dz) = (8.0 * f[0] / n, 8.0 * f[2] / n);
+            let edge = Part::quad(
+                [
+                    [8.0 - dx, 16.0, 8.0 - dz],
+                    [8.0 + dx, 16.0, 8.0 + dz],
+                    [8.0 + dx, 0.0, 8.0 + dz],
+                    [8.0 - dx, 0.0, 8.0 - dz],
+                ],
+                ModelFace::new("quad"),
+                Material::plain(Opacity::Opaque),
+            );
+            let m = Model {
+                parts: vec![edge],
+                fallback: false,
+            };
+            let image = draw_model(&m, view, SIZE, &quad_lookup);
+            assert!(image.chunks(4).all(|p| p[3] == 0), "{view:?}");
+        }
+    }
+
+    #[test]
+    fn views_are_turned_off_the_diagonals() {
+        // The two planes of a cross have their own colours; both show in each view.
+        let mut model = Model {
+            parts: cross(16.0, &ModelFace::new("c0"))
+                .into_iter()
+                .map(|shape| Part {
+                    shape,
+                    material: Material::plain(Opacity::Opaque),
+                })
+                .collect(),
             fallback: false,
         };
-        let image = draw_model(&m, View::SouthEast, SIZE, &quad_lookup);
-        assert!(image.chunks(4).all(|p| p[3] == 0));
+        let Shape::Quad { face, .. } = &mut model.parts[1].shape else {
+            panic!("a quad");
+        };
+        face.image = "c1".to_string();
+        for view in [View::SouthEast, View::NorthWest] {
+            let image = draw_model(&model, view, SIZE, &colour_lookup);
+            let count = |colour: [u8; 3]| {
+                image
+                    .chunks(4)
+                    .filter(|p| p[..3] == shaded_quad(colour)[..3] && p[3] == 255)
+                    .count()
+            };
+            // An edge-on plane would be a line of a few pixels; turned by 20 degrees it is a band.
+            assert!(count(COLOURS[0]) > 150, "{view:?} first plane");
+            assert!(count(COLOURS[1]) > 150, "{view:?} second plane");
+        }
     }
 }

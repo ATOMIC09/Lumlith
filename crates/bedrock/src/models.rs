@@ -1,6 +1,6 @@
 //! Families and models of Bedrock block states: which shape family a block name belongs to, and
 //! the model of a state in the families that are built so far (cubes, leaves, liquids, snow
-//! layers, carpets, paths, farmland and plants).
+//! layers, carpets, paths, farmland, plants, flat covers and rails).
 //!
 //! Every other family gets the fallback model until its shapes are written.
 //!
@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use blocks::sheet::{Texture, View, draw_model};
 use blocks::{
-    Face, Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry, Rgb,
+    Face, Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry, Rgb, Shape,
     TextureVariant, Tint, crop, cross, model_of,
 };
 use world::{BlockState, PropValue};
@@ -350,6 +350,7 @@ pub fn build_with(
         Family::CrossPlant | Family::DoublePlant | Family::Crop => {
             shaped(family, plant_model(resolve, name, family, state))
         }
+        Family::FlatCover | Family::Rail => shaped(family, flat_model(resolve, name, state)),
         _ => ok(family, Model::fallback()),
     }
 }
@@ -856,6 +857,267 @@ fn plant_model(
         model.turned_up(block_face(state))
     } else {
         Some(model)
+    }
+}
+
+/// How far a flat cover is set in from the side of its cell, in 1/16 block.
+const INSET: f32 = 0.4;
+
+/// The corners of a full 16 x 16 quad parallel to `side` of the cell, `inset` away from it.
+///
+/// The quad is seen from inside the cell: its image top is towards +y on the four sides and
+/// towards North on Up and Down. So on South the image `u` runs along -x, as it does on the North
+/// face of a block seen from outside. Corners are in the order top-left, top-right, bottom-right,
+/// bottom-left as that viewer sees them, so the front side faces into the cell.
+fn side_corners(side: Face, inset: f32) -> [[f32; 3]; 4] {
+    let far = 16.0 - inset;
+    match side {
+        Face::South => [
+            [16.0, 16.0, far],
+            [0.0, 16.0, far],
+            [0.0, 0.0, far],
+            [16.0, 0.0, far],
+        ],
+        Face::North => [
+            [0.0, 16.0, inset],
+            [16.0, 16.0, inset],
+            [16.0, 0.0, inset],
+            [0.0, 0.0, inset],
+        ],
+        Face::East => [
+            [far, 16.0, 0.0],
+            [far, 16.0, 16.0],
+            [far, 0.0, 16.0],
+            [far, 0.0, 0.0],
+        ],
+        Face::West => [
+            [inset, 16.0, 16.0],
+            [inset, 16.0, 0.0],
+            [inset, 0.0, 0.0],
+            [inset, 0.0, 16.0],
+        ],
+        // Seen from below, looking up.
+        Face::Up => [
+            [16.0, far, 0.0],
+            [0.0, far, 0.0],
+            [0.0, far, 16.0],
+            [16.0, far, 16.0],
+        ],
+        // Seen from above, looking down.
+        Face::Down => [
+            [0.0, inset, 0.0],
+            [16.0, inset, 0.0],
+            [16.0, inset, 16.0],
+            [0.0, inset, 16.0],
+        ],
+    }
+}
+
+/// The corners of a horizontal quad at height `y`, seen from above with North at the image top.
+fn flat_corners(y: f32) -> [[f32; 3]; 4] {
+    side_corners(Face::Down, y)
+}
+
+/// The corners of a quad that rises one block towards `high` (a side face): from y = 1 at the
+/// low edge to y = 17 at the high edge. The image top is at the high edge; the viewer is above.
+fn slope_corners(high: Face) -> [[f32; 3]; 4] {
+    let (lo, hi) = (1.0, 17.0);
+    match high {
+        Face::East => [
+            [16.0, hi, 0.0],
+            [16.0, hi, 16.0],
+            [0.0, lo, 16.0],
+            [0.0, lo, 0.0],
+        ],
+        Face::West => [
+            [0.0, hi, 16.0],
+            [0.0, hi, 0.0],
+            [16.0, lo, 0.0],
+            [16.0, lo, 16.0],
+        ],
+        Face::North => [
+            [0.0, hi, 0.0],
+            [16.0, hi, 0.0],
+            [16.0, lo, 16.0],
+            [0.0, lo, 16.0],
+        ],
+        _ => [
+            [16.0, hi, 16.0],
+            [0.0, hi, 16.0],
+            [0.0, lo, 0.0],
+            [16.0, lo, 0.0],
+        ],
+    }
+}
+
+/// The side of the cell that holds a ladder with this `facing_direction` (2 north, 3 south,
+/// 4 west, 5 east is the way it faces; it sits on the opposite side). Anything else: South.
+fn ladder_side(facing: i32) -> Face {
+    match facing {
+        3 => Face::North,
+        4 => Face::East,
+        5 => Face::West,
+        _ => Face::South,
+    }
+}
+
+/// The sides a vine has leaves on: bit 1 South, 2 West, 4 North, 8 East; no bit set means it
+/// hangs from the block above.
+fn vine_sides(bits: i32) -> Vec<Face> {
+    let sides: Vec<Face> = [
+        (1, Face::South),
+        (2, Face::West),
+        (4, Face::North),
+        (8, Face::East),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| bits & bit != 0)
+    .map(|(_, side)| side)
+    .collect();
+    if sides.is_empty() {
+        vec![Face::Up]
+    } else {
+        sides
+    }
+}
+
+/// The sides of a multi-face block (glow lichen, sculk vein, resin clump): bit 1 Down, 2 Up,
+/// 4 South, 8 West, 16 North, 32 East.
+fn multi_face_sides(bits: i32) -> Vec<Face> {
+    [
+        (1, Face::Down),
+        (2, Face::Up),
+        (4, Face::South),
+        (8, Face::West),
+        (16, Face::North),
+        (32, Face::East),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| bits & bit != 0)
+    .map(|(_, side)| side)
+    .collect()
+}
+
+/// The clockwise turn of a ground cover for its `minecraft:cardinal_direction`, as seen from
+/// above (the same turns as the Up face of a block with a front).
+fn cover_rotation(state: &BlockState) -> u16 {
+    match str_property(state, "minecraft:cardinal_direction") {
+        Some("west") => 90,
+        Some("north") => 180,
+        Some("east") => 270,
+        _ => 0,
+    }
+}
+
+/// The face of a flat quad showing variant 0 of the `slot` texture, and that variant's tint
+/// colour.
+fn flat_face(entry: &ResolvedBlock, slot: Face) -> Option<(ModelFace, Option<Rgb>)> {
+    let texture = entry.textures.face(slot);
+    let variant = texture.variants.first()?;
+    let mut face = ModelFace::new(variant.image.clone());
+    face.isotropic = texture.isotropic;
+    Some((face, variant.tint))
+}
+
+/// The model of a flat cover or rail state; `None` when its textures fail to resolve.
+fn flat_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    name: &str,
+    state: &BlockState,
+) -> Option<Model> {
+    let entry = resolve(name).ok()?;
+    let material = Material::plain(Opacity::Cutout);
+    let one = |corners: [[f32; 3]; 4], face: ModelFace| Model {
+        parts: vec![Part::quad(corners, face, material)],
+        fallback: false,
+    };
+    match name {
+        "rail" | "golden_rail" | "detector_rail" | "activator_rail" => {
+            let direction = int_property(state, "rail_direction", 0);
+            let curve = name == "rail" && (6..=9).contains(&direction);
+            let slot = if name == "rail" {
+                if curve { Face::Up } else { Face::Down }
+            } else if bool_property(state, "rail_data_bit") {
+                Face::Up
+            } else {
+                Face::Down
+            };
+            let (mut face, _) = flat_face(&entry, slot)?;
+            let corners = match direction {
+                1 => {
+                    face.rotation = 90;
+                    flat_corners(1.0)
+                }
+                2 => slope_corners(Face::East),
+                3 => slope_corners(Face::West),
+                4 => slope_corners(Face::North),
+                5 => slope_corners(Face::South),
+                6..=9 if curve => {
+                    face.rotation = 90 * (direction as u16 - 6);
+                    flat_corners(1.0)
+                }
+                _ => flat_corners(1.0),
+            };
+            Some(one(corners, face))
+        }
+        "redstone_wire" => {
+            let linked = |key: &str| str_property(state, key).map(|v| v != "none");
+            let sides = (
+                linked("redstone_north"),
+                linked("redstone_south"),
+                linked("redstone_east"),
+                linked("redstone_west"),
+            );
+            let (slot, rotation) = match sides {
+                (Some(true), Some(true), Some(false), Some(false)) => (Face::Down, 0),
+                (Some(false), Some(false), Some(true), Some(true)) => (Face::Down, 90),
+                _ => (Face::Up, 0),
+            };
+            let (mut face, _) = flat_face(&entry, slot)?;
+            face.rotation = rotation;
+            let s = int_property(state, "redstone_signal", 0).clamp(0, 15);
+            face.tint = Tint::Fixed(Rgb([(76 + 179 * s / 15) as u8, 0, 0]));
+            Some(one(flat_corners(0.25), face))
+        }
+        "trip_wire" => {
+            let (face, _) = flat_face(&entry, Face::Up)?;
+            Some(one(flat_corners(1.5), face))
+        }
+        "waterlily" => {
+            let (mut face, tint) = flat_face(&entry, Face::Up)?;
+            face.tint = tint.map_or(Tint::None, Tint::Fixed);
+            Some(one(flat_corners(INSET), face))
+        }
+        "leaf_litter" | "pink_petals" | "wildflowers" => {
+            let (mut face, _) = flat_face(&entry, Face::Up)?;
+            face.rotation = cover_rotation(state);
+            if name == "leaf_litter" {
+                face.tint = Tint::DryFoliage;
+            }
+            Some(one(flat_corners(INSET), face))
+        }
+        "ladder" => {
+            let side = ladder_side(int_property(state, "facing_direction", 2));
+            let (face, _) = flat_face(&entry, Face::Up)?;
+            Some(one(side_corners(side, INSET), face))
+        }
+        // Vines, glow lichen, sculk veins and resin clumps: one quad per side.
+        _ => {
+            let (mut face, _) = flat_face(&entry, Face::Up)?;
+            let sides = if name == "vine" {
+                face.tint = Tint::Foliage;
+                vine_sides(int_property(state, "vine_direction_bits", 0))
+            } else {
+                multi_face_sides(int_property(state, "multi_face_direction_bits", 0))
+            };
+            Some(model_of(
+                sides.into_iter().map(|side| Shape::Quad {
+                    corners: side_corners(side, INSET),
+                    face: face.clone(),
+                }),
+                material,
+            ))
+        }
     }
 }
 
@@ -2395,5 +2657,395 @@ mod tests {
             quad_face(&b.model.parts[0]).tint,
             Tint::Fixed(Rgb([9, 8, 7]))
         );
+    }
+
+    /// The side of the cell a quad lies on (all four corners share one coordinate), and whether
+    /// its front side faces into the cell.
+    fn side_of(p: &Part) -> Face {
+        let c = quad_corners(p);
+        let same = |k: usize| c.iter().all(|p| near(p[k], c[0][k]));
+        let low = |k: usize| c[0][k] < 8.0;
+        let side = if same(1) {
+            if low(1) { Face::Down } else { Face::Up }
+        } else if same(2) {
+            if low(2) { Face::North } else { Face::South }
+        } else if same(0) {
+            if low(0) { Face::West } else { Face::East }
+        } else {
+            panic!("not on a side: {c:?}");
+        };
+        // The front normal is (bottom-left - top-left) x (top-right - top-left).
+        let a = [0, 1, 2].map(|k| c[3][k] - c[0][k]);
+        let b = [0, 1, 2].map(|k| c[1][k] - c[0][k]);
+        let n = [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ];
+        let towards_centre = [0, 1, 2].map(|k| 8.0 - c[0][k]);
+        let facing: f32 = (0..3).map(|k| n[k] * towards_centre[k]).sum();
+        assert!(facing > 0.0, "front of {side:?} faces out of the cell");
+        side
+    }
+
+    fn sides_of(b: &Built) -> Vec<Face> {
+        assert!(!b.model.fallback);
+        b.model.parts.iter().map(side_of).collect()
+    }
+
+    /// An entry whose Up slot is `up` and whose other slots are `down` (as for rails).
+    fn two_slots(up: &str, down: &str) -> ResolvedBlock {
+        let mut e = entry(IMAGES);
+        e.textures.faces[Face::Up.index()].variants = vec![variant(up)];
+        for face in [Face::Down, Face::North, Face::South, Face::East, Face::West] {
+            e.textures.faces[face.index()].variants = vec![variant(down)];
+        }
+        e
+    }
+
+    fn flat_state(name: &str, key: &str, n: i32) -> Built {
+        build(&st(name, vec![(key, PropValue::Int(n))]), entry(IMAGES))
+    }
+
+    #[test]
+    fn vine_sides_by_bit() {
+        for (bits, side) in [
+            (1, Face::South),
+            (2, Face::West),
+            (4, Face::North),
+            (8, Face::East),
+            (0, Face::Up),
+        ] {
+            let b = flat_state("vine", "vine_direction_bits", bits);
+            assert_eq!(b.family, Family::FlatCover);
+            assert!(!b.error);
+            assert_eq!(sides_of(&b), vec![side], "bits {bits}");
+            let p = &b.model.parts[0];
+            assert_eq!(p.material, Material::plain(Opacity::Cutout));
+            assert_eq!(quad_face(p).tint, Tint::Foliage);
+            assert_eq!(quad_face(p).image, "textures/blocks/up");
+            assert_eq!(quad_face(p).cull, None);
+        }
+        // Several bits: one quad per bit, in the order South, West, North, East.
+        let b = flat_state("vine", "vine_direction_bits", 1 | 4 | 8);
+        assert_eq!(sides_of(&b), vec![Face::South, Face::North, Face::East]);
+        let b = flat_state("vine", "vine_direction_bits", 15);
+        assert_eq!(b.model.parts.len(), 4);
+        // No property: hangs from above.
+        assert_eq!(
+            sides_of(&build(&st("vine", vec![]), entry(IMAGES))),
+            vec![Face::Up]
+        );
+    }
+
+    #[test]
+    fn cover_quads_sit_at_the_inset_and_fill_the_side() {
+        let south = flat_state("vine", "vine_direction_bits", 1);
+        assert_eq!(
+            quad_corners(&south.model.parts[0]),
+            [
+                [16.0, 16.0, 15.6],
+                [0.0, 16.0, 15.6],
+                [0.0, 0.0, 15.6],
+                [16.0, 0.0, 15.6]
+            ]
+        );
+        let up = flat_state("vine", "vine_direction_bits", 0);
+        assert!(
+            quad_corners(&up.model.parts[0])
+                .iter()
+                .all(|c| near(c[1], 15.6))
+        );
+        // North at the image top on the horizontal quads: the first two corners are at z 0.
+        assert!(
+            quad_corners(&up.model.parts[0])[..2]
+                .iter()
+                .all(|c| c[2] == 0.0)
+        );
+        let down = flat_state("glow_lichen", "multi_face_direction_bits", 1);
+        let c = quad_corners(&down.model.parts[0]);
+        assert!(c.iter().all(|c| near(c[1], 0.4)));
+        assert!(c[..2].iter().all(|c| c[2] == 0.0));
+    }
+
+    #[test]
+    fn multi_face_sides_by_bit() {
+        for name in ["glow_lichen", "sculk_vein", "resin_clump"] {
+            for (bits, side) in [
+                (1, Face::Down),
+                (2, Face::Up),
+                (4, Face::South),
+                (8, Face::West),
+                (16, Face::North),
+                (32, Face::East),
+            ] {
+                let b = flat_state(name, "multi_face_direction_bits", bits);
+                assert_eq!(b.family, Family::FlatCover, "{name}");
+                assert_eq!(sides_of(&b), vec![side], "{name} bits {bits}");
+                let f = quad_face(&b.model.parts[0]);
+                assert_eq!(f.tint, Tint::None, "{name}");
+                assert_eq!(b.model.parts[0].material, Material::plain(Opacity::Cutout));
+            }
+        }
+        let b = flat_state("glow_lichen", "multi_face_direction_bits", 2 | 4 | 32);
+        assert_eq!(sides_of(&b), vec![Face::Up, Face::South, Face::East]);
+        let b = flat_state("sculk_vein", "multi_face_direction_bits", 63);
+        assert_eq!(b.model.parts.len(), 6);
+        // No bit: nothing to draw, but a real (empty) model.
+        let b = flat_state("sculk_vein", "multi_face_direction_bits", 0);
+        assert!(b.model.parts.is_empty() && !b.model.fallback);
+    }
+
+    #[test]
+    fn ladder_sits_opposite_to_where_it_faces() {
+        for (facing, side) in [
+            (2, Face::South),
+            (3, Face::North),
+            (4, Face::East),
+            (5, Face::West),
+        ] {
+            let b = flat_state("ladder", "facing_direction", facing);
+            assert_eq!(b.family, Family::FlatCover);
+            assert_eq!(sides_of(&b), vec![side], "facing {facing}");
+            assert_eq!(quad_face(&b.model.parts[0]).tint, Tint::None);
+        }
+    }
+
+    #[test]
+    fn ground_covers_turn_and_tint() {
+        let litter = |dir: &str| {
+            build(
+                &st(
+                    "leaf_litter",
+                    vec![
+                        ("growth", PropValue::Int(3)),
+                        ("minecraft:cardinal_direction", s(dir)),
+                    ],
+                ),
+                entry(IMAGES),
+            )
+        };
+        for (dir, turn) in [("south", 0), ("west", 90), ("north", 180), ("east", 270)] {
+            let b = litter(dir);
+            assert_eq!(sides_of(&b), vec![Face::Down]);
+            let f = quad_face(&b.model.parts[0]);
+            assert_eq!(f.rotation, turn, "{dir}");
+            assert_eq!(f.tint, Tint::DryFoliage);
+            assert!(
+                quad_corners(&b.model.parts[0])
+                    .iter()
+                    .all(|c| near(c[1], 0.4))
+            );
+        }
+        for name in ["pink_petals", "wildflowers"] {
+            let b = build(
+                &st(name, vec![("minecraft:cardinal_direction", s("north"))]),
+                entry(IMAGES),
+            );
+            assert_eq!(sides_of(&b), vec![Face::Down], "{name}");
+            let f = quad_face(&b.model.parts[0]);
+            assert_eq!((f.rotation, f.tint), (180, Tint::None), "{name}");
+        }
+        // No direction: not turned.
+        let b = build(&st("pink_petals", vec![]), entry(IMAGES));
+        assert_eq!(quad_face(&b.model.parts[0]).rotation, 0);
+    }
+
+    #[test]
+    fn lily_pad_takes_the_tint_of_its_variant() {
+        let mut e = entry(IMAGES);
+        e.textures.faces[Face::Up.index()].variants[0].tint = Some(Rgb([1, 2, 3]));
+        let b = build(&st("waterlily", vec![]), e);
+        assert_eq!(b.family, Family::FlatCover);
+        assert_eq!(sides_of(&b), vec![Face::Down]);
+        assert_eq!(
+            quad_face(&b.model.parts[0]).tint,
+            Tint::Fixed(Rgb([1, 2, 3]))
+        );
+        let b = build(&st("waterlily", vec![]), entry(IMAGES));
+        assert_eq!(quad_face(&b.model.parts[0]).tint, Tint::None);
+    }
+
+    fn rail(name: &str, direction: i32, powered: Option<bool>) -> Built {
+        let mut props = vec![("rail_direction", PropValue::Int(direction))];
+        if let Some(p) = powered {
+            props.push(("rail_data_bit", PropValue::Bool(p)));
+        }
+        build(&st(name, props), two_slots("curved_or_powered", "straight"))
+    }
+
+    fn image_of(b: &Built) -> (String, u16) {
+        let f = quad_face(&b.model.parts[0]);
+        (
+            f.image.trim_start_matches("textures/blocks/").to_string(),
+            f.rotation,
+        )
+    }
+
+    #[test]
+    fn straight_rails() {
+        let b = rail("rail", 0, None);
+        assert_eq!(b.family, Family::Rail);
+        assert_eq!(b.model.parts.len(), 1);
+        assert_eq!(b.model.parts[0].material, Material::plain(Opacity::Cutout));
+        assert_eq!(image_of(&b), ("straight".to_string(), 0));
+        assert_eq!(
+            quad_corners(&b.model.parts[0]),
+            [
+                [0.0, 1.0, 0.0],
+                [16.0, 1.0, 0.0],
+                [16.0, 1.0, 16.0],
+                [0.0, 1.0, 16.0]
+            ]
+        );
+        // East-west: the same quad, the image turned 90 degrees.
+        let b = rail("rail", 1, None);
+        assert_eq!(image_of(&b), ("straight".to_string(), 90));
+        assert_eq!(quad_corners(&b.model.parts[0])[0], [0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn ascending_rails_rise_towards_the_high_side() {
+        // (direction, the x or z coordinate that is high, its value at the high edge)
+        for (direction, axis, high_at) in [(2, 0, 16.0), (3, 0, 0.0), (4, 2, 0.0), (5, 2, 16.0)] {
+            let b = rail("rail", direction, None);
+            assert_eq!(image_of(&b), ("straight".to_string(), 0), "{direction}");
+            let c = quad_corners(&b.model.parts[0]);
+            // The top corners (image top) are at the high edge, at y 17; the bottom ones at y 1.
+            for i in [0, 1] {
+                assert_eq!(
+                    (c[i][1], c[i][axis]),
+                    (17.0, high_at),
+                    "{direction} corner {i}"
+                );
+            }
+            for i in [2, 3] {
+                assert_eq!(
+                    (c[i][1], c[i][axis]),
+                    (1.0, 16.0 - high_at),
+                    "{direction} corner {i}"
+                );
+            }
+            // The front side faces up.
+            let a = [0, 1, 2].map(|k| c[3][k] - c[0][k]);
+            let t = [0, 1, 2].map(|k| c[1][k] - c[0][k]);
+            assert!(a[2] * t[0] - a[0] * t[2] > 0.0, "{direction}");
+        }
+    }
+
+    #[test]
+    fn curved_rails_use_the_curved_texture() {
+        for (direction, turn) in [(6, 0), (7, 90), (8, 180), (9, 270)] {
+            let b = rail("rail", direction, None);
+            assert_eq!(
+                image_of(&b),
+                ("curved_or_powered".to_string(), turn),
+                "{direction}"
+            );
+            assert!(quad_corners(&b.model.parts[0]).iter().all(|c| c[1] == 1.0));
+        }
+    }
+
+    #[test]
+    fn powered_and_unpowered_golden_rails() {
+        for name in ["golden_rail", "detector_rail", "activator_rail"] {
+            let on = rail(name, 1, Some(true));
+            assert_eq!(on.family, Family::Rail);
+            assert_eq!(
+                image_of(&on),
+                ("curved_or_powered".to_string(), 90),
+                "{name}"
+            );
+            let off = rail(name, 0, Some(false));
+            assert_eq!(image_of(&off), ("straight".to_string(), 0), "{name}");
+            // A slope keeps the choice of texture.
+            assert_eq!(image_of(&rail(name, 3, Some(true))).0, "curved_or_powered");
+            assert_eq!(image_of(&rail(name, 3, Some(false))).0, "straight");
+        }
+        // Missing property: unpowered, north-south.
+        let b = build(&st("golden_rail", vec![]), two_slots("on", "off"));
+        assert_eq!(image_of(&b), ("off".to_string(), 0));
+    }
+
+    fn wire(sides: [&str; 4], signal: i32) -> Built {
+        let [north, south, east, west] = sides;
+        build(
+            &st(
+                "redstone_wire",
+                vec![
+                    ("redstone_north", s(north)),
+                    ("redstone_south", s(south)),
+                    ("redstone_east", s(east)),
+                    ("redstone_west", s(west)),
+                    ("redstone_signal", PropValue::Int(signal)),
+                ],
+            ),
+            two_slots("cross", "line"),
+        )
+    }
+
+    #[test]
+    fn redstone_line_and_cross() {
+        let line = wire(["side", "side", "none", "none"], 0);
+        assert_eq!(line.family, Family::FlatCover);
+        assert_eq!(image_of(&line), ("line".to_string(), 0));
+        let c = quad_corners(&line.model.parts[0]);
+        assert!(c.iter().all(|c| c[1] == 0.25));
+        assert_eq!(
+            image_of(&wire(["none", "none", "side", "up"], 0)),
+            ("line".to_string(), 90)
+        );
+        // Anything else is the cross: all four, one side only, a corner, none.
+        for sides in [
+            ["side", "side", "side", "side"],
+            ["side", "none", "none", "none"],
+            ["side", "none", "none", "side"],
+            ["none", "none", "none", "none"],
+            ["side", "side", "side", "none"],
+        ] {
+            assert_eq!(
+                image_of(&wire(sides, 0)),
+                ("cross".to_string(), 0),
+                "{sides:?}"
+            );
+        }
+        // Without the side properties (the old states): the cross.
+        let b = build(
+            &st(
+                "redstone_wire",
+                vec![("redstone_signal", PropValue::Int(3))],
+            ),
+            two_slots("cross", "line"),
+        );
+        assert_eq!(image_of(&b), ("cross".to_string(), 0));
+    }
+
+    #[test]
+    fn redstone_tint_follows_the_signal() {
+        let tint = |signal| quad_face(&wire(["none"; 4], signal).model.parts[0]).tint;
+        assert_eq!(tint(0), Tint::Fixed(Rgb([76, 0, 0])));
+        assert_eq!(tint(15), Tint::Fixed(Rgb([255, 0, 0])));
+        assert_eq!(tint(8), Tint::Fixed(Rgb([171, 0, 0])));
+        // Out of range: clamped.
+        assert_eq!(tint(40), Tint::Fixed(Rgb([255, 0, 0])));
+    }
+
+    #[test]
+    fn trip_wire_is_a_flat_quad() {
+        let b = build(
+            &st("trip_wire", vec![("attached_bit", PropValue::Bool(true))]),
+            entry(IMAGES),
+        );
+        assert_eq!(b.family, Family::FlatCover);
+        assert!(quad_corners(&b.model.parts[0]).iter().all(|c| c[1] == 1.5));
+        assert_eq!(quad_face(&b.model.parts[0]).tint, Tint::None);
+    }
+
+    #[test]
+    fn flat_covers_without_textures_are_build_errors() {
+        for name in ["vine", "ladder", "rail", "redstone_wire"] {
+            let b = build_with(&|_| Err(TextureError::NoTextures), &st(name, vec![]));
+            assert!(b.model.fallback && b.error, "{name}");
+        }
     }
 }
