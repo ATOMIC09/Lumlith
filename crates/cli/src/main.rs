@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use bedrock::BedrockWorld;
+use bedrock::atlas;
 use bedrock::attach;
 use bedrock::blockdata;
 use bedrock::census;
@@ -30,8 +31,9 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --dim <dim>           census, blocks, models: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
                         blocks: the texture table (default: out/textures-<world>-<dim>.tsv);
-                        blocks also writes the model table out/blocks-<world>-<dim>.tsv
-                        and the cell pair table out/pairs-<world>-<dim>.tsv
+                        blocks also writes the model table out/blocks-<world>-<dim>.tsv,
+                        the cell pair table out/pairs-<world>-<dim>.tsv, the fallback table
+                        out/fallback-<world>-<dim>.tsv and the atlas image out/atlas-<world>-<dim>.png
   --packs-dir <dir>     packs, blocks, models: the game's resource packs folder (default: the game's own folder)
   --family <f>          models: draw the states of this family (default: cube)
   --name <block name>   models: draw all states of this block name instead (with or without minecraft:)
@@ -460,7 +462,8 @@ fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
     let result = census::run(world, &dims).map_err(|e| e.to_string())?;
     let rows = blockdata::coverage(&stack, &result);
     let s = blockdata::summarize(&rows);
-    let model_rows = models::coverage(&stack, &result);
+    let (model_rows, mut registry) =
+        models::coverage_models(&|name| blockdata::block_entry(&stack, name), &result);
     let ms = models::summarize(&model_rows);
 
     let out_path = opts.out.clone().unwrap_or_else(|| {
@@ -484,11 +487,32 @@ fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
     std::fs::write(&blocks_path, models::table_text(&model_rows))
         .map_err(|e| format!("{}: {e}", blocks_path.display()))?;
     let pair_counts = census::pairs(world, &dims).map_err(|e| e.to_string())?;
-    let pair_rows = models::pair_rows(&stack, &pair_counts);
+    let pair_rows = models::pair_rows_in(
+        &|name| blockdata::block_entry(&stack, name),
+        &pair_counts,
+        &mut registry,
+    );
     let pairs_path =
         PathBuf::from("out").join(format!("pairs-{}-{}.tsv", folder_name(spec), opts.dim_name));
     std::fs::write(&pairs_path, models::pairs_table_text(&pair_rows))
         .map_err(|e| format!("{}: {e}", pairs_path.display()))?;
+    let fallback_path = PathBuf::from("out").join(format!(
+        "fallback-{}-{}.tsv",
+        folder_name(spec),
+        opts.dim_name
+    ));
+    std::fs::write(&fallback_path, models::fallback_table_text(&model_rows))
+        .map_err(|e| format!("{}: {e}", fallback_path.display()))?;
+
+    // The atlas of every texture the models of the world use.
+    let atlas_start = Instant::now();
+    let keys = atlas::model_image_keys(&registry);
+    let packed = atlas::build_atlas(&stack, &keys);
+    let atlas_time = atlas_start.elapsed();
+    let atlas_path =
+        PathBuf::from("out").join(format!("atlas-{}-{}.png", folder_name(spec), opts.dim_name));
+    let png = atlas::level0_image(&packed.atlas).encode_png()?;
+    std::fs::write(&atlas_path, png).map_err(|e| format!("{}: {e}", atlas_path.display()))?;
 
     let dim_names: Vec<&str> = dims.iter().map(|d| dimension_name(*d)).collect();
     let mut out = format!("world  {spec}\n");
@@ -526,6 +550,45 @@ fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
     }
     out.push_str(&models_text(&model_rows, &ms));
     out.push_str(&pairs_text(&pair_rows, &pairs_path));
+    out.push_str(&format!(
+        "fallback table  {} ({} states)
+",
+        fallback_path.display(),
+        ms.fallback_states
+    ));
+    out.push_str(&format!(
+        "atlas  {} x {}, {} textures packed, {} mip levels, {} missing textures, {} ms
+",
+        packed.atlas.width,
+        packed.atlas.height,
+        packed.atlas.places.len(),
+        packed.atlas.level_count(),
+        packed.missing.len(),
+        atlas_time.as_millis()
+    ));
+    out.push_str(&format!(
+        "atlas image  {}
+",
+        atlas_path.display()
+    ));
+    for key in &packed.missing {
+        out.push_str(&format!(
+            "missing texture  {key}
+"
+        ));
+    }
+    let share = if ms.non_air_blocks == 0 {
+        0.0
+    } else {
+        ms.fallback_blocks as f64 * 100.0 / ms.non_air_blocks as f64
+    };
+    out.push_str(&format!(
+        "M2 proof  missing textures {}, fallback states {} ({} blocks, {share:.2}% of non-air)
+",
+        packed.missing.len(),
+        ms.fallback_states,
+        ms.fallback_blocks
+    ));
     Ok(out)
 }
 

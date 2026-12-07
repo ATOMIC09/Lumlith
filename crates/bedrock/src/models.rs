@@ -2594,6 +2594,27 @@ pub fn table_text(rows: &[StateRow]) -> String {
     out
 }
 
+/// The tab-separated table of the fallback states: a header, then the non-air states with the
+/// fallback model, most blocks first, ties by state text.
+///
+/// Columns: state, blocks, family.
+pub fn fallback_table_text(rows: &[StateRow]) -> String {
+    let mut out = String::from(
+        "state	blocks	family
+",
+    );
+    for r in sorted_rows(rows).into_iter().filter(|r| r.fallback) {
+        out.push_str(&format!(
+            "{}	{}	{}
+",
+            r.state,
+            r.blocks,
+            r.family.name()
+        ));
+    }
+    out
+}
+
 /// One cell pair with the kind of its combined model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairRow {
@@ -2617,7 +2638,16 @@ pub fn pair_rows_with(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     pairs: &[PairCount],
 ) -> Vec<PairRow> {
-    let mut registry = Registry::new();
+    pair_rows_in(resolve, pairs, &mut Registry::new())
+}
+
+/// Like [`pair_rows_with`], building the combined models in `registry` (which may already hold
+/// the state models, as returned by [`coverage_models`]).
+pub fn pair_rows_in(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    pairs: &[PairCount],
+    registry: &mut Registry,
+) -> Vec<PairRow> {
     pairs
         .iter()
         .map(|p| {

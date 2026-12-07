@@ -17,8 +17,9 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
   --dim <dim>           census, blocks, models: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
                         blocks: the texture table (default: out/textures-<world>-<dim>.tsv);
-                        blocks also writes the model table out/blocks-<world>-<dim>.tsv
-                        and the cell pair table out/pairs-<world>-<dim>.tsv
+                        blocks also writes the model table out/blocks-<world>-<dim>.tsv,
+                        the cell pair table out/pairs-<world>-<dim>.tsv, the fallback table
+                        out/fallback-<world>-<dim>.tsv and the atlas image out/atlas-<world>-<dim>.png
   --packs-dir <dir>     packs, blocks, models: the game's resource packs folder (default: the game's own folder)
   --family <f>          models: draw the states of this family (default: cube)
   --name <block name>   models: draw all states of this block name instead (with or without minecraft:)

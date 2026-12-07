@@ -3,6 +3,7 @@
 //!
 //! The readers that fill these types live in the edition crates.
 
+pub mod atlas;
 mod model;
 pub mod sheet;
 

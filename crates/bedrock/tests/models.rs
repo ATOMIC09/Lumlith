@@ -3,12 +3,15 @@
 use std::path::PathBuf;
 
 use bedrock::BedrockWorld;
+use bedrock::atlas::{build_atlas, model_image_keys};
+use bedrock::blockdata::block_entry;
 use bedrock::census;
 use bedrock::models::{
-    coverage, pair_rows, pairs_table_text, summarize, summarize_pairs, table_text,
+    coverage, coverage_models, fallback_table_text, pair_rows, pair_rows_in, pairs_table_text,
+    summarize, summarize_pairs, table_text,
 };
 use bedrock::packs::PackStack;
-use blocks::Family;
+use blocks::{Family, ModelId};
 use world::WorldSource;
 
 fn env_dir(name: &str) -> Option<PathBuf> {
@@ -132,4 +135,54 @@ fn big_town_models() {
     assert!(pairs.windows(2).all(|w| w[0].cells >= w[1].cells));
     let again = pair_rows(&stack, &census::pairs(&world, &dims).unwrap());
     assert_eq!(pairs_table_text(&pair_table), pairs_table_text(&again));
+}
+
+#[test]
+fn big_town_atlas() {
+    let (Some(packs), Some(data)) = (env_dir("CHUNKRAY_PACKS"), env_dir("CHUNKRAY_DATA")) else {
+        return;
+    };
+    let stack = PackStack::open(&packs).unwrap();
+    let world = BedrockWorld::open(&data.join("big-town")).unwrap();
+    let dims = world.dimensions();
+    let result = census::run(&world, &dims).unwrap();
+    let resolve = |name: &str| block_entry(&stack, name);
+    let (rows, mut registry) = coverage_models(&resolve, &result);
+    let pairs = census::pairs(&world, &dims).unwrap();
+    pair_rows_in(&resolve, &pairs, &mut registry);
+
+    let keys = model_image_keys(&registry);
+    let packed = build_atlas(&stack, &keys);
+    let atlas = &packed.atlas;
+    println!(
+        "atlas {} x {}, {} textures, {} levels, missing {:?}",
+        atlas.width,
+        atlas.height,
+        atlas.places.len(),
+        atlas.level_count(),
+        packed.missing
+    );
+    assert!(packed.missing.is_empty(), "{:?}", packed.missing);
+    assert_eq!(atlas.places.len(), keys.len());
+
+    // Every face image of every model has an id, and every place lies inside the atlas.
+    for i in 0..registry.len() {
+        for part in &registry.get(ModelId(i as u32)).parts {
+            for face in part.model_faces().filter(|f| !f.image.is_empty()) {
+                assert!(atlas.id(&face.image).is_some(), "{}", face.image);
+            }
+        }
+    }
+    for p in &atlas.places {
+        assert!(p.w > 0 && p.h > 0);
+        assert!(p.x + p.w <= atlas.width && p.y + p.h <= atlas.height);
+    }
+
+    let s = summarize(&rows);
+    assert_eq!((s.fallback_states, s.fallback_blocks), (533, 185_665));
+    assert_eq!(fallback_table_text(&rows).lines().count(), 534);
+
+    // A second build gives the same bytes.
+    let again = build_atlas(&stack, &keys);
+    assert_eq!(packed, again);
 }
