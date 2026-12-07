@@ -29,7 +29,7 @@ These are expectations; each one is still checked against a screenshot in M3.
 
 ## Reference screenshots
 
-In the trial's `ref_screenshot/` (109 files). Six name their camera: `4chunk_vanilla_pos<x>,<y>,<z>_fov90_north_noon2886000_<blocks>.png`, world 4-chunks, game FOV 90, facing north (yaw 180), time 2,886,000 = day 120 at tick 6,000 (noon, sun overhead). The position is the feet's block; the eye is at +0.5, +1.62, +0.5. The pitch is not in the name: the trial fitted it by eye (values below). About 2,559 x 1,230 pixels, each cropped a little differently: align on the crosshair, which marks the view's centre. Every one shows the hand, a position text and sometimes clouds, mobs or a minecart: these areas are left out of any comparison.
+In the trial's `ref_screenshot/` (109 files). Six name their camera: `4chunk_vanilla_pos<x>,<y>,<z>_fov90_north_noon2886000_<blocks>.png`, world 4-chunks, game FOV 90, facing north (yaw 180), time 2,886,000 = day 120 at tick 6,000 (noon, sun overhead). The position is the feet's block; the eye is at +0.5, +1.62, +0.5. The pitch is not in the name: the trial fitted it by eye with a vertical FOV of 90 (values below). M3 T2 found that the game's FOV 90 matches our vertical FOV 104 when the screenshot is aligned on its crosshair; refitted pitches: b 57, d 26, f 45 (decision 54); a, c, e still to fit. About 2,559 x 1,230 pixels, each cropped a little differently: align on the crosshair, which marks the view's centre. Every one shows the hand, a position text and sometimes clouds, mobs or a minecart: these areas are left out of any comparison.
 
 | View | Eye (x, y, z) | Pitch | Blocks shown |
 | --- | --- | --- | --- |
