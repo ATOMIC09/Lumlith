@@ -1,0 +1,158 @@
+//! Finding the game's worlds folders and listing the worlds in them.
+
+use std::path::{Path, PathBuf};
+
+use world::WorldError;
+
+/// One world found in a worlds folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldEntry {
+    /// Name of the world's subfolder (a random id).
+    pub folder: String,
+    /// The display name from `levelname.txt`, if there is one.
+    pub name: Option<String>,
+    /// The world folder.
+    pub path: PathBuf,
+}
+
+/// The game's worlds folders that exist on this machine.
+///
+/// Only Windows has defaults; elsewhere the list is empty.
+pub fn default_worlds_dirs() -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    if !cfg!(windows) {
+        return found;
+    }
+    let tail = Path::new("games")
+        .join("com.mojang")
+        .join("minecraftWorlds");
+    // Current installs: one worlds folder per user folder (`Shared`, numeric ids, ...).
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let users = Path::new(&appdata).join("Minecraft Bedrock").join("Users");
+        let mut user_dirs: Vec<PathBuf> = match std::fs::read_dir(&users) {
+            Ok(rd) => rd
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        user_dirs.sort();
+        for user in user_dirs {
+            let dir = user.join(&tail);
+            if dir.is_dir() {
+                found.push(dir);
+            }
+        }
+    }
+    // Older installs.
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let dir = Path::new(&local)
+            .join("Packages")
+            .join("Microsoft.MinecraftUWP_8wekyb3d8bbwe")
+            .join("LocalState")
+            .join(&tail);
+        if dir.is_dir() {
+            found.push(dir);
+        }
+    }
+    found
+}
+
+/// Lists the worlds in `worlds_dir`: subfolders with `level.dat` and `db/`.
+///
+/// The result is sorted by name, then by folder.
+pub fn list_worlds(worlds_dir: &Path) -> Result<Vec<WorldEntry>, WorldError> {
+    let mut worlds = Vec::new();
+    for entry in std::fs::read_dir(worlds_dir)? {
+        let path = entry?.path();
+        if !(path.join("level.dat").is_file() && path.join("db").is_dir()) {
+            continue;
+        }
+        let Some(folder) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        let name = std::fs::read_to_string(path.join("levelname.txt"))
+            .ok()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        worlds.push(WorldEntry { folder, name, path });
+    }
+    worlds.sort_by(|a, b| (&a.name, &a.folder).cmp(&(&b.name, &b.folder)));
+    Ok(worlds)
+}
+
+/// True when `path` is `dir` or lies inside it, comparing canonical paths.
+///
+/// False when either path cannot be canonicalized.
+pub fn is_inside(path: &Path, dir: &Path) -> bool {
+    match (path.canonicalize(), dir.canonicalize()) {
+        (Ok(p), Ok(d)) => p.starts_with(d),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A temporary folder, removed when dropped.
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new(tag: &str) -> Temp {
+            let dir =
+                std::env::temp_dir().join(format!("chunkray-bedrock-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Temp(dir)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fake_world(dir: &Path, name: Option<&str>) {
+        std::fs::create_dir_all(dir.join("db")).unwrap();
+        std::fs::write(dir.join("level.dat"), b"x").unwrap();
+        if let Some(n) = name {
+            std::fs::write(dir.join("levelname.txt"), format!("{n}\n")).unwrap();
+        }
+    }
+
+    #[test]
+    fn lists_worlds_sorted() {
+        let tmp = Temp::new("list");
+        fake_world(&tmp.0.join("bbb"), Some("Alpha"));
+        fake_world(&tmp.0.join("aaa"), None);
+        std::fs::create_dir_all(tmp.0.join("ccc").join("db")).unwrap();
+        std::fs::write(tmp.0.join("stray.txt"), b"x").unwrap();
+        let worlds = list_worlds(&tmp.0).unwrap();
+        let summary: Vec<(&str, Option<&str>)> = worlds
+            .iter()
+            .map(|w| (w.folder.as_str(), w.name.as_deref()))
+            .collect();
+        assert_eq!(summary, [("aaa", None), ("bbb", Some("Alpha"))]);
+        assert_eq!(worlds[1].path, tmp.0.join("bbb"));
+    }
+
+    #[test]
+    fn missing_folder_is_an_error() {
+        let tmp = Temp::new("list-missing");
+        assert!(list_worlds(&tmp.0.join("nope")).is_err());
+    }
+
+    #[test]
+    fn inside_checks() {
+        let tmp = Temp::new("inside");
+        let sub = tmp.0.join("a").join("b");
+        std::fs::create_dir_all(&sub).unwrap();
+        assert!(is_inside(&sub, &tmp.0));
+        assert!(!is_inside(&tmp.0, &sub));
+        assert!(!is_inside(&sub, &tmp.0.join("missing")));
+        assert!(!is_inside(&tmp.0.join("missing"), &tmp.0));
+    }
+}

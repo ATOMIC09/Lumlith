@@ -1,6 +1,14 @@
 //! Runs the built `chunkray` binary.
 
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
+       chunkray info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
+  <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
+  --worlds-dir <dir>    the worlds folder (default: the game's own folders)
+  --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
+";
 
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_chunkray"))
@@ -35,10 +43,7 @@ fn help_exits_zero() {
     for arg in ["help", "--help", "-h"] {
         let out = run(&[arg]);
         assert_eq!(out.status.code(), Some(0), "arg {arg}");
-        assert_eq!(
-            String::from_utf8(out.stdout).unwrap(),
-            "usage: chunkray info <world>\n  <world>  synthetic:demo\n"
-        );
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), USAGE);
     }
 }
 
@@ -49,6 +54,11 @@ fn bad_invocations_exit_one() {
     assert_fails_silently(&["info", "nope"]);
     assert_fails_silently(&["frobnicate"]);
     assert_fails_silently(&["info", "synthetic:demo", "extra"]);
+    assert_fails_silently(&["info", "synthetic:demo", "--bogus"]);
+    assert_fails_silently(&["info", "synthetic:demo", "--worlds-dir"]);
+    assert_fails_silently(&["worlds", "--bogus"]);
+    assert_fails_silently(&["worlds", "--snapshot-dir", "x"]);
+    assert_fails_silently(&["worlds", "extra"]);
 }
 
 #[test]
@@ -80,4 +90,132 @@ fn info_bedrock_world() {
     assert_eq!(out.status.code(), Some(0));
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.lines().any(|l| l.starts_with("total  ")), "{text}");
+}
+
+/// A temporary folder, removed when dropped.
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new(tag: &str) -> Temp {
+        let dir = std::env::temp_dir().join(format!("chunkray-cli-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Temp(dir)
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fake_world(dir: &Path, name: Option<&str>) {
+    std::fs::create_dir_all(dir.join("db")).unwrap();
+    std::fs::write(dir.join("level.dat"), b"x").unwrap();
+    if let Some(n) = name {
+        std::fs::write(dir.join("levelname.txt"), n).unwrap();
+    }
+}
+
+#[test]
+fn worlds_lists_a_folder() {
+    let tmp = Temp::new("worlds");
+    fake_world(
+        &tmp.0.join("idb"),
+        Some(
+            "Beta
+",
+        ),
+    );
+    fake_world(&tmp.0.join("ida"), None);
+    std::fs::create_dir_all(tmp.0.join("idc")).unwrap();
+    let out = run(&["worlds", "--worlds-dir", tmp.0.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "ida  (no name)
+idb  Beta
+2 worlds
+"
+    );
+}
+
+#[test]
+fn worlds_missing_folder_exits_one() {
+    let tmp = Temp::new("worlds-missing");
+    let missing = tmp.0.join("missing");
+    assert_fails_silently(&["worlds", "--worlds-dir", missing.to_str().unwrap()]);
+}
+
+/// Copies the files of a world that the reader needs.
+fn copy_world(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to.join("db")).unwrap();
+    for rel in ["level.dat", "levelname.txt"] {
+        if from.join(rel).is_file() {
+            std::fs::copy(from.join(rel), to.join(rel)).unwrap();
+        }
+    }
+    for entry in std::fs::read_dir(from.join("db")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::copy(entry.path(), to.join("db").join(entry.file_name())).unwrap();
+        }
+    }
+}
+
+/// The lines of `info` output that describe chunks.
+fn chunk_lines(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|l| {
+            !l.starts_with("world ") && !l.starts_with("name ") && !l.starts_with("source ")
+        })
+        .collect()
+}
+
+#[test]
+fn info_makes_a_snapshot_copy() {
+    let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
+        eprintln!("CHUNKRAY_DATA is not set; skipping");
+        return;
+    };
+    let source = Path::new(&data).join("test-blocks");
+    let tmp = Temp::new("snapshot");
+    let worlds_dir = tmp.0.join("worlds");
+    let snaps = tmp.0.join("snaps");
+    copy_world(&source, &worlds_dir.join("fakeid"));
+
+    let copied = run(&[
+        "info",
+        "fakeid",
+        "--snapshot-dir",
+        snaps.to_str().unwrap(),
+        "--worlds-dir",
+        worlds_dir.to_str().unwrap(),
+    ]);
+    assert_eq!(copied.status.code(), Some(0));
+    let copied = String::from_utf8(copied.stdout).unwrap();
+    assert!(
+        copied.contains(
+            "
+source  snapshot copy
+"
+        ),
+        "{copied}"
+    );
+    assert!(snaps.join("fakeid").join("level.dat").is_file());
+    assert!(!snaps.join("fakeid.tmp").exists());
+
+    let direct = run(&["info", source.to_str().unwrap()]);
+    assert_eq!(direct.status.code(), Some(0));
+    let direct = String::from_utf8(direct.stdout).unwrap();
+    assert!(
+        direct.contains(
+            "
+source  in place
+"
+        ),
+        "{direct}"
+    );
+    assert_eq!(chunk_lines(&copied), chunk_lines(&direct));
 }
