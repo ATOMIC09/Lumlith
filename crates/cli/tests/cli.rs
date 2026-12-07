@@ -5,9 +5,12 @@ use std::process::{Command, Output};
 
 const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
+  --dim <dim>           census: the dimension to count (default: all)
+  --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
 ";
 
 fn run(args: &[&str]) -> Output {
@@ -218,4 +221,35 @@ source  in place
         "{direct}"
     );
     assert_eq!(chunk_lines(&copied), chunk_lines(&direct));
+}
+
+#[test]
+fn census_bedrock_world() {
+    let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
+        eprintln!("CHUNKRAY_DATA is not set; skipping");
+        return;
+    };
+    let world = Path::new(&data).join("test-blocks");
+    let tmp = Temp::new("census");
+    let table = tmp.0.join("table.tsv");
+    let out = run(&[
+        "census",
+        world.to_str().unwrap(),
+        "--out",
+        table.to_str().unwrap(),
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.lines().any(|l| l.starts_with("blocks  ")), "{text}");
+    let file = std::fs::read_to_string(&table).unwrap();
+    assert!(file.starts_with("layer0\tlayer1\tstate\n"), "{file}");
+}
+
+#[test]
+fn census_needs_a_bedrock_world() {
+    let out = run(&["census", "synthetic:demo"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("census needs a Bedrock world"), "{err}");
 }

@@ -2,8 +2,10 @@
 
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use bedrock::BedrockWorld;
+use bedrock::census;
 use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
 use bedrock::snapshot::{default_snapshot_dir, snapshot_world};
 use world::{Dimension, SyntheticWorld, WorldSource};
@@ -11,9 +13,12 @@ use world::{Dimension, SyntheticWorld, WorldSource};
 const USAGE: &str = "\
 usage: chunkray worlds [--worlds-dir <dir>]
        chunkray info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
+  --dim <dim>           census: the dimension to count (default: all)
+  --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
 ";
 
 /// The command line after the command word.
@@ -22,17 +27,45 @@ struct Options {
     positional: Vec<String>,
     worlds_dir: Option<PathBuf>,
     snapshot_dir: Option<PathBuf>,
+    /// `--dim` for `census`: `None` means all dimensions.
+    dim: Option<Dimension>,
+    /// The `--dim` text (`all` when not given), for file names.
+    dim_name: &'static str,
+    out: Option<PathBuf>,
+}
+
+/// The command a command line is parsed for; it decides which options are allowed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Command {
+    Worlds,
+    Info,
+    Census,
 }
 
 /// Parses options (in any order) and positional arguments; `None` on a bad option.
-fn parse_options(args: &[&str], allow_snapshot_dir: bool) -> Option<Options> {
-    let mut opts = Options::default();
+fn parse_options(args: &[&str], command: Command) -> Option<Options> {
+    let mut opts = Options {
+        dim_name: "all",
+        ..Options::default()
+    };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match *arg {
             "--worlds-dir" => opts.worlds_dir = Some(PathBuf::from(iter.next()?)),
-            "--snapshot-dir" if allow_snapshot_dir => {
+            "--snapshot-dir" if command != Command::Worlds => {
                 opts.snapshot_dir = Some(PathBuf::from(iter.next()?));
+            }
+            "--dim" if command == Command::Census => {
+                (opts.dim, opts.dim_name) = match *iter.next()? {
+                    "all" => (None, "all"),
+                    "overworld" => (Some(Dimension::Overworld), "overworld"),
+                    "nether" => (Some(Dimension::Nether), "nether"),
+                    "end" => (Some(Dimension::End), "end"),
+                    _ => return None,
+                };
+            }
+            "--out" if command == Command::Census => {
+                opts.out = Some(PathBuf::from(iter.next()?));
             }
             a if a.starts_with("--") => return None,
             a => opts.positional.push(a.to_string()),
@@ -49,12 +82,16 @@ fn main() -> ExitCode {
             print!("{USAGE}");
             return ExitCode::SUCCESS;
         }
-        ["worlds", rest @ ..] => match parse_options(rest, false) {
+        ["worlds", rest @ ..] => match parse_options(rest, Command::Worlds) {
             Some(o) if o.positional.is_empty() => worlds(&o),
             _ => return usage_error(),
         },
-        ["info", rest @ ..] => match parse_options(rest, true) {
+        ["info", rest @ ..] => match parse_options(rest, Command::Info) {
             Some(o) if o.positional.len() == 1 => info(&o.positional[0], &o),
+            _ => return usage_error(),
+        },
+        ["census", rest @ ..] => match parse_options(rest, Command::Census) {
+            Some(o) if o.positional.len() == 1 => census_command(&o.positional[0], &o),
             _ => return usage_error(),
         },
         _ => return usage_error(),
@@ -228,5 +265,87 @@ fn info(spec: &str, opts: &Options) -> Result<String, String> {
         }
     }
     out.push_str(&format!("total  {}\n", count_text(total)));
+    Ok(out)
+}
+
+/// The name of the world folder, for file names.
+fn folder_name(spec: &str) -> String {
+    let path = Path::new(spec);
+    let full = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    full.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("world")
+        .to_string()
+}
+
+/// Builds the text printed by `chunkray census` and writes the state count table.
+fn census_command(spec: &str, opts: &Options) -> Result<String, String> {
+    let start = Instant::now();
+    let opened = open_world(spec, opts)?;
+    let OpenWorld::Bedrock(world, copied) = &opened else {
+        return Err("census needs a Bedrock world".to_string());
+    };
+    let open_time = start.elapsed().as_secs_f64();
+    let dims = match opts.dim {
+        Some(dim) => vec![dim],
+        None => world.dimensions(),
+    };
+
+    let scan_start = Instant::now();
+    let result = census::run(world, &dims).map_err(|e| e.to_string())?;
+    let scan_time = scan_start.elapsed().as_secs_f64();
+    let total_time = open_time + scan_time;
+
+    let out_path = opts.out.clone().unwrap_or_else(|| {
+        PathBuf::from("out").join(format!(
+            "census-{}-{}.tsv",
+            folder_name(spec),
+            opts.dim_name
+        ))
+    });
+    if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    std::fs::write(&out_path, census::table_text(&result))
+        .map_err(|e| format!("{}: {e}", out_path.display()))?;
+
+    let dim_names: Vec<&str> = dims.iter().map(|d| dimension_name(*d)).collect();
+    let (n0, n1) = (result.non_air(0), result.non_air(1));
+    let mut out = format!("world  {spec}\n");
+    out.push_str(&format!(
+        "source  {}\n",
+        if *copied { "snapshot copy" } else { "in place" }
+    ));
+    out.push_str(&format!("dimensions  {}\n", dim_names.join(", ")));
+    out.push_str(&format!(
+        "chunks  {} listed, {} with sub-chunks\n",
+        result.chunks, result.chunks_with_subchunks
+    ));
+    out.push_str(&format!(
+        "sub-chunks  {} decoded, {} bad, {} bad table blocks\n",
+        result.subchunks, result.bad_subchunks, result.bad_blocks
+    ));
+    out.push_str(&format!(
+        "blocks  layer 0 {n0} non-air, layer 1 {n1} non-air, total {}\n",
+        n0 + n1
+    ));
+    out.push_str(&format!(
+        "states  {} distinct (layer 0 non-air {}, layer 1 non-air {})\n",
+        result.distinct_states(),
+        result.distinct_non_air(0),
+        result.distinct_non_air(1)
+    ));
+    out.push_str(&format!(
+        "time  open {open_time:.2} s, scan {scan_time:.2} s, total {total_time:.2} s, {:.0} chunks/s\n",
+        result.chunks_with_subchunks as f64 / total_time.max(1e-9)
+    ));
+    out.push_str(&format!(
+        "table  {} ({} rows)\n",
+        out_path.display(),
+        result.states.len()
+    ));
+    for message in result.errors.iter().take(10) {
+        out.push_str(&format!("error  {message}\n"));
+    }
     Ok(out)
 }

@@ -1,5 +1,6 @@
 //! Read-only reader for Minecraft Bedrock worlds: NBT, `level.dat` and the world database.
 
+pub mod census;
 pub mod db;
 pub mod discover;
 pub mod key;
