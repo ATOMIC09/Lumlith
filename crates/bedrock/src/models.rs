@@ -1,6 +1,6 @@
 //! Families and models of Bedrock block states: which shape family a block name belongs to, and
 //! the model of a state in the families that are built so far (cubes, leaves, liquids, snow
-//! layers, carpets, paths and farmland).
+//! layers, carpets, paths, farmland and plants).
 //!
 //! Every other family gets the fallback model until its shapes are written.
 //!
@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use blocks::sheet::{Texture, View, draw_model};
 use blocks::{
-    Face, Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry,
-    TextureVariant, Tint,
+    Face, Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry, Rgb,
+    TextureVariant, Tint, crop, cross, model_of,
 };
 use world::{BlockState, PropValue};
 
@@ -45,7 +45,6 @@ const DOUBLE_PLANTS: &[&str] = &[
     "lilac",
     "tall_dry_grass",
     "pitcher_plant",
-    "small_dripleaf_block",
 ];
 
 const CROSS_PLANTS: &[&str] = &[
@@ -90,10 +89,6 @@ const CROSS_PLANTS: &[&str] = &[
     "cactus_flower",
     "bamboo_sapling",
     "web",
-    "fire",
-    "soul_fire",
-    "chain",
-    "iron_chain",
 ];
 
 const FLAT_COVERS: &[&str] = &[
@@ -180,6 +175,11 @@ const SPECIALS: &[&str] = &[
     "dropper",
     "piston",
     "sticky_piston",
+    "small_dripleaf_block",
+    "fire",
+    "soul_fire",
+    "chain",
+    "iron_chain",
 ];
 
 /// The name without a `minecraft:` prefix.
@@ -246,7 +246,6 @@ pub fn rule_family(name: &str) -> Option<Family> {
         || n.starts_with("cave_vines")
         || ends("_amethyst_bud")
         || is_coral(n)
-        || ends("_chain")
     {
         Family::CrossPlant
     } else if one_of(FLAT_COVERS) {
@@ -262,6 +261,7 @@ pub fn rule_family(name: &str) -> Option<Family> {
         || ends("_shelf")
         || (ends("_lantern") && n != "sea_lantern")
         || ends("lightning_rod")
+        || ends("_chain")
         || ends("_chest")
         || ends("shulker_box")
         || ends("_head")
@@ -346,6 +346,9 @@ pub fn build_with(
         }
         Family::Special if matches!(name, "farmland" | "grass_path") => {
             shaped(family, shaped_model(resolve, name, family, state))
+        }
+        Family::CrossPlant | Family::DoublePlant | Family::Crop => {
+            shaped(family, plant_model(resolve, name, family, state))
         }
         _ => ok(family, Model::fallback()),
     }
@@ -653,14 +656,207 @@ fn low_box(
         faces.push(Some(f));
     }
     Some(Model {
-        parts: vec![Part {
-            min: [0.0; 3],
-            max: [16.0, height, 16.0],
-            faces: faces.try_into().ok()?,
+        parts: vec![Part::boxed(
+            [0.0; 3],
+            [16.0, height, 16.0],
+            faces.try_into().ok()?,
             material,
-        }],
+        )],
         fallback: false,
     })
+}
+
+/// A texture slot and variant index chosen for a plant.
+struct Pick {
+    /// The face of the `blocks.json` entry whose variants are used.
+    slot: Face,
+    /// The variant index (clamped to the list; the first variant when it does not exist).
+    variant: usize,
+}
+
+impl Pick {
+    fn new(slot: Face, variant: usize) -> Pick {
+        Pick { slot, variant }
+    }
+}
+
+/// A Str property, if present.
+fn str_property<'a>(state: &'a BlockState, key: &str) -> Option<&'a str> {
+    match property(state, key) {
+        Some(PropValue::Str(s)) => Some(s),
+        _ => None,
+    }
+}
+
+/// A Bool property; false when missing or of another type.
+fn bool_property(state: &BlockState, key: &str) -> bool {
+    matches!(property(state, key), Some(PropValue::Bool(true)))
+}
+
+/// `growth * n / divisor` as an index below `n` (a negative growth counts as 0).
+fn growth_index(growth: i32, n: usize, divisor: usize) -> usize {
+    (growth.max(0) as usize * n / divisor).min(n.saturating_sub(1))
+}
+
+fn is_amethyst(name: &str) -> bool {
+    name == "amethyst_cluster" || name.ends_with("_amethyst_bud")
+}
+
+/// The face the `minecraft:block_face` property names; up when missing or unknown.
+fn block_face(state: &BlockState) -> Face {
+    match str_property(state, "minecraft:block_face") {
+        Some("down") => Face::Down,
+        Some("north") => Face::North,
+        Some("south") => Face::South,
+        Some("east") => Face::East,
+        Some("west") => Face::West,
+        _ => Face::Up,
+    }
+}
+
+/// The texture slot and variant of a plant state, by our own rules (see the task notes in the
+/// decisions log); `count` gives the number of variants of a slot, for the growth rules.
+fn plant_pick(name: &str, state: &BlockState, count: &dyn Fn(Face) -> usize) -> Pick {
+    let up = Pick::new(Face::Up, 0);
+    let growth = int_property(state, "growth", 0);
+    match name {
+        "tallgrass" => {
+            let index = match str_property(state, "tall_grass_type") {
+                Some("tall") => 1,
+                Some("fern") => 2,
+                Some("snow") => 3,
+                _ => 0,
+            };
+            Pick::new(Face::Up, index)
+        }
+        "seagrass" => Pick::new(
+            match str_property(state, "sea_grass_type") {
+                Some("double_bot") => Face::Down,
+                Some("double_top") => Face::North,
+                _ => Face::Up,
+            },
+            0,
+        ),
+        "kelp" => Pick::new(Face::North, 0),
+        "pointed_dripstone" => {
+            let slot = match str_property(state, "dripstone_thickness") {
+                Some("tip") => Face::North,
+                Some("frustum") => Face::Down,
+                Some("middle") => Face::South,
+                Some("merge") => Face::West,
+                _ => Face::Up,
+            };
+            // The lists are [hanging, standing].
+            Pick::new(slot, usize::from(!bool_property(state, "hanging")))
+        }
+        "cave_vines_body_with_berries" | "cave_vines_head_with_berries" => Pick::new(Face::Up, 1),
+        "mangrove_propagule" => Pick::new(Face::Up, usize::from(bool_property(state, "hanging"))),
+        "pale_hanging_moss" => Pick::new(Face::Up, usize::from(bool_property(state, "tip"))),
+        "sapling" => {
+            let kinds = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak"];
+            let index = str_property(state, "sapling_type")
+                .and_then(|t| kinds.iter().position(|k| *k == t))
+                .unwrap_or(0);
+            Pick::new(Face::Up, index)
+        }
+        "double_plant" | "tall_grass" | "large_fern" | "sunflower" | "lilac" | "rose_bush"
+        | "peony" | "tall_dry_grass" | "pitcher_plant" => {
+            let slot = if bool_property(state, "upper_block_bit") {
+                Face::Up
+            } else {
+                Face::Down
+            };
+            let kinds = ["sunflower", "syringa", "grass", "fern", "rose", "paeonia"];
+            let index = match str_property(state, "double_plant_type") {
+                Some(t) if name == "double_plant" => {
+                    kinds.iter().position(|k| *k == t).unwrap_or(0)
+                }
+                _ => 0,
+            };
+            Pick::new(slot, index)
+        }
+        "wheat" | "carrots" | "potatoes" | "beetroot" => {
+            Pick::new(Face::Up, growth_index(growth, count(Face::Up), 8))
+        }
+        "nether_wart" => {
+            let age = int_property(state, "age", 0);
+            Pick::new(Face::Up, growth_index(age, count(Face::Up), 4))
+        }
+        "torchflower_crop" => Pick::new(Face::Up, growth_index(growth, count(Face::Up), 8)),
+        "sweet_berry_bush" => Pick::new(
+            match growth {
+                ..=0 => Face::Down,
+                1 => Face::Up,
+                2 => Face::North,
+                _ => Face::South,
+            },
+            0,
+        ),
+        _ => up,
+    }
+}
+
+/// The tint of a plant state (first guesses, to be checked against screenshots).
+fn plant_tint(name: &str, state: &BlockState, variant: &TextureVariant) -> Tint {
+    let grass = match name {
+        "short_grass" | "fern" | "tall_grass" | "large_fern" | "reeds" | "bush" => true,
+        "tallgrass" => str_property(state, "tall_grass_type") != Some("snow"),
+        "double_plant" => matches!(
+            str_property(state, "double_plant_type"),
+            Some("grass" | "fern")
+        ),
+        _ => false,
+    };
+    if grass {
+        return Tint::Grass;
+    }
+    if matches!(name, "melon_stem" | "pumpkin_stem") {
+        let g = int_property(state, "growth", 0).clamp(0, 7) as u8;
+        return Tint::Fixed(Rgb([g * 32, 255 - g * 8, g * 4]));
+    }
+    variant.tint.map_or(Tint::None, Tint::Fixed)
+}
+
+/// The model of a plant state (cross, crop or double plant); `None` when its textures fail to
+/// resolve or the chosen slot has no variant.
+fn plant_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    name: &str,
+    family: Family,
+    state: &BlockState,
+) -> Option<Model> {
+    let entry = resolve(name).ok()?;
+    let count = |face: Face| entry.textures.face(face).variants.len();
+    let pick = plant_pick(name, state, &count);
+    let texture = entry.textures.face(pick.slot);
+    let variant = texture
+        .variants
+        .get(pick.variant)
+        .or_else(|| texture.variants.first())?;
+    let mut face = ModelFace::new(variant.image.clone());
+    face.tint = plant_tint(name, state, variant);
+    face.isotropic = texture.isotropic;
+    let material = Material::plain(Opacity::Cutout);
+    if family == Family::Crop
+        && matches!(
+            name,
+            "wheat" | "carrots" | "potatoes" | "beetroot" | "nether_wart"
+        )
+    {
+        return Some(model_of(crop(&face), material));
+    }
+    let height = if matches!(name, "melon_stem" | "pumpkin_stem") {
+        let growth = int_property(state, "growth", 0).clamp(0, 7);
+        2.0 * (growth + 1) as f32
+    } else {
+        16.0
+    };
+    let model = model_of(cross(height, &face), material);
+    if is_amethyst(name) {
+        model.turned_up(block_face(state))
+    } else {
+        Some(model)
+    }
 }
 
 /// One census state with its model.
@@ -1023,7 +1219,7 @@ pub fn sheet_with(
     let mut cache: HashMap<String, Option<Texture>> = HashMap::new();
     for row in &chosen {
         for part in &registry.get(row.model).parts {
-            for face in part.faces.iter().flatten() {
+            for face in part.model_faces() {
                 if !face.image.is_empty() && !cache.contains_key(&face.image) {
                     cache.insert(face.image.clone(), texture(&face.image));
                 }
@@ -1087,7 +1283,7 @@ mod tests {
     use crate::blockdata::{FaceForm, Resolution};
     use crate::census::PairCount;
     use crate::census::StateCount;
-    use blocks::{BlockTextures, FaceTexture, Rgb};
+    use blocks::{BlockTextures, FaceTexture, Rgb, Shape};
 
     fn variant(image: &str) -> TextureVariant {
         TextureVariant {
@@ -1134,11 +1330,27 @@ mod tests {
         build_with(&|_| Ok(e.clone()), state)
     }
 
+    /// The corners and faces of a box part.
+    fn box_of(p: &Part) -> ([f32; 3], [f32; 3], &[Option<ModelFace>; 6]) {
+        match &p.shape {
+            Shape::Box { min, max, faces } => (*min, *max, faces),
+            Shape::Quad { .. } => panic!("expected a box"),
+        }
+    }
+
+    fn min_of(p: &Part) -> [f32; 3] {
+        box_of(p).0
+    }
+
+    fn max_of(p: &Part) -> [f32; 3] {
+        box_of(p).1
+    }
+
     /// The image names (without the folder) and rotations of the six faces of a cube.
     fn shown(built: &Built) -> Vec<(String, u16)> {
         assert_eq!(built.model.parts.len(), 1);
-        built.model.parts[0]
-            .faces
+        box_of(&built.model.parts[0])
+            .2
             .iter()
             .map(|f| {
                 let f = f.as_ref().unwrap();
@@ -1191,8 +1403,12 @@ mod tests {
             ("large_amethyst_bud", Family::CrossPlant),
             ("tube_coral", Family::CrossPlant),
             ("dead_horn_coral_fan", Family::CrossPlant),
-            ("iron_chain", Family::CrossPlant),
-            ("copper_chain", Family::CrossPlant),
+            ("iron_chain", Family::Special),
+            ("copper_chain", Family::Special),
+            ("chain", Family::Special),
+            ("fire", Family::Special),
+            ("soul_fire", Family::Special),
+            ("small_dripleaf_block", Family::Special),
             ("vine", Family::FlatCover),
             ("ladder", Family::FlatCover),
             ("tube_coral_wall_fan", Family::WallFan),
@@ -1287,7 +1503,7 @@ mod tests {
         let part = &b.model.parts[0];
         assert_eq!(part.material.opacity, Opacity::Opaque);
         for face in Face::ALL {
-            let f = part.faces[face.index()].as_ref().unwrap();
+            let f = face_of(part, face);
             assert_eq!(f.cull, Some(face));
             assert_eq!(f.uv, [0.0, 0.0, 16.0, 16.0]);
             assert_eq!(f.tint, Tint::None);
@@ -1410,7 +1626,7 @@ mod tests {
             assert_eq!(b.family, Family::Leaves, "{name}");
             let part = &b.model.parts[0];
             assert_eq!(part.material.opacity, Opacity::Cutout, "{name}");
-            for f in part.faces.iter().flatten() {
+            for f in part.model_faces() {
                 assert_eq!(f.tint, tint, "{name}");
             }
         }
@@ -1447,8 +1663,8 @@ mod tests {
         e.textures.faces[Face::North.index()].variants[0].overlay = Some(Rgb([4, 5, 6]));
         e.textures.faces[Face::East.index()].variants[0].tint = Some(Rgb([7, 8, 9]));
         let grass = build(&st("grass_block", vec![]), e.clone());
-        let faces = &grass.model.parts[0].faces;
-        let face = |f: Face| faces[f.index()].as_ref().unwrap();
+        let part = &grass.model.parts[0];
+        let face = |f: Face| face_of(part, f);
         assert_eq!(face(Face::Up).tint, Tint::Grass);
         assert_eq!(face(Face::North).tint, Tint::Grass);
         assert_eq!(face(Face::North).overlay, Some(Rgb([4, 5, 6])));
@@ -1458,9 +1674,7 @@ mod tests {
 
         // Another block: the up face is only tinted by its own fixed colour.
         let other = build(&st("stone", vec![]), e);
-        let up = other.model.parts[0].faces[Face::Up.index()]
-            .as_ref()
-            .unwrap();
+        let up = face_of(&other.model.parts[0], Face::Up);
         assert_eq!(up.tint, Tint::Fixed(Rgb([1, 2, 3])));
     }
 
@@ -1531,7 +1745,7 @@ mod tests {
     }
 
     fn face_of(p: &Part, face: Face) -> &ModelFace {
-        p.faces[face.index()].as_ref().unwrap()
+        box_of(p).2[face.index()].as_ref().unwrap()
     }
 
     fn near(a: f32, b: f32) -> bool {
@@ -1544,10 +1758,10 @@ mod tests {
             let b = build(&depth(n), entry(IMAGES));
             assert_eq!(b.family, Family::Liquid);
             let p = part(&b);
-            assert_eq!(p.min, [0.0; 3]);
-            assert_eq!(p.max[0], 16.0);
-            assert_eq!(p.max[2], 16.0);
-            p.max[1]
+            assert_eq!(min_of(p), [0.0; 3]);
+            assert_eq!(max_of(p)[0], 16.0);
+            assert_eq!(max_of(p)[2], 16.0);
+            max_of(p)[1]
         };
         assert!(near(height(0), 128.0 / 9.0));
         assert!(near(height(3), 80.0 / 9.0));
@@ -1556,7 +1770,7 @@ mod tests {
         assert_eq!(height(15), 16.0);
         // No property: a source.
         let b = build(&st("water", vec![]), entry(IMAGES));
-        assert!(near(part(&b).max[1], 128.0 / 9.0));
+        assert!(near(max_of(part(&b))[1], 128.0 / 9.0));
     }
 
     #[test]
@@ -1569,7 +1783,7 @@ mod tests {
         }
         assert_eq!(face_of(p, Face::Up).uv, [0.0, 0.0, 16.0, 16.0]);
         assert_eq!(face_of(p, Face::Down).uv, [0.0, 0.0, 16.0, 16.0]);
-        let h = p.max[1];
+        let h = max_of(p)[1];
         assert_eq!(face_of(p, Face::North).uv, [0.0, 16.0 - h, 16.0, 16.0]);
 
         let full = build(&depth(8), entry(IMAGES));
@@ -1585,7 +1799,7 @@ mod tests {
             assert_eq!(p.material.opacity, Opacity::Blend, "{name}");
             assert_eq!(p.material.medium, Medium::Water, "{name}");
             assert_eq!(p.material.emission, 0.0);
-            assert!(p.faces.iter().flatten().all(|f| f.tint == Tint::Water));
+            assert!(p.model_faces().all(|f| f.tint == Tint::Water));
         }
         for name in ["lava", "flowing_lava"] {
             let b = build(&st(name, vec![]), entry(IMAGES));
@@ -1593,7 +1807,7 @@ mod tests {
             assert_eq!(p.material.opacity, Opacity::Opaque, "{name}");
             assert_eq!(p.material.medium, Medium::Lava, "{name}");
             assert_eq!(p.material.emission, 0.0);
-            assert!(p.faces.iter().flatten().all(|f| f.tint == Tint::None));
+            assert!(p.model_faces().all(|f| f.tint == Tint::None));
         }
     }
 
@@ -1639,7 +1853,7 @@ mod tests {
         };
         let low = snow(0);
         let p = part(&low);
-        assert_eq!(p.max, [16.0, 2.0, 16.0]);
+        assert_eq!(max_of(p), [16.0, 2.0, 16.0]);
         assert_eq!(p.material.opacity, Opacity::Opaque);
         assert_eq!(face_of(p, Face::Up).cull, None);
         assert_eq!(face_of(p, Face::Down).cull, Some(Face::Down));
@@ -1647,9 +1861,9 @@ mod tests {
         assert_eq!(face_of(p, Face::North).uv, [0.0, 14.0, 16.0, 16.0]);
         let full = snow(7);
         let p = part(&full);
-        assert_eq!(p.max, [16.0, 16.0, 16.0]);
+        assert_eq!(max_of(p), [16.0, 16.0, 16.0]);
         assert_eq!(face_of(p, Face::Up).cull, Some(Face::Up));
-        assert_eq!(part(&snow(3)).max[1], 8.0);
+        assert_eq!(max_of(part(&snow(3)))[1], 8.0);
     }
 
     #[test]
@@ -1658,7 +1872,7 @@ mod tests {
             let b = build(&st(name, vec![]), entry(IMAGES));
             assert_eq!(b.family, Family::Carpet, "{name}");
             let p = part(&b);
-            assert_eq!(p.max, [16.0, 1.0, 16.0], "{name}");
+            assert_eq!(max_of(p), [16.0, 1.0, 16.0], "{name}");
             assert_eq!(p.material.opacity, Opacity::Opaque);
             assert_eq!(face_of(p, Face::Down).cull, Some(Face::Down));
             for face in [Face::Up, Face::North, Face::South, Face::East, Face::West] {
@@ -1695,7 +1909,7 @@ mod tests {
             e,
         );
         let p = part(&b);
-        assert_eq!(p.max, [16.0, 15.0, 16.0]);
+        assert_eq!(max_of(p), [16.0, 15.0, 16.0]);
         assert_eq!(face_of(p, Face::Up).cull, None);
         assert_eq!(face_of(p, Face::West).cull, Some(Face::West));
         assert_eq!(face_of(p, Face::Down).cull, Some(Face::Down));
@@ -1703,7 +1917,7 @@ mod tests {
 
         let b = build(&st("grass_path", vec![]), entry(IMAGES));
         assert_eq!(b.family, Family::Special);
-        assert_eq!(part(&b).max, [16.0, 15.0, 16.0]);
+        assert_eq!(max_of(part(&b)), [16.0, 15.0, 16.0]);
         assert_eq!(part(&b).material.opacity, Opacity::Opaque);
         // Other special blocks are still fallback.
         assert!(build(&st("chest", vec![]), entry(IMAGES)).model.fallback);
@@ -1718,7 +1932,7 @@ mod tests {
         };
         let pairs = vec![
             pair("stone", "water", 10),
-            pair("water", "poppy", 4),
+            pair("water", "chest", 4),
             pair("water", "water", 2),
         ];
         let rows = pair_rows_with(&|_| Ok(entry(IMAGES)), &pairs);
@@ -1740,7 +1954,7 @@ mod tests {
             pairs_table_text(&rows),
             "layer0\tlayer1\tcells\tkind\n\
              minecraft:stone\tminecraft:water\t10\tmodel\n\
-             minecraft:water\tminecraft:poppy\t4\tfallback\n\
+             minecraft:water\tminecraft:chest\t4\tfallback\n\
              minecraft:water\tminecraft:water\t2\tmodel\n"
         );
         assert_eq!(rows, pair_rows_with(&|_| Ok(entry(IMAGES)), &pairs));
@@ -1811,5 +2025,375 @@ mod tests {
         assert!(sheet_with(&rows, &registry, &bad, 64, &load).is_err());
         let none = SheetSelection::Name("missing".into());
         assert!(sheet_with(&rows, &registry, &none, 64, &load).is_err());
+    }
+
+    /// An entry whose faces have the given variants (other faces: one variant named after them).
+    fn plant_entry(lists: &[(Face, Vec<&str>)]) -> ResolvedBlock {
+        let mut e = entry(IMAGES);
+        for (face, names) in lists {
+            e.textures.faces[face.index()].variants = names.iter().map(|n| variant(n)).collect();
+        }
+        e
+    }
+
+    /// The face of a quad part.
+    fn quad_face(p: &Part) -> &ModelFace {
+        match &p.shape {
+            Shape::Quad { face, .. } => face,
+            Shape::Box { .. } => panic!("expected a quad"),
+        }
+    }
+
+    fn quad_corners(p: &Part) -> [[f32; 3]; 4] {
+        match &p.shape {
+            Shape::Quad { corners, .. } => *corners,
+            Shape::Box { .. } => panic!("expected a quad"),
+        }
+    }
+
+    /// The image (without the folder) every quad of a plant model shows; they must agree.
+    fn plant_image(b: &Built) -> String {
+        assert!(!b.model.fallback);
+        let images: Vec<String> = b
+            .model
+            .parts
+            .iter()
+            .map(|p| {
+                quad_face(p)
+                    .image
+                    .trim_start_matches("textures/blocks/")
+                    .to_string()
+            })
+            .collect();
+        assert!(images.windows(2).all(|w| w[0] == w[1]));
+        images[0].clone()
+    }
+
+    fn plant(name: &str, props: Vec<(&str, PropValue)>, e: &ResolvedBlock) -> Built {
+        build(&st(name, props), e.clone())
+    }
+
+    #[test]
+    fn plants_are_cutout_crosses() {
+        let b = plant("poppy", vec![], &entry(IMAGES));
+        assert_eq!(b.family, Family::CrossPlant);
+        assert!(!b.error);
+        assert_eq!(b.model.parts.len(), 2);
+        assert_eq!(plant_image(&b), "up");
+        for p in &b.model.parts {
+            assert_eq!(p.material, Material::plain(Opacity::Cutout));
+            assert_eq!(quad_face(p).cull, None);
+            assert_eq!(quad_face(p).tint, Tint::None);
+        }
+        assert_eq!(quad_corners(&b.model.parts[0])[0], [0.8, 16.0, 0.8]);
+        // A plant without textures is a build error, not a silent fallback.
+        let b = build_with(&|_| Err(TextureError::NoTextures), &st("poppy", vec![]));
+        assert!(b.model.fallback && b.error);
+    }
+
+    #[test]
+    fn tallgrass_type_picks_the_variant() {
+        let e = plant_entry(&[(Face::Up, vec!["a", "b", "c", "d"])]);
+        let image = |t: &str| plant_image(&plant("tallgrass", vec![("tall_grass_type", s(t))], &e));
+        assert_eq!(image("default"), "a");
+        assert_eq!(image("tall"), "b");
+        assert_eq!(image("fern"), "c");
+        assert_eq!(image("snow"), "d");
+        assert_eq!(plant_image(&plant("tallgrass", vec![], &e)), "a");
+    }
+
+    #[test]
+    fn seagrass_slots() {
+        let image = |t: &str| {
+            plant_image(&plant(
+                "seagrass",
+                vec![("sea_grass_type", s(t))],
+                &entry(IMAGES),
+            ))
+        };
+        assert_eq!(image("default"), "up");
+        assert_eq!(image("double_bot"), "down");
+        assert_eq!(image("double_top"), "north");
+        let kelp = plant(
+            "kelp",
+            vec![("kelp_age", PropValue::Int(3))],
+            &entry(IMAGES),
+        );
+        assert_eq!(plant_image(&kelp), "north");
+    }
+
+    #[test]
+    fn dripstone_slot_and_hanging_index() {
+        let lists: Vec<(Face, Vec<&str>)> = Face::ALL
+            .iter()
+            .map(|f| {
+                let (h, st) = match f {
+                    Face::Up => ("up_h", "up_s"),
+                    Face::Down => ("down_h", "down_s"),
+                    Face::North => ("north_h", "north_s"),
+                    Face::South => ("south_h", "south_s"),
+                    Face::East => ("east_h", "east_s"),
+                    Face::West => ("west_h", "west_s"),
+                };
+                (*f, vec![h, st])
+            })
+            .collect();
+        let e = plant_entry(&lists);
+        let image = |t: &str, hanging: bool| {
+            plant_image(&plant(
+                "pointed_dripstone",
+                vec![
+                    ("dripstone_thickness", s(t)),
+                    ("hanging", PropValue::Bool(hanging)),
+                ],
+                &e,
+            ))
+        };
+        assert_eq!(image("tip", true), "north_h");
+        assert_eq!(image("tip", false), "north_s");
+        assert_eq!(image("base", true), "up_h");
+        assert_eq!(image("frustum", false), "down_s");
+        assert_eq!(image("middle", true), "south_h");
+        assert_eq!(image("merge", false), "west_s");
+    }
+
+    #[test]
+    fn cave_vines_berries_and_other_picks() {
+        let e = plant_entry(&[(Face::Up, vec!["plain", "berries"])]);
+        let image =
+            |name: &str, props: Vec<(&str, PropValue)>| plant_image(&plant(name, props, &e));
+        let age = || vec![("growing_plant_age", PropValue::Int(4))];
+        assert_eq!(image("cave_vines", age()), "plain");
+        assert_eq!(image("cave_vines_body_with_berries", age()), "berries");
+        assert_eq!(image("cave_vines_head_with_berries", age()), "berries");
+        assert_eq!(image("weeping_vines", vec![]), "plain");
+        let hanging = |h| vec![("hanging", PropValue::Bool(h))];
+        assert_eq!(image("mangrove_propagule", hanging(true)), "berries");
+        assert_eq!(image("mangrove_propagule", hanging(false)), "plain");
+        assert_eq!(
+            image("pale_hanging_moss", vec![("tip", PropValue::Bool(true))]),
+            "berries"
+        );
+        assert_eq!(
+            image("pale_hanging_moss", vec![("tip", PropValue::Bool(false))]),
+            "plain"
+        );
+        assert_eq!(image("pale_hanging_moss", vec![]), "plain");
+        let sapling = |t: &str| {
+            let e = plant_entry(&[(Face::Up, vec!["o", "s", "b", "j", "a", "d"])]);
+            plant_image(&plant("sapling", vec![("sapling_type", s(t))], &e))
+        };
+        assert_eq!(sapling("oak"), "o");
+        assert_eq!(sapling("birch"), "b");
+        assert_eq!(sapling("dark_oak"), "d");
+        assert_eq!(sapling("nonsense"), "o");
+    }
+
+    #[test]
+    fn double_plants_top_bottom_and_type() {
+        let e = plant_entry(&[
+            (
+                Face::Up,
+                vec!["top0", "top1", "top2", "top3", "top4", "top5"],
+            ),
+            (
+                Face::Down,
+                vec!["bot0", "bot1", "bot2", "bot3", "bot4", "bot5"],
+            ),
+        ]);
+        let image = |name: &str, upper: bool, kind: Option<&str>| {
+            let mut props = vec![("upper_block_bit", PropValue::Bool(upper))];
+            if let Some(k) = kind {
+                props.push(("double_plant_type", s(k)));
+            }
+            let b = plant(name, props, &e);
+            assert_eq!(b.family, Family::DoublePlant);
+            plant_image(&b)
+        };
+        assert_eq!(image("tall_grass", true, None), "top0");
+        assert_eq!(image("tall_grass", false, None), "bot0");
+        assert_eq!(image("double_plant", true, Some("sunflower")), "top0");
+        assert_eq!(image("double_plant", false, Some("syringa")), "bot1");
+        assert_eq!(image("double_plant", true, Some("grass")), "top2");
+        assert_eq!(image("double_plant", false, Some("fern")), "bot3");
+        assert_eq!(image("double_plant", true, Some("rose")), "top4");
+        assert_eq!(image("double_plant", false, Some("paeonia")), "bot5");
+        // The type only matters for the old combined name.
+        assert_eq!(image("lilac", true, Some("fern")), "top0");
+    }
+
+    #[test]
+    fn crop_growth_indices_and_shape() {
+        let eight: Vec<&str> = vec!["g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7"];
+        let e = plant_entry(&[(Face::Up, eight)]);
+        for growth in 0..8 {
+            let b = plant("wheat", vec![("growth", PropValue::Int(growth))], &e);
+            assert_eq!(b.family, Family::Crop);
+            assert_eq!(plant_image(&b), format!("g{growth}"));
+        }
+        let b = plant("wheat", vec![("growth", PropValue::Int(7))], &e);
+        assert_eq!(b.model.parts.len(), 4);
+        assert_eq!(quad_corners(&b.model.parts[0])[0], [4.0, 16.0, 0.0]);
+
+        let e = plant_entry(&[(Face::Up, vec!["c0", "c1", "c2", "c3"])]);
+        let carrots =
+            |g: i32| plant_image(&plant("carrots", vec![("growth", PropValue::Int(g))], &e));
+        assert_eq!(
+            [0, 1, 2, 3, 4, 5, 6, 7].map(carrots),
+            ["c0", "c0", "c1", "c1", "c2", "c2", "c3", "c3"]
+        );
+        // Beyond the range: the last variant; below it: the first.
+        assert_eq!(carrots(12), "c3");
+        assert_eq!(carrots(-1), "c0");
+    }
+
+    #[test]
+    fn nether_wart_age() {
+        let e = plant_entry(&[(Face::Up, vec!["w0", "w1", "w2"])]);
+        let wart = |a: i32| {
+            let b = plant("nether_wart", vec![("age", PropValue::Int(a))], &e);
+            assert_eq!(b.family, Family::Crop);
+            assert_eq!(b.model.parts.len(), 4);
+            plant_image(&b)
+        };
+        assert_eq!([0, 1, 2, 3].map(wart), ["w0", "w0", "w1", "w2"]);
+    }
+
+    #[test]
+    fn sweet_berry_bush_slot() {
+        let image = |g: i32| {
+            let b = plant(
+                "sweet_berry_bush",
+                vec![("growth", PropValue::Int(g))],
+                &entry(IMAGES),
+            );
+            assert_eq!(b.model.parts.len(), 2);
+            plant_image(&b)
+        };
+        assert_eq!(
+            [0, 1, 2, 3, 7].map(image),
+            ["down", "up", "north", "south", "south"]
+        );
+    }
+
+    #[test]
+    fn stems_grow_and_tint() {
+        for name in ["melon_stem", "pumpkin_stem"] {
+            let stem = |g: i32| plant(name, vec![("growth", PropValue::Int(g))], &entry(IMAGES));
+            let b = stem(0);
+            assert_eq!(b.family, Family::Crop);
+            let corners = quad_corners(&b.model.parts[0]);
+            assert_eq!((corners[0][1], corners[3][1]), (2.0, 0.0));
+            assert_eq!(quad_face(&b.model.parts[0]).uv, [0.0, 14.0, 16.0, 16.0]);
+            assert_eq!(
+                quad_face(&b.model.parts[0]).tint,
+                Tint::Fixed(Rgb([0, 255, 0]))
+            );
+            let b = stem(3);
+            assert_eq!(quad_corners(&b.model.parts[1])[0][1], 8.0);
+            assert_eq!(
+                quad_face(&b.model.parts[1]).tint,
+                Tint::Fixed(Rgb([96, 231, 12]))
+            );
+            let b = stem(7);
+            assert_eq!(quad_corners(&b.model.parts[0])[0][1], 16.0);
+            assert_eq!(
+                quad_face(&b.model.parts[0]).tint,
+                Tint::Fixed(Rgb([224, 199, 28]))
+            );
+        }
+    }
+
+    #[test]
+    fn torchflower_crop_growth() {
+        let e = plant_entry(&[(Face::Up, vec!["t0", "t1"])]);
+        let image = |g: i32| {
+            let b = plant("torchflower_crop", vec![("growth", PropValue::Int(g))], &e);
+            assert_eq!(b.model.parts.len(), 2);
+            plant_image(&b)
+        };
+        assert_eq!([0, 3, 4, 7].map(image), ["t0", "t0", "t1", "t1"]);
+    }
+
+    #[test]
+    fn amethyst_points_along_its_face() {
+        let bud = |face: &str| {
+            let b = plant(
+                "small_amethyst_bud",
+                vec![("minecraft:block_face", s(face))],
+                &entry(IMAGES),
+            );
+            assert_eq!(b.family, Family::CrossPlant);
+            b
+        };
+        // Up: the tip of the first quad is at y 16; down: at y 0; north: at z 0.
+        let first = |b: &Built| quad_corners(&b.model.parts[0])[0];
+        assert_eq!(first(&bud("up")), [0.8, 16.0, 0.8]);
+        let down = first(&bud("down"));
+        assert!((down[1] - 0.0).abs() < 1e-4 && (down[2] - 15.2).abs() < 1e-4);
+        let n = bud("north");
+        assert!(first(&n)[2].abs() < 1e-4);
+        for (face, axis, at) in [("south", 2, 16.0), ("east", 0, 16.0), ("west", 0, 0.0)] {
+            let c = first(&bud(face));
+            assert!((c[axis] - at).abs() < 1e-4, "{face}");
+        }
+        let cluster = plant(
+            "amethyst_cluster",
+            vec![("minecraft:block_face", s("down"))],
+            &entry(IMAGES),
+        );
+        assert!((quad_corners(&cluster.model.parts[0])[0][1]).abs() < 1e-4);
+    }
+
+    #[test]
+    fn grass_tints() {
+        let tint = |name: &str, props: Vec<(&str, PropValue)>| {
+            let b = plant(name, props, &entry(IMAGES));
+            assert!(!b.model.fallback, "{name}");
+            quad_face(&b.model.parts[0]).tint
+        };
+        for name in [
+            "short_grass",
+            "fern",
+            "tall_grass",
+            "large_fern",
+            "reeds",
+            "bush",
+        ] {
+            assert_eq!(tint(name, vec![]), Tint::Grass, "{name}");
+        }
+        for t in ["default", "tall", "fern"] {
+            assert_eq!(
+                tint("tallgrass", vec![("tall_grass_type", s(t))]),
+                Tint::Grass,
+                "{t}"
+            );
+        }
+        assert_eq!(
+            tint("tallgrass", vec![("tall_grass_type", s("snow"))]),
+            Tint::None
+        );
+        for (t, expected) in [
+            ("grass", Tint::Grass),
+            ("fern", Tint::Grass),
+            ("sunflower", Tint::None),
+            ("rose", Tint::None),
+        ] {
+            assert_eq!(
+                tint("double_plant", vec![("double_plant_type", s(t))]),
+                expected,
+                "{t}"
+            );
+        }
+        assert_eq!(tint("poppy", vec![]), Tint::None);
+        assert_eq!(tint("lilac", vec![]), Tint::None);
+        // A variant with its own colour gives a fixed tint.
+        let mut e = entry(IMAGES);
+        e.textures.faces[Face::Up.index()].variants[0].tint = Some(Rgb([9, 8, 7]));
+        let b = plant("poppy", vec![], &e);
+        assert_eq!(
+            quad_face(&b.model.parts[0]).tint,
+            Tint::Fixed(Rgb([9, 8, 7]))
+        );
     }
 }

@@ -115,17 +115,72 @@ impl ModelFace {
     }
 }
 
-/// An axis-aligned box of a model; later tasks add other shapes.
+/// The geometry of one part.
+// Models are built once per distinct state, so the size of the box variant does not matter.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shape {
+    /// An axis-aligned box.
+    Box {
+        /// The low corner, in 1/16 block (0 to 16).
+        min: [f32; 3],
+        /// The high corner, in 1/16 block (0 to 16).
+        max: [f32; 3],
+        /// The faces in [`Face::ALL`] order; `None` means no face there.
+        faces: [Option<ModelFace>; 6],
+    },
+    /// One flat quad, visible from both sides (from the back its image is seen mirrored).
+    Quad {
+        /// The corners in 1/16 block, in the order top-left, top-right, bottom-right,
+        /// bottom-left as seen from the front side. The front side is the one from which that
+        /// order runs clockwise.
+        corners: [[f32; 3]; 4],
+        /// The face; its `cull` is always `None`. The image `u` runs from the first corner to
+        /// the second and `v` from the first to the fourth.
+        face: ModelFace,
+    },
+}
+
+/// One part of a model: a shape and what it is made of.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
-    /// The low corner, in 1/16 block (0 to 16).
-    pub min: [f32; 3],
-    /// The high corner, in 1/16 block (0 to 16).
-    pub max: [f32; 3],
-    /// The faces in [`Face::ALL`] order; `None` means no face there.
-    pub faces: [Option<ModelFace>; 6],
-    /// What the box is made of.
+    /// The geometry.
+    pub shape: Shape,
+    /// What the part is made of.
     pub material: Material,
+}
+
+impl Part {
+    /// A box part.
+    pub fn boxed(
+        min: [f32; 3],
+        max: [f32; 3],
+        faces: [Option<ModelFace>; 6],
+        material: Material,
+    ) -> Part {
+        Part {
+            shape: Shape::Box { min, max, faces },
+            material,
+        }
+    }
+
+    /// A quad part; the face's `cull` is cleared.
+    pub fn quad(corners: [[f32; 3]; 4], mut face: ModelFace, material: Material) -> Part {
+        face.cull = None;
+        Part {
+            shape: Shape::Quad { corners, face },
+            material,
+        }
+    }
+
+    /// The faces of the part: up to six for a box, one for a quad.
+    pub fn model_faces(&self) -> impl Iterator<Item = &ModelFace> {
+        let (boxed, quad) = match &self.shape {
+            Shape::Box { faces, .. } => (Some(faces), None),
+            Shape::Quad { face, .. } => (None, Some(face)),
+        };
+        boxed.into_iter().flatten().flatten().chain(quad)
+    }
 }
 
 /// A full block from six faces (in [`Face::ALL`] order); each face is culled by its own direction.
@@ -136,12 +191,72 @@ pub fn cube_part(faces: [ModelFace; 6], material: Material) -> Part {
         i += 1;
         Some(f)
     });
-    Part {
-        min: [0.0; 3],
-        max: [16.0; 3],
-        faces,
-        material,
+    Part::boxed([0.0; 3], [16.0; 3], faces, material)
+}
+
+/// The corners of a vertical quad from (`x0`, `z0`) to (`x1`, `z1`), from y 0 to `height`.
+fn vertical_quad(x0: f32, z0: f32, x1: f32, z1: f32, height: f32, face: &ModelFace) -> Shape {
+    // For a height below 16 the quad shows the lower part of the image.
+    let mut face = face.clone();
+    face.cull = None;
+    if height < 16.0 {
+        face.uv = [face.uv[0], 16.0 - height, face.uv[2], 16.0];
     }
+    Shape::Quad {
+        corners: [
+            [x0, height, z0],
+            [x1, height, z1],
+            [x1, 0.0, z1],
+            [x0, 0.0, z0],
+        ],
+        face,
+    }
+}
+
+/// Two vertical quads along the diagonals of the block (corners at 0.8 and 15.2), from y 0 to
+/// `height`; for a height below 16 each shows the lower part of the image.
+pub fn cross(height: f32, face: &ModelFace) -> [Shape; 2] {
+    [
+        vertical_quad(0.8, 0.8, 15.2, 15.2, height, face),
+        vertical_quad(0.8, 15.2, 15.2, 0.8, height, face),
+    ]
+}
+
+/// Four vertical quads, 16 high: two at x = 4 and x = 12 spanning z 0 to 16, two at z = 4 and
+/// z = 12 spanning x 0 to 16.
+pub fn crop(face: &ModelFace) -> [Shape; 4] {
+    [
+        vertical_quad(4.0, 0.0, 4.0, 16.0, 16.0, face),
+        vertical_quad(12.0, 0.0, 12.0, 16.0, 16.0, face),
+        vertical_quad(0.0, 4.0, 16.0, 4.0, 16.0, face),
+        vertical_quad(0.0, 12.0, 16.0, 12.0, 16.0, face),
+    ]
+}
+
+/// A model of the given shapes, all of one material.
+pub fn model_of(shapes: impl IntoIterator<Item = Shape>, material: Material) -> Model {
+    Model {
+        parts: shapes
+            .into_iter()
+            .map(|shape| Part { shape, material })
+            .collect(),
+        fallback: false,
+    }
+}
+
+/// Turns a point of the block (0 to 16) about the block centre so that the block's up (+y)
+/// points along `up`.
+fn turn_point(p: [f32; 3], up: Face) -> [f32; 3] {
+    let [x, y, z] = p.map(|v| v - 8.0);
+    let r = match up {
+        Face::Up => [x, y, z],
+        Face::Down => [x, -y, -z],
+        Face::North => [x, z, -y],
+        Face::South => [x, -z, y],
+        Face::East => [y, -x, z],
+        Face::West => [-y, x, z],
+    };
+    r.map(|v| v + 8.0)
 }
 
 /// The shape of a block: a list of parts.
@@ -168,6 +283,33 @@ impl Model {
             parts: vec![cube_part(faces, material)],
             fallback: false,
         }
+    }
+
+    /// The model turned about the block centre so that its up points along `up`.
+    ///
+    /// Only models made of quads can be turned; `None` when a box part is present and `up` is not
+    /// [`Face::Up`] (which returns a copy).
+    pub fn turned_up(&self, up: Face) -> Option<Model> {
+        if up == Face::Up {
+            return Some(self.clone());
+        }
+        let mut parts = Vec::with_capacity(self.parts.len());
+        for part in &self.parts {
+            let Shape::Quad { corners, face } = &part.shape else {
+                return None;
+            };
+            parts.push(Part {
+                shape: Shape::Quad {
+                    corners: corners.map(|c| turn_point(c, up)),
+                    face: face.clone(),
+                },
+                material: part.material,
+            });
+        }
+        Some(Model {
+            parts,
+            fallback: self.fallback,
+        })
     }
 
     /// The stand-in model: one opaque box whose faces have an empty image (drawn magenta).
@@ -378,10 +520,13 @@ mod tests {
     #[test]
     fn cube_faces_are_culled_by_their_own_direction() {
         let part = cube_part(faces(), Material::plain(Opacity::Opaque));
-        assert_eq!(part.min, [0.0; 3]);
-        assert_eq!(part.max, [16.0; 3]);
+        let Shape::Box { min, max, faces } = &part.shape else {
+            panic!("a cube part is a box");
+        };
+        assert_eq!(*min, [0.0; 3]);
+        assert_eq!(*max, [16.0; 3]);
         for face in Face::ALL {
-            let f = part.faces[face.index()].as_ref().unwrap();
+            let f = faces[face.index()].as_ref().unwrap();
             assert_eq!(f.cull, Some(face));
             assert_eq!(f.image, format!("tex_{}", face.name()));
             assert_eq!(f.uv, [0.0, 0.0, 16.0, 16.0]);
@@ -404,15 +549,109 @@ mod tests {
         assert!(f.fallback);
         assert_eq!(f.parts.len(), 1);
         assert_eq!(f.parts[0].material.opacity, Opacity::Opaque);
-        assert!(
-            f.parts[0]
-                .faces
-                .iter()
-                .all(|x| x.as_ref().is_some_and(|x| x.image.is_empty()))
-        );
+        assert_eq!(f.parts[0].model_faces().count(), 6);
+        assert!(f.parts[0].model_faces().all(|x| x.image.is_empty()));
         let a = Model::air();
         assert!(a.parts.is_empty());
         assert!(!a.fallback);
+    }
+
+    fn quad_corners(shape: &Shape) -> [[f32; 3]; 4] {
+        match shape {
+            Shape::Quad { corners, .. } => *corners,
+            Shape::Box { .. } => panic!("expected a quad"),
+        }
+    }
+
+    #[test]
+    fn cross_corners_and_uv() {
+        let mut face = ModelFace::new("plant");
+        face.cull = Some(Face::Up);
+        let [a, b] = cross(16.0, &face);
+        assert_eq!(
+            quad_corners(&a),
+            [
+                [0.8, 16.0, 0.8],
+                [15.2, 16.0, 15.2],
+                [15.2, 0.0, 15.2],
+                [0.8, 0.0, 0.8]
+            ]
+        );
+        assert_eq!(
+            quad_corners(&b),
+            [
+                [0.8, 16.0, 15.2],
+                [15.2, 16.0, 0.8],
+                [15.2, 0.0, 0.8],
+                [0.8, 0.0, 15.2]
+            ]
+        );
+        for shape in [&a, &b] {
+            let Shape::Quad { face, .. } = shape else {
+                panic!("quad")
+            };
+            assert_eq!(face.cull, None);
+            assert_eq!(face.uv, [0.0, 0.0, 16.0, 16.0]);
+        }
+        // A short plant shows the lower part of the image.
+        let [low, _] = cross(6.0, &face);
+        let Shape::Quad { corners, face } = &low else {
+            panic!("quad")
+        };
+        assert_eq!(corners[0][1], 6.0);
+        assert_eq!(corners[3][1], 0.0);
+        assert_eq!(face.uv, [0.0, 10.0, 16.0, 16.0]);
+    }
+
+    #[test]
+    fn crop_corners() {
+        let shapes = crop(&ModelFace::new("crop"));
+        let xs = |i: usize| quad_corners(&shapes[i]);
+        assert_eq!(
+            xs(0),
+            [
+                [4.0, 16.0, 0.0],
+                [4.0, 16.0, 16.0],
+                [4.0, 0.0, 16.0],
+                [4.0, 0.0, 0.0]
+            ]
+        );
+        assert_eq!(xs(1)[0], [12.0, 16.0, 0.0]);
+        assert_eq!(xs(1)[1], [12.0, 16.0, 16.0]);
+        assert_eq!(xs(2)[0], [0.0, 16.0, 4.0]);
+        assert_eq!(xs(2)[1], [16.0, 16.0, 4.0]);
+        assert_eq!(xs(3)[0], [0.0, 16.0, 12.0]);
+        assert_eq!(xs(3)[2], [16.0, 0.0, 12.0]);
+    }
+
+    #[test]
+    fn turning_a_quad_model() {
+        let m = model_of(
+            cross(16.0, &ModelFace::new("p")),
+            Material::plain(Opacity::Cutout),
+        );
+        assert_eq!(m.turned_up(Face::Up).unwrap(), m);
+        let corner = |m: &Model| quad_corners(&m.parts[0].shape)[0];
+        // The top-left corner (0.8, 16, 0.8) goes to wherever the model's top goes.
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4);
+        let down = m.turned_up(Face::Down).unwrap();
+        assert!(near(corner(&down), [0.8, 0.0, 15.2]));
+        let north = m.turned_up(Face::North).unwrap();
+        assert!(near(corner(&north), [0.8, 0.8, 0.0]));
+        let south = m.turned_up(Face::South).unwrap();
+        assert!(near(corner(&south), [0.8, 15.2, 16.0]));
+        let east = m.turned_up(Face::East).unwrap();
+        assert!(near(corner(&east), [16.0, 15.2, 0.8]));
+        let west = m.turned_up(Face::West).unwrap();
+        assert!(near(corner(&west), [0.0, 0.8, 0.8]));
+        // The material and faces stay; a model with a box cannot be turned.
+        assert_eq!(down.parts[0].material, m.parts[0].material);
+        assert_eq!(down.parts.len(), 2);
+        assert!(
+            Model::cube(faces(), Material::plain(Opacity::Opaque))
+                .turned_up(Face::Down)
+                .is_none()
+        );
     }
 
     #[test]

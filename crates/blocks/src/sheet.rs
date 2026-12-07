@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use crate::{Face, Model, ModelFace, Opacity, Part, Rgb, Tint};
+use crate::{Face, Model, ModelFace, Opacity, Part, Rgb, Shape, Tint};
 
 /// The side of the cube the sheet fits into the image, in blocks of 16 units.
 const CUBE: f32 = 16.0;
@@ -106,12 +106,17 @@ impl Camera {
 /// One face of a part met by a ray.
 struct Hit<'a> {
     t: f32,
-    face: Face,
+    /// The brightness factor of the face.
+    shade: f32,
     part: &'a Part,
     model_face: &'a ModelFace,
-    /// The hit point.
-    point: Vec3,
+    /// The position on the face as the viewer outside sees it: `a` to the right, `b` downwards,
+    /// both 0 to 1 across the face.
+    position: (f32, f32),
 }
+
+/// The shade of every quad.
+const QUAD_SHADE: f32 = 0.9;
 
 /// The shade of a face direction.
 fn shade(face: Face) -> f32 {
@@ -147,37 +152,94 @@ fn plane(face: Face) -> (usize, bool) {
     }
 }
 
+fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross3(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// The hit of a ray on a quad, if any: the distance and the position on the quad's own image
+/// (`s` along first to second corner, `t` along first to fourth), both 0 to 1.
+fn quad_hit(corners: &[Vec3; 4], origin: Vec3, dir: Vec3) -> Option<(f32, f32, f32)> {
+    let right = sub(corners[1], corners[0]);
+    let down = sub(corners[3], corners[0]);
+    // Both sides count, so only a ray parallel to the plane misses.
+    let normal = cross3(right, down);
+    let denominator = dot(normal, dir);
+    if denominator.abs() < 1e-6 {
+        return None;
+    }
+    let t = dot(normal, sub(corners[0], origin)) / denominator;
+    let point = [0, 1, 2].map(|k| origin[k] + dir[k] * t);
+    // Solve point - corner0 = s * right + v * down.
+    let w = sub(point, corners[0]);
+    let (a, b, c) = (dot(right, right), dot(right, down), dot(down, down));
+    let (e, f) = (dot(w, right), dot(w, down));
+    let det = a * c - b * b;
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let s = (e * c - b * f) / det;
+    let v = (a * f - b * e) / det;
+    let range = -1e-4..=1.0 + 1e-4;
+    (range.contains(&s) && range.contains(&v)).then_some((t, s, v))
+}
+
 /// All faces of all parts that face the viewer and lie on the ray, nearest first.
 fn hits<'a>(model: &'a Model, origin: Vec3, dir: Vec3) -> Vec<Hit<'a>> {
     let mut list = Vec::new();
     for part in &model.parts {
-        for face in Face::ALL {
-            let Some(model_face) = &part.faces[face.index()] else {
-                continue;
-            };
-            // Faces turned away from the viewer are skipped.
-            if dot(normal(face), dir) >= 0.0 {
-                continue;
-            }
-            let (axis, high) = plane(face);
-            let at = if high { part.max[axis] } else { part.min[axis] };
-            let t = (at - origin[axis]) / dir[axis];
-            let mut point = [0.0; 3];
-            let mut inside = true;
-            for k in 0..3 {
-                point[k] = origin[k] + dir[k] * t;
-                if k != axis && (point[k] < part.min[k] - 1e-4 || point[k] > part.max[k] + 1e-4) {
-                    inside = false;
+        match &part.shape {
+            Shape::Box { min, max, faces } => {
+                for face in Face::ALL {
+                    let Some(model_face) = &faces[face.index()] else {
+                        continue;
+                    };
+                    // Faces turned away from the viewer are skipped.
+                    if dot(normal(face), dir) >= 0.0 {
+                        continue;
+                    }
+                    let (axis, high) = plane(face);
+                    let at = if high { max[axis] } else { min[axis] };
+                    let t = (at - origin[axis]) / dir[axis];
+                    let mut point = [0.0; 3];
+                    let mut inside = true;
+                    for k in 0..3 {
+                        point[k] = origin[k] + dir[k] * t;
+                        if k != axis && (point[k] < min[k] - 1e-4 || point[k] > max[k] + 1e-4) {
+                            inside = false;
+                        }
+                    }
+                    if inside {
+                        list.push(Hit {
+                            t,
+                            shade: shade(face),
+                            part,
+                            model_face,
+                            position: face_position(face, *min, *max, point),
+                        });
+                    }
                 }
             }
-            if inside {
-                list.push(Hit {
-                    t,
-                    face,
-                    part,
-                    model_face,
-                    point,
-                });
+            Shape::Quad { corners, face } => {
+                if let Some((t, s, v)) = quad_hit(corners, origin, dir) {
+                    // From the back (the ray runs along the front normal) the image is mirrored.
+                    let front = cross3(sub(corners[3], corners[0]), sub(corners[1], corners[0]));
+                    let a = if dot(front, dir) > 0.0 { 1.0 - s } else { s };
+                    list.push(Hit {
+                        t,
+                        shade: QUAD_SHADE,
+                        part,
+                        model_face: face,
+                        position: (a, v.clamp(0.0, 1.0)),
+                    });
+                }
             }
         }
     }
@@ -185,19 +247,19 @@ fn hits<'a>(model: &'a Model, origin: Vec3, dir: Vec3) -> Vec<Hit<'a>> {
     list
 }
 
-/// The position on the face as the viewer outside sees it: `a` to the right, `b` downwards,
+/// The position on a box face as the viewer outside sees it: `a` to the right, `b` downwards,
 /// both 0 to 1 across the face.
-fn face_position(hit: &Hit) -> (f32, f32) {
+fn face_position(face: Face, min: Vec3, max: Vec3, point: Vec3) -> (f32, f32) {
     let frac = |k: usize| {
-        let size = hit.part.max[k] - hit.part.min[k];
+        let size = max[k] - min[k];
         if size <= 0.0 {
             0.5
         } else {
-            ((hit.point[k] - hit.part.min[k]) / size).clamp(0.0, 1.0)
+            ((point[k] - min[k]) / size).clamp(0.0, 1.0)
         }
     };
     let (fx, fy, fz) = (frac(0), frac(1), frac(2));
-    match hit.face {
+    match face {
         Face::South => (fx, 1.0 - fy),
         Face::North => (1.0 - fx, 1.0 - fy),
         Face::East => (1.0 - fz, 1.0 - fy),
@@ -262,7 +324,7 @@ fn face_colour(hit: &Hit, textures: &HashMap<String, Option<Texture>>) -> ([u8; 
     if texture.width == 0 || texture.height == 0 || texture.pixels.len() < 4 {
         return magenta;
     }
-    let (a, b) = face_position(hit);
+    let (a, b) = hit.position;
     let (u, v) = unrotate(a, b, face.rotation);
     let [r, g, bl, alpha] = sample(texture, face.uv, u, v);
     let tint = tint_colour(face.tint);
@@ -302,7 +364,7 @@ pub fn draw_model(
     // Ask for each image once.
     let mut textures: HashMap<String, Option<Texture>> = HashMap::new();
     for part in &model.parts {
-        for face in part.faces.iter().flatten() {
+        for face in part.model_faces() {
             if !face.image.is_empty() && !textures.contains_key(&face.image) {
                 textures.insert(face.image.clone(), texture(&face.image));
             }
@@ -322,7 +384,7 @@ pub fn draw_model(
                     continue;
                 }
                 let a = f32::from(alpha) / 255.0;
-                let s = shade(hit.face);
+                let s = hit.shade;
                 for k in 0..3 {
                     // Shade and round to a whole level, as the final colour would be.
                     acc[k] += (1.0 - cover) * a * (f32::from(colour[k]) * s).round();
@@ -437,8 +499,11 @@ mod tests {
     #[test]
     fn missing_texture_and_empty_image_are_magenta() {
         let mut model = colour_box();
-        model.parts[0].faces[Face::Up.index()] = Some(ModelFace::new(""));
-        model.parts[0].faces[Face::South.index()] = Some(ModelFace::new("absent"));
+        let Shape::Box { faces, .. } = &mut model.parts[0].shape else {
+            panic!("a box");
+        };
+        faces[Face::Up.index()] = Some(ModelFace::new(""));
+        faces[Face::South.index()] = Some(ModelFace::new("absent"));
         let image = draw_model(&model, View::SouthEast, SIZE, &|k| {
             if k == "absent" {
                 None
@@ -460,12 +525,12 @@ mod tests {
             Face::ALL.map(|_| ModelFace::new("clear")),
             Material::plain(Opacity::Cutout),
         );
-        let inner = Part {
-            min: [4.0; 3],
-            max: [12.0; 3],
-            faces: Face::ALL.map(|f| Some(ModelFace::new(format!("c{}", f.index())))),
-            material: Material::plain(Opacity::Opaque),
-        };
+        let inner = Part::boxed(
+            [4.0; 3],
+            [12.0; 3],
+            Face::ALL.map(|f| Some(ModelFace::new(format!("c{}", f.index())))),
+            Material::plain(Opacity::Opaque),
+        );
         let model = Model {
             parts: vec![outer.clone(), inner],
             fallback: false,
@@ -509,12 +574,12 @@ mod tests {
             Face::ALL.map(|_| ModelFace::new("glass")),
             Material::plain(Opacity::Blend),
         );
-        let inner = Part {
-            min: [4.0; 3],
-            max: [12.0; 3],
-            faces: Face::ALL.map(|_| Some(ModelFace::new("red"))),
-            material: Material::plain(Opacity::Opaque),
-        };
+        let inner = Part::boxed(
+            [4.0; 3],
+            [12.0; 3],
+            Face::ALL.map(|_| Some(ModelFace::new("red"))),
+            Material::plain(Opacity::Opaque),
+        );
         let model = Model {
             parts: vec![front, inner],
             fallback: false,
@@ -710,5 +775,101 @@ mod tests {
                 assert_eq!(a[(y * 64 + x) * 4 + 3], 0, "edge pixel {x},{y}");
             }
         }
+    }
+
+    /// A quad in the plane z = 8 facing South, covering the whole block face.
+    fn south_quad(material: Material) -> Model {
+        let corners = [
+            [0.0, 16.0, 8.0],
+            [16.0, 16.0, 8.0],
+            [16.0, 0.0, 8.0],
+            [0.0, 0.0, 8.0],
+        ];
+        Model {
+            parts: vec![Part::quad(corners, ModelFace::new("quad"), material)],
+            fallback: false,
+        }
+    }
+
+    fn shaded_quad(c: [u8; 3]) -> [u8; 4] {
+        [0, 1, 2]
+            .map(|k| (f32::from(c[k]) * QUAD_SHADE).round() as u8)
+            .into_iter()
+            .chain([255])
+            .collect::<Vec<u8>>()
+            .try_into()
+            .unwrap()
+    }
+
+    #[test]
+    fn quad_shows_its_colours_and_is_mirrored_from_behind() {
+        let m = south_quad(Material::plain(Opacity::Opaque));
+        // From the south-east the front is seen, +x to the right.
+        let image = draw_model(&m, View::SouthEast, SIZE, &quad_lookup);
+        let at = |fx: f32, fy: f32| {
+            pixel(
+                &image,
+                project(View::SouthEast, SIZE, [fx * 16.0, fy * 16.0, 8.0]),
+            )
+        };
+        assert_eq!(at(0.25, 0.75), shaded_quad(RED));
+        assert_eq!(at(0.75, 0.75), shaded_quad(GREEN));
+        assert_eq!(at(0.25, 0.25), shaded_quad(BLUE));
+        assert_eq!(at(0.75, 0.25), shaded_quad(YELLOW));
+        // From the north-west the back is seen, with +x to the left: mirrored.
+        let image = draw_model(&m, View::NorthWest, SIZE, &quad_lookup);
+        let at = |fx: f32, fy: f32| {
+            pixel(
+                &image,
+                project(View::NorthWest, SIZE, [fx * 16.0, fy * 16.0, 8.0]),
+            )
+        };
+        assert_eq!(at(0.75, 0.75), shaded_quad(RED));
+        assert_eq!(at(0.25, 0.75), shaded_quad(GREEN));
+        assert_eq!(at(0.75, 0.25), shaded_quad(BLUE));
+        assert_eq!(at(0.25, 0.25), shaded_quad(YELLOW));
+        // Outside the quad's outline nothing is drawn.
+        assert_eq!(pixel(&image, (0, 0))[3], 0);
+    }
+
+    #[test]
+    fn quad_cutout_and_tint() {
+        let tex = Texture {
+            width: 2,
+            height: 1,
+            pixels: vec![200, 200, 200, 255, 10, 20, 30, 0],
+        };
+        let mut m = south_quad(Material::plain(Opacity::Cutout));
+        let Shape::Quad { face, .. } = &mut m.parts[0].shape else {
+            panic!("a quad");
+        };
+        face.tint = Tint::Fixed(Rgb([255, 128, 0]));
+        let image = draw_model(&m, View::SouthEast, SIZE, &|_| Some(tex.clone()));
+        let left = pixel(&image, project(View::SouthEast, SIZE, [4.0, 8.0, 8.0]));
+        let right = pixel(&image, project(View::SouthEast, SIZE, [12.0, 8.0, 8.0]));
+        // Tinted where solid (shade 0.9), clear where alpha is 0.
+        assert_eq!(left, [180, 90, 0, 255]);
+        assert_eq!(right[3], 0);
+    }
+
+    #[test]
+    fn quad_edge_on_is_invisible() {
+        // A quad whose plane contains the view direction (x = z) is not drawn.
+        let edge = Part::quad(
+            [
+                [0.0, 16.0, 0.0],
+                [16.0, 16.0, 16.0],
+                [16.0, 0.0, 16.0],
+                [0.0, 0.0, 0.0],
+            ],
+            ModelFace::new("quad"),
+            Material::plain(Opacity::Opaque),
+        );
+        let m = Model {
+            parts: vec![edge],
+            fallback: false,
+        };
+        let image = draw_model(&m, View::SouthEast, SIZE, &quad_lookup);
+        assert!(image.chunks(4).all(|p| p[3] == 0));
     }
 }
