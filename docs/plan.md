@@ -106,7 +106,7 @@ Families are grouped by geometry so that each task stays small; inside the plan 
    - Acceptance on big-town: 778 non-air names: 769 exact, 4 `camelCase`, 2 aliases, 3 unknown (old stone slab names, 11 states, 149 blocks); 0 missing terrain keys, 0 missing images; faces one 584, three 118, six 73.
 4. **M2 T4 models, materials, registry, cubes.**
    - Model: boxes and quads with per-face texture, UV, tint kind and cull face. Material per part: opacity (opaque, cut-out, blend) set by the family, with texture alpha read as coverage only for cut-out and blend (alpha is a tint mask on grass faces, see the research), emission (0 until M3), medium (none, water, lava).
-   - Registry: cell (layer 0 state, layer 1 state) to model id, built once per distinct pair.
+   - Registry: one state to model id, built once per distinct state (the cell pair with layer 1 moved to T6).
    - Families: cube (one, three or six faces; `pillar_axis`; facing for six-face blocks), leaves (cube, cut-out). Anything else: fallback model (magenta), listed.
    - Coverage report `out/blocks-<world>.tsv`: per state its family or "fallback", blocks.
    - Acceptance on big-town: cube and leaves cover at least 1,636 million blocks (96.1%); fallback states listed with counts; second run gives the same bytes.
@@ -115,7 +115,7 @@ Families are grouped by geometry so that each task stays small; inside the plan 
    - Only for checking shapes against the user's screenshots until the M3 tracer exists; not a renderer.
    - Acceptance: sheet for cube and leaves; the user looks at it beside screenshots.
 6. **M2 T6 liquids and low boxes.**
-   - Water, lava and their flowing forms (height from `liquid_depth`), bubble column as water; layer-1 water added as parts of the layer-0 model.
+   - Water, lava and their flowing forms (height from `liquid_depth`), bubble column as water; the registry key becomes the cell pair (layer 0, layer 1), with layer-1 water added as parts of the layer-0 model.
    - Snow layer (`height`), carpets, path and farmland (15/16).
    - Acceptance: fallback drops by those families (3.57% + 0.04% of blocks); sheet.
 7. **M2 T7 plants.**
