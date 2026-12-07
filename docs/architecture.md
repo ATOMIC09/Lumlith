@@ -1,6 +1,6 @@
 # Architecture
 
-How the code is meant to fit together. This file is updated as each crate lands, so it always describes the code as it is. Built so far: `world` (M0 T1), `cli` (M0 T2 onward; depends on `world` and `bedrock` until `project` exists), `bedrock` (M1; pack stack and block textures in M2), `blocks` (M2: face texture types, models of boxes and quads, materials, families, registry keyed by cell and neighbour context, model sheet, texture atlas).
+How the code is meant to fit together. This file is updated as each crate lands, so it always describes the code as it is. Built so far: `world` (M0 T1), `cli` (M0 T2 onward; depends on `world` and `bedrock` until `project` exists), `bedrock` (M1; pack stack and block textures in M2), `blocks` (M2: face texture types, models of boxes and quads, materials, families, registry keyed by cell and neighbour context, model sheet, texture atlas), `scene` (M3 T1: the voxel bricks of a render box, built through caller-supplied edition rules; `bedrock::scene_cells` holds the Bedrock rules).
 
 ## Data flow
 
@@ -18,10 +18,10 @@ world source (bedrock, synthetic)
 | Crate | Job | Depends on |
 | --- | --- | --- |
 | `world` | Edition-neutral types (block state, chunk, region, dimension, biome), the `WorldSource` trait, the synthetic world | — |
-| `bedrock` | Snapshot copy, read-only database reader, chunk decoding (both block layers), NBT, `level.dat`, world discovery, the game's pack stack and block data | `world`, `blocks` |
+| `bedrock` | Snapshot copy, read-only database reader, chunk decoding (both block layers), NBT, `level.dat`, world discovery, the game's pack stack and block data, the Bedrock cell rules for `scene` | `world`, `blocks`, `scene` |
 | `blocks` | Models (boxes and quads), materials with per-part flags, shape families, registry of states, texture atlas | `world` |
 | `stream` | Region scheduler, parallel scan, caches | `world` |
-| `scene` | 3D voxel bricks (8 x 8 x 8) for a render box, emitter list | `world`, `blocks`, `stream` |
+| `scene` | 3D voxel bricks (8 x 8 x 8) of cell model ids for a render box (top grid, brick pool, model table, checksum), emitter list later | `world`, `blocks` (`stream` later) |
 | `trace` | CPU reference path tracer and the check commands | `scene`, `blocks` |
 | `map` | Column scan, CPU reference map, shading and shadow rules | `stream`, `blocks`, `trace` (icons) |
 | `iso` | Surface scan and mesh (M7) | `stream`, `blocks` |
@@ -36,6 +36,7 @@ The renderers never see Bedrock types: everything crosses through `world` and `b
 
 - Coordinates: x east, y up, z south. Chunk = 16 x 16 columns; region = 32 x 32 chunks (floor division, so chunk -1 is in region -1).
 - Block index in a section: `(y << 8) | (z << 4) | x`; biome index in a chunk: `(z << 4) | x` (decision 22).
+- Scene bricks: 8 x 8 x 8 cells starting at the box minimum, cell index `(y << 6) | (z << 3) | x` in a brick, top grid ordered x fastest, then z, then y; scene id 0 is air.
 - Every cache file starts with a format version; a changed format bumps it and old files are rebuilt.
 - Every check command prints counts and a checksum.
 - Renders, dumps and reports go to `out/`.

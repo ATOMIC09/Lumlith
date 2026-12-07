@@ -11,4 +11,6 @@ path = "src/main.rs"
 
 [dependencies]
 bedrock = { path = "../bedrock" }
+blocks = { path = "../blocks" }
+scene = { path = "../scene" }
 world = { path = "../world" }

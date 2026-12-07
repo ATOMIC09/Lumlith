@@ -12,6 +12,7 @@ pub mod models;
 pub mod nbt;
 pub mod neighbours;
 pub mod packs;
+pub mod scene_cells;
 pub mod snapshot;
 pub mod subchunk;
 mod world;

@@ -10,6 +10,7 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
@@ -31,6 +32,10 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
   --limit <n>           models: at most n tiles, most blocks first (default: 64)
                         models writes out/models-<family or name>.png and .tsv
   --dump <texture>      packs: write one block texture to out/texture-<name>.png (a key or a short name)
+  --box <dim> <x0> <y0> <z0> <x1> <y1> <z1>
+                        scene: the render box, max coordinates exclusive; prints the brick counts, the bytes
+                        per chunk read and a checksum
+  --probe <x>,<y>,<z>   scene: also print the cell at this block (repeat for more)
 ";
 
 fn run(args: &[&str]) -> Output {

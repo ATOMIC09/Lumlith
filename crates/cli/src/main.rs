@@ -1,5 +1,6 @@
 //! The `chunkray` command line.
 
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -13,8 +14,11 @@ use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
 use bedrock::models;
 use bedrock::neighbours;
 use bedrock::packs::{PackStack, default_packs_dir};
+use bedrock::scene_cells::BedrockCells;
 use bedrock::snapshot::{default_snapshot_dir, snapshot_world};
-use world::{Dimension, SyntheticWorld, WorldSource};
+use blocks::{Context, Registry};
+use scene::{CellModels, RenderBox, Scene};
+use world::{BlockState, Chunk, ChunkPos, Dimension, SyntheticWorld, WorldSource};
 
 const USAGE: &str = "\
 usage: chunkray worlds [--worlds-dir <dir>]
@@ -24,6 +28,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
@@ -45,6 +50,10 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --limit <n>           models: at most n tiles, most blocks first (default: 64)
                         models writes out/models-<family or name>.png and .tsv
   --dump <texture>      packs: write one block texture to out/texture-<name>.png (a key or a short name)
+  --box <dim> <x0> <y0> <z0> <x1> <y1> <z1>
+                        scene: the render box, max coordinates exclusive; prints the brick counts, the bytes
+                        per chunk read and a checksum
+  --probe <x>,<y>,<z>   scene: also print the cell at this block (repeat for more)
 ";
 
 /// The command line after the command word.
@@ -67,6 +76,10 @@ struct Options {
     name: Option<String>,
     /// `--limit` for `models`.
     limit: Option<usize>,
+    /// `--box` for `scene`.
+    bbox: Option<(Dimension, [i32; 3], [i32; 3])>,
+    /// `--probe` for `scene`, in the order given.
+    probes: Vec<[i32; 3]>,
 }
 
 /// The command a command line is parsed for; it decides which options are allowed.
@@ -79,6 +92,7 @@ enum Command {
     Models,
     Attach,
     Neighbours,
+    Scene,
     Packs,
 }
 
@@ -122,7 +136,10 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.out = Some(PathBuf::from(iter.next()?));
             }
             "--packs-dir"
-                if matches!(command, Command::Packs | Command::Blocks | Command::Models) =>
+                if matches!(
+                    command,
+                    Command::Packs | Command::Blocks | Command::Models | Command::Scene
+                ) =>
             {
                 opts.packs_dir = Some(PathBuf::from(iter.next()?));
             }
@@ -134,6 +151,30 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             }
             "--limit" if command == Command::Models => {
                 opts.limit = Some(iter.next()?.parse().ok()?);
+            }
+            "--box" if command == Command::Scene => {
+                let dim = match *iter.next()? {
+                    "overworld" => Dimension::Overworld,
+                    "nether" => Dimension::Nether,
+                    "end" => Dimension::End,
+                    _ => return None,
+                };
+                let mut n = [0i32; 6];
+                for v in &mut n {
+                    *v = iter.next()?.parse().ok()?;
+                }
+                opts.bbox = Some((dim, [n[0], n[1], n[2]], [n[3], n[4], n[5]]));
+            }
+            "--probe" if command == Command::Scene => {
+                let mut parts = iter.next()?.split(',');
+                let mut p = [0i32; 3];
+                for v in &mut p {
+                    *v = parts.next()?.parse().ok()?;
+                }
+                if parts.next().is_some() {
+                    return None;
+                }
+                opts.probes.push(p);
             }
             "--dump" if command == Command::Packs => {
                 opts.dump = Some(iter.next()?.to_string());
@@ -181,6 +222,12 @@ fn main() -> ExitCode {
         },
         ["neighbours", rest @ ..] => match parse_options(rest, Command::Neighbours) {
             Some(o) if o.positional.len() == 1 => neighbours_command(&o.positional[0], &o),
+            _ => return usage_error(),
+        },
+        ["scene", rest @ ..] => match parse_options(rest, Command::Scene) {
+            Some(o) if o.positional.len() == 1 && o.bbox.is_some() => {
+                scene_command(&o.positional[0], &o)
+            }
             _ => return usage_error(),
         },
         ["packs", rest @ ..] => match parse_options(rest, Command::Packs) {
@@ -736,6 +783,169 @@ fn neighbours_command(spec: &str, opts: &Options) -> Result<String, String> {
     let dim = opts.dim.unwrap_or(Dimension::Overworld);
     let result = neighbours::run(world, dim).map_err(|e| e.to_string())?;
     Ok(neighbours::table_text(&result))
+}
+
+/// Builds the text printed by `chunkray scene`.
+fn scene_command(spec: &str, opts: &Options) -> Result<String, String> {
+    let (dim, min, max) = opts.bbox.ok_or("scene needs --box")?;
+    let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
+    let dir = opts
+        .packs_dir
+        .clone()
+        .or_else(default_packs_dir)
+        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
+    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
+    let opened = open_world(spec, opts)?;
+    let source: &dyn WorldSource = match &opened {
+        OpenWorld::Synthetic(w) => w,
+        OpenWorld::Bedrock(w, _) => w.as_ref(),
+    };
+
+    let mut registry = Registry::new();
+    let mut cells = BedrockCells::new(&stack, &mut registry);
+    let (scene, stats) = scene::build(source, bbox, &mut cells).map_err(|e| e.to_string())?;
+
+    let ms = |d: std::time::Duration| format!("{:.1}", d.as_secs_f64() * 1000.0);
+    let per_chunk = stats.bytes.checked_div(stats.chunks_read).unwrap_or(0);
+    let size = scene.size();
+    let grid = scene.grid();
+    let mut out = format!(
+        "world  {spec}
+box  {} {} {} {} {} {} {}
+size  {} {} {}
+grid  {} {} {}
+chunks_read  {}
+chunks_missing  {}
+non_air_cells  {}
+bricks  {}
+bricks_empty  {}
+bricks_uniform  {}
+bricks_stored  {}
+distinct_keys  {}
+scene_models  {}
+fallback_cells  {}
+bytes  {}
+bytes_per_chunk  {per_chunk}
+read_ms  {}
+build_ms  {}
+checksum {:016x}
+",
+        dimension_name(dim),
+        min[0],
+        min[1],
+        min[2],
+        max[0],
+        max[1],
+        max[2],
+        size[0],
+        size[1],
+        size[2],
+        grid[0],
+        grid[1],
+        grid[2],
+        stats.chunks_read,
+        stats.chunks_missing,
+        stats.non_air_cells,
+        stats.bricks,
+        stats.bricks_empty,
+        stats.bricks_uniform,
+        stats.bricks_stored,
+        stats.distinct_keys,
+        stats.scene_models,
+        stats.fallback_cells,
+        stats.bytes,
+        ms(stats.read_time),
+        ms(stats.build_time),
+        scene.checksum(),
+    );
+    for &p in &opts.probes {
+        out.push_str(&probe_text(source, &scene, &mut cells, p)?);
+    }
+    Ok(out)
+}
+
+/// One `--probe` line: the cell's states read from the world, its context, and what the scene
+/// holds there.
+fn probe_text(
+    source: &dyn WorldSource,
+    scene: &Scene,
+    cells: &mut BedrockCells<'_>,
+    p: [i32; 3],
+) -> Result<String, String> {
+    let label = format!("probe {},{},{}", p[0], p[1], p[2]);
+    let bbox = scene.bbox();
+    if !bbox.contains(p[0], p[1], p[2]) {
+        return Ok(format!("{label}  outside the box\n"));
+    }
+    // The chunk of the probe and its eight neighbours, for the context lookups.
+    let home = ChunkPos {
+        x: p[0].div_euclid(16),
+        z: p[2].div_euclid(16),
+    };
+    let mut chunks: HashMap<ChunkPos, Chunk> = HashMap::new();
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            let pos = ChunkPos {
+                x: home.x + dx,
+                z: home.z + dz,
+            };
+            if let Some(chunk) = source
+                .read_chunk(bbox.dim, pos)
+                .map_err(|e| e.to_string())?
+            {
+                chunks.insert(pos, chunk);
+            }
+        }
+    }
+    let at = |x: i32, y: i32, z: i32| -> [Option<&BlockState>; 2] {
+        let pos = ChunkPos {
+            x: x.div_euclid(16),
+            z: z.div_euclid(16),
+        };
+        let (lx, lz) = (x.rem_euclid(16) as usize, z.rem_euclid(16) as usize);
+        match chunks.get(&pos) {
+            Some(c) => [c.block(0, lx, y, lz), c.block(1, lx, y, lz)],
+            None => [None, None],
+        }
+    };
+    let [mut l0, mut l1] = at(p[0], p[1], p[2]);
+    let text = |s: Option<&BlockState>| s.map_or("air".to_string(), census::state_text);
+    let (text0, text1) = (text(l0), text(l1));
+    let id = scene.cell(p[0], p[1], p[2]);
+    if l0.is_none() {
+        // A cell with only layer 1 is drawn as layer 0.
+        (l0, l1) = (l1.take(), None);
+    }
+    let Some(l0) = l0 else {
+        return Ok(format!(
+            "{label}  layer0 {text0}  layer1 {text1}  context 0/0  scene_id {id}  family air  fallback no  match {}\n",
+            if id == 0 { "yes" } else { "no" }
+        ));
+    };
+    let lookup = |dx: i32, dy: i32, dz: i32| at(p[0] + dx, p[1] + dy, p[2] + dz);
+    let rules = cells.rules();
+    let mut ctx = Context::NONE;
+    if rules.needs_context(l0) || l1.is_some_and(|s| rules.needs_context(s)) {
+        ctx = rules.context(l0, l1, &lookup);
+        if l1.is_none() {
+            ctx.layer1 = 0;
+        }
+    }
+    let expected = cells.model(l0, l1, ctx);
+    let model = scene.model_id(id);
+    let family = model.map_or("none", |m| cells.registry().family(m).name());
+    let fallback = model.is_some_and(|m| cells.registry().get(m).fallback);
+    Ok(format!(
+        "{label}  layer0 {text0}  layer1 {text1}  context {}/{}  scene_id {id}  family {family}  fallback {}  match {}\n",
+        ctx.layer0,
+        ctx.layer1,
+        if fallback { "yes" } else { "no" },
+        if model == Some(expected.id) {
+            "yes"
+        } else {
+            "no"
+        },
+    ))
 }
 
 /// Builds the text printed by `chunkray packs`.
