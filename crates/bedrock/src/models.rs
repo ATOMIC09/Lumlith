@@ -1,7 +1,8 @@
 //! Families and models of Bedrock block states: which shape family a block name belongs to, and
 //! the model of a state in the families that are built so far (cubes, leaves, liquids, slabs,
 //! stairs, snow layers, carpets, paths, farmland, plants, flat covers, rails, fences, walls, panes
-//! and bars, and fence gates).
+//! and bars, fence gates, torches, buttons, pressure plates, levers, tripwire hooks, doors,
+//! trapdoors and coral wall fans).
 //!
 //! Every other family gets the fallback model until its shapes are written.
 //!
@@ -383,6 +384,11 @@ pub fn build_in(
         Family::PaneBars => shaped(family, pane_model(resolve, name, state, ctx)),
         Family::Wall => shaped(family, wall_model(resolve, name, state)),
         Family::FenceGate => shaped(family, gate_model(resolve, name, state)),
+        Family::Torch => shaped(family, torch_model(resolve, name, state)),
+        Family::ButtonPlateLever => shaped(family, attached_model(resolve, name, state)),
+        Family::Door => shaped(family, door_model(resolve, name, state)),
+        Family::Trapdoor => shaped(family, trapdoor_model(resolve, name, state)),
+        Family::WallFan => shaped(family, wall_fan_model(resolve, name, state)),
         _ => ok(family, Model::fallback()),
     }
 }
@@ -782,13 +788,29 @@ fn box_faces_by(
     hidden: &[Face],
     slot: &dyn Fn(Face) -> Face,
 ) -> Option<[Option<ModelFace>; 6]> {
+    box_faces_variant(name, entry, min, max, hidden, slot, 0)
+}
+
+/// Like [`box_faces_by`], showing variant `variant` of each slot (the first when it has fewer).
+fn box_faces_variant(
+    name: &str,
+    entry: &ResolvedBlock,
+    min: [f32; 3],
+    max: [f32; 3],
+    hidden: &[Face],
+    slot: &dyn Fn(Face) -> Face,
+    variant: usize,
+) -> Option<[Option<ModelFace>; 6]> {
     let mut faces: [Option<ModelFace>; 6] = Default::default();
     for face in Face::ALL {
         if hidden.contains(&face) {
             continue;
         }
         let texture = entry.textures.face(slot(face));
-        let variant = texture.variants.first()?;
+        let variant = texture
+            .variants
+            .get(variant)
+            .or_else(|| texture.variants.first())?;
         let mut f = ModelFace::new(variant.image.clone());
         f.overlay = variant.overlay;
         f.tint = cube_tint(name, face, variant);
@@ -1384,11 +1406,13 @@ fn fence_model(
             pieces.push((min, max, vec![opposite(side)], &same));
         }
     }
-    box_model(name, &entry, &pieces, Material::plain(Opacity::Opaque))
+    // Some fence textures (bamboo) have holes.
+    box_model(name, &entry, &pieces, Material::plain(Opacity::Cutout))
 }
 
 /// The model of a pane or bars state: a centre post and, towards each connected side, an arm.
-/// The broad faces show the North slot of the entry and the thin edges the East slot. The
+/// The broad faces (and the post's four sides) show the North slot of the entry and the thin
+/// edges the East slot. The
 /// connections are the stored ones, else those in `ctx`. `None` when its textures fail.
 fn pane_model(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
@@ -1397,7 +1421,14 @@ fn pane_model(
     ctx: u8,
 ) -> Option<Model> {
     let entry = resolve(name).ok()?;
-    let edge = |_: Face| Face::East;
+    // The post shows the large-face texture on its four sides and the edge on its top and bottom.
+    let post_slot = |face: Face| {
+        if matches!(face, Face::Up | Face::Down) {
+            Face::East
+        } else {
+            Face::North
+        }
+    };
     let broad_x = |face: Face| {
         // An arm along x has its broad faces on North and South.
         if matches!(face, Face::North | Face::South) {
@@ -1419,7 +1450,12 @@ fn pane_model(
         .zip(connections)
         .filter_map(|(side, on)| on.then_some(side))
         .collect();
-    let mut pieces: Vec<Piece> = vec![([7.0, 0.0, 7.0], [9.0, 16.0, 9.0], covered.clone(), &edge)];
+    let mut pieces: Vec<Piece> = vec![(
+        [7.0, 0.0, 7.0],
+        [9.0, 16.0, 9.0],
+        covered.clone(),
+        &post_slot,
+    )];
     for side in covered {
         let along = arm_span(side, 7.0, 9.0);
         let (min, max) = side_box(side, along, [7.0, 9.0], [0.0, 16.0]);
@@ -1585,7 +1621,351 @@ fn gate_model(
             }
         })
         .collect();
-    box_model(name, &entry, &pieces, Material::plain(Opacity::Opaque))
+    box_model(name, &entry, &pieces, Material::plain(Opacity::Cutout))
+}
+
+/// A box lying against `side` of the cell: `depth` is its range measured inwards from that side,
+/// `u` and `v` its ranges across it. On a wall `u` is the horizontal range along the wall (x for
+/// North and South, z for East and West) and `v` is y; on the floor and ceiling `u` is x and `v` z.
+fn against(side: Face, depth: [f32; 2], u: [f32; 2], v: [f32; 2]) -> ([f32; 3], [f32; 3]) {
+    let n = match side {
+        Face::East | Face::South | Face::Up => [16.0 - depth[1], 16.0 - depth[0]],
+        _ => depth,
+    };
+    match side {
+        Face::West | Face::East => ([n[0], v[0], u[0]], [n[1], v[1], u[1]]),
+        Face::North | Face::South => ([u[0], v[0], n[0]], [u[1], v[1], n[1]]),
+        Face::Up | Face::Down => ([u[0], n[0], v[0]], [u[1], n[1], v[1]]),
+    }
+}
+
+/// A box part whose faces all show variant `variant` of the `slot` texture of `entry`.
+fn slot_part(
+    name: &str,
+    entry: &ResolvedBlock,
+    (min, max): ([f32; 3], [f32; 3]),
+    slot: Face,
+    variant: usize,
+    material: Material,
+) -> Option<Part> {
+    let faces = box_faces_variant(name, entry, min, max, &[], &|_| slot, variant)?;
+    Some(Part::boxed_placed(min, max, faces, material))
+}
+
+/// A model of the given parts.
+fn parts_model(parts: Vec<Part>) -> Model {
+    Model {
+        parts,
+        fallback: false,
+    }
+}
+
+/// The side of the cell that holds a torch with this `torch_facing_direction` (the name is the
+/// side it stands against); `top`, `unknown` and anything else mean it stands on the block below.
+fn torch_side(state: &BlockState) -> Face {
+    match str_property(state, "torch_facing_direction") {
+        Some("north") => Face::North,
+        Some("south") => Face::South,
+        Some("east") => Face::East,
+        Some("west") => Face::West,
+        _ => Face::Down,
+    }
+}
+
+/// The model of a torch state: a 2 x 10 x 2 box on the floor, or against its wall side and raised
+/// to y 3 to 13 (no tilt). Every face shows the part of the torch image where the torch is drawn.
+fn torch_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    name: &str,
+    state: &BlockState,
+) -> Option<Model> {
+    let entry = resolve(name).ok()?;
+    let side = torch_side(state);
+    let (min, max) = if side == Face::Down {
+        against(side, [0.0, 10.0], [7.0, 9.0], [7.0, 9.0])
+    } else {
+        against(side, [0.0, 2.0], [7.0, 9.0], [3.0, 13.0])
+    };
+    let mut part = slot_part(
+        name,
+        &entry,
+        (min, max),
+        Face::North,
+        0,
+        Material::plain(Opacity::Cutout),
+    )?;
+    if let Shape::Box { faces, .. } = &mut part.shape {
+        for face in Face::ALL {
+            if let Some(f) = faces[face.index()].as_mut() {
+                f.uv = match face {
+                    Face::Up => [7.0, 6.0, 9.0, 8.0],
+                    Face::Down => [7.0, 14.0, 9.0, 16.0],
+                    _ => [7.0, 6.0, 9.0, 16.0],
+                };
+            }
+        }
+    }
+    Some(parts_model(vec![part]))
+}
+
+/// The side of the cell that holds a button with this `facing_direction` (0 hangs from the ceiling,
+/// 1 stands on the floor, 2 to 5 are on the south, north, east and west walls).
+fn button_side(facing: i32) -> Face {
+    match facing {
+        0 => Face::Up,
+        2 => Face::South,
+        3 => Face::North,
+        4 => Face::East,
+        5 => Face::West,
+        _ => Face::Down,
+    }
+}
+
+/// The side that holds a lever with this `lever_direction`, and whether the base of a lever on the
+/// floor or ceiling is long along z (its handle axis is north to south). A lever on a wall is
+/// named by the way it points, so the wall is on the other side.
+fn lever_placement(state: &BlockState) -> (Face, bool) {
+    match str_property(state, "lever_direction") {
+        Some("east") => (Face::West, true),
+        Some("west") => (Face::East, true),
+        Some("south") => (Face::North, true),
+        Some("north") => (Face::South, true),
+        Some("up_east_west") => (Face::Down, false),
+        Some("down_north_south") => (Face::Up, true),
+        Some("down_east_west") => (Face::Up, false),
+        // up_north_south, and anything unknown.
+        _ => (Face::Down, true),
+    }
+}
+
+/// The side that holds a tripwire hook with this `direction` (0 north, 1 east, 2 south, 3 west).
+fn hook_side(direction: i32) -> Face {
+    match direction.rem_euclid(4) {
+        0 => Face::North,
+        1 => Face::East,
+        2 => Face::South,
+        _ => Face::West,
+    }
+}
+
+/// The model of a button, pressure plate, lever or tripwire hook state; `None` when its textures
+/// fail to resolve.
+fn attached_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    name: &str,
+    state: &BlockState,
+) -> Option<Model> {
+    let entry = resolve(name).ok()?;
+    let opaque = Material::plain(Opacity::Opaque);
+    let cutout = Material::plain(Opacity::Cutout);
+    // Every state of these blocks has one texture key (except the lever and the hook, which pick
+    // a slot per part), so any slot will do.
+    let any = Face::North;
+    if name == "lever" {
+        let (side, along_z) = lever_placement(state);
+        // The base is 6 x 8 x 3; on the floor and ceiling its long side runs along the handle.
+        let (u, v) = if matches!(side, Face::Up | Face::Down) && !along_z {
+            ([4.0, 12.0], [5.0, 11.0])
+        } else {
+            ([5.0, 11.0], [4.0, 12.0])
+        };
+        // The base shows the East slot, the handle the others.
+        let base = slot_part(
+            name,
+            &entry,
+            against(side, [0.0, 3.0], u, v),
+            Face::East,
+            0,
+            opaque,
+        )?;
+        let handle = slot_part(
+            name,
+            &entry,
+            against(side, [3.0, 11.0], [7.0, 9.0], [7.0, 9.0]),
+            Face::Up,
+            0,
+            cutout,
+        )?;
+        return Some(parts_model(vec![base, handle]));
+    }
+    if name == "tripwire_hook" {
+        let side = hook_side(int_property(state, "direction", 0));
+        let plate = slot_part(
+            name,
+            &entry,
+            against(side, [0.0, 2.0], [6.0, 10.0], [1.0, 9.0]),
+            Face::Up,
+            0,
+            cutout,
+        )?;
+        return Some(parts_model(vec![plate]));
+    }
+    if name.ends_with("pressure_plate") {
+        let height = if int_property(state, "redstone_signal", 0) > 0 {
+            0.5
+        } else {
+            1.0
+        };
+        let (min, max) = ([1.0, 0.0, 1.0], [15.0, height, 15.0]);
+        let plate = slot_part(name, &entry, (min, max), any, 0, opaque)?;
+        return Some(parts_model(vec![plate]));
+    }
+    // A button: 6 x 4, 2 deep (1 deep when pressed), centred on its side.
+    let side = button_side(int_property(state, "facing_direction", 1));
+    let depth = if bool_property(state, "button_pressed_bit") {
+        1.0
+    } else {
+        2.0
+    };
+    let button = slot_part(
+        name,
+        &entry,
+        against(side, [0.0, depth], [5.0, 11.0], [6.0, 10.0]),
+        any,
+        0,
+        opaque,
+    )?;
+    Some(parts_model(vec![button]))
+}
+
+/// The wooden doors that share the keys `door_lower` and `door_upper`, in the order of those
+/// keys' variants. Every other door has a key of its own with one variant.
+const WOODEN_DOORS: [&str; 7] = [
+    "wooden_door",
+    "spruce_door",
+    "birch_door",
+    "jungle_door",
+    "acacia_door",
+    "dark_oak_door",
+    "iron_door",
+];
+
+/// The side of the cell a closed door stands on, for its direction (0 south, 1 west, 2 north,
+/// 3 east, as [`gate_direction`] reads it).
+///
+/// The data shows the door plane running along z for south and north and along x for west and
+/// east, so the door stands on the east or west side for south and north, and on the north or
+/// south side for west and east. Which of the two it is, is our rule: the side a quarter turn
+/// clockwise (seen from above) from the direction. To be checked against the game.
+fn door_closed_side(direction: i32) -> Face {
+    match direction.rem_euclid(4) {
+        0 => Face::West,
+        1 => Face::North,
+        2 => Face::East,
+        _ => Face::South,
+    }
+}
+
+/// The model of a door state: a 3-thick box over a full face, closed on [`door_closed_side`], or
+/// open on the side a quarter turn clockwise from it (counter-clockwise when the hinge bit is
+/// set). The lower half shows the Down slot, the upper half the North slot; the hinge bit mirrors
+/// the image. `None` when its textures fail to resolve.
+fn door_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    name: &str,
+    state: &BlockState,
+) -> Option<Model> {
+    let entry = resolve(name).ok()?;
+    let closed = door_closed_side(gate_direction(state));
+    let hinge = bool_property(state, "door_hinge_bit");
+    let side = if !bool_property(state, "open_bit") {
+        closed
+    } else if hinge {
+        left_of(closed)
+    } else {
+        right_of(closed)
+    };
+    let slot = if bool_property(state, "upper_block_bit") {
+        Face::North
+    } else {
+        Face::Down
+    };
+    let variant = WOODEN_DOORS.iter().position(|n| *n == name).unwrap_or(0);
+    let mut part = slot_part(
+        name,
+        &entry,
+        against(side, [0.0, 3.0], [0.0, 16.0], [0.0, 16.0]),
+        slot,
+        variant,
+        Material::plain(Opacity::Cutout),
+    )?;
+    if hinge && let Shape::Box { faces, .. } = &mut part.shape {
+        for f in faces.iter_mut().flatten() {
+            f.uv = [16.0 - f.uv[0], f.uv[1], 16.0 - f.uv[2], f.uv[3]];
+        }
+    }
+    Some(parts_model(vec![part]))
+}
+
+/// The side an open trapdoor with this `direction` stands against (0 west, 1 east, 2 north,
+/// 3 south).
+fn trapdoor_side(direction: i32) -> Face {
+    match direction.rem_euclid(4) {
+        0 => Face::West,
+        1 => Face::East,
+        2 => Face::North,
+        _ => Face::South,
+    }
+}
+
+/// The model of a trapdoor state: a 3-thick slab on the floor of the cell (the top when
+/// `upside_down_bit` is set), or, open, a 3-thick full face against [`trapdoor_side`].
+fn trapdoor_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    name: &str,
+    state: &BlockState,
+) -> Option<Model> {
+    let entry = resolve(name).ok()?;
+    let side = if bool_property(state, "open_bit") {
+        trapdoor_side(int_property(state, "direction", 0))
+    } else if bool_property(state, "upside_down_bit") {
+        Face::Up
+    } else {
+        Face::Down
+    };
+    let part = slot_part(
+        name,
+        &entry,
+        against(side, [0.0, 3.0], [0.0, 16.0], [0.0, 16.0]),
+        Face::North,
+        0,
+        Material::plain(Opacity::Cutout),
+    )?;
+    Some(parts_model(vec![part]))
+}
+
+/// The side that holds a coral wall fan with this `coral_direction`.
+fn fan_side(direction: i32) -> Face {
+    match direction.rem_euclid(4) {
+        0 => Face::East,
+        1 => Face::West,
+        2 => Face::South,
+        _ => Face::North,
+    }
+}
+
+/// The model of a coral wall fan state: one quad as wide as the cell, leaning out from its holding
+/// side (y 4 at the side, y 12 and 8 out from it). `None` when its textures fail to resolve.
+fn wall_fan_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    name: &str,
+    state: &BlockState,
+) -> Option<Model> {
+    let entry = resolve(name).ok()?;
+    let side = fan_side(int_property(state, "coral_direction", 0));
+    let (face, _) = flat_face(&entry, Face::Up)?;
+    // The corners of the full face on the side, seen from inside the cell; the top two move out
+    // from the side to the middle of the cell and up to y 12, the bottom two stay on the side.
+    let mut corners = side_corners(side, 0.0);
+    let out = matches!(side, Face::East | Face::West);
+    for (i, c) in corners.iter_mut().enumerate() {
+        c[1] = if i < 2 { 12.0 } else { 4.0 };
+        if i < 2 {
+            c[if out { 0 } else { 2 }] = 8.0;
+        }
+    }
+    let part = Part::quad(corners, face, Material::plain(Opacity::Cutout));
+    Some(parts_model(vec![part]))
 }
 
 /// A texture slot and variant index chosen for a plant.
@@ -2661,8 +3041,8 @@ mod tests {
         assert_eq!(b.family, Family::Air);
         assert!(b.model.parts.is_empty());
         assert!(!b.model.fallback);
-        let b = build(&st("wooden_door", vec![]), entry(IMAGES));
-        assert_eq!(b.family, Family::Door);
+        let b = build(&st("standing_sign", vec![]), entry(IMAGES));
+        assert_eq!(b.family, Family::SignBanner);
         assert!(b.model.fallback);
         assert!(!b.error);
     }
@@ -2872,7 +3252,7 @@ mod tests {
             states: vec![
                 count("stone", 100, 0),
                 count("air", 500, 5),
-                count("wooden_door", 10, 1),
+                count("standing_sign", 10, 1),
                 count("oak_leaves", 0, 3),
                 count("broken", 4, 0),
             ],
@@ -2901,7 +3281,7 @@ mod tests {
             fam,
             vec![
                 (Family::Cube, 2, 104, "mixed"),
-                (Family::Door, 1, 11, "fallback"),
+                (Family::SignBanner, 1, 11, "fallback"),
                 (Family::Leaves, 1, 3, "real"),
             ]
         );
@@ -2910,7 +3290,7 @@ mod tests {
             table_text(&rows),
             "state\tblocks\tfamily\tkind\n\
              minecraft:stone\t100\tcube\tmodel\n\
-             minecraft:wooden_door\t11\tdoor\tfallback\n\
+             minecraft:standing_sign\t11\tsign_banner\tfallback\n\
              minecraft:broken\t4\tcube\tfallback\n\
              minecraft:oak_leaves\t3\tleaves\tmodel\n"
         );
@@ -4728,7 +5108,7 @@ mod tests {
         assert_eq!(none.family, Family::Fence);
         assert!(!none.error);
         assert_eq!(boxes(&none), vec![POST]);
-        let material = Material::plain(Opacity::Opaque);
+        let material = Material::plain(Opacity::Cutout);
         assert_eq!(none.model.parts[0].material, material);
 
         // One connection, to the north.
@@ -4834,14 +5214,16 @@ mod tests {
         let post_only = connected("glass_pane", [false; 4]);
         assert_eq!(post_only.family, Family::PaneBars);
         assert_eq!(boxes(&post_only), vec![([7.0, 0.0, 7.0], [9.0, 16.0, 9.0])]);
-        // The post shows the thin edge slot (the East slot) on every face.
+        // The post shows the large-face slot (North) on its four sides and the edge slot (East)
+        // on its top and bottom.
         let post = &post_only.model.parts[0];
         for face in Face::ALL {
-            assert_eq!(
-                face_of(post, face).image,
-                "textures/blocks/east",
-                "{face:?}"
-            );
+            let expected = if matches!(face, Face::Up | Face::Down) {
+                "textures/blocks/east"
+            } else {
+                "textures/blocks/north"
+            };
+            assert_eq!(face_of(post, face).image, expected, "{face:?}");
         }
         assert_eq!(post.material, Material::plain(Opacity::Cutout));
 
@@ -5046,7 +5428,7 @@ mod tests {
         assert_eq!(boxes(&gate(1, false, false)), turned(&along_x));
         assert_eq!(boxes(&gate(3, false, false)), turned(&along_x));
         for p in &gate(0, false, false).model.parts {
-            assert_eq!(p.material, Material::plain(Opacity::Opaque));
+            assert_eq!(p.material, Material::plain(Opacity::Cutout));
         }
     }
 
@@ -5355,5 +5737,594 @@ mod tests {
             )),
             Some([true, false, false, true])
         );
+    }
+
+    // Attached shapes: torches, buttons, plates, levers, hooks, doors, trapdoors and wall fans.
+
+    type Bx = ([f32; 3], [f32; 3]);
+
+    /// An entry whose every face has seven variants named `<face>0` to `<face>6`.
+    fn entry_variants() -> ResolvedBlock {
+        ResolvedBlock {
+            resolution: Resolution::Exact,
+            form: FaceForm::Six,
+            textures: BlockTextures {
+                faces: Face::ALL.map(|f| {
+                    face_texture(
+                        (0..7)
+                            .map(|i| variant(&format!("{}{i}", f.name())))
+                            .collect(),
+                    )
+                }),
+            },
+        }
+    }
+
+    fn shows(p: &Part, face: Face) -> String {
+        face_of(p, face)
+            .image
+            .trim_start_matches("textures/blocks/")
+            .to_string()
+    }
+
+    fn torch(side: &str) -> Built {
+        let b = build(
+            &st("torch", vec![("torch_facing_direction", s(side))]),
+            entry(IMAGES),
+        );
+        assert_eq!(b.family, Family::Torch);
+        assert!(!b.error);
+        b
+    }
+
+    #[test]
+    fn torch_stands_on_the_floor_or_against_a_wall() {
+        let floor: Bx = ([7.0, 0.0, 7.0], [9.0, 10.0, 9.0]);
+        assert_eq!(boxes(&torch("top")), vec![floor]);
+        assert_eq!(boxes(&torch("unknown")), vec![floor]);
+        // The wall side is the side the value names; the box is 2 deep and raised to y 3 to 13.
+        let walls: [(&str, Bx); 4] = [
+            ("north", ([7.0, 3.0, 0.0], [9.0, 13.0, 2.0])),
+            ("south", ([7.0, 3.0, 14.0], [9.0, 13.0, 16.0])),
+            ("east", ([14.0, 3.0, 7.0], [16.0, 13.0, 9.0])),
+            ("west", ([0.0, 3.0, 7.0], [2.0, 13.0, 9.0])),
+        ];
+        for (side, expected) in walls {
+            assert_eq!(boxes(&torch(side)), vec![expected], "{side}");
+        }
+        assert_eq!(torch_side(&st("torch", vec![])), Face::Down);
+    }
+
+    #[test]
+    fn torch_faces_show_the_torch_part_of_the_image() {
+        for side in ["top", "west"] {
+            let b = torch(side);
+            let p = &b.model.parts[0];
+            assert_eq!(p.material, Material::plain(Opacity::Cutout));
+            assert_eq!(p.material.emission, 0.0);
+            for face in [Face::North, Face::South, Face::East, Face::West] {
+                assert_eq!(
+                    face_of(p, face).uv,
+                    [7.0, 6.0, 9.0, 16.0],
+                    "{side} {face:?}"
+                );
+            }
+            assert_eq!(face_of(p, Face::Up).uv, [7.0, 6.0, 9.0, 8.0], "{side}");
+        }
+        // Faces on the cell boundary cull in their direction, the others do not.
+        let floor = torch("top");
+        assert_eq!(
+            face_of(&floor.model.parts[0], Face::Down).cull,
+            Some(Face::Down)
+        );
+        assert_eq!(face_of(&floor.model.parts[0], Face::Up).cull, None);
+        let wall = torch("west");
+        assert_eq!(
+            face_of(&wall.model.parts[0], Face::West).cull,
+            Some(Face::West)
+        );
+        assert_eq!(face_of(&wall.model.parts[0], Face::Down).cull, None);
+        assert_eq!(face_of(&wall.model.parts[0], Face::East).cull, None);
+        let b = build_with(&|_| Err(TextureError::NoTextures), &st("torch", vec![]));
+        assert!(b.model.fallback && b.error);
+    }
+
+    fn button(facing: i32, pressed: bool) -> Built {
+        let b = build(
+            &st(
+                "wooden_button",
+                vec![
+                    ("facing_direction", PropValue::Int(facing)),
+                    ("button_pressed_bit", PropValue::Bool(pressed)),
+                ],
+            ),
+            entry(IMAGES),
+        );
+        assert_eq!(b.family, Family::ButtonPlateLever);
+        assert!(!b.error);
+        b
+    }
+
+    #[test]
+    fn buttons_on_the_floor_ceiling_and_walls() {
+        let cases: [(i32, Bx); 6] = [
+            // Floor, ceiling.
+            (1, ([5.0, 0.0, 6.0], [11.0, 2.0, 10.0])),
+            (0, ([5.0, 14.0, 6.0], [11.0, 16.0, 10.0])),
+            // South, north, east, west walls.
+            (2, ([5.0, 6.0, 14.0], [11.0, 10.0, 16.0])),
+            (3, ([5.0, 6.0, 0.0], [11.0, 10.0, 2.0])),
+            (4, ([14.0, 6.0, 5.0], [16.0, 10.0, 11.0])),
+            (5, ([0.0, 6.0, 5.0], [2.0, 10.0, 11.0])),
+        ];
+        for (facing, expected) in cases {
+            assert_eq!(boxes(&button(facing, false)), vec![expected], "{facing}");
+        }
+        // Pressed: 1 deep.
+        let pressed: [(i32, Bx); 3] = [
+            (1, ([5.0, 0.0, 6.0], [11.0, 1.0, 10.0])),
+            (0, ([5.0, 15.0, 6.0], [11.0, 16.0, 10.0])),
+            (5, ([0.0, 6.0, 5.0], [1.0, 10.0, 11.0])),
+        ];
+        for (facing, expected) in pressed {
+            assert_eq!(boxes(&button(facing, true)), vec![expected], "{facing}");
+        }
+        let p = &button(5, false).model.parts[0];
+        assert_eq!(p.material, Material::plain(Opacity::Opaque));
+        assert_eq!(face_of(p, Face::West).cull, Some(Face::West));
+        assert_eq!(face_of(p, Face::East).cull, None);
+        assert_eq!(face_of(p, Face::Up).cull, None);
+    }
+
+    fn plate(signal: i32) -> Built {
+        let b = build(
+            &st(
+                "stone_pressure_plate",
+                vec![("redstone_signal", PropValue::Int(signal))],
+            ),
+            entry(IMAGES),
+        );
+        assert_eq!(b.family, Family::ButtonPlateLever);
+        b
+    }
+
+    #[test]
+    fn pressure_plates_sink_when_pressed() {
+        assert_eq!(boxes(&plate(0)), vec![([1.0, 0.0, 1.0], [15.0, 1.0, 15.0])]);
+        assert_eq!(boxes(&plate(1)), vec![([1.0, 0.0, 1.0], [15.0, 0.5, 15.0])]);
+        assert_eq!(boxes(&plate(15)), boxes(&plate(1)));
+        let p = &plate(0).model.parts[0];
+        assert_eq!(p.material, Material::plain(Opacity::Opaque));
+        assert_eq!(face_of(p, Face::Down).cull, Some(Face::Down));
+        assert_eq!(face_of(p, Face::Up).cull, None);
+        assert_eq!(face_of(p, Face::North).cull, None);
+    }
+
+    fn lever(direction: &str) -> Built {
+        let b = build(
+            &st(
+                "lever",
+                vec![
+                    ("lever_direction", s(direction)),
+                    ("open_bit", PropValue::Bool(false)),
+                ],
+            ),
+            entry(IMAGES),
+        );
+        assert_eq!(b.family, Family::ButtonPlateLever);
+        assert!(!b.error);
+        b
+    }
+
+    #[test]
+    fn levers_on_the_floor_ceiling_and_walls() {
+        // (value, holding side, base, handle)
+        let cases: [(&str, Face, Bx, Bx); 8] = [
+            (
+                "up_north_south",
+                Face::Down,
+                ([5.0, 0.0, 4.0], [11.0, 3.0, 12.0]),
+                ([7.0, 3.0, 7.0], [9.0, 11.0, 9.0]),
+            ),
+            (
+                "up_east_west",
+                Face::Down,
+                ([4.0, 0.0, 5.0], [12.0, 3.0, 11.0]),
+                ([7.0, 3.0, 7.0], [9.0, 11.0, 9.0]),
+            ),
+            (
+                "down_north_south",
+                Face::Up,
+                ([5.0, 13.0, 4.0], [11.0, 16.0, 12.0]),
+                ([7.0, 5.0, 7.0], [9.0, 13.0, 9.0]),
+            ),
+            (
+                "down_east_west",
+                Face::Up,
+                ([4.0, 13.0, 5.0], [12.0, 16.0, 11.0]),
+                ([7.0, 5.0, 7.0], [9.0, 13.0, 9.0]),
+            ),
+            (
+                "east",
+                Face::West,
+                ([0.0, 4.0, 5.0], [3.0, 12.0, 11.0]),
+                ([3.0, 7.0, 7.0], [11.0, 9.0, 9.0]),
+            ),
+            (
+                "west",
+                Face::East,
+                ([13.0, 4.0, 5.0], [16.0, 12.0, 11.0]),
+                ([5.0, 7.0, 7.0], [13.0, 9.0, 9.0]),
+            ),
+            (
+                "south",
+                Face::North,
+                ([5.0, 4.0, 0.0], [11.0, 12.0, 3.0]),
+                ([7.0, 7.0, 3.0], [9.0, 9.0, 11.0]),
+            ),
+            (
+                "north",
+                Face::South,
+                ([5.0, 4.0, 13.0], [11.0, 12.0, 16.0]),
+                ([7.0, 7.0, 5.0], [9.0, 9.0, 13.0]),
+            ),
+        ];
+        for (value, side, base, handle) in cases {
+            let state = st("lever", vec![("lever_direction", s(value))]);
+            assert_eq!(lever_placement(&state).0, side, "{value}");
+            assert_eq!(boxes(&lever(value)), vec![base, handle], "{value}");
+        }
+    }
+
+    #[test]
+    fn lever_base_and_handle_use_their_own_slots_and_materials() {
+        let b = lever("up_north_south");
+        let [base, handle] = &b.model.parts[..] else {
+            panic!("base and handle");
+        };
+        // The base shows the East slot, the handle another one.
+        for face in Face::ALL {
+            assert_eq!(shows(base, face), "east");
+            assert_eq!(shows(handle, face), "up");
+        }
+        assert_eq!(base.material, Material::plain(Opacity::Opaque));
+        assert_eq!(handle.material, Material::plain(Opacity::Cutout));
+        assert_eq!(face_of(base, Face::Down).cull, Some(Face::Down));
+        assert_eq!(face_of(base, Face::Up).cull, None);
+        assert_eq!(face_of(handle, Face::Down).cull, None);
+        // Open and closed look the same for now (no tilt).
+        let open = build(
+            &st(
+                "lever",
+                vec![
+                    ("lever_direction", s("up_north_south")),
+                    ("open_bit", PropValue::Bool(true)),
+                ],
+            ),
+            entry(IMAGES),
+        );
+        assert_eq!(open.model, b.model);
+    }
+
+    fn hook(direction: i32) -> Built {
+        let b = build(
+            &st(
+                "tripwire_hook",
+                vec![
+                    ("direction", PropValue::Int(direction)),
+                    ("attached_bit", PropValue::Bool(false)),
+                    ("powered_bit", PropValue::Bool(false)),
+                ],
+            ),
+            entry(IMAGES),
+        );
+        assert_eq!(b.family, Family::ButtonPlateLever);
+        assert!(!b.error);
+        b
+    }
+
+    #[test]
+    fn tripwire_hooks_sit_against_their_side() {
+        let cases: [(i32, Bx); 4] = [
+            (0, ([6.0, 1.0, 0.0], [10.0, 9.0, 2.0])),
+            (1, ([14.0, 1.0, 6.0], [16.0, 9.0, 10.0])),
+            (2, ([6.0, 1.0, 14.0], [10.0, 9.0, 16.0])),
+            (3, ([0.0, 1.0, 6.0], [2.0, 9.0, 10.0])),
+        ];
+        for (direction, expected) in cases {
+            assert_eq!(boxes(&hook(direction)), vec![expected], "{direction}");
+        }
+        let b = hook(3);
+        let p = &b.model.parts[0];
+        for face in Face::ALL {
+            assert_eq!(shows(p, face), "up");
+        }
+        assert_eq!(p.material, Material::plain(Opacity::Cutout));
+        assert_eq!(face_of(p, Face::West).cull, Some(Face::West));
+    }
+
+    fn door(name: &str, props: Vec<(&str, PropValue)>) -> Built {
+        let b = build(&st(name, props), entry_variants());
+        assert_eq!(b.family, Family::Door);
+        assert!(!b.error);
+        b
+    }
+
+    fn door_props(
+        cardinal: &str,
+        hinge: bool,
+        open: bool,
+        upper: bool,
+    ) -> Vec<(&'static str, PropValue)> {
+        vec![
+            ("minecraft:cardinal_direction", s(cardinal)),
+            ("door_hinge_bit", PropValue::Bool(hinge)),
+            ("open_bit", PropValue::Bool(open)),
+            ("upper_block_bit", PropValue::Bool(upper)),
+        ]
+    }
+
+    const WEST_SIDE: Bx = ([0.0, 0.0, 0.0], [3.0, 16.0, 16.0]);
+    const NORTH_SIDE: Bx = ([0.0, 0.0, 0.0], [16.0, 16.0, 3.0]);
+    const EAST_SIDE: Bx = ([13.0, 0.0, 0.0], [16.0, 16.0, 16.0]);
+    const SOUTH_SIDE: Bx = ([0.0, 0.0, 13.0], [16.0, 16.0, 16.0]);
+
+    #[test]
+    fn closed_doors_stand_on_the_side_of_their_direction() {
+        // The plane runs along z for south and north, along x for west and east (from the data).
+        let cases = [
+            ("south", WEST_SIDE),
+            ("west", NORTH_SIDE),
+            ("north", EAST_SIDE),
+            ("east", SOUTH_SIDE),
+        ];
+        for (cardinal, expected) in cases {
+            let b = door("wooden_door", door_props(cardinal, false, false, false));
+            assert_eq!(boxes(&b), vec![expected], "{cardinal}");
+        }
+        // The old Int `direction` gives the same: 0 south, 1 west, 2 north, 3 east.
+        for (direction, expected) in [
+            (0, WEST_SIDE),
+            (1, NORTH_SIDE),
+            (2, EAST_SIDE),
+            (3, SOUTH_SIDE),
+        ] {
+            let b = door(
+                "wooden_door",
+                vec![
+                    ("direction", PropValue::Int(direction)),
+                    ("door_hinge_bit", PropValue::Bool(false)),
+                    ("open_bit", PropValue::Bool(false)),
+                    ("upper_block_bit", PropValue::Bool(true)),
+                ],
+            );
+            assert_eq!(boxes(&b), vec![expected], "{direction}");
+        }
+        let p = &door("wooden_door", door_props("south", false, false, false))
+            .model
+            .parts[0];
+        assert_eq!(p.material, Material::plain(Opacity::Cutout));
+        // The face on the cell boundary culls; the one inside the cell does not.
+        assert_eq!(face_of(p, Face::West).cull, Some(Face::West));
+        assert_eq!(face_of(p, Face::East).cull, None);
+        assert_eq!(face_of(p, Face::Up).cull, Some(Face::Up));
+        assert_eq!(face_of(p, Face::Down).cull, Some(Face::Down));
+    }
+
+    #[test]
+    fn open_doors_turn_clockwise_or_counter_clockwise_by_the_hinge() {
+        // Closed on the west side: hinge on one side swings to the north, on the other to the south.
+        let cases = [
+            ("south", false, NORTH_SIDE),
+            ("south", true, SOUTH_SIDE),
+            ("west", false, EAST_SIDE),
+            ("west", true, WEST_SIDE),
+            ("north", false, SOUTH_SIDE),
+            ("north", true, NORTH_SIDE),
+            ("east", false, WEST_SIDE),
+            ("east", true, EAST_SIDE),
+        ];
+        for (cardinal, hinge, expected) in cases {
+            let b = door("wooden_door", door_props(cardinal, hinge, true, false));
+            assert_eq!(boxes(&b), vec![expected], "{cardinal} {hinge}");
+        }
+    }
+
+    #[test]
+    fn door_halves_use_their_slots_and_the_hinge_mirrors_the_image() {
+        let lower = door("wooden_door", door_props("south", false, false, false));
+        let upper = door("wooden_door", door_props("south", false, false, true));
+        for face in Face::ALL {
+            assert_eq!(shows(&lower.model.parts[0], face), "down0", "{face:?}");
+            assert_eq!(shows(&upper.model.parts[0], face), "north0", "{face:?}");
+        }
+        // The broad face shows the whole image; with the hinge bit u runs from 16 to 0.
+        let plain = face_of(&lower.model.parts[0], Face::East).uv;
+        assert_eq!(plain, [0.0, 0.0, 16.0, 16.0]);
+        let mirrored = door("wooden_door", door_props("south", true, false, false));
+        assert_eq!(
+            face_of(&mirrored.model.parts[0], Face::East).uv,
+            [16.0, 0.0, 0.0, 16.0]
+        );
+        assert_eq!(
+            face_of(&mirrored.model.parts[0], Face::West).uv,
+            [16.0, 0.0, 0.0, 16.0]
+        );
+    }
+
+    #[test]
+    fn the_wooden_door_variant_follows_the_name() {
+        let names = [
+            "wooden_door",
+            "spruce_door",
+            "birch_door",
+            "jungle_door",
+            "acacia_door",
+            "dark_oak_door",
+            "iron_door",
+        ];
+        for (i, name) in names.into_iter().enumerate() {
+            for (upper, slot) in [(false, "down"), (true, "north")] {
+                let b = door(name, door_props("south", false, false, upper));
+                assert_eq!(
+                    shows(&b.model.parts[0], Face::East),
+                    format!("{slot}{i}"),
+                    "{name}"
+                );
+            }
+        }
+        // A door with a key of its own uses its only (first) variant.
+        let b = door("mangrove_door", door_props("south", false, false, false));
+        assert_eq!(shows(&b.model.parts[0], Face::East), "down0");
+        let b = build_with(
+            &|_| Err(TextureError::NoTextures),
+            &st("wooden_door", vec![]),
+        );
+        assert!(b.model.fallback && b.error);
+    }
+
+    fn trapdoor(direction: i32, open: bool, upside_down: bool) -> Built {
+        let b = build(
+            &st(
+                "trapdoor",
+                vec![
+                    ("direction", PropValue::Int(direction)),
+                    ("open_bit", PropValue::Bool(open)),
+                    ("upside_down_bit", PropValue::Bool(upside_down)),
+                ],
+            ),
+            entry(IMAGES),
+        );
+        assert_eq!(b.family, Family::Trapdoor);
+        assert!(!b.error);
+        b
+    }
+
+    #[test]
+    fn closed_trapdoors_lie_on_the_floor_or_the_ceiling() {
+        for direction in 0..4 {
+            assert_eq!(
+                boxes(&trapdoor(direction, false, false)),
+                vec![([0.0, 0.0, 0.0], [16.0, 3.0, 16.0])]
+            );
+            assert_eq!(
+                boxes(&trapdoor(direction, false, true)),
+                vec![([0.0, 13.0, 0.0], [16.0, 16.0, 16.0])]
+            );
+        }
+        let b = trapdoor(0, false, false);
+        let p = &b.model.parts[0];
+        assert_eq!(p.material, Material::plain(Opacity::Cutout));
+        assert_eq!(face_of(p, Face::Down).cull, Some(Face::Down));
+        assert_eq!(face_of(p, Face::Up).cull, None);
+        assert_eq!(face_of(p, Face::North).cull, Some(Face::North));
+    }
+
+    #[test]
+    fn open_trapdoors_stand_against_the_side_of_their_direction() {
+        // 0 west, 1 east, 2 north, 3 south (from the data); the upside-down bit changes nothing.
+        let cases = [
+            (0, WEST_SIDE),
+            (1, EAST_SIDE),
+            (2, NORTH_SIDE),
+            (3, SOUTH_SIDE),
+        ];
+        for (direction, expected) in cases {
+            for upside_down in [false, true] {
+                assert_eq!(
+                    boxes(&trapdoor(direction, true, upside_down)),
+                    vec![expected],
+                    "{direction}"
+                );
+            }
+        }
+        let b = trapdoor(0, true, false);
+        let p = &b.model.parts[0];
+        assert_eq!(face_of(p, Face::West).cull, Some(Face::West));
+        assert_eq!(face_of(p, Face::East).cull, None);
+    }
+
+    #[test]
+    fn coral_wall_fans_lean_out_from_their_side() {
+        let fan = |direction: i32| {
+            let b = build(
+                &st(
+                    "tube_coral_wall_fan",
+                    vec![("coral_direction", PropValue::Int(direction))],
+                ),
+                entry(IMAGES),
+            );
+            assert_eq!(b.family, Family::WallFan);
+            assert!(!b.error);
+            assert_eq!(b.model.parts.len(), 1);
+            b
+        };
+        // 0 east, 1 west, 2 south, 3 north; the bottom edge is on the side at y 4, the top edge
+        // 8 out at y 12.
+        let cases: [(i32, [[f32; 3]; 4]); 4] = [
+            (
+                0,
+                [
+                    [8.0, 12.0, 0.0],
+                    [8.0, 12.0, 16.0],
+                    [16.0, 4.0, 16.0],
+                    [16.0, 4.0, 0.0],
+                ],
+            ),
+            (
+                1,
+                [
+                    [8.0, 12.0, 16.0],
+                    [8.0, 12.0, 0.0],
+                    [0.0, 4.0, 0.0],
+                    [0.0, 4.0, 16.0],
+                ],
+            ),
+            (
+                2,
+                [
+                    [16.0, 12.0, 8.0],
+                    [0.0, 12.0, 8.0],
+                    [0.0, 4.0, 16.0],
+                    [16.0, 4.0, 16.0],
+                ],
+            ),
+            (
+                3,
+                [
+                    [0.0, 12.0, 8.0],
+                    [16.0, 12.0, 8.0],
+                    [16.0, 4.0, 0.0],
+                    [0.0, 4.0, 0.0],
+                ],
+            ),
+        ];
+        for (direction, expected) in cases {
+            let b = fan(direction);
+            let p = &b.model.parts[0];
+            assert_eq!(quad_corners(p), expected, "{direction}");
+            assert_eq!(p.material, Material::plain(Opacity::Cutout));
+            assert_eq!(quad_face(p).image, "textures/blocks/up");
+            assert_eq!(quad_face(p).cull, None);
+        }
+        let b = build_with(
+            &|_| Err(TextureError::NoTextures),
+            &st("tube_coral_wall_fan", vec![]),
+        );
+        assert!(b.model.fallback && b.error);
+    }
+
+    #[test]
+    fn attached_shapes_without_textures_are_build_errors() {
+        for name in [
+            "lever",
+            "tripwire_hook",
+            "stone_button",
+            "stone_pressure_plate",
+            "trapdoor",
+        ] {
+            let b = build_with(&|_| Err(TextureError::NoTextures), &st(name, vec![]));
+            assert!(b.model.fallback && b.error, "{name}");
+        }
     }
 }

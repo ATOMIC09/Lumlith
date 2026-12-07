@@ -46,7 +46,8 @@ fn big_town_models() {
     assert_eq!(s.real_states + s.fallback_states, rows.len() - 1);
     assert_eq!(s.real_blocks + s.fallback_blocks, s.non_air_blocks);
     // Real models: Cube, Leaves, Liquid, Slab, Stairs, SnowLayer, Carpet, path, farmland, the
-    // plants, the flat covers, the rails, fences, walls, panes and bars, and gates.
+    // plants, the flat covers, the rails, fences, walls, panes and bars, gates, torches, buttons,
+    // plates, levers and hooks, doors, trapdoors and coral wall fans.
     let totals = |family: Family| {
         s.families
             .iter()
@@ -55,7 +56,7 @@ fn big_town_models() {
     };
     assert_eq!(totals(Family::Leaves), Some((29, 8_084_933, 0)));
     assert_eq!(totals(Family::Cube), Some((475, 1_628_792_672, 0)));
-    assert_eq!(s.real_blocks, 1_703_103_385);
+    assert_eq!(s.real_blocks, 1_703_140_639);
     let share = s.real_blocks as f64 * 100.0 / s.non_air_blocks as f64;
     assert_eq!(format!("{share:.2}"), "99.99");
     assert_eq!(totals(Family::Liquid).map(|t| t.1), Some(60_863_760));
@@ -92,6 +93,19 @@ fn big_town_models() {
     assert_eq!(totals(Family::PaneBars), Some((121, 33_011, 0)));
     assert_eq!(totals(Family::Wall), Some((264, 4_854, 0)));
     assert_eq!(totals(Family::FenceGate), Some((60, 252, 0)));
+    assert_eq!(totals(Family::Torch), Some((21, 15_496, 0)));
+    assert_eq!(totals(Family::ButtonPlateLever), Some((67, 7_638, 0)));
+    assert_eq!(totals(Family::WallFan), Some((20, 7_522, 0)));
+    assert_eq!(totals(Family::Door), Some((171, 1_846, 0)));
+    assert_eq!(totals(Family::Trapdoor), Some((145, 4_752, 0)));
+    // Only the signs and banners and the rest of Special are still fallback.
+    let still_fallback: Vec<Family> = s
+        .families
+        .iter()
+        .filter(|f| f.fallback_states > 0)
+        .map(|f| f.family)
+        .collect();
+    assert_eq!(still_fallback, vec![Family::Special, Family::SignBanner]);
     assert_eq!(totals(Family::Unknown), None);
     assert!(rows.iter().all(|r| r.family != Family::Unknown));
 
@@ -111,8 +125,9 @@ fn big_town_models() {
     assert_eq!(ps.real_pairs + ps.fallback_pairs, ps.pairs);
     assert_eq!(ps.real_cells + ps.fallback_cells, ps.cells);
     // Plants in layer 1 are real, and so are the covers, rails, slabs, stairs, fences and panes
-    // that share a cell with water; the rest stay fallback until their shapes exist.
-    assert_eq!((ps.real_pairs, ps.real_cells), (310, 1_004_351));
+    // that share a cell with water, and so are the attached shapes; the rest stay fallback until
+    // their shapes exist.
+    assert_eq!((ps.real_pairs, ps.real_cells), (369, 1_012_179));
     assert!(ps.fallback_pairs > 0);
     assert!(pairs.windows(2).all(|w| w[0].cells >= w[1].cells));
     let again = pair_rows(&stack, &census::pairs(&world, &dims).unwrap());
