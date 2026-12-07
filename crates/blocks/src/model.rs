@@ -70,6 +70,17 @@ pub enum Tint {
 }
 
 /// One face of a part.
+///
+/// Texture convention, for every renderer: the image has columns `u` (0 to 16, left to right)
+/// and rows `v` (0 to 16, top to bottom). They map onto a face as seen by a viewer outside it:
+///
+/// - Side faces, with the image top towards +y: on South (+z) `u` runs along +x; on North (-z)
+///   along -x; on East (+x) along -z; on West (-x) along +z.
+/// - Up (+y), seen from above with North at the image top: `u` along +x, `v` along +z.
+/// - Down (-y), seen from below with North at the image top: `u` along -x, `v` along +z.
+///
+/// `uv` selects the part of the image mapped across the face, in texels of a 16-texel image
+/// (scale for larger images). `rotation` turns the selected image clockwise as the viewer sees it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelFace {
     /// The texture file key; empty means "draw magenta" (the fallback model).
@@ -201,6 +212,40 @@ pub enum Family {
 }
 
 impl Family {
+    /// Every family, in declaration order.
+    pub const ALL: [Family; 25] = [
+        Family::Air,
+        Family::Cube,
+        Family::Leaves,
+        Family::Liquid,
+        Family::Slab,
+        Family::Stairs,
+        Family::Wall,
+        Family::FenceGate,
+        Family::Fence,
+        Family::PaneBars,
+        Family::Door,
+        Family::Trapdoor,
+        Family::Torch,
+        Family::Carpet,
+        Family::SnowLayer,
+        Family::Rail,
+        Family::Crop,
+        Family::DoublePlant,
+        Family::CrossPlant,
+        Family::FlatCover,
+        Family::WallFan,
+        Family::SignBanner,
+        Family::ButtonPlateLever,
+        Family::Special,
+        Family::Unknown,
+    ];
+
+    /// The family with this snake_case name.
+    pub fn from_name(name: &str) -> Option<Family> {
+        Family::ALL.into_iter().find(|f| f.name() == name)
+    }
+
     /// The snake_case name.
     pub fn name(self) -> &'static str {
         match self {
@@ -341,6 +386,10 @@ mod tests {
         assert_eq!(Family::ButtonPlateLever.name(), "button_plate_lever");
         assert_eq!(Family::SnowLayer.name(), "snow_layer");
         assert_eq!(Family::Unknown.name(), "unknown");
+        for f in Family::ALL {
+            assert_eq!(Family::from_name(f.name()), Some(f));
+        }
+        assert_eq!(Family::from_name("nope"), None);
     }
 
     #[test]

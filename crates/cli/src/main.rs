@@ -18,15 +18,20 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
-  --dim <dim>           census, blocks: the dimension to count (default: all)
+  --dim <dim>           census, blocks, models: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
                         blocks: the texture table (default: out/textures-<world>-<dim>.tsv);
                         blocks also writes the model table out/blocks-<world>-<dim>.tsv
-  --packs-dir <dir>     packs, blocks: the game's resource packs folder (default: the game's own folder)
+  --packs-dir <dir>     packs, blocks, models: the game's resource packs folder (default: the game's own folder)
+  --family <f>          models: draw the states of this family (default: cube)
+  --name <block name>   models: draw all states of this block name instead (with or without minecraft:)
+  --limit <n>           models: at most n tiles, most blocks first (default: 64)
+                        models writes out/models-<family or name>.png and .tsv
   --dump <texture>      packs: write one block texture to out/texture-<name>.png (a key or a short name)
 ";
 
@@ -44,6 +49,12 @@ struct Options {
     packs_dir: Option<PathBuf>,
     /// `--dump` for `packs`: the texture to write as PNG.
     dump: Option<String>,
+    /// `--family` for `models`.
+    family: Option<String>,
+    /// `--name` for `models`.
+    name: Option<String>,
+    /// `--limit` for `models`.
+    limit: Option<usize>,
 }
 
 /// The command a command line is parsed for; it decides which options are allowed.
@@ -53,6 +64,7 @@ enum Command {
     Info,
     Census,
     Blocks,
+    Models,
     Packs,
 }
 
@@ -71,7 +83,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--snapshot-dir" if !matches!(command, Command::Worlds | Command::Packs) => {
                 opts.snapshot_dir = Some(PathBuf::from(iter.next()?));
             }
-            "--dim" if matches!(command, Command::Census | Command::Blocks) => {
+            "--dim" if matches!(command, Command::Census | Command::Blocks | Command::Models) => {
                 (opts.dim, opts.dim_name) = match *iter.next()? {
                     "all" => (None, "all"),
                     "overworld" => (Some(Dimension::Overworld), "overworld"),
@@ -83,8 +95,19 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--out" if matches!(command, Command::Census | Command::Blocks) => {
                 opts.out = Some(PathBuf::from(iter.next()?));
             }
-            "--packs-dir" if matches!(command, Command::Packs | Command::Blocks) => {
+            "--packs-dir"
+                if matches!(command, Command::Packs | Command::Blocks | Command::Models) =>
+            {
                 opts.packs_dir = Some(PathBuf::from(iter.next()?));
+            }
+            "--family" if command == Command::Models => {
+                opts.family = Some(iter.next()?.to_string());
+            }
+            "--name" if command == Command::Models => {
+                opts.name = Some(iter.next()?.to_string());
+            }
+            "--limit" if command == Command::Models => {
+                opts.limit = Some(iter.next()?.parse().ok()?);
             }
             "--dump" if command == Command::Packs => {
                 opts.dump = Some(iter.next()?.to_string());
@@ -118,6 +141,10 @@ fn main() -> ExitCode {
         },
         ["blocks", rest @ ..] => match parse_options(rest, Command::Blocks) {
             Some(o) if o.positional.len() == 1 => blocks_command(&o.positional[0], &o),
+            _ => return usage_error(),
+        },
+        ["models", rest @ ..] => match parse_options(rest, Command::Models) {
+            Some(o) if o.positional.len() == 1 => models_command(&o.positional[0], &o),
             _ => return usage_error(),
         },
         ["packs", rest @ ..] => match parse_options(rest, Command::Packs) {
@@ -503,6 +530,44 @@ fn models_text(rows: &[models::StateRow], s: &models::Summary) -> String {
         ));
     }
     out
+}
+
+/// Builds the text printed by `chunkray models` and writes the model sheet and its index table.
+fn models_command(spec: &str, opts: &Options) -> Result<String, String> {
+    let opened = open_world(spec, opts)?;
+    let OpenWorld::Bedrock(world, _) = &opened else {
+        return Err("models needs a Bedrock world".to_string());
+    };
+    let dir = opts
+        .packs_dir
+        .clone()
+        .or_else(default_packs_dir)
+        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
+    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
+    let dims = match opts.dim {
+        Some(dim) => vec![dim],
+        None => world.dimensions(),
+    };
+    let result = census::run(world, &dims).map_err(|e| e.to_string())?;
+    let selection = match (&opts.name, &opts.family) {
+        (Some(name), _) => models::SheetSelection::Name(name.clone()),
+        (None, Some(family)) => models::SheetSelection::Family(family.clone()),
+        (None, None) => models::SheetSelection::Family("cube".to_string()),
+    };
+    let sheet = models::model_sheet(&stack, &result, &selection, opts.limit.unwrap_or(64))?;
+
+    let png_name = format!("out/models-{}.png", selection.label());
+    let table_name = format!("out/models-{}.tsv", selection.label());
+    std::fs::create_dir_all("out").map_err(|e| format!("out: {e}"))?;
+    std::fs::write(&png_name, &sheet.png).map_err(|e| format!("{png_name}: {e}"))?;
+    std::fs::write(&table_name, &sheet.table).map_err(|e| format!("{table_name}: {e}"))?;
+    Ok(format!(
+        "tiles  {}
+image  {png_name}
+table  {table_name}
+",
+        sheet.tiles
+    ))
 }
 
 /// Builds the text printed by `chunkray packs`.

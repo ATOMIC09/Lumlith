@@ -3,12 +3,14 @@
 //!
 //! Every other family gets the fallback model until its shapes are written.
 //!
-//! Texture orientation: the image of a face has its top towards +y on the four side faces; on
-//! Up and Down its vertical direction runs along z (top towards North). Rotations are clockwise
-//! as seen from outside the block. These are our own rules, to be checked on the model sheet.
+//! Texture orientation follows the convention written on `blocks::ModelFace`: the image top is
+//! towards +y on the four side faces; on Up and Down its vertical direction runs along z (top
+//! towards North). Rotations are clockwise as seen from outside the block. These are our own
+//! rules, checked on the model sheet (`chunkray models`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
+use blocks::sheet::{Texture, View, draw_model};
 use blocks::{
     Face, Family, Material, Model, ModelFace, ModelId, Opacity, Registry, TextureVariant, Tint,
 };
@@ -17,6 +19,7 @@ use world::{BlockState, PropValue};
 use crate::blockdata::{ResolvedBlock, TextureError, block_entry};
 use crate::census::{Census, state_text};
 use crate::packs::PackStack;
+use crate::packs::RgbaImage;
 
 const CROPS: &[&str] = &[
     "wheat",
@@ -520,8 +523,16 @@ pub fn coverage_with(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     census: &Census,
 ) -> Vec<StateRow> {
+    coverage_models(resolve, census).0
+}
+
+/// Like [`coverage_with`], and also returns the registry that holds the models of the rows.
+pub fn coverage_models(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    census: &Census,
+) -> (Vec<StateRow>, Registry) {
     let mut registry = Registry::new();
-    census
+    let rows = census
         .states
         .iter()
         .map(|s| {
@@ -540,7 +551,8 @@ pub fn coverage_with(
                 model,
             }
         })
-        .collect()
+        .collect();
+    (rows, registry)
 }
 
 /// The totals of one family.
@@ -654,6 +666,160 @@ pub fn table_text(rows: &[StateRow]) -> String {
         ));
     }
     out
+}
+
+/// Which states a model sheet shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SheetSelection {
+    /// The states of a family, by its snake_case name.
+    Family(String),
+    /// All states of a block name, with or without `minecraft:`.
+    Name(String),
+}
+
+impl SheetSelection {
+    /// The text used in the output file names: the family, or the name without `minecraft:`.
+    pub fn label(&self) -> &str {
+        match self {
+            SheetSelection::Family(f) => f,
+            SheetSelection::Name(n) => short_name(n),
+        }
+    }
+}
+
+/// A drawn model sheet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelSheet {
+    /// The number of tiles.
+    pub tiles: usize,
+    /// The PNG file.
+    pub png: Vec<u8>,
+    /// The index table: tile, row, column, blocks, state.
+    pub table: String,
+}
+
+/// The pixel size of one view in a tile.
+const VIEW_SIZE: u32 = 64;
+/// The gap between views, between tiles and around the sheet.
+const GAP: u32 = 4;
+/// Tiles per row.
+const PER_ROW: usize = 8;
+/// The background of the sheet.
+const BACKGROUND: u8 = 128;
+
+/// The block name of a state text (`minecraft:oak_log[...]`), without `minecraft:`.
+fn row_name(state: &str) -> &str {
+    short_name(state.split('[').next().unwrap_or(state))
+}
+
+/// Builds the models of the census, picks the states of `selection` (most blocks first, ties by
+/// state text, at most `limit`) and draws them: two views per tile, 8 tiles per row.
+pub fn model_sheet(
+    stack: &PackStack,
+    census: &Census,
+    selection: &SheetSelection,
+    limit: usize,
+) -> Result<ModelSheet, String> {
+    let (rows, registry) = coverage_models(&|name| block_entry(stack, name), census);
+    let load = |key: &str| {
+        let image = stack.image(key).ok()?;
+        Some(Texture {
+            width: image.width,
+            height: image.height,
+            pixels: image.pixels,
+        })
+    };
+    sheet_with(&rows, &registry, selection, limit, &load)
+}
+
+/// Like [`model_sheet`] over built rows and any texture loader.
+pub fn sheet_with(
+    rows: &[StateRow],
+    registry: &Registry,
+    selection: &SheetSelection,
+    limit: usize,
+    texture: &dyn Fn(&str) -> Option<Texture>,
+) -> Result<ModelSheet, String> {
+    let family = match selection {
+        SheetSelection::Family(f) => Some(
+            Family::from_name(f)
+                .ok_or_else(|| format!("'{f}' is not a family name (for example cube, leaves)"))?,
+        ),
+        SheetSelection::Name(_) => None,
+    };
+    let chosen: Vec<&StateRow> = sorted_rows(rows)
+        .into_iter()
+        .filter(|r| match (&family, selection) {
+            (Some(f), _) => r.family == *f,
+            (None, SheetSelection::Name(n)) => row_name(&r.state) == short_name(n),
+            _ => false,
+        })
+        .take(limit)
+        .collect();
+    if chosen.is_empty() {
+        return Err(format!("no states to draw for '{}'", selection.label()));
+    }
+
+    // Decode each image once for the whole sheet.
+    let mut cache: HashMap<String, Option<Texture>> = HashMap::new();
+    for row in &chosen {
+        for part in &registry.get(row.model).parts {
+            for face in part.faces.iter().flatten() {
+                if !face.image.is_empty() && !cache.contains_key(&face.image) {
+                    cache.insert(face.image.clone(), texture(&face.image));
+                }
+            }
+        }
+    }
+    let cached = |key: &str| cache.get(key).cloned().flatten();
+
+    let n = chosen.len();
+    let cols = n.min(PER_ROW);
+    let tile_rows = n.div_ceil(PER_ROW);
+    let tile_w = 2 * VIEW_SIZE + GAP;
+    let width = GAP + cols as u32 * (tile_w + GAP);
+    let height = GAP + tile_rows as u32 * (VIEW_SIZE + GAP);
+    let pixel = [BACKGROUND, BACKGROUND, BACKGROUND, 255];
+    let mut pixels = pixel.repeat(width as usize * height as usize);
+    let mut table = String::from("tile\trow\tcolumn\tblocks\tstate\n");
+    for (i, row) in chosen.iter().enumerate() {
+        let (r, c) = (i / PER_ROW, i % PER_ROW);
+        table.push_str(&format!("{i}\t{r}\t{c}\t{}\t{}\n", row.blocks, row.state));
+        let model = registry.get(row.model);
+        for (k, view) in [View::SouthEast, View::NorthWest].into_iter().enumerate() {
+            let tile = draw_model(model, view, VIEW_SIZE, &cached);
+            let x0 = GAP + c as u32 * (tile_w + GAP) + k as u32 * (VIEW_SIZE + GAP);
+            let y0 = GAP + r as u32 * (VIEW_SIZE + GAP);
+            blend_onto(&mut pixels, width, &tile, x0, y0);
+        }
+    }
+    let png = RgbaImage {
+        width,
+        height,
+        pixels,
+    }
+    .encode_png()?;
+    Ok(ModelSheet {
+        tiles: n,
+        png,
+        table,
+    })
+}
+
+/// Draws a square RGBA tile over the opaque image `dst` (of `width` pixels per row) at (`x0`, `y0`).
+fn blend_onto(dst: &mut [u8], width: u32, tile: &[u8], x0: u32, y0: u32) {
+    let side = (tile.len() / 4).isqrt();
+    for y in 0..side {
+        for x in 0..side {
+            let s = (y * side + x) * 4;
+            let d = ((y0 as usize + y) * width as usize + x0 as usize + x) * 4;
+            let a = u32::from(tile[s + 3]);
+            for k in 0..3 {
+                let mixed = u32::from(tile[s + k]) * a + u32::from(dst[d + k]) * (255 - a);
+                dst[d + k] = ((mixed + 127) / 255) as u8;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1091,5 +1257,72 @@ mod tests {
              minecraft:broken\t4\tcube\tfallback\n\
              minecraft:oak_leaves\t3\tleaves\tmodel\n"
         );
+    }
+
+    #[test]
+    fn sheet_selects_orders_and_is_repeatable() {
+        let count = |name: &str, props: Vec<(&str, PropValue)>, layer0| StateCount {
+            state: st(name, props),
+            layer0,
+            layer1: 0,
+        };
+        let census = Census {
+            states: vec![
+                count("stone", vec![], 50),
+                count("dirt", vec![], 70),
+                count("oak_log", vec![("pillar_axis", s("y"))], 5),
+                count("oak_log", vec![("pillar_axis", s("x"))], 5),
+                count("oak_slab", vec![], 90),
+            ],
+            ..Census::default()
+        };
+        let (rows, registry) = coverage_models(&|_| Ok(entry(IMAGES)), &census);
+        let load = |_: &str| {
+            Some(Texture {
+                width: 1,
+                height: 1,
+                pixels: vec![10, 200, 30, 255],
+            })
+        };
+        let cube = SheetSelection::Family("cube".into());
+        let a = sheet_with(&rows, &registry, &cube, 64, &load).unwrap();
+        let b = sheet_with(&rows, &registry, &cube, 64, &load).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.tiles, 4);
+        let lines: Vec<&str> = a.table.lines().collect();
+        assert_eq!(lines[0], "tile	row	column	blocks	state");
+        assert_eq!(lines[1], "0	0	0	70	minecraft:dirt");
+        assert_eq!(lines[2], "1	0	1	50	minecraft:stone");
+        assert_eq!(lines[3], "2	0	2	5	minecraft:oak_log[pillar_axis=\"x\"]");
+        let limited = sheet_with(&rows, &registry, &cube, 2, &load).unwrap();
+        assert_eq!(limited.tiles, 2);
+        // A name, with or without the prefix; the slab is not a cube.
+        for name in ["oak_log", "minecraft:oak_log"] {
+            let sel = SheetSelection::Name(name.into());
+            assert_eq!(
+                sheet_with(&rows, &registry, &sel, 64, &load).unwrap().tiles,
+                2
+            );
+        }
+        assert_eq!(
+            SheetSelection::Name("minecraft:oak_log".into()).label(),
+            "oak_log"
+        );
+        // Nine tiles wrap to a second row.
+        let many = Census {
+            states: (0..9).map(|i| count(&format!("b{i}"), vec![], 1)).collect(),
+            ..Census::default()
+        };
+        let (rows, registry) = coverage_models(&|_| Ok(entry(IMAGES)), &many);
+        let sheet = sheet_with(&rows, &registry, &cube, 64, &load).unwrap();
+        assert!(sheet.table.contains(
+            "
+8	1	0	"
+        ));
+        // Errors: unknown family, nothing matching.
+        let bad = SheetSelection::Family("nope".into());
+        assert!(sheet_with(&rows, &registry, &bad, 64, &load).is_err());
+        let none = SheetSelection::Name("missing".into());
+        assert!(sheet_with(&rows, &registry, &none, 64, &load).is_err());
     }
 }

@@ -7,15 +7,20 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
-  --dim <dim>           census, blocks: the dimension to count (default: all)
+  --dim <dim>           census, blocks, models: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
                         blocks: the texture table (default: out/textures-<world>-<dim>.tsv);
                         blocks also writes the model table out/blocks-<world>-<dim>.tsv
-  --packs-dir <dir>     packs, blocks: the game's resource packs folder (default: the game's own folder)
+  --packs-dir <dir>     packs, blocks, models: the game's resource packs folder (default: the game's own folder)
+  --family <f>          models: draw the states of this family (default: cube)
+  --name <block name>   models: draw all states of this block name instead (with or without minecraft:)
+  --limit <n>           models: at most n tiles, most blocks first (default: 64)
+                        models writes out/models-<family or name>.png and .tsv
   --dump <texture>      packs: write one block texture to out/texture-<name>.png (a key or a short name)
 ";
 
@@ -92,6 +97,14 @@ fn folder_without_level_dat_is_rejected() {
 fn blocks_with_a_missing_world_exits_one() {
     assert_fails_silently(&["blocks", "no-such-world-folder"]);
     assert_fails_silently(&["blocks"]);
+}
+
+#[test]
+fn models_with_a_missing_world_exits_one() {
+    assert_fails_silently(&["models", "no-such-world-folder"]);
+    assert_fails_silently(&["models"]);
+    assert_fails_silently(&["models", "no-such-world-folder", "--limit", "x"]);
+    assert_fails_silently(&["models", "no-such-world-folder", "--bogus"]);
 }
 
 #[test]

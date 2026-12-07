@@ -4,6 +4,7 @@
 //! The readers that fill these types live in the edition crates.
 
 mod model;
+pub mod sheet;
 
 pub use model::{
     Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry, Tint, cube_part,
