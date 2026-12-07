@@ -12,11 +12,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M1 T1 done: crate `bedrock` with `nbt` (value tree `Tag`, `read_root`, fast `read_block_state`) and `level` (`LevelDat`: storage version, level name). 21 unit tests plus a big-town test (needs `CHUNKRAY_DATA`). Decision 29.
 - M1 T2 done: `bedrock::db` with `varint`, `logfile` (32 KiB block framing), `manifest` (`CURRENT`, live tables, log number, `find_files`) and `table` (`Table::scan`, records with user key, sequence, kind, value). 40 unit tests plus `tests/db_tables.rs`. Decision 30. Fact for T3: the 4-chunks table holds 3,238 records and 0 deletions, so its live log `000228.log` must add 432 records and all 118 deletions (totals in `bedrock-database.md`).
 - M1 T3 done: `db::batch` (write batches), `Db::open`, `Db::index()` (parallel, newest wins, deletions hide keys) giving a `KeyIndex` of alive keys with locations, and `Db::value`. `tests/db_merged.rs` checks against a single-threaded oracle. Decision 31. Note: `CHUNKRAY_DATA` is set on this machine, so debug `cargo test -p bedrock` also runs the data tests (about 50 s).
+- M1 T4 done: `bedrock::key` (chunk key parser with the guards), `BedrockWorld` (per-dimension chunk index with record locations, `WorldSource` listing and bounds; `read_chunk` returns `Unsupported` until T5), `chunkray info <folder>`. Decision 32.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M1 T4 key layout and chunk listing** (see `plan.md`). Wait for the user's go.
+**M1 T5 sub-chunk decoding** (see `plan.md` and `docs/research/bedrock-chunks.md`). Wait for the user's go.
 
 1. Write the task prompt from `plan.md` and the research notes; spawn the `coder` agent (prompts are not shown first, decision 26).
 2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
@@ -48,4 +49,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M1 T2 tables and manifest | `9ac2252` | big-town 151 tables (0: 1, 2: 3, 3: 147), 913,155 records, 853 deletions; test-blocks 2 tables, 1,387 records; 0 bad blocks; big-town scan 3.2 s on one thread (release); manifests unchanged |
 | M1 T2 review | `22e9ea3` | Decision 30 |
 | M1 T3 log and merged view | `e686992` | Records, deletions, distinct and alive keys equal the research table for big-town (909,645 alive), 4-chunks and test-blocks; 0 key set differences against an oracle; big-town index 424 ms; manifests unchanged |
-| M1 T3 review | this commit | Decision 31 |
+| M1 T3 review | `54a6344` | Decision 31 |
+| M1 T4 chunk keys and listing | `e6539a8` | big-town chunks 49,011 / 3,693 / 2,444, with sub-chunks 48,190 / 3,570 / 1,878, sub-chunk records 460,825 / 26,543 / 7,254 (all as in the research); `chunkray info` on big-town; manifests unchanged |
+| M1 T4 review | this commit | Decision 32 |
