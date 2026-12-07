@@ -1,6 +1,7 @@
 //! Table files (`.ldb`): sorted records in compressed blocks.
 
-use std::io::Read;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use flate2::read::{DeflateDecoder, ZlibDecoder};
@@ -23,6 +24,15 @@ pub enum Kind {
     Delete,
 }
 
+/// Where a data block lies in a table file (the size excludes the 5-byte trailer).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockHandle {
+    /// Offset of the block from the start of the file.
+    pub offset: u64,
+    /// Stored size of the block in bytes.
+    pub size: u64,
+}
+
 /// One record of a table.
 #[derive(Debug, Clone, Copy)]
 pub struct Record<'a> {
@@ -34,6 +44,23 @@ pub struct Record<'a> {
     pub kind: Kind,
     /// The value (empty for deletions).
     pub value: &'a [u8],
+    /// The data block the record came from.
+    pub block: BlockHandle,
+    /// Index of the record within its block, counting from 0.
+    pub entry: u32,
+}
+
+/// A record that owns its bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnedRecord {
+    /// The key without the 8-byte tail.
+    pub user_key: Vec<u8>,
+    /// Sequence number.
+    pub sequence: u64,
+    /// Put or delete.
+    pub kind: Kind,
+    /// The value (empty for deletions).
+    pub value: Vec<u8>,
 }
 
 /// Counts from one scan of a table.
@@ -45,12 +72,6 @@ pub struct ScanStats {
     pub bad_blocks: u64,
     /// Records passed to the callback.
     pub records: u64,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct BlockHandle {
-    offset: u64,
-    size: u64,
 }
 
 fn corrupt(msg: &str) -> WorldError {
@@ -93,37 +114,14 @@ impl Table {
     /// Returns the decoded contents of a block. Uncompressed blocks are
     /// borrowed from the file; others are inflated into `buf`.
     fn block<'a>(&'a self, h: BlockHandle, buf: &'a mut Vec<u8>) -> Result<&'a [u8], WorldError> {
-        h.offset
+        let end = h
+            .offset
             .checked_add(h.size)
             .and_then(|e| e.checked_add(TRAILER_SIZE as u64))
             .filter(|&e| e <= self.bytes.len() as u64 - FOOTER_SIZE as u64)
             .ok_or_else(|| corrupt("block handle is out of range"))?;
-        // Both fit in usize: the checks above keep them inside the file.
-        let start = h.offset as usize;
-        let size = h.size as usize;
-        let raw = &self.bytes[start..start + size];
-        let ctype = self.bytes[start + size];
-        buf.clear();
-        match ctype {
-            0 => Ok(raw),
-            2 | 4 => {
-                let read = if ctype == 2 {
-                    ZlibDecoder::new(raw).take(MAX_BLOCK_SIZE).read_to_end(buf)
-                } else {
-                    DeflateDecoder::new(raw)
-                        .take(MAX_BLOCK_SIZE)
-                        .read_to_end(buf)
-                };
-                read.map_err(|e| WorldError::Corrupt(format!("block does not inflate: {e}")))?;
-                if buf.len() as u64 >= MAX_BLOCK_SIZE {
-                    return Err(corrupt("block is too large"));
-                }
-                Ok(&buf[..])
-            }
-            other => Err(WorldError::Unsupported(format!(
-                "block compression type {other}"
-            ))),
-        }
+        // Both fit in usize: the check above keeps them inside the file.
+        decode_block(&self.bytes[h.offset as usize..end as usize], buf)
     }
 
     /// Calls `f` for every record, in file order.
@@ -161,40 +159,127 @@ impl Table {
                     continue;
                 }
             };
-            // Check the whole block first, so a damaged block gives no records.
-            let checked = parse_block(data, |key, _| {
-                if key.len() < 8 || key[key.len() - 8] > 1 {
-                    return Err(corrupt("bad internal key"));
-                }
-                Ok(())
-            });
-            if checked.is_err() {
-                stats.bad_blocks += 1;
-                continue;
-            }
-            let emitted = parse_block(data, |key, value| {
-                let (user_key, tail) = key.split_at(key.len() - 8);
-                let mut t = [0u8; 8];
-                t.copy_from_slice(tail);
-                let tail = u64::from_le_bytes(t);
-                let kind = if tail & 0xff == 1 {
-                    Kind::Put
-                } else {
-                    Kind::Delete
-                };
+            // A damaged block gives no records.
+            let n = decode_records(data, |entry, user_key, sequence, kind, value| {
                 f(Record {
                     user_key,
-                    sequence: tail >> 8,
+                    sequence,
                     kind,
                     value,
-                });
-                stats.records += 1;
-                Ok(())
+                    block: handle,
+                    entry,
+                })
             });
-            debug_assert!(emitted.is_ok());
+            match n {
+                Ok(n) => stats.records += u64::from(n),
+                Err(_) => stats.bad_blocks += 1,
+            }
         }
         Ok(stats)
     }
+}
+
+/// Decodes a block given as its stored bytes followed by the 1-byte
+/// compression type and the 4-byte checksum. Uncompressed blocks are
+/// borrowed from `stored`; others are inflated into `buf`.
+fn decode_block<'a>(stored: &'a [u8], buf: &'a mut Vec<u8>) -> Result<&'a [u8], WorldError> {
+    if stored.len() < TRAILER_SIZE {
+        return Err(corrupt("block is shorter than its trailer"));
+    }
+    let size = stored.len() - TRAILER_SIZE;
+    let raw = &stored[..size];
+    let ctype = stored[size];
+    buf.clear();
+    match ctype {
+        0 => Ok(raw),
+        2 | 4 => {
+            let read = if ctype == 2 {
+                ZlibDecoder::new(raw).take(MAX_BLOCK_SIZE).read_to_end(buf)
+            } else {
+                DeflateDecoder::new(raw)
+                    .take(MAX_BLOCK_SIZE)
+                    .read_to_end(buf)
+            };
+            read.map_err(|e| WorldError::Corrupt(format!("block does not inflate: {e}")))?;
+            if buf.len() as u64 >= MAX_BLOCK_SIZE {
+                return Err(corrupt("block is too large"));
+            }
+            Ok(&buf[..])
+        }
+        other => Err(WorldError::Unsupported(format!(
+            "block compression type {other}"
+        ))),
+    }
+}
+
+/// Splits an internal key into user key, sequence and kind.
+fn split_key(key: &[u8]) -> Result<(&[u8], u64, Kind), WorldError> {
+    if key.len() < 8 || key[key.len() - 8] > 1 {
+        return Err(corrupt("bad internal key"));
+    }
+    let (user_key, tail) = key.split_at(key.len() - 8);
+    let mut t = [0u8; 8];
+    t.copy_from_slice(tail);
+    let tail = u64::from_le_bytes(t);
+    let kind = if tail & 0xff == 1 {
+        Kind::Put
+    } else {
+        Kind::Delete
+    };
+    Ok((user_key, tail >> 8, kind))
+}
+
+/// Checks a whole decoded data block, then calls
+/// `f(entry, user key, sequence, kind, value)` for each record. A damaged
+/// block is an error and `f` is not called. Returns the record count.
+fn decode_records(
+    data: &[u8],
+    mut f: impl FnMut(u32, &[u8], u64, Kind, &[u8]),
+) -> Result<u32, WorldError> {
+    parse_block(data, |key, _| split_key(key).map(|_| ()))?;
+    let mut entry = 0u32;
+    parse_block(data, |key, value| {
+        let (user_key, sequence, kind) = split_key(key)?;
+        f(entry, user_key, sequence, kind, value);
+        entry = entry.saturating_add(1);
+        Ok(())
+    })?;
+    Ok(entry)
+}
+
+/// Reads one record again from its table file, given the block and entry
+/// number reported by `Table::scan`. Only that block is read from disk.
+pub fn read_entry(path: &Path, block: BlockHandle, entry: u32) -> Result<OwnedRecord, WorldError> {
+    let mut file = File::open(path)?;
+    let file_len = file.metadata()?.len();
+    let len = block
+        .size
+        .checked_add(TRAILER_SIZE as u64)
+        .filter(|&l| {
+            block
+                .offset
+                .checked_add(l)
+                .is_some_and(|end| end <= file_len)
+        })
+        .ok_or_else(|| corrupt("block handle is out of range"))?;
+    // The length is inside the file, so it fits in memory and in usize.
+    let mut stored = vec![0u8; len as usize];
+    file.seek(SeekFrom::Start(block.offset))?;
+    file.read_exact(&mut stored)?;
+    let mut buf = Vec::new();
+    let data = decode_block(&stored, &mut buf)?;
+    let mut found = None;
+    decode_records(data, |i, user_key, sequence, kind, value| {
+        if i == entry {
+            found = Some(OwnedRecord {
+                user_key: user_key.to_vec(),
+                sequence,
+                kind,
+                value: value.to_vec(),
+            });
+        }
+    })?;
+    found.ok_or_else(|| corrupt("entry number is past the end of the block"))
 }
 
 /// Walks the entries of a decoded block, calling `f(full key, value)`.
@@ -367,5 +452,47 @@ mod tests {
                 let _ = t.scan(|_| {});
             }
         }
+    }
+
+    #[test]
+    fn read_entry_matches_scan() {
+        let file = build_table(&[(0, block_a()), (4, block_b()), (2, block_a())]);
+        let dir = std::env::temp_dir().join(format!("chunkray-table-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("000001.ldb");
+        std::fs::write(&path, &file).unwrap();
+
+        let t = Table::from_bytes(file).unwrap();
+        let mut seen = Vec::new();
+        t.scan(|r| {
+            seen.push((
+                r.block,
+                r.entry,
+                OwnedRecord {
+                    user_key: r.user_key.to_vec(),
+                    sequence: r.sequence,
+                    kind: r.kind,
+                    value: r.value.to_vec(),
+                },
+            ))
+        })
+        .unwrap();
+        assert_eq!(seen.len(), 11);
+        // Entry numbers restart at 0 in each block.
+        assert_eq!(seen[0].1, 0);
+        assert_eq!(seen[3].1, 3);
+        assert_eq!(seen[4].1, 0);
+        for (block, entry, rec) in &seen {
+            assert_eq!(&read_entry(&path, *block, *entry).unwrap(), rec);
+        }
+        let (block, _, _) = seen[0];
+        assert!(read_entry(&path, block, 4).is_err());
+        let past = BlockHandle {
+            offset: u64::MAX - 2,
+            size: 10,
+        };
+        assert!(read_entry(&path, past, 0).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

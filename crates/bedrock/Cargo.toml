@@ -7,4 +7,5 @@ publish.workspace = true
 
 [dependencies]
 flate2 = "1.1.11"
+rayon = "1.12.0"
 world = { path = "../world" }

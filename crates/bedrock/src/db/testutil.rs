@@ -56,6 +56,22 @@ pub fn write_log(records: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
+/// Builds a write batch. Each operation is (kind, key, value); the value
+/// is ignored for a delete (kind 0).
+pub fn build_batch(first: u64, ops: &[(u8, &[u8], &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&first.to_le_bytes());
+    out.extend_from_slice(&(ops.len() as u32).to_le_bytes());
+    for (kind, key, value) in ops {
+        out.push(*kind);
+        put_bytes(&mut out, key);
+        if *kind == 1 {
+            put_bytes(&mut out, value);
+        }
+    }
+    out
+}
+
 /// Block entries: (full key, value).
 pub type Entries = Vec<(Vec<u8>, Vec<u8>)>;
 
