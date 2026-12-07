@@ -41,10 +41,24 @@ Final stack, under `textures/blocks/` (subfolders included):
 
 - 2,592 images: 1,243 PNG and 1,349 TGA; 134 of them in subfolders (`deepslate/`, `candles/`, `huge_fungus/`).
 - PNG: 8-bit RGBA, 8-bit RGB, palette (2, 4 or 8 bits).
-- TGA: type 2 (uncompressed, 24 or 32 bits), type 10 (run-length, 32 bits), type 1 (colour-mapped, 8 bits). Nearly all have the bottom-left origin (descriptor bit 5 clear), so rows must be flipped: decoded that way, `grass_side_snowed.tga` equals the PNG of the same name pixel for pixel; not flipped, it does not.
-- Sizes: 2,368 are 16 x 16; 42 are larger squares (40 of 32 x 32); 178 are tall strips (16 x 64 up to 32 x 1,024), the animation frames of flipbooks stacked vertically.
+- TGA: type 2 (uncompressed, 24 or 32 bits), type 10 (run-length, 32 bits), type 1 (colour-mapped, 8 bits, 24-bit palette: the two water normal maps; the `image` crate cannot read these, so ChunkRay has its own TGA decoder). Nearly all have the bottom-left origin (descriptor bit 5 clear), so rows must be flipped: decoded that way, `grass_side_snowed.tga` equals the PNG of the same name pixel for pixel; not flipped, it does not.
+- Sizes: 2,368 are 16 x 16; 42 are larger squares (40 of 32 x 32); 174 are tall strips (16 x 64 up to 32 x 1,024), the animation frames of flipbooks stacked vertically; 8 others are the conduit's model textures (24 x 12, 32 x 16, 8 x 8). Corrected in M2 T2: the first count of 178 strips mixed in 4 wide conduit images.
 - 1,293 `<name>.texture_set.json` files give physically based extras (`color`, `metalness_emissive_roughness_subsurface` textures). Not needed for M2; a possible source of emission for M3.
 - Colour maps (grass, foliage, swamp, birch, evergreen, dry foliage, mangrove swamp foliage) are in `__brarchive/textures/colormap.brarchive`; per-biome water colours are in `vanilla/biomes_client.json`. Needed for biome tint (M3 and M4), not for M2.
+
+## Alpha is not always transparency
+
+Alpha classes of the final block images (checked with an independent decoder on 2026-12-07):
+
+| Kind | Alpha all 255 | Only 0 and 255 | Other values | All 0 |
+| --- | ---: | ---: | ---: | ---: |
+| PNG colour | 711 | 480 | 52 (glass, ice, cauldron water, ...) | 0 |
+| TGA colour | 0 | 50 (leaves, plants, kelp, cactus, scaffolding, `grass_side`) | 0 | 1 (`grass_side_snowed`) |
+| TGA texture-set maps (`_mers` and others) | 139 | 0 | 276 | 881 |
+
+- `grass_side_snowed.tga` has the same RGB as the older PNG but alpha 0 everywhere, while the game draws it opaque: for grass faces alpha is the tint mask (0 = no tint), not transparency.
+- So opacity cannot come from texture alpha alone: the block family decides whether a face is opaque, cut-out or blended, and alpha is read as coverage only for cut-out and blended families.
+- Most TGA files are texture-set maps, not colour textures.
 
 ## Game JSON is not strict JSON
 

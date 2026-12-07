@@ -98,14 +98,14 @@ Families are grouped by geometry so that each task stays small; inside the plan 
 2. **M2 T2 images.**
    - Decode PNG and TGA (all kinds in the research) to RGBA8, top row first (TGA origin bit honoured); frame 0 of flipbook strips.
    - New dependency: `image` with only the `png` and `tga` features (MIT OR Apache-2.0; its dependencies checked by `cargo deny`).
-   - Acceptance: all 2,592 block images decode with 0 errors (2,368 of 16 x 16, 42 larger squares, 178 strips); `grass_side_snowed` from `vanilla` (PNG) and `vanilla_1.21.90` (TGA) are equal pixel for pixel; `chunkray packs --dump <texture>` writes a PNG to `out/`.
+   - Acceptance: all 2,592 block images decode with 0 errors (2,368 of 16 x 16, 42 larger squares, 174 strips, 8 other; corrected in the review); `grass_side_snowed` from `vanilla` (PNG) and `vanilla_1.21.90` (TGA) are equal pixel for pixel; `chunkray packs --dump <texture>` writes a PNG to `out/`.
 3. **M2 T3 block textures.**
    - In `blocks`: edition-neutral face texture tables (per face a list of variants: image, overlay or tint colour; `isotropic`).
    - In `bedrock`: name to `blocks.json` key (exact, then `camelCase`, then a small alias table), faces (one, up/down/side, six), terrain key to images.
    - `chunkray blocks <world> [--packs-dir]` starts here: census scan, then texture coverage per name.
    - Acceptance on big-town: 778 non-air names: 769 exact, 4 `camelCase`, 2 aliases, 3 unknown (old stone slab names, 11 states, 149 blocks); 0 missing terrain keys, 0 missing images; faces one 584, three 118, six 73.
 4. **M2 T4 models, materials, registry, cubes.**
-   - Model: boxes and quads with per-face texture, UV, tint kind and cull face. Material per part: opacity (opaque, cut-out, blend, from texture alpha; overlay masks stay opaque), emission (0 until M3), medium (none, water, lava).
+   - Model: boxes and quads with per-face texture, UV, tint kind and cull face. Material per part: opacity (opaque, cut-out, blend) set by the family, with texture alpha read as coverage only for cut-out and blend (alpha is a tint mask on grass faces, see the research), emission (0 until M3), medium (none, water, lava).
    - Registry: cell (layer 0 state, layer 1 state) to model id, built once per distinct pair.
    - Families: cube (one, three or six faces; `pillar_axis`; facing for six-face blocks), leaves (cube, cut-out). Anything else: fallback model (magenta), listed.
    - Coverage report `out/blocks-<world>.tsv`: per state its family or "fallback", blocks.
