@@ -10,4 +10,5 @@ name = "chunkray"
 path = "src/main.rs"
 
 [dependencies]
+bedrock = { path = "../bedrock" }
 world = { path = "../world" }

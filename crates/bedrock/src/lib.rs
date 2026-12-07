@@ -1,7 +1,10 @@
 //! Read-only reader for Minecraft Bedrock worlds: NBT, `level.dat` and the world database.
 
 pub mod db;
+pub mod key;
 pub mod level;
 pub mod nbt;
+mod world;
 
 pub use level::LevelDat;
+pub use world::{BedrockWorld, ChunkRecords, DimStats};

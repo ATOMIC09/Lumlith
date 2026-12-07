@@ -2,6 +2,9 @@
 
 use std::process::ExitCode;
 
+use std::path::Path;
+
+use bedrock::BedrockWorld;
 use world::{Dimension, SyntheticWorld, WorldSource};
 
 const USAGE: &str = "usage: chunkray info <world>\n  <world>  synthetic:demo\n";
@@ -31,12 +34,26 @@ fn main() -> ExitCode {
     }
 }
 
-/// Opens the world named by `spec`.
-fn open_world(spec: &str) -> Result<Box<dyn WorldSource>, String> {
-    match SyntheticWorld::from_spec(spec) {
-        Some(world) => Ok(Box::new(world)),
-        None => Err(format!("unknown world '{spec}'")),
+/// A world opened by `open_world`.
+enum OpenWorld {
+    Synthetic(SyntheticWorld),
+    Bedrock(Box<BedrockWorld>),
+}
+
+/// Opens the world named by `spec`: `synthetic:...` or a Bedrock world folder.
+fn open_world(spec: &str) -> Result<OpenWorld, String> {
+    if let Some(world) = SyntheticWorld::from_spec(spec) {
+        return Ok(OpenWorld::Synthetic(world));
     }
+    let dir = Path::new(spec);
+    if dir.join("level.dat").is_file() && dir.join("db").is_dir() {
+        return BedrockWorld::open(dir)
+            .map(|w| OpenWorld::Bedrock(Box::new(w)))
+            .map_err(|e| e.to_string());
+    }
+    Err(format!(
+        "'{spec}' is not a world folder (no level.dat and db/)"
+    ))
 }
 
 /// Lowercase name of a dimension.
@@ -59,8 +76,22 @@ fn count_text(n: usize) -> String {
 
 /// Builds the text printed by `chunkray info`.
 fn info(spec: &str) -> Result<String, String> {
-    let world = open_world(spec)?;
-    let mut out = format!("world  {spec}\n");
+    let opened = open_world(spec)?;
+    let (world, bedrock): (&dyn WorldSource, Option<&BedrockWorld>) = match &opened {
+        OpenWorld::Synthetic(w) => (w, None),
+        OpenWorld::Bedrock(w) => (w.as_ref(), Some(w.as_ref())),
+    };
+    let mut out = format!(
+        "world  {spec}
+"
+    );
+    if let Some(b) = bedrock {
+        out.push_str(&format!(
+            "name   {}
+",
+            b.level_name().unwrap_or("(none)")
+        ));
+    }
     let mut total = 0;
     for dim in world.dimensions() {
         let name = dimension_name(dim);
@@ -68,7 +99,8 @@ fn info(spec: &str) -> Result<String, String> {
         total += count;
         match world.bounds(dim).map_err(|e| e.to_string())? {
             Some(b) => out.push_str(&format!(
-                "{name}  {}  x {}..={}  z {}..={}  y {}..{}\n",
+                "{name}  {}  x {}..={}  z {}..={}  y {}..{}
+",
                 count_text(count),
                 b.min.x,
                 b.max.x,
@@ -77,9 +109,25 @@ fn info(spec: &str) -> Result<String, String> {
                 b.min_y,
                 b.max_y
             )),
-            None => out.push_str(&format!("{name}  {}\n", count_text(count))),
+            None => out.push_str(&format!(
+                "{name}  {}
+",
+                count_text(count)
+            )),
+        }
+        if let Some(b) = bedrock {
+            let s = b.dim_stats(dim);
+            out.push_str(&format!(
+                "       {} with sub-chunks, {} sub-chunks
+",
+                s.with_subchunks, s.subchunk_records
+            ));
         }
     }
-    out.push_str(&format!("total  {}\n", count_text(total)));
+    out.push_str(&format!(
+        "total  {}
+",
+        count_text(total)
+    ));
     Ok(out)
 }
