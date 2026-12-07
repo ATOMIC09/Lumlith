@@ -14,11 +14,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M1 T3 done: `db::batch` (write batches), `Db::open`, `Db::index()` (parallel, newest wins, deletions hide keys) giving a `KeyIndex` of alive keys with locations, and `Db::value`. `tests/db_merged.rs` checks against a single-threaded oracle. Decision 31. Note: `CHUNKRAY_DATA` is set on this machine, so debug `cargo test -p bedrock` also runs the data tests (about 50 s).
 - M1 T4 done: `bedrock::key` (chunk key parser with the guards), `BedrockWorld` (per-dimension chunk index with record locations, `WorldSource` listing and bounds; `read_chunk` returns `Unsupported` until T5), `chunkray info <folder>`. Decision 32.
 - M1 T5 done: `bedrock::subchunk::decode_subchunk`, `BedrockWorld::read_chunk_checked` (and `read_chunk`), `BedrockWorld::for_each_subchunk` (parallel stream of live sub-chunks). Decision 33. Open question: 4-chunks has 1 bedrock cell above local y 4 in a bottom section (big-town has 0); probably placed in the world, not checked.
+- M1 T6 done: `bedrock::discover` (worlds folders, `list_worlds`), `bedrock::snapshot` (`snapshot_world`), `chunkray worlds [--worlds-dir]`, `chunkray info <path or folder id> [--worlds-dir] [--snapshot-dir]` with a `source` line. Decision 34. `chunkray worlds` on this machine found 10 worlds (names not recorded here). Not yet tried: `info` on a real game world (it would write a snapshot under `%LOCALAPPDATA%\ChunkRay\snapshots`).
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M1 T6 snapshot copy and world discovery** (see `plan.md`). Wait for the user's go.
+**M1 T7 census** (see `plan.md`); its output on big-town is the M1 proof. Wait for the user's go.
 
 1. Write the task prompt from `plan.md` and the research notes; spawn the `coder` agent (prompts are not shown first, decision 26).
 2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
@@ -54,4 +55,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M1 T4 chunk keys and listing | `e6539a8` | big-town chunks 49,011 / 3,693 / 2,444, with sub-chunks 48,190 / 3,570 / 1,878, sub-chunk records 460,825 / 26,543 / 7,254 (all as in the research); `chunkray info` on big-town; manifests unchanged |
 | M1 T4 review | `2f36998` | Decision 32 |
 | M1 T5 sub-chunk decoding | `ddfb1f4` | All 494,622 big-town sub-chunks decode with 0 errors in 1.1 s (all dimensions); 452,477 one layer, 42,145 two; bedrock in bottom sections only at y -64..-60; test-blocks stair at x 0, y -60, z 7; manifests unchanged |
-| M1 T5 review | this commit | Decision 33 |
+| M1 T5 review | `26d7493` | Decision 33 |
+| M1 T6 discovery and snapshot | `9b8b759` | Snapshot copy tested on a temporary copy of test-blocks (same chunk lines as in place); `chunkray worlds` lists 10 worlds here, no paths printed |
+| M1 T6 review | this commit | Decision 34 |
