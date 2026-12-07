@@ -28,11 +28,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M2 T9 done: neighbour pass (`needs_neighbours`, `context_of`, `blocks::Context`, `Registry::model_in` / `cell_in` keyed by layer 0, layer 1 and context), `Part::boxed_placed` (box faces show the matching part of the image), slabs (bottom, top, double; 3 old stone slab names upgraded), stairs (5 corners, upside-down), liquid full height under the same liquid, one liquid box when both layers are liquid, `chunkray neighbours <world>`. big-town: stored and computed stair corners agree 99.99% (16,475 of 16,477); real models 2,212 states, 99.97%. Decision 46.
 - M2 T10 done: fences, panes and bars (stored `minecraft:connection_*` or neighbour rule), walls (stored connections), fence gates (`gate_direction`: Int `direction` or Str `minecraft:cardinal_direction`; open, in wall). big-town: fences agree with stored connections in 99.78% of cells, panes and bars 99.36%; gates have fences or walls across their facing axis (52 to 71%, along it 0 to 6%); real models 2,778 states, 99.99%. Decision 47. (Both T10 faults fixed in T11.)
 - M2 T11 done: torches, buttons, pressure plates, levers, tripwire hooks, doors, trapdoors, coral wall fans; every holding side taken from `chunkray attach` tables; fences and gates `Cutout`; pane post sides use the glass texture. big-town: real models 3,202 states, 99.99%; fallback only Special (mixed) and SignBanner: 533 states, 185,665 blocks. Decision 48. Unchecked until M3: which of the two sides a closed door sits on; torch and lever tilt.
+- M2 T12 done: `blocks::atlas` (`AtlasBuilder`, `Atlas` with ids, places, mip levels, 4 px edge borders), `bedrock::atlas` (collects every face image of the registry's models, strips cut to their first flipbook frame), `chunkray blocks` prints the atlas and the M2 proof line and writes `out/atlas-<world>-<dim>.png` and `out/fallback-<world>-<dim>.tsv`. big-town: atlas 512 x 1024, 610 textures, 5 mip levels, 0 missing textures; fallback 533 states (428 Special, 105 SignBanner), 185,665 blocks, 0.01%. Decision 49. **M2 is complete; waiting for the user's acceptance.** Note for later families: models built from neighbour contexts are not walked for the atlas; today they use the same images as their context-0 forms.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M2 T12 atlas and the M2 proof** (`plan.md`), after the user's go.
+**M2 acceptance by the user** (proof: `chunkray blocks "$CHUNKRAY_DATA/big-town"`, last line). After that: M3 research and task plan (CPU reference tracer), as for M1 and M2.
 
 1. Write the task prompt from `plan.md` and the research notes; spawn the `coder` agent (prompts are not shown first, decision 26).
 2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
@@ -96,4 +97,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M2 T10 connected shapes | `346d782` | fence agreement 99.78%, pane and bars 99.36% (all four sides); gate orientation confirmed; Fence 185,714, PaneBars 33,011, Wall 4,854, FenceGate 252 blocks real; real 1,703,103,385 (99.99%); same tables twice; sheets look right except bamboo holes; manifests unchanged |
 | M2 T10 review | `99e2e1d` | Decision 47 |
 | M2 T11 attached shapes | `62561cd` | holding sides from attach (torch 95 to 99.4%, button and lever 100%, wall fans 100%, open trapdoors 69 to 100%, door axis 78 to 91%); Torch 15,496, ButtonPlateLever 7,638, WallFan 7,522, Trapdoor 4,752, Door 1,846 blocks real; real 1,703,140,639 (99.99%); same tables twice; sheets look right; manifests unchanged |
-| M2 T11 review | this commit | Decision 48 |
+| M2 T11 review | `f18f292` | Decision 48 |
+| M2 T12 atlas and proof | `acc8e6a` | big-town: atlas 512 x 1024, 610 textures, 5 levels, 0 missing; fallback 533 states, 185,665 blocks (0.01%); atlas PNG and all tables identical on a second run; manifests unchanged |
+| M2 T12 review | this commit | Decision 49; M2 complete, awaiting acceptance |
