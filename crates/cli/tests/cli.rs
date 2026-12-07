@@ -9,6 +9,7 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
@@ -23,6 +24,8 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
   --name <block name>   models: draw all states of this block name instead (with or without minecraft:)
                         attach: the block to check (with or without minecraft:); for each state, the share of its
                         cells that have a solid block on each side (default dimension: overworld)
+                        neighbours: stairs, the stored corner against the corner computed from the neighbours,
+                        and the water and lava cells raised to full height (default dimension: overworld)
   --limit <n>           models: at most n tiles, most blocks first (default: 64)
                         models writes out/models-<family or name>.png and .tsv
   --dump <texture>      packs: write one block texture to out/texture-<name>.png (a key or a short name)
@@ -124,6 +127,56 @@ fn attach_with_bad_arguments_exits_one() {
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.contains("attach needs a Bedrock world"), "{err}");
+}
+
+#[test]
+fn neighbours_with_bad_arguments_exits_one() {
+    assert_fails_silently(&["neighbours"]);
+    assert_fails_silently(&["neighbours", "no-such-world-folder"]);
+    assert_fails_silently(&["neighbours", "synthetic:demo", "--dim", "all"]);
+    assert_fails_silently(&["neighbours", "synthetic:demo", "--name", "stone"]);
+    assert_fails_silently(&["neighbours", "synthetic:demo", "--dim"]);
+    // Not a Bedrock world.
+    let out = run(&["neighbours", "synthetic:demo"]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("neighbours needs a Bedrock world"), "{err}");
+}
+
+#[test]
+fn neighbours_bedrock_world() {
+    let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
+        eprintln!("CHUNKRAY_DATA is not set; skipping");
+        return;
+    };
+    let world = Path::new(&data).join("test-blocks");
+    let out = run(&["neighbours", world.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.starts_with("chunks	"), "{text}");
+    assert!(
+        text.contains(
+            "stored	none	outer_left	outer_right	inner_left	inner_right
+"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "
+agreement	"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "
+water	"
+        ),
+        "{text}"
+    );
+    // No paths in the output.
+    assert!(!text.contains(data.to_str().unwrap()), "{text}");
 }
 
 #[test]

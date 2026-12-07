@@ -166,6 +166,34 @@ impl Part {
         }
     }
 
+    /// A box part whose faces show the part of their image that matches their position.
+    ///
+    /// The `uv` of every present face is set from `min` and `max` by the convention on
+    /// [`ModelFace`]: on a side face `u` follows the horizontal coordinate along the face's `u`
+    /// direction and `v = 16 - y`; on Up and Down `u` and `v` come from x and z.
+    pub fn boxed_placed(
+        min: [f32; 3],
+        max: [f32; 3],
+        mut faces: [Option<ModelFace>; 6],
+        material: Material,
+    ) -> Part {
+        for face in Face::ALL {
+            let Some(f) = faces[face.index()].as_mut() else {
+                continue;
+            };
+            let (v0, v1) = (16.0 - max[1], 16.0 - min[1]);
+            f.uv = match face {
+                Face::South => [min[0], v0, max[0], v1],
+                Face::North => [16.0 - max[0], v0, 16.0 - min[0], v1],
+                Face::East => [16.0 - max[2], v0, 16.0 - min[2], v1],
+                Face::West => [min[2], v0, max[2], v1],
+                Face::Up => [min[0], min[2], max[0], max[2]],
+                Face::Down => [16.0 - max[0], min[2], 16.0 - min[0], max[2]],
+            };
+        }
+        Part::boxed(min, max, faces, material)
+    }
+
     /// A quad part; the face's `cull` is cleared.
     pub fn quad(corners: [[f32; 3]; 4], mut face: ModelFace, material: Material) -> Part {
         face.cull = None;
@@ -426,11 +454,34 @@ impl Family {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ModelId(pub u32);
 
-/// Every model built so far: one per distinct block state, and one per distinct cell pair.
+/// What the neighbours of a cell change in its models: one small value per layer.
+///
+/// The edition crate decides what the values mean (for example a stair corner or a full-height
+/// liquid); 0 means "no change", the model of the state alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Context {
+    /// The context of the layer-0 state.
+    pub layer0: u8,
+    /// The context of the layer-1 state.
+    pub layer1: u8,
+}
+
+impl Context {
+    /// No neighbour changes anything.
+    pub const NONE: Context = Context {
+        layer0: 0,
+        layer1: 0,
+    };
+}
+
+/// Every model built so far: one per distinct block state and context, and one per distinct cell
+/// pair.
 #[derive(Debug, Default)]
 pub struct Registry {
     models: Vec<(Family, Model)>,
     ids: HashMap<BlockState, ModelId>,
+    /// Models of states with a context other than 0.
+    in_context: HashMap<(BlockState, u8), ModelId>,
     /// Combined models of two-layer cells, keyed by the one-state models of the two layers.
     pairs: HashMap<(ModelId, ModelId), ModelId>,
 }
@@ -456,21 +507,58 @@ impl Registry {
         id
     }
 
-    /// The model id of a cell: layer 0 alone when layer 1 is `None` or air, else one model made
-    /// of the parts of layer 0 followed by the parts of layer 1, built once per distinct pair.
-    ///
-    /// The combined model is a fallback when either layer's model is one; its family is layer 0's.
+    /// The model id of `state` in context `ctx`; `build` runs only the first time the pair is
+    /// seen. Context 0 is the same model as [`Registry::model`] gives.
+    pub fn model_in(
+        &mut self,
+        state: &BlockState,
+        ctx: u8,
+        build: impl FnOnce(&BlockState, u8) -> (Family, Model),
+    ) -> ModelId {
+        if ctx == 0 {
+            return self.model(state, |s| build(s, 0));
+        }
+        let key = (state.clone(), ctx);
+        if let Some(&id) = self.in_context.get(&key) {
+            return id;
+        }
+        let id = ModelId(u32::try_from(self.models.len()).expect("fewer than 2^32 models"));
+        self.models.push(build(state, ctx));
+        self.in_context.insert(key, id);
+        id
+    }
+
+    /// The model id of a cell without neighbour context; see [`Registry::cell_in`].
     pub fn cell(
         &mut self,
         layer0: &BlockState,
         layer1: Option<&BlockState>,
         mut build: impl FnMut(&BlockState) -> (Family, Model),
     ) -> ModelId {
-        let first = self.model(layer0, &mut build);
+        self.cell_in(layer0, layer1, Context::NONE, |s, _| build(s))
+    }
+
+    /// The model id of a cell: layer 0 alone when layer 1 is `None` or air, else one model made
+    /// of the parts of layer 0 followed by the parts of layer 1, built once per distinct key.
+    ///
+    /// Each layer's model is the one of its state in its part of `ctx`. The combined model is a
+    /// fallback when either layer's model is one; its family is layer 0's. When both layers are
+    /// liquids the cell's model is layer 0's alone.
+    pub fn cell_in(
+        &mut self,
+        layer0: &BlockState,
+        layer1: Option<&BlockState>,
+        ctx: Context,
+        mut build: impl FnMut(&BlockState, u8) -> (Family, Model),
+    ) -> ModelId {
+        let first = self.model_in(layer0, ctx.layer0, &mut build);
         let Some(layer1) = layer1.filter(|s| !s.is_air()) else {
             return first;
         };
-        let second = self.model(layer1, &mut build);
+        let second = self.model_in(layer1, ctx.layer1, &mut build);
+        if self.family(first) == Family::Liquid && self.family(second) == Family::Liquid {
+            return first;
+        }
         if let Some(&id) = self.pairs.get(&(first, second)) {
             return id;
         }
@@ -748,5 +836,164 @@ mod tests {
         let before = (calls.get(), reg.len());
         assert_eq!(reg.cell(&stone, Some(&water), &mut build), pair);
         assert_eq!((calls.get(), reg.len()), before);
+    }
+
+    fn uv_of(part: &Part, face: Face) -> [f32; 4] {
+        let Shape::Box { faces, .. } = &part.shape else {
+            panic!("a box");
+        };
+        faces[face.index()].as_ref().unwrap().uv
+    }
+
+    #[test]
+    fn placed_box_shows_the_matching_part_of_the_image() {
+        let opaque = Material::plain(Opacity::Opaque);
+        // A bottom slab: y 0 to 8, full in x and z.
+        let slab = Part::boxed_placed([0.0; 3], [16.0, 8.0, 16.0], faces().map(Some), opaque);
+        for face in [Face::North, Face::South, Face::East, Face::West] {
+            assert_eq!(uv_of(&slab, face), [0.0, 8.0, 16.0, 16.0], "{face:?}");
+        }
+        assert_eq!(uv_of(&slab, Face::Up), [0.0, 0.0, 16.0, 16.0]);
+        assert_eq!(uv_of(&slab, Face::Down), [0.0, 0.0, 16.0, 16.0]);
+
+        // The high half of an east-rising stair: x 8 to 16, y 8 to 16, all of z.
+        let high = Part::boxed_placed(
+            [8.0, 8.0, 0.0],
+            [16.0, 16.0, 16.0],
+            faces().map(Some),
+            opaque,
+        );
+        // South: u along +x, so the right half of the image; the top half of the rows.
+        assert_eq!(uv_of(&high, Face::South), [8.0, 0.0, 16.0, 8.0]);
+        // North: u along -x, so x 8..16 is the left half of the image.
+        assert_eq!(uv_of(&high, Face::North), [0.0, 0.0, 8.0, 8.0]);
+        // East: u along -z; West: u along +z; both span all of z.
+        assert_eq!(uv_of(&high, Face::East), [0.0, 0.0, 16.0, 8.0]);
+        assert_eq!(uv_of(&high, Face::West), [0.0, 0.0, 16.0, 8.0]);
+        // Up: u along +x, v along +z. Down: u along -x.
+        assert_eq!(uv_of(&high, Face::Up), [8.0, 0.0, 16.0, 16.0]);
+        assert_eq!(uv_of(&high, Face::Down), [0.0, 0.0, 8.0, 16.0]);
+
+        // A face that is not there stays not there.
+        let mut some = faces().map(Some);
+        some[Face::Down.index()] = None;
+        let part = Part::boxed_placed([0.0; 3], [8.0; 3], some, opaque);
+        let Shape::Box { faces, .. } = &part.shape else {
+            panic!("a box");
+        };
+        assert!(faces[Face::Down.index()].is_none());
+        assert_eq!(uv_of(&part, Face::West), [0.0, 8.0, 8.0, 16.0]);
+    }
+
+    fn water_state() -> BlockState {
+        BlockState::new("minecraft:water", vec![])
+    }
+
+    #[test]
+    fn registry_keys_by_context() {
+        let mut reg = Registry::new();
+        let stairs = BlockState::new("minecraft:oak_stairs", vec![]);
+        let calls = std::cell::Cell::new(Vec::new());
+        let build = |_: &BlockState, ctx: u8| {
+            let mut v = calls.take();
+            v.push(ctx);
+            calls.set(v);
+            (Family::Stairs, Model::fallback())
+        };
+        let none = reg.model_in(&stairs, 0, build);
+        // Context 0 is the same id as the plain lookup, built only once.
+        assert_eq!(reg.model(&stairs, |_| panic!("already built")), none);
+        let one = reg.model_in(&stairs, 1, build);
+        let two = reg.model_in(&stairs, 2, build);
+        assert_eq!(reg.model_in(&stairs, 1, build), one);
+        assert_eq!(reg.model_in(&stairs, 2, build), two);
+        assert_eq!(reg.model_in(&stairs, 0, build), none);
+        assert!(none != one && one != two && none != two);
+        assert_eq!(calls.take(), vec![0, 1, 2]);
+        assert_eq!(reg.len(), 3);
+    }
+
+    #[test]
+    fn cell_in_uses_the_context_of_each_layer_and_builds_once() {
+        let mut reg = Registry::new();
+        let stone = BlockState::new("minecraft:stone", vec![]);
+        let water = water_state();
+        let calls = std::cell::Cell::new(0);
+        let mut build = |s: &BlockState, ctx: u8| {
+            calls.set(calls.get() + 1);
+            // The context becomes the number of parts, so the models differ.
+            let part = || {
+                cube_part(
+                    faces(),
+                    Material::plain(if s.name.ends_with("water") {
+                        Opacity::Blend
+                    } else {
+                        Opacity::Opaque
+                    }),
+                )
+            };
+            let family = if s.name.ends_with("water") {
+                Family::Liquid
+            } else {
+                Family::Cube
+            };
+            (
+                family,
+                Model {
+                    parts: (0..=ctx).map(|_| part()).collect(),
+                    fallback: false,
+                },
+            )
+        };
+        let plain = reg.cell_in(&stone, Some(&water), Context::NONE, &mut build);
+        assert_eq!(reg.get(plain).parts.len(), 2);
+        assert_eq!(reg.cell(&stone, Some(&water), |_| panic!("built")), plain);
+        // Layer 1 in context 1 is another model; layer 0 in context 0 stays the same one.
+        let ctx = Context {
+            layer0: 0,
+            layer1: 1,
+        };
+        let raised = reg.cell_in(&stone, Some(&water), ctx, &mut build);
+        assert_ne!(raised, plain);
+        assert_eq!(reg.get(raised).parts.len(), 3);
+        let before = (calls.get(), reg.len());
+        assert_eq!(reg.cell_in(&stone, Some(&water), ctx, &mut build), raised);
+        assert_eq!((calls.get(), reg.len()), before);
+        // Context NONE gives today's ids.
+        assert_eq!(
+            reg.cell_in(&stone, Some(&water), Context::NONE, &mut build),
+            plain
+        );
+        assert_eq!(Context::default(), Context::NONE);
+    }
+
+    #[test]
+    fn a_liquid_in_both_layers_is_one_liquid_model() {
+        let mut reg = Registry::new();
+        let water = water_state();
+        let bubbles = BlockState::new("minecraft:bubble_column", vec![]);
+        let mut build = |_: &BlockState, _: u8| {
+            (
+                Family::Liquid,
+                Model::cube(faces(), Material::plain(Opacity::Blend)),
+            )
+        };
+        let alone = reg.model_in(&water, 0, build);
+        let both = reg.cell_in(&water, Some(&water), Context::NONE, &mut build);
+        assert_eq!(both, alone);
+        assert_eq!(reg.get(both).parts.len(), 1);
+        let column = reg.cell_in(&bubbles, Some(&water), Context::NONE, &mut build);
+        assert_eq!(reg.get(column).parts.len(), 1);
+        // A liquid under a non-liquid still combines.
+        let stone = BlockState::new("minecraft:stone", vec![]);
+        let mut cube = |s: &BlockState, _: u8| {
+            if s.name.ends_with("water") {
+                (Family::Liquid, Model::fallback())
+            } else {
+                (Family::Cube, Model::fallback())
+            }
+        };
+        let id = reg.cell_in(&stone, Some(&water), Context::NONE, &mut cube);
+        assert_eq!(reg.get(id).parts.len(), 2);
     }
 }

@@ -1,8 +1,13 @@
 //! Families and models of Bedrock block states: which shape family a block name belongs to, and
-//! the model of a state in the families that are built so far (cubes, leaves, liquids, snow
-//! layers, carpets, paths, farmland, plants, flat covers and rails).
+//! the model of a state in the families that are built so far (cubes, leaves, liquids, slabs,
+//! stairs, snow layers, carpets, paths, farmland, plants, flat covers and rails).
 //!
 //! Every other family gets the fallback model until its shapes are written.
+//!
+//! A few shapes depend on the neighbouring cells (a stair's corner when the state does not store
+//! it, a liquid under the same liquid). [`needs_neighbours`] tells which states those are,
+//! [`cell_context`] turns a lookup of the neighbouring cells into a small value, and
+//! [`build_in`] builds the model of a state in that context.
 //!
 //! Texture orientation follows the convention written on `blocks::ModelFace`: the image top is
 //! towards +y on the four side faces; on Up and Down its vertical direction runs along z (top
@@ -13,8 +18,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use blocks::sheet::{Texture, View, draw_model};
 use blocks::{
-    Face, Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry, Rgb, Shape,
-    TextureVariant, Tint, crop, cross, model_of,
+    Context, Face, Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry,
+    Rgb, Shape, TextureVariant, Tint, crop, cross, model_of,
 };
 use world::{BlockState, PropValue};
 
@@ -295,9 +300,14 @@ pub struct Built {
     pub error: bool,
 }
 
-/// The family and model of a state.
+/// The family and model of a state, without neighbour context.
 pub fn build_model(stack: &PackStack, state: &BlockState) -> (Family, Model) {
-    let built = build_with(&|name| block_entry(stack, name), state);
+    build_model_in(stack, state, 0)
+}
+
+/// The family and model of a state in the context `ctx` of [`context_of`].
+pub fn build_model_in(stack: &PackStack, state: &BlockState, ctx: u8) -> (Family, Model) {
+    let built = build_in(&|name| block_entry(stack, name), state, ctx);
     (built.family, built.model)
 }
 
@@ -305,6 +315,16 @@ pub fn build_model(stack: &PackStack, state: &BlockState) -> (Family, Model) {
 pub fn build_with(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     state: &BlockState,
+) -> Built {
+    build_in(resolve, state, 0)
+}
+
+/// Like [`build_with`] in the context `ctx` of [`context_of`]: the corner of a stair without a
+/// stored one, or a liquid that fills its cell. Context 0 is the model of the state alone.
+pub fn build_in(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    state: &BlockState,
+    ctx: u8,
 ) -> Built {
     let name = short_name(&state.name);
     let ok = |family, model| Built {
@@ -342,11 +362,17 @@ pub fn build_with(
             }
         }
         Family::Liquid | Family::SnowLayer | Family::Carpet => {
-            shaped(family, shaped_model(resolve, name, family, state))
+            shaped(family, shaped_model(resolve, name, family, state, ctx))
         }
         Family::Special if matches!(name, "farmland" | "grass_path") => {
-            shaped(family, shaped_model(resolve, name, family, state))
+            shaped(family, shaped_model(resolve, name, family, state, ctx))
         }
+        Family::Slab => match upgrade_slab(state) {
+            Some(slab) => shaped(family, slab_model(resolve, &slab)),
+            // An old name or type that has no new name stays fallback; it is not a texture error.
+            None => ok(family, Model::fallback()),
+        },
+        Family::Stairs => shaped(family, stairs_model(resolve, name, state, ctx)),
         Family::CrossPlant | Family::DoublePlant | Family::Crop => {
             shaped(family, plant_model(resolve, name, family, state))
         }
@@ -539,6 +565,7 @@ fn shaped_model(
     name: &str,
     family: Family,
     state: &BlockState,
+    ctx: u8,
 ) -> Option<Model> {
     let opaque = Material::plain(Opacity::Opaque);
     let own_culls = Face::ALL.map(Some);
@@ -547,12 +574,13 @@ fn shaped_model(
             // A bubble column is drawn as still water: its own textures are bubble animations.
             let bubbles = name == "bubble_column";
             let name = if bubbles { "water" } else { name };
-            let depth = if bubbles {
-                0
+            let depth = liquid_depth(state);
+            // A liquid under the same liquid fills its cell.
+            let height = if ctx == LIQUID_FULL {
+                16.0
             } else {
-                int_property(state, "liquid_depth", 0).clamp(0, 15)
+                liquid_height(depth)
             };
-            let height = liquid_height(depth);
             let mut culls = own_culls;
             // A surface below the top of the cell is never hidden by the block above.
             if height < 16.0 {
@@ -663,6 +691,478 @@ fn low_box(
             faces.try_into().ok()?,
             material,
         )],
+        fallback: false,
+    })
+}
+
+/// The context of a liquid that fills its cell because the same liquid is in the cell above.
+const LIQUID_FULL: u8 = 1;
+
+/// The old stone slab names that were split into one name per material, with their type
+/// property. The new single slab is `<type>_slab`; the new double slab is `<type>_double_slab`.
+const OLD_SLAB_TYPES: &[&str] = &[
+    "stone_brick",
+    "smooth_stone",
+    "cobblestone",
+    "brick",
+    "sandstone",
+    "quartz",
+    "nether_brick",
+];
+
+/// The types of `stone_block_slab4` and the single slab name each one became.
+const OLD_SLAB4_TYPES: &[(&str, &str)] = &[
+    ("mossy_stone_brick", "mossy_stone_brick_slab"),
+    ("stone", "normal_stone_slab"),
+    ("smooth_quartz", "smooth_quartz_slab"),
+    ("cut_sandstone", "cut_sandstone_slab"),
+    ("cut_red_sandstone", "cut_red_sandstone_slab"),
+];
+
+/// The state of a slab under its current name: the old `stone_block_slab` names become one name
+/// per material (keeping the other properties, dropping the type). Current names stay as they
+/// are; `None` for an old name with a type that has no new name.
+pub fn upgrade_slab(state: &BlockState) -> Option<BlockState> {
+    let name = short_name(&state.name);
+    let (key, new_name) = match name {
+        "stone_block_slab" | "double_stone_block_slab" => {
+            let kind = str_property(state, "stone_slab_type")?;
+            if !OLD_SLAB_TYPES.contains(&kind) {
+                return None;
+            }
+            let suffix = if name == "stone_block_slab" {
+                "slab"
+            } else {
+                "double_slab"
+            };
+            ("stone_slab_type", format!("minecraft:{kind}_{suffix}"))
+        }
+        "stone_block_slab4" => {
+            let kind = str_property(state, "stone_slab_type_4")?;
+            let (_, new) = OLD_SLAB4_TYPES.iter().find(|(k, _)| *k == kind)?;
+            ("stone_slab_type_4", format!("minecraft:{new}"))
+        }
+        _ => return Some(state.clone()),
+    };
+    let properties = state
+        .properties
+        .iter()
+        .filter(|(k, _)| k != key)
+        .cloned()
+        .collect();
+    Some(BlockState::new(new_name, properties))
+}
+
+/// The faces of a box of a slab or stair, with the textures of `entry`.
+///
+/// A face on the boundary of the cell is culled in its own direction; a face inside the cell is
+/// not. The faces in `hidden` are left out. `None` when a face has no texture.
+fn box_faces(
+    name: &str,
+    entry: &ResolvedBlock,
+    min: [f32; 3],
+    max: [f32; 3],
+    hidden: &[Face],
+) -> Option<[Option<ModelFace>; 6]> {
+    let mut faces: [Option<ModelFace>; 6] = Default::default();
+    for face in Face::ALL {
+        if hidden.contains(&face) {
+            continue;
+        }
+        let texture = entry.textures.face(face);
+        let variant = texture.variants.first()?;
+        let mut f = ModelFace::new(variant.image.clone());
+        f.overlay = variant.overlay;
+        f.tint = cube_tint(name, face, variant);
+        f.isotropic = texture.isotropic;
+        let on_boundary = match face {
+            Face::Up => max[1] == 16.0,
+            Face::Down => min[1] == 0.0,
+            Face::North => min[2] == 0.0,
+            Face::South => max[2] == 16.0,
+            Face::East => max[0] == 16.0,
+            Face::West => min[0] == 0.0,
+        };
+        f.cull = on_boundary.then_some(face);
+        faces[face.index()] = Some(f);
+    }
+    Some(faces)
+}
+
+/// The model of a slab state under its current name; `None` when its textures fail to resolve.
+fn slab_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    state: &BlockState,
+) -> Option<Model> {
+    let name = short_name(&state.name);
+    let entry = resolve(name).ok()?;
+    let (y0, y1) = if name.contains("double_slab") {
+        (0.0, 16.0)
+    } else if str_property(state, "minecraft:vertical_half") == Some("top") {
+        (8.0, 16.0)
+    } else {
+        (0.0, 8.0)
+    };
+    let (min, max) = ([0.0, y0, 0.0], [16.0, y1, 16.0]);
+    let faces = box_faces(name, &entry, min, max, &[])?;
+    Some(Model {
+        parts: vec![Part::boxed_placed(
+            min,
+            max,
+            faces,
+            Material::plain(Opacity::Opaque),
+        )],
+        fallback: false,
+    })
+}
+
+/// The corner of a stair: how much of its high side is there.
+///
+/// Left and right are seen from above, looking towards the high side: left of a side is that side
+/// turned counter-clockwise (north, west, south, east).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Corner {
+    /// Straight: the whole high half.
+    None,
+    /// Only the quarter of the high half on the left.
+    OuterLeft,
+    /// Only the quarter of the high half on the right.
+    OuterRight,
+    /// The high half and the quarter behind it on the left.
+    InnerLeft,
+    /// The high half and the quarter behind it on the right.
+    InnerRight,
+}
+
+impl Corner {
+    /// Every corner, in the order of [`Corner::index`].
+    pub const ALL: [Corner; 5] = [
+        Corner::None,
+        Corner::OuterLeft,
+        Corner::OuterRight,
+        Corner::InnerLeft,
+        Corner::InnerRight,
+    ];
+
+    /// The position in [`Corner::ALL`]; this is also the context value of a stair.
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The name the game stores in `minecraft:corner`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Corner::None => "none",
+            Corner::OuterLeft => "outer_left",
+            Corner::OuterRight => "outer_right",
+            Corner::InnerLeft => "inner_left",
+            Corner::InnerRight => "inner_right",
+        }
+    }
+
+    /// The corner with this stored name.
+    pub fn from_name(name: &str) -> Option<Corner> {
+        Corner::ALL.into_iter().find(|c| c.name() == name)
+    }
+}
+
+/// The two layers of a cell, layer 0 first; `None` is air (or nothing stored).
+pub type Cell<'a> = [Option<&'a BlockState>; 2];
+
+/// The side face turned counter-clockwise as seen from above; other faces stay.
+fn left_of(face: Face) -> Face {
+    match face {
+        Face::North => Face::West,
+        Face::West => Face::South,
+        Face::South => Face::East,
+        Face::East => Face::North,
+        other => other,
+    }
+}
+
+/// The opposite face.
+fn opposite(face: Face) -> Face {
+    match face {
+        Face::Up => Face::Down,
+        Face::Down => Face::Up,
+        Face::North => Face::South,
+        Face::South => Face::North,
+        Face::East => Face::West,
+        Face::West => Face::East,
+    }
+}
+
+/// The side face turned clockwise as seen from above; other faces stay.
+fn right_of(face: Face) -> Face {
+    opposite(left_of(face))
+}
+
+/// The offset (x, y, z) of the neighbour on `face`: East is +x, Up is +y, South is +z.
+pub fn face_offset(face: Face) -> (i32, i32, i32) {
+    match face {
+        Face::Up => (0, 1, 0),
+        Face::Down => (0, -1, 0),
+        Face::North => (0, 0, -1),
+        Face::South => (0, 0, 1),
+        Face::East => (1, 0, 0),
+        Face::West => (-1, 0, 0),
+    }
+}
+
+/// True when two side faces lie on different axes.
+fn perpendicular(a: Face, b: Face) -> bool {
+    let along_x = |f: Face| matches!(f, Face::East | Face::West);
+    along_x(a) != along_x(b)
+}
+
+/// The side a stair rises towards (`weirdo_direction`: 0 east, 1 west, 2 south, 3 north).
+fn stair_facing(state: &BlockState) -> Option<Face> {
+    match property(state, "weirdo_direction") {
+        Some(PropValue::Int(0)) => Some(Face::East),
+        Some(PropValue::Int(1)) => Some(Face::West),
+        Some(PropValue::Int(2)) => Some(Face::South),
+        Some(PropValue::Int(3)) => Some(Face::North),
+        _ => None,
+    }
+}
+
+/// The corner a stair state stores in `minecraft:corner`; `None` when it stores none.
+pub fn stored_corner(state: &BlockState) -> Option<Corner> {
+    property(state, "minecraft:corner")?;
+    Some(
+        str_property(state, "minecraft:corner")
+            .and_then(Corner::from_name)
+            .unwrap_or(Corner::None),
+    )
+}
+
+/// The side a layer-0 state rises towards, when it is a stair with the given `upside_down_bit`.
+fn matching_stair(cell: Cell, upside_down: bool) -> Option<Face> {
+    let state = cell[0]?;
+    if rule_family(&state.name) != Some(Family::Stairs)
+        || bool_property(state, "upside_down_bit") != upside_down
+    {
+        return None;
+    }
+    stair_facing(state)
+}
+
+/// The corner of a stair from its neighbours; [`Corner::None`] for anything that is not a stair.
+///
+/// `lookup(dx, dy, dz)` gives the cell at that offset (East is +x, Up is +y, South is +z). Only
+/// layer 0 of the four side neighbours is looked at. With F the side the stair rises towards
+/// (the block `B` there, the block `R` on the opposite side), and a matching stair meaning a stair
+/// with the same `upside_down_bit`:
+///
+/// 1. `B` a matching stair rising across ours: outer, to the side `B` rises towards; unless the
+///    cell on the opposite side of ours is a matching stair that rises as ours does.
+/// 2. `R` a matching stair rising across ours: inner, to the side `R` rises towards; unless the
+///    cell on that side of ours is a matching stair that rises as ours does.
+/// 3. Otherwise straight.
+pub fn computed_corner<'a>(
+    state: &BlockState,
+    lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
+) -> Corner {
+    if rule_family(&state.name) != Some(Family::Stairs) {
+        return Corner::None;
+    }
+    let Some(facing) = stair_facing(state) else {
+        return Corner::None;
+    };
+    let upside_down = bool_property(state, "upside_down_bit");
+    let at = |face: Face| {
+        let (dx, dy, dz) = face_offset(face);
+        matching_stair(lookup(dx, dy, dz), upside_down)
+    };
+    let side_of = |toward: Face| {
+        if toward == left_of(facing) {
+            (Corner::OuterLeft, Corner::InnerLeft)
+        } else {
+            (Corner::OuterRight, Corner::InnerRight)
+        }
+    };
+    if let Some(b) = at(facing).filter(|b| perpendicular(*b, facing))
+        && at(opposite(b)) != Some(facing)
+    {
+        return side_of(b).0;
+    }
+    if let Some(r) = at(opposite(facing)).filter(|r| perpendicular(*r, facing))
+        && at(r) != Some(facing)
+    {
+        return side_of(r).1;
+    }
+    Corner::None
+}
+
+/// The kind of liquid of a block name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LiquidKind {
+    Water,
+    Lava,
+}
+
+fn liquid_kind(name: &str) -> Option<LiquidKind> {
+    match short_name(name) {
+        "water" | "flowing_water" | "bubble_column" => Some(LiquidKind::Water),
+        "lava" | "flowing_lava" => Some(LiquidKind::Lava),
+        _ => None,
+    }
+}
+
+/// True for the states whose model depends on the neighbouring cells: stairs without a stored
+/// corner, and water and lava.
+pub fn needs_neighbours(state: &BlockState) -> bool {
+    match rule_family(&state.name) {
+        Some(Family::Liquid) => true,
+        Some(Family::Stairs) => property(state, "minecraft:corner").is_none(),
+        _ => false,
+    }
+}
+
+/// The context value of one state (0 when its neighbours change nothing): the corner of a stair
+/// without a stored one ([`Corner::index`]), or 1 for a liquid that is not full height and has the
+/// same liquid in layer 0 or layer 1 of the cell above.
+///
+/// `lookup(dx, dy, dz)` gives the cell at that offset from the state's own cell.
+pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> u8 {
+    if !needs_neighbours(state) {
+        return 0;
+    }
+    match rule_family(&state.name) {
+        Some(Family::Liquid) => {
+            let Some(kind) = liquid_kind(&state.name) else {
+                return 0;
+            };
+            if liquid_height(liquid_depth(state)) >= 16.0 {
+                return 0;
+            }
+            let above = lookup(0, 1, 0);
+            let same = above
+                .iter()
+                .flatten()
+                .any(|s| liquid_kind(&s.name) == Some(kind));
+            if same { LIQUID_FULL } else { 0 }
+        }
+        Some(Family::Stairs) => computed_corner(state, lookup).index() as u8,
+        _ => 0,
+    }
+}
+
+/// The context of a cell: [`context_of`] for each of its layers.
+pub fn cell_context<'a>(
+    layer0: &BlockState,
+    layer1: Option<&BlockState>,
+    lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
+) -> Context {
+    Context {
+        layer0: context_of(layer0, lookup),
+        layer1: layer1.map_or(0, |s| context_of(s, lookup)),
+    }
+}
+
+/// The `liquid_depth` of a liquid state (0 for a bubble column and for a missing property).
+fn liquid_depth(state: &BlockState) -> i32 {
+    if short_name(&state.name) == "bubble_column" {
+        0
+    } else {
+        int_property(state, "liquid_depth", 0).clamp(0, 15)
+    }
+}
+
+/// A rectangle of the cell seen from above, in 1/16 block.
+#[derive(Clone, Copy)]
+struct Rect {
+    x: [f32; 2],
+    z: [f32; 2],
+}
+
+impl Rect {
+    /// The half of the cell on `side`; the whole cell for Up and Down.
+    fn half(side: Face) -> Rect {
+        let mut r = Rect {
+            x: [0.0, 16.0],
+            z: [0.0, 16.0],
+        };
+        match side {
+            Face::East => r.x = [8.0, 16.0],
+            Face::West => r.x = [0.0, 8.0],
+            Face::South => r.z = [8.0, 16.0],
+            Face::North => r.z = [0.0, 8.0],
+            Face::Up | Face::Down => {}
+        }
+        r
+    }
+
+    /// The quarter of the cell where the halves on `a` and `b` overlap.
+    fn quarter(a: Face, b: Face) -> Rect {
+        let (a, b) = (Rect::half(a), Rect::half(b));
+        Rect {
+            x: [a.x[0].max(b.x[0]), a.x[1].min(b.x[1])],
+            z: [a.z[0].max(b.z[0]), a.z[1].min(b.z[1])],
+        }
+    }
+}
+
+/// The model of a stair state; `None` when its textures fail to resolve.
+///
+/// The corner is the stored one, else the one in `ctx`. A bottom stair is a slab (y 0 to 8) with
+/// the high boxes (y 8 to 16) on it; an upside-down stair is the same turned over.
+fn stairs_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    name: &str,
+    state: &BlockState,
+    ctx: u8,
+) -> Option<Model> {
+    let entry = resolve(name).ok()?;
+    let facing = stair_facing(state).unwrap_or(Face::East);
+    let corner = stored_corner(state).unwrap_or_else(|| {
+        Corner::ALL
+            .get(ctx as usize)
+            .copied()
+            .unwrap_or(Corner::None)
+    });
+    let upside_down = bool_property(state, "upside_down_bit");
+    // Heights of a box that is `lo` to `hi` on a bottom stair.
+    let flip = |lo: f32, hi: f32| {
+        if upside_down {
+            (16.0 - hi, 16.0 - lo)
+        } else {
+            (lo, hi)
+        }
+    };
+    let (left, right) = (left_of(facing), right_of(facing));
+    let side = if matches!(corner, Corner::OuterLeft | Corner::InnerLeft) {
+        left
+    } else {
+        right
+    };
+    // The high boxes as rectangles, each with the side whose face is hidden by another box.
+    let rects: Vec<(Rect, Option<Face>)> = match corner {
+        Corner::None => vec![(Rect::half(facing), None)],
+        Corner::OuterLeft | Corner::OuterRight => vec![(Rect::quarter(facing, side), None)],
+        Corner::InnerLeft | Corner::InnerRight => vec![
+            (Rect::half(facing), None),
+            (Rect::quarter(opposite(facing), side), Some(facing)),
+        ],
+    };
+    let material = Material::plain(Opacity::Opaque);
+    let mut parts = Vec::with_capacity(1 + rects.len());
+    let (y0, y1) = flip(0.0, 8.0);
+    let (min, max) = ([0.0, y0, 0.0], [16.0, y1, 16.0]);
+    let faces = box_faces(name, &entry, min, max, &[])?;
+    parts.push(Part::boxed_placed(min, max, faces, material));
+    // The face of a high box that rests on the slab is inside the stair.
+    let on_slab = if upside_down { Face::Up } else { Face::Down };
+    let (y0, y1) = flip(8.0, 16.0);
+    for (rect, covered) in rects {
+        let (min, max) = ([rect.x[0], y0, rect.z[0]], [rect.x[1], y1, rect.z[1]]);
+        let mut hidden = vec![on_slab];
+        hidden.extend(covered);
+        let faces = box_faces(name, &entry, min, max, &hidden)?;
+        parts.push(Part::boxed_placed(min, max, faces, material));
+    }
+    Some(Model {
+        parts,
         fallback: false,
     })
 }
@@ -1740,8 +2240,8 @@ mod tests {
         assert_eq!(b.family, Family::Air);
         assert!(b.model.parts.is_empty());
         assert!(!b.model.fallback);
-        let b = build(&st("oak_slab", vec![]), entry(IMAGES));
-        assert_eq!(b.family, Family::Slab);
+        let b = build(&st("wooden_door", vec![]), entry(IMAGES));
+        assert_eq!(b.family, Family::Door);
         assert!(b.model.fallback);
         assert!(!b.error);
     }
@@ -1951,7 +2451,7 @@ mod tests {
             states: vec![
                 count("stone", 100, 0),
                 count("air", 500, 5),
-                count("oak_slab", 10, 1),
+                count("wooden_door", 10, 1),
                 count("oak_leaves", 0, 3),
                 count("broken", 4, 0),
             ],
@@ -1980,7 +2480,7 @@ mod tests {
             fam,
             vec![
                 (Family::Cube, 2, 104, "mixed"),
-                (Family::Slab, 1, 11, "fallback"),
+                (Family::Door, 1, 11, "fallback"),
                 (Family::Leaves, 1, 3, "real"),
             ]
         );
@@ -1989,7 +2489,7 @@ mod tests {
             table_text(&rows),
             "state\tblocks\tfamily\tkind\n\
              minecraft:stone\t100\tcube\tmodel\n\
-             minecraft:oak_slab\t11\tslab\tfallback\n\
+             minecraft:wooden_door\t11\tdoor\tfallback\n\
              minecraft:broken\t4\tcube\tfallback\n\
              minecraft:oak_leaves\t3\tleaves\tmodel\n"
         );
@@ -3047,5 +3547,722 @@ mod tests {
             let b = build_with(&|_| Err(TextureError::NoTextures), &st(name, vec![]));
             assert!(b.model.fallback && b.error, "{name}");
         }
+    }
+
+    // Slabs and stairs.
+
+    fn vh(half: &str) -> Vec<(&'static str, PropValue)> {
+        vec![("minecraft:vertical_half", s(half))]
+    }
+
+    /// The boxes of a built model as (min, max) pairs.
+    fn boxes(b: &Built) -> Vec<([f32; 3], [f32; 3])> {
+        assert!(!b.model.fallback);
+        b.model
+            .parts
+            .iter()
+            .map(|p| (min_of(p), max_of(p)))
+            .collect()
+    }
+
+    #[test]
+    fn slab_bottom_top_and_double() {
+        let bottom = build(&st("oak_slab", vh("bottom")), entry(IMAGES));
+        assert_eq!(bottom.family, Family::Slab);
+        assert!(!bottom.error);
+        assert_eq!(boxes(&bottom), vec![([0.0; 3], [16.0, 8.0, 16.0])]);
+        let p = &bottom.model.parts[0];
+        assert_eq!(p.material, Material::plain(Opacity::Opaque));
+        // On the cell boundary: culled by its own direction; the top is inside the cell.
+        assert_eq!(face_of(p, Face::Up).cull, None);
+        for face in [Face::Down, Face::North, Face::South, Face::East, Face::West] {
+            assert_eq!(face_of(p, face).cull, Some(face), "{face:?}");
+        }
+        // The side shows the lower half of the image; Up shows all of it.
+        assert_eq!(face_of(p, Face::South).uv, [0.0, 8.0, 16.0, 16.0]);
+        assert_eq!(face_of(p, Face::Up).uv, [0.0, 0.0, 16.0, 16.0]);
+        assert_eq!(face_of(p, Face::Up).image, "textures/blocks/up");
+
+        let top = build(&st("oak_slab", vh("top")), entry(IMAGES));
+        assert_eq!(boxes(&top), vec![([0.0, 8.0, 0.0], [16.0; 3])]);
+        let p = &top.model.parts[0];
+        assert_eq!(face_of(p, Face::Up).cull, Some(Face::Up));
+        assert_eq!(face_of(p, Face::Down).cull, None);
+        assert_eq!(face_of(p, Face::East).uv, [0.0, 0.0, 16.0, 8.0]);
+
+        // No property: a bottom slab.
+        let none = build(&st("oak_slab", vec![]), entry(IMAGES));
+        assert_eq!(boxes(&none), boxes(&bottom));
+
+        for half in ["bottom", "top"] {
+            let double = build(&st("oak_double_slab", vh(half)), entry(IMAGES));
+            assert_eq!(double.family, Family::Slab);
+            assert_eq!(boxes(&double), vec![([0.0; 3], [16.0; 3])]);
+            for face in Face::ALL {
+                assert_eq!(face_of(&double.model.parts[0], face).cull, Some(face));
+            }
+        }
+    }
+
+    #[test]
+    fn slab_textures_follow_the_entry_and_tints_follow_the_variant() {
+        let mut e = entry(IMAGES);
+        e.textures.faces[Face::Up.index()].variants[0].tint = Some(Rgb([1, 2, 3]));
+        e.textures.faces[Face::North.index()].variants[0].overlay = Some(Rgb([4, 5, 6]));
+        let b = build(&st("oak_slab", vh("bottom")), e);
+        let p = &b.model.parts[0];
+        assert_eq!(face_of(p, Face::Up).tint, Tint::Fixed(Rgb([1, 2, 3])));
+        assert_eq!(face_of(p, Face::North).tint, Tint::Grass);
+        assert_eq!(face_of(p, Face::North).overlay, Some(Rgb([4, 5, 6])));
+        assert_eq!(face_of(p, Face::South).tint, Tint::None);
+        assert_eq!(face_of(p, Face::Down).image, "textures/blocks/down");
+        // Without textures: a build error, as for the cubes.
+        let b = build_with(
+            &|_| Err(TextureError::NoTextures),
+            &st("oak_slab", vh("top")),
+        );
+        assert!(b.model.fallback && b.error);
+    }
+
+    #[test]
+    fn old_stone_slab_names_are_upgraded() {
+        let old = |name: &str, key: &str, kind: &str, half: &str| {
+            let mut props = vh(half);
+            props.push((key, s(kind)));
+            st(name, props)
+        };
+        let single = [
+            ("stone_brick", "stone_brick_slab"),
+            ("smooth_stone", "smooth_stone_slab"),
+            ("cobblestone", "cobblestone_slab"),
+            ("brick", "brick_slab"),
+            ("sandstone", "sandstone_slab"),
+            ("quartz", "quartz_slab"),
+            ("nether_brick", "nether_brick_slab"),
+        ];
+        for (kind, new) in single {
+            let up = upgrade_slab(&old("stone_block_slab", "stone_slab_type", kind, "top"));
+            assert_eq!(up, Some(st(new, vh("top"))), "{kind}");
+            let double = upgrade_slab(&old(
+                "double_stone_block_slab",
+                "stone_slab_type",
+                kind,
+                "bottom",
+            ));
+            let name = format!("{}_double_slab", new.trim_end_matches("_slab"));
+            assert_eq!(double, Some(st(&name, vh("bottom"))), "{kind}");
+        }
+        let four = [
+            ("mossy_stone_brick", "mossy_stone_brick_slab"),
+            ("stone", "normal_stone_slab"),
+            ("smooth_quartz", "smooth_quartz_slab"),
+            ("cut_sandstone", "cut_sandstone_slab"),
+            ("cut_red_sandstone", "cut_red_sandstone_slab"),
+        ];
+        for (kind, new) in four {
+            let up = upgrade_slab(&old(
+                "stone_block_slab4",
+                "stone_slab_type_4",
+                kind,
+                "bottom",
+            ));
+            assert_eq!(up, Some(st(new, vh("bottom"))), "{kind}");
+        }
+        // The specific example from the rules.
+        assert_eq!(
+            upgrade_slab(&old(
+                "double_stone_block_slab",
+                "stone_slab_type",
+                "smooth_stone",
+                "bottom"
+            ))
+            .unwrap()
+            .name,
+            "minecraft:smooth_stone_double_slab"
+        );
+        // Unknown types and other old names have no new name; current names stay as they are.
+        assert_eq!(
+            upgrade_slab(&old("stone_block_slab", "stone_slab_type", "wood", "top")),
+            None
+        );
+        assert_eq!(
+            upgrade_slab(&old(
+                "stone_block_slab4",
+                "stone_slab_type_4",
+                "nope",
+                "top"
+            )),
+            None
+        );
+        assert_eq!(upgrade_slab(&st("stone_block_slab", vh("top"))), None);
+        let current = st("oak_slab", vh("top"));
+        assert_eq!(upgrade_slab(&current), Some(current));
+
+        // A built old slab uses the textures of the new name and is a real model.
+        let names = std::cell::RefCell::new(Vec::new());
+        let resolve = |name: &str| {
+            names.borrow_mut().push(name.to_string());
+            Ok(entry(IMAGES))
+        };
+        let b = build_with(
+            &resolve,
+            &old("stone_block_slab", "stone_slab_type", "brick", "top"),
+        );
+        assert_eq!(b.family, Family::Slab);
+        assert!(!b.model.fallback && !b.error);
+        assert_eq!(boxes(&b), vec![([0.0, 8.0, 0.0], [16.0; 3])]);
+        assert_eq!(*names.borrow(), vec!["brick_slab".to_string()]);
+        // An unknown type stays fallback, and is not a texture error.
+        let b = build(
+            &old("stone_block_slab", "stone_slab_type", "wood", "top"),
+            entry(IMAGES),
+        );
+        assert_eq!(b.family, Family::Slab);
+        assert!(b.model.fallback && !b.error);
+    }
+
+    fn stairs_state(direction: i32, upside_down: bool, corner: Option<&str>) -> BlockState {
+        let mut props = vec![
+            ("weirdo_direction", PropValue::Int(direction)),
+            ("upside_down_bit", PropValue::Bool(upside_down)),
+        ];
+        if let Some(c) = corner {
+            props.push(("minecraft:corner", s(c)));
+        }
+        st("oak_stairs", props)
+    }
+
+    fn stairs(direction: i32, upside_down: bool, corner: &str) -> Built {
+        let b = build(
+            &stairs_state(direction, upside_down, Some(corner)),
+            entry(IMAGES),
+        );
+        assert_eq!(b.family, Family::Stairs);
+        assert!(!b.error);
+        b
+    }
+
+    const SLAB_BOTTOM: ([f32; 3], [f32; 3]) = ([0.0; 3], [16.0, 8.0, 16.0]);
+
+    #[test]
+    fn straight_stairs_rise_towards_their_side_in_all_four_directions() {
+        // weirdo_direction 0 east, 1 west, 2 south, 3 north.
+        let high = [
+            (0, ([8.0, 8.0, 0.0], [16.0, 16.0, 16.0])),
+            (1, ([0.0, 8.0, 0.0], [8.0, 16.0, 16.0])),
+            (2, ([0.0, 8.0, 8.0], [16.0, 16.0, 16.0])),
+            (3, ([0.0, 8.0, 0.0], [16.0, 16.0, 8.0])),
+        ];
+        for (direction, half) in high {
+            let b = stairs(direction, false, "none");
+            assert_eq!(boxes(&b), vec![SLAB_BOTTOM, half], "{direction}");
+            // No stored corner is the same as the stored "none".
+            let plain = build(&stairs_state(direction, false, None), entry(IMAGES));
+            assert_eq!(plain.model, b.model);
+        }
+    }
+
+    #[test]
+    fn stair_corners() {
+        // Facing east: left is north (z 0..8), right is south (z 8..16).
+        let cases = [
+            ("outer_left", vec![([8.0, 8.0, 0.0], [16.0, 16.0, 8.0])]),
+            ("outer_right", vec![([8.0, 8.0, 8.0], [16.0, 16.0, 16.0])]),
+            (
+                "inner_left",
+                vec![
+                    ([8.0, 8.0, 0.0], [16.0, 16.0, 16.0]),
+                    ([0.0, 8.0, 0.0], [8.0, 16.0, 8.0]),
+                ],
+            ),
+            (
+                "inner_right",
+                vec![
+                    ([8.0, 8.0, 0.0], [16.0, 16.0, 16.0]),
+                    ([0.0, 8.0, 8.0], [8.0, 16.0, 16.0]),
+                ],
+            ),
+        ];
+        for (corner, high) in cases {
+            let mut expected = vec![SLAB_BOTTOM];
+            expected.extend(high);
+            assert_eq!(boxes(&stairs(0, false, corner)), expected, "{corner}");
+        }
+        // Facing north: left is west (x 0..8).
+        let b = stairs(3, false, "outer_left");
+        assert_eq!(boxes(&b)[1], ([0.0, 8.0, 0.0], [8.0, 16.0, 8.0]));
+        let b = stairs(3, false, "inner_right");
+        assert_eq!(boxes(&b)[1], ([0.0, 8.0, 0.0], [16.0, 16.0, 8.0]));
+        assert_eq!(boxes(&b)[2], ([8.0, 8.0, 8.0], [16.0, 16.0, 16.0]));
+        // Facing south: left is east (x 8..16).
+        let b = stairs(2, false, "outer_left");
+        assert_eq!(boxes(&b)[1], ([8.0, 8.0, 8.0], [16.0, 16.0, 16.0]));
+        // Facing west: left is south (z 8..16).
+        let b = stairs(1, false, "inner_left");
+        assert_eq!(boxes(&b)[2], ([8.0, 8.0, 8.0], [16.0, 16.0, 16.0]));
+    }
+
+    #[test]
+    fn upside_down_stairs_are_turned_over() {
+        let b = stairs(0, true, "none");
+        assert_eq!(
+            boxes(&b),
+            vec![
+                ([0.0, 8.0, 0.0], [16.0, 16.0, 16.0]),
+                ([8.0, 0.0, 0.0], [16.0, 8.0, 16.0]),
+            ]
+        );
+        let b = stairs(0, true, "inner_left");
+        assert_eq!(
+            boxes(&b),
+            vec![
+                ([0.0, 8.0, 0.0], [16.0, 16.0, 16.0]),
+                ([8.0, 0.0, 0.0], [16.0, 8.0, 16.0]),
+                ([0.0, 0.0, 0.0], [8.0, 8.0, 8.0]),
+            ]
+        );
+    }
+
+    #[test]
+    fn stair_faces_cull_on_the_boundary_and_hide_inner_faces() {
+        let b = stairs(0, false, "inner_left");
+        let [slab, high, quarter] = &b.model.parts[..] else {
+            panic!("three boxes");
+        };
+        for p in &b.model.parts {
+            assert_eq!(p.material, Material::plain(Opacity::Opaque));
+        }
+        // The slab: only Down and the four sides are on the boundary.
+        assert_eq!(face_of(slab, Face::Up).cull, None);
+        assert_eq!(face_of(slab, Face::Down).cull, Some(Face::Down));
+        // The high half (x 8..16): East, North and South are on the boundary, West is inside.
+        assert_eq!(face_of(high, Face::East).cull, Some(Face::East));
+        assert_eq!(face_of(high, Face::North).cull, Some(Face::North));
+        assert_eq!(face_of(high, Face::South).cull, Some(Face::South));
+        assert_eq!(face_of(high, Face::West).cull, None);
+        assert_eq!(face_of(high, Face::Up).cull, Some(Face::Up));
+        // The face resting on the slab is left out.
+        assert!(box_of(high).2[Face::Down.index()].is_none());
+        // The quarter (x 0..8, z 0..8): West and North on the boundary; its East face is hidden
+        // by the high half, its South face is inside the cell.
+        assert_eq!(face_of(quarter, Face::West).cull, Some(Face::West));
+        assert_eq!(face_of(quarter, Face::North).cull, Some(Face::North));
+        assert_eq!(face_of(quarter, Face::South).cull, None);
+        assert!(box_of(quarter).2[Face::East.index()].is_none());
+        assert!(box_of(quarter).2[Face::Down.index()].is_none());
+
+        // Upside down, the face resting on the slab is the Up face.
+        let b = stairs(0, true, "none");
+        let high = &b.model.parts[1];
+        assert!(box_of(high).2[Face::Up.index()].is_none());
+        assert!(box_of(high).2[Face::Down.index()].is_some());
+        assert_eq!(face_of(high, Face::Down).cull, Some(Face::Down));
+    }
+
+    #[test]
+    fn stair_textures_are_placed_by_position() {
+        let b = stairs(0, false, "none");
+        let [slab, high] = &b.model.parts[..] else {
+            panic!("two boxes");
+        };
+        // The bottom slab side shows the lower half of the image.
+        assert_eq!(face_of(slab, Face::South).uv, [0.0, 8.0, 16.0, 16.0]);
+        // The high box (x 8..16, y 8..16, z 0..16) shows the matching parts.
+        assert_eq!(face_of(high, Face::South).uv, [8.0, 0.0, 16.0, 8.0]);
+        assert_eq!(face_of(high, Face::North).uv, [0.0, 0.0, 8.0, 8.0]);
+        assert_eq!(face_of(high, Face::East).uv, [0.0, 0.0, 16.0, 8.0]);
+        assert_eq!(face_of(high, Face::Up).uv, [8.0, 0.0, 16.0, 16.0]);
+        assert_eq!(face_of(high, Face::Up).image, "textures/blocks/up");
+    }
+
+    #[test]
+    fn a_stored_corner_wins_over_the_context() {
+        let stored = stairs_state(0, false, Some("outer_left"));
+        let plain = build_in(&|_| Ok(entry(IMAGES)), &stored, 0);
+        let other = build_in(
+            &|_| Ok(entry(IMAGES)),
+            &stored,
+            Corner::InnerRight.index() as u8,
+        );
+        assert_eq!(plain.model, other.model);
+        assert_eq!(boxes(&plain).len(), 2);
+        // Without a stored corner the context chooses it.
+        let free = stairs_state(0, false, None);
+        for corner in Corner::ALL {
+            let b = build_in(&|_| Ok(entry(IMAGES)), &free, corner.index() as u8);
+            let expected = stairs(0, false, corner.name());
+            assert_eq!(b.model, expected.model, "{}", corner.name());
+        }
+        // A context beyond the corners is straight.
+        let b = build_in(&|_| Ok(entry(IMAGES)), &free, 99);
+        assert_eq!(b.model, stairs(0, false, "none").model);
+    }
+
+    /// Cells around a stair: (dx, dy, dz, layer) to state.
+    struct Around(Vec<((i32, i32, i32, usize), BlockState)>);
+
+    impl Around {
+        fn with(mut self, at: (i32, i32, i32), layer: usize, state: BlockState) -> Around {
+            self.0.push(((at.0, at.1, at.2, layer), state));
+            self
+        }
+
+        fn cell(&self, dx: i32, dy: i32, dz: i32) -> Cell<'_> {
+            let get = |layer: usize| {
+                self.0
+                    .iter()
+                    .find(|(k, _)| *k == (dx, dy, dz, layer))
+                    .map(|(_, s)| s)
+            };
+            [get(0), get(1)]
+        }
+    }
+
+    fn corner_with(state: &BlockState, around: &Around) -> Corner {
+        computed_corner(state, &|x, y, z| around.cell(x, y, z))
+    }
+
+    // Offsets: East (1,0,0), West (-1,0,0), South (0,0,1), North (0,0,-1).
+    const E: (i32, i32, i32) = (1, 0, 0);
+    const W: (i32, i32, i32) = (-1, 0, 0);
+    const S: (i32, i32, i32) = (0, 0, 1);
+    const N: (i32, i32, i32) = (0, 0, -1);
+    // The directions of `weirdo_direction`.
+    const D_E: i32 = 0;
+    const D_W: i32 = 1;
+    const D_S: i32 = 2;
+    const D_N: i32 = 3;
+
+    fn stair(direction: i32) -> BlockState {
+        stairs_state(direction, false, None)
+    }
+
+    #[test]
+    fn corner_rule_outer() {
+        // Ours rises east: left is north, right is south. B is the cell to the east.
+        let us = stair(D_E);
+        let none = Around(vec![]);
+        assert_eq!(corner_with(&us, &none), Corner::None);
+        // B rises north (our left): outer left. B rises south: outer right.
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(E, 0, stair(D_N))),
+            Corner::OuterLeft
+        );
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(E, 0, stair(D_S))),
+            Corner::OuterRight
+        );
+        // Another kind of stairs counts, other blocks and other upside-down bits do not.
+        let other = st(
+            "stone_brick_stairs",
+            vec![
+                ("weirdo_direction", PropValue::Int(D_N)),
+                ("upside_down_bit", PropValue::Bool(false)),
+            ],
+        );
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(E, 0, other)),
+            Corner::OuterLeft
+        );
+        let flipped = stairs_state(D_N, true, None);
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(E, 0, flipped)),
+            Corner::None
+        );
+        let stone = st("stone", vec![("weirdo_direction", PropValue::Int(D_N))]);
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(E, 0, stone)),
+            Corner::None
+        );
+        // Only layer 0 counts.
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(E, 1, stair(D_N))),
+            Corner::None
+        );
+        // B rising the same way or the opposite way (not across ours) changes nothing.
+        for d in [D_E, D_W] {
+            assert_eq!(
+                corner_with(&us, &Around(vec![]).with(E, 0, stair(d))),
+                Corner::None
+            );
+        }
+        // The "not if": B rises north, so the cell to the south of ours (opposite to B's side)
+        // must not be a stair rising east like ours.
+        let blocked = Around(vec![]).with(E, 0, stair(D_N)).with(S, 0, stair(D_E));
+        assert_eq!(corner_with(&us, &blocked), Corner::None);
+        // A stair there that rises another way does not block it.
+        let open = Around(vec![]).with(E, 0, stair(D_N)).with(S, 0, stair(D_W));
+        assert_eq!(corner_with(&us, &open), Corner::OuterLeft);
+        // The same for B rising south: the cell to the north is the one that blocks.
+        let blocked = Around(vec![]).with(E, 0, stair(D_S)).with(N, 0, stair(D_E));
+        assert_eq!(corner_with(&us, &blocked), Corner::None);
+        // Only a stair counts, even one named alike elsewhere: the cell north of us is not looked
+        // at when B rises north.
+        let elsewhere = Around(vec![]).with(E, 0, stair(D_N)).with(N, 0, stair(D_E));
+        assert_eq!(corner_with(&us, &elsewhere), Corner::OuterLeft);
+    }
+
+    #[test]
+    fn corner_rule_inner() {
+        // Ours rises east. R is the cell to the west.
+        let us = stair(D_E);
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(W, 0, stair(D_N))),
+            Corner::InnerLeft
+        );
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(W, 0, stair(D_S))),
+            Corner::InnerRight
+        );
+        for d in [D_E, D_W] {
+            assert_eq!(
+                corner_with(&us, &Around(vec![]).with(W, 0, stair(d))),
+                Corner::None
+            );
+        }
+        // The "not if": R rises north, so the cell to the north of ours must not be a stair
+        // rising east like ours.
+        let blocked = Around(vec![]).with(W, 0, stair(D_N)).with(N, 0, stair(D_E));
+        assert_eq!(corner_with(&us, &blocked), Corner::None);
+        let open = Around(vec![]).with(W, 0, stair(D_N)).with(N, 0, stair(D_W));
+        assert_eq!(corner_with(&us, &open), Corner::InnerLeft);
+        let blocked = Around(vec![]).with(W, 0, stair(D_S)).with(S, 0, stair(D_E));
+        assert_eq!(corner_with(&us, &blocked), Corner::None);
+        // A different upside-down bit does not match.
+        let flipped = stairs_state(D_S, true, None);
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(W, 0, flipped)),
+            Corner::None
+        );
+    }
+
+    #[test]
+    fn corner_rule_order_and_directions() {
+        let us = stair(D_E);
+        // Rule 1 wins over rule 2.
+        let both = Around(vec![]).with(E, 0, stair(D_S)).with(W, 0, stair(D_N));
+        assert_eq!(corner_with(&us, &both), Corner::OuterRight);
+        // When rule 1 is blocked, rule 2 still applies.
+        let blocked_one = both.with(N, 0, stair(D_E));
+        // The cell north of ours blocks rule 1 (B rises south) and also rule 2 (R rises north).
+        assert_eq!(corner_with(&us, &blocked_one), Corner::None);
+        let only_one_blocked = Around(vec![])
+            .with(E, 0, stair(D_N))
+            .with(S, 0, stair(D_E))
+            .with(W, 0, stair(D_N));
+        assert_eq!(corner_with(&us, &only_one_blocked), Corner::InnerLeft);
+
+        // The rule turns with the stair: ours rises north (left is west, right is east).
+        let us = stair(D_N);
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(N, 0, stair(D_W))),
+            Corner::OuterLeft
+        );
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(N, 0, stair(D_E))),
+            Corner::OuterRight
+        );
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(S, 0, stair(D_W))),
+            Corner::InnerLeft
+        );
+        // Ours rises south (left is east).
+        let us = stair(D_S);
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(S, 0, stair(D_E))),
+            Corner::OuterLeft
+        );
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(N, 0, stair(D_W))),
+            Corner::InnerRight
+        );
+        // Ours rises west (left is south).
+        let us = stair(D_W);
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(W, 0, stair(D_S))),
+            Corner::OuterLeft
+        );
+        assert_eq!(
+            corner_with(&us, &Around(vec![]).with(E, 0, stair(D_N))),
+            Corner::InnerRight
+        );
+        // Not a stair: nothing.
+        assert_eq!(
+            corner_with(&st("stone", vec![]), &Around(vec![]).with(E, 0, stair(D_N))),
+            Corner::None
+        );
+    }
+
+    #[test]
+    fn corner_names_and_context() {
+        for (i, c) in Corner::ALL.into_iter().enumerate() {
+            assert_eq!(c.index(), i);
+            assert_eq!(Corner::from_name(c.name()), Some(c));
+        }
+        assert_eq!(Corner::from_name("middle"), None);
+        // Which states need neighbours.
+        assert!(needs_neighbours(&stair(D_E)));
+        assert!(!needs_neighbours(&stairs_state(0, false, Some("none"))));
+        assert!(!needs_neighbours(&st("oak_slab", vh("top"))));
+        assert!(!needs_neighbours(&st("stone", vec![])));
+        for name in [
+            "water",
+            "flowing_water",
+            "lava",
+            "flowing_lava",
+            "bubble_column",
+        ] {
+            assert!(needs_neighbours(&st(name, vec![])), "{name}");
+        }
+        // The context of a stair is its computed corner; a stored corner has none.
+        let around = Around(vec![]).with(E, 0, stair(D_N));
+        let lookup = |x, y, z| around.cell(x, y, z);
+        assert_eq!(
+            context_of(&stair(D_E), &lookup),
+            Corner::OuterLeft.index() as u8
+        );
+        assert_eq!(
+            context_of(&stairs_state(0, false, Some("none")), &lookup),
+            0
+        );
+        assert_eq!(context_of(&st("stone", vec![]), &lookup), 0);
+        let cell = cell_context(&stair(D_E), None, &lookup);
+        assert_eq!(cell.layer0, Corner::OuterLeft.index() as u8);
+        assert_eq!(cell.layer1, 0);
+    }
+
+    fn water_depth(name: &str, depth: i32) -> BlockState {
+        st(name, vec![("liquid_depth", PropValue::Int(depth))])
+    }
+
+    fn top_of(b: &Built) -> f32 {
+        max_of(part(b))[1]
+    }
+
+    #[test]
+    fn a_liquid_under_the_same_liquid_is_full_height() {
+        let up = (0, 1, 0);
+        let source = water_depth("water", 0);
+        let ctx =
+            |state: &BlockState, around: Around| context_of(state, &|x, y, z| around.cell(x, y, z));
+        // Nothing above, a block above, the other liquid above: unchanged.
+        assert_eq!(ctx(&source, Around(vec![])), 0);
+        assert_eq!(
+            ctx(&source, Around(vec![]).with(up, 0, st("stone", vec![]))),
+            0
+        );
+        assert_eq!(
+            ctx(&source, Around(vec![]).with(up, 0, st("lava", vec![]))),
+            0
+        );
+        // Water in layer 0 of the cell above, or in layer 1 (under a block that holds water).
+        for name in ["water", "flowing_water", "bubble_column"] {
+            assert_eq!(
+                ctx(&source, Around(vec![]).with(up, 0, st(name, vec![]))),
+                1,
+                "{name}"
+            );
+        }
+        assert_eq!(
+            ctx(
+                &source,
+                Around(vec![])
+                    .with(up, 0, st("oak_slab", vh("bottom")))
+                    .with(up, 1, st("water", vec![]))
+            ),
+            1
+        );
+        // A side neighbour does not count.
+        assert_eq!(
+            ctx(&source, Around(vec![]).with(N, 0, st("water", vec![]))),
+            0
+        );
+        // The same for lava, and water never raises lava.
+        let lava = water_depth("flowing_lava", 3);
+        assert_eq!(
+            ctx(&lava, Around(vec![]).with(up, 0, st("lava", vec![]))),
+            1
+        );
+        assert_eq!(
+            ctx(&lava, Around(vec![]).with(up, 0, st("water", vec![]))),
+            0
+        );
+        // A liquid that is already full has no context.
+        assert_eq!(
+            ctx(
+                &water_depth("water", 9),
+                Around(vec![]).with(up, 0, st("water", vec![]))
+            ),
+            0
+        );
+        // A bubble column is a source: raised by water above.
+        assert_eq!(
+            ctx(
+                &st("bubble_column", vec![]),
+                Around(vec![]).with(up, 0, st("water", vec![]))
+            ),
+            1
+        );
+
+        // The model: 16 high with the context, lower without.
+        let resolve = |_: &str| Ok(entry(IMAGES));
+        for state in [source, lava, st("bubble_column", vec![])] {
+            let low = build_in(&resolve, &state, 0);
+            let full = build_in(&resolve, &state, 1);
+            assert!(top_of(&low) < 16.0, "{state:?}");
+            assert_eq!(top_of(&full), 16.0);
+            let p = part(&full);
+            assert_eq!(face_of(p, Face::Up).cull, Some(Face::Up));
+            assert_eq!(face_of(p, Face::East).uv, [0.0, 0.0, 16.0, 16.0]);
+            assert_eq!(p.material, part(&low).material);
+        }
+    }
+
+    #[test]
+    fn water_cells_with_water_in_both_layers_have_one_water_box() {
+        let resolve = |_: &str| Ok(entry(IMAGES));
+        let build = |s: &BlockState, ctx: u8| {
+            let b = build_in(&resolve, s, ctx);
+            (b.family, b.model)
+        };
+        let mut reg = Registry::new();
+        let bubbles = st("bubble_column", vec![]);
+        let water = st("water", vec![]);
+        let above = Around(vec![]).with((0, 1, 0), 0, st("water", vec![]));
+        let lookup = |x, y, z| above.cell(x, y, z);
+        let ctx = cell_context(&bubbles, Some(&water), &lookup);
+        assert_eq!(
+            ctx,
+            Context {
+                layer0: 1,
+                layer1: 1
+            }
+        );
+        let id = reg.cell_in(&bubbles, Some(&water), ctx, build);
+        let model = reg.get(id);
+        assert_eq!(model.parts.len(), 1);
+        assert_eq!(model.parts[0].material.medium, Medium::Water);
+        assert_eq!(max_of(&model.parts[0])[1], 16.0);
+        // Without water above: still one box, at the source height.
+        let none = cell_context(&bubbles, Some(&water), &|_, _, _| [None, None]);
+        assert_eq!(none, Context::NONE);
+        let id = reg.cell_in(&bubbles, Some(&water), none, build);
+        assert_eq!(reg.get(id).parts.len(), 1);
+        assert!(max_of(&reg.get(id).parts[0])[1] < 16.0);
+
+        // Water in layer 1 of a block (a waterlogged slab) is raised by water above.
+        let slab = st("oak_slab", vh("bottom"));
+        let ctx = cell_context(&slab, Some(&water), &lookup);
+        assert_eq!(
+            ctx,
+            Context {
+                layer0: 0,
+                layer1: 1
+            }
+        );
+        let id = reg.cell_in(&slab, Some(&water), ctx, build);
+        let model = reg.get(id);
+        assert_eq!(model.parts.len(), 2);
+        assert_eq!(max_of(&model.parts[1])[1], 16.0);
     }
 }

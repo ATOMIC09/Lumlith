@@ -9,6 +9,7 @@ pub mod key;
 pub mod level;
 pub mod models;
 pub mod nbt;
+pub mod neighbours;
 pub mod packs;
 pub mod snapshot;
 pub mod subchunk;

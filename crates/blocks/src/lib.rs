@@ -7,8 +7,8 @@ mod model;
 pub mod sheet;
 
 pub use model::{
-    Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry, Shape, Tint,
-    crop, cross, cube_part, model_of,
+    Context, Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry, Shape,
+    Tint, crop, cross, cube_part, model_of,
 };
 
 /// One of the six faces of a block.
