@@ -1,11 +1,13 @@
 //! Families and models of Bedrock block states: which shape family a block name belongs to, and
 //! the model of a state in the families that are built so far (cubes, leaves, liquids, slabs,
-//! stairs, snow layers, carpets, paths, farmland, plants, flat covers and rails).
+//! stairs, snow layers, carpets, paths, farmland, plants, flat covers, rails, fences, walls, panes
+//! and bars, and fence gates).
 //!
 //! Every other family gets the fallback model until its shapes are written.
 //!
-//! A few shapes depend on the neighbouring cells (a stair's corner when the state does not store
-//! it, a liquid under the same liquid). [`needs_neighbours`] tells which states those are,
+//! A few shapes depend on the neighbouring cells (a stair's corner or a fence's connections when
+//! the state does not store them, a liquid under the same liquid). [`needs_neighbours`] tells which
+//! states those are,
 //! [`cell_context`] turns a lookup of the neighbouring cells into a small value, and
 //! [`build_in`] builds the model of a state in that context.
 //!
@@ -377,6 +379,10 @@ pub fn build_in(
             shaped(family, plant_model(resolve, name, family, state))
         }
         Family::FlatCover | Family::Rail => shaped(family, flat_model(resolve, name, state)),
+        Family::Fence => shaped(family, fence_model(resolve, name, state, ctx)),
+        Family::PaneBars => shaped(family, pane_model(resolve, name, state, ctx)),
+        Family::Wall => shaped(family, wall_model(resolve, name, state)),
+        Family::FenceGate => shaped(family, gate_model(resolve, name, state)),
         _ => ok(family, Model::fallback()),
     }
 }
@@ -764,12 +770,24 @@ fn box_faces(
     max: [f32; 3],
     hidden: &[Face],
 ) -> Option<[Option<ModelFace>; 6]> {
+    box_faces_by(name, entry, min, max, hidden, &|face| face)
+}
+
+/// Like [`box_faces`], but the texture of each face comes from the slot `slot(face)` of the entry.
+fn box_faces_by(
+    name: &str,
+    entry: &ResolvedBlock,
+    min: [f32; 3],
+    max: [f32; 3],
+    hidden: &[Face],
+    slot: &dyn Fn(Face) -> Face,
+) -> Option<[Option<ModelFace>; 6]> {
     let mut faces: [Option<ModelFace>; 6] = Default::default();
     for face in Face::ALL {
         if hidden.contains(&face) {
             continue;
         }
-        let texture = entry.textures.face(face);
+        let texture = entry.textures.face(slot(face));
         let variant = texture.variants.first()?;
         let mut f = ModelFace::new(variant.image.clone());
         f.overlay = variant.overlay;
@@ -1009,19 +1027,151 @@ fn liquid_kind(name: &str) -> Option<LiquidKind> {
     }
 }
 
+/// The sides a fence, pane or bars can connect on, in the order of the context bits (bit 0 is
+/// North, then South, East, West).
+const CONNECTION_SIDES: [Face; 4] = [Face::North, Face::South, Face::East, Face::West];
+
+/// The stored properties that tell whether a fence or pane connects on each of
+/// [`CONNECTION_SIDES`].
+const CONNECTION_KEYS: [&str; 4] = [
+    "minecraft:connection_north",
+    "minecraft:connection_south",
+    "minecraft:connection_east",
+    "minecraft:connection_west",
+];
+
+/// The connections a fence, pane or bars state stores, in [`CONNECTION_SIDES`] order; `None` when
+/// it stores none of the four properties. A side whose property is missing does not connect.
+pub fn stored_connections(state: &BlockState) -> Option<[bool; 4]> {
+    if CONNECTION_KEYS
+        .iter()
+        .all(|key| property(state, key).is_none())
+    {
+        return None;
+    }
+    Some(CONNECTION_KEYS.map(|key| bool_property(state, key)))
+}
+
+/// The connections as a context value: bit `i` is set when side `i` of [`CONNECTION_SIDES`]
+/// connects.
+fn connection_bits(connections: [bool; 4]) -> u8 {
+    connections
+        .iter()
+        .enumerate()
+        .fold(0, |bits, (i, on)| bits | (u8::from(*on) << i))
+}
+
+/// The connections of a fence or pane: the stored ones, else those in the context `ctx`.
+fn connections_of(state: &BlockState, ctx: u8) -> [bool; 4] {
+    stored_connections(state).unwrap_or_else(|| std::array::from_fn(|i| (ctx >> i) & 1 == 1))
+}
+
+/// Blocks of the Cube family that a fence or pane does not join.
+const NOT_SOLID: &[&str] = &[
+    "pumpkin",
+    "carved_pumpkin",
+    "lit_pumpkin",
+    "melon_block",
+    "barrier",
+];
+
+/// True for a block a fence or pane joins: a cube other than the excluded ones. A name that no
+/// name rule claims is a cube (or unknown, which is rare enough to count as one here).
+fn is_solid(name: &str) -> bool {
+    let n = short_name(name);
+    rule_family(n).is_none() && !NOT_SOLID.contains(&n) && !n.ends_with("shulker_box")
+}
+
+/// True for the nether brick fence, the only fence of its own group.
+fn is_nether_fence(name: &str) -> bool {
+    short_name(name) == "nether_brick_fence"
+}
+
+/// The side a fence gate faces, as the Int `direction` stores it: 0 south, 1 west, 2 north, 3 east.
+///
+/// Most records store it as the Str `minecraft:cardinal_direction` instead; a state with neither
+/// faces south.
+pub fn gate_direction(state: &BlockState) -> i32 {
+    if let Some(PropValue::Int(n)) = property(state, "direction") {
+        return n.rem_euclid(4);
+    }
+    match str_property(state, "minecraft:cardinal_direction") {
+        Some("west") => 1,
+        Some("north") => 2,
+        Some("east") => 3,
+        _ => 0,
+    }
+}
+
+/// True when a fence gate state runs along the axis of `side`: a gate facing south or north
+/// (`direction` 0 or 2) runs along x, one facing west or east (1 or 3) along z.
+fn gate_runs_along(gate: &BlockState, side: Face) -> bool {
+    let along_x = matches!(side, Face::East | Face::West);
+    match gate_direction(gate) {
+        0 | 2 => along_x,
+        1 | 3 => !along_x,
+        _ => false,
+    }
+}
+
+/// True when the fence, pane or bars `state` connects towards `side` to the block `other`.
+fn joins(state: &BlockState, side: Face, other: Option<&BlockState>) -> bool {
+    let Some(other) = other else {
+        return false;
+    };
+    let Some(family) = rule_family(&other.name) else {
+        return is_solid(&other.name);
+    };
+    match rule_family(&state.name) {
+        Some(Family::Fence) => match family {
+            Family::Fence => is_nether_fence(&state.name) == is_nether_fence(&other.name),
+            Family::FenceGate => gate_runs_along(other, side),
+            _ => false,
+        },
+        Some(Family::PaneBars) => matches!(family, Family::PaneBars | Family::Wall),
+        _ => false,
+    }
+}
+
+/// The connections of a fence, pane or bars state from its neighbours, in [`CONNECTION_SIDES`]
+/// order (North, South, East, West); all false for any other state.
+///
+/// `lookup(dx, dy, dz)` gives the cell at that offset; only layer 0 of the four side neighbours is
+/// looked at. A fence connects to a fence of its own group (wooden, or the nether brick fence), to
+/// a fence gate that runs along that side, and to a solid block; a pane or bars connects to
+/// panes, bars, walls and solid blocks. Solid means a cube, except pumpkins, melons, barriers
+/// and shulker boxes.
+pub fn computed_connections<'a>(
+    state: &BlockState,
+    lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
+) -> [bool; 4] {
+    if !matches!(
+        rule_family(&state.name),
+        Some(Family::Fence | Family::PaneBars)
+    ) {
+        return [false; 4];
+    }
+    CONNECTION_SIDES.map(|side| {
+        let (dx, dy, dz) = face_offset(side);
+        joins(state, side, lookup(dx, dy, dz)[0])
+    })
+}
+
 /// True for the states whose model depends on the neighbouring cells: stairs without a stored
-/// corner, and water and lava.
+/// corner, fences and panes without stored connections, and water and lava.
 pub fn needs_neighbours(state: &BlockState) -> bool {
     match rule_family(&state.name) {
         Some(Family::Liquid) => true,
         Some(Family::Stairs) => property(state, "minecraft:corner").is_none(),
+        Some(Family::Fence | Family::PaneBars) => stored_connections(state).is_none(),
         _ => false,
     }
 }
 
 /// The context value of one state (0 when its neighbours change nothing): the corner of a stair
-/// without a stored one ([`Corner::index`]), or 1 for a liquid that is not full height and has the
-/// same liquid in layer 0 or layer 1 of the cell above.
+/// without a stored one ([`Corner::index`]), the connections of a fence or pane without stored
+/// ones (bit 0 North, 1 South, 2 East, 3 West), or 1 for a liquid that is not full height and has
+/// the same liquid in layer 0 or layer 1 of the cell above.
 ///
 /// `lookup(dx, dy, dz)` gives the cell at that offset from the state's own cell.
 pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> u8 {
@@ -1044,6 +1194,9 @@ pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell
             if same { LIQUID_FULL } else { 0 }
         }
         Some(Family::Stairs) => computed_corner(state, lookup).index() as u8,
+        Some(Family::Fence | Family::PaneBars) => {
+            connection_bits(computed_connections(state, lookup))
+        }
         _ => 0,
     }
 }
@@ -1165,6 +1318,274 @@ fn stairs_model(
         parts,
         fallback: false,
     })
+}
+
+/// The low and high corners of a box on the axis of `side`: `along` is its range along that axis
+/// (x for East and West, z for North and South), `across` its range on the other horizontal axis
+/// and `y` its height range.
+fn side_box(side: Face, along: [f32; 2], across: [f32; 2], y: [f32; 2]) -> ([f32; 3], [f32; 3]) {
+    if matches!(side, Face::East | Face::West) {
+        ([along[0], y[0], across[0]], [along[1], y[1], across[1]])
+    } else {
+        ([across[0], y[0], along[0]], [across[1], y[1], along[1]])
+    }
+}
+
+/// The span along the axis of `side` of an arm that reaches the cell edge on `side`: it starts at
+/// `inner_high` for East and South, and ends at `inner_low` for West and North.
+fn arm_span(side: Face, inner_low: f32, inner_high: f32) -> [f32; 2] {
+    match side {
+        Face::East | Face::South => [inner_high, 16.0],
+        _ => [0.0, inner_low],
+    }
+}
+
+/// One box of a connected shape: low corner, high corner, the faces left out, and the entry slot
+/// that each face takes its texture from.
+type Piece<'a> = ([f32; 3], [f32; 3], Vec<Face>, &'a dyn Fn(Face) -> Face);
+
+/// A model of one part per piece, all of `material`; `None` when a face has no texture.
+fn box_model(
+    name: &str,
+    entry: &ResolvedBlock,
+    pieces: &[Piece],
+    material: Material,
+) -> Option<Model> {
+    let mut parts = Vec::with_capacity(pieces.len());
+    for (min, max, hidden, slot) in pieces {
+        let faces = box_faces_by(name, entry, *min, *max, hidden, slot)?;
+        parts.push(Part::boxed_placed(*min, *max, faces, material));
+    }
+    Some(Model {
+        parts,
+        fallback: false,
+    })
+}
+
+/// The model of a fence state: a post and, towards each connected side, two bars. The
+/// connections are the stored ones, else those in `ctx`. `None` when its textures fail.
+fn fence_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    name: &str,
+    state: &BlockState,
+    ctx: u8,
+) -> Option<Model> {
+    let entry = resolve(name).ok()?;
+    let same = |face: Face| face;
+    let mut pieces: Vec<Piece> = vec![([6.0, 0.0, 6.0], [10.0, 16.0, 10.0], Vec::new(), &same)];
+    for (side, on) in CONNECTION_SIDES.into_iter().zip(connections_of(state, ctx)) {
+        if !on {
+            continue;
+        }
+        // The bars start at the post: x or z 10 to 16 (or 0 to 6) along the side.
+        let along = arm_span(side, 6.0, 10.0);
+        for y in [[6.0, 9.0], [12.0, 15.0]] {
+            let (min, max) = side_box(side, along, [7.0, 9.0], y);
+            pieces.push((min, max, vec![opposite(side)], &same));
+        }
+    }
+    box_model(name, &entry, &pieces, Material::plain(Opacity::Opaque))
+}
+
+/// The model of a pane or bars state: a centre post and, towards each connected side, an arm.
+/// The broad faces show the North slot of the entry and the thin edges the East slot. The
+/// connections are the stored ones, else those in `ctx`. `None` when its textures fail.
+fn pane_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    name: &str,
+    state: &BlockState,
+    ctx: u8,
+) -> Option<Model> {
+    let entry = resolve(name).ok()?;
+    let edge = |_: Face| Face::East;
+    let broad_x = |face: Face| {
+        // An arm along x has its broad faces on North and South.
+        if matches!(face, Face::North | Face::South) {
+            Face::North
+        } else {
+            Face::East
+        }
+    };
+    let broad_z = |face: Face| {
+        if matches!(face, Face::East | Face::West) {
+            Face::North
+        } else {
+            Face::East
+        }
+    };
+    let connections = connections_of(state, ctx);
+    let covered: Vec<Face> = CONNECTION_SIDES
+        .into_iter()
+        .zip(connections)
+        .filter_map(|(side, on)| on.then_some(side))
+        .collect();
+    let mut pieces: Vec<Piece> = vec![([7.0, 0.0, 7.0], [9.0, 16.0, 9.0], covered.clone(), &edge)];
+    for side in covered {
+        let along = arm_span(side, 7.0, 9.0);
+        let (min, max) = side_box(side, along, [7.0, 9.0], [0.0, 16.0]);
+        let slot: &dyn Fn(Face) -> Face = if matches!(side, Face::East | Face::West) {
+            &broad_x
+        } else {
+            &broad_z
+        };
+        pieces.push((min, max, vec![opposite(side)], slot));
+    }
+    let opacity = if name.contains("stained_glass") {
+        Opacity::Blend
+    } else {
+        Opacity::Cutout
+    };
+    box_model(name, &entry, &pieces, Material::plain(opacity))
+}
+
+/// The height of a wall arm of the given `wall_connection_type` value; `None` for no arm.
+fn wall_arm_height(kind: &str) -> Option<f32> {
+    match kind {
+        "short" => Some(14.0),
+        "tall" => Some(16.0),
+        _ => None,
+    }
+}
+
+/// The model of a wall state: a post when `wall_post_bit` is set (or missing) and an arm of
+/// 14 or 16 high on each side that is `short` or `tall`. `None` when its textures fail.
+fn wall_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    name: &str,
+    state: &BlockState,
+) -> Option<Model> {
+    let entry = resolve(name).ok()?;
+    let same = |face: Face| face;
+    let post = property(state, "wall_post_bit").is_none() || bool_property(state, "wall_post_bit");
+    let kinds = [
+        "wall_connection_type_north",
+        "wall_connection_type_south",
+        "wall_connection_type_east",
+        "wall_connection_type_west",
+    ]
+    .map(|key| str_property(state, key).and_then(wall_arm_height));
+    let mut pieces: Vec<Piece> = Vec::new();
+    if post {
+        pieces.push(([4.0, 0.0, 4.0], [12.0, 16.0, 12.0], Vec::new(), &same));
+    }
+    for (i, side) in CONNECTION_SIDES.into_iter().enumerate() {
+        let Some(height) = kinds[i] else {
+            continue;
+        };
+        // With a post the arm starts at the post; without one it starts at the cell centre.
+        let along = if post {
+            arm_span(side, 4.0, 12.0)
+        } else {
+            arm_span(side, 8.0, 8.0)
+        };
+        let (min, max) = side_box(side, along, [5.0, 11.0], [0.0, height]);
+        // The end towards the centre is inside the post, or against the arm on the other side
+        // when that one is as high.
+        let opposite_index = CONNECTION_SIDES
+            .iter()
+            .position(|s| *s == opposite(side))
+            .unwrap_or(i);
+        let hidden = if post || kinds[opposite_index] == Some(height) {
+            vec![opposite(side)]
+        } else {
+            Vec::new()
+        };
+        pieces.push((min, max, hidden, &same));
+    }
+    box_model(name, &entry, &pieces, Material::plain(Opacity::Opaque))
+}
+
+/// The model of a fence gate state: two posts, two rails and two short uprights, closed or open
+/// (`open_bit`), 3/16 lower when `in_wall_bit` is set. `direction` is the side the gate faces:
+/// 0 south, 1 west, 2 north, 3 east. A closed gate runs across that axis; an open one swings its
+/// two halves towards the facing side. `None` when its textures fail.
+fn gate_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    name: &str,
+    state: &BlockState,
+) -> Option<Model> {
+    let entry = resolve(name).ok()?;
+    let same = |face: Face| face;
+    let direction = gate_direction(state);
+    let open = bool_property(state, "open_bit");
+    let drop = if bool_property(state, "in_wall_bit") {
+        3.0
+    } else {
+        0.0
+    };
+    // The gate is built running along x, facing +z, and turned afterwards. `a` is the coordinate
+    // along the gate (x), `b` the one across it (z).
+    let along_x = direction % 2 == 0;
+    let towards_positive = matches!(direction, 0 | 3);
+    // (a range, b range, y range, hidden faces)
+    type GateBox = ([f32; 2], [f32; 2], [f32; 2], Vec<Face>);
+    let mut boxes: Vec<GateBox> = Vec::new();
+    for a in [[0.0, 2.0], [14.0, 16.0]] {
+        boxes.push((a, [7.0, 9.0], [5.0, 16.0], Vec::new()));
+    }
+    if open {
+        // Each leaf runs from its post, at distance 1 to 7 from the gate's centre line, towards
+        // the facing side; its upright sits at the far end.
+        let across = |from: f32, to: f32| {
+            let (p, q) = if towards_positive {
+                (8.0 + from, 8.0 + to)
+            } else {
+                (8.0 - to, 8.0 - from)
+            };
+            [p, q]
+        };
+        // The face of a leaf that touches its post.
+        let at_post = if towards_positive {
+            Face::North
+        } else {
+            Face::South
+        };
+        for a in [[0.0, 2.0], [14.0, 16.0]] {
+            for y in [[6.0, 9.0], [12.0, 15.0]] {
+                boxes.push((a, across(1.0, 7.0), y, vec![at_post]));
+            }
+            boxes.push((a, across(5.0, 7.0), [9.0, 12.0], vec![Face::Up, Face::Down]));
+        }
+    } else {
+        for y in [[6.0, 9.0], [12.0, 15.0]] {
+            boxes.push(([2.0, 14.0], [7.0, 9.0], y, vec![Face::West, Face::East]));
+        }
+        boxes.push((
+            [6.0, 8.0],
+            [7.0, 9.0],
+            [9.0, 12.0],
+            vec![Face::Up, Face::Down, Face::East],
+        ));
+        boxes.push((
+            [8.0, 10.0],
+            [7.0, 9.0],
+            [9.0, 12.0],
+            vec![Face::Up, Face::Down, Face::West],
+        ));
+    }
+    let pieces: Vec<Piece> = boxes
+        .into_iter()
+        .map(|(a, b, y, hidden)| {
+            let y = [y[0] - drop, y[1] - drop];
+            if along_x {
+                ([a[0], y[0], b[0]], [a[1], y[1], b[1]], hidden, &same as _)
+            } else {
+                // Turned a quarter: x and z swap, so West and North, East and South swap.
+                let hidden = hidden
+                    .into_iter()
+                    .map(|f| match f {
+                        Face::West => Face::North,
+                        Face::North => Face::West,
+                        Face::East => Face::South,
+                        Face::South => Face::East,
+                        other => other,
+                    })
+                    .collect();
+                ([b[0], y[0], a[0]], [b[1], y[1], a[1]], hidden, &same as _)
+            }
+        })
+        .collect();
+    box_model(name, &entry, &pieces, Material::plain(Opacity::Opaque))
 }
 
 /// A texture slot and variant index chosen for a plant.
@@ -4264,5 +4685,675 @@ mod tests {
         let model = reg.get(id);
         assert_eq!(model.parts.len(), 2);
         assert_eq!(max_of(&model.parts[1])[1], 16.0);
+    }
+
+    // Fences, panes and bars, walls and fence gates.
+
+    fn connection_props(sides: [bool; 4]) -> Vec<(&'static str, PropValue)> {
+        ["north", "south", "east", "west"]
+            .into_iter()
+            .zip(sides)
+            .map(|(side, on)| {
+                let key: &'static str = match side {
+                    "north" => "minecraft:connection_north",
+                    "south" => "minecraft:connection_south",
+                    "east" => "minecraft:connection_east",
+                    _ => "minecraft:connection_west",
+                };
+                (key, PropValue::Bool(on))
+            })
+            .collect()
+    }
+
+    fn connected(name: &str, sides: [bool; 4]) -> Built {
+        build(&st(name, connection_props(sides)), entry(IMAGES))
+    }
+
+    const POST: ([f32; 3], [f32; 3]) = ([6.0, 0.0, 6.0], [10.0, 16.0, 10.0]);
+
+    /// The two bars of a fence towards each side.
+    fn bars(side: &str) -> Vec<([f32; 3], [f32; 3])> {
+        let at = |y0: f32, y1: f32| match side {
+            "north" => ([7.0, y0, 0.0], [9.0, y1, 6.0]),
+            "south" => ([7.0, y0, 10.0], [9.0, y1, 16.0]),
+            "east" => ([10.0, y0, 7.0], [16.0, y1, 9.0]),
+            _ => ([0.0, y0, 7.0], [6.0, y1, 9.0]),
+        };
+        vec![at(6.0, 9.0), at(12.0, 15.0)]
+    }
+
+    #[test]
+    fn fences_by_number_of_connections() {
+        let none = connected("oak_fence", [false; 4]);
+        assert_eq!(none.family, Family::Fence);
+        assert!(!none.error);
+        assert_eq!(boxes(&none), vec![POST]);
+        let material = Material::plain(Opacity::Opaque);
+        assert_eq!(none.model.parts[0].material, material);
+
+        // One connection, to the north.
+        let one = connected("oak_fence", [true, false, false, false]);
+        let mut expected = vec![POST];
+        expected.extend(bars("north"));
+        assert_eq!(boxes(&one), expected);
+
+        // Two, straight (north and south) and round a corner (south and east).
+        let straight = connected("oak_fence", [true, true, false, false]);
+        let mut expected = vec![POST];
+        expected.extend(bars("north"));
+        expected.extend(bars("south"));
+        assert_eq!(boxes(&straight), expected);
+        let corner = connected("oak_fence", [false, true, true, false]);
+        let mut expected = vec![POST];
+        expected.extend(bars("south"));
+        expected.extend(bars("east"));
+        assert_eq!(boxes(&corner), expected);
+
+        // All four.
+        let four = connected("oak_fence", [true; 4]);
+        let mut expected = vec![POST];
+        for side in ["north", "south", "east", "west"] {
+            expected.extend(bars(side));
+        }
+        assert_eq!(boxes(&four), expected);
+        for p in &four.model.parts {
+            assert_eq!(p.material, material);
+        }
+    }
+
+    #[test]
+    fn fence_faces_cull_hide_the_joint_and_show_the_planks() {
+        let b = connected("oak_fence", [false, false, true, false]);
+        let [post, upper, lower] = &b.model.parts[..] else {
+            panic!("a post and two bars");
+        };
+        // The post's top and bottom are on the cell boundary; its sides are not.
+        assert_eq!(face_of(post, Face::Up).cull, Some(Face::Up));
+        assert_eq!(face_of(post, Face::Down).cull, Some(Face::Down));
+        assert_eq!(face_of(post, Face::East).cull, None);
+        assert_eq!(face_of(post, Face::North).cull, None);
+        // A bar's end on the cell edge is culled; the face against the post is left out.
+        for bar in [upper, lower] {
+            assert_eq!(face_of(bar, Face::East).cull, Some(Face::East));
+            assert!(box_of(bar).2[Face::West.index()].is_none());
+            assert_eq!(face_of(bar, Face::Up).cull, None);
+        }
+        // The textures are placed by position.
+        assert_eq!(face_of(upper, Face::South).uv, [10.0, 7.0, 16.0, 10.0]);
+        assert_eq!(face_of(post, Face::South).uv, [6.0, 0.0, 10.0, 16.0]);
+        assert_eq!(face_of(post, Face::South).image, "textures/blocks/south");
+        // Without textures: a build error.
+        let b = build_with(
+            &|_| Err(TextureError::NoTextures),
+            &st("oak_fence", connection_props([false; 4])),
+        );
+        assert!(b.model.fallback && b.error);
+    }
+
+    #[test]
+    fn a_fence_without_stored_connections_takes_them_from_the_context() {
+        let free = st("oak_fence", vec![]);
+        let with = |ctx: u8| build_in(&|_| Ok(entry(IMAGES)), &free, ctx).model;
+        assert_eq!(with(0), connected("oak_fence", [false; 4]).model);
+        // Bits: 1 north, 2 south, 4 east, 8 west.
+        assert_eq!(
+            with(1),
+            connected("oak_fence", [true, false, false, false]).model
+        );
+        assert_eq!(
+            with(2),
+            connected("oak_fence", [false, true, false, false]).model
+        );
+        assert_eq!(
+            with(4),
+            connected("oak_fence", [false, false, true, false]).model
+        );
+        assert_eq!(
+            with(8),
+            connected("oak_fence", [false, false, false, true]).model
+        );
+        assert_eq!(
+            with(5),
+            connected("oak_fence", [true, false, true, false]).model
+        );
+        assert_eq!(with(15), connected("oak_fence", [true; 4]).model);
+        // Stored connections win over the context.
+        let stored = st("oak_fence", connection_props([false, true, false, false]));
+        let a = build_in(&|_| Ok(entry(IMAGES)), &stored, 0).model;
+        let b = build_in(&|_| Ok(entry(IMAGES)), &stored, 15).model;
+        assert_eq!(a, b);
+        assert_eq!(a, connected("oak_fence", [false, true, false, false]).model);
+        // The same holds for panes.
+        let pane = st("glass_pane", vec![]);
+        let a = build_in(&|_| Ok(entry(IMAGES)), &pane, 3).model;
+        assert_eq!(a, connected("glass_pane", [true, true, false, false]).model);
+    }
+
+    #[test]
+    fn panes_and_bars() {
+        let post_only = connected("glass_pane", [false; 4]);
+        assert_eq!(post_only.family, Family::PaneBars);
+        assert_eq!(boxes(&post_only), vec![([7.0, 0.0, 7.0], [9.0, 16.0, 9.0])]);
+        // The post shows the thin edge slot (the East slot) on every face.
+        let post = &post_only.model.parts[0];
+        for face in Face::ALL {
+            assert_eq!(
+                face_of(post, face).image,
+                "textures/blocks/east",
+                "{face:?}"
+            );
+        }
+        assert_eq!(post.material, Material::plain(Opacity::Cutout));
+
+        // One arm to the north: the broad faces (east and west) use the North slot.
+        let one = connected("glass_pane", [true, false, false, false]);
+        assert_eq!(
+            boxes(&one),
+            vec![
+                ([7.0, 0.0, 7.0], [9.0, 16.0, 9.0]),
+                ([7.0, 0.0, 0.0], [9.0, 16.0, 7.0]),
+            ]
+        );
+        let [post, arm] = &one.model.parts[..] else {
+            panic!("post and arm");
+        };
+        for face in [Face::East, Face::West] {
+            assert_eq!(face_of(arm, face).image, "textures/blocks/north");
+        }
+        for face in [Face::Up, Face::Down, Face::North] {
+            assert_eq!(face_of(arm, face).image, "textures/blocks/east");
+        }
+        // The face against the post is left out on both sides; the end on the edge is culled.
+        assert!(box_of(arm).2[Face::South.index()].is_none());
+        assert!(box_of(post).2[Face::North.index()].is_none());
+        assert!(box_of(post).2[Face::South.index()].is_some());
+        assert_eq!(face_of(arm, Face::North).cull, Some(Face::North));
+        // The broad face shows the part of the image at its place.
+        assert_eq!(face_of(arm, Face::East).uv, [9.0, 0.0, 16.0, 16.0]);
+
+        // An arm to the east: the broad faces are north and south.
+        let east = connected("iron_bars", [false, false, true, false]);
+        assert_eq!(boxes(&east)[1], ([9.0, 0.0, 7.0], [16.0, 16.0, 9.0]));
+        let arm = &east.model.parts[1];
+        for face in [Face::North, Face::South] {
+            assert_eq!(face_of(arm, face).image, "textures/blocks/north");
+        }
+        assert_eq!(face_of(arm, Face::East).image, "textures/blocks/east");
+        assert_eq!(arm.material.opacity, Opacity::Cutout);
+        // West and south arms.
+        let both = connected("iron_bars", [false, true, false, true]);
+        assert_eq!(boxes(&both)[1], ([7.0, 0.0, 9.0], [9.0, 16.0, 16.0]));
+        assert_eq!(boxes(&both)[2], ([0.0, 0.0, 7.0], [7.0, 16.0, 9.0]));
+
+        // Stained glass blends; plain glass panes and bars are cut out.
+        for (name, opacity) in [
+            ("white_stained_glass_pane", Opacity::Blend),
+            ("glass_pane", Opacity::Cutout),
+            ("iron_bars", Opacity::Cutout),
+        ] {
+            let b = connected(name, [true, false, true, false]);
+            assert_eq!(b.family, Family::PaneBars, "{name}");
+            for p in &b.model.parts {
+                assert_eq!(p.material, Material::plain(opacity), "{name}");
+            }
+        }
+        let b = build_with(
+            &|_| Err(TextureError::NoTextures),
+            &st("glass_pane", connection_props([true; 4])),
+        );
+        assert!(b.model.fallback && b.error);
+    }
+
+    fn wall_state(post: Option<bool>, sides: [&str; 4]) -> BlockState {
+        let mut props = Vec::new();
+        if let Some(post) = post {
+            props.push(("wall_post_bit", PropValue::Bool(post)));
+        }
+        for (key, kind) in [
+            "wall_connection_type_north",
+            "wall_connection_type_south",
+            "wall_connection_type_east",
+            "wall_connection_type_west",
+        ]
+        .into_iter()
+        .zip(sides)
+        {
+            props.push((key, s(kind)));
+        }
+        st("cobblestone_wall", props)
+    }
+
+    #[test]
+    fn walls_with_a_post_and_short_and_tall_arms() {
+        let b = build(
+            &wall_state(Some(true), ["none", "none", "short", "tall"]),
+            entry(IMAGES),
+        );
+        assert_eq!(b.family, Family::Wall);
+        assert!(!b.error);
+        assert_eq!(
+            boxes(&b),
+            vec![
+                ([4.0, 0.0, 4.0], [12.0, 16.0, 12.0]),
+                // East, short: 14 high, 6 wide, from the post to the edge.
+                ([12.0, 0.0, 5.0], [16.0, 14.0, 11.0]),
+                // West, tall.
+                ([0.0, 0.0, 5.0], [4.0, 16.0, 11.0]),
+            ]
+        );
+        for p in &b.model.parts {
+            assert_eq!(p.material, Material::plain(Opacity::Opaque));
+        }
+        let [post, short, tall] = &b.model.parts[..] else {
+            panic!("three boxes");
+        };
+        // The short arm's top is below the cell top; the tall arm's is on it.
+        assert_eq!(face_of(short, Face::Up).cull, None);
+        assert_eq!(face_of(tall, Face::Up).cull, Some(Face::Up));
+        assert_eq!(face_of(short, Face::East).cull, Some(Face::East));
+        assert_eq!(face_of(post, Face::Up).cull, Some(Face::Up));
+        // The end against the post is left out.
+        assert!(box_of(short).2[Face::West.index()].is_none());
+        assert!(box_of(tall).2[Face::East.index()].is_none());
+        // North and south arms.
+        let b = build(
+            &wall_state(Some(true), ["tall", "short", "none", "none"]),
+            entry(IMAGES),
+        );
+        assert_eq!(boxes(&b)[1], ([5.0, 0.0, 0.0], [11.0, 16.0, 4.0]));
+        assert_eq!(boxes(&b)[2], ([5.0, 0.0, 12.0], [11.0, 14.0, 16.0]));
+        // A post alone, and a state without the post bit (a post is assumed).
+        let b = build(&wall_state(Some(true), ["none"; 4]), entry(IMAGES));
+        assert_eq!(boxes(&b), vec![([4.0, 0.0, 4.0], [12.0, 16.0, 12.0])]);
+        let b = build(&wall_state(None, ["none"; 4]), entry(IMAGES));
+        assert_eq!(boxes(&b), vec![([4.0, 0.0, 4.0], [12.0, 16.0, 12.0])]);
+        let b = build_with(
+            &|_| Err(TextureError::NoTextures),
+            &wall_state(Some(true), ["none"; 4]),
+        );
+        assert!(b.model.fallback && b.error);
+    }
+
+    #[test]
+    fn walls_without_a_post_run_from_the_centre() {
+        let b = build(
+            &wall_state(Some(false), ["short", "short", "none", "none"]),
+            entry(IMAGES),
+        );
+        assert_eq!(
+            boxes(&b),
+            vec![
+                ([5.0, 0.0, 0.0], [11.0, 14.0, 8.0]),
+                ([5.0, 0.0, 8.0], [11.0, 14.0, 16.0]),
+            ]
+        );
+        // Two arms of the same height meet in the centre: those ends are left out.
+        assert!(box_of(&b.model.parts[0]).2[Face::South.index()].is_none());
+        assert!(box_of(&b.model.parts[1]).2[Face::North.index()].is_none());
+        // A lone arm keeps its end in the centre; so does one next to a lower arm.
+        let b = build(
+            &wall_state(Some(false), ["none", "none", "tall", "none"]),
+            entry(IMAGES),
+        );
+        assert_eq!(boxes(&b), vec![([8.0, 0.0, 5.0], [16.0, 16.0, 11.0])]);
+        assert!(box_of(&b.model.parts[0]).2[Face::West.index()].is_some());
+        let b = build(
+            &wall_state(Some(false), ["tall", "short", "none", "none"]),
+            entry(IMAGES),
+        );
+        assert!(box_of(&b.model.parts[0]).2[Face::South.index()].is_some());
+        assert!(box_of(&b.model.parts[1]).2[Face::North.index()].is_some());
+    }
+
+    fn gate_state(direction: i32, open: bool, in_wall: bool) -> BlockState {
+        st(
+            "oak_fence_gate",
+            vec![
+                ("direction", PropValue::Int(direction)),
+                ("open_bit", PropValue::Bool(open)),
+                ("in_wall_bit", PropValue::Bool(in_wall)),
+            ],
+        )
+    }
+
+    fn gate(direction: i32, open: bool, in_wall: bool) -> Built {
+        let b = build(&gate_state(direction, open, in_wall), entry(IMAGES));
+        assert_eq!(b.family, Family::FenceGate);
+        assert!(!b.error);
+        b
+    }
+
+    /// The boxes with x and z swapped.
+    fn turned(list: &[([f32; 3], [f32; 3])]) -> Vec<([f32; 3], [f32; 3])> {
+        list.iter()
+            .map(|(a, b)| ([a[2], a[1], a[0]], [b[2], b[1], b[0]]))
+            .collect()
+    }
+
+    #[test]
+    fn closed_gates_in_all_four_directions() {
+        let along_x = vec![
+            ([0.0, 5.0, 7.0], [2.0, 16.0, 9.0]),
+            ([14.0, 5.0, 7.0], [16.0, 16.0, 9.0]),
+            ([2.0, 6.0, 7.0], [14.0, 9.0, 9.0]),
+            ([2.0, 12.0, 7.0], [14.0, 15.0, 9.0]),
+            ([6.0, 9.0, 7.0], [8.0, 12.0, 9.0]),
+            ([8.0, 9.0, 7.0], [10.0, 12.0, 9.0]),
+        ];
+        // Facing south or north the gate runs along x; facing west or east, along z.
+        assert_eq!(boxes(&gate(0, false, false)), along_x);
+        assert_eq!(boxes(&gate(2, false, false)), along_x);
+        assert_eq!(boxes(&gate(1, false, false)), turned(&along_x));
+        assert_eq!(boxes(&gate(3, false, false)), turned(&along_x));
+        for p in &gate(0, false, false).model.parts {
+            assert_eq!(p.material, Material::plain(Opacity::Opaque));
+        }
+    }
+
+    #[test]
+    fn closed_gate_faces_cull_and_hide_joints() {
+        let b = gate(0, false, false);
+        let [left, right, lower, upper, up_a, up_b] = &b.model.parts[..] else {
+            panic!("six boxes");
+        };
+        assert_eq!(face_of(left, Face::West).cull, Some(Face::West));
+        assert_eq!(face_of(left, Face::Up).cull, Some(Face::Up));
+        assert_eq!(face_of(left, Face::Down).cull, None);
+        assert_eq!(face_of(right, Face::East).cull, Some(Face::East));
+        // The rail ends rest against the posts and the uprights against the rails.
+        for rail in [lower, upper] {
+            assert!(box_of(rail).2[Face::West.index()].is_none());
+            assert!(box_of(rail).2[Face::East.index()].is_none());
+            assert_eq!(face_of(rail, Face::Up).cull, None);
+        }
+        for up in [up_a, up_b] {
+            assert!(box_of(up).2[Face::Up.index()].is_none());
+            assert!(box_of(up).2[Face::Down.index()].is_none());
+        }
+        assert!(box_of(up_a).2[Face::East.index()].is_none());
+        assert!(box_of(up_b).2[Face::West.index()].is_none());
+        assert!(box_of(up_a).2[Face::West.index()].is_some());
+        // Turned gates cull on the turned boundary.
+        let b = gate(1, false, false);
+        assert_eq!(
+            face_of(&b.model.parts[0], Face::North).cull,
+            Some(Face::North)
+        );
+        assert!(box_of(&b.model.parts[2]).2[Face::North.index()].is_none());
+        assert!(box_of(&b.model.parts[2]).2[Face::South.index()].is_none());
+        let b = build_with(
+            &|_| Err(TextureError::NoTextures),
+            &gate_state(0, false, false),
+        );
+        assert!(b.model.fallback && b.error);
+    }
+
+    #[test]
+    fn gates_may_store_the_direction_as_a_cardinal_name() {
+        let cardinal = |name: &str, open: bool| {
+            st(
+                "oak_fence_gate",
+                vec![
+                    ("minecraft:cardinal_direction", s(name)),
+                    ("open_bit", PropValue::Bool(open)),
+                    ("in_wall_bit", PropValue::Bool(false)),
+                ],
+            )
+        };
+        for (direction, name) in [(0, "south"), (1, "west"), (2, "north"), (3, "east")] {
+            for open in [false, true] {
+                let b = build(&cardinal(name, open), entry(IMAGES));
+                assert!(!b.error);
+                assert_eq!(b.model, gate(direction, open, false).model, "{name} {open}");
+            }
+            assert_eq!(gate_direction(&cardinal(name, false)), direction);
+            assert_eq!(
+                gate_direction(&gate_state(direction, false, false)),
+                direction
+            );
+        }
+        // Neither property: south.
+        assert_eq!(gate_direction(&st("oak_fence_gate", vec![])), 0);
+        // The neighbour rule reads it too: a gate facing west runs along z.
+        let oak = st("oak_fence", vec![]);
+        let around = Around(vec![]).with(N, 0, cardinal("west", false));
+        assert_eq!(fence_joins(&oak, &around), only(0));
+        let around = Around(vec![]).with(E, 0, cardinal("west", false));
+        assert_eq!(fence_joins(&oak, &around), [false; 4]);
+    }
+
+    #[test]
+    fn open_gates_swing_towards_the_facing_side() {
+        // Facing south (+z): each leaf runs from its post to z 15.
+        let leaf = |x: [f32; 2], z: [f32; 2]| {
+            vec![
+                ([x[0], 6.0, z[0]], [x[1], 9.0, z[1]]),
+                ([x[0], 12.0, z[0]], [x[1], 15.0, z[1]]),
+            ]
+        };
+        let post = |x: f32| ([x, 5.0, 7.0], [x + 2.0, 16.0, 9.0]);
+        let mut south = vec![post(0.0), post(14.0)];
+        for x in [[0.0, 2.0], [14.0, 16.0]] {
+            south.extend(leaf(x, [9.0, 15.0]));
+            south.push(([x[0], 9.0, 13.0], [x[1], 12.0, 15.0]));
+        }
+        assert_eq!(boxes(&gate(0, true, false)), south);
+        // Facing north: the leaves swing to z 1..7.
+        let mut north = vec![post(0.0), post(14.0)];
+        for x in [[0.0, 2.0], [14.0, 16.0]] {
+            north.extend(leaf(x, [1.0, 7.0]));
+            north.push(([x[0], 9.0, 1.0], [x[1], 12.0, 3.0]));
+        }
+        assert_eq!(boxes(&gate(2, true, false)), north);
+        // Facing east and west: the same turned, so the leaves swing to x 9..15 and x 1..7.
+        let east = boxes(&gate(3, true, false));
+        assert_eq!(east, turned(&south));
+        assert_eq!(east[2], ([9.0, 6.0, 0.0], [15.0, 9.0, 2.0]));
+        assert_eq!(boxes(&gate(1, true, false)), turned(&north));
+        // The leaf's face against the post is left out.
+        let b = gate(0, true, false);
+        assert!(box_of(&b.model.parts[2]).2[Face::North.index()].is_none());
+        assert!(box_of(&b.model.parts[2]).2[Face::South.index()].is_some());
+        let b = gate(2, true, false);
+        assert!(box_of(&b.model.parts[2]).2[Face::South.index()].is_none());
+        // The uprights have no top or bottom.
+        assert!(box_of(&b.model.parts[4]).2[Face::Up.index()].is_none());
+    }
+
+    #[test]
+    fn gates_in_a_wall_are_three_lower() {
+        let lowered = |list: Vec<([f32; 3], [f32; 3])>| -> Vec<([f32; 3], [f32; 3])> {
+            list.into_iter()
+                .map(|(a, b)| ([a[0], a[1] - 3.0, a[2]], [b[0], b[1] - 3.0, b[2]]))
+                .collect()
+        };
+        for (direction, open) in [(0, false), (1, false), (2, true), (3, true)] {
+            let normal = boxes(&gate(direction, open, false));
+            let low = gate(direction, open, true);
+            assert_eq!(boxes(&low), lowered(normal), "{direction} {open}");
+        }
+        // The posts' tops are then inside the cell, so they are not culled.
+        let b = gate(0, false, true);
+        assert_eq!(max_of(&b.model.parts[0])[1], 13.0);
+        assert_eq!(face_of(&b.model.parts[0], Face::Up).cull, None);
+    }
+
+    // The neighbour rule.
+
+    fn fence_joins(state: &BlockState, around: &Around) -> [bool; 4] {
+        computed_connections(state, &|x, y, z| around.cell(x, y, z))
+    }
+
+    fn only(side: usize) -> [bool; 4] {
+        std::array::from_fn(|i| i == side)
+    }
+
+    // The sides in the order of the connections: North, South, East, West.
+    const SIDES: [(i32, i32, i32); 4] = [N, S, E, W];
+
+    #[test]
+    fn fences_join_fences_of_their_own_group() {
+        let oak = st("oak_fence", vec![]);
+        let nether = st("nether_brick_fence", vec![]);
+        for (i, side) in SIDES.into_iter().enumerate() {
+            for other in ["oak_fence", "birch_fence", "crimson_fence", "bamboo_fence"] {
+                let around = Around(vec![]).with(side, 0, st(other, vec![]));
+                assert_eq!(fence_joins(&oak, &around), only(i), "{other}");
+            }
+            // The nether brick fence is a group of its own.
+            let around = Around(vec![]).with(side, 0, nether.clone());
+            assert_eq!(fence_joins(&oak, &around), [false; 4]);
+            assert_eq!(fence_joins(&nether, &around), only(i));
+            let around = Around(vec![]).with(side, 0, oak.clone());
+            assert_eq!(fence_joins(&nether, &around), [false; 4]);
+        }
+        // Nothing around, or air.
+        assert_eq!(fence_joins(&oak, &Around(vec![])), [false; 4]);
+        let around = Around(vec![]).with(N, 0, st("air", vec![]));
+        assert_eq!(fence_joins(&oak, &around), [false; 4]);
+        // Only layer 0 counts.
+        let around = Around(vec![]).with(N, 1, st("stone", vec![]));
+        assert_eq!(fence_joins(&oak, &around), [false; 4]);
+        // Two sides at once.
+        let around = Around(vec![])
+            .with(N, 0, oak.clone())
+            .with(W, 0, st("stone", vec![]));
+        assert_eq!(fence_joins(&oak, &around), [true, false, false, true]);
+    }
+
+    #[test]
+    fn fences_join_gates_that_run_along_the_side() {
+        let oak = st("oak_fence", vec![]);
+        // Facing south or north (0, 2) a gate runs along x, so it joins on the east and west.
+        for direction in [0, 2] {
+            for (side, expected) in [(E, true), (W, true), (N, false), (S, false)] {
+                let around = Around(vec![]).with(side, 0, gate_state(direction, false, false));
+                assert_eq!(fence_joins(&oak, &around).contains(&true), expected);
+            }
+        }
+        // Facing west or east (1, 3) it runs along z: north and south.
+        for direction in [1, 3] {
+            for (side, expected) in [(E, false), (W, false), (N, true), (S, true)] {
+                let around = Around(vec![]).with(side, 0, gate_state(direction, false, false));
+                assert_eq!(fence_joins(&oak, &around).contains(&true), expected);
+            }
+        }
+        // A gate joins a nether fence too (any gate), and an open one the same way.
+        let nether = st("nether_brick_fence", vec![]);
+        let around = Around(vec![]).with(E, 0, gate_state(0, true, false));
+        assert_eq!(fence_joins(&nether, &around), only(2));
+        // A pane does not join through a gate.
+        let pane = st("glass_pane", vec![]);
+        assert_eq!(fence_joins(&pane, &around), [false; 4]);
+    }
+
+    #[test]
+    fn fences_join_solid_cubes_but_not_the_excluded_ones() {
+        let oak = st("oak_fence", vec![]);
+        for name in ["stone", "dirt", "oak_planks", "glass", "grass_block"] {
+            let around = Around(vec![]).with(S, 0, st(name, vec![]));
+            assert_eq!(fence_joins(&oak, &around), only(1), "{name}");
+        }
+        for name in [
+            "pumpkin",
+            "carved_pumpkin",
+            "lit_pumpkin",
+            "melon_block",
+            "barrier",
+            "white_shulker_box",
+            "undyed_shulker_box",
+            // Not cubes.
+            "oak_slab",
+            "oak_stairs",
+            "water",
+            "oak_leaves",
+            "torch",
+            "cobblestone_wall",
+            "glass_pane",
+            "oak_door",
+        ] {
+            let around = Around(vec![]).with(S, 0, st(name, vec![]));
+            assert_eq!(fence_joins(&oak, &around), [false; 4], "{name}");
+        }
+    }
+
+    #[test]
+    fn panes_and_bars_join_panes_walls_and_solid_blocks() {
+        for pane in ["glass_pane", "iron_bars", "white_stained_glass_pane"] {
+            let state = st(pane, vec![]);
+            for (i, side) in SIDES.into_iter().enumerate() {
+                for other in [
+                    "glass_pane",
+                    "iron_bars",
+                    "black_stained_glass_pane",
+                    "cobblestone_wall",
+                    "deepslate_tile_wall",
+                    "stone",
+                    "oak_planks",
+                ] {
+                    let around = Around(vec![]).with(side, 0, st(other, vec![]));
+                    assert_eq!(fence_joins(&state, &around), only(i), "{pane} {other}");
+                }
+                for other in [
+                    "oak_fence",
+                    "oak_fence_gate",
+                    "pumpkin",
+                    "barrier",
+                    "oak_slab",
+                    "oak_stairs",
+                    "water",
+                    "air",
+                ] {
+                    let around = Around(vec![]).with(side, 0, st(other, vec![]));
+                    assert_eq!(fence_joins(&state, &around), [false; 4], "{pane} {other}");
+                }
+            }
+        }
+        // Anything else has no connections.
+        let around = Around(vec![]).with(N, 0, st("stone", vec![]));
+        assert_eq!(fence_joins(&st("stone", vec![]), &around), [false; 4]);
+        assert_eq!(
+            fence_joins(&st("cobblestone_wall", vec![]), &around),
+            [false; 4]
+        );
+    }
+
+    #[test]
+    fn connection_contexts_and_which_states_need_them() {
+        let oak = st("oak_fence", vec![]);
+        let around = Around(vec![])
+            .with(N, 0, st("stone", vec![]))
+            .with(E, 0, oak.clone())
+            .with(W, 0, st("pumpkin", vec![]));
+        let lookup = |x, y, z| around.cell(x, y, z);
+        // Bits: 1 north, 2 south, 4 east, 8 west.
+        assert_eq!(context_of(&oak, &lookup), 1 | 4);
+        assert_eq!(context_of(&st("glass_pane", vec![]), &lookup), 1);
+        let cell = cell_context(&oak, None, &lookup);
+        assert_eq!(cell.layer0, 5);
+        assert_eq!(cell.layer1, 0);
+        // Stored connections: no neighbours needed, and no context.
+        let stored = st("oak_fence", connection_props([false; 4]));
+        assert!(!needs_neighbours(&stored));
+        assert_eq!(context_of(&stored, &lookup), 0);
+        assert!(needs_neighbours(&oak));
+        assert!(needs_neighbours(&st("iron_bars", vec![])));
+        assert!(!needs_neighbours(&st(
+            "glass_pane",
+            connection_props([true; 4])
+        )));
+        // Walls and gates do not depend on neighbours.
+        assert!(!needs_neighbours(&st("cobblestone_wall", vec![])));
+        assert!(!needs_neighbours(&gate_state(0, false, false)));
+        assert_eq!(context_of(&gate_state(0, false, false), &lookup), 0);
+        // The stored connections of a state.
+        assert_eq!(stored_connections(&oak), None);
+        assert_eq!(
+            stored_connections(&st(
+                "oak_fence",
+                connection_props([true, false, false, true])
+            )),
+            Some([true, false, false, true])
+        );
     }
 }

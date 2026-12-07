@@ -37,8 +37,9 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --name <block name>   models: draw all states of this block name instead (with or without minecraft:)
                         attach: the block to check (with or without minecraft:); for each state, the share of its
                         cells that have a solid block on each side (default dimension: overworld)
-                        neighbours: stairs, the stored corner against the corner computed from the neighbours,
-                        and the water and lava cells raised to full height (default dimension: overworld)
+                        neighbours: stairs (the stored corner against the corner computed from the neighbours),
+                        the water and lava cells raised to full height, fences, panes and bars (stored against
+                        computed connections) and fence gates (default dimension: overworld)
   --limit <n>           models: at most n tiles, most blocks first (default: 64)
                         models writes out/models-<family or name>.png and .tsv
   --dump <texture>      packs: write one block texture to out/texture-<name>.png (a key or a short name)
