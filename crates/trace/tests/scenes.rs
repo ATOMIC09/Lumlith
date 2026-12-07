@@ -1,0 +1,565 @@
+//! The tracer on hand-made scenes and atlases.
+
+use std::collections::HashMap;
+
+use blocks::atlas::{Atlas, AtlasBuilder};
+use blocks::{
+    Context, Face, Family, Material, Model, ModelFace, Opacity, Part, Registry, cube_part,
+};
+use scene::{Cell, CellModel, CellModels, CellRules, RenderBox, Scene};
+use trace::{Camera, Hit, SKY, Settings, Tracer, render};
+use world::{
+    Biomes, BlockState, Bounds, Chunk, ChunkPos, Dimension, Section, SectionLayer, WorldError,
+    WorldSource,
+};
+
+/// A world of named blocks at given positions, in chunks 0 to 3 on both axes, y 0 to 63.
+struct Blocks {
+    names: Vec<&'static str>,
+    at: HashMap<(i32, i32, i32), usize>,
+}
+
+impl WorldSource for Blocks {
+    fn dimensions(&self) -> Vec<Dimension> {
+        vec![Dimension::Overworld]
+    }
+
+    fn chunks(&self, _: Dimension) -> Result<Vec<ChunkPos>, WorldError> {
+        Ok((0..4)
+            .flat_map(|x| (0..4).map(move |z| ChunkPos { x, z }))
+            .collect())
+    }
+
+    fn read_chunk(&self, _: Dimension, pos: ChunkPos) -> Result<Option<Chunk>, WorldError> {
+        if !(0..4).contains(&pos.x) || !(0..4).contains(&pos.z) {
+            return Ok(None);
+        }
+        let mut palette = vec![BlockState::new("minecraft:air", vec![])];
+        palette.extend(self.names.iter().map(|n| BlockState::new(*n, vec![])));
+        let sections = (0..4i8)
+            .map(|sy| {
+                let mut indices = vec![0u16; 4096];
+                for y in 0..16 {
+                    for z in 0..16 {
+                        for x in 0..16 {
+                            let key = (pos.x * 16 + x, i32::from(sy) * 16 + y, pos.z * 16 + z);
+                            if let Some(&i) = self.at.get(&key) {
+                                indices[((y << 8) | (z << 4) | x) as usize] = i as u16 + 1;
+                            }
+                        }
+                    }
+                }
+                Section {
+                    y: sy,
+                    layers: vec![SectionLayer {
+                        palette: palette.clone(),
+                        indices,
+                    }],
+                }
+            })
+            .collect();
+        Ok(Some(Chunk {
+            pos,
+            dimension: Dimension::Overworld,
+            sections,
+            biomes: Biomes {
+                palette: vec!["minecraft:plains".into()],
+                columns: vec![0; 256],
+            },
+        }))
+    }
+
+    fn bounds(&self, _: Dimension) -> Result<Option<Bounds>, WorldError> {
+        Ok(None)
+    }
+}
+
+struct NoContext;
+
+impl CellRules for NoContext {
+    fn needs_context(&self, _: &BlockState) -> bool {
+        false
+    }
+
+    fn context<'a>(
+        &self,
+        _: &BlockState,
+        _: Option<&BlockState>,
+        _: &dyn Fn(i32, i32, i32) -> Cell<'a>,
+    ) -> Context {
+        Context::NONE
+    }
+}
+
+/// Gives each block name its model.
+struct Cells<'a> {
+    registry: &'a mut Registry,
+    models: HashMap<&'static str, Model>,
+}
+
+impl CellModels for Cells<'_> {
+    fn rules(&self) -> &dyn CellRules {
+        &NoContext
+    }
+
+    fn model(&mut self, l0: &BlockState, l1: Option<&BlockState>, _: Context) -> CellModel {
+        let models = &self.models;
+        let id = self
+            .registry
+            .cell(l0, l1, |s| (Family::Cube, models[s.name.as_str()].clone()));
+        CellModel {
+            id,
+            fallback: self.registry.get(id).fallback,
+        }
+    }
+}
+
+/// A 16 x 16 image whose texel (x, y) is (16 x, 16 y, 128, 255): it names its own u and v.
+fn coordinates() -> Vec<u8> {
+    (0..16)
+        .flat_map(|y| (0..16).flat_map(move |x| [x * 16, y * 16, 128, 255]))
+        .collect()
+}
+
+/// Left half opaque red, right half clear.
+fn half_holes() -> Vec<u8> {
+    (0..16)
+        .flat_map(|_| {
+            (0..16).flat_map(|x| {
+                if x < 8 {
+                    [200, 0, 0, 255]
+                } else {
+                    [0, 200, 0, 0]
+                }
+            })
+        })
+        .collect()
+}
+
+fn solid(rgba: [u8; 4]) -> Vec<u8> {
+    rgba.iter().copied().cycle().take(16 * 16 * 4).collect()
+}
+
+fn atlas() -> Atlas {
+    let mut b = AtlasBuilder::new();
+    b.add("coords", 16, 16, coordinates()).unwrap();
+    b.add("holes", 16, 16, half_holes()).unwrap();
+    b.add("blue", 16, 16, solid([0, 0, 200, 255])).unwrap();
+    // An opaque texture with alpha 0: opaque parts ignore it.
+    b.add("ghost", 16, 16, solid([10, 200, 30, 0])).unwrap();
+    b.build(4)
+}
+
+fn cube(image: &str, opacity: Opacity) -> Model {
+    Model::cube(
+        Face::ALL.map(|_| ModelFace::new(image)),
+        Material::plain(opacity),
+    )
+}
+
+/// The scene of the blocks (name, position) in the box 0 to `side`, and the registry.
+fn scene_of(
+    blocks: &[(&'static str, [i32; 3])],
+    models: Vec<(&'static str, Model)>,
+    side: i32,
+) -> (Scene, Registry) {
+    let names: Vec<&'static str> = models.iter().map(|(n, _)| *n).collect();
+    let at = blocks
+        .iter()
+        .map(|(n, p)| {
+            let i = names.iter().position(|m| m == n).unwrap();
+            ((p[0], p[1], p[2]), i)
+        })
+        .collect();
+    let world = Blocks { names, at };
+    let mut registry = Registry::new();
+    let mut cells = Cells {
+        registry: &mut registry,
+        models: models.into_iter().collect(),
+    };
+    let bbox = RenderBox::new(Dimension::Overworld, [0; 3], [side; 3]).unwrap();
+    let (scene, _) = scene::build(&world, bbox, &mut cells).unwrap();
+    (scene, registry)
+}
+
+/// A ray from `point` moved 3 blocks out along `face`'s normal, looking at the point.
+fn shoot_at(tracer: &Tracer, face: Face, point: [f64; 3]) -> Option<Hit> {
+    let n = match face {
+        Face::Up => [0.0, 1.0, 0.0],
+        Face::Down => [0.0, -1.0, 0.0],
+        Face::North => [0.0, 0.0, -1.0],
+        Face::South => [0.0, 0.0, 1.0],
+        Face::East => [1.0, 0.0, 0.0],
+        Face::West => [-1.0, 0.0, 0.0],
+    };
+    let origin = [0, 1, 2].map(|k| point[k] + 3.0 * n[k]);
+    tracer.trace(origin, n.map(|c| -c))
+}
+
+/// The world point of the block at `cell` whose face `face` shows the view position (`a`, `b`),
+/// by the convention of `ModelFace`: a to the right and b downwards for a viewer outside.
+fn point_on(face: Face, cell: [f64; 3], a: f64, b: f64) -> [f64; 3] {
+    let (x, y, z) = match face {
+        Face::South => (a, 1.0 - b, 1.0),
+        Face::North => (1.0 - a, 1.0 - b, 0.0),
+        Face::East => (1.0, 1.0 - b, 1.0 - a),
+        Face::West => (0.0, 1.0 - b, a),
+        Face::Up => (a, 1.0, b),
+        Face::Down => (1.0 - a, 0.0, b),
+    };
+    [cell[0] + x, cell[1] + y, cell[2] + z]
+}
+
+/// The texel of `coordinates()` at image position (`u`, `v`) in 0 to 1, as a colour.
+fn texel(u: f64, v: f64) -> [u8; 3] {
+    [
+        (u * 16.0).floor() as u8 * 16,
+        (v * 16.0).floor() as u8 * 16,
+        128,
+    ]
+}
+
+/// Image position shown at view position (`a`, `b`) when the image is turned clockwise.
+fn turned(a: f64, b: f64, degrees: u16) -> (f64, f64) {
+    match degrees {
+        0 => (a, b),
+        90 => (b, 1.0 - a),
+        180 => (1.0 - a, 1.0 - b),
+        _ => (1.0 - b, a),
+    }
+}
+
+const CELL: [f64; 3] = [8.0, 8.0, 8.0];
+
+#[test]
+fn every_face_of_a_cube_follows_the_convention() {
+    let corners = [(0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9), (0.3, 0.6)];
+    for face in Face::ALL {
+        for rotation in [0, 90, 180, 270] {
+            let mut model = cube("coords", Opacity::Opaque);
+            let part = &mut model.parts[0];
+            let blocks::Shape::Box { faces, .. } = &mut part.shape else {
+                unreachable!()
+            };
+            faces[face.index()].as_mut().unwrap().rotation = rotation;
+            let (scene, registry) = scene_of(&[("a", [8, 8, 8])], vec![("a", model)], 16);
+            let atlas = atlas();
+            let tracer = Tracer::new(&scene, &registry, &atlas);
+            for (a, b) in corners {
+                let hit = shoot_at(&tracer, face, point_on(face, CELL, a, b))
+                    .unwrap_or_else(|| panic!("{face:?} {rotation} ({a}, {b}) missed"));
+                let (u, v) = turned(a, b, rotation);
+                assert_eq!(
+                    hit.rgb,
+                    texel(u, v),
+                    "{face:?} rotation {rotation} at ({a}, {b})"
+                );
+                assert!(!hit.fallback);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_quad_is_mirrored_from_behind() {
+    // A quad in the plane z = 8 of its block (local), front towards +z (south).
+    let quad = Part::quad(
+        [
+            [0.0, 16.0, 8.0],
+            [16.0, 16.0, 8.0],
+            [16.0, 0.0, 8.0],
+            [0.0, 0.0, 8.0],
+        ],
+        ModelFace::new("coords"),
+        Material::plain(Opacity::Opaque),
+    );
+    let model = Model {
+        parts: vec![quad],
+        fallback: false,
+    };
+    let (scene, registry) = scene_of(&[("q", [8, 8, 8])], vec![("q", model)], 16);
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas);
+    for (a, b) in [(0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)] {
+        let (x, y) = (8.0 + a, 8.0 + 1.0 - b);
+        // From the south the image reads left to right in +x.
+        let front = tracer.trace([x, y, 12.0], [0.0, 0.0, -1.0]).unwrap();
+        assert_eq!(front.rgb, texel(a, b), "front ({a}, {b})");
+        // From the north +x is to the viewer's left: mirrored.
+        let back = tracer.trace([x, y, 4.0], [0.0, 0.0, 1.0]).unwrap();
+        assert_eq!(back.rgb, texel(1.0 - a, b), "back ({a}, {b})");
+        // The quad is half way through its block.
+        assert!((front.t - (12.0 - 8.5)).abs() < 1e-5);
+    }
+    // Outside the block nothing is met.
+    assert!(tracer.trace([20.0, 8.5, 12.0], [0.0, 0.0, -1.0]).is_none());
+}
+
+#[test]
+fn a_cutout_hole_shows_the_cell_behind() {
+    let models = vec![
+        ("leaf", cube("holes", Opacity::Cutout)),
+        ("blue", cube("blue", Opacity::Opaque)),
+    ];
+    let (scene, registry) = scene_of(&[("leaf", [8, 8, 8]), ("blue", [8, 8, 6])], models, 16);
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas);
+    // Going north (-z) through the south face of the leaf cell: the left half (x < 8.5) is solid.
+    let solid = tracer.trace([8.25, 8.5, 12.0], [0.0, 0.0, -1.0]).unwrap();
+    assert_eq!(solid.rgb, [200, 0, 0]);
+    assert!((solid.t - 3.0).abs() < 1e-5);
+    // The right half is a hole: the ray goes on and meets the south face of the blue cell
+    // (at z = 7, 5 blocks on), through the leaf cell and the empty cell between.
+    let hole = tracer.trace([8.75, 8.5, 12.0], [0.0, 0.0, -1.0]).unwrap();
+    assert_eq!(hole.rgb, [0, 0, 200]);
+    assert!((hole.t - 5.0).abs() < 1e-5, "{}", hole.t);
+    // With nothing behind the hole, the ray leaves the scene.
+    assert!(tracer.trace([8.75, 12.5, 12.0], [0.0, 0.0, -1.0]).is_none());
+}
+
+#[test]
+fn opaque_parts_ignore_the_alpha_of_the_texel() {
+    let (scene, registry) = scene_of(
+        &[("g", [8, 8, 8])],
+        vec![("g", cube("ghost", Opacity::Opaque))],
+        16,
+    );
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas);
+    let hit = shoot_at(&tracer, Face::Up, [8.5, 9.0, 8.5]).unwrap();
+    assert_eq!(hit.rgb, [10, 200, 30]);
+}
+
+#[test]
+fn missing_images_are_magenta_and_counted_as_fallback() {
+    let models = vec![
+        ("empty", cube("", Opacity::Opaque)),
+        ("absent", cube("not/in/atlas", Opacity::Cutout)),
+        ("fallback", Model::fallback()),
+        ("blue", cube("blue", Opacity::Opaque)),
+    ];
+    let blocks = [
+        ("empty", [2, 8, 8]),
+        ("absent", [4, 8, 8]),
+        ("fallback", [6, 8, 8]),
+        ("blue", [8, 8, 8]),
+    ];
+    let (scene, registry) = scene_of(&blocks, models, 16);
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas);
+    for (name, x) in [("empty", 2.5), ("absent", 4.5), ("fallback", 6.5)] {
+        let hit = shoot_at(&tracer, Face::Up, [x, 9.0, 8.5]).unwrap();
+        assert_eq!((hit.rgb, hit.fallback), ([255, 0, 255], true), "{name}");
+    }
+    let hit = shoot_at(&tracer, Face::Up, [8.5, 9.0, 8.5]).unwrap();
+    assert_eq!((hit.rgb, hit.fallback), ([0, 0, 200], false));
+}
+
+/// A small deterministic generator for the tests.
+fn lcg(state: &mut u64) -> f64 {
+    *state = state
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
+    (*state >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// The distance at which the ray enters the unit cube at `cell`, if it does.
+fn enters(o: [f64; 3], d: [f64; 3], cell: [i32; 3]) -> Option<f64> {
+    let (mut t0, mut t1) = (0.0f64, f64::INFINITY);
+    for a in 0..3 {
+        let (lo, hi) = (f64::from(cell[a]), f64::from(cell[a]) + 1.0);
+        let (mut near, mut far) = ((lo - o[a]) / d[a], (hi - o[a]) / d[a]);
+        if near > far {
+            std::mem::swap(&mut near, &mut far);
+        }
+        t0 = t0.max(near);
+        t1 = t1.min(far);
+    }
+    (t0 <= t1).then_some(t0)
+}
+
+#[test]
+fn the_walk_finds_the_nearest_cube_like_a_brute_force_search() {
+    let mut state = 12345u64;
+    let side = 40;
+    let mut blocks = Vec::new();
+    let mut positions: Vec<[i32; 3]> = Vec::new();
+    while positions.len() < 1500 {
+        let p = [0, 1, 2].map(|_| (lcg(&mut state) * f64::from(side)) as i32);
+        if !positions.contains(&p) {
+            positions.push(p);
+            blocks.push(("blue", p));
+        }
+    }
+    let (scene, registry) = scene_of(&blocks, vec![("blue", cube("blue", Opacity::Opaque))], side);
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas);
+    let (mut hits, mut misses) = (0, 0);
+    for _ in 0..3000 {
+        // Origins from a little way outside the box, so some rays start outside.
+        let o = [0, 1, 2].map(|_| lcg(&mut state) * f64::from(side + 20) - 10.0);
+        let d = [0, 1, 2].map(|_| lcg(&mut state) * 2.0 - 1.0);
+        let len = d.iter().map(|c| c * c).sum::<f64>().sqrt();
+        let d = d.map(|c| c / len);
+        // A ray that starts inside a block sees its inside faces culled; skip those.
+        let inside = positions
+            .iter()
+            .any(|p| (0..3).all(|a| o[a] >= f64::from(p[a]) && o[a] < f64::from(p[a]) + 1.0));
+        if inside {
+            continue;
+        }
+        let expected = positions
+            .iter()
+            .filter_map(|&p| enters(o, d, p))
+            .min_by(f64::total_cmp);
+        let got = tracer.trace(o, d);
+        match (expected, got) {
+            (None, None) => misses += 1,
+            (Some(e), Some(g)) => {
+                assert!(
+                    (e - g.t).abs() < 1e-6,
+                    "expected {e}, got {} for {o:?} {d:?}",
+                    g.t
+                );
+                hits += 1;
+            }
+            (e, g) => panic!("expected {e:?}, got {g:?} for {o:?} {d:?}"),
+        }
+    }
+    assert!(hits > 500 && misses > 100, "{hits} hits, {misses} misses");
+}
+
+fn test_scene() -> (Scene, Registry) {
+    let mut state = 99u64;
+    let mut blocks = Vec::new();
+    for _ in 0..120 {
+        let p = [0, 1, 2].map(|_| (lcg(&mut state) * 24.0) as i32);
+        blocks.push((if p[0] % 2 == 0 { "blue" } else { "coords" }, p));
+    }
+    blocks.sort_by_key(|b| b.1);
+    blocks.dedup_by_key(|b| b.1);
+    blocks.push(("pink", [12, 12, 12]));
+    scene_of(
+        &blocks,
+        vec![
+            ("blue", cube("blue", Opacity::Opaque)),
+            ("coords", cube("coords", Opacity::Opaque)),
+            ("pink", Model::fallback()),
+        ],
+        24,
+    )
+}
+
+fn camera(w: u32, h: u32) -> Camera {
+    Camera {
+        eye: [-6.5, 14.2, -5.5],
+        yaw: 315.0,
+        pitch: 12.0,
+        fov: 80.0,
+        horizontal_fov: false,
+        width: w,
+        height: h,
+    }
+}
+
+#[test]
+fn the_image_is_the_same_for_any_number_of_threads() {
+    let (scene, registry) = test_scene();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas);
+    let run = |threads, samples| {
+        let settings = Settings {
+            samples,
+            seed: 5,
+            threads: Some(threads),
+        };
+        render(&tracer, &camera(48, 32), &settings).unwrap()
+    };
+    for samples in [1, 3] {
+        let one = run(1, samples);
+        let four = run(4, samples);
+        assert_eq!(one.image, four.image);
+        assert_eq!(one.stats.checksum, four.stats.checksum);
+        assert_eq!(one.stats.magenta_pixels, four.stats.magenta_pixels);
+        assert_eq!(run(1, samples).image, one.image);
+    }
+    let (single, many) = (run(2, 1), run(2, 3));
+    // More samples change edges, not which pixels are magenta (the centre sample decides).
+    assert_eq!(single.stats.magenta_pixels, many.stats.magenta_pixels);
+    assert_ne!(single.image, many.image);
+    // The default pool gives the same image too.
+    let settings = Settings::default();
+    let default = render(&tracer, &camera(48, 32), &settings).unwrap();
+    assert_eq!(default.image, single.image);
+    assert_eq!(single.stats.samples, 1);
+    assert_eq!((many.stats.width, many.stats.height), (48, 32));
+}
+
+#[test]
+fn sky_and_magenta_in_a_render() {
+    let (scene, registry) = scene_of(
+        &[("pink", [8, 8, 8])],
+        vec![("pink", Model::fallback())],
+        16,
+    );
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas);
+    // Looking south from the north side of the block, in the middle of the image.
+    let cam = Camera {
+        eye: [8.5, 8.5, 3.5],
+        yaw: 0.0,
+        pitch: 0.0,
+        fov: 60.0,
+        horizontal_fov: false,
+        width: 21,
+        height: 21,
+    };
+    let out = render(&tracer, &cam, &Settings::default()).unwrap();
+    let at = |x: usize, y: usize| {
+        let i = (y * 21 + x) * 3;
+        out.image.rgb[i..i + 3].to_vec()
+    };
+    assert_eq!(at(10, 10), [255, 0, 255]);
+    assert_eq!(at(0, 0), SKY);
+    assert!(out.stats.magenta_pixels > 0);
+    assert_eq!(out.stats.magenta_pixels, {
+        let n = out
+            .image
+            .rgb
+            .chunks(3)
+            .filter(|p| *p == [255, 0, 255])
+            .count();
+        n as u64
+    });
+    // The pixel counts are 3 per pixel in the image.
+    assert_eq!(out.image.rgb.len(), 21 * 21 * 3);
+    assert!(
+        render(
+            &tracer,
+            &cam,
+            &Settings {
+                samples: 0,
+                ..Settings::default()
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn cube_part_is_usable_here() {
+    // The helper the models use for full blocks: a face is hit from outside only.
+    let part = cube_part(
+        Face::ALL.map(|_| ModelFace::new("blue")),
+        Material::plain(Opacity::Opaque),
+    );
+    let model = Model {
+        parts: vec![part],
+        fallback: false,
+    };
+    let (scene, registry) = scene_of(&[("c", [8, 8, 8])], vec![("c", model)], 16);
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas);
+    // From inside the block, its own faces are behind the ray: nothing is met.
+    assert!(tracer.trace([8.5, 8.5, 8.5], [0.0, 1.0, 0.0]).is_none());
+}

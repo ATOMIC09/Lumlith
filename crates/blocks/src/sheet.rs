@@ -5,7 +5,11 @@
 
 use std::collections::HashMap;
 
-use crate::{Face, Model, ModelFace, Opacity, Part, Rgb, Shape, Tint};
+use crate::surface::{
+    Vec3, dot, face_position, normal, plane, quad_hit, quad_position, texel_alpha, texel_colour,
+    texel_index, tint_colour, unrotate,
+};
+use crate::{Face, Model, ModelFace, Part, Shape};
 
 /// The side of the cube the sheet fits into the image, in blocks of 16 units.
 const CUBE: f32 = 16.0;
@@ -37,12 +41,6 @@ pub struct Texture {
     pub height: u32,
     /// `width * height * 4` bytes, rows from the top.
     pub pixels: Vec<u8>,
-}
-
-type Vec3 = [f32; 3];
-
-fn dot(a: Vec3, b: Vec3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 /// The camera: a ray direction and the screen axes, all unit vectors.
@@ -135,70 +133,6 @@ fn shade(face: Face) -> f32 {
     }
 }
 
-/// The unit normal of a face.
-fn normal(face: Face) -> Vec3 {
-    match face {
-        Face::Up => [0.0, 1.0, 0.0],
-        Face::Down => [0.0, -1.0, 0.0],
-        Face::North => [0.0, 0.0, -1.0],
-        Face::South => [0.0, 0.0, 1.0],
-        Face::East => [1.0, 0.0, 0.0],
-        Face::West => [-1.0, 0.0, 0.0],
-    }
-}
-
-/// The axis (0 x, 1 y, 2 z) a face is perpendicular to, and whether it lies on the max side.
-fn plane(face: Face) -> (usize, bool) {
-    match face {
-        Face::Up => (1, true),
-        Face::Down => (1, false),
-        Face::North => (2, false),
-        Face::South => (2, true),
-        Face::East => (0, true),
-        Face::West => (0, false),
-    }
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn cross3(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-/// The hit of a ray on a quad, if any: the distance and the position on the quad's own image
-/// (`s` along first to second corner, `t` along first to fourth), both 0 to 1.
-fn quad_hit(corners: &[Vec3; 4], origin: Vec3, dir: Vec3) -> Option<(f32, f32, f32)> {
-    let right = sub(corners[1], corners[0]);
-    let down = sub(corners[3], corners[0]);
-    // Both sides count, so only a ray parallel to the plane misses.
-    let normal = cross3(right, down);
-    let denominator = dot(normal, dir);
-    // `dir` is a unit vector, so this is a relative test on the angle to the plane.
-    if denominator.abs() < 1e-6 * dot(normal, normal).sqrt() {
-        return None;
-    }
-    let t = dot(normal, sub(corners[0], origin)) / denominator;
-    let point = [0, 1, 2].map(|k| origin[k] + dir[k] * t);
-    // Solve point - corner0 = s * right + v * down.
-    let w = sub(point, corners[0]);
-    let (a, b, c) = (dot(right, right), dot(right, down), dot(down, down));
-    let (e, f) = (dot(w, right), dot(w, down));
-    let det = a * c - b * b;
-    if det.abs() < 1e-9 {
-        return None;
-    }
-    let s = (e * c - b * f) / det;
-    let v = (a * f - b * e) / det;
-    let range = -1e-4..=1.0 + 1e-4;
-    (range.contains(&s) && range.contains(&v)).then_some((t, s, v))
-}
-
 /// All faces of all parts that face the viewer and lie on the ray, nearest first.
 fn hits<'a>(model: &'a Model, origin: Vec3, dir: Vec3) -> Vec<Hit<'a>> {
     let mut list = Vec::new();
@@ -237,15 +171,13 @@ fn hits<'a>(model: &'a Model, origin: Vec3, dir: Vec3) -> Vec<Hit<'a>> {
             }
             Shape::Quad { corners, face } => {
                 if let Some((t, s, v)) = quad_hit(corners, origin, dir) {
-                    // From the back (the ray runs along the front normal) the image is mirrored.
-                    let front = cross3(sub(corners[3], corners[0]), sub(corners[1], corners[0]));
-                    let a = if dot(front, dir) > 0.0 { 1.0 - s } else { s };
+                    let position = quad_position(corners, dir, s, v);
                     list.push(Hit {
                         t,
                         shade: QUAD_SHADE,
                         part,
                         model_face: face,
-                        position: (a, v.clamp(0.0, 1.0)),
+                        position,
                     });
                 }
             }
@@ -255,62 +187,9 @@ fn hits<'a>(model: &'a Model, origin: Vec3, dir: Vec3) -> Vec<Hit<'a>> {
     list
 }
 
-/// The position on a box face as the viewer outside sees it: `a` to the right, `b` downwards,
-/// both 0 to 1 across the face.
-fn face_position(face: Face, min: Vec3, max: Vec3, point: Vec3) -> (f32, f32) {
-    let frac = |k: usize| {
-        let size = max[k] - min[k];
-        if size <= 0.0 {
-            0.5
-        } else {
-            ((point[k] - min[k]) / size).clamp(0.0, 1.0)
-        }
-    };
-    let (fx, fy, fz) = (frac(0), frac(1), frac(2));
-    match face {
-        Face::South => (fx, 1.0 - fy),
-        Face::North => (1.0 - fx, 1.0 - fy),
-        Face::East => (1.0 - fz, 1.0 - fy),
-        Face::West => (fz, 1.0 - fy),
-        Face::Up => (fx, fz),
-        Face::Down => (1.0 - fx, fz),
-    }
-}
-
-/// The image position (0 to 1 across the selected region) shown at viewer position (`a`, `b`)
-/// when the image is turned clockwise by `rotation` degrees.
-fn unrotate(a: f32, b: f32, rotation: u16) -> (f32, f32) {
-    match rotation % 360 {
-        90 => (b, 1.0 - a),
-        180 => (1.0 - a, 1.0 - b),
-        270 => (1.0 - b, a),
-        _ => (a, b),
-    }
-}
-
-/// The sheet-only tint colours (placeholders until biome colours exist).
-fn tint_colour(tint: Tint) -> [u8; 3] {
-    let hex = |s: &str| Rgb::from_hex(s).map_or([255; 3], |c| c.0);
-    match tint {
-        Tint::None => [255; 3],
-        Tint::Grass => hex("#79c05a"),
-        Tint::Foliage => hex("#59ae30"),
-        Tint::Birch => hex("#80a755"),
-        Tint::Evergreen => hex("#619961"),
-        Tint::DryFoliage => hex("#a0843f"),
-        Tint::Water => hex("#44aff5"),
-        Tint::Fixed(c) => c.0,
-    }
-}
-
 /// The texel (RGBA) of `texture` at image position (`u`, `v`) of the face's `uv` region.
 fn sample(texture: &Texture, uv: [f32; 4], u: f32, v: f32) -> [u8; 4] {
-    // Only the top square of a strip is used.
-    let side_h = texture.height.min(texture.width).max(1);
-    let iu = uv[0] + u * (uv[2] - uv[0]);
-    let iv = uv[1] + v * (uv[3] - uv[1]);
-    let x = ((iu / 16.0 * texture.width as f32).floor().max(0.0) as u32).min(texture.width - 1);
-    let y = ((iv / 16.0 * side_h as f32).floor().max(0.0) as u32).min(side_h - 1);
+    let (x, y) = texel_index(uv, u, v, texture.width, texture.height);
     let i = (y as usize * texture.width as usize + x as usize) * 4;
     [
         texture.pixels[i],
@@ -335,25 +214,13 @@ fn face_colour(hit: &Hit, textures: &HashMap<String, Option<Texture>>) -> ([u8; 
     }
     let (a, b) = hit.position;
     let (u, v) = unrotate(a, b, face.rotation);
-    let [r, g, bl, alpha] = sample(texture, face.uv, u, v);
-    let tint = tint_colour(face.tint);
-    let multiply =
-        |c: [u8; 3]| [0, 1, 2].map(|k| ((u16::from(c[k]) * u16::from(tint[k]) + 127) / 255) as u8);
-    if face.overlay.is_some() {
-        // The alpha is a mask: the tint applies where it is set; the face stays opaque.
-        let colour = if alpha > 0 {
-            multiply([r, g, bl])
-        } else {
-            [r, g, bl]
-        };
-        return (colour, 255);
-    }
-    let colour = multiply([r, g, bl]);
-    match hit.part.material.opacity {
-        Opacity::Opaque => (colour, 255),
-        Opacity::Cutout => (colour, if alpha < 128 { 0 } else { 255 }),
-        Opacity::Blend => (colour, alpha),
-    }
+    let texel = sample(texture, face.uv, u, v);
+    let overlay = face.overlay.is_some();
+    let colour = texel_colour(overlay, tint_colour(face.tint), texel);
+    (
+        colour,
+        texel_alpha(hit.part.material.opacity, overlay, texel[3]),
+    )
 }
 
 /// Draws `model` from `view` into a `size` x `size` RGBA8 image with a transparent background.
@@ -428,7 +295,7 @@ fn project(view: View, size: u32, p: Vec3) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Material, ModelFace, cross, cube_part};
+    use crate::{Material, ModelFace, Opacity, Rgb, Tint, cross, cube_part};
 
     const SIZE: u32 = 128;
 

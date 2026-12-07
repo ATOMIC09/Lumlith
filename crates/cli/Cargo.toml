@@ -13,4 +13,5 @@ path = "src/main.rs"
 bedrock = { path = "../bedrock" }
 blocks = { path = "../blocks" }
 scene = { path = "../scene" }
+trace = { path = "../trace" }
 world = { path = "../world" }

@@ -1,0 +1,285 @@
+//! What a face shows at a point: the rules every drawer shares.
+//!
+//! A drawer finds where a ray meets a face, turns that into a position on the face
+//! ([`face_position`], [`quad_position`]), then into a texel ([`unrotate`], [`texel_index`]) and
+//! finally into a colour and an opacity ([`texel_colour`], [`texel_alpha`]). The texture convention
+//! itself is described on [`crate::ModelFace`].
+
+use crate::{Face, Opacity, Rgb, Tint};
+
+/// A point or direction in block units (or 1/16 block, as the caller chooses).
+pub type Vec3 = [f32; 3];
+
+/// The dot product.
+pub fn dot(a: Vec3, b: Vec3) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The difference `a - b`.
+pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+/// The cross product.
+pub fn cross3(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// The unit normal of a face.
+pub fn normal(face: Face) -> Vec3 {
+    match face {
+        Face::Up => [0.0, 1.0, 0.0],
+        Face::Down => [0.0, -1.0, 0.0],
+        Face::North => [0.0, 0.0, -1.0],
+        Face::South => [0.0, 0.0, 1.0],
+        Face::East => [1.0, 0.0, 0.0],
+        Face::West => [-1.0, 0.0, 0.0],
+    }
+}
+
+/// The axis (0 x, 1 y, 2 z) a face is perpendicular to, and whether it lies on the max side.
+pub fn plane(face: Face) -> (usize, bool) {
+    match face {
+        Face::Up => (1, true),
+        Face::Down => (1, false),
+        Face::North => (2, false),
+        Face::South => (2, true),
+        Face::East => (0, true),
+        Face::West => (0, false),
+    }
+}
+
+/// The hit of a ray on a quad, if any: the distance along `dir` and the position on the quad's
+/// own image (`s` along first to second corner, `t` along first to fourth), both 0 to 1.
+///
+/// `dir` must be a unit vector. Both sides count; only a ray parallel to the plane misses.
+pub fn quad_hit(corners: &[Vec3; 4], origin: Vec3, dir: Vec3) -> Option<(f32, f32, f32)> {
+    let right = sub(corners[1], corners[0]);
+    let down = sub(corners[3], corners[0]);
+    let normal = cross3(right, down);
+    let denominator = dot(normal, dir);
+    // `dir` is a unit vector, so this is a relative test on the angle to the plane.
+    if denominator.abs() < 1e-6 * dot(normal, normal).sqrt() {
+        return None;
+    }
+    let t = dot(normal, sub(corners[0], origin)) / denominator;
+    let point = [0, 1, 2].map(|k| origin[k] + dir[k] * t);
+    // Solve point - corner0 = s * right + v * down.
+    let w = sub(point, corners[0]);
+    let (a, b, c) = (dot(right, right), dot(right, down), dot(down, down));
+    let (e, f) = (dot(w, right), dot(w, down));
+    let det = a * c - b * b;
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let s = (e * c - b * f) / det;
+    let v = (a * f - b * e) / det;
+    let range = -1e-4..=1.0 + 1e-4;
+    (range.contains(&s) && range.contains(&v)).then_some((t, s, v))
+}
+
+/// The position on a quad as the viewer sees it (`a` to the right, `b` downwards, both 0 to 1)
+/// for a ray along `dir` that hit it at (`s`, `v`) as given by [`quad_hit`].
+///
+/// From the back (the ray runs along the front normal) the image is seen mirrored.
+pub fn quad_position(corners: &[Vec3; 4], dir: Vec3, s: f32, v: f32) -> (f32, f32) {
+    let front = cross3(sub(corners[3], corners[0]), sub(corners[1], corners[0]));
+    let a = if dot(front, dir) > 0.0 { 1.0 - s } else { s };
+    (a, v.clamp(0.0, 1.0))
+}
+
+/// The position on a box face as the viewer outside sees it: `a` to the right, `b` downwards,
+/// both 0 to 1 across the face. `min` and `max` are the box corners and `point` lies on the face.
+pub fn face_position(face: Face, min: Vec3, max: Vec3, point: Vec3) -> (f32, f32) {
+    let frac = |k: usize| {
+        let size = max[k] - min[k];
+        if size <= 0.0 {
+            0.5
+        } else {
+            ((point[k] - min[k]) / size).clamp(0.0, 1.0)
+        }
+    };
+    let (fx, fy, fz) = (frac(0), frac(1), frac(2));
+    match face {
+        Face::South => (fx, 1.0 - fy),
+        Face::North => (1.0 - fx, 1.0 - fy),
+        Face::East => (1.0 - fz, 1.0 - fy),
+        Face::West => (fz, 1.0 - fy),
+        Face::Up => (fx, fz),
+        Face::Down => (1.0 - fx, fz),
+    }
+}
+
+/// The image position (0 to 1 across the selected region) shown at viewer position (`a`, `b`)
+/// when the image is turned clockwise by `rotation` degrees.
+pub fn unrotate(a: f32, b: f32, rotation: u16) -> (f32, f32) {
+    match rotation % 360 {
+        90 => (b, 1.0 - a),
+        180 => (1.0 - a, 1.0 - b),
+        270 => (1.0 - b, a),
+        _ => (a, b),
+    }
+}
+
+/// The texel (column, row) of a `width` x `height` image at image position (`u`, `v`) of the
+/// region `uv` (`u0 v0 u1 v1` in texels of a 16-texel image, scaled to the real size).
+///
+/// Only the top square of a strip (taller than wide) is used. `width` must be at least 1.
+pub fn texel_index(uv: [f32; 4], u: f32, v: f32, width: u32, height: u32) -> (u32, u32) {
+    let side_h = height.min(width).max(1);
+    let iu = uv[0] + u * (uv[2] - uv[0]);
+    let iv = uv[1] + v * (uv[3] - uv[1]);
+    let x = ((iu / 16.0 * width as f32).floor().max(0.0) as u32).min(width.saturating_sub(1));
+    let y = ((iv / 16.0 * side_h as f32).floor().max(0.0) as u32).min(side_h - 1);
+    (x, y)
+}
+
+/// The placeholder colour of a tint (until biome colours exist).
+pub fn tint_colour(tint: Tint) -> [u8; 3] {
+    let hex = |s: &str| Rgb::from_hex(s).map_or([255; 3], |c| c.0);
+    match tint {
+        Tint::None => [255; 3],
+        Tint::Grass => hex("#79c05a"),
+        Tint::Foliage => hex("#59ae30"),
+        Tint::Birch => hex("#80a755"),
+        Tint::Evergreen => hex("#619961"),
+        Tint::DryFoliage => hex("#a0843f"),
+        Tint::Water => hex("#44aff5"),
+        Tint::Fixed(c) => c.0,
+    }
+}
+
+/// The colour a texel gives, multiplied by `tint` (a [`tint_colour`]).
+///
+/// On an overlay face the texel's alpha is a mask: the tint applies only where alpha is above 0.
+pub fn texel_colour(overlay: bool, tint: [u8; 3], texel: [u8; 4]) -> [u8; 3] {
+    let [r, g, b, alpha] = texel;
+    let multiply =
+        |c: [u8; 3]| [0, 1, 2].map(|k| ((u16::from(c[k]) * u16::from(tint[k]) + 127) / 255) as u8);
+    if overlay && alpha == 0 {
+        [r, g, b]
+    } else {
+        multiply([r, g, b])
+    }
+}
+
+/// The opacity (0 to 255) a texel gives on a part of `opacity`.
+///
+/// An overlay face and an opaque part are always 255; a cut-out part is 0 below alpha 128 and 255
+/// otherwise; a blend part keeps the alpha.
+pub fn texel_alpha(opacity: Opacity, overlay: bool, alpha: u8) -> u8 {
+    if overlay {
+        return 255;
+    }
+    match opacity {
+        Opacity::Opaque => 255,
+        Opacity::Cutout => {
+            if alpha < 128 {
+                0
+            } else {
+                255
+            }
+        }
+        Opacity::Blend => alpha,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positions_follow_the_convention() {
+        let (min, max) = ([0.0; 3], [16.0; 3]);
+        let at = |face, p: Vec3| face_position(face, min, max, p);
+        // South: u along +x, v down from the top.
+        assert_eq!(at(Face::South, [4.0, 12.0, 16.0]), (0.25, 0.25));
+        assert_eq!(at(Face::North, [4.0, 12.0, 0.0]), (0.75, 0.25));
+        assert_eq!(at(Face::East, [16.0, 12.0, 4.0]), (0.75, 0.25));
+        assert_eq!(at(Face::West, [0.0, 12.0, 4.0]), (0.25, 0.25));
+        assert_eq!(at(Face::Up, [4.0, 16.0, 12.0]), (0.25, 0.75));
+        assert_eq!(at(Face::Down, [4.0, 0.0, 12.0]), (0.75, 0.75));
+        // A box that covers part of the block: the position is across the box face.
+        let (min, max) = ([4.0, 0.0, 0.0], [12.0, 8.0, 16.0]);
+        assert_eq!(
+            face_position(Face::South, min, max, [8.0, 4.0, 16.0]),
+            (0.5, 0.5)
+        );
+    }
+
+    #[test]
+    fn rotation_turns_clockwise() {
+        // The top-left image corner goes to the top-right, bottom-right, bottom-left.
+        assert_eq!(unrotate(1.0, 0.0, 90), (0.0, 0.0));
+        assert_eq!(unrotate(1.0, 1.0, 180), (0.0, 0.0));
+        assert_eq!(unrotate(0.0, 1.0, 270), (0.0, 0.0));
+        assert_eq!(unrotate(0.25, 0.75, 0), (0.25, 0.75));
+        assert_eq!(unrotate(0.25, 0.75, 360), (0.25, 0.75));
+    }
+
+    #[test]
+    fn texel_index_scales_and_clamps() {
+        let full = [0.0, 0.0, 16.0, 16.0];
+        assert_eq!(texel_index(full, 0.0, 0.0, 16, 16), (0, 0));
+        assert_eq!(texel_index(full, 1.0, 1.0, 16, 16), (15, 15));
+        assert_eq!(texel_index(full, 0.5, 0.25, 32, 32), (16, 8));
+        // The right half of the image across the face.
+        assert_eq!(
+            texel_index([8.0, 0.0, 16.0, 16.0], 0.0, 0.0, 16, 16),
+            (8, 0)
+        );
+        // A strip: rows count only in the top square.
+        assert_eq!(texel_index(full, 1.0, 1.0, 16, 64), (15, 15));
+        assert_eq!(texel_index(full, 0.0, 0.5, 1, 2), (0, 0));
+    }
+
+    #[test]
+    fn colour_and_alpha_rules() {
+        let white = [255; 3];
+        assert_eq!(texel_colour(false, white, [10, 20, 30, 0]), [10, 20, 30]);
+        let orange = [255, 128, 0];
+        assert_eq!(
+            texel_colour(false, orange, [200, 200, 200, 255]),
+            [200, 100, 0]
+        );
+        // An overlay tints only where the mask is set.
+        assert_eq!(
+            texel_colour(true, orange, [200, 200, 200, 255]),
+            [200, 100, 0]
+        );
+        assert_eq!(texel_colour(true, orange, [10, 20, 30, 0]), [10, 20, 30]);
+
+        assert_eq!(texel_alpha(Opacity::Opaque, false, 0), 255);
+        assert_eq!(texel_alpha(Opacity::Cutout, false, 127), 0);
+        assert_eq!(texel_alpha(Opacity::Cutout, false, 128), 255);
+        assert_eq!(texel_alpha(Opacity::Blend, false, 77), 77);
+        assert_eq!(texel_alpha(Opacity::Blend, true, 77), 255);
+        assert_eq!(texel_alpha(Opacity::Cutout, true, 0), 255);
+    }
+
+    #[test]
+    fn quad_hits_from_both_sides() {
+        // A quad in the plane z = 8, front towards +z.
+        let corners = [
+            [0.0, 16.0, 8.0],
+            [16.0, 16.0, 8.0],
+            [16.0, 0.0, 8.0],
+            [0.0, 0.0, 8.0],
+        ];
+        let front = [0.0, 0.0, -1.0];
+        let (t, s, v) = quad_hit(&corners, [4.0, 12.0, 20.0], front).unwrap();
+        assert!((t - 12.0).abs() < 1e-5 && (s - 0.25).abs() < 1e-5 && (v - 0.25).abs() < 1e-5);
+        assert_eq!(quad_position(&corners, front, s, v), (0.25, 0.25));
+        // From behind, travelling along +z: the image is mirrored.
+        let back = [0.0, 0.0, 1.0];
+        let (_, s, v) = quad_hit(&corners, [4.0, 12.0, 0.0], back).unwrap();
+        assert_eq!(quad_position(&corners, back, s, v), (0.75, 0.25));
+        // Outside the outline and parallel to the plane: no hit.
+        assert!(quad_hit(&corners, [20.0, 12.0, 20.0], front).is_none());
+        assert!(quad_hit(&corners, [4.0, 12.0, 20.0], [1.0, 0.0, 0.0]).is_none());
+    }
+}

@@ -1,0 +1,410 @@
+//! Finding the first surface a ray meets in a scene.
+//!
+//! The walk goes brick by brick through the scene (a 3D digital differential analyser), skips
+//! empty bricks, and inside a stored or uniform brick goes cell by cell. In each cell the ray is
+//! tested against every part of the cell's model in cell coordinates (1/16 block, 0 to 16).
+//!
+//! Parts are assumed to lie inside their cell: a part is only hit inside its own cell, so a part
+//! that sticks out is cut at the cell's border (and a ray that meets only the outside piece
+//! misses it).
+
+use blocks::atlas::Atlas;
+use blocks::surface::{
+    Vec3, dot, face_position, normal, plane, quad_hit, quad_position, texel_alpha, texel_colour,
+    texel_index, unrotate,
+};
+use blocks::{Face, Opacity, Registry};
+use scene::{BRICK, Brick, Scene};
+
+use crate::compiled::{CFace, CModel, CPart, CShape, compile};
+
+/// The colour of a fallback face or one whose image is not in the atlas.
+const MAGENTA: [u8; 3] = [255, 0, 255];
+
+/// A texel with alpha below this is skipped on a cut-out or blend part.
+const ALPHA_CUT: u8 = 128;
+
+/// How far (in 1/16 block) a hit may lie outside the ray's segment in its cell. Neighbouring
+/// cells share their border, and rounding must not open a gap there.
+const SEGMENT_SLACK: f32 = 1e-3;
+
+/// How far (in 1/16 block) a hit point may lie outside a box face's edges.
+const EDGE_SLACK: f32 = 1e-4;
+
+/// The first surface a ray met.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hit {
+    /// The distance from the ray origin, in blocks (the direction is a unit vector).
+    pub t: f64,
+    /// The colour of the surface, in sRGB.
+    pub rgb: [u8; 3],
+    /// True when the surface is a fallback (empty image) or its image is not in the atlas.
+    pub fallback: bool,
+}
+
+/// A scene with its models and atlas, ready to trace rays.
+pub struct Tracer<'a> {
+    scene: &'a Scene,
+    models: Vec<CModel>,
+    atlas: &'a Atlas,
+}
+
+impl<'a> Tracer<'a> {
+    /// Prepares the models of `scene` (from `registry`) and their textures (from `atlas`).
+    ///
+    /// A face whose image is empty or not in the atlas will be magenta.
+    pub fn new(scene: &'a Scene, registry: &Registry, atlas: &'a Atlas) -> Tracer<'a> {
+        Tracer {
+            scene,
+            models: compile(scene, registry, atlas),
+            atlas,
+        }
+    }
+
+    /// The first surface met by the ray from `origin` (block coordinates) along `dir`, if any.
+    ///
+    /// The direction need not be a unit vector. A cut-out or blend texel with alpha below 128 is
+    /// passed through. `None` when the ray leaves the scene's box without meeting anything.
+    pub fn trace(&self, origin: [f64; 3], dir: [f64; 3]) -> Option<Hit> {
+        let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+        if len == 0.0 || !len.is_finite() {
+            return None;
+        }
+        let d = dir.map(|c| c / len);
+        let bbox = self.scene.bbox();
+        // Work relative to the box minimum, so bricks and cells sit on whole numbers.
+        let o: [f64; 3] = std::array::from_fn(|a| origin[a] - f64::from(bbox.min[a]));
+        let size = self.scene.size().map(|s| s as f64);
+        let (t_enter, t_exit) = clip(o, d, size)?;
+        let grid = self.scene.grid().map(|g| g as i64);
+        let mut bricks = Dda::new(o, d, t_enter, BRICK as f64, [0; 3], grid);
+        let mut t_in = t_enter;
+        loop {
+            let c = bricks.cell;
+            let t_out = bricks.t_exit().min(t_exit).max(t_in);
+            let brick = self
+                .scene
+                .brick(c[0] as usize, c[1] as usize, c[2] as usize);
+            if brick != Brick::Empty
+                && let Some(hit) = self.walk_brick(&brick, c, o, d, t_in, t_out)
+            {
+                return Some(hit);
+            }
+            if t_out >= t_exit || !bricks.advance() {
+                return None;
+            }
+            t_in = t_out;
+        }
+    }
+
+    /// Goes cell by cell through one brick for the part of the ray from `t_in` to `t_out`.
+    fn walk_brick(
+        &self,
+        brick: &Brick<'_>,
+        at: [i64; 3],
+        o: [f64; 3],
+        d: [f64; 3],
+        t_in: f64,
+        t_out: f64,
+    ) -> Option<Hit> {
+        let lo = at.map(|b| b * BRICK as i64);
+        let hi = lo.map(|l| l + BRICK as i64);
+        let mut cells = Dda::new(o, d, t_in, 1.0, lo, hi);
+        let mut c_in = t_in;
+        loop {
+            let c = cells.cell;
+            let id = match brick {
+                Brick::Empty => 0,
+                Brick::Uniform(id) => *id,
+                Brick::Stored(ids) => {
+                    let (x, y, z) = (c[0] - lo[0], c[1] - lo[1], c[2] - lo[2]);
+                    ids[((y << 6) | (z << 3) | x) as usize]
+                }
+            };
+            let c_out = cells.t_exit().min(t_out).max(c_in);
+            if id != 0
+                && let Some(model) = self.models.get(usize::from(id) - 1)
+                && let Some(hit) = self.hit_cell(model, c, o, d, c_in, c_out)
+            {
+                return Some(hit);
+            }
+            if c_out >= t_out || !cells.advance() {
+                return None;
+            }
+            c_in = c_out;
+        }
+    }
+
+    /// Tests the ray's segment from `t_in` to `t_out` inside cell `cell` against its model.
+    fn hit_cell(
+        &self,
+        model: &CModel,
+        cell: [i64; 3],
+        o: [f64; 3],
+        d: [f64; 3],
+        t_in: f64,
+        t_out: f64,
+    ) -> Option<Hit> {
+        // The segment in cell coordinates; its start is the local origin, for precision.
+        let local_o: Vec3 =
+            std::array::from_fn(|a| ((o[a] + d[a] * t_in - cell[a] as f64) * 16.0) as f32);
+        let local_d: Vec3 = d.map(|c| c as f32);
+        let length = ((t_out - t_in) * 16.0) as f32;
+        let mut after = (f32::NEG_INFINITY, 0u32);
+        // Take the nearest surface after the last skipped one, until one is solid.
+        while let Some(cand) = nearest(model, local_o, local_d, length, after) {
+            if let Some((rgb, fallback)) = self.colour(cand.face, cand.opacity, cand.position) {
+                return Some(Hit {
+                    t: t_in + f64::from(cand.t) / 16.0,
+                    rgb,
+                    fallback,
+                });
+            }
+            after = (cand.t, cand.index);
+        }
+        None
+    }
+
+    /// The colour of `face` at `position`, `None` when the texel is see-through.
+    fn colour(
+        &self,
+        face: &CFace,
+        opacity: Opacity,
+        position: (f32, f32),
+    ) -> Option<([u8; 3], bool)> {
+        let Some(tex) = face.tex else {
+            return Some((MAGENTA, true));
+        };
+        let (u, v) = unrotate(position.0, position.1, face.rotation);
+        let (x, y) = texel_index(face.uv, u, v, tex.w, tex.h);
+        let at = ((tex.y + y) as usize * self.atlas.width as usize + (tex.x + x) as usize) * 4;
+        let p = &self.atlas.levels[0][at..at + 4];
+        let texel = [p[0], p[1], p[2], p[3]];
+        if texel_alpha(opacity, face.overlay, texel[3]) < ALPHA_CUT {
+            return None;
+        }
+        Some((texel_colour(face.overlay, face.tint, texel), false))
+    }
+}
+
+/// One surface met by a ray inside a cell.
+struct Candidate<'m> {
+    /// Distance from the segment start, in 1/16 block.
+    t: f32,
+    /// A number for the surface within the model, to order equal distances.
+    index: u32,
+    face: &'m CFace,
+    opacity: Opacity,
+    /// Across the face as the viewer sees it, see [`face_position`].
+    position: (f32, f32),
+}
+
+/// The nearest surface of `model` met by the ray, strictly after `after` (distance, index) and
+/// within the segment of `length`.
+fn nearest<'m>(
+    model: &'m CModel,
+    o: Vec3,
+    d: Vec3,
+    length: f32,
+    after: (f32, u32),
+) -> Option<Candidate<'m>> {
+    let mut best: Option<Candidate<'m>> = None;
+    let mut consider = |t: f32, index: u32, face: &'m CFace, part: &CPart, position| {
+        let later = t > after.0 || (t == after.0 && index > after.1);
+        let sooner = best
+            .as_ref()
+            .is_none_or(|b| t < b.t || (t == b.t && index < b.index));
+        if later && sooner && (-SEGMENT_SLACK..=length + SEGMENT_SLACK).contains(&t) {
+            best = Some(Candidate {
+                t,
+                index,
+                face,
+                opacity: part.opacity,
+                position,
+            });
+        }
+    };
+    for (pi, part) in model.parts.iter().enumerate() {
+        let base = pi as u32 * 6;
+        match &part.shape {
+            CShape::Box { min, max, faces } => {
+                for face in Face::ALL {
+                    let Some(f) = &faces[face.index()] else {
+                        continue;
+                    };
+                    // A face seen from behind is not drawn.
+                    if dot(normal(face), d) >= 0.0 {
+                        continue;
+                    }
+                    let (axis, high) = plane(face);
+                    let at = if high { max[axis] } else { min[axis] };
+                    let t = (at - o[axis]) / d[axis];
+                    let point: Vec3 = std::array::from_fn(|k| o[k] + d[k] * t);
+                    let inside = (0..3).all(|k| {
+                        k == axis
+                            || (point[k] >= min[k] - EDGE_SLACK && point[k] <= max[k] + EDGE_SLACK)
+                    });
+                    if inside {
+                        let position = face_position(face, *min, *max, point);
+                        consider(t, base + face.index() as u32, f, part, position);
+                    }
+                }
+            }
+            CShape::Quad { corners, face } => {
+                if let Some((t, s, v)) = quad_hit(corners, o, d) {
+                    consider(t, base, face, part, quad_position(corners, d, s, v));
+                }
+            }
+        }
+    }
+    best
+}
+
+/// The part of the ray inside the box from the origin to `size`: `(t_enter, t_exit)`, with
+/// `t_enter` at least 0. `None` when the ray misses the box.
+pub(crate) fn clip(o: [f64; 3], d: [f64; 3], size: [f64; 3]) -> Option<(f64, f64)> {
+    let (mut t0, mut t1) = (0.0f64, f64::INFINITY);
+    for a in 0..3 {
+        if d[a] == 0.0 {
+            if o[a] < 0.0 || o[a] > size[a] {
+                return None;
+            }
+            continue;
+        }
+        let (mut near, mut far) = ((0.0 - o[a]) / d[a], (size[a] - o[a]) / d[a]);
+        if near > far {
+            std::mem::swap(&mut near, &mut far);
+        }
+        t0 = t0.max(near);
+        t1 = t1.min(far);
+        if t0 > t1 {
+            return None;
+        }
+    }
+    Some((t0, t1))
+}
+
+/// A walk through a grid of cubes of side `size`, one cell at a time along a ray.
+struct Dda {
+    /// The cell the walk is in.
+    cell: [i64; 3],
+    step: [i64; 3],
+    /// The ray distance at which each axis leaves its cell.
+    t_max: [f64; 3],
+    t_delta: [f64; 3],
+    lo: [i64; 3],
+    hi: [i64; 3],
+}
+
+impl Dda {
+    /// Starts at ray distance `t0`, in the cell (kept within `lo` to `hi`, exclusive) that holds
+    /// the ray there.
+    fn new(o: [f64; 3], d: [f64; 3], t0: f64, size: f64, lo: [i64; 3], hi: [i64; 3]) -> Dda {
+        let mut dda = Dda {
+            cell: [0; 3],
+            step: [0; 3],
+            t_max: [f64::INFINITY; 3],
+            t_delta: [f64::INFINITY; 3],
+            lo,
+            hi,
+        };
+        for a in 0..3 {
+            let p = o[a] + d[a] * t0;
+            let c = ((p / size).floor() as i64).clamp(lo[a], hi[a] - 1);
+            dda.cell[a] = c;
+            if d[a] > 0.0 {
+                dda.step[a] = 1;
+                dda.t_max[a] = ((c + 1) as f64 * size - o[a]) / d[a];
+                dda.t_delta[a] = size / d[a];
+            } else if d[a] < 0.0 {
+                dda.step[a] = -1;
+                dda.t_max[a] = (c as f64 * size - o[a]) / d[a];
+                dda.t_delta[a] = -size / d[a];
+            }
+        }
+        dda
+    }
+
+    /// The ray distance at which the walk leaves the current cell.
+    fn t_exit(&self) -> f64 {
+        self.t_max[0].min(self.t_max[1]).min(self.t_max[2])
+    }
+
+    /// Moves to the next cell; false when that is outside `lo` to `hi`.
+    fn advance(&mut self) -> bool {
+        let t = self.t_max;
+        let axis = if t[0] <= t[1] && t[0] <= t[2] {
+            0
+        } else if t[1] <= t[2] {
+            1
+        } else {
+            2
+        };
+        self.cell[axis] += self.step[axis];
+        self.t_max[axis] += self.t_delta[axis];
+        (0..3).all(|a| self.cell[a] >= self.lo[a] && self.cell[a] < self.hi[a])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ray_against_the_box() {
+        let size = [10.0, 10.0, 10.0];
+        // From outside, along +x through the middle: enters at 5, leaves at 15.
+        let (a, b) = clip([-5.0, 5.0, 5.0], [1.0, 0.0, 0.0], size).unwrap();
+        assert_eq!((a, b), (5.0, 15.0));
+        // From inside: starts at 0.
+        let (a, b) = clip([2.0, 5.0, 5.0], [0.0, 1.0, 0.0], size).unwrap();
+        assert_eq!((a, b), (0.0, 5.0));
+        // Pointing away from the box, passing beside it, and running along a face plane outside.
+        assert!(clip([-5.0, 5.0, 5.0], [-1.0, 0.0, 0.0], size).is_none());
+        assert!(clip([-5.0, 15.0, 5.0], [1.0, 0.0, 0.0], size).is_none());
+        assert!(clip([-1.0, 5.0, 5.0], [0.0, 1.0, 0.0], size).is_none());
+        // A diagonal that clips a corner.
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let (a, b) = clip([-1.0, 5.0, 5.0], [s, -s, 0.0], size).unwrap();
+        assert!((a - 2f64.sqrt()).abs() < 1e-9 && (b - 5.0 * 2f64.sqrt()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn dda_visits_every_cell_in_order() {
+        // From (0.5, 0.5, 0.5) along (1, 1, 0) normalised, in unit cells of a 4 x 4 x 1 grid.
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let mut dda = Dda::new([0.5; 3], [s, s, 0.0], 0.0, 1.0, [0; 3], [4, 4, 1]);
+        let mut seen = vec![dda.cell];
+        while dda.advance() {
+            seen.push(dda.cell);
+        }
+        // The ray hits the corner (1, 1) exactly; the walk goes through x first, then y.
+        assert_eq!(
+            seen,
+            [
+                [0, 0, 0],
+                [1, 0, 0],
+                [1, 1, 0],
+                [2, 1, 0],
+                [2, 2, 0],
+                [3, 2, 0],
+                [3, 3, 0]
+            ]
+        );
+        // A negative direction walks down.
+        let mut dda = Dda::new(
+            [3.5, 0.5, 0.5],
+            [-1.0, 0.0, 0.0],
+            0.0,
+            1.0,
+            [0; 3],
+            [4, 1, 1],
+        );
+        let mut n = 1;
+        assert_eq!(dda.cell, [3, 0, 0]);
+        while dda.advance() {
+            n += 1;
+        }
+        assert_eq!((n, dda.cell[0]), (4, -1));
+    }
+}

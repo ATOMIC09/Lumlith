@@ -6,6 +6,7 @@
 pub mod atlas;
 mod model;
 pub mod sheet;
+pub mod surface;
 
 pub use model::{
     Context, Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry, Shape,

@@ -1,6 +1,6 @@
 # Architecture
 
-How the code is meant to fit together. This file is updated as each crate lands, so it always describes the code as it is. Built so far: `world` (M0 T1), `cli` (M0 T2 onward; depends on `world` and `bedrock` until `project` exists), `bedrock` (M1; pack stack and block textures in M2), `blocks` (M2: face texture types, models of boxes and quads, materials, families, registry keyed by cell and neighbour context, model sheet, texture atlas), `scene` (M3 T1: the voxel bricks of a render box, built through caller-supplied edition rules; `bedrock::scene_cells` holds the Bedrock rules).
+How the code is meant to fit together. This file is updated as each crate lands, so it always describes the code as it is. Built so far: `world` (M0 T1), `cli` (M0 T2 onward; depends on `world` and `bedrock` until `project` exists), `bedrock` (M1; pack stack and block textures in M2), `blocks` (M2: face texture types, models of boxes and quads, materials, families, registry keyed by cell and neighbour context, model sheet, texture atlas), `scene` (M3 T1: the voxel bricks of a render box, built through caller-supplied edition rules; `bedrock::scene_cells` holds the Bedrock rules), `trace` (M3 T2: pinhole camera, brick and cell walk, albedo render to PNG; `blocks::surface` holds the face texture rules shared with the model sheet).
 
 ## Data flow
 
@@ -22,7 +22,7 @@ world source (bedrock, synthetic)
 | `blocks` | Models (boxes and quads), materials with per-part flags, shape families, registry of states, texture atlas | `world` |
 | `stream` | Region scheduler, parallel scan, caches | `world` |
 | `scene` | 3D voxel bricks (8 x 8 x 8) of cell model ids for a render box (top grid, brick pool, model table, checksum), emitter list later | `world`, `blocks` (`stream` later) |
-| `trace` | CPU reference path tracer and the check commands | `scene`, `blocks` |
+| `trace` | CPU reference tracer: camera, brick and cell walk, albedo mode (path mode later), PNG output, the check commands | `scene`, `blocks` |
 | `map` | Column scan, CPU reference map, shading and shadow rules | `stream`, `blocks`, `trace` (icons) |
 | `iso` | Surface scan and mesh (M7) | `stream`, `blocks` |
 | `gpu` | `wgpu` device, path tracer, map and isometric pipelines | `scene`, `map`, `iso` |

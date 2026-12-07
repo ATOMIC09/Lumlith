@@ -11,6 +11,7 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] --size <W>x<H> --mode albedo [--samples <n>] [--seed <n>] [--threads <n>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
@@ -36,6 +37,17 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
                         scene: the render box, max coordinates exclusive; prints the brick counts, the bytes
                         per chunk read and a checksum
   --probe <x>,<y>,<z>   scene: also print the cell at this block (repeat for more)
+                        render: the box is half-open as for scene; the render also takes
+  --camera <x> <y> <z>  render: the eye position in block coordinates
+  --yaw <deg>           render: 0 looks south (+z), 90 west (-x), 180 north (-z), 270 east (+x)
+  --pitch <deg>         render: positive looks down
+  --fov <deg>           render: the vertical field of view, or the horizontal one with --hfov
+  --size <W>x<H>        render: the image size in pixels
+  --mode albedo         render: texture colour of the first surface, no lighting (the only mode so far)
+  --samples <n>         render: samples per pixel (default 1, the pixel centre; more are jittered)
+  --seed <n>            render: the seed of the jitter (default 0)
+  --threads <n>         render: the number of threads (default: all cores)
+                        render writes a PNG (default out/render.png) and prints its checksum
 ";
 
 fn run(args: &[&str]) -> Output {

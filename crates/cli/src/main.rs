@@ -18,6 +18,7 @@ use bedrock::scene_cells::BedrockCells;
 use bedrock::snapshot::{default_snapshot_dir, snapshot_world};
 use blocks::{Context, Registry};
 use scene::{CellModels, RenderBox, Scene};
+use trace::{Camera, Settings, Tracer};
 use world::{BlockState, Chunk, ChunkPos, Dimension, SyntheticWorld, WorldSource};
 
 const USAGE: &str = "\
@@ -29,6 +30,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] --size <W>x<H> --mode albedo [--samples <n>] [--seed <n>] [--threads <n>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
@@ -54,6 +56,17 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         scene: the render box, max coordinates exclusive; prints the brick counts, the bytes
                         per chunk read and a checksum
   --probe <x>,<y>,<z>   scene: also print the cell at this block (repeat for more)
+                        render: the box is half-open as for scene; the render also takes
+  --camera <x> <y> <z>  render: the eye position in block coordinates
+  --yaw <deg>           render: 0 looks south (+z), 90 west (-x), 180 north (-z), 270 east (+x)
+  --pitch <deg>         render: positive looks down
+  --fov <deg>           render: the vertical field of view, or the horizontal one with --hfov
+  --size <W>x<H>        render: the image size in pixels
+  --mode albedo         render: texture colour of the first surface, no lighting (the only mode so far)
+  --samples <n>         render: samples per pixel (default 1, the pixel centre; more are jittered)
+  --seed <n>            render: the seed of the jitter (default 0)
+  --threads <n>         render: the number of threads (default: all cores)
+                        render writes a PNG (default out/render.png) and prints its checksum
 ";
 
 /// The command line after the command word.
@@ -80,6 +93,22 @@ struct Options {
     bbox: Option<(Dimension, [i32; 3], [i32; 3])>,
     /// `--probe` for `scene`, in the order given.
     probes: Vec<[i32; 3]>,
+    /// `--camera` for `render`: the eye.
+    camera: Option<[f64; 3]>,
+    /// `--yaw`, `--pitch` and `--fov` for `render`.
+    yaw: Option<f64>,
+    pitch: Option<f64>,
+    fov: Option<f64>,
+    /// `--hfov` for `render`.
+    hfov: bool,
+    /// `--size` for `render`: width and height.
+    size: Option<(u32, u32)>,
+    /// `--mode` for `render`.
+    mode: Option<String>,
+    /// `--samples`, `--seed` and `--threads` for `render`.
+    samples: Option<u32>,
+    seed: Option<u64>,
+    threads: Option<usize>,
 }
 
 /// The command a command line is parsed for; it decides which options are allowed.
@@ -93,6 +122,7 @@ enum Command {
     Attach,
     Neighbours,
     Scene,
+    Render,
     Packs,
 }
 
@@ -132,13 +162,17 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                     _ => return None,
                 };
             }
-            "--out" if matches!(command, Command::Census | Command::Blocks) => {
+            "--out" if matches!(command, Command::Census | Command::Blocks | Command::Render) => {
                 opts.out = Some(PathBuf::from(iter.next()?));
             }
             "--packs-dir"
                 if matches!(
                     command,
-                    Command::Packs | Command::Blocks | Command::Models | Command::Scene
+                    Command::Packs
+                        | Command::Blocks
+                        | Command::Models
+                        | Command::Scene
+                        | Command::Render
                 ) =>
             {
                 opts.packs_dir = Some(PathBuf::from(iter.next()?));
@@ -152,7 +186,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--limit" if command == Command::Models => {
                 opts.limit = Some(iter.next()?.parse().ok()?);
             }
-            "--box" if command == Command::Scene => {
+            "--box" if matches!(command, Command::Scene | Command::Render) => {
                 let dim = match *iter.next()? {
                     "overworld" => Dimension::Overworld,
                     "nether" => Dimension::Nether,
@@ -175,6 +209,31 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                     return None;
                 }
                 opts.probes.push(p);
+            }
+            "--camera" if command == Command::Render => {
+                let mut p = [0f64; 3];
+                for v in &mut p {
+                    *v = iter.next()?.parse().ok()?;
+                }
+                opts.camera = Some(p);
+            }
+            "--yaw" if command == Command::Render => opts.yaw = Some(iter.next()?.parse().ok()?),
+            "--pitch" if command == Command::Render => {
+                opts.pitch = Some(iter.next()?.parse().ok()?);
+            }
+            "--fov" if command == Command::Render => opts.fov = Some(iter.next()?.parse().ok()?),
+            "--hfov" if command == Command::Render => opts.hfov = true,
+            "--size" if command == Command::Render => {
+                let (w, h) = iter.next()?.split_once('x')?;
+                opts.size = Some((w.parse().ok()?, h.parse().ok()?));
+            }
+            "--mode" if command == Command::Render => opts.mode = Some(iter.next()?.to_string()),
+            "--samples" if command == Command::Render => {
+                opts.samples = Some(iter.next()?.parse().ok()?);
+            }
+            "--seed" if command == Command::Render => opts.seed = Some(iter.next()?.parse().ok()?),
+            "--threads" if command == Command::Render => {
+                opts.threads = Some(iter.next()?.parse().ok()?);
             }
             "--dump" if command == Command::Packs => {
                 opts.dump = Some(iter.next()?.to_string());
@@ -227,6 +286,21 @@ fn main() -> ExitCode {
         ["scene", rest @ ..] => match parse_options(rest, Command::Scene) {
             Some(o) if o.positional.len() == 1 && o.bbox.is_some() => {
                 scene_command(&o.positional[0], &o)
+            }
+            _ => return usage_error(),
+        },
+        ["render", rest @ ..] => match parse_options(rest, Command::Render) {
+            Some(o)
+                if o.positional.len() == 1
+                    && o.bbox.is_some()
+                    && o.camera.is_some()
+                    && o.yaw.is_some()
+                    && o.pitch.is_some()
+                    && o.fov.is_some()
+                    && o.size.is_some()
+                    && o.mode.is_some() =>
+            {
+                render_command(&o.positional[0], &o)
             }
             _ => return usage_error(),
         },
@@ -783,6 +857,95 @@ fn neighbours_command(spec: &str, opts: &Options) -> Result<String, String> {
     let dim = opts.dim.unwrap_or(Dimension::Overworld);
     let result = neighbours::run(world, dim).map_err(|e| e.to_string())?;
     Ok(neighbours::table_text(&result))
+}
+
+/// Builds the text printed by `chunkray render` and writes the image.
+fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
+    let (dim, min, max) = opts.bbox.ok_or("render needs --box")?;
+    let (width, height) = opts.size.ok_or("render needs --size")?;
+    let (eye, yaw, pitch, fov) = opts
+        .camera
+        .zip(opts.yaw)
+        .zip(opts.pitch)
+        .zip(opts.fov)
+        .map(|(((eye, yaw), pitch), fov)| (eye, yaw, pitch, fov))
+        .ok_or("render needs --camera, --yaw, --pitch and --fov")?;
+    if opts.mode.as_deref() != Some("albedo") {
+        return Err("--mode must be albedo (the only mode so far)".to_string());
+    }
+    let camera = Camera {
+        eye,
+        yaw,
+        pitch,
+        fov,
+        horizontal_fov: opts.hfov,
+        width,
+        height,
+    };
+    camera.validate()?;
+    let settings = Settings {
+        samples: opts.samples.unwrap_or(1),
+        seed: opts.seed.unwrap_or(0),
+        threads: opts.threads,
+    };
+    if settings.samples == 0 || settings.threads == Some(0) {
+        return Err("--samples and --threads must be at least 1".to_string());
+    }
+    let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
+    let dir = opts
+        .packs_dir
+        .clone()
+        .or_else(default_packs_dir)
+        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
+    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
+    let opened = open_world(spec, opts)?;
+    let source: &dyn WorldSource = match &opened {
+        OpenWorld::Synthetic(w) => w,
+        OpenWorld::Bedrock(w, _) => w.as_ref(),
+    };
+
+    let mut registry = Registry::new();
+    let mut cells = BedrockCells::new(&stack, &mut registry);
+    let (scene, stats) = scene::build(source, bbox, &mut cells).map_err(|e| e.to_string())?;
+    let keys = atlas::model_image_keys(&registry);
+    let packed = atlas::build_atlas(&stack, &keys);
+    let tracer = Tracer::new(&scene, &registry, &packed.atlas);
+    let result = trace::render(&tracer, &camera, &settings)?;
+
+    let path = opts
+        .out
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("out/render.png"));
+    trace::write_png(&path, &result.image)?;
+    let r = &result.stats;
+    Ok(format!(
+        "scene  non_air_cells {}  bricks_stored {}  fallback_cells {}  build_ms {:.1}
+atlas  {} x {}  images {}  missing {}
+size  {}x{}
+samples  {}
+render_ms  {:.1}
+samples_per_second  {:.0}
+magenta_pixels  {}
+checksum {:016x}
+out  {}
+",
+        stats.non_air_cells,
+        stats.bricks_stored,
+        stats.fallback_cells,
+        stats.build_time.as_secs_f64() * 1000.0,
+        packed.atlas.width,
+        packed.atlas.height,
+        packed.atlas.ids.len(),
+        packed.missing.len(),
+        r.width,
+        r.height,
+        r.samples,
+        r.render_time.as_secs_f64() * 1000.0,
+        r.samples_per_second,
+        r.magenta_pixels,
+        r.checksum,
+        path.display(),
+    ))
 }
 
 /// Builds the text printed by `chunkray scene`.
