@@ -58,3 +58,5 @@ All NBT in the database and `level.dat` is little-endian.
 ## Census target (from the trial, decision 10)
 
 All dimensions of big-town: 1.70 billion non-air blocks in 3,629 block states. Which layers the trial counted is not recorded; our census prints layer 0 and layer 1 separately so the number can be matched.
+
+Result (M1 T7, decision 35): layer 0 holds 1,702,309,383 non-air blocks (the trial's 1.70 billion is layer 0), layer 1 1,016,921. Distinct states: 3,736 (the trial's 3,629 came from 34 fewer sub-chunks and some older record versions).

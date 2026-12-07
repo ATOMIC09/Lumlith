@@ -15,11 +15,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M1 T4 done: `bedrock::key` (chunk key parser with the guards), `BedrockWorld` (per-dimension chunk index with record locations, `WorldSource` listing and bounds; `read_chunk` returns `Unsupported` until T5), `chunkray info <folder>`. Decision 32.
 - M1 T5 done: `bedrock::subchunk::decode_subchunk`, `BedrockWorld::read_chunk_checked` (and `read_chunk`), `BedrockWorld::for_each_subchunk` (parallel stream of live sub-chunks). Decision 33. Open question: 4-chunks has 1 bedrock cell above local y 4 in a bottom section (big-town has 0); probably placed in the world, not checked.
 - M1 T6 done: `bedrock::discover` (worlds folders, `list_worlds`), `bedrock::snapshot` (`snapshot_world`), `chunkray worlds [--worlds-dir]`, `chunkray info <path or folder id> [--worlds-dir] [--snapshot-dir]` with a `source` line. Decision 34. `chunkray worlds` on this machine found 10 worlds (names not recorded here). Not yet tried: `info` on a real game world (it would write a snapshot under `%LOCALAPPDATA%\ChunkRay\snapshots`).
+- M1 T7 done: `bedrock::census`, `chunkray census <world> [--dim] [--out]`. big-town all dimensions: 1,702,309,383 non-air (layer 0) + 1,016,921 (layer 1), 3,736 states, 1.9 s; second run gives the same table bytes. Decision 35 explains the gap to the trial's 3,629 states. **M1 is complete pending the user's OK** on the census proof and on 3,736 as the new state reference.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M1 T7 census** (see `plan.md`); its output on big-town is the M1 proof. Wait for the user's go.
+**M1 review by the user** (census proof, decision 35). Then plan M2 in detail (blocks and materials from the installed game), as `plan.md` says. Wait for the user's go.
 
 1. Write the task prompt from `plan.md` and the research notes; spawn the `coder` agent (prompts are not shown first, decision 26).
 2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
@@ -57,4 +58,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M1 T5 sub-chunk decoding | `ddfb1f4` | All 494,622 big-town sub-chunks decode with 0 errors in 1.1 s (all dimensions); 452,477 one layer, 42,145 two; bedrock in bottom sections only at y -64..-60; test-blocks stair at x 0, y -60, z 7; manifests unchanged |
 | M1 T5 review | `26d7493` | Decision 33 |
 | M1 T6 discovery and snapshot | `9b8b759` | Snapshot copy tested on a temporary copy of test-blocks (same chunk lines as in place); `chunkray worlds` lists 10 worlds here, no paths printed |
-| M1 T6 review | this commit | Decision 34 |
+| M1 T6 review | `dd0b556` | Decision 34 |
+| M1 T7 census | `6f4c086` | big-town 494,622 sub-chunks, 0 bad, 1,702,309,383 + 1,016,921 non-air, 3,736 states, 1.9 s; overworld 1.8 s; same table bytes twice; manifests unchanged |
+| M1 T7 review | this commit | Decision 35 (gap to the trial's 3,629 states explained) |
