@@ -30,11 +30,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M2 T11 done: torches, buttons, pressure plates, levers, tripwire hooks, doors, trapdoors, coral wall fans; every holding side taken from `chunkray attach` tables; fences and gates `Cutout`; pane post sides use the glass texture. big-town: real models 3,202 states, 99.99%; fallback only Special (mixed) and SignBanner: 533 states, 185,665 blocks. Decision 48. Unchecked until M3: which of the two sides a closed door sits on; torch and lever tilt.
 - M2 T12 done: `blocks::atlas` (`AtlasBuilder`, `Atlas` with ids, places, mip levels, 4 px edge borders), `bedrock::atlas` (collects every face image of the registry's models, strips cut to their first flipbook frame), `chunkray blocks` prints the atlas and the M2 proof line and writes `out/atlas-<world>-<dim>.png` and `out/fallback-<world>-<dim>.tsv`. big-town: atlas 512 x 1024, 610 textures, 5 mip levels, 0 missing textures; fallback 533 states (428 Special, 105 SignBanner), 185,665 blocks, 0.01%. Decision 49. **M2 is complete and accepted by the user (decision 50).** Note for later families: models built from neighbour contexts are not walked for the atlas; today they use the same images as their context-0 forms.
 - M3 research done: `docs/research/m3-tracer.md` (trial facts, the six named 4-chunks screenshots with their cameras, open M2 checks as acceptance checks, design of `scene` and `trace`). M3 tasks T1 to T13 proposed in `plan.md`, waiting for the user's go. The numeric biome id table is deferred to M4 (decision 51). Open: optional extra screenshots. 4-chunks still has 61 fallback states (601 blocks: pistons, observers, dispensers, hoppers, repeaters, comparators, beds, a sign), handled in T3 to T5.
+- M3 plan agreed (decision 52). M3 T1 done: crate `scene` (render box, 8 x 8 x 8 bricks of `u16` scene ids, `CellRules`/`CellModels`, checksum), `bedrock::scene_cells`, `chunkray scene <world> --box <dim> x0 y0 z0 x1 y1 z1 [--probe x,y,z]` (max exclusive). 4-chunks box `-128 -64 -128 240 -16 352`: 394,024 non-air cells, checksum `8b5611a2771db431`; big-town 512 box: 68 KB per chunk, 0.6 s. Decision 53.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M3 T1 scene bricks**, after the user agrees the M3 task list (log the agreement as a decision, as 28 and 37).
+**M3 T2 camera and albedo render** (plan.md), after the user's go. Views a to f and their cameras are in `docs/research/m3-tracer.md`.
 
 1. Write the task prompt from `plan.md` and `docs/research/m3-tracer.md`; spawn the `coder` agent (prompts are not shown first, decision 26).
 2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
@@ -102,4 +103,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M2 T12 atlas and proof | `acc8e6a` | big-town: atlas 512 x 1024, 610 textures, 5 levels, 0 missing; fallback 533 states, 185,665 blocks (0.01%); atlas PNG and all tables identical on a second run; manifests unchanged |
 | M2 T12 review | `0f5b5da` | Decision 49; M2 complete, awaiting acceptance |
 | M2 accepted | `32cc435` | Decision 50 |
-| M3 research | this commit | Trial facts, screenshot cameras, open checks, design; M3 tasks T1 to T13 proposed |
+| M3 research | `b19496c` | Trial facts, screenshot cameras, open checks, design; M3 tasks T1 to T13 proposed |
+| M3 T1 scene bricks | `7bf3f15` | 4-chunks 394,024 non-air cells, 1,593 stored bricks, same checksum twice; big-town 512 box 68,004 bytes per chunk, 0.6 s; workspace tests, clippy, deny ok; manifests unchanged |
+| M3 T1 review | this commit | Decisions 52 and 53 |
