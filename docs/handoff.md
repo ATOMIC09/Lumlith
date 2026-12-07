@@ -9,11 +9,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M0 T2 done: crate `cli`, binary `chunkray`, `info <world>` (3 integration tests). Decisions 26 and 27. **M0 is complete**; its proof is `chunkray info synthetic:demo`.
 - Other files: `CLAUDE.md` (rules), `docs/brief.md`, `docs/decisions.md`, `docs/method.md`, `.claude/agents/coder.md` (Sonnet), `.claude/settings.json` (no attribution lines), `LICENSE` (AGPLv3).
 - M1 research done: `docs/research/bedrock-database.md`, `docs/research/bedrock-chunks.md` (checked on the test data). M1 tasks T1 to T7 in `docs/plan.md` agreed by the user (decision 28).
+- M1 T1 done: crate `bedrock` with `nbt` (value tree `Tag`, `read_root`, fast `read_block_state`) and `level` (`LevelDat`: storage version, level name). 21 unit tests plus a big-town test (needs `CHUNKRAY_DATA`). Decision 29.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M1 T1 NBT and `level.dat`**. The M1 task list is agreed; the user gives the go at the start of the session.
+**M1 T2 table files and manifest** (see `plan.md`; new dependency `flate2`). Wait for the user's go.
 
 1. Write the task prompt from `plan.md` and the research notes; spawn the `coder` agent (prompts are not shown first, decision 26).
 2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
@@ -26,6 +27,7 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 - Check the toolchain: `rustc --version`, `cargo deny --version` (if missing: `cargo install cargo-deny --locked`).
 - Set `CHUNKRAY_DATA` to the test data folder (decision 18) and check its manifests (decision 10) before the first task that reads a world.
 - Coder agents: subagent type `coder`. A new or changed agent file is only loaded by a new session.
+- If coder tool calls fail with "auto mode classifier gave no verdict", auto mode's server check is down: ask the user to switch to accept-edits mode, then resume the coder.
 
 ## Task log
 
@@ -37,5 +39,7 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M0 T1 workspace and `world` | `16375ec` | 12 tests pass (block counts 536,064 / 43,008 / 2,560, layer 1: 16), `cargo deny check` ok |
 | M0 T1 review | `9c2cd8d` | Decisions 22 to 25 |
 | M0 T2 `cli` | `614a483` | `chunkray info synthetic:demo` prints 21 chunks; errors exit 1; `cargo deny check` ok |
-| M1 research | this commit | Database and chunk formats checked on test data; M1 tasks proposed |
-| M1 plan agreed | this commit | Decision 28 |
+| M1 research | `6a574e0` | Database and chunk formats checked on test data; M1 tasks proposed |
+| M1 plan agreed | `a38ccec` | Decision 28 |
+| M1 T1 NBT and `level.dat` | `27e09a5` | 21 unit tests; big-town `level.dat` storage version 10, 117 top-level tags, `LevelName` matches `levelname.txt`; `cargo deny check` ok; manifest unchanged |
+| M1 T1 review | this commit | Decision 29 |
