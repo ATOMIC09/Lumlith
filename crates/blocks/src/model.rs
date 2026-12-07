@@ -282,11 +282,13 @@ impl Family {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ModelId(pub u32);
 
-/// Every model built so far, one per distinct block state.
+/// Every model built so far: one per distinct block state, and one per distinct cell pair.
 #[derive(Debug, Default)]
 pub struct Registry {
     models: Vec<(Family, Model)>,
     ids: HashMap<BlockState, ModelId>,
+    /// Combined models of two-layer cells, keyed by the one-state models of the two layers.
+    pairs: HashMap<(ModelId, ModelId), ModelId>,
 }
 
 impl Registry {
@@ -307,6 +309,39 @@ impl Registry {
         let id = ModelId(u32::try_from(self.models.len()).expect("fewer than 2^32 models"));
         self.models.push(build(state));
         self.ids.insert(state.clone(), id);
+        id
+    }
+
+    /// The model id of a cell: layer 0 alone when layer 1 is `None` or air, else one model made
+    /// of the parts of layer 0 followed by the parts of layer 1, built once per distinct pair.
+    ///
+    /// The combined model is a fallback when either layer's model is one; its family is layer 0's.
+    pub fn cell(
+        &mut self,
+        layer0: &BlockState,
+        layer1: Option<&BlockState>,
+        mut build: impl FnMut(&BlockState) -> (Family, Model),
+    ) -> ModelId {
+        let first = self.model(layer0, &mut build);
+        let Some(layer1) = layer1.filter(|s| !s.is_air()) else {
+            return first;
+        };
+        let second = self.model(layer1, &mut build);
+        if let Some(&id) = self.pairs.get(&(first, second)) {
+            return id;
+        }
+        let (family, a) = &self.models[first.0 as usize];
+        let (_, b) = &self.models[second.0 as usize];
+        let mut parts = a.parts.clone();
+        parts.extend(b.parts.iter().cloned());
+        let combined = Model {
+            parts,
+            fallback: a.fallback || b.fallback,
+        };
+        let family = *family;
+        let id = ModelId(u32::try_from(self.models.len()).expect("fewer than 2^32 models"));
+        self.models.push((family, combined));
+        self.pairs.insert((first, second), id);
         id
     }
 
@@ -417,5 +452,60 @@ mod tests {
         assert_eq!(reg.family(id3), Family::Air);
         assert!(reg.get(id1).fallback);
         assert!(reg.get(id3).parts.is_empty());
+    }
+
+    #[test]
+    fn cell_combines_layers_once_per_pair() {
+        let mut reg = Registry::new();
+        let water = BlockState::new("minecraft:water", vec![]);
+        let stone = BlockState::new("minecraft:stone", vec![]);
+        let grass = BlockState::new("minecraft:grass", vec![]);
+        let air = BlockState::new("minecraft:air", vec![]);
+        let calls = std::cell::Cell::new(0);
+        let mut build = |s: &BlockState| {
+            calls.set(calls.get() + 1);
+            match s.name.as_str() {
+                "minecraft:water" => (
+                    Family::Liquid,
+                    Model::cube(faces(), Material::plain(Opacity::Blend)),
+                ),
+                "minecraft:stone" => (
+                    Family::Cube,
+                    Model::cube(faces(), Material::plain(Opacity::Opaque)),
+                ),
+                "minecraft:air" => (Family::Air, Model::air()),
+                _ => (Family::CrossPlant, Model::fallback()),
+            }
+        };
+        let one = reg.model(&stone, build);
+        // Layer 1 None or air: the one-state id.
+        assert_eq!(reg.cell(&stone, None, &mut build), one);
+        assert_eq!(reg.cell(&stone, Some(&air), &mut build), one);
+        assert_eq!(reg.len(), 1);
+
+        // A pair: the parts of layer 0, then those of layer 1; the family is layer 0's.
+        let pair = reg.cell(&stone, Some(&water), &mut build);
+        assert_ne!(pair, one);
+        assert_eq!(reg.family(pair), Family::Cube);
+        let m = reg.get(pair);
+        assert!(!m.fallback);
+        assert_eq!(m.parts.len(), 2);
+        assert_eq!(m.parts[0].material.opacity, Opacity::Opaque);
+        assert_eq!(m.parts[1].material.opacity, Opacity::Blend);
+        // The reverse order is another pair.
+        let rev = reg.cell(&water, Some(&stone), &mut build);
+        assert_ne!(rev, pair);
+        assert_eq!(reg.get(rev).parts[0].material.opacity, Opacity::Blend);
+        assert_eq!(reg.family(rev), Family::Liquid);
+
+        // A fallback in either layer makes the pair a fallback.
+        let a = reg.cell(&stone, Some(&grass), &mut build);
+        let b = reg.cell(&grass, Some(&stone), &mut build);
+        assert!(reg.get(a).fallback && reg.get(b).fallback);
+
+        // The same pair again: the same id, nothing built, no new model.
+        let before = (calls.get(), reg.len());
+        assert_eq!(reg.cell(&stone, Some(&water), &mut build), pair);
+        assert_eq!((calls.get(), reg.len()), before);
     }
 }

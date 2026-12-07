@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use bedrock::BedrockWorld;
 use bedrock::census;
-use bedrock::models::{coverage, summarize, table_text};
+use bedrock::models::{
+    coverage, pair_rows, pairs_table_text, summarize, summarize_pairs, table_text,
+};
 use bedrock::packs::PackStack;
 use blocks::Family;
 use world::WorldSource;
@@ -43,7 +45,7 @@ fn big_town_models() {
     assert_eq!((s.error_states, s.error_blocks), (0, 0));
     assert_eq!(s.real_states + s.fallback_states, rows.len() - 1);
     assert_eq!(s.real_blocks + s.fallback_blocks, s.non_air_blocks);
-    // Real models are exactly the Cube and Leaves states.
+    // Real models: Cube, Leaves, Liquid, SnowLayer, Carpet, and path and farmland.
     let totals = |family: Family| {
         s.families
             .iter()
@@ -52,10 +54,24 @@ fn big_town_models() {
     };
     assert_eq!(totals(Family::Leaves), Some((29, 8_084_933, 0)));
     assert_eq!(totals(Family::Cube), Some((475, 1_628_792_672, 0)));
-    assert_eq!(s.real_blocks, 1_636_877_605);
+    assert_eq!(s.real_blocks, 1_698_456_618);
     let share = s.real_blocks as f64 * 100.0 / s.non_air_blocks as f64;
-    assert_eq!(format!("{share:.2}"), "96.10");
+    assert_eq!(format!("{share:.2}"), "99.71");
     assert_eq!(totals(Family::Liquid).map(|t| t.1), Some(60_863_760));
+    assert_eq!(totals(Family::Liquid), Some((62, 60_863_760, 0)));
+    assert_eq!(totals(Family::SnowLayer), Some((9, 626_492, 0)));
+    assert_eq!(totals(Family::Carpet), Some((55, 55_730, 0)));
+    // Path and farmland are real; the rest of Special is not, so the family is mixed.
+    let special = totals(Family::Special).unwrap();
+    assert!(special.2 > 0 && special.2 < special.0);
+    let blocks_of = |name: &str| -> u64 {
+        rows.iter()
+            .filter(|r| r.state.starts_with(&format!("minecraft:{name}")) && !r.fallback)
+            .map(|r| r.blocks)
+            .sum()
+    };
+    assert_eq!(blocks_of("grass_path"), 28_065);
+    assert_eq!(blocks_of("farmland"), 4_966);
     assert_eq!(totals(Family::CrossPlant).map(|t| t.1), Some(2_751_291));
     // The three old stone slab names contain "slab", so the slab rule takes them first.
     assert_eq!(totals(Family::Unknown), None);
@@ -64,4 +80,21 @@ fn big_town_models() {
     // A second build gives the same table.
     let again = coverage(&stack, &result);
     assert_eq!(table_text(&rows), table_text(&again));
+
+    // Cell pairs: layer 1 is mostly water.
+    let dims = world.dimensions();
+    let pairs = census::pairs(&world, &dims).unwrap();
+    let pair_table = pair_rows(&stack, &pairs);
+    let ps = summarize_pairs(&pair_table);
+    println!("{ps:#?}");
+    assert_eq!(ps.cells, 1_016_921);
+    assert_eq!(ps.cells, result.non_air(1));
+    assert_eq!(ps.pairs, pairs.len());
+    assert_eq!(ps.real_pairs + ps.fallback_pairs, ps.pairs);
+    assert_eq!(ps.real_cells + ps.fallback_cells, ps.cells);
+    // Plants in layer 1 stay fallback until their shapes exist.
+    assert!(ps.fallback_pairs > 0);
+    assert!(pairs.windows(2).all(|w| w[0].cells >= w[1].cells));
+    let again = pair_rows(&stack, &census::pairs(&world, &dims).unwrap());
+    assert_eq!(pairs_table_text(&pair_table), pairs_table_text(&again));
 }

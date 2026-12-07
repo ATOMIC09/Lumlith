@@ -27,6 +27,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
                         blocks: the texture table (default: out/textures-<world>-<dim>.tsv);
                         blocks also writes the model table out/blocks-<world>-<dim>.tsv
+                        and the cell pair table out/pairs-<world>-<dim>.tsv
   --packs-dir <dir>     packs, blocks, models: the game's resource packs folder (default: the game's own folder)
   --family <f>          models: draw the states of this family (default: cube)
   --name <block name>   models: draw all states of this block name instead (with or without minecraft:)
@@ -449,6 +450,12 @@ fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
     std::fs::create_dir_all("out").map_err(|e| format!("out: {e}"))?;
     std::fs::write(&blocks_path, models::table_text(&model_rows))
         .map_err(|e| format!("{}: {e}", blocks_path.display()))?;
+    let pair_counts = census::pairs(world, &dims).map_err(|e| e.to_string())?;
+    let pair_rows = models::pair_rows(&stack, &pair_counts);
+    let pairs_path =
+        PathBuf::from("out").join(format!("pairs-{}-{}.tsv", folder_name(spec), opts.dim_name));
+    std::fs::write(&pairs_path, models::pairs_table_text(&pair_rows))
+        .map_err(|e| format!("{}: {e}", pairs_path.display()))?;
 
     let dim_names: Vec<&str> = dims.iter().map(|d| dimension_name(*d)).collect();
     let mut out = format!("world  {spec}\n");
@@ -485,7 +492,44 @@ fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
         }
     }
     out.push_str(&models_text(&model_rows, &ms));
+    out.push_str(&pairs_text(&pair_rows, &pairs_path));
     Ok(out)
+}
+
+/// The cell pair part of the `blocks` output: totals and the 10 pairs with most cells.
+fn pairs_text(rows: &[models::PairRow], path: &Path) -> String {
+    let s = models::summarize_pairs(rows);
+    let mut out = format!(
+        "cell pairs  {} distinct, {} cells
+",
+        s.pairs, s.cells
+    );
+    out.push_str(&format!(
+        "pairs with a real model  {} pairs, {} cells
+",
+        s.real_pairs, s.real_cells
+    ));
+    out.push_str(&format!(
+        "pairs with a fallback  {} pairs, {} cells
+",
+        s.fallback_pairs, s.fallback_cells
+    ));
+    out.push_str(&format!(
+        "pairs table  {}
+",
+        path.display()
+    ));
+    for r in rows.iter().take(10) {
+        out.push_str(&format!(
+            "pair  {}  {}  {} cells  {}
+",
+            r.layer0,
+            r.layer1,
+            r.cells,
+            if r.fallback { "fallback" } else { "model" }
+        ));
+    }
+    out
 }
 
 /// The model part of the `blocks` output: totals, one line per family, the biggest fallbacks.

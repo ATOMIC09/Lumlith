@@ -1,5 +1,6 @@
 //! Families and models of Bedrock block states: which shape family a block name belongs to, and
-//! the model of a state in the families that are built so far (cubes and leaves).
+//! the model of a state in the families that are built so far (cubes, leaves, liquids, snow
+//! layers, carpets, paths and farmland).
 //!
 //! Every other family gets the fallback model until its shapes are written.
 //!
@@ -12,12 +13,13 @@ use std::collections::{BTreeMap, HashMap};
 
 use blocks::sheet::{Texture, View, draw_model};
 use blocks::{
-    Face, Family, Material, Model, ModelFace, ModelId, Opacity, Registry, TextureVariant, Tint,
+    Face, Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry,
+    TextureVariant, Tint,
 };
 use world::{BlockState, PropValue};
 
 use crate::blockdata::{ResolvedBlock, TextureError, block_entry};
-use crate::census::{Census, state_text};
+use crate::census::{Census, PairCount, state_text};
 use crate::packs::PackStack;
 use crate::packs::RgbaImage;
 
@@ -289,7 +291,7 @@ pub struct Built {
     pub family: Family,
     /// The model (the fallback when the family is not built yet or the textures failed).
     pub model: Model,
-    /// True when a Cube or Leaves state fell back because its textures failed to resolve.
+    /// True when a state of a built family fell back because its textures failed to resolve.
     pub error: bool,
 }
 
@@ -339,7 +341,29 @@ pub fn build_with(
                 },
             }
         }
+        Family::Liquid | Family::SnowLayer | Family::Carpet => {
+            shaped(family, shaped_model(resolve, name, family, state))
+        }
+        Family::Special if matches!(name, "farmland" | "grass_path") => {
+            shaped(family, shaped_model(resolve, name, family, state))
+        }
         _ => ok(family, Model::fallback()),
+    }
+}
+
+/// The result of a low-box family: the model, or the fallback with the error flag.
+fn shaped(family: Family, model: Option<Model>) -> Built {
+    match model {
+        Some(model) => Built {
+            family,
+            model,
+            error: false,
+        },
+        None => Built {
+            family,
+            model: Model::fallback(),
+            error: true,
+        },
     }
 }
 
@@ -496,6 +520,149 @@ fn solid_model(
     Some(Model::cube(faces, Material::plain(opacity)))
 }
 
+/// An Int property, or `default` when it is missing or not an Int.
+fn int_property(state: &BlockState, key: &str, default: i32) -> i32 {
+    match property(state, key) {
+        Some(PropValue::Int(n)) => *n,
+        _ => default,
+    }
+}
+
+/// The model of a liquid, snow layer, carpet, path or farmland state; `None` when its textures
+/// fail to resolve.
+fn shaped_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    name: &str,
+    family: Family,
+    state: &BlockState,
+) -> Option<Model> {
+    let opaque = Material::plain(Opacity::Opaque);
+    let own_culls = Face::ALL.map(Some);
+    match family {
+        Family::Liquid => {
+            // A bubble column is drawn as still water: its own textures are bubble animations.
+            let bubbles = name == "bubble_column";
+            let name = if bubbles { "water" } else { name };
+            let depth = if bubbles {
+                0
+            } else {
+                int_property(state, "liquid_depth", 0).clamp(0, 15)
+            };
+            let height = liquid_height(depth);
+            let mut culls = own_culls;
+            // A surface below the top of the cell is never hidden by the block above.
+            if height < 16.0 {
+                culls[Face::Up.index()] = None;
+            }
+            let lava = name.contains("lava");
+            let (material, tint) = if lava {
+                (
+                    Material {
+                        opacity: Opacity::Opaque,
+                        emission: 0.0,
+                        medium: Medium::Lava,
+                    },
+                    Tint::None,
+                )
+            } else {
+                (
+                    Material {
+                        opacity: Opacity::Blend,
+                        emission: 0.0,
+                        medium: Medium::Water,
+                    },
+                    Tint::Water,
+                )
+            };
+            let entry = resolve(name).ok()?;
+            low_box(name, &entry, height, culls, material, 0, Some(tint))
+        }
+        Family::SnowLayer => {
+            let layers = int_property(state, "height", 0).clamp(0, 7);
+            let mut culls = own_culls;
+            if layers < 7 {
+                culls[Face::Up.index()] = None;
+            }
+            let entry = resolve(name).ok()?;
+            let height = 2.0 * (layers + 1) as f32;
+            low_box(name, &entry, height, culls, opaque, 0, None)
+        }
+        Family::Carpet => {
+            let mut culls = [None; 6];
+            culls[Face::Down.index()] = Some(Face::Down);
+            let entry = resolve(name).ok()?;
+            low_box(name, &entry, 1.0, culls, opaque, 0, None)
+        }
+        _ => {
+            // Path and farmland.
+            let mut culls = own_culls;
+            culls[Face::Up.index()] = None;
+            // The first variant of the top is the wet one.
+            let up_variant =
+                if name == "farmland" && int_property(state, "moisturized_amount", 0) != 7 {
+                    1
+                } else {
+                    0
+                };
+            let entry = resolve(name).ok()?;
+            low_box(name, &entry, 15.0, culls, opaque, up_variant, None)
+        }
+    }
+}
+
+/// The height in 1/16 block of a liquid with this `liquid_depth` (0 to 15): a falling liquid (8 to
+/// 15) fills the cell; otherwise a source (0) is highest and depth 7 is lowest.
+fn liquid_height(depth: i32) -> f32 {
+    if depth >= 8 {
+        16.0
+    } else {
+        16.0 * (8 - depth) as f32 / 9.0
+    }
+}
+
+/// One box from the floor of the cell up to `height`, with the textures of `entry`.
+///
+/// `culls` is the cull direction of each face. `up_variant` picks the variant of the Up texture
+/// (the first when it does not exist; other faces use the first). `tint` replaces the tint rule
+/// of the texture when given. Side faces show the part of the image that matches the box.
+fn low_box(
+    name: &str,
+    entry: &ResolvedBlock,
+    height: f32,
+    culls: [Option<Face>; 6],
+    material: Material,
+    up_variant: usize,
+    tint: Option<Tint>,
+) -> Option<Model> {
+    let mut faces = Vec::with_capacity(6);
+    for face in Face::ALL {
+        let texture = entry.textures.face(face);
+        let index = if face == Face::Up { up_variant } else { 0 };
+        let variant = texture
+            .variants
+            .get(index)
+            .or_else(|| texture.variants.first())?;
+        let mut f = ModelFace::new(variant.image.clone());
+        f.overlay = variant.overlay;
+        f.tint = tint.unwrap_or_else(|| cube_tint(name, face, variant));
+        f.isotropic = texture.isotropic;
+        f.cull = culls[face.index()];
+        if !matches!(face, Face::Up | Face::Down) {
+            f.uv = [0.0, 16.0 - height, 16.0, 16.0];
+        }
+        faces.push(Some(f));
+    }
+    Some(Model {
+        parts: vec![Part {
+            min: [0.0; 3],
+            max: [16.0, height, 16.0],
+            faces: faces.try_into().ok()?,
+            material,
+        }],
+        fallback: false,
+    })
+}
+
 /// One census state with its model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StateRow {
@@ -507,7 +674,7 @@ pub struct StateRow {
     pub family: Family,
     /// True when the model is the fallback.
     pub fallback: bool,
-    /// True when a Cube or Leaves state failed to get its textures.
+    /// True when a state of a built family failed to get its textures.
     pub error: bool,
     /// The model id in the registry used by the run.
     pub model: ModelId,
@@ -594,7 +761,7 @@ pub struct Summary {
     pub fallback_states: usize,
     /// Blocks with the fallback model.
     pub fallback_blocks: u64,
-    /// Cube or Leaves states whose textures failed.
+    /// States of built families whose textures failed.
     pub error_states: usize,
     /// Blocks of those states.
     pub error_blocks: u64,
@@ -662,6 +829,98 @@ pub fn table_text(rows: &[StateRow]) -> String {
             r.state,
             r.blocks,
             r.family.name(),
+            if r.fallback { "fallback" } else { "model" }
+        ));
+    }
+    out
+}
+
+/// One cell pair with the kind of its combined model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairRow {
+    /// The layer-0 state as text.
+    pub layer0: String,
+    /// The layer-1 state as text.
+    pub layer1: String,
+    /// Cells with this pair.
+    pub cells: u64,
+    /// True when the combined model is the fallback.
+    pub fallback: bool,
+}
+
+/// Builds the combined model of every pair, in the order given.
+pub fn pair_rows(stack: &PackStack, pairs: &[PairCount]) -> Vec<PairRow> {
+    pair_rows_with(&|name| block_entry(stack, name), pairs)
+}
+
+/// Like [`pair_rows`] over any texture lookup.
+pub fn pair_rows_with(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    pairs: &[PairCount],
+) -> Vec<PairRow> {
+    let mut registry = Registry::new();
+    pairs
+        .iter()
+        .map(|p| {
+            let id = registry.cell(&p.layer0, Some(&p.layer1), |state| {
+                let built = build_with(resolve, state);
+                (built.family, built.model)
+            });
+            PairRow {
+                layer0: state_text(&p.layer0),
+                layer1: state_text(&p.layer1),
+                cells: p.cells,
+                fallback: registry.get(id).fallback,
+            }
+        })
+        .collect()
+}
+
+/// The counts of a list of pair rows.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PairSummary {
+    /// Distinct pairs.
+    pub pairs: usize,
+    /// Cells with a pair.
+    pub cells: u64,
+    /// Pairs with a real combined model.
+    pub real_pairs: usize,
+    /// Cells of those pairs.
+    pub real_cells: u64,
+    /// Pairs with the fallback.
+    pub fallback_pairs: usize,
+    /// Cells of those pairs.
+    pub fallback_cells: u64,
+}
+
+/// Counts pair rows.
+pub fn summarize_pairs(rows: &[PairRow]) -> PairSummary {
+    let mut s = PairSummary::default();
+    for r in rows {
+        s.pairs += 1;
+        s.cells += r.cells;
+        if r.fallback {
+            s.fallback_pairs += 1;
+            s.fallback_cells += r.cells;
+        } else {
+            s.real_pairs += 1;
+            s.real_cells += r.cells;
+        }
+    }
+    s
+}
+
+/// The tab-separated pair table: a header, then one line per row in the order given.
+///
+/// Columns: layer 0, layer 1, cells, `model` or `fallback`.
+pub fn pairs_table_text(rows: &[PairRow]) -> String {
+    let mut out = String::from("layer0\tlayer1\tcells\tkind\n");
+    for r in rows {
+        out.push_str(&format!(
+            "{}\t{}\t{}\t{}\n",
+            r.layer0,
+            r.layer1,
+            r.cells,
             if r.fallback { "fallback" } else { "model" }
         ));
     }
@@ -826,6 +1085,7 @@ fn blend_onto(dst: &mut [u8], width: u32, tile: &[u8], x0: u32, y0: u32) {
 mod tests {
     use super::*;
     use crate::blockdata::{FaceForm, Resolution};
+    use crate::census::PairCount;
     use crate::census::StateCount;
     use blocks::{BlockTextures, FaceTexture, Rgb};
 
@@ -1257,6 +1517,233 @@ mod tests {
              minecraft:broken\t4\tcube\tfallback\n\
              minecraft:oak_leaves\t3\tleaves\tmodel\n"
         );
+    }
+
+    fn depth(n: i32) -> BlockState {
+        st("water", vec![("liquid_depth", PropValue::Int(n))])
+    }
+
+    /// The single part of a built model.
+    fn part(built: &Built) -> &Part {
+        assert!(!built.model.fallback);
+        assert_eq!(built.model.parts.len(), 1);
+        &built.model.parts[0]
+    }
+
+    fn face_of(p: &Part, face: Face) -> &ModelFace {
+        p.faces[face.index()].as_ref().unwrap()
+    }
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-4
+    }
+
+    #[test]
+    fn liquid_heights() {
+        let height = |n: i32| {
+            let b = build(&depth(n), entry(IMAGES));
+            assert_eq!(b.family, Family::Liquid);
+            let p = part(&b);
+            assert_eq!(p.min, [0.0; 3]);
+            assert_eq!(p.max[0], 16.0);
+            assert_eq!(p.max[2], 16.0);
+            p.max[1]
+        };
+        assert!(near(height(0), 128.0 / 9.0));
+        assert!(near(height(3), 80.0 / 9.0));
+        assert!(near(height(7), 16.0 / 9.0));
+        assert_eq!(height(8), 16.0);
+        assert_eq!(height(15), 16.0);
+        // No property: a source.
+        let b = build(&st("water", vec![]), entry(IMAGES));
+        assert!(near(part(&b).max[1], 128.0 / 9.0));
+    }
+
+    #[test]
+    fn liquid_faces_cull_and_uv() {
+        let low = build(&depth(3), entry(IMAGES));
+        let p = part(&low);
+        assert_eq!(face_of(p, Face::Up).cull, None);
+        for face in [Face::Down, Face::North, Face::South, Face::East, Face::West] {
+            assert_eq!(face_of(p, face).cull, Some(face), "{face:?}");
+        }
+        assert_eq!(face_of(p, Face::Up).uv, [0.0, 0.0, 16.0, 16.0]);
+        assert_eq!(face_of(p, Face::Down).uv, [0.0, 0.0, 16.0, 16.0]);
+        let h = p.max[1];
+        assert_eq!(face_of(p, Face::North).uv, [0.0, 16.0 - h, 16.0, 16.0]);
+
+        let full = build(&depth(8), entry(IMAGES));
+        assert_eq!(face_of(part(&full), Face::Up).cull, Some(Face::Up));
+        assert_eq!(face_of(part(&full), Face::East).uv, [0.0, 0.0, 16.0, 16.0]);
+    }
+
+    #[test]
+    fn water_and_lava_materials() {
+        for name in ["water", "flowing_water"] {
+            let b = build(&st(name, vec![]), entry(IMAGES));
+            let p = part(&b);
+            assert_eq!(p.material.opacity, Opacity::Blend, "{name}");
+            assert_eq!(p.material.medium, Medium::Water, "{name}");
+            assert_eq!(p.material.emission, 0.0);
+            assert!(p.faces.iter().flatten().all(|f| f.tint == Tint::Water));
+        }
+        for name in ["lava", "flowing_lava"] {
+            let b = build(&st(name, vec![]), entry(IMAGES));
+            let p = part(&b);
+            assert_eq!(p.material.opacity, Opacity::Opaque, "{name}");
+            assert_eq!(p.material.medium, Medium::Lava, "{name}");
+            assert_eq!(p.material.emission, 0.0);
+            assert!(p.faces.iter().flatten().all(|f| f.tint == Tint::None));
+        }
+    }
+
+    #[test]
+    fn bubble_column_is_still_water() {
+        // Only water has textures; bubble_column must not be looked up.
+        let resolve = |name: &str| {
+            assert_eq!(name, "water");
+            Ok(entry(IMAGES))
+        };
+        for depth in [0, 5, 12] {
+            let state = st(
+                "bubble_column",
+                vec![("liquid_depth", PropValue::Int(depth))],
+            );
+            let b = build_with(&resolve, &state);
+            assert_eq!(b.family, Family::Liquid);
+            let water = build(
+                &st("water", vec![("liquid_depth", PropValue::Int(0))]),
+                entry(IMAGES),
+            );
+            assert_eq!(b.model, water.model);
+        }
+    }
+
+    #[test]
+    fn liquid_without_textures_is_an_error() {
+        let b = build_with(&|_| Err(TextureError::NoTextures), &st("water", vec![]));
+        assert_eq!(b.family, Family::Liquid);
+        assert!(b.model.fallback);
+        assert!(b.error);
+    }
+
+    #[test]
+    fn snow_layers() {
+        let snow = |h: i32| {
+            let b = build(
+                &st("snow_layer", vec![("height", PropValue::Int(h))]),
+                entry(IMAGES),
+            );
+            assert_eq!(b.family, Family::SnowLayer);
+            b
+        };
+        let low = snow(0);
+        let p = part(&low);
+        assert_eq!(p.max, [16.0, 2.0, 16.0]);
+        assert_eq!(p.material.opacity, Opacity::Opaque);
+        assert_eq!(face_of(p, Face::Up).cull, None);
+        assert_eq!(face_of(p, Face::Down).cull, Some(Face::Down));
+        assert_eq!(face_of(p, Face::North).cull, Some(Face::North));
+        assert_eq!(face_of(p, Face::North).uv, [0.0, 14.0, 16.0, 16.0]);
+        let full = snow(7);
+        let p = part(&full);
+        assert_eq!(p.max, [16.0, 16.0, 16.0]);
+        assert_eq!(face_of(p, Face::Up).cull, Some(Face::Up));
+        assert_eq!(part(&snow(3)).max[1], 8.0);
+    }
+
+    #[test]
+    fn carpets() {
+        for name in ["white_carpet", "moss_carpet", "pale_moss_carpet"] {
+            let b = build(&st(name, vec![]), entry(IMAGES));
+            assert_eq!(b.family, Family::Carpet, "{name}");
+            let p = part(&b);
+            assert_eq!(p.max, [16.0, 1.0, 16.0], "{name}");
+            assert_eq!(p.material.opacity, Opacity::Opaque);
+            assert_eq!(face_of(p, Face::Down).cull, Some(Face::Down));
+            for face in [Face::Up, Face::North, Face::South, Face::East, Face::West] {
+                assert_eq!(face_of(p, face).cull, None, "{name} {face:?}");
+            }
+            assert_eq!(face_of(p, Face::East).uv, [0.0, 15.0, 16.0, 16.0]);
+        }
+    }
+
+    #[test]
+    fn farmland_wet_and_dry_and_path() {
+        let mut e = entry(IMAGES);
+        e.textures.faces[Face::Up.index()].variants = vec![variant("wet"), variant("dry")];
+        let up_image = |amount: i32| {
+            let b = build(
+                &st(
+                    "farmland",
+                    vec![("moisturized_amount", PropValue::Int(amount))],
+                ),
+                e.clone(),
+            );
+            assert_eq!(b.family, Family::Special);
+            face_of(part(&b), Face::Up)
+                .image
+                .trim_start_matches("textures/blocks/")
+                .to_string()
+        };
+        assert_eq!(up_image(7), "wet");
+        assert_eq!(up_image(0), "dry");
+        assert_eq!(up_image(6), "dry");
+
+        let b = build(
+            &st("farmland", vec![("moisturized_amount", PropValue::Int(7))]),
+            e,
+        );
+        let p = part(&b);
+        assert_eq!(p.max, [16.0, 15.0, 16.0]);
+        assert_eq!(face_of(p, Face::Up).cull, None);
+        assert_eq!(face_of(p, Face::West).cull, Some(Face::West));
+        assert_eq!(face_of(p, Face::Down).cull, Some(Face::Down));
+        assert_eq!(face_of(p, Face::South).uv, [0.0, 1.0, 16.0, 16.0]);
+
+        let b = build(&st("grass_path", vec![]), entry(IMAGES));
+        assert_eq!(b.family, Family::Special);
+        assert_eq!(part(&b).max, [16.0, 15.0, 16.0]);
+        assert_eq!(part(&b).material.opacity, Opacity::Opaque);
+        // Other special blocks are still fallback.
+        assert!(build(&st("chest", vec![]), entry(IMAGES)).model.fallback);
+    }
+
+    #[test]
+    fn pair_rows_and_table() {
+        let pair = |a: &str, b: &str, cells| PairCount {
+            layer0: st(a, vec![]),
+            layer1: st(b, vec![]),
+            cells,
+        };
+        let pairs = vec![
+            pair("stone", "water", 10),
+            pair("water", "poppy", 4),
+            pair("water", "water", 2),
+        ];
+        let rows = pair_rows_with(&|_| Ok(entry(IMAGES)), &pairs);
+        let kinds: Vec<bool> = rows.iter().map(|r| r.fallback).collect();
+        assert_eq!(kinds, vec![false, true, false]);
+        let s = summarize_pairs(&rows);
+        assert_eq!(
+            s,
+            PairSummary {
+                pairs: 3,
+                cells: 16,
+                real_pairs: 2,
+                real_cells: 12,
+                fallback_pairs: 1,
+                fallback_cells: 4,
+            }
+        );
+        assert_eq!(
+            pairs_table_text(&rows),
+            "layer0\tlayer1\tcells\tkind\n\
+             minecraft:stone\tminecraft:water\t10\tmodel\n\
+             minecraft:water\tminecraft:poppy\t4\tfallback\n\
+             minecraft:water\tminecraft:water\t2\tmodel\n"
+        );
+        assert_eq!(rows, pair_rows_with(&|_| Ok(entry(IMAGES)), &pairs));
     }
 
     #[test]

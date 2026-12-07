@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-use world::{BlockState, Dimension, PropValue, WorldError};
+use world::{BlockState, Dimension, PropValue, SectionLayer, WorldError};
 
 use crate::BedrockWorld;
 use crate::subchunk::decode_subchunk;
@@ -160,6 +160,105 @@ pub fn run(world: &BedrockWorld, dims: &[Dimension]) -> Result<Census, WorldErro
     census.bad_blocks = summary.bad_blocks;
     census.errors = errors.into_inner().unwrap_or_else(|e| e.into_inner());
     Ok(census)
+}
+
+/// The number of cells with one pair of states in layers 0 and 1.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairCount {
+    /// The layer-0 state.
+    pub layer0: BlockState,
+    /// The layer-1 state (never air).
+    pub layer1: BlockState,
+    /// Cells with this pair.
+    pub cells: u64,
+}
+
+/// Counts the cells whose layer 1 is not air, by (layer-0 state, layer-1 state), in parallel.
+///
+/// Sorted by cells, largest first, then by the two state texts. Sub-chunks that fail to decode
+/// are skipped (`run` reports them).
+pub fn pairs(world: &BedrockWorld, dims: &[Dimension]) -> Result<Vec<PairCount>, WorldError> {
+    type Key = (BlockState, BlockState);
+    // One map per thread, plus one for callbacks that run outside the pool (as in `run`).
+    let maps: Vec<Mutex<HashMap<Key, u64>>> = (0..=rayon::current_num_threads())
+        .map(|_| Mutex::new(HashMap::new()))
+        .collect();
+
+    world.for_each_subchunk(dims, |_, _, index, value| {
+        let Ok(section) = decode_subchunk(value, index) else {
+            return;
+        };
+        let [first, second, ..] = section.layers.as_slice() else {
+            return;
+        };
+        let mut local = pair_cells(first, second);
+        if local.is_empty() {
+            return;
+        }
+        let slot = rayon::current_thread_index().unwrap_or(maps.len() - 1) % maps.len();
+        let mut map = maps[slot].lock().unwrap_or_else(|e| e.into_inner());
+        for ((i0, i1), n) in local.drain() {
+            let key = (
+                first.palette[usize::from(i0)].clone(),
+                second.palette[usize::from(i1)].clone(),
+            );
+            *map.entry(key).or_insert(0) += n;
+        }
+    })?;
+
+    let mut total: HashMap<Key, u64> = HashMap::new();
+    for map in maps {
+        for (key, n) in map.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            *total.entry(key).or_insert(0) += n;
+        }
+    }
+    let mut list: Vec<PairCount> = total
+        .into_iter()
+        .map(|((layer0, layer1), cells)| PairCount {
+            layer0,
+            layer1,
+            cells,
+        })
+        .collect();
+    sort_pairs(&mut list);
+    Ok(list)
+}
+
+/// Palette index pairs of the cells of one sub-chunk whose layer 1 is not air, with their counts.
+///
+/// Indices outside a palette are ignored (the sub-chunk is damaged; `run` reports it).
+fn pair_cells(first: &SectionLayer, second: &SectionLayer) -> HashMap<(u16, u16), u64> {
+    let mut counts = HashMap::new();
+    let at = |layer: &SectionLayer, cell: usize| -> Option<u16> {
+        let i = if layer.indices.is_empty() {
+            0
+        } else {
+            *layer.indices.get(cell)?
+        };
+        (usize::from(i) < layer.palette.len()).then_some(i)
+    };
+    // A whole-layer air palette entry cannot pair with anything.
+    let air: Vec<bool> = second.palette.iter().map(BlockState::is_air).collect();
+    for cell in 0..CELLS as usize {
+        let (Some(i0), Some(i1)) = (at(first, cell), at(second, cell)) else {
+            continue;
+        };
+        if !air[usize::from(i1)] {
+            *counts.entry((i0, i1)).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
+/// Sorts by cells, largest first, then by the layer-0 and layer-1 state texts.
+fn sort_pairs(list: &mut [PairCount]) {
+    list.sort_by_cached_key(|p| {
+        (
+            std::cmp::Reverse(p.cells),
+            state_text(&p.layer0),
+            state_text(&p.layer1),
+        )
+    });
 }
 
 /// Blocks per palette entry of one layer.
@@ -332,5 +431,75 @@ mod tests {
         assert_eq!(count_layer(&palette, &idx).unwrap(), vec![4094, 2]);
         idx[7] = 2;
         assert!(count_layer(&palette, &idx).is_err());
+    }
+
+    fn layer(names: &[&str], indices: Vec<u16>) -> SectionLayer {
+        SectionLayer {
+            palette: names.iter().map(|n| st(n, vec![])).collect(),
+            indices,
+        }
+    }
+
+    #[test]
+    fn pair_cells_skip_air_and_handle_uniform_layers() {
+        let mut idx0 = vec![0u16; 4096];
+        idx0[1] = 1;
+        let mut idx1 = vec![0u16; 4096];
+        idx1[0] = 1; // water under stone-less air
+        idx1[1] = 1; // water under stone
+        idx1[2] = 2; // lava under air
+        let first = layer(&["minecraft:air", "minecraft:stone"], idx0);
+        let second = layer(
+            &["minecraft:air", "minecraft:water", "minecraft:lava"],
+            idx1,
+        );
+        let counts = pair_cells(&first, &second);
+        assert_eq!(counts.len(), 3);
+        assert_eq!(counts[&(0, 1)], 1);
+        assert_eq!(counts[&(1, 1)], 1);
+        assert_eq!(counts[&(0, 2)], 1);
+
+        // A uniform layer 1 of air gives nothing; a uniform water layer pairs every cell.
+        let air = layer(&["minecraft:air"], vec![]);
+        assert!(pair_cells(&first, &air).is_empty());
+        let water = layer(&["minecraft:water"], vec![]);
+        let all = pair_cells(&first, &water);
+        assert_eq!(all[&(0, 0)] + all[&(1, 0)], 4096);
+
+        // An index outside the palette is ignored.
+        let mut bad = vec![0u16; 4096];
+        bad[3] = 9;
+        let broken = layer(&["minecraft:water"], bad);
+        let counts = pair_cells(&first, &broken);
+        assert_eq!(counts.values().sum::<u64>(), 4095);
+    }
+
+    #[test]
+    fn pairs_sort_by_cells_then_text() {
+        let p = |a: &str, b: &str, cells| PairCount {
+            layer0: st(a, vec![]),
+            layer1: st(b, vec![]),
+            cells,
+        };
+        let mut list = vec![
+            p("minecraft:b", "minecraft:water", 5),
+            p("minecraft:a", "minecraft:water", 5),
+            p("minecraft:z", "minecraft:grass", 9),
+            p("minecraft:a", "minecraft:grass", 5),
+        ];
+        sort_pairs(&mut list);
+        let order: Vec<(&str, &str)> = list
+            .iter()
+            .map(|p| (p.layer0.name.as_str(), p.layer1.name.as_str()))
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                ("minecraft:z", "minecraft:grass"),
+                ("minecraft:a", "minecraft:grass"),
+                ("minecraft:a", "minecraft:water"),
+                ("minecraft:b", "minecraft:water"),
+            ]
+        );
     }
 }
