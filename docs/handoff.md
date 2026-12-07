@@ -22,11 +22,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M2 T3 done: new crate `blocks` (`Face`, `Rgb`, `TextureVariant`, `FaceTexture`, `BlockTextures`), `bedrock::blockdata` (`block_textures`, `block_entry`: name to `blocks.json` key by exact, camelCase or alias, faces, terrain variants), `chunkray blocks <world> [--dim] [--packs-dir] [--out]` writing `out/textures-<world>-<dim>.tsv`. big-town: 778 names, 775 resolved, 3 unknown old slab names (149 blocks), 0 missing keys or images. Decision 40.
 - M2 T4 done: `blocks::model` (`Material`, `Opacity`, `Medium`, `Tint`, `ModelFace`, `Part`, `Model`, `Family`, `Registry` keyed by one state), `bedrock::models` (family of a name, `build_model` for cube and leaves with `pillar_axis` and cardinal or `direction` turns, fallback model for the rest, `coverage`), `chunkray blocks` also writes `out/blocks-<world>-<dim>.tsv`. big-town: real models 504 states, 96.10% of non-air blocks; 3,231 fallback states. Decision 41. Orientation rules are unchecked until the T5 model sheet.
 - M2 T5 done: `blocks::sheet` (`draw_model`, two orthographic views, nearest texel, fixed face shade, placeholder tint colours), the face texture convention in the `ModelFace` doc comment, `chunkray models <world> [--family] [--name] [--limit]` writing `out/models-<f>.png` and `.tsv`. Sheets for cube, leaves, oak_log (3 axes), pumpkin and furnace (4 directions each), grass_block look right. Decision 42. Still to check against game screenshots: that `cardinal_direction` names the side the front faces.
+- M2 T6 done: liquids (height from `liquid_depth`, bubble column as water), snow layer, carpet, path, farmland; `Registry::cell` (layer 0 plus layer 1 parts); `census::pairs`; `chunkray blocks` writes `out/pairs-<world>-<dim>.tsv`. big-town: real models 99.71% of non-air blocks; 411 cell pairs (1,016,921 cells), 10 real (the rest have a plant in layer 0, T7). Decision 43. Nit for T9: a liquid in layer 0 plus the same liquid in layer 1 (bubble column with water) gives two overlapping water boxes.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M2 T6 liquids and low boxes** (`plan.md`), after the user's go.
+**M2 T7 plants** (`plan.md`), after the user's go.
 
 1. Write the task prompt from `plan.md` and the research notes; spawn the `coder` agent (prompts are not shown first, decision 26).
 2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
@@ -78,4 +79,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M2 T4 models and cubes | `1482ee4` | big-town: Cube 475 states, Leaves 29, real 1,636,877,605 blocks (96.10%), fallback 3,231 states, 0 build errors; same table bytes twice; manifests unchanged |
 | M2 T4 review | `fa678ab` | Decision 41 |
 | M2 T5 model sheet | `a61e121` | Sheets: cube 64 tiles, leaves 29, oak_log 3, pumpkin 4, furnace 4, grass_block 1; logs, fronts and grass look right; same PNG bytes twice; manifests unchanged |
-| M2 T5 review | this commit | Decision 42 |
+| M2 T5 review | `d70519d` | Decision 42 |
+| M2 T6 liquids, pairs, low boxes | `3df543d` | big-town: Liquid 62 states, SnowLayer 9, Carpet 55, path and farmland real; real 1,698,456,618 blocks (99.71%); 411 pairs, 1,016,921 cells, 10 pairs real; same tables twice; sheets look right; manifests unchanged |
+| M2 T6 review | this commit | Decision 43 |
