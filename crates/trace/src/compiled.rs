@@ -42,6 +42,8 @@ pub(crate) enum CShape {
 pub(crate) struct CPart {
     pub shape: CShape,
     pub opacity: Opacity,
+    /// Light shades the part as if it faced up.
+    pub shade_up: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -96,6 +98,7 @@ fn model(m: &Model, atlas: &Atlas, tints: &TintColours) -> CModel {
             CPart {
                 shape,
                 opacity: part.material.opacity,
+                shade_up: part.material.shade_up,
             }
         })
         .collect();

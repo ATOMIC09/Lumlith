@@ -619,6 +619,7 @@ fn shaped_model(
                         opacity: Opacity::Opaque,
                         emission: 0.0,
                         medium: Medium::Lava,
+                        shade_up: false,
                     },
                     Tint::None,
                 )
@@ -628,6 +629,7 @@ fn shaped_model(
                         opacity: Opacity::Blend,
                         emission: 0.0,
                         medium: Medium::Water,
+                        shade_up: false,
                     },
                     Tint::Water,
                 )
@@ -2223,7 +2225,11 @@ fn plant_model(
     let mut face = ModelFace::new(variant.image.clone());
     face.tint = plant_tint(name, state, variant);
     face.isotropic = texture.isotropic;
-    let material = Material::plain(Opacity::Cutout);
+    // Upright plants are lit as if facing up; amethyst clusters are not plants.
+    let material = Material {
+        shade_up: !is_amethyst(name),
+        ..Material::plain(Opacity::Cutout)
+    };
     if family == Family::Crop
         && matches!(
             name,
@@ -4705,7 +4711,8 @@ mod tests {
         assert_eq!(b.model.parts.len(), 2);
         assert_eq!(plant_image(&b), "up");
         for p in &b.model.parts {
-            assert_eq!(p.material, Material::plain(Opacity::Cutout));
+            assert_eq!(p.material.opacity, Opacity::Cutout);
+            assert!(p.material.shade_up);
             assert_eq!(quad_face(p).cull, None);
             assert_eq!(quad_face(p).tint, Tint::None);
         }

@@ -37,6 +37,9 @@ pub struct Material {
     pub emission: f32,
     /// The fluid the part holds.
     pub medium: Medium,
+    /// True when light treats the surface as facing up whatever its real normal is (upright
+    /// plants, which would otherwise be far too dark). Drawing for the eye ignores it.
+    pub shade_up: bool,
 }
 
 impl Material {
@@ -46,6 +49,7 @@ impl Material {
             opacity,
             emission: 0.0,
             medium: Medium::None,
+            shade_up: false,
         }
     }
 }

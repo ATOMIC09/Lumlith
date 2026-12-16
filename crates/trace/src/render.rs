@@ -8,6 +8,7 @@ use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ExtendedColorType, ImageEncoder};
 use rayon::prelude::*;
 
+use crate::colour::{srgb_table, to_srgb};
 use crate::{Camera, Tracer};
 
 /// The colour of a ray that meets nothing: a plain light blue.
@@ -74,7 +75,7 @@ pub struct Render {
 }
 
 /// FNV-1a 64 over `bytes`.
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
         h ^= u64::from(b);
@@ -84,7 +85,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 }
 
 /// A 64-bit mixing function (two multiply-xor-shift rounds).
-fn mix(mut z: u64) -> u64 {
+pub(crate) fn mix(mut z: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^ (z >> 31)
@@ -92,33 +93,12 @@ fn mix(mut z: u64) -> u64 {
 
 /// The jitter of sample `sample` of pixel (`x`, `y`): two values in [0, 1), a pure function of
 /// its inputs so it does not depend on the order or the thread.
-fn jitter(seed: u64, x: u32, y: u32, sample: u32) -> (f64, f64) {
+pub(crate) fn jitter(seed: u64, x: u32, y: u32, sample: u32) -> (f64, f64) {
     let pixel = (u64::from(y) << 32) | u64::from(x);
     let h = mix(mix(mix(seed) ^ pixel) ^ u64::from(sample));
     let g = mix(h ^ 0x9e37_79b9_7f4a_7c15);
     let unit = |v: u64| (v >> 11) as f64 / (1u64 << 53) as f64;
     (unit(h), unit(g))
-}
-
-/// sRGB byte to linear light.
-fn to_linear(v: u8) -> f32 {
-    let c = f32::from(v) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-/// Linear light to an sRGB byte.
-fn to_srgb(l: f32) -> u8 {
-    let l = l.clamp(0.0, 1.0);
-    let c = if l <= 0.003_130_8 {
-        l * 12.92
-    } else {
-        1.055 * l.powf(1.0 / 2.4) - 0.055
-    };
-    (c * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 /// Renders `camera`'s view of the scene in albedo mode: the texture colour of the first surface,
@@ -132,16 +112,7 @@ pub fn render(tracer: &Tracer<'_>, camera: &Camera, settings: &Settings) -> Resu
         return Err("samples must be at least 1".to_string());
     }
     let started = Instant::now();
-    let (image, magenta_pixels) = match settings.threads {
-        None => draw(tracer, camera, settings),
-        Some(n) => {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(n)
-                .build()
-                .map_err(|e| e.to_string())?;
-            pool.install(|| draw(tracer, camera, settings))
-        }
-    };
+    let (image, magenta_pixels) = in_pool(settings.threads, || draw(tracer, camera, settings))?;
     let render_time = started.elapsed();
     let samples = u64::from(camera.width) * u64::from(camera.height) * u64::from(settings.samples);
     let stats = RenderStats {
@@ -156,10 +127,27 @@ pub fn render(tracer: &Tracer<'_>, camera: &Camera, settings: &Settings) -> Resu
     Ok(Render { image, stats })
 }
 
+/// Runs `work` in a pool of `threads` threads, or in rayon's global pool for `None`.
+pub(crate) fn in_pool<T: Send>(
+    threads: Option<usize>,
+    work: impl FnOnce() -> T + Send,
+) -> Result<T, String> {
+    match threads {
+        None => Ok(work()),
+        Some(n) => {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(n)
+                .build()
+                .map_err(|e| e.to_string())?;
+            Ok(pool.install(work))
+        }
+    }
+}
+
 /// Traces every pixel, rows in parallel; also counts the magenta pixels.
 fn draw(tracer: &Tracer<'_>, camera: &Camera, settings: &Settings) -> (Image, u64) {
     let (w, h) = (camera.width as usize, camera.height as usize);
-    let linear: [f32; 256] = std::array::from_fn(|i| to_linear(i as u8));
+    let linear = srgb_table();
     let mut rgb = vec![0u8; w * h * 3];
     let magenta: u64 = rgb
         .par_chunks_mut(w * 3)
@@ -257,14 +245,5 @@ mod tests {
         assert_ne!(jitter(7, 3, 9, 1), jitter(7, 3, 9, 2));
         assert_ne!(jitter(7, 3, 9, 1), jitter(7, 4, 9, 1));
         assert_ne!(jitter(7, 3, 9, 1), jitter(8, 3, 9, 1));
-    }
-
-    #[test]
-    fn colour_spaces_round_trip() {
-        for v in 0..=255u8 {
-            assert_eq!(to_srgb(to_linear(v)), v);
-        }
-        // Black and white average to the linear middle, a brighter grey than 127.
-        assert_eq!(to_srgb((to_linear(0) + to_linear(255)) / 2.0), 188);
     }
 }

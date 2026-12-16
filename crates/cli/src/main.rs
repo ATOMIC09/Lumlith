@@ -20,7 +20,7 @@ use bedrock::snapshot::{default_snapshot_dir, snapshot_world};
 use bedrock::tints::{self, BiomeTints};
 use blocks::{Context, Registry};
 use scene::{CellModels, RenderBox, Scene};
-use trace::{Camera, Settings, Tracer};
+use trace::{Camera, PathSettings, Settings, Tracer};
 use world::{BlockState, Chunk, ChunkPos, Dimension, SyntheticWorld, WorldSource};
 
 const USAGE: &str = "\
@@ -32,7 +32,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] --size <W>x<H> --mode albedo [--samples <n>] [--seed <n>] [--threads <n>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -69,7 +69,15 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --pitch <deg>         render: positive looks down
   --fov <deg>           render: the vertical field of view, or the horizontal one with --hfov
   --size <W>x<H>        render: the image size in pixels
-  --mode albedo         render: texture colour of the first surface, no lighting (the only mode so far)
+  --mode albedo|path    render: albedo is the texture colour of the first surface, no lighting; path is
+                        sunlit diffuse surfaces with sky light, shadows and bounced light
+  --depth <n>           render, path: bounces after the first hit (default 5)
+  --time <ticks>        render, path: the sun's place, tick 0 rises in the east, 6000 overhead, 12000 sets
+                        in the west (default 6000)
+  --sun-azimuth <deg>   render, path: with --sun-altitude, sets the sun by compass degrees (0 north, 90 east)
+                        and height above the horizon instead of --time
+  --sun-altitude <deg>  render, path: see --sun-azimuth
+  --exposure <stops>    render, path: the light is multiplied by 2^stops (default 0), then clamped
   --samples <n>         render: samples per pixel (default 1, the pixel centre; more are jittered)
   --seed <n>            render: the seed of the jitter (default 0)
   --threads <n>         render: the number of threads (default: all cores)
@@ -122,6 +130,12 @@ struct Options {
     samples: Option<u32>,
     seed: Option<u64>,
     threads: Option<usize>,
+    /// `--depth`, `--time`, `--sun-azimuth`, `--sun-altitude` and `--exposure` for `render`.
+    depth: Option<u32>,
+    time: Option<f64>,
+    sun_azimuth: Option<f64>,
+    sun_altitude: Option<f64>,
+    exposure: Option<f32>,
 }
 
 /// The command a command line is parsed for; it decides which options are allowed.
@@ -265,6 +279,19 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--seed" if command == Command::Render => opts.seed = Some(iter.next()?.parse().ok()?),
             "--threads" if command == Command::Render => {
                 opts.threads = Some(iter.next()?.parse().ok()?);
+            }
+            "--depth" if command == Command::Render => {
+                opts.depth = Some(iter.next()?.parse().ok()?);
+            }
+            "--time" if command == Command::Render => opts.time = Some(iter.next()?.parse().ok()?),
+            "--sun-azimuth" if command == Command::Render => {
+                opts.sun_azimuth = Some(iter.next()?.parse().ok()?);
+            }
+            "--sun-altitude" if command == Command::Render => {
+                opts.sun_altitude = Some(iter.next()?.parse().ok()?);
+            }
+            "--exposure" if command == Command::Render => {
+                opts.exposure = Some(iter.next()?.parse().ok()?);
             }
             "--dump" if command == Command::Packs => {
                 opts.dump = Some(iter.next()?.to_string());
@@ -1009,9 +1036,21 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
         .zip(opts.fov)
         .map(|(((eye, yaw), pitch), fov)| (eye, yaw, pitch, fov))
         .ok_or("render needs --camera, --yaw, --pitch and --fov")?;
-    if opts.mode.as_deref() != Some("albedo") {
-        return Err("--mode must be albedo (the only mode so far)".to_string());
-    }
+    let path_mode = match opts.mode.as_deref() {
+        Some("albedo") => false,
+        Some("path") => true,
+        _ => return Err("--mode must be albedo or path".to_string()),
+    };
+    let sun = match (opts.sun_azimuth, opts.sun_altitude) {
+        (Some(az), Some(alt)) => trace::sun_at_angles(az, alt),
+        (None, None) => trace::sun_at_time(opts.time.unwrap_or(6000.0)),
+        _ => return Err("--sun-azimuth and --sun-altitude go together".to_string()),
+    };
+    let path = PathSettings {
+        depth: opts.depth.unwrap_or(5),
+        sun,
+        exposure: opts.exposure.unwrap_or(0.0),
+    };
     let camera = Camera {
         eye,
         yaw,
@@ -1053,7 +1092,11 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
     let keys = atlas::model_image_keys(&registry);
     let packed = atlas::build_atlas(&stack, &keys);
     let tracer = Tracer::new(&scene, &registry, &packed.atlas, &tint_colours);
-    let result = trace::render(&tracer, &camera, &settings)?;
+    let result = if path_mode {
+        trace::render_path(&tracer, &camera, &settings, &path)?
+    } else {
+        trace::render(&tracer, &camera, &settings)?
+    };
 
     let path = opts
         .out

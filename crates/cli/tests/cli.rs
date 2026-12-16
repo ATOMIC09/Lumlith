@@ -11,7 +11,7 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] --size <W>x<H> --mode albedo [--samples <n>] [--seed <n>] [--threads <n>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -48,7 +48,15 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
   --pitch <deg>         render: positive looks down
   --fov <deg>           render: the vertical field of view, or the horizontal one with --hfov
   --size <W>x<H>        render: the image size in pixels
-  --mode albedo         render: texture colour of the first surface, no lighting (the only mode so far)
+  --mode albedo|path    render: albedo is the texture colour of the first surface, no lighting; path is
+                        sunlit diffuse surfaces with sky light, shadows and bounced light
+  --depth <n>           render, path: bounces after the first hit (default 5)
+  --time <ticks>        render, path: the sun's place, tick 0 rises in the east, 6000 overhead, 12000 sets
+                        in the west (default 6000)
+  --sun-azimuth <deg>   render, path: with --sun-altitude, sets the sun by compass degrees (0 north, 90 east)
+                        and height above the horizon instead of --time
+  --sun-altitude <deg>  render, path: see --sun-azimuth
+  --exposure <stops>    render, path: the light is multiplied by 2^stops (default 0), then clamped
   --samples <n>         render: samples per pixel (default 1, the pixel centre; more are jittered)
   --seed <n>            render: the seed of the jitter (default 0)
   --threads <n>         render: the number of threads (default: all cores)

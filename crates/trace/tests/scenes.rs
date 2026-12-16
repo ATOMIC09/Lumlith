@@ -8,7 +8,7 @@ use blocks::{
     Context, Face, Family, Material, Model, ModelFace, Opacity, Part, Registry, cube_part,
 };
 use scene::{Cell, CellModel, CellModels, CellRules, RenderBox, Scene};
-use trace::{Camera, Hit, SKY, Settings, Tracer, render};
+use trace::{Camera, Hit, PathSettings, SKY, Settings, Tracer, render, render_path};
 use world::{
     Biomes, BlockState, Bounds, Chunk, ChunkPos, Dimension, Section, SectionLayer, WorldError,
     WorldSource,
@@ -146,6 +146,7 @@ fn atlas() -> Atlas {
     b.add("coords", 16, 16, coordinates()).unwrap();
     b.add("holes", 16, 16, half_holes()).unwrap();
     b.add("blue", 16, 16, solid([0, 0, 200, 255])).unwrap();
+    b.add("white", 16, 16, solid([255, 255, 255, 255])).unwrap();
     // An opaque texture with alpha 0: opaque parts ignore it.
     b.add("ghost", 16, 16, solid([10, 200, 30, 0])).unwrap();
     b.build(4)
@@ -563,4 +564,108 @@ fn cube_part_is_usable_here() {
     let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
     // From inside the block, its own faces are behind the ray: nothing is met.
     assert!(tracer.trace([8.5, 8.5, 8.5], [0.0, 1.0, 0.0]).is_none());
+}
+
+/// The linear light of an sRGB byte.
+fn linear(v: u8) -> f64 {
+    let c = f64::from(v) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// A camera 3 x 3 pixels wide looking at (`x`, `y`, `z`) from `eye`, 1 degree across.
+fn narrow(eye: [f64; 3], yaw: f64, pitch: f64) -> Camera {
+    Camera {
+        eye,
+        yaw,
+        pitch,
+        fov: 1.0,
+        horizontal_fov: false,
+        width: 3,
+        height: 3,
+    }
+}
+
+#[test]
+fn an_open_white_face_at_noon_reflects_radiance_one() {
+    let (scene, registry) = scene_of(
+        &[("white", [8, 8, 8])],
+        vec![("white", cube("white", Opacity::Opaque))],
+        16,
+    );
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    // Straight down at the top face, half a stop dark so the average does not clip.
+    let cam = narrow([8.5, 14.0, 8.5], 0.0, 90.0);
+    let path = PathSettings {
+        depth: 1,
+        exposure: -1.0,
+        ..PathSettings::default()
+    };
+    let settings = Settings {
+        samples: 2000,
+        seed: 3,
+        threads: None,
+    };
+    let out = render_path(&tracer, &cam, &settings, &path).unwrap();
+    for px in out.image.rgb.chunks(3) {
+        // The sky is blue, so only the luminance is 1.
+        let l = 2.0 * (0.2126 * linear(px[0]) + 0.7152 * linear(px[1]) + 0.0722 * linear(px[2]));
+        assert!((l - 1.0).abs() < 0.02, "average {l}");
+    }
+}
+
+#[test]
+fn a_face_in_shadow_gets_no_sun() {
+    let lit = |roof: bool| {
+        let mut blocks = vec![("white", [8, 8, 8])];
+        if roof {
+            blocks.push(("white", [8, 10, 8]));
+        }
+        let (scene, registry) =
+            scene_of(&blocks, vec![("white", cube("white", Opacity::Opaque))], 16);
+        let atlas = atlas();
+        let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+        // Looking south, level with the gap between the cubes, at the top face of the lower one.
+        let cam = narrow([8.5, 9.6, 4.0], 0.0, 7.6);
+        // Depth 0 is the sun term alone.
+        let path = PathSettings {
+            depth: 0,
+            ..PathSettings::default()
+        };
+        let settings = Settings {
+            samples: 8,
+            ..Settings::default()
+        };
+        render_path(&tracer, &cam, &settings, &path).unwrap().image
+    };
+    assert!(lit(true).rgb.iter().all(|&v| v == 0), "{:?}", lit(true).rgb);
+    assert!(lit(false).rgb.iter().all(|&v| v > 100));
+}
+
+#[test]
+fn path_images_are_the_same_for_any_number_of_threads() {
+    let (scene, registry) = test_scene();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let run = |threads| {
+        let settings = Settings {
+            samples: 4,
+            seed: 9,
+            threads: Some(threads),
+        };
+        let path = PathSettings {
+            depth: 3,
+            ..PathSettings::default()
+        };
+        render_path(&tracer, &camera(48, 32), &settings, &path).unwrap()
+    };
+    let (one, four) = (run(1), run(4));
+    assert_eq!(one.image, four.image);
+    assert_eq!(one.stats.checksum, four.stats.checksum);
+    assert_eq!(run(2).image, one.image);
+    assert_eq!(one.stats.magenta_pixels, four.stats.magenta_pixels);
 }

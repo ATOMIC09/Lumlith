@@ -1,0 +1,259 @@
+//! Path mode: diffuse surfaces lit by the sun and the sky, with shadows and bounced light.
+
+use std::f64::consts::TAU;
+use std::time::Instant;
+
+use rayon::prelude::*;
+
+use crate::colour::to_srgb;
+use crate::render::{Image, Render, RenderStats, fnv1a, in_pool, jitter, mix};
+use crate::sky::{SUN_IRRADIANCE, SUN_RADIUS_DEGREES, sky_k, sky_radiance};
+use crate::{Camera, Settings, Spot, Tracer};
+
+/// How far (in blocks) a ray starts from the surface it leaves, along the surface normal.
+const OFFSET: f64 = 1e-3;
+
+/// What a path render adds to [`Settings`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PathSettings {
+    /// Bounces after the first hit (0 gives direct light only).
+    pub depth: u32,
+    /// The unit vector towards the sun.
+    pub sun: [f64; 3],
+    /// Exposure in stops: the output is the light times `2^exposure`.
+    pub exposure: f32,
+}
+
+impl Default for PathSettings {
+    fn default() -> PathSettings {
+        PathSettings {
+            depth: 5,
+            sun: crate::sun_at_time(6000.0),
+            exposure: 0.0,
+        }
+    }
+}
+
+type V3 = [f64; 3];
+
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn unit(a: V3) -> V3 {
+    let l = dot(a, a).sqrt();
+    a.map(|c| c / l)
+}
+
+/// Two unit vectors that with `n` (a unit vector) make a right-handed frame.
+fn frame(n: V3) -> (V3, V3) {
+    let sign = 1f64.copysign(n[2]);
+    let a = -1.0 / (sign + n[2]);
+    let b = n[0] * n[1] * a;
+    (
+        [1.0 + sign * n[0] * n[0] * a, sign * b, -sign * n[0]],
+        [b, sign + n[1] * n[1] * a, -n[1]],
+    )
+}
+
+/// Everything a sample needs, fixed for the render.
+struct Light {
+    depth: u32,
+    sun: V3,
+    sun_t: V3,
+    sun_b: V3,
+    /// Cosine of the sun's angular radius.
+    cos_radius: f64,
+    k: f32,
+}
+
+/// Two uniform values in [0, 1) for one use at one bounce of a sample; a pure function of its
+/// inputs. `key` identifies the seed, the pixel and the sample.
+fn random(key: u64, bounce: u32, usage: u32) -> (f64, f64) {
+    let counter = (u64::from(bounce) << 8) | u64::from(usage);
+    let h = mix(key ^ counter.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    let unit = |bits: u64| (bits & 0xff_ffff) as f64 / (1u64 << 24) as f64;
+    (unit(h >> 40), unit(h >> 8))
+}
+
+/// Light arriving along one camera ray, in linear RGB, and whether its first hit was a fallback.
+fn radiance(
+    tracer: &Tracer<'_>,
+    light: &Light,
+    camera: &Camera,
+    px: f64,
+    py: f64,
+    key: u64,
+) -> ([f32; 3], bool) {
+    let mut origin = camera.eye;
+    let mut dir = camera.ray(px, py);
+    let mut skip: Option<Spot> = None;
+    let mut throughput = [1f32; 3];
+    let mut sum = [0f32; 3];
+    let mut fallback = false;
+    for bounce in 0..=light.depth {
+        let Some(hit) = tracer.trace_skipping(origin, dir, skip) else {
+            if bounce == 0 {
+                // The sky as seen, and the sun's disc, white (the output clamps it).
+                sum = if dot(dir, light.sun) >= light.cos_radius {
+                    [1.0; 3]
+                } else {
+                    sky_radiance(dir[1])
+                };
+            } else {
+                let s = sky_radiance(dir[1]);
+                for k in 0..3 {
+                    sum[k] += throughput[k] * light.k * s[k];
+                }
+            }
+            break;
+        };
+        if bounce == 0 {
+            fallback = hit.fallback;
+        }
+        let n: V3 = hit.normal.map(f64::from);
+        let shade: V3 = hit.shade_normal.map(f64::from);
+        let up_plant = hit.shade_normal != hit.normal;
+        let skip_here = up_plant.then_some(hit.spot);
+        let point: V3 = std::array::from_fn(|a| origin[a] + dir[a] * hit.t + n[a] * OFFSET);
+
+        // The sun: one shadow ray to a point of the disc, uniform in solid angle.
+        if dot(shade, light.sun) > 0.0 {
+            let (u1, u2) = random(key, bounce, 0);
+            let cos_t = 1.0 - u1 * (1.0 - light.cos_radius);
+            let sin_t = (1.0 - cos_t * cos_t).max(0.0).sqrt();
+            let (s, c) = (u2 * TAU).sin_cos();
+            let l: V3 = std::array::from_fn(|a| {
+                light.sun[a] * cos_t + (light.sun_t[a] * c + light.sun_b[a] * s) * sin_t
+            });
+            let cos_l = dot(shade, l);
+            if cos_l > 0.0 && tracer.trace_skipping(point, l, skip_here).is_none() {
+                let w = (SUN_IRRADIANCE / std::f64::consts::PI * cos_l) as f32;
+                for k in 0..3 {
+                    sum[k] += throughput[k] * hit.albedo[k] * w;
+                }
+            }
+        }
+        if bounce == light.depth {
+            break;
+        }
+        for (t, a) in throughput.iter_mut().zip(hit.albedo) {
+            *t *= a;
+        }
+        // A cosine-weighted bounce about the shading normal.
+        let (u1, u2) = random(key, bounce, 1);
+        let r = u1.sqrt();
+        let (s, c) = (u2 * TAU).sin_cos();
+        let (t, b) = frame(shade);
+        let z = (1.0 - u1).max(0.0).sqrt();
+        dir = std::array::from_fn(|a| t[a] * r * c + b[a] * r * s + shade[a] * z);
+        origin = point;
+        skip = skip_here;
+    }
+    (sum, fallback)
+}
+
+/// Renders `camera`'s view lit by the sun and the sky; see [`PathSettings`].
+///
+/// Each sample is a path of at most `depth + 1` rays with a shadow ray at every hit. All samples of
+/// a pixel are taken in order by one thread and every random number is a function of the seed,
+/// the pixel, the sample and the bounce, so the image is the same for any thread count.
+pub fn render_path(
+    tracer: &Tracer<'_>,
+    camera: &Camera,
+    settings: &Settings,
+    path: &PathSettings,
+) -> Result<Render, String> {
+    camera.validate()?;
+    if settings.samples == 0 {
+        return Err("samples must be at least 1".to_string());
+    }
+    let len = dot(path.sun, path.sun).sqrt();
+    if !(len.is_finite() && len > 0.0) || !path.exposure.is_finite() {
+        return Err("the sun direction and the exposure must be finite".to_string());
+    }
+    let sun = unit(path.sun);
+    let (sun_t, sun_b) = frame(sun);
+    let light = Light {
+        depth: path.depth,
+        sun,
+        sun_t,
+        sun_b,
+        cos_radius: SUN_RADIUS_DEGREES.to_radians().cos(),
+        k: sky_k(),
+    };
+    let gain = path.exposure.exp2();
+    let started = Instant::now();
+    let (image, magenta_pixels) = in_pool(settings.threads, || {
+        let (w, h) = (camera.width as usize, camera.height as usize);
+        let mut rgb = vec![0u8; w * h * 3];
+        let magenta: u64 = rgb
+            .par_chunks_mut(w * 3)
+            .enumerate()
+            .map(|(y, row)| {
+                let mut magenta = 0u64;
+                for x in 0..w {
+                    let (c, fallback) =
+                        pixel(tracer, &light, camera, settings, x as u32, y as u32, gain);
+                    row[x * 3..x * 3 + 3].copy_from_slice(&c);
+                    magenta += u64::from(fallback);
+                }
+                magenta
+            })
+            .sum();
+        (
+            Image {
+                width: camera.width,
+                height: camera.height,
+                rgb,
+            },
+            magenta,
+        )
+    })?;
+    let render_time = started.elapsed();
+    let samples = u64::from(camera.width) * u64::from(camera.height) * u64::from(settings.samples);
+    let stats = RenderStats {
+        width: camera.width,
+        height: camera.height,
+        samples: settings.samples,
+        render_time,
+        samples_per_second: samples as f64 / render_time.as_secs_f64().max(1e-9),
+        magenta_pixels,
+        checksum: fnv1a(&image.rgb),
+    };
+    Ok(Render { image, stats })
+}
+
+/// One pixel: sample 0 through the centre, the others jittered; averaged in linear light.
+fn pixel(
+    tracer: &Tracer<'_>,
+    light: &Light,
+    camera: &Camera,
+    settings: &Settings,
+    x: u32,
+    y: u32,
+    gain: f32,
+) -> ([u8; 3], bool) {
+    let index = u64::from(y) * u64::from(camera.width) + u64::from(x);
+    let base = mix(mix(settings.seed) ^ index);
+    let mut sum = [0f32; 3];
+    let mut fallback = false;
+    for s in 0..settings.samples {
+        let (px, py) = if s == 0 {
+            (f64::from(x) + 0.5, f64::from(y) + 0.5)
+        } else {
+            let (jx, jy) = jitter(settings.seed, x, y, s);
+            (f64::from(x) + jx, f64::from(y) + jy)
+        };
+        let key = mix(base ^ u64::from(s));
+        let (c, f) = radiance(tracer, light, camera, px, py, key);
+        if s == 0 {
+            fallback = f;
+        }
+        for k in 0..3 {
+            sum[k] += c[k];
+        }
+    }
+    let scale = gain / settings.samples as f32;
+    (sum.map(|v| to_srgb(v * scale)), fallback)
+}

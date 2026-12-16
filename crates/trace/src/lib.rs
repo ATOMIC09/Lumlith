@@ -5,10 +5,18 @@
 //! and a [`blocks::atlas::Atlas`].
 
 mod camera;
+mod colour;
 mod compiled;
+mod path;
 mod render;
+mod sky;
 mod walk;
 
 pub use camera::Camera;
+pub use path::{PathSettings, render_path};
 pub use render::{Image, Render, RenderStats, SKY, Settings, render, write_png};
-pub use walk::{Hit, Tracer};
+pub use sky::{
+    SKY_IRRADIANCE, SUN_IRRADIANCE, SUN_RADIUS_DEGREES, sky_k, sky_radiance, sun_at_angles,
+    sun_at_time,
+};
+pub use walk::{Hit, Spot, Tracer};

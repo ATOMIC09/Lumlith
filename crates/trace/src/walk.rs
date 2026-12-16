@@ -10,12 +10,13 @@
 
 use blocks::atlas::Atlas;
 use blocks::surface::{
-    TintColours, Vec3, dot, face_position, normal, plane, quad_hit, quad_position, texel_alpha,
-    texel_colour, texel_index, unrotate,
+    TintColours, Vec3, cross3, dot, face_position, normal, plane, quad_hit, quad_position, sub,
+    texel_alpha, texel_colour, texel_index, unrotate,
 };
 use blocks::{Face, Opacity, Registry};
 use scene::{BRICK, Brick, Scene};
 
+use crate::colour::srgb_table;
 use crate::compiled::{CFace, CModel, CPart, CShape, compile};
 
 /// The colour of a fallback face or one whose image is not in the atlas.
@@ -40,6 +41,37 @@ pub struct Hit {
     pub rgb: [u8; 3],
     /// True when the surface is a fallback (empty image) or its image is not in the atlas.
     pub fallback: bool,
+    /// The colour of the surface in linear light: the texel times the tint, each linearised.
+    pub albedo: [f32; 3],
+    /// The unit normal of the surface, on the side the ray came from.
+    pub normal: [f32; 3],
+    /// The normal light shades with: `normal`, or straight up on an upright plant.
+    pub shade_normal: [f32; 3],
+    /// The scene cell (relative to the box minimum) and the part within its model that was hit.
+    pub spot: Spot,
+}
+
+/// A part of a model in a cell of the scene.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spot {
+    /// The cell, relative to the box minimum.
+    pub cell: [i64; 3],
+    /// The index of the part within the cell's model.
+    pub part: u32,
+}
+
+/// A surface as sampled: colours and whether it is a fallback.
+struct Surface {
+    rgb: [u8; 3],
+    albedo: [f32; 3],
+    fallback: bool,
+}
+
+/// A ray in box coordinates: origin, unit direction and the part it ignores.
+struct Ray {
+    o: [f64; 3],
+    d: [f64; 3],
+    skip: Option<Spot>,
 }
 
 /// A scene with its models and atlas, ready to trace rays.
@@ -47,6 +79,8 @@ pub struct Tracer<'a> {
     scene: &'a Scene,
     models: Vec<CModel>,
     atlas: &'a Atlas,
+    /// sRGB byte to linear light.
+    linear: [f32; 256],
 }
 
 impl<'a> Tracer<'a> {
@@ -64,7 +98,13 @@ impl<'a> Tracer<'a> {
             scene,
             models: compile(scene, registry, atlas, tints),
             atlas,
+            linear: srgb_table(),
         }
+    }
+
+    /// The table from an sRGB byte to linear light.
+    pub fn linear_table(&self) -> &[f32; 256] {
+        &self.linear
     }
 
     /// The first surface met by the ray from `origin` (block coordinates) along `dir`, if any.
@@ -72,6 +112,17 @@ impl<'a> Tracer<'a> {
     /// The direction need not be a unit vector. A cut-out or blend texel with alpha below 128 is
     /// passed through. `None` when the ray leaves the scene's box without meeting anything.
     pub fn trace(&self, origin: [f64; 3], dir: [f64; 3]) -> Option<Hit> {
+        self.trace_skipping(origin, dir, None)
+    }
+
+    /// Like [`Tracer::trace`], but the part `skip` is invisible to the ray (an upright plant
+    /// must not shadow itself when it is lit as if it faced up).
+    pub fn trace_skipping(
+        &self,
+        origin: [f64; 3],
+        dir: [f64; 3],
+        skip: Option<Spot>,
+    ) -> Option<Hit> {
         let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
         if len == 0.0 || !len.is_finite() {
             return None;
@@ -83,6 +134,7 @@ impl<'a> Tracer<'a> {
         let size = self.scene.size().map(|s| s as f64);
         let (t_enter, t_exit) = clip(o, d, size)?;
         let grid = self.scene.grid().map(|g| g as i64);
+        let ray = Ray { o, d, skip };
         let mut bricks = Dda::new(o, d, t_enter, BRICK as f64, [0; 3], grid);
         let mut t_in = t_enter;
         loop {
@@ -92,7 +144,7 @@ impl<'a> Tracer<'a> {
                 .scene
                 .brick(c[0] as usize, c[1] as usize, c[2] as usize);
             if brick != Brick::Empty
-                && let Some(hit) = self.walk_brick(&brick, c, o, d, t_in, t_out)
+                && let Some(hit) = self.walk_brick(&brick, c, &ray, t_in, t_out)
             {
                 return Some(hit);
             }
@@ -108,11 +160,11 @@ impl<'a> Tracer<'a> {
         &self,
         brick: &Brick<'_>,
         at: [i64; 3],
-        o: [f64; 3],
-        d: [f64; 3],
+        ray: &Ray,
         t_in: f64,
         t_out: f64,
     ) -> Option<Hit> {
+        let (o, d) = (ray.o, ray.d);
         let lo = at.map(|b| b * BRICK as i64);
         let hi = lo.map(|l| l + BRICK as i64);
         let mut cells = Dda::new(o, d, t_in, 1.0, lo, hi);
@@ -130,7 +182,7 @@ impl<'a> Tracer<'a> {
             let c_out = cells.t_exit().min(t_out).max(c_in);
             if id != 0
                 && let Some(model) = self.models.get(usize::from(id) - 1)
-                && let Some(hit) = self.hit_cell(model, c, o, d, c_in, c_out)
+                && let Some(hit) = self.hit_cell(model, c, ray, c_in, c_out)
             {
                 return Some(hit);
             }
@@ -146,11 +198,12 @@ impl<'a> Tracer<'a> {
         &self,
         model: &CModel,
         cell: [i64; 3],
-        o: [f64; 3],
-        d: [f64; 3],
+        ray: &Ray,
         t_in: f64,
         t_out: f64,
     ) -> Option<Hit> {
+        let (o, d) = (ray.o, ray.d);
+        let skip_part = ray.skip.filter(|s| s.cell == cell).map(|s| s.part);
         // The segment in cell coordinates; its start is the local origin, for precision.
         let local_o: Vec3 =
             std::array::from_fn(|a| ((o[a] + d[a] * t_in - cell[a] as f64) * 16.0) as f32);
@@ -158,12 +211,36 @@ impl<'a> Tracer<'a> {
         let length = ((t_out - t_in) * 16.0) as f32;
         let mut after = (f32::NEG_INFINITY, 0u32);
         // Take the nearest surface after the last skipped one, until one is solid.
-        while let Some(cand) = nearest(model, local_o, local_d, length, after) {
-            if let Some((rgb, fallback)) = self.colour(cand.face, cand.opacity, cand.position) {
+        while let Some(cand) = nearest(model, local_o, local_d, length, after, skip_part) {
+            if let Some(surface) = self.colour(cand.face, cand.part.opacity, cand.position) {
+                let mut n = match (&cand.part.shape, cand.box_face) {
+                    (CShape::Box { .. }, Some(face)) => normal(face),
+                    (CShape::Quad { corners, .. }, _) => {
+                        let n = cross3(sub(corners[1], corners[0]), sub(corners[3], corners[0]));
+                        let len = dot(n, n).sqrt().max(1e-12);
+                        n.map(|c| c / len)
+                    }
+                    _ => [0.0, 1.0, 0.0],
+                };
+                // The side facing the ray.
+                if dot(n, local_d) > 0.0 {
+                    n = n.map(|c| -c);
+                }
                 return Some(Hit {
                     t: t_in + f64::from(cand.t) / 16.0,
-                    rgb,
-                    fallback,
+                    rgb: surface.rgb,
+                    fallback: surface.fallback,
+                    albedo: surface.albedo,
+                    normal: n,
+                    shade_normal: if cand.part.shade_up {
+                        [0.0, 1.0, 0.0]
+                    } else {
+                        n
+                    },
+                    spot: Spot {
+                        cell,
+                        part: cand.index / 6,
+                    },
                 });
             }
             after = (cand.t, cand.index);
@@ -172,14 +249,13 @@ impl<'a> Tracer<'a> {
     }
 
     /// The colour of `face` at `position`, `None` when the texel is see-through.
-    fn colour(
-        &self,
-        face: &CFace,
-        opacity: Opacity,
-        position: (f32, f32),
-    ) -> Option<([u8; 3], bool)> {
+    fn colour(&self, face: &CFace, opacity: Opacity, position: (f32, f32)) -> Option<Surface> {
         let Some(tex) = face.tex else {
-            return Some((MAGENTA, true));
+            return Some(Surface {
+                rgb: MAGENTA,
+                albedo: [1.0, 0.0, 1.0],
+                fallback: true,
+            });
         };
         let (u, v) = unrotate(position.0, position.1, face.rotation);
         let (x, y) = texel_index(face.uv, u, v, tex.w, tex.h);
@@ -189,7 +265,19 @@ impl<'a> Tracer<'a> {
         if texel_alpha(opacity, face.overlay, texel[3]) < ALPHA_CUT {
             return None;
         }
-        Some((texel_colour(face.overlay, face.tint, texel), false))
+        // The tint applies unless this is an overlay texel with alpha 0 (see `texel_colour`).
+        let albedo = if face.overlay && texel[3] == 0 {
+            [0, 1, 2].map(|k| self.linear[usize::from(texel[k])])
+        } else {
+            [0, 1, 2].map(|k| {
+                self.linear[usize::from(texel[k])] * self.linear[usize::from(face.tint[k])]
+            })
+        };
+        Some(Surface {
+            rgb: texel_colour(face.overlay, face.tint, texel),
+            albedo,
+            fallback: false,
+        })
     }
 }
 
@@ -200,7 +288,9 @@ struct Candidate<'m> {
     /// A number for the surface within the model, to order equal distances.
     index: u32,
     face: &'m CFace,
-    opacity: Opacity,
+    part: &'m CPart,
+    /// The face of a box part that was hit.
+    box_face: Option<Face>,
     /// Across the face as the viewer sees it, see [`face_position`].
     position: (f32, f32),
 }
@@ -213,24 +303,30 @@ fn nearest<'m>(
     d: Vec3,
     length: f32,
     after: (f32, u32),
+    skip_part: Option<u32>,
 ) -> Option<Candidate<'m>> {
     let mut best: Option<Candidate<'m>> = None;
-    let mut consider = |t: f32, index: u32, face: &'m CFace, part: &CPart, position| {
-        let later = t > after.0 || (t == after.0 && index > after.1);
-        let sooner = best
-            .as_ref()
-            .is_none_or(|b| t < b.t || (t == b.t && index < b.index));
-        if later && sooner && (-SEGMENT_SLACK..=length + SEGMENT_SLACK).contains(&t) {
-            best = Some(Candidate {
-                t,
-                index,
-                face,
-                opacity: part.opacity,
-                position,
-            });
-        }
-    };
+    let mut consider =
+        |t: f32, index: u32, face: &'m CFace, part: &'m CPart, box_face: Option<Face>, position| {
+            let later = t > after.0 || (t == after.0 && index > after.1);
+            let sooner = best
+                .as_ref()
+                .is_none_or(|b| t < b.t || (t == b.t && index < b.index));
+            if later && sooner && (-SEGMENT_SLACK..=length + SEGMENT_SLACK).contains(&t) {
+                best = Some(Candidate {
+                    t,
+                    index,
+                    face,
+                    part,
+                    box_face,
+                    position,
+                });
+            }
+        };
     for (pi, part) in model.parts.iter().enumerate() {
+        if skip_part == Some(pi as u32) {
+            continue;
+        }
         let base = pi as u32 * 6;
         match &part.shape {
             CShape::Box { min, max, faces } => {
@@ -252,13 +348,13 @@ fn nearest<'m>(
                     });
                     if inside {
                         let position = face_position(face, *min, *max, point);
-                        consider(t, base + face.index() as u32, f, part, position);
+                        consider(t, base + face.index() as u32, f, part, Some(face), position);
                     }
                 }
             }
             CShape::Quad { corners, face } => {
                 if let Some((t, s, v)) = quad_hit(corners, o, d) {
-                    consider(t, base, face, part, quad_position(corners, d, s, v));
+                    consider(t, base, face, part, None, quad_position(corners, d, s, v));
                 }
             }
         }
