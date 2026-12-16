@@ -56,12 +56,13 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M3 T12e done (decision 79): shared-air is the one water rule; sloped tops show the flowing image pointing downhill. Open: the game's streaks are about twice as large.
 - M3 T12f done (decision 80): flowing streaks at the game's size. **T12 is complete.** Open: water colour, flatter corner sheets in the game, lighting patches beside the falls.
 - M3 T13 done (decision 81): Fresnel mirror on water, stained glass and ice, Snell refraction into water, path mode only. Limits: clear glass centres do not reflect; no exit refraction.
+- M3 proof made (decision 82): nine path renders, 0 magenta, beside the screenshots; benchmark 8.7 to 8.9 M samples/s (20 threads). Waiting for the user's acceptance of M3.
 - A stray uncommitted duplicate of `read_archive_files` in `crates/bedrock/src/packs.rs` was stashed at the start of T12 (`git stash list`); the user decides whether to drop it.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-All M3 tasks T1 to T13 are done. Next, after the user's go: the M3 proof (plan.md): views a to f and the pool rendered in path mode beside the screenshots, 0 magenta pixels, samples per second on the benchmark view (b), then the user's acceptance of M3. Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set; `cargo fmt --all -- --check` in every acceptance check. Pool cameras: decisions 74 and 77.
+The user accepts M3 or names fixes (decision 82). After acceptance: plan M4 in detail (plan.md, M4 starting points: biome tint per column needs the numeric biome id table, decision 51; the map draws top-down icons made by the reference tracer). Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set; `cargo fmt --all -- --check` in every acceptance check.
 
 Cameras (FOV 104, size 1280 x 618): a 51.7 -56.48 77.1 yaw 175.25 pitch 19.75; b 33.6 -55.98 208.5 yaw 179.5 pitch 60.75; c 18.3 -51.53 209.1 yaw 180.5 pitch 40.5; d -1.9 -58.23 102.6 yaw 188 pitch 28; e 105.6 -58.43 174.0 yaw 183 pitch 16.5; f 37.5 -26.08 228.6 yaw 178.75 pitch 43 (fitted without sky pixels). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
 
@@ -175,4 +176,5 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T12f flow at half scale | `f1c50f7` | no-water box and liquid sheet identical; streaks match the game's size; manifest unchanged |
 | M3 T12f review | `2660d2b` | Decision 80 |
 | M3 T13 Fresnel and refraction | `382b0d2` | no-water and slime boxes byte-identical; albedo unchanged; sheets identical; same bytes 1 and 20 threads; speed unchanged; changes only on water and glass; manifest unchanged |
-| M3 T13 review | see `git log` | Decision 81 |
+| M3 T13 review | `8bea85a` | Decision 81 |
+| M3 proof | see `git log` | Decision 82: nine path renders, 0 magenta, 8.7 to 8.9 M samples/s |
