@@ -36,11 +36,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M3 T3 done: families `Piston`, `FacingCube`, `Hopper`; `turn_model` (general box turn); extended piston base from the neighbour context; `chunkray neighbours` pistons table proves the piston `facing_direction` table on big-town (all six values). 4-chunks fallback 30 states / 213 blocks (beds, sign, repeaters, comparators); views a, b, c magenta 3,624 / 38,674 / 52,295. Decision 56.
 - View b and d cameras refitted (decision 57): b eye 33.6 -55.98 208.5, yaw 179.5, pitch 60.75; d eye -1.9 -58.23 102.6, yaw 188, pitch 28.
 - M3 T4 done with two review faults (decision 58): repeaters, comparators, wall torch and lever tilts; 4-chunks fallback 5 states / 56 blocks (beds, sign). Faults: gate `cardinal_direction` is the input side (flip `GATE_OUTPUT_OPPOSITE`); floor lever axis swapped (`up_north_south` swings along x, off leans west).
+- M3 T4b done (decision 59): gate output opposite `cardinal_direction`; floor levers `*_north_south` swing along x. Comparator, repeaters and floor lever match the screenshots. Unproven: `up_east_west` and ceiling lever leans.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M3 T4b fix gates and floor levers** (decision 58), after the user's go: flip the gate direction constant; floor and ceiling levers: `*_north_south` swing along x, `*_east_west` along z, `up_north_south` off leans west. Check views b and c at 2560 x 1236 beside the screenshots. Then T5 beds and signs.
+**M3 T5 beds and signs** (plan.md), after the user's go. 4-chunks fallback left: beds (`direction` 0 and 3, head and foot) and one cherry standing sign; test-world: a chest and a standing sign. Acceptance: 4-chunks and test-world fallback 0 states; views a to f 0 magenta (view e needs a camera fit first, decision 55 method).
 
 Cameras: decisions 55 and 57 (a to d fitted; e not yet). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
 
@@ -115,4 +116,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T3 redstone cubes | `a119893` | 4-chunks fallback 30 / 213; big-town 478 / 181,577; piston table proved on big-town; views a to c beside the screenshots; other sheets byte-identical; tests, clippy, deny ok; manifests unchanged |
 | M3 T3 review | `d260585` | Decisions 55 and 56 |
 | M3 T4 repeaters, comparators, tilts | `45bffac` | 4-chunks fallback 5 / 56; big-town 439 / 181,242; magenta only beds; tests, clippy, deny ok; manifests unchanged; two orientation faults found |
-| M3 T4 review | this commit | Decisions 57 and 58 |
+| M3 T4 review | `ffbf2d9` | Decisions 57 and 58 |
+| M3 T4b gate and lever fix | `835182a` | Comparator, repeaters, floor lever match the screenshots at 2560 x 1236; fallback 5 / 56; tests, clippy, deny ok; manifest unchanged |
+| M3 T4b review | this commit | Decision 59 |
