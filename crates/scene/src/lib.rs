@@ -103,6 +103,24 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// A one-cell scene (the box 0 to 1 of the overworld) holding `model` in its only cell.
+    pub fn single(model: ModelId) -> Scene {
+        let mut pool = vec![0u16; BRICK_CELLS];
+        // Cell (0, 0, 0) is the first of the brick; the rest of the brick lies past the box.
+        pool[0] = 1;
+        Scene {
+            bbox: RenderBox {
+                dim: Dimension::Overworld,
+                min: [0; 3],
+                max: [1; 3],
+            },
+            grid: [1; 3],
+            top: vec![1],
+            pool,
+            models: vec![model],
+        }
+    }
+
     /// The box this scene was built for.
     pub fn bbox(&self) -> &RenderBox {
         &self.bbox

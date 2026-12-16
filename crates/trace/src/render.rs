@@ -230,7 +230,7 @@ fn draw(tracer: &Tracer<'_>, camera: &Camera, settings: &Settings) -> Drawn {
 }
 
 /// Adds `weight` times the colour `rgb` to `acc`.
-fn add(acc: &mut [f32; 3], weight: f32, rgb: [u8; 3]) {
+pub(crate) fn add(acc: &mut [f32; 3], weight: f32, rgb: [u8; 3]) {
     for (a, c) in acc.iter_mut().zip(rgb) {
         *a += weight * f32::from(c);
     }
@@ -245,25 +245,38 @@ struct Shot {
     see_through: bool,
 }
 
-/// The colour of one ray: the surfaces it meets front to back, each adding its coverage of what
-/// is left, until a full-coverage surface, 16 partial ones or the end of the box (the rest is
-/// [`SKY`]). The mix is done on sRGB byte values.
-fn shoot(tracer: &Tracer<'_>, camera: &Camera, px: f64, py: f64) -> Shot {
-    let (start, dir) = camera.ray_from(px, py);
+/// What the surfaces of one ray add up to, before the sky.
+pub(crate) struct Accum {
+    /// The sum of each surface's `coverage * left` times its sRGB byte colour.
+    pub acc: [f32; 3],
+    /// The share of the ray no surface covered (0 after a full-coverage surface).
+    pub left: f32,
+    /// True when the first surface was a fallback face.
+    pub fallback: bool,
+    /// True when the ray met a partial surface or skipped a same-medium face.
+    pub see_through: bool,
+}
+
+/// The surfaces a ray meets front to back, each adding its coverage of what is left, until a
+/// full-coverage surface, 16 partial ones or the end of the box. The mix is done on sRGB byte
+/// values; what is left is not yet filled with [`SKY`].
+pub(crate) fn accumulate(tracer: &Tracer<'_>, start: [f64; 3], dir: [f64; 3]) -> Accum {
     let (first, skipped) = tracer.trace_counting(start, dir, None);
     let see = skipped > 0;
     match first {
         // The ordinary case, with no see-through surface: the first surface's colour.
         Some(hit) if hit.coverage >= 1.0 => {
-            return Shot {
-                rgb: hit.rgb,
+            return Accum {
+                acc: hit.rgb.map(f32::from),
+                left: 0.0,
                 fallback: hit.fallback,
                 see_through: see,
             };
         }
         None => {
-            return Shot {
-                rgb: SKY,
+            return Accum {
+                acc: [0.0; 3],
+                left: 1.0,
                 fallback: false,
                 see_through: see,
             };
@@ -291,12 +304,34 @@ fn shoot(tracer: &Tracer<'_>, camera: &Camera, px: f64, py: f64) -> Shot {
         origin = std::array::from_fn(|a| origin[a] + unit[a] * h.t);
         hit = tracer.trace_skipping(origin, unit, Some(h.spot));
     }
-    add(&mut acc, left, SKY);
-    Shot {
-        rgb: acc.map(|c| c.round().clamp(0.0, 255.0) as u8),
+    Accum {
+        acc,
+        left,
         fallback,
         see_through: true,
     }
+}
+
+/// The colour of one ray: [`accumulate`], then what is left is [`SKY`].
+fn shoot(tracer: &Tracer<'_>, camera: &Camera, px: f64, py: f64) -> Shot {
+    let (start, dir) = camera.ray_from(px, py);
+    let Accum {
+        mut acc,
+        left,
+        fallback,
+        see_through,
+    } = accumulate(tracer, start, dir);
+    add(&mut acc, left, SKY);
+    Shot {
+        rgb: sky_rounded(acc),
+        fallback,
+        see_through,
+    }
+}
+
+/// An accumulated colour rounded to bytes, as [`render`] does.
+pub(crate) fn sky_rounded(acc: [f32; 3]) -> [u8; 3] {
+    acc.map(|c| c.round().clamp(0.0, 255.0) as u8)
 }
 
 /// One pixel: the centre sample, then jittered samples, averaged in linear light.

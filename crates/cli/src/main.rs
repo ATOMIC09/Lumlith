@@ -31,6 +31,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
@@ -146,6 +147,8 @@ struct Options {
     tone: Option<String>,
     bits: Option<u32>,
     exr: Option<PathBuf>,
+    /// `--verify` for `icons`.
+    verify: bool,
 }
 
 /// The command a command line is parsed for; it decides which options are allowed.
@@ -160,6 +163,7 @@ enum Command {
     Neighbours,
     Scene,
     Render,
+    Icons,
     Packs,
     Biomes,
     Tints,
@@ -210,6 +214,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                     Command::Census
                         | Command::Blocks
                         | Command::Render
+                        | Command::Icons
                         | Command::Biomes
                         | Command::Tints
                 ) =>
@@ -224,12 +229,13 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                         | Command::Models
                         | Command::Scene
                         | Command::Render
+                        | Command::Icons
                         | Command::Tints
                 ) =>
             {
                 opts.packs_dir = Some(PathBuf::from(iter.next()?));
             }
-            "--biome" if matches!(command, Command::Tints | Command::Render) => {
+            "--biome" if matches!(command, Command::Tints | Command::Render | Command::Icons) => {
                 opts.biome = Some(iter.next()?.to_string());
             }
             "--family" if command == Command::Models => {
@@ -241,7 +247,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--limit" if command == Command::Models => {
                 opts.limit = Some(iter.next()?.parse().ok()?);
             }
-            "--box" if matches!(command, Command::Scene | Command::Render) => {
+            "--box" if matches!(command, Command::Scene | Command::Render | Command::Icons) => {
                 let dim = match *iter.next()? {
                     "overworld" => Dimension::Overworld,
                     "nether" => Dimension::Nether,
@@ -311,6 +317,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--exr" if command == Command::Render => {
                 opts.exr = Some(PathBuf::from(iter.next()?));
             }
+            "--verify" if command == Command::Icons => opts.verify = true,
             "--dump" if command == Command::Packs => {
                 opts.dump = Some(iter.next()?.to_string());
             }
@@ -377,6 +384,12 @@ fn main() -> ExitCode {
                     && o.mode.is_some() =>
             {
                 render_command(&o.positional[0], &o)
+            }
+            _ => return usage_error(),
+        },
+        ["icons", rest @ ..] => match parse_options(rest, Command::Icons) {
+            Some(o) if o.positional.len() == 1 && o.bbox.is_some() => {
+                icons_command(&o.positional[0], &o)
             }
             _ => return usage_error(),
         },
@@ -1186,6 +1199,145 @@ out  {}
         r.checksum,
         path.display(),
     ))
+}
+
+/// FNV-1a 64 over `bytes`, continuing from `h`.
+fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// Builds the text printed by `chunkray icons`: one top-down icon per model of the box.
+fn icons_command(spec: &str, opts: &Options) -> Result<String, String> {
+    let (dim, min, max) = opts.bbox.ok_or("icons needs --box")?;
+    let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
+    let dir = opts
+        .packs_dir
+        .clone()
+        .or_else(default_packs_dir)
+        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
+    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
+    let biome = opts.biome.as_deref().unwrap_or("plains");
+    let tint_colours = BiomeTints::load(&dir, &stack)
+        .map_err(|e| e.to_string())?
+        .colours(biome)?;
+    let opened = open_world(spec, opts)?;
+    let source: &dyn WorldSource = match &opened {
+        OpenWorld::Synthetic(w) => w,
+        OpenWorld::Bedrock(w, _) => w.as_ref(),
+    };
+    let mut registry = Registry::new();
+    let mut cells = BedrockCells::new(&stack, &mut registry);
+    let (scene, _) = scene::build(source, bbox, &mut cells).map_err(|e| e.to_string())?;
+    let keys = atlas::model_image_keys(&registry);
+    let packed = atlas::build_atlas(&stack, &keys);
+
+    let started = Instant::now();
+    let icons: Vec<trace::Icon> = scene
+        .models()
+        .iter()
+        .map(|&m| trace::make_icon(&registry, &packed.atlas, &tint_colours, m))
+        .collect();
+    let elapsed = started.elapsed();
+
+    let mut checksum = 0xcbf2_9ce4_8422_2325u64;
+    for icon in &icons {
+        for level in &icon.levels {
+            for a in &level.acc {
+                for v in a {
+                    checksum = fnv(checksum, &v.to_le_bytes());
+                }
+            }
+            for v in &level.left {
+                checksum = fnv(checksum, &v.to_le_bytes());
+            }
+        }
+    }
+    let count = |f: &dyn Fn(&trace::Icon) -> bool| icons.iter().filter(|i| f(i)).count();
+    let empty = count(&|i| i.empty);
+    let tilted = count(&|i| i.tilted);
+    let floor = count(&|i| i.floor);
+    let partial = count(&|i| !i.empty && !i.floor);
+    let fallback = count(&|i| i.fallback);
+
+    // The sheet: 32 icons per row, 16 pixels each with a 1-pixel gap, black between.
+    let cols = icons.len().clamp(1, 32);
+    let rows = icons.len().div_ceil(32).max(1);
+    let (width, height) = (cols * 17 - 1, rows * 17 - 1);
+    let mut rgb = vec![0u8; width * height * 3];
+    for (n, icon) in icons.iter().enumerate() {
+        let (x0, y0) = ((n % 32) * 17, (n / 32) * 17);
+        for (t, c) in icon.levels[0].over_sky().iter().enumerate() {
+            let at = ((y0 + t / 16) * width + x0 + t % 16) * 3;
+            rgb[at..at + 3].copy_from_slice(c);
+        }
+    }
+    let path = opts
+        .out
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(format!("out/icons-{}.png", folder_name(spec))));
+    let image = trace::Image {
+        width: width as u32,
+        height: height as u32,
+        rgb,
+    };
+    trace::write_png(&path, &image)?;
+
+    let mut text = format!(
+        "models  {}
+empty  {empty}
+tilted  {tilted}
+floor  {floor}
+partial  {partial}
+fallback  {fallback}
+icons_ms  {:.1}
+checksum  {checksum:016x}
+",
+        icons.len(),
+        elapsed.as_secs_f64() * 1000.0,
+    );
+    if opts.verify {
+        // The same one-cell scene seen by the orthographic camera, straight down, one block
+        // wide: its 16 x 16 pixels must equal level 0 over the sky.
+        let camera = Camera {
+            eye: [0.5, 5.0, 0.5],
+            yaw: 180.0,
+            pitch: 90.0,
+            fov: 60.0,
+            horizontal_fov: false,
+            width: 16,
+            height: 16,
+            ortho: Some(1.0),
+        };
+        let (mut compared, mut differ) = (0usize, 0usize);
+        for (icon, &model) in icons.iter().zip(scene.models()) {
+            if icon.tilted {
+                continue;
+            }
+            let one = Scene::single(model);
+            let tracer = Tracer::new(&one, &registry, &packed.atlas, &tint_colours);
+            let shot = trace::render(&tracer, &camera, &Settings::default())?;
+            let expected = icon.levels[0].over_sky();
+            compared += 1;
+            differ += shot
+                .image
+                .rgb
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(&expected)
+                .filter(|(a, b)| a != b)
+                .count();
+        }
+        text.push_str(&format!(
+            "verify  models_compared {compared}  pixels_differ {differ}\n"
+        ));
+    }
+    text.push_str(&format!("out  {}\n", path.display()));
+    Ok(text)
 }
 
 /// Builds the text printed by `chunkray scene`.
