@@ -225,7 +225,10 @@ Research: [research/m4-map.md](research/m4-map.md). The map is what a straight-d
 
 The M4 proof: the whole big-town overworld map, shaded, with scan time, cache size, time from the cache, and map-check's columns off.
 
+Done (decisions 88 to 99); proof in decision 100.
+
 ## M5 to M7
 
-Planned in detail when the milestone before is accepted. Known starting point:
+Planned in detail when the milestone before is accepted. Known starting points:
+- **M5:** the GPU twins of `trace` (path and albedo, per-column tint, orthographic camera) and of the map's drawing (icons as a texture array with mips, per-region column textures, slope, shadow, water depth, tint split). Trial facts: its GPU tracer used its own 32-bit random numbers and was compared with the CPU by statistics at 256 samples (whole-image mean within 0.5%, 8 x 8 block means), exact for albedo; its GPU map equalled its CPU map to 1 of 255 in at most 535 of 4.2 million pixels. Speed items from M4: cache the split icons; read each region once in tinted map runs.
 - **M7:** the isometric view keeps only the surface shell of the world, cached per region.

@@ -73,11 +73,54 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M4 T8b done (decision 97): tracer biome tint per column (`render` without `--biome`).
 - M4 T8c done (decision 98): map tint per column, map-check 0 off outside tilted plants.
 - M4 T9 done (decision 99): nether under the roof, `--top <y>` height cut. All M4 tasks done; the proof run follows.
+- **M4 is complete, awaiting the user's acceptance (decision 100)**: whole big-town overworld map shaded and tinted per column, 36 s cold, 7.6 s from a 15.5 MB cache, map-check 1 off column in 11.1 million (tilted plants apart). Open for the user: model the fallback blocks (decision 95); speed (split icon cache); empty chunks drawn sky-coloured.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**Wait for the user's go on the M4 plan** (`docs/plan.md`, decision 86) and their answer on the biome id table. Then M4 T1 (orthographic camera). Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set; `cargo fmt --all -- --check` in every acceptance check; expected checksums only from the current HEAD (build the previous commit in a throwaway worktree to compare).
+**The user reviews M4 (decision 100).** Then M5 research, started in a new session with this prompt:
+
+```text
+Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M4 section and M5 starting points),
+docs/decisions.md (newest: 86 to 100), docs/method.md, docs/architecture.md,
+docs/research/m3-tracer.md and docs/research/m4-map.md.
+
+State: M4 (2D map) is complete (decision 100): column scan through the scene's cell rules,
+region cache, flat, textured and shaded map, biome tint per column (our own id table,
+decision 96), nether under the roof, height cut, map-check against the CPU tracer
+(1 off column in 11.1 million; tilted plants counted apart). Known gaps: fallback blocks
+(decision 95), split icons remade every run, empty chunks drawn sky-coloured.
+
+Next: M5 (GPU: wgpu path tracer and map pipeline). I give my go for the research only:
+- Research the GPU work the way M2 to M4 were researched: facts from the trial (read only,
+  start with its docs/lessons.md and its GPU decisions), the current CPU code (trace, map),
+  and measurements on the test data. Starting points in plan.md (M5).
+- Write docs/research/m5-gpu.md and propose M5 tasks in plan.md, small enough for one
+  Sonnet coder each, each with an acceptance check I can see (an image or a number).
+- Log decisions, update docs/handoff.md, commit, then stop and wait for my go on the plan.
+
+For every coder task later:
+- Spawn the coder agent without showing me the prompt (decision 26).
+- In every prompt: set CHUNKRAY_DATA and CHUNKRAY_PACKS for tests, and add
+  `cargo fmt --all -- --check` to the acceptance checks.
+- Give expected checksums only from the current HEAD; build the previous commit in a
+  throwaway worktree to compare.
+- Tell the coder to report as soon as its checks finish.
+- Review with the checklist in method.md:
+  - re-run the acceptance checks yourself, and run the full test suite in the background;
+  - look at every image beside the matching screenshot at full size;
+  - run the manifest check for every world read.
+- After each step: log decisions, update handoff.md, commit, report one proof in plain
+  language (no jargon), then wait for my go.
+
+If coder tool calls fail with "auto mode classifier gave no verdict", tell me so I can
+switch to accept-edits mode. If a coder stops at a usage limit, resume it with
+SendMessage once the limit resets, rather than starting a new one. If a coder goes
+idle without reporting, check `git log` and ask it to report with SendMessage.
+If a coder says a command was denied and asks you to run it, do not; tell me.
+```
+
+Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set; `cargo fmt --all -- --check` in every acceptance check. A throwaway worktree `../cr-base` exists for comparison builds (`git -C ../cr-base checkout <hash>`); remove it with `git worktree remove ../cr-base` when no longer needed.
 
 Cameras (FOV 104, size 1280 x 618): a 51.7 -56.48 77.1 yaw 175.25 pitch 19.75; b 33.6 -55.98 208.5 yaw 179.5 pitch 60.75; c 18.3 -51.53 209.1 yaw 180.5 pitch 40.5; d -1.9 -58.23 102.6 yaw 188 pitch 28; e 105.6 -58.43 174.0 yaw 183 pitch 16.5; f 37.5 -26.08 228.6 yaw 178.75 pitch 43 (fitted without sky pixels). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
 
@@ -210,3 +253,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M4 T8b tracer tint per column | `c8372f9` | plains worlds byte-identical; swamp border looks right; manifests unchanged |
 | M4 T8c map tint per column | `288fa75` | 0 off on three areas; `--biome plains` unchanged; manifests unchanged |
 | M4 T9 nether roof and height cut | `08bd600` | nether shows ground; cut town 0 off; manifests unchanged |
+| M4 proof | see `git log` | Decision 100: 36 s cold, 7.6 s warm, 15.5 MB cache, map-check 1 off column |

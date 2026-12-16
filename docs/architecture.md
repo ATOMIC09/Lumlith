@@ -1,6 +1,6 @@
 # Architecture
 
-How the code is meant to fit together. This file is updated as each crate lands, so it always describes the code as it is. Built so far: `world` (M0 T1), `cli` (M0 T2 onward; depends on `world` and `bedrock` until `project` exists), `bedrock` (M1; pack stack and block textures in M2), `blocks` (M2: face texture types, models of boxes and quads, materials, families, registry keyed by cell and neighbour context, model sheet, texture atlas), `scene` (M3 T1: the voxel bricks of a render box, built through caller-supplied edition rules; `bedrock::scene_cells` holds the Bedrock rules), `trace` (M3 T2: pinhole camera, brick and cell walk, albedo render to PNG; `blocks::surface` holds the face texture rules shared with the model sheet).
+How the code is meant to fit together. This file is updated as each crate lands, so it always describes the code as it is. Built so far: `world` (M0 T1), `cli` (M0 T2 onward; depends on `world` and `bedrock` until `project` exists), `bedrock` (M1; pack stack and block textures in M2), `blocks` (M2: face texture types, models of boxes and quads, materials, families, registry keyed by cell and neighbour context, model sheet, texture atlas), `scene` (M3 T1: the voxel bricks of a render box, built through caller-supplied edition rules; `bedrock::scene_cells` holds the Bedrock rules), `trace` (M3: pinhole and orthographic cameras, brick and cell walk, albedo and path modes, biome tint per column, top-down icons; `blocks::surface` holds the face texture and tint rules shared with the model sheet and the map), `map` (M4: column scan through the scene's cell rules, region cache, flat, textured and shaded drawing, biome tint per column, `map-check` against the tracer; the Bedrock side of its `MapModels` trait is `cli::map_models`).
 
 ## Data flow
 
@@ -23,7 +23,7 @@ world source (bedrock, synthetic)
 | `stream` | Region scheduler, parallel scan, caches | `world` |
 | `scene` | 3D voxel bricks (8 x 8 x 8) of cell model ids for a render box (top grid, brick pool, model table, checksum), emitter list later | `world`, `blocks` (`stream` later) |
 | `trace` | CPU reference tracer: camera, brick and cell walk, albedo mode (path mode later), PNG output, the check commands | `scene`, `blocks` |
-| `map` | Column scan, CPU reference map, shading and shadow rules | `stream`, `blocks`, `trace` (icons) |
+| `map` | Column scan (up to 8 see-through layers and a floor per column, biome id), region cache (`out/mapcache/<world>/<dim>/r.<x>.<z>.map`, zlib), CPU map (flat, textured 1 to 16 pixels per block, shaded), biome tint per column, start rules (top, under the nether roof, height cut), `map-check` | `world`, `blocks`, `scene` (cell rules), `trace` (icons) |
 | `iso` | Surface scan and mesh (M7) | `stream`, `blocks` |
 | `gpu` | `wgpu` device, path tracer, map and isometric pipelines | `scene`, `map`, `iso` |
 | `project` | Scene files, render queue, settings | the renderers |
