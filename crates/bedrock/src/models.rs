@@ -134,7 +134,6 @@ const SPECIALS: &[&str] = &[
     "bamboo",
     "cactus",
     "scaffolding",
-    "hopper",
     "cauldron",
     "brewing_stand",
     "lectern",
@@ -159,8 +158,6 @@ const SPECIALS: &[&str] = &[
     "powered_repeater",
     "unpowered_comparator",
     "powered_comparator",
-    "piston_arm_collision",
-    "sticky_piston_arm_collision",
     "lightning_rod",
     "heavy_core",
     "dragon_egg",
@@ -178,11 +175,6 @@ const SPECIALS: &[&str] = &[
     "chorus_flower",
     "conduit",
     "undyed_shulker_box",
-    "observer",
-    "dispenser",
-    "dropper",
-    "piston",
-    "sticky_piston",
     "small_dripleaf_block",
     "fire",
     "soul_fire",
@@ -264,6 +256,15 @@ pub fn rule_family(name: &str) -> Option<Family> {
         Family::SignBanner
     } else if ends("button") || ends("pressure_plate") || matches!(n, "lever" | "tripwire_hook") {
         Family::ButtonPlateLever
+    } else if matches!(
+        n,
+        "piston" | "sticky_piston" | "piston_arm_collision" | "sticky_piston_arm_collision"
+    ) {
+        Family::Piston
+    } else if matches!(n, "observer" | "dispenser" | "dropper" | "crafter") {
+        Family::FacingCube
+    } else if n == "hopper" {
+        Family::Hopper
     } else if one_of(SPECIALS)
         || ends("candle")
         || ends("_shelf")
@@ -389,6 +390,9 @@ pub fn build_in(
         Family::Door => shaped(family, door_model(resolve, name, state)),
         Family::Trapdoor => shaped(family, trapdoor_model(resolve, name, state)),
         Family::WallFan => shaped(family, wall_fan_model(resolve, name, state)),
+        Family::Piston => shaped(family, piston_model(name, state, ctx)),
+        Family::FacingCube => shaped(family, facing_cube_model(resolve, name, state)),
+        Family::Hopper => shaped(family, hopper_model(resolve, state)),
         _ => ok(family, Model::fallback()),
     }
 }
@@ -1101,7 +1105,9 @@ const NOT_SOLID: &[&str] = &[
 /// name rule claims is a cube (or unknown, which is rare enough to count as one here).
 fn is_solid(name: &str) -> bool {
     let n = short_name(name);
-    rule_family(n).is_none() && !NOT_SOLID.contains(&n) && !n.ends_with("shulker_box")
+    (rule_family(n).is_none() || n == "crafter")
+        && !NOT_SOLID.contains(&n)
+        && !n.ends_with("shulker_box")
 }
 
 /// True for the nether brick fence, the only fence of its own group.
@@ -1180,12 +1186,13 @@ pub fn computed_connections<'a>(
 }
 
 /// True for the states whose model depends on the neighbouring cells: stairs without a stored
-/// corner, fences and panes without stored connections, and water and lava.
+/// corner, fences and panes without stored connections, water and lava, and piston bases.
 pub fn needs_neighbours(state: &BlockState) -> bool {
     match rule_family(&state.name) {
         Some(Family::Liquid) => true,
         Some(Family::Stairs) => property(state, "minecraft:corner").is_none(),
         Some(Family::Fence | Family::PaneBars) => stored_connections(state).is_none(),
+        Some(Family::Piston) => piston_role(&state.name).is_some_and(|(arm, _)| !arm),
         _ => false,
     }
 }
@@ -1193,7 +1200,8 @@ pub fn needs_neighbours(state: &BlockState) -> bool {
 /// The context value of one state (0 when its neighbours change nothing): the corner of a stair
 /// without a stored one ([`Corner::index`]), the connections of a fence or pane without stored
 /// ones (bit 0 North, 1 South, 2 East, 3 West), or 1 for a liquid that is not full height and has
-/// the same liquid in layer 0 or layer 1 of the cell above.
+/// the same liquid in layer 0 or layer 1 of the cell above, or 1 for a piston base that is
+/// extended (see [`piston_extended`]).
 ///
 /// `lookup(dx, dy, dz)` gives the cell at that offset from the state's own cell.
 pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> u8 {
@@ -1219,6 +1227,7 @@ pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell
         Some(Family::Fence | Family::PaneBars) => {
             connection_bits(computed_connections(state, lookup))
         }
+        Some(Family::Piston) => u8::from(piston_extended(state, lookup)),
         _ => 0,
     }
 }
@@ -2868,6 +2877,454 @@ fn blend_onto(dst: &mut [u8], width: u32, tile: &[u8], x0: u32, y0: u32) {
             }
         }
     }
+}
+
+// ---- Pistons, facing cubes and hoppers ----
+
+/// The faces a piston's Int `facing_direction` names, by value (0 down, 1 up, 2 south, 3 north,
+/// 4 east, 5 west).
+const PISTON_FACES: [Face; 6] = [
+    Face::Down,
+    Face::Up,
+    Face::South,
+    Face::North,
+    Face::East,
+    Face::West,
+];
+
+/// The faces the Int `facing_direction` of a dispenser, dropper or hopper names, by value (0 down,
+/// 1 up, 2 north, 3 south, 4 west, 5 east).
+const DROPPER_FACES: [Face; 6] = [
+    Face::Down,
+    Face::Up,
+    Face::North,
+    Face::South,
+    Face::West,
+    Face::East,
+];
+
+/// The face an Int `facing_direction` names in `table`; `None` when it is missing or out of range.
+fn facing_in(state: &BlockState, table: &[Face; 6]) -> Option<Face> {
+    match property(state, "facing_direction") {
+        Some(PropValue::Int(n)) if (0..6).contains(n) => Some(table[*n as usize]),
+        _ => None,
+    }
+}
+
+/// The side a piston or piston arm state faces.
+pub fn piston_facing(state: &BlockState) -> Option<Face> {
+    facing_in(state, &PISTON_FACES)
+}
+
+/// For a piston family block name: whether it is an arm, and whether it is of the sticky kind.
+pub fn piston_role(name: &str) -> Option<(bool, bool)> {
+    match short_name(name) {
+        "piston" => Some((false, false)),
+        "sticky_piston" => Some((false, true)),
+        "piston_arm_collision" => Some((true, false)),
+        "sticky_piston_arm_collision" => Some((true, true)),
+        _ => None,
+    }
+}
+
+/// True when `state` is a piston base whose front cell holds the arm of its kind with the same
+/// facing (the game stores no "extended" state). `lookup(dx, dy, dz)` gives the cell at that
+/// offset; either layer may hold the arm.
+pub fn piston_extended<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> bool {
+    let Some((false, sticky)) = piston_role(&state.name) else {
+        return false;
+    };
+    let Some(facing) = piston_facing(state) else {
+        return false;
+    };
+    let (dx, dy, dz) = face_offset(facing);
+    lookup(dx, dy, dz)
+        .iter()
+        .flatten()
+        .any(|s| piston_role(&s.name) == Some((true, sticky)) && piston_facing(s) == Some(facing))
+}
+
+/// A turn of the block about its centre, as the images of the x, y and z axes.
+type Turn = [[i32; 3]; 3];
+
+/// The unit vector of a face (x east, y up, z south).
+fn axis(face: Face) -> [i32; 3] {
+    let (x, y, z) = face_offset(face);
+    [x, y, z]
+}
+
+/// The face a unit vector points at.
+fn face_along(v: [i32; 3]) -> Face {
+    Face::ALL
+        .into_iter()
+        .find(|f| axis(*f) == v)
+        .unwrap_or(Face::Up)
+}
+
+fn dot(a: [i32; 3], b: [i32; 3]) -> i32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross_product(a: [i32; 3], b: [i32; 3]) -> [i32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// The turn that takes the frame `from` (a front face and a perpendicular top face) onto the
+/// frame `to`; `None` when either pair is not perpendicular.
+fn frame_turn(from: (Face, Face), to: (Face, Face)) -> Option<Turn> {
+    let (f1, f2) = (axis(from.0), axis(from.1));
+    let (t1, t2) = (axis(to.0), axis(to.1));
+    if dot(f1, f2) != 0 || dot(t1, t2) != 0 {
+        return None;
+    }
+    let (f3, t3) = (cross_product(f1, f2), cross_product(t1, t2));
+    // The image of axis k is the sum of the target vectors weighted by the frame's k components.
+    Some(std::array::from_fn(|k| {
+        std::array::from_fn(|c| t1[c] * f1[k] + t2[c] * f2[k] + t3[c] * f3[k])
+    }))
+}
+
+fn turn_vector(turn: &Turn, v: [i32; 3]) -> [i32; 3] {
+    std::array::from_fn(|c| (0..3).map(|k| v[k] * turn[k][c]).sum())
+}
+
+/// Turns a point of the block (0 to 16) about the block centre.
+fn turn_by(turn: &Turn, p: [f32; 3]) -> [f32; 3] {
+    let p = p.map(|v| v - 8.0);
+    std::array::from_fn(|c| (0..3).map(|k| p[k] * turn[k][c] as f32).sum::<f32>() + 8.0)
+}
+
+/// The directions of the image top and of the image right (`u`) on a face, as the convention on
+/// [`ModelFace`] puts them.
+fn image_axes(face: Face) -> ([i32; 3], [i32; 3]) {
+    let up = [0, 1, 0];
+    match face {
+        Face::South => (up, [1, 0, 0]),
+        Face::North => (up, [-1, 0, 0]),
+        Face::East => (up, [0, 0, -1]),
+        Face::West => (up, [0, 0, 1]),
+        Face::Up => ([0, 0, -1], [1, 0, 0]),
+        Face::Down => ([0, 0, -1], [-1, 0, 0]),
+    }
+}
+
+/// Where the top of an image points on a face once the image is turned clockwise by `rotation`.
+fn image_top(face: Face, rotation: u16) -> [i32; 3] {
+    let (top, right) = image_axes(face);
+    match (rotation / 90) % 4 {
+        0 => top,
+        1 => right,
+        2 => top.map(|v| -v),
+        _ => right.map(|v| -v),
+    }
+}
+
+/// The model of boxes turned about the block centre: the geometry, the face each image lands on,
+/// the image rotation that keeps the image's orientation, and the culling sides. A part that is
+/// not a box is kept as it is.
+fn turn_model(model: Model, turn: &Turn) -> Model {
+    let parts = model
+        .parts
+        .into_iter()
+        .map(|part| {
+            let Shape::Box { min, max, faces } = part.shape else {
+                return part;
+            };
+            let (a, b) = (turn_by(turn, min), turn_by(turn, max));
+            let mut turned: [Option<ModelFace>; 6] = Default::default();
+            for face in Face::ALL {
+                let Some(mut f) = faces[face.index()].clone() else {
+                    continue;
+                };
+                let to = face_along(turn_vector(turn, axis(face)));
+                let want = turn_vector(turn, image_top(face, f.rotation));
+                f.rotation = (0..4u16)
+                    .map(|k| k * 90)
+                    .find(|r| image_top(to, *r) == want)
+                    .unwrap_or(0);
+                f.cull = f.cull.map(|c| face_along(turn_vector(turn, axis(c))));
+                turned[to.index()] = Some(f);
+            }
+            Part {
+                shape: Shape::Box {
+                    min: std::array::from_fn(|i| a[i].min(b[i])),
+                    max: std::array::from_fn(|i| a[i].max(b[i])),
+                    faces: turned,
+                },
+                material: part.material,
+            }
+        })
+        .collect();
+    Model {
+        parts,
+        fallback: model.fallback,
+    }
+}
+
+/// A placed box (see [`Part::boxed_placed`]) whose faces on the cell boundary cull against the
+/// neighbour on that side.
+fn placed(
+    min: [f32; 3],
+    max: [f32; 3],
+    images: impl Fn(Face) -> Option<String>,
+    material: Material,
+) -> Part {
+    let faces = Face::ALL.map(|face| images(face).map(ModelFace::new));
+    let mut part = Part::boxed_placed(min, max, faces, material);
+    if let Shape::Box { faces, .. } = &mut part.shape {
+        for face in Face::ALL {
+            let on_edge = match face {
+                Face::Up => max[1] == 16.0,
+                Face::Down => min[1] == 0.0,
+                Face::North => min[2] == 0.0,
+                Face::South => max[2] == 16.0,
+                Face::East => max[0] == 16.0,
+                Face::West => min[0] == 0.0,
+            };
+            if let Some(f) = faces[face.index()].as_mut() {
+                f.cull = on_edge.then_some(face);
+            }
+        }
+    }
+    part
+}
+
+const PISTON_TOP: &str = "textures/blocks/piston_top_normal";
+const PISTON_TOP_STICKY: &str = "textures/blocks/piston_top_sticky";
+const PISTON_SIDE: &str = "textures/blocks/piston_side";
+const PISTON_BOTTOM: &str = "textures/blocks/piston_bottom";
+const PISTON_INNER: &str = "textures/blocks/piston_inner";
+
+/// The model of a piston, sticky piston or arm state. It is built facing up and turned to the
+/// facing; `ctx` 1 is a base whose arm stands in front of it ([`piston_extended`]).
+fn piston_model(name: &str, state: &BlockState, ctx: u8) -> Option<Model> {
+    let (arm, sticky) = piston_role(name)?;
+    let facing = piston_facing(state)?;
+    let head = if sticky {
+        PISTON_TOP_STICKY
+    } else {
+        PISTON_TOP
+    };
+    let material = Material::plain(Opacity::Opaque);
+    let img = |s: &str| Some(s.to_string());
+    let sides = |face: Face| match face {
+        Face::Up | Face::Down => None,
+        _ => img(PISTON_SIDE),
+    };
+    let parts = if arm {
+        // The head plate on the facing side, and the rod from the back of the cell to the plate.
+        let plate = |face: Face| match face {
+            Face::Up => img(head),
+            Face::Down => img(PISTON_TOP),
+            _ => img(PISTON_SIDE),
+        };
+        vec![
+            placed([0.0, 12.0, 0.0], [16.0, 16.0, 16.0], plate, material),
+            placed([6.0, 0.0, 6.0], [10.0, 12.0, 10.0], sides, material),
+        ]
+    } else if ctx != 0 {
+        // Extended: the base is 12 px deep with its inner face to the front, and a stub of the
+        // rod fills the rest of the cell.
+        let body = |face: Face| match face {
+            Face::Up => img(PISTON_INNER),
+            Face::Down => img(PISTON_BOTTOM),
+            _ => img(PISTON_SIDE),
+        };
+        vec![
+            placed([0.0; 3], [16.0, 12.0, 16.0], body, material),
+            placed([6.0, 12.0, 6.0], [10.0, 16.0, 10.0], sides, material),
+        ]
+    } else {
+        let body = |face: Face| match face {
+            Face::Up => img(head),
+            Face::Down => img(PISTON_BOTTOM),
+            _ => img(PISTON_SIDE),
+        };
+        vec![placed([0.0; 3], [16.0; 3], body, material)]
+    };
+    // The side images have their head end (the wooden strip) at the image top, so facing up needs
+    // no rotation. Any roll about the facing will do; horizontal facings keep the top up.
+    let roll = if matches!(facing, Face::Up | Face::Down) {
+        Face::North
+    } else {
+        Face::Up
+    };
+    let turn = frame_turn((Face::Up, Face::North), (facing, roll))?;
+    Some(turn_model(parts_model(parts), &turn))
+}
+
+/// The turn that takes a block built facing north with its top up to one whose front is on
+/// `front`; a vertical front keeps the built top on the south (front up) or north (front down).
+fn front_turn(front: Face) -> Option<Turn> {
+    let top = match front {
+        Face::Up => Face::South,
+        Face::Down => Face::North,
+        _ => Face::Up,
+    };
+    frame_turn((Face::North, Face::Up), (front, top))
+}
+
+/// The side a face name (`up`, `north`, ...) names.
+fn face_named(name: &str) -> Option<Face> {
+    Face::ALL.into_iter().find(|f| f.name() == name)
+}
+
+/// The image of variant `i` (or the first) of the texture a block entry gives to `slot`.
+fn slot_image(entry: &ResolvedBlock, slot: Face, i: usize) -> Option<String> {
+    let texture = entry.textures.face(slot);
+    Some(
+        texture
+            .variants
+            .get(i)
+            .or(texture.variants.first())?
+            .image
+            .clone(),
+    )
+}
+
+/// The model of an observer, dispenser, dropper or crafter. It is built with the front on the
+/// north and the top up, then turned so the front lies on the facing side.
+fn facing_cube_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    name: &str,
+    state: &BlockState,
+) -> Option<Model> {
+    let entry = resolve(name).ok()?;
+    let image = |slot: Face, i: usize| slot_image(&entry, slot, i);
+    let material = Material::plain(Opacity::Opaque);
+    // Each face gets the image of one entry slot (and variant), from the front's point of view.
+    let (slots, turn): ([Option<(Face, usize)>; 6], Turn) = match name {
+        "observer" => {
+            let front = face_named(str_property(state, "minecraft:facing_direction")?)?;
+            let lit = usize::from(bool_property(state, "powered_bit"));
+            let by_face = |face| match face {
+                Face::Up => Some((Face::Up, 0)),
+                Face::Down => Some((Face::Down, 0)),
+                Face::North => Some((Face::North, 0)),
+                Face::South => Some((Face::South, lit)),
+                _ => Some((Face::East, 0)),
+            };
+            (Face::ALL.map(by_face), front_turn(front)?)
+        }
+        "dispenser" | "dropper" => {
+            let front = facing_in(state, &DROPPER_FACES)?;
+            let vertical = matches!(front, Face::Up | Face::Down);
+            let by_face = |face| match face {
+                Face::North if vertical => Some((Face::East, 0)),
+                Face::North => Some((Face::South, 0)),
+                Face::Up | Face::Down => Some((Face::Up, 0)),
+                _ if vertical => Some((Face::Up, 0)),
+                _ => Some((Face::North, 0)),
+            };
+            (Face::ALL.map(by_face), front_turn(front)?)
+        }
+        "crafter" => {
+            let (front, top) = str_property(state, "orientation")?.split_once('_')?;
+            let turn = frame_turn(
+                (Face::North, Face::Up),
+                (face_named(front)?, face_named(top)?),
+            )?;
+            let variant = if bool_property(state, "crafting") {
+                2
+            } else if bool_property(state, "triggered_bit") {
+                1
+            } else {
+                0
+            };
+            (Face::ALL.map(|face| Some((face, variant))), turn)
+        }
+        _ => return None,
+    };
+    let mut images: [Option<String>; 6] = Default::default();
+    for face in Face::ALL {
+        let (slot, i) = slots[face.index()]?;
+        images[face.index()] = Some(image(slot, i)?);
+    }
+    let part = placed(
+        [0.0; 3],
+        [16.0; 3],
+        |face| images[face.index()].clone(),
+        material,
+    );
+    Some(turn_model(parts_model(vec![part]), &turn))
+}
+
+/// The model of a hopper: the bowl, the middle box and the spout on the facing side (a facing up,
+/// which the game never stores, is drawn like down).
+fn hopper_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    state: &BlockState,
+) -> Option<Model> {
+    let entry = resolve("hopper").ok()?;
+    let top = slot_image(&entry, Face::Up, 0)?;
+    let inside = slot_image(&entry, Face::Down, 0)?;
+    let outside = slot_image(&entry, Face::North, 0)?;
+    let facing = facing_in(state, &DROPPER_FACES).unwrap_or(Face::Down);
+    let material = Material::plain(Opacity::Cutout);
+    let some = |s: &String| Some(s.clone());
+    // `none` lists the faces left out (hidden against another part); `special` gives one face
+    // another image.
+    let boxed = |min: [f32; 3], max: [f32; 3], none: &[Face], special: &[(Face, &String)]| {
+        placed(
+            min,
+            max,
+            |face| {
+                if none.contains(&face) {
+                    return None;
+                }
+                match special.iter().find(|(f, _)| *f == face) {
+                    Some((_, image)) => some(image),
+                    None => some(&outside),
+                }
+            },
+            material,
+        )
+    };
+    let mut parts = vec![
+        boxed(
+            [0.0, 10.0, 0.0],
+            [16.0, 11.0, 16.0],
+            &[],
+            &[(Face::Up, &inside)],
+        ),
+        boxed(
+            [0.0, 11.0, 0.0],
+            [16.0, 16.0, 2.0],
+            &[Face::Down],
+            &[(Face::Up, &top), (Face::South, &inside)],
+        ),
+        boxed(
+            [0.0, 11.0, 14.0],
+            [16.0, 16.0, 16.0],
+            &[Face::Down],
+            &[(Face::Up, &top), (Face::North, &inside)],
+        ),
+        boxed(
+            [14.0, 11.0, 2.0],
+            [16.0, 16.0, 14.0],
+            &[Face::Down, Face::North, Face::South],
+            &[(Face::Up, &top), (Face::West, &inside)],
+        ),
+        boxed(
+            [0.0, 11.0, 2.0],
+            [2.0, 16.0, 14.0],
+            &[Face::Down, Face::North, Face::South],
+            &[(Face::Up, &top), (Face::East, &inside)],
+        ),
+        boxed([4.0, 4.0, 4.0], [12.0, 10.0, 12.0], &[Face::Up], &[]),
+    ];
+    parts.push(match facing {
+        Face::North => boxed([6.0, 4.0, 0.0], [10.0, 8.0, 4.0], &[Face::South], &[]),
+        Face::South => boxed([6.0, 4.0, 12.0], [10.0, 8.0, 16.0], &[Face::North], &[]),
+        Face::East => boxed([12.0, 4.0, 6.0], [16.0, 8.0, 10.0], &[Face::West], &[]),
+        Face::West => boxed([0.0, 4.0, 6.0], [4.0, 8.0, 10.0], &[Face::East], &[]),
+        _ => boxed([6.0, 0.0, 6.0], [10.0, 4.0, 10.0], &[Face::Up], &[]),
+    });
+    Some(parts_model(parts))
 }
 
 #[cfg(test)]
@@ -6356,5 +6813,441 @@ mod tests {
             let b = build_with(&|_| Err(TextureError::NoTextures), &st(name, vec![]));
             assert!(b.model.fallback && b.error, "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod redstone_tests {
+    use super::*;
+    use crate::blockdata::{FaceForm, Resolution};
+    use blocks::{BlockTextures, FaceTexture};
+
+    fn variant(image: &str) -> TextureVariant {
+        TextureVariant {
+            image: format!("textures/blocks/{image}"),
+            overlay: None,
+            tint: None,
+        }
+    }
+
+    /// An entry whose faces (in `Face::ALL` order) list the named images as variants.
+    fn entry(faces: [&[&str]; 6]) -> ResolvedBlock {
+        ResolvedBlock {
+            resolution: Resolution::Exact,
+            form: FaceForm::Six,
+            textures: BlockTextures {
+                faces: faces.map(|list| FaceTexture {
+                    terrain_key: "key".to_string(),
+                    variants: list.iter().map(|i| variant(i)).collect(),
+                    isotropic: false,
+                }),
+            },
+        }
+    }
+
+    fn resolver(name: &str) -> Result<ResolvedBlock, TextureError> {
+        Ok(match name {
+            "observer" => entry([
+                &["top"],
+                &["top"],
+                &["front"],
+                &["back", "back_lit"],
+                &["side"],
+                &["side"],
+            ]),
+            "dispenser" => entry([
+                &["top"],
+                &["top"],
+                &["side"],
+                &["front_h"],
+                &["front_v"],
+                &["side"],
+            ]),
+            "crafter" => entry([
+                &["c_top", "c_top_t", "c_top_c"],
+                &["c_bottom"],
+                &["c_north"],
+                &["c_south"],
+                &["c_east"],
+                &["c_west"],
+            ]),
+            "hopper" => entry([
+                &["h_top"],
+                &["h_inside"],
+                &["h_out"],
+                &["h_out"],
+                &["h_out"],
+                &["h_out"],
+            ]),
+            _ => return Err(TextureError::UnknownName),
+        })
+    }
+
+    fn state(name: &str, props: Vec<(&str, PropValue)>) -> BlockState {
+        BlockState::new(
+            format!("minecraft:{name}"),
+            props.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+        )
+    }
+
+    fn st(v: &str) -> PropValue {
+        PropValue::Str(v.to_string())
+    }
+
+    fn built(state: &BlockState, ctx: u8) -> Built {
+        build_in(&resolver, state, ctx)
+    }
+
+    /// The box parts as (min, max, faces).
+    #[allow(clippy::type_complexity)]
+    fn boxes(b: &Built) -> Vec<([f32; 3], [f32; 3], &[Option<ModelFace>; 6])> {
+        b.model
+            .parts
+            .iter()
+            .map(|p| match &p.shape {
+                Shape::Box { min, max, faces } => (*min, *max, faces),
+                Shape::Quad { .. } => panic!("quad"),
+            })
+            .collect()
+    }
+
+    fn image(faces: &[Option<ModelFace>; 6], face: Face) -> String {
+        faces[face.index()]
+            .as_ref()
+            .map_or("none".to_string(), |f| f.image.clone())
+    }
+
+    fn piston(name: &str, facing: i32) -> BlockState {
+        state(name, vec![("facing_direction", PropValue::Int(facing))])
+    }
+
+    #[test]
+    fn families_and_roles() {
+        for n in [
+            "piston",
+            "sticky_piston",
+            "piston_arm_collision",
+            "sticky_piston_arm_collision",
+        ] {
+            assert_eq!(rule_family(n), Some(Family::Piston), "{n}");
+        }
+        for n in ["observer", "dispenser", "dropper", "crafter"] {
+            assert_eq!(rule_family(n), Some(Family::FacingCube), "{n}");
+        }
+        assert_eq!(rule_family("hopper"), Some(Family::Hopper));
+        assert_eq!(piston_role("minecraft:sticky_piston"), Some((false, true)));
+        assert_eq!(piston_role("piston_arm_collision"), Some((true, false)));
+        assert_eq!(piston_role("stone"), None);
+    }
+
+    #[test]
+    fn piston_facing_table() {
+        let faces: Vec<Face> = (0..6)
+            .map(|n| piston_facing(&piston("piston", n)).unwrap())
+            .collect();
+        assert_eq!(
+            faces,
+            [
+                Face::Down,
+                Face::Up,
+                Face::South,
+                Face::North,
+                Face::East,
+                Face::West
+            ]
+        );
+        assert_eq!(piston_facing(&piston("piston", 6)), None);
+    }
+
+    #[test]
+    fn retracted_piston_keeps_its_head_end_to_the_front() {
+        let b = built(&piston("piston", 1), 0);
+        assert_eq!(b.family, Family::Piston);
+        let parts = boxes(&b);
+        assert_eq!(parts.len(), 1);
+        assert_eq!(
+            image(parts[0].2, Face::Up),
+            "textures/blocks/piston_top_normal"
+        );
+        assert_eq!(
+            image(parts[0].2, Face::Down),
+            "textures/blocks/piston_bottom"
+        );
+        assert_eq!(
+            image(parts[0].2, Face::North),
+            "textures/blocks/piston_side"
+        );
+        assert_eq!(
+            parts[0].2[Face::North.index()].as_ref().unwrap().rotation,
+            0
+        );
+        // Sticky.
+        let b = built(&piston("sticky_piston", 1), 0);
+        assert_eq!(
+            image(boxes(&b)[0].2, Face::Up),
+            "textures/blocks/piston_top_sticky"
+        );
+        // Facing east: the front is on the east, and the strip (image top) points east, which is
+        // a quarter turn of the side faces.
+        let b = built(&piston("piston", 4), 0);
+        let parts = boxes(&b);
+        assert_eq!(
+            image(parts[0].2, Face::East),
+            "textures/blocks/piston_top_normal"
+        );
+        assert_eq!(
+            image(parts[0].2, Face::West),
+            "textures/blocks/piston_bottom"
+        );
+        let up = parts[0].2[Face::Up.index()].as_ref().unwrap();
+        // The image top of the Up face must point East: that is the image right of an upright
+        // face, so a rotation of 90.
+        assert_eq!(up.rotation, 90);
+        let north = parts[0].2[Face::North.index()].as_ref().unwrap();
+        // Seen from the north, east is to the left of the image right (west), so a turn of 270.
+        assert_eq!(north.rotation, 270);
+        // Facing down: the strip is at the bottom, so the sides are upside down.
+        let b = built(&piston("piston", 0), 0);
+        let parts = boxes(&b);
+        assert_eq!(
+            image(parts[0].2, Face::Down),
+            "textures/blocks/piston_top_normal"
+        );
+        assert_eq!(
+            parts[0].2[Face::East.index()].as_ref().unwrap().rotation,
+            180
+        );
+    }
+
+    #[test]
+    fn extended_piston_and_arm_geometry() {
+        let b = built(&piston("sticky_piston", 3), 1);
+        let parts = boxes(&b);
+        assert_eq!(parts.len(), 2);
+        // Facing north: the 12 px base is at the back (z 4..16), the stub fills z 0..4.
+        assert_eq!(
+            (parts[0].0, parts[0].1),
+            ([0.0, 0.0, 4.0], [16.0, 16.0, 16.0])
+        );
+        assert_eq!(
+            image(parts[0].2, Face::North),
+            "textures/blocks/piston_inner"
+        );
+        assert_eq!(
+            (parts[1].0, parts[1].1),
+            ([6.0, 6.0, 0.0], [10.0, 10.0, 4.0])
+        );
+
+        let b = built(&piston("sticky_piston_arm_collision", 3), 0);
+        let parts = boxes(&b);
+        assert_eq!(
+            (parts[0].0, parts[0].1),
+            ([0.0, 0.0, 0.0], [16.0, 16.0, 4.0])
+        );
+        assert_eq!(
+            image(parts[0].2, Face::North),
+            "textures/blocks/piston_top_sticky"
+        );
+        assert_eq!(
+            image(parts[0].2, Face::South),
+            "textures/blocks/piston_top_normal"
+        );
+        assert_eq!(
+            (parts[1].0, parts[1].1),
+            ([6.0, 6.0, 4.0], [10.0, 10.0, 16.0])
+        );
+        assert_eq!(image(parts[1].2, Face::South), "none");
+        assert!(!b.model.fallback);
+    }
+
+    #[test]
+    fn piston_context_needs_the_arm_of_its_kind_in_front() {
+        let base = piston("piston", 4);
+        assert!(needs_neighbours(&base));
+        assert!(!needs_neighbours(&piston("piston_arm_collision", 4)));
+        let arm = piston("piston_arm_collision", 4);
+        let sticky_arm = piston("sticky_piston_arm_collision", 4);
+        let turned = piston("piston_arm_collision", 5);
+        let lookup_with = |at: (i32, i32, i32), other: &BlockState, layer: usize| {
+            let other = other.clone();
+            move |dx: i32, dy: i32, dz: i32| -> Cell<'static> {
+                let mut cell: Cell<'static> = [None, None];
+                if (dx, dy, dz) == at {
+                    cell[layer] = Some(Box::leak(Box::new(other.clone())));
+                }
+                cell
+            }
+        };
+        assert_eq!(context_of(&base, &lookup_with((1, 0, 0), &arm, 0)), 1);
+        assert_eq!(context_of(&base, &lookup_with((1, 0, 0), &arm, 1)), 1);
+        assert_eq!(context_of(&base, &lookup_with((-1, 0, 0), &arm, 0)), 0);
+        assert_eq!(
+            context_of(&base, &lookup_with((1, 0, 0), &sticky_arm, 0)),
+            0
+        );
+        assert_eq!(context_of(&base, &lookup_with((1, 0, 0), &turned, 0)), 0);
+        let sticky = piston("sticky_piston", 4);
+        assert_eq!(
+            context_of(&sticky, &lookup_with((1, 0, 0), &sticky_arm, 0)),
+            1
+        );
+    }
+
+    #[test]
+    fn observer_faces() {
+        let obs = |facing: &str, lit: bool| {
+            state(
+                "observer",
+                vec![
+                    ("minecraft:facing_direction", st(facing)),
+                    ("powered_bit", PropValue::Bool(lit)),
+                ],
+            )
+        };
+        let b = built(&obs("east", false), 0);
+        assert_eq!(b.family, Family::FacingCube);
+        let parts = boxes(&b);
+        let f = parts[0].2;
+        assert_eq!(image(f, Face::East), "textures/blocks/front");
+        assert_eq!(image(f, Face::West), "textures/blocks/back");
+        assert_eq!(image(f, Face::Up), "textures/blocks/top");
+        assert_eq!(image(f, Face::Down), "textures/blocks/top");
+        assert_eq!(image(f, Face::North), "textures/blocks/side");
+        assert_eq!(image(f, Face::South), "textures/blocks/side");
+        let b = built(&obs("down", true), 0);
+        let f = boxes(&b)[0].2;
+        assert_eq!(image(f, Face::Down), "textures/blocks/front");
+        assert_eq!(image(f, Face::Up), "textures/blocks/back_lit");
+        assert_eq!(image(f, Face::North), "textures/blocks/top");
+        assert_eq!(image(f, Face::East), "textures/blocks/side");
+        // The side image keeps its top towards +y on a side that stays a side.
+        let b = built(&obs("south", false), 0);
+        let f = boxes(&b)[0].2;
+        assert_eq!(f[Face::East.index()].as_ref().unwrap().rotation, 0);
+    }
+
+    #[test]
+    fn dispensers_and_droppers() {
+        let d = |facing: i32| {
+            state(
+                "dispenser",
+                vec![("facing_direction", PropValue::Int(facing))],
+            )
+        };
+        // 2 north, 3 south, 4 west, 5 east.
+        for (n, front) in [
+            (2, Face::North),
+            (3, Face::South),
+            (4, Face::West),
+            (5, Face::East),
+        ] {
+            let b = built(&d(n), 0);
+            let f = boxes(&b)[0].2;
+            assert_eq!(image(f, front), "textures/blocks/front_h", "{n}");
+            assert_eq!(image(f, Face::Up), "textures/blocks/top");
+            assert_eq!(image(f, Face::Down), "textures/blocks/top");
+            let sides = Face::ALL
+                .into_iter()
+                .filter(|x| image(f, *x) == "textures/blocks/side")
+                .count();
+            assert_eq!(sides, 3);
+        }
+        let b = built(&d(1), 0);
+        let f = boxes(&b)[0].2;
+        assert_eq!(image(f, Face::Up), "textures/blocks/front_v");
+        let tops = Face::ALL
+            .into_iter()
+            .filter(|x| image(f, *x) == "textures/blocks/top")
+            .count();
+        assert_eq!(tops, 5);
+        let b = built(&d(0), 0);
+        assert_eq!(image(boxes(&b)[0].2, Face::Down), "textures/blocks/front_v");
+    }
+
+    #[test]
+    fn crafter_orientation_and_variants() {
+        let c = |o: &str, crafting: bool, triggered: bool| {
+            state(
+                "crafter",
+                vec![
+                    ("orientation", st(o)),
+                    ("crafting", PropValue::Bool(crafting)),
+                    ("triggered_bit", PropValue::Bool(triggered)),
+                ],
+            )
+        };
+        let b = built(&c("north_up", false, false), 0);
+        let f = boxes(&b)[0].2;
+        assert_eq!(image(f, Face::North), "textures/blocks/c_north");
+        assert_eq!(image(f, Face::Up), "textures/blocks/c_top");
+        assert_eq!(image(f, Face::South), "textures/blocks/c_south");
+        // Front east, top towards the north: the old north goes east, the old up goes north.
+        let b = built(&c("east_north", false, false), 0);
+        let f = boxes(&b)[0].2;
+        assert_eq!(image(f, Face::East), "textures/blocks/c_north");
+        assert_eq!(image(f, Face::North), "textures/blocks/c_top");
+        assert_eq!(image(f, Face::South), "textures/blocks/c_bottom");
+        assert_eq!(image(f, Face::West), "textures/blocks/c_south");
+        let b = built(&c("up_east", false, false), 0);
+        let f = boxes(&b)[0].2;
+        assert_eq!(image(f, Face::Up), "textures/blocks/c_north");
+        assert_eq!(image(f, Face::East), "textures/blocks/c_top");
+        // Variants: crafting is index 2, triggered 1.
+        let f = boxes(&built(&c("north_up", true, false), 0))[0].2.clone();
+        assert_eq!(image(&f, Face::Up), "textures/blocks/c_top_c");
+        let f = boxes(&built(&c("north_up", false, true), 0))[0].2.clone();
+        assert_eq!(image(&f, Face::Up), "textures/blocks/c_top_t");
+        // Front and top on one axis are not an orientation.
+        assert!(built(&c("up_down", false, false), 0).error);
+        assert!(built(&c("sideways", false, false), 0).error);
+    }
+
+    #[test]
+    fn hopper_spout_follows_the_facing() {
+        let h = |facing: i32| {
+            state(
+                "hopper",
+                vec![
+                    ("facing_direction", PropValue::Int(facing)),
+                    ("toggle_bit", PropValue::Bool(false)),
+                ],
+            )
+        };
+        let spout = |facing: i32| {
+            let b = built(&h(facing), 0);
+            assert_eq!(b.family, Family::Hopper);
+            let parts = boxes(&b);
+            assert_eq!(parts.len(), 7);
+            (parts[6].0, parts[6].1)
+        };
+        assert_eq!(spout(0), ([6.0, 0.0, 6.0], [10.0, 4.0, 10.0]));
+        assert_eq!(spout(2), ([6.0, 4.0, 0.0], [10.0, 8.0, 4.0]));
+        assert_eq!(spout(3), ([6.0, 4.0, 12.0], [10.0, 8.0, 16.0]));
+        assert_eq!(spout(4), ([0.0, 4.0, 6.0], [4.0, 8.0, 10.0]));
+        assert_eq!(spout(5), ([12.0, 4.0, 6.0], [16.0, 8.0, 10.0]));
+        let b = built(&h(0), 0);
+        let parts = boxes(&b);
+        // Floor, then the wall tops show the top image and the inner faces the inside image.
+        assert_eq!(image(parts[0].2, Face::Up), "textures/blocks/h_inside");
+        assert_eq!(image(parts[1].2, Face::Up), "textures/blocks/h_top");
+        assert_eq!(image(parts[1].2, Face::South), "textures/blocks/h_inside");
+        assert_eq!(image(parts[1].2, Face::North), "textures/blocks/h_out");
+    }
+
+    #[test]
+    fn turning_keeps_image_orientation() {
+        // A box with one face at the top of the image: turn up to east and the face on East
+        // must have its image top where up went (towards west, +y goes to +x... checked by
+        // the rotation of the faces around).
+        let turn = frame_turn((Face::Up, Face::North), (Face::East, Face::Up)).unwrap();
+        assert_eq!(turn_vector(&turn, axis(Face::Up)), axis(Face::East));
+        assert_eq!(turn_vector(&turn, axis(Face::North)), axis(Face::Up));
+        // The turn is a proper rotation: three turns of the same kind are not needed, but the
+        // determinant is 1 and the matrix is orthonormal.
+        for row in turn {
+            assert_eq!(dot(row, row), 1);
+        }
+        assert_eq!(cross_product(turn[0], turn[1]), turn[2], "right-handed");
+        assert!(frame_turn((Face::Up, Face::Up), (Face::East, Face::Up)).is_none());
     }
 }

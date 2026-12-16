@@ -379,13 +379,19 @@ pub enum Family {
     WallFan,
     SignBanner,
     ButtonPlateLever,
+    /// Pistons, sticky pistons and their arms.
+    Piston,
+    /// Observers, dispensers, droppers and crafters: cubes with a front.
+    FacingCube,
+    /// Hoppers.
+    Hopper,
     Special,
     Unknown,
 }
 
 impl Family {
     /// Every family, in declaration order.
-    pub const ALL: [Family; 25] = [
+    pub const ALL: [Family; 28] = [
         Family::Air,
         Family::Cube,
         Family::Leaves,
@@ -409,6 +415,9 @@ impl Family {
         Family::WallFan,
         Family::SignBanner,
         Family::ButtonPlateLever,
+        Family::Piston,
+        Family::FacingCube,
+        Family::Hopper,
         Family::Special,
         Family::Unknown,
     ];
@@ -444,6 +453,9 @@ impl Family {
             Family::WallFan => "wall_fan",
             Family::SignBanner => "sign_banner",
             Family::ButtonPlateLever => "button_plate_lever",
+            Family::Piston => "piston",
+            Family::FacingCube => "facing_cube",
+            Family::Hopper => "hopper",
             Family::Special => "special",
             Family::Unknown => "unknown",
         }

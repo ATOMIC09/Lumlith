@@ -48,7 +48,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         cells that have a solid block on each side (default dimension: overworld)
                         neighbours: stairs (the stored corner against the corner computed from the neighbours),
                         the water and lava cells raised to full height, fences, panes and bars (stored against
-                        computed connections) and fence gates (default dimension: overworld)
+                        computed connections), fence gates, and pistons (the side the arm of each base stands on, and the
+                        base of each arm, per facing_direction value) (default dimension: overworld)
   --limit <n>           models: at most n tiles, most blocks first (default: 64)
                         models writes out/models-<family or name>.png and .tsv
   --dump <texture>      packs: write one block texture to out/texture-<name>.png (a key or a short name)

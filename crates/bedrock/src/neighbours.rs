@@ -15,10 +15,10 @@ use world::{BlockState, Chunk, Dimension, WorldError};
 
 use crate::BedrockWorld;
 use crate::models::{
-    Cell, Corner, computed_connections, computed_corner, context_of, gate_direction, rule_family,
-    stored_connections, stored_corner,
+    Cell, Corner, computed_connections, computed_corner, context_of, face_offset, gate_direction,
+    piston_facing, piston_role, rule_family, stored_connections, stored_corner,
 };
-use blocks::Family;
+use blocks::{Face, Family};
 
 /// What a palette entry is, for this pass.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -30,6 +30,11 @@ enum Kind {
     Fence,
     Pane,
     Gate,
+    /// A piston base or arm: whether it is an arm, and whether it is the sticky kind.
+    Piston {
+        arm: bool,
+        sticky: bool,
+    },
 }
 
 fn kind_of(state: &BlockState) -> Kind {
@@ -38,6 +43,10 @@ fn kind_of(state: &BlockState) -> Kind {
         Some(Family::Fence) => Kind::Fence,
         Some(Family::PaneBars) => Kind::Pane,
         Some(Family::FenceGate) => Kind::Gate,
+        Some(Family::Piston) => match piston_role(&state.name) {
+            Some((arm, sticky)) => Kind::Piston { arm, sticky },
+            None => Kind::Other,
+        },
         Some(Family::Liquid) => {
             if state.name.contains("lava") {
                 Kind::Lava
@@ -159,6 +168,52 @@ pub struct GateCounts {
     pub with_fence_or_wall: [u64; 4],
 }
 
+/// The neighbour faces a piston check looks at, in the order of the counts.
+pub const PISTON_SIDES: [Face; 6] = [
+    Face::Up,
+    Face::Down,
+    Face::North,
+    Face::South,
+    Face::East,
+    Face::West,
+];
+
+/// The counts for the piston bases or arms of one `facing_direction` value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PistonCounts {
+    /// Cells checked.
+    pub cells: u64,
+    /// Per side of [`PISTON_SIDES`]: cells whose partner (the arm of a base, the base of an arm,
+    /// of the same kind and the same value) stands on that side.
+    pub partner_on: [u64; 6],
+    /// Cells with no partner on any side.
+    pub none: u64,
+    /// Cells with a partner on more than one side.
+    pub several: u64,
+}
+
+impl PistonCounts {
+    /// Records one cell whose partner sides are `found`.
+    fn add(&mut self, found: [bool; 6]) {
+        self.cells += 1;
+        let n = found.iter().filter(|f| **f).count();
+        self.none += u64::from(n == 0);
+        self.several += u64::from(n > 1);
+        for (count, f) in self.partner_on.iter_mut().zip(found) {
+            *count += u64::from(f);
+        }
+    }
+
+    fn merge(&mut self, other: &PistonCounts) {
+        self.cells += other.cells;
+        self.none += other.none;
+        self.several += other.several;
+        for i in 0..6 {
+            self.partner_on[i] += other.partner_on[i];
+        }
+    }
+}
+
 /// The counts of the pass.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NeighbourResult {
@@ -185,6 +240,12 @@ pub struct NeighbourResult {
     pub gates: BTreeMap<i32, GateCounts>,
     /// Fence gates not checked.
     pub gates_skipped: u64,
+    /// Pistons and sticky pistons by `facing_direction`: where the arm stands.
+    pub piston_bases: BTreeMap<i32, PistonCounts>,
+    /// Arms by `facing_direction`: where the base stands.
+    pub piston_arms: BTreeMap<i32, PistonCounts>,
+    /// Pistons and arms not checked.
+    pub pistons_skipped: u64,
 }
 
 impl AddAssign<&NeighbourResult> for NeighbourResult {
@@ -212,6 +273,15 @@ impl AddAssign<&NeighbourResult> for NeighbourResult {
             }
         }
         self.gates_skipped += other.gates_skipped;
+        for (mine, theirs) in [
+            (&mut self.piston_bases, &other.piston_bases),
+            (&mut self.piston_arms, &other.piston_arms),
+        ] {
+            for (facing, counts) in theirs {
+                mine.entry(*facing).or_default().merge(counts);
+            }
+        }
+        self.pistons_skipped += other.pistons_skipped;
     }
 }
 
@@ -302,6 +372,46 @@ fn count_connections<'a>(
     }
 }
 
+/// Counts one piston base or arm cell: which of its six neighbours holds its partner. `inside` is
+/// false at the edge of the chunk or of the stored sections.
+fn count_piston<'a>(
+    result: &mut NeighbourResult,
+    (arm, sticky): (bool, bool),
+    state: &BlockState,
+    inside: bool,
+    lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
+) {
+    let value = match property_int(state, "facing_direction") {
+        Some(n) if inside => n,
+        _ => {
+            result.pistons_skipped += 1;
+            return;
+        }
+    };
+    // Only the stored value is compared, never the rule table in `models`.
+    let found = PISTON_SIDES.map(|side| {
+        let (dx, dy, dz) = face_offset(side);
+        lookup(dx, dy, dz).iter().flatten().any(|s| {
+            piston_role(&s.name) == Some((!arm, sticky))
+                && property_int(s, "facing_direction") == Some(value)
+        })
+    });
+    let map = if arm {
+        &mut result.piston_arms
+    } else {
+        &mut result.piston_bases
+    };
+    map.entry(value).or_default().add(found);
+}
+
+/// An Int property of a state.
+fn property_int(state: &BlockState, key: &str) -> Option<i32> {
+    match state.properties.iter().find(|(k, _)| k == key) {
+        Some((_, world::PropValue::Int(n))) => Some(*n),
+        _ => None,
+    }
+}
+
 /// Counts the stairs and liquids of one chunk.
 fn count_chunk(chunk: &Chunk) -> NeighbourResult {
     let mut result = NeighbourResult {
@@ -363,6 +473,12 @@ fn count_chunk(chunk: &Chunk) -> NeighbourResult {
                     }
                     let inside =
                         inside_xz && has_section(chunk, y + 1) && has_section(chunk, y - 1);
+                    if let Kind::Piston { arm, sticky } = kind0 {
+                        let inside =
+                            inside_xz && has_section(chunk, y + 1) && has_section(chunk, y - 1);
+                        let state = &layer0.palette[index0];
+                        count_piston(&mut result, (arm, sticky), state, inside, &lookup);
+                    }
                     // Layer 0 holds the liquid of the cell, else layer 1.
                     let liquid = match kind0 {
                         Kind::Water | Kind::Lava => Some((kind0, &layer0.palette[index0])),
@@ -479,6 +595,7 @@ pub fn table_text(result: &NeighbourResult) -> String {
         push_connections(&mut out, label, counts);
     }
     push_gates(&mut out, result);
+    push_pistons(&mut out, result);
     out
 }
 
@@ -542,6 +659,50 @@ fn push_gates(out: &mut String, result: &NeighbourResult) {
         "fence gates not checked\t{} cells\n",
         result.gates_skipped
     ));
+}
+
+/// The lines for the pistons: per `facing_direction` value, where the partner stands.
+fn push_pistons(out: &mut String, result: &NeighbourResult) {
+    let checked: u64 = result.piston_bases.values().map(|c| c.cells).sum();
+    out.push_str(&format!("pistons\t{checked} bases checked\n"));
+    for (title, label, map) in [
+        ("bases", "arm on", &result.piston_bases),
+        ("arms", "base on", &result.piston_arms),
+    ] {
+        out.push_str(&format!(
+            "{title} by facing_direction, cells; {label} each side\n"
+        ));
+        out.push_str("facing\tcells");
+        for side in PISTON_SIDES {
+            out.push_str(&format!("\t{}", side.name()));
+        }
+        out.push_str(if title == "bases" {
+            "\tno arm\tseveral\n"
+        } else {
+            "\tno base\tseveral\n"
+        });
+        for (facing, counts) in map {
+            out.push_str(&format!("{facing}\t{}", counts.cells));
+            for n in counts.partner_on {
+                out.push_str(&format!("\t{n}"));
+            }
+            out.push_str(&format!("\t{}\t{}\n", counts.none, counts.several));
+        }
+    }
+    out.push_str(&format!(
+        "pistons and arms not checked\t{} cells\n",
+        result.pistons_skipped
+    ));
+    // The facing table the models use, for reading against the counts above.
+    out.push_str("model table: facing_direction -> side the arm is expected on\n");
+    for value in 0..6 {
+        let state = BlockState::new(
+            "minecraft:piston",
+            vec![("facing_direction".to_string(), world::PropValue::Int(value))],
+        );
+        let side = piston_facing(&state).map_or("?", |f| f.name());
+        out.push_str(&format!("{value}\t{side}\n"));
+    }
 }
 
 #[cfg(test)]
@@ -836,5 +997,49 @@ mod tests {
         assert!(text.contains("fence gates\t8 cells checked\n"));
         assert!(text.contains("2\t8\tnorth 0.00%\tsouth 0.00%\teast 100.00%\twest 50.00%\n"));
         assert!(text.contains("fence gates not checked\t3 cells\n"));
+    }
+
+    fn piston(name: &str, facing: i32) -> BlockState {
+        state(name, vec![("facing_direction", PropValue::Int(facing))])
+    }
+
+    #[test]
+    fn pistons_find_their_arm_and_base_by_side() {
+        // A sticky piston facing east (4) at x 5 with its arm at x 6, and a plain piston facing
+        // down (0) with its arm below it; a plain piston with no arm; an arm of the other kind
+        // next to the sticky piston does not count.
+        let put = vec![
+            (5, 0, 5, 0, piston("minecraft:sticky_piston", 4)),
+            (
+                6,
+                0,
+                5,
+                0,
+                piston("minecraft:sticky_piston_arm_collision", 4),
+            ),
+            (5, 5, 8, 0, piston("minecraft:piston", 0)),
+            (5, 4, 8, 0, piston("minecraft:piston_arm_collision", 0)),
+            (9, 0, 9, 0, piston("minecraft:piston", 2)),
+            (
+                8,
+                0,
+                9,
+                0,
+                piston("minecraft:sticky_piston_arm_collision", 2),
+            ),
+        ];
+        let result = count_chunk(&chunk_with(&put));
+        let east = result.piston_bases[&4];
+        assert_eq!((east.cells, east.partner_on[4], east.none), (1, 1, 0));
+        let down = result.piston_bases[&0];
+        assert_eq!((down.cells, down.partner_on[1], down.none), (1, 1, 0));
+        // The plain piston facing 2 has only an arm of the other kind beside it.
+        let south = result.piston_bases[&2];
+        assert_eq!((south.cells, south.none), (1, 1));
+        // The arms: the base is on the west, on top, and (the sticky arm of value 2) nowhere.
+        assert_eq!(result.piston_arms[&4].partner_on[5], 1);
+        assert_eq!(result.piston_arms[&0].partner_on[0], 1);
+        assert_eq!(result.piston_arms[&2].none, 1);
+        assert!(table_text(&result).contains("model table"));
     }
 }
