@@ -60,6 +60,8 @@ pub(crate) struct CPart {
     pub coverage_k: f32,
     /// Light shades the part as if it faced up.
     pub shade_up: bool,
+    /// The index of refraction (0 for none).
+    pub ior: f32,
     /// True when the part gives off light.
     pub emits: bool,
     /// Cast radiance per unit of texel luminance (see `emitter_scale`); 0 for other parts.
@@ -157,6 +159,7 @@ fn model(m: &Model, atlas: &Atlas, tints: &TintColours) -> CModel {
                     1.0
                 },
                 shade_up: part.material.shade_up,
+                ior: part.material.ior,
                 emits: part.material.emission > 0.0,
                 cast_scale: 0.0,
             }

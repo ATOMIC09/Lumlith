@@ -536,6 +536,17 @@ fn cube_tint(name: &str, face: Face, variant: &TextureVariant) -> Tint {
     }
 }
 
+/// The index of refraction of a cube that reflects and bends light: glass 1.5, ice 1.31.
+fn cube_ior(name: &str) -> f32 {
+    if name == "glass" || name.ends_with("stained_glass") || name == "tinted_glass" {
+        1.5
+    } else if name == "ice" {
+        1.31
+    } else {
+        0.0
+    }
+}
+
 fn cube_opacity(name: &str) -> Opacity {
     if name == "glass"
         || name.ends_with("stained_glass")
@@ -591,7 +602,11 @@ fn solid_model(
     } else {
         cube_opacity(name)
     };
-    Some(Model::cube(faces, Material::plain(opacity)))
+    let material = Material {
+        ior: cube_ior(name),
+        ..Material::plain(opacity)
+    };
+    Some(Model::cube(faces, material))
 }
 
 /// An Int property, or `default` when it is missing or not an Int.
@@ -638,6 +653,7 @@ fn shaped_model(
                         emission: 0.0,
                         medium: Medium::Lava,
                         shade_up: false,
+                        ior: 0.0,
                     },
                     Tint::None,
                 )
@@ -648,6 +664,7 @@ fn shaped_model(
                         emission: 0.0,
                         medium: Medium::Water,
                         shade_up: false,
+                        ior: 1.33,
                     },
                     Tint::Water,
                 )
@@ -1636,7 +1653,15 @@ fn pane_model(
     } else {
         Opacity::Cutout
     };
-    box_model(name, &entry, &pieces, Material::plain(opacity))
+    let material = Material {
+        ior: if name == "glass_pane" || name.ends_with("stained_glass_pane") {
+            1.5
+        } else {
+            0.0
+        },
+        ..Material::plain(opacity)
+    };
+    box_model(name, &entry, &pieces, material)
 }
 
 /// The height of a wall arm of the given `wall_connection_type` value; `None` for no arm.
@@ -6758,7 +6783,13 @@ mod tests {
             };
             assert_eq!(face_of(post, face).image, expected, "{face:?}");
         }
-        assert_eq!(post.material, Material::plain(Opacity::Cutout));
+        assert_eq!(
+            post.material,
+            Material {
+                ior: 1.5,
+                ..Material::plain(Opacity::Cutout)
+            }
+        );
 
         // One arm to the north: the broad faces (east and west) use the North slot.
         let one = connected("glass_pane", [true, false, false, false]);
@@ -6809,7 +6840,12 @@ mod tests {
             let b = connected(name, [true, false, true, false]);
             assert_eq!(b.family, Family::PaneBars, "{name}");
             for p in &b.model.parts {
-                assert_eq!(p.material, Material::plain(opacity), "{name}");
+                let ior = if name == "iron_bars" { 0.0 } else { 1.5 };
+                let expected = Material {
+                    ior,
+                    ..Material::plain(opacity)
+                };
+                assert_eq!(p.material, expected, "{name}");
             }
         }
         let b = build_with(

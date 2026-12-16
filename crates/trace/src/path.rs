@@ -83,11 +83,44 @@ fn random(key: u64, bounce: u32, usage: u32) -> (f64, f64) {
     (unit(h >> 40), unit(h >> 8))
 }
 
+/// Schlick's share of light a surface of index `ior` mirrors at `cos_i` to the normal.
+fn schlick(ior: f64, cos_i: f64) -> f64 {
+    let r0 = ((ior - 1.0) / (ior + 1.0)).powi(2);
+    r0 + (1.0 - r0) * (1.0 - cos_i).powi(5)
+}
+
+/// `d` mirrored in the plane of the unit normal `n`.
+fn reflect(d: V3, n: V3) -> V3 {
+    let k = 2.0 * dot(d, n);
+    std::array::from_fn(|a| d[a] - k * n[a])
+}
+
+/// `d` bent by Snell's law going from air into a medium of index `ior`; `n` is the unit normal
+/// facing the ray.
+fn refract(d: V3, n: V3, ior: f64) -> V3 {
+    let eta = 1.0 / ior;
+    let cos_i = -dot(d, n);
+    let k = eta * cos_i - (1.0 - eta * eta * (1.0 - cos_i * cos_i)).max(0.0).sqrt();
+    unit(std::array::from_fn(|a| eta * d[a] + k * n[a]))
+}
+
+/// What a ray met, see [`first_stop`].
+enum Stop {
+    /// The ray left the scene, along this direction.
+    Miss(V3),
+    /// A surface stopped it: the hit, and the origin and direction of the last segment (the hit
+    /// distance counts from that origin).
+    Hit(Hit, V3, V3),
+    /// A see-through surface mirrored it: the new origin, direction and the surface left.
+    Mirror(V3, V3, Spot),
+}
+
 /// The first surface a ray stops at. A surface with coverage `c` below 1 stops it with chance
 /// `c` (a draw of usage 16 plus the number of partial surfaces already crossed); otherwise the
 /// ray goes on from there, ignoring that surface. After 16 crossings the next partial surface
-/// stops it. The returned distance counts from `origin`. `see` is set when the ray met a partial
-/// surface or skipped a same-medium face.
+/// stops it. On a part with an index of refraction the ray is first mirrored with the Fresnel
+/// chance (a draw of usage 32 plus the crossings); a ray that goes on through water bends. `see`
+/// is set when the ray met a partial surface or skipped a same-medium face.
 fn first_stop(
     tracer: &Tracer<'_>,
     origin: V3,
@@ -95,27 +128,48 @@ fn first_stop(
     skip: Option<Spot>,
     (key, bounce): (u64, u32),
     see: &mut bool,
-) -> Option<Hit> {
-    let (mut from, mut skip, mut travelled) = (origin, skip, 0.0f64);
+) -> Stop {
+    // The segment: where it starts, where it points and how far the ray has gone along it.
+    let (mut base, mut dir, mut skip, mut travelled) = (origin, dir, skip, 0.0f64);
+    let mut from = origin;
     let mut crossed = 0;
     loop {
         let (hit, skipped) = tracer.trace_counting(from, dir, skip);
         *see |= skipped > 0;
-        let mut hit = hit?;
+        let Some(mut hit) = hit else {
+            return Stop::Miss(dir);
+        };
         if hit.coverage < 1.0 {
             *see = true;
+            let n: V3 = hit.normal.map(f64::from);
+            let (b0, d0) = (base, dir);
+            let at = |t: f64| -> V3 { std::array::from_fn(|a| b0[a] + d0[a] * t) };
+            if hit.ior > 0.0 {
+                let cos_i = (-dot(dir, n)).clamp(0.0, 1.0);
+                if random(key, bounce, 32 + crossed).0 < schlick(f64::from(hit.ior), cos_i) {
+                    let p = at(travelled + hit.t);
+                    let point = std::array::from_fn(|a| p[a] + n[a] * OFFSET);
+                    return Stop::Mirror(point, reflect(dir, n), hit.spot);
+                }
+            }
             if crossed < MAX_PARTIAL
                 && random(key, bounce, 16 + crossed).0 >= f64::from(hit.coverage)
             {
                 crossed += 1;
                 travelled += hit.t;
-                from = std::array::from_fn(|a| origin[a] + dir[a] * travelled);
                 skip = Some(hit.spot);
+                from = at(travelled);
+                if hit.water && hit.ior > 0.0 {
+                    // Into the water: a new segment from the hit point, bent.
+                    base = from;
+                    dir = refract(dir, n, f64::from(hit.ior));
+                    travelled = 0.0;
+                }
                 continue;
             }
         }
         hit.t += travelled;
-        return Some(hit);
+        return Stop::Hit(hit, base, dir);
     }
 }
 
@@ -136,6 +190,8 @@ fn radiance(
     let mut throughput = [1f32; 3];
     let mut sum = [0f32; 3];
     let mut fallback = false;
+    // True while the path has only been mirrored since the camera or a diffuse bounce.
+    let mut specular = false;
     // The region of the point the last bounce ray left from, when aimed rays are on.
     let mut from: Option<([i64; 3], V3, V3)> = None;
     let aims = tracer.aims();
@@ -144,22 +200,42 @@ fn radiance(
         let mut seen = false;
         let found = first_stop(tracer, origin, dir, skip, (key, bounce), &mut seen);
         see |= seen && bounce == 0;
-        let Some(hit) = found else {
-            if bounce == 0 {
-                // The sky as seen, and the sun's disc, white (the output clamps it).
-                sum = if light.sun_up && dot(dir, light.sun) >= light.cos_radius {
-                    [1.0; 3]
-                } else {
-                    sky_radiance(dir[1]).map(|c| c * light.day)
-                };
-            } else {
-                // Light from the sky is grey: the seen gradient's luminance.
-                let s = light.k * sky_luminance(dir[1]) * light.day;
-                for k in 0..3 {
-                    sum[k] += throughput[k] * s;
-                }
+        let (hit, seg_origin, seg_dir) = match found {
+            Stop::Hit(hit, o, d) => (hit, o, d),
+            Stop::Mirror(point, mirrored, spot) => {
+                // A white mirror: no light is gathered here, the path just turns.
+                origin = point;
+                dir = mirrored;
+                skip = Some(spot);
+                specular = true;
+                from = None;
+                continue;
             }
-            break;
+            Stop::Miss(dir) => {
+                if bounce == 0 || specular {
+                    // The sky as seen, and the sun's disc, white (the output clamps it); a
+                    // mirrored ray sees the same as a camera ray.
+                    let seen = if light.sun_up && dot(dir, light.sun) >= light.cos_radius {
+                        [1.0; 3]
+                    } else {
+                        sky_radiance(dir[1]).map(|c| c * light.day)
+                    };
+                    if bounce == 0 {
+                        sum = seen;
+                    } else {
+                        for k in 0..3 {
+                            sum[k] += throughput[k] * seen[k];
+                        }
+                    }
+                } else {
+                    // Light from the sky is grey: the seen gradient's luminance.
+                    let s = light.k * sky_luminance(dir[1]) * light.day;
+                    for k in 0..3 {
+                        sum[k] += throughput[k] * s;
+                    }
+                }
+                break;
+            }
         };
         if bounce == 0 {
             fallback = hit.fallback;
@@ -174,9 +250,9 @@ fn radiance(
                 // point (the weights of the two sum to 1).
                 let mut w = 1.0;
                 if let Some((region, from_point, from_shade)) = from {
-                    let cos_e = -dot(hit.normal.map(f64::from), dir);
+                    let cos_e = -dot(hit.normal.map(f64::from), seg_dir);
                     let p_a = tracer.aim_density(from_point, region, hit.spot.cell, hit.t, cos_e);
-                    let p_b = dot(from_shade, dir).max(0.0) / std::f64::consts::PI;
+                    let p_b = dot(from_shade, seg_dir).max(0.0) / std::f64::consts::PI;
                     if p_a > 0.0 {
                         w = p_b / (p_a + p_b);
                     }
@@ -191,7 +267,7 @@ fn radiance(
         let shade: V3 = hit.shade_normal.map(f64::from);
         let up_plant = hit.shade_normal != hit.normal;
         let skip_here = up_plant.then_some(hit.spot);
-        let point: V3 = std::array::from_fn(|a| origin[a] + dir[a] * hit.t + n[a] * OFFSET);
+        let point: V3 = std::array::from_fn(|a| seg_origin[a] + seg_dir[a] * hit.t + n[a] * OFFSET);
 
         // The sun: one shadow ray to a point of the disc, uniform in solid angle.
         if light.sun_up && dot(shade, light.sun) > 0.0 {
@@ -244,6 +320,7 @@ fn radiance(
         dir = std::array::from_fn(|a| t[a] * r * c + b[a] * r * s + shade[a] * z);
         origin = point;
         skip = skip_here;
+        specular = false;
     }
     (sum, fallback, see)
 }
@@ -353,5 +430,33 @@ fn pixel(
         fallback,
         clipped: v.iter().any(|&c| c >= 1.0),
         see_through,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schlick_values() {
+        assert!((schlick(1.33, 1.0) - 0.0201).abs() < 1e-4);
+        assert!((schlick(1.5, 1.0) - 0.04).abs() < 1e-6);
+        let r = schlick(1.5, 80f64.to_radians().cos());
+        assert!((r - 0.39).abs() < 0.02, "{r}");
+    }
+
+    #[test]
+    fn reflected_and_refracted_directions_on_a_flat_top() {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let d = [s, -s, 0.0];
+        let n = [0.0, 1.0, 0.0];
+        let r = reflect(d, n);
+        assert!((r[0] - s).abs() < 1e-12 && (r[1] - s).abs() < 1e-12 && r[2].abs() < 1e-12);
+        let t = refract(d, n, 1.33);
+        // The angle from straight down.
+        let angle = (-t[1]).acos().to_degrees();
+        assert!((angle - 32.1).abs() < 0.1, "{angle}");
+        assert!(t[0] > 0.0 && t[2].abs() < 1e-12);
+        assert!((dot(t, t) - 1.0).abs() < 1e-12);
     }
 }

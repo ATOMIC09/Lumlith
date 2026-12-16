@@ -40,6 +40,8 @@ pub struct Material {
     /// True when light treats the surface as facing up whatever its real normal is (upright
     /// plants, which would otherwise be far too dark). Drawing for the eye ignores it.
     pub shade_up: bool,
+    /// The index of refraction of a see-through part (water 1.33, glass 1.5); 0 for none.
+    pub ior: f32,
 }
 
 impl Material {
@@ -50,6 +52,7 @@ impl Material {
             emission: 0.0,
             medium: Medium::None,
             shade_up: false,
+            ior: 0.0,
         }
     }
 }

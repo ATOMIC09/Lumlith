@@ -907,6 +907,7 @@ fn blend(medium: Medium) -> Material {
         emission: 0.0,
         medium,
         shade_up: false,
+        ior: 0.0,
     }
 }
 
@@ -1165,4 +1166,32 @@ fn a_sloped_top_has_a_sloped_normal() {
     // Its length is one.
     let len: f32 = hit.normal.iter().map(|c| c * c).sum::<f32>().sqrt();
     assert!((len - 1.0).abs() < 1e-5);
+}
+
+#[test]
+fn a_part_with_an_index_of_refraction_mirrors_and_one_without_does_not() {
+    let render = |ior: f32| {
+        let material = Material {
+            ior,
+            ..blend(Medium::None)
+        };
+        let models = vec![("s", cube_of("stained", material, 16.0))];
+        let (scene, registry) = scene_of(&[("s", [8, 8, 8])], models, 16);
+        let atlas = see_atlas();
+        let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+        // A grazing look at the top face.
+        let cam = narrow([8.5, 9.3, 4.0], 0.0, 6.0);
+        let settings = Settings {
+            samples: 32,
+            seed: 5,
+            threads: Some(1),
+        };
+        let path = PathSettings {
+            depth: 2,
+            ..PathSettings::default()
+        };
+        render_path(&tracer, &cam, &settings, &path).unwrap().image
+    };
+    assert_eq!(render(0.0), render(0.0));
+    assert_ne!(render(0.0), render(1.5));
 }

@@ -63,6 +63,10 @@ pub struct Hit {
     /// The share of the light the surface covers at this texel, above 0 and at most 1; below 1
     /// the surface is see-through there.
     pub coverage: f32,
+    /// The index of refraction of the part (0 for none).
+    pub ior: f32,
+    /// True when the part holds water.
+    pub water: bool,
 }
 
 /// A part of a model in a cell of the scene.
@@ -311,6 +315,8 @@ impl<'a> Tracer<'a> {
                     emits: cand.part.emits,
                     cast: cand.part.cast_scale * surface.luminance,
                     coverage: surface.coverage,
+                    ior: cand.part.ior,
+                    water: cand.part.medium == Medium::Water,
                 });
             }
             after = (cand.t, cand.index);
