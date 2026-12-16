@@ -819,11 +819,35 @@ pub enum WaterRule {
     Tilt,
     /// Like `Shared`, but water above a cell never raises the corner.
     NoRaise,
+    /// Like `Shared`, but an empty cell around the corner counts as water of level 0.
+    SharedAir,
+    /// Like `NoRaise`, but an empty cell around the corner counts as water of level 0.
+    NoRaiseAir,
 }
 
 impl WaterRule {
     /// The names `--water-rule` accepts, in the order of the variants.
-    pub const NAMES: [&'static str; 4] = ["shared", "own-weighted", "tilt", "no-raise"];
+    pub const NAMES: [&'static str; 6] = [
+        "shared",
+        "own-weighted",
+        "tilt",
+        "no-raise",
+        "shared-air",
+        "no-raise-air",
+    ];
+
+    /// Whether the corner bytes use the `(count - 1) << 6 | sum` encoding.
+    fn is_shared_encoded(self) -> bool {
+        matches!(
+            self,
+            WaterRule::Shared | WaterRule::SharedAir | WaterRule::NoRaiseAir
+        )
+    }
+
+    /// Whether an empty cell around a corner counts as water of level 0.
+    fn counts_air(self) -> bool {
+        matches!(self, WaterRule::SharedAir | WaterRule::NoRaiseAir)
+    }
 
     /// The rule with this name, if there is one.
     pub fn from_name(name: &str) -> Option<WaterRule> {
@@ -832,6 +856,8 @@ impl WaterRule {
             "own-weighted" => Some(WaterRule::OwnWeighted),
             "tilt" => Some(WaterRule::Tilt),
             "no-raise" => Some(WaterRule::NoRaise),
+            "shared-air" => Some(WaterRule::SharedAir),
+            "no-raise-air" => Some(WaterRule::NoRaiseAir),
             _ => None,
         }
     }
@@ -910,6 +936,14 @@ fn water_corner_context<'a>(
             {
                 levels[(dz + 1) as usize][(dx + 1) as usize] =
                     Some((level, has_water_above(dx, dz)));
+            } else if (dx, dz) != (0, 0)
+                && rule.counts_air()
+                && lookup(dx, 0, dz)
+                    .iter()
+                    .flatten()
+                    .all(|s| short_name(&s.name) == "air")
+            {
+                levels[(dz + 1) as usize][(dx + 1) as usize] = Some((0, false));
             }
         }
     }
@@ -917,13 +951,14 @@ fn water_corner_context<'a>(
     for (i, (sx, sz)) in [(-1, -1), (1, -1), (1, 1), (-1, 1)].into_iter().enumerate() {
         let around = [(0, 0), (sx, 0), (0, sz), (sx, sz)]
             .map(|(dx, dz)| levels[(dz + 1) as usize][(dx + 1) as usize]);
-        let byte = if rule == WaterRule::Shared {
+        let byte = if rule.is_shared_encoded() {
             let (mut sum, mut count, mut raised) = (0u32, 0u32, false);
             for &(level, above) in around.iter().flatten() {
                 sum += level;
                 count += 1;
                 raised |= above;
             }
+            raised &= rule != WaterRule::NoRaiseAir;
             let (byte, num, den) = if raised {
                 (9, 9, 1)
             } else {
@@ -952,7 +987,7 @@ fn water_corner_heights(context: u32) -> [f32; 4] {
 fn water_corner_heights_with(rule: WaterRule, context: u32) -> [f32; 4] {
     std::array::from_fn(|i| {
         let byte = (context >> (8 * i)) & 0xff;
-        if rule != WaterRule::Shared {
+        if !rule.is_shared_encoded() {
             return byte as f32 / 9.0;
         }
         let (count, sum) = ((byte >> 6) + 1, byte & 0x3f);
@@ -6597,6 +6632,8 @@ mod tests {
             WaterRule::OwnWeighted,
             WaterRule::Tilt,
             WaterRule::NoRaise,
+            WaterRule::SharedAir,
+            WaterRule::NoRaiseAir,
         ]) {
             assert_eq!(WaterRule::from_name(name), Some(rule));
         }
@@ -6650,6 +6687,91 @@ mod tests {
             assert!(
                 got.iter().zip(want).all(|(&g, w)| near(g, w)),
                 "{rule:?}: {got:?} want {want:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn air_water_rules_count_empty_cells_as_level_zero() {
+        // Same layout, but air to the west; the empty diagonals are air too.
+        let source = water_depth("water", 0);
+        let cells = [
+            ((1, 0, 0), water_depth("flowing_water", 2)),
+            ((0, 0, -1), water_depth("flowing_water", 8)),
+            ((0, 1, -1), st("water", vec![])),
+            ((-1, 0, 0), st("air", vec![])),
+        ];
+        let mut around = Around(vec![]);
+        for (at, s) in &cells {
+            around = around.with(*at, 0, s.clone());
+        }
+        let heights = |rule| {
+            let ctx = context_of_with(rule, &source, &|x, y, z| around.cell(x, y, z));
+            water_corner_heights_with(rule, ctx)
+        };
+        // Corners are NW, NE, SE, SW; heights are 16 * sum / (9 * count).
+        let cases = [
+            // Water above the north cell raises both north corners. SE: 8 + 6 + 0 + 0 over 4;
+            // SW: 8 + 0 + 0 + 0 over 4.
+            (
+                WaterRule::SharedAir,
+                [16.0, 16.0, 16.0 * 14.0 / 36.0, 16.0 * 8.0 / 36.0],
+            ),
+            // NW: 8 + 0 + 9 + 0 over 4; NE: 8 + 6 + 9 + 0 over 4.
+            (
+                WaterRule::NoRaiseAir,
+                [
+                    16.0 * 17.0 / 36.0,
+                    16.0 * 23.0 / 36.0,
+                    16.0 * 14.0 / 36.0,
+                    16.0 * 8.0 / 36.0,
+                ],
+            ),
+        ];
+        for (rule, want) in cases {
+            let got = heights(rule);
+            assert!(
+                got.iter().zip(want).all(|(&g, w)| near(g, w)),
+                "{rule:?}: {got:?} want {want:?}"
+            );
+        }
+        // The four older rules ignore the air: with stone to the west they are as before.
+        let mut stone = Around(vec![]);
+        for (at, s) in &cells {
+            let s = if *at == (-1, 0, 0) {
+                st("stone", vec![])
+            } else {
+                s.clone()
+            };
+            stone = stone.with(*at, 0, s);
+        }
+        let old = |rule| {
+            let ctx = context_of_with(rule, &source, &|x, y, z| stone.cell(x, y, z));
+            water_corner_heights_with(rule, ctx)
+        };
+        let want = [
+            (
+                WaterRule::Shared,
+                [16.0, 16.0, 16.0 * 14.0 / 18.0, 16.0 * 8.0 / 9.0],
+            ),
+            (
+                WaterRule::OwnWeighted,
+                [16.0, 16.0, 117.0 / 9.0, 128.0 / 9.0],
+            ),
+            (
+                WaterRule::Tilt,
+                [128.0 / 9.0, 112.0 / 9.0, 112.0 / 9.0, 128.0 / 9.0],
+            ),
+            (
+                WaterRule::NoRaise,
+                [136.0 / 9.0, 123.0 / 9.0, 112.0 / 9.0, 128.0 / 9.0],
+            ),
+        ];
+        for (rule, w) in want {
+            let got = old(rule);
+            assert!(
+                got.iter().zip(w).all(|(&g, w)| near(g, w)),
+                "{rule:?}: {got:?}"
             );
         }
     }
