@@ -52,7 +52,7 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 
 ## Next task
 
-**M3 T12 water and glass coverage** (plan.md), after the user's go: coverage by texel alpha times opacity (water transparency from `bedrock::tints`, plains 0.65), same-medium faces skipped, water corner heights from neighbours (own rule, checked on the pool screenshots). Acceptance: views without see-through parts byte-identical; pool views beside `4chunk pool *.png` (camera to fit; the trial's pool camera was eye 69.5 -54 190.5, yaw 180, pitch 35, FOV 70); glass tower in view f. Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set.
+**M3 T12 water and glass coverage** (plan.md), after the user's go: coverage by texel alpha times opacity (water transparency from `bedrock::tints`, plains 0.65), same-medium faces skipped, water corner heights from neighbours (own rule, checked on the pool screenshots). Acceptance: views without see-through parts byte-identical; pool views beside `4chunk pool *.png` (camera to fit; the trial's pool camera was eye 69.5 -54 190.5, yaw 180, pitch 35, FOV 70); glass tower in view f. Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set. Add `cargo fmt --all -- --check` to every coder acceptance check (the whole workspace is formatted since `style(bedrock): rustfmt packs test`).
 
 Cameras (FOV 104, size 1280 x 618): a 51.7 -56.48 77.1 yaw 175.25 pitch 19.75; b 33.6 -55.98 208.5 yaw 179.5 pitch 60.75; c 18.3 -51.53 209.1 yaw 180.5 pitch 40.5; d -1.9 -58.23 102.6 yaw 188 pitch 28; e 105.6 -58.43 174.0 yaw 183 pitch 16.5; f 37.5 -26.08 228.6 yaw 178.75 pitch 43 (fitted without sky pixels). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
 
@@ -151,4 +151,5 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T11 aimed emitter rays | `b5af5fc` | same mean within 0.25%; 64-sample noise 30 to 45% lower (night); no-emitter box byte-identical; 9.8 M samples/s; tests ok |
 | M3 T11 review | `324b821` | Decisions 71 and 72 (observer arrows wrong) |
 | M3 T11b observer arrows | `54d0de9` | west-facing observer top matches the game; other sheets byte-identical; same bytes 1 and 20 threads; tests ok |
-| M3 T11b review | this commit | Decision 73 |
+| M3 T11b review | `5a59311` | Decision 73 |
+| rustfmt packs test | see `git log` | workspace passes `cargo fmt --check` |
