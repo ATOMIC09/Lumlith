@@ -38,11 +38,13 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M3 T4 done with two review faults (decision 58): repeaters, comparators, wall torch and lever tilts; 4-chunks fallback 5 states / 56 blocks (beds, sign). Faults: gate `cardinal_direction` is the input side (flip `GATE_OUTPUT_OPPOSITE`); floor lever axis swapped (`up_north_south` swings along x, off leans west).
 - M3 T4b done (decision 59): gate output opposite `cardinal_direction`; floor levers `*_north_south` swing along x. Comparator, repeaters and floor lever match the screenshots. Unproven: `up_east_west` and ceiling lever leans.
 - M3 T5 done (decision 60): beds, chests, standing, wall and hanging signs from entity textures. 4-chunks and test-world fallback 0; views a to f 0 magenta in albedo. Gaps: bed colour and double chests need block entities; sign text later. View e fitted; view f not yet.
+- M3 T6 done (decision 61): `chunkray biomes` (numeric ids from `Data3D`), `chunkray tints` (per-biome colours from the game). Small worlds: one id (1, plains); big-town 58 ids. Plains grass #92bc59.
+- **Pack tests had been skipping** (decision 62): set `CHUNKRAY_PACKS` to the game's `resource_packs` folder for every test run. 4 stale pins fail (game update to 1.26.70, T3 to T5 changes): fixed by T6b.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M3 T6 biome data** (plan.md), after the user's go: decode `Data3D` (check the format on the test data first) into numeric biome ids per cell; `chunkray biomes <world>`. Before path-mode comparisons (T8), fit view f with the decision 55 search.
+**M3 T6b test pins** (decision 62), after the user's go: update the four stale pins, make installed-game facts lower bounds. Then **M3 T7 biome tint in the scene**. Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set.
 
 Cameras (FOV 104, size 1280 x 618): a 51.7 -56.48 77.1 yaw 175.25 pitch 19.75; b 33.6 -55.98 208.5 yaw 179.5 pitch 60.75; c 18.3 -51.53 209.1 yaw 180.5 pitch 40.5; d -1.9 -58.23 102.6 yaw 188 pitch 28; e 105.6 -58.43 174.0 yaw 183 pitch 16.5; f 37.5 -26.38 228.5 yaw 180 pitch 45 (not fitted). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
 
@@ -52,7 +54,7 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 
 - Read this file, then `docs/brief.md` and `docs/decisions.md`.
 - Check the toolchain: `rustc --version`, `cargo deny --version` (if missing: `cargo install cargo-deny --locked`).
-- Set `CHUNKRAY_DATA` to the test data folder (decision 18) and check its manifests (decision 10) before the first task that reads a world.
+- Set `CHUNKRAY_DATA` to the test data folder (decision 18) and `CHUNKRAY_PACKS` to the game's `resource_packs` folder (decision 62) and check its manifests (decision 10) before the first task that reads a world.
 - Coder agents: subagent type `coder`. A new or changed agent file is only loaded by a new session.
 - If coder tool calls fail with "auto mode classifier gave no verdict", auto mode's server check is down: ask the user to switch to accept-edits mode, then resume the coder.
 
@@ -121,4 +123,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T4b gate and lever fix | `835182a` | Comparator, repeaters, floor lever match the screenshots at 2560 x 1236; fallback 5 / 56; tests, clippy, deny ok; manifest unchanged |
 | M3 T4b review | `49c9ab0` | Decision 59 |
 | M3 T5 beds, chests, signs | `cc1de3d` | 4-chunks and test-world fallback 0; big-town 325 / 175,268; bed rule proved by data; views a to f 0 magenta; tests, clippy, deny ok; manifests unchanged |
-| M3 T5 review | this commit | Decision 60 |
+| M3 T5 review | `e4197b2` | Decision 60 |
+| M3 T6 biome data | `d0267fa` | one id in every small world; big-town 58 ids, 0 errors, same table twice; plains colours match; manifests unchanged |
+| M3 T6 review | this commit | Decisions 61 and 62 (pack tests had been skipping; 4 stale pins) |
