@@ -21,10 +21,15 @@ pub struct WorldAtlas {
 
 /// Every distinct non-empty face image key used by the models in `registry`, sorted.
 pub fn model_image_keys(registry: &Registry) -> BTreeSet<String> {
+    let all: Vec<ModelId> = (0..registry.len()).map(|i| ModelId(i as u32)).collect();
+    models_image_keys(registry, &all)
+}
+
+/// Every distinct non-empty face image key used by `models`, sorted.
+pub fn models_image_keys(registry: &Registry, models: &[ModelId]) -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
-    for i in 0..registry.len() {
-        let model = registry.get(ModelId(i as u32));
-        for part in &model.parts {
+    for &id in models {
+        for part in &registry.get(id).parts {
             for face in part.model_faces() {
                 if !face.image.is_empty() {
                     keys.insert(face.image.clone());

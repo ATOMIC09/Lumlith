@@ -1,0 +1,171 @@
+//! The class table: block states, cell keys and what each key resolved to, kept for a whole run.
+
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+use blocks::{Context, Medium, ModelId};
+use scene::CellRules;
+use world::{BlockState, WorldError};
+
+/// What a model looks like from straight above, from its icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// Nothing is seen from above.
+    Empty,
+    /// Every texel is fully covered.
+    Floor,
+    /// Part of the cell is seen through.
+    Partial,
+    /// Nothing is seen from straight above; a slanted look sees it (a plant).
+    Tilted,
+}
+
+/// The largest number of distinct block states (ids are packed in 24 bits).
+const MAX_STATES: usize = (1 << 24) - 1;
+
+/// A fast hasher for the packed cell keys.
+#[derive(Default)]
+pub(crate) struct KeyHasher(u64);
+
+impl Hasher for KeyHasher {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn write_u128(&mut self, v: u128) {
+        self.write_u64(v as u64);
+        self.write_u64((v >> 64) as u64);
+    }
+}
+
+pub(crate) type KeyBuild = BuildHasherDefault<KeyHasher>;
+
+/// A cell key: layer-0 id (24 bits), layer-1 id (24 bits), layer-0 context (32 bits), layer-1
+/// context (32 bits). Air is key 0.
+pub(crate) fn pack(l0: u32, l1: u32, c0: u32, c1: u32) -> u128 {
+    (u128::from(l0) << 88) | (u128::from(l1) << 64) | (u128::from(c0) << 32) | u128::from(c1)
+}
+
+/// The parts of a key.
+pub(crate) fn unpack(key: u128) -> (u32, u32, Context) {
+    (
+        (key >> 88) as u32,
+        ((key >> 64) & 0xff_ffff) as u32,
+        Context {
+            layer0: (key >> 32) as u32,
+            layer1: key as u32,
+        },
+    )
+}
+
+/// Bit of a medium in a medium mask; 0 for none.
+fn medium_bit(m: Medium) -> u8 {
+    match m {
+        Medium::None => 0,
+        Medium::Water => 1,
+        Medium::Lava => 2,
+    }
+}
+
+/// What the scan needs to know of a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ModelInfo {
+    pub class: Class,
+    /// Media that some part holds.
+    pub media: u8,
+    /// Media that every part holds (0 for a model without parts).
+    pub all: u8,
+}
+
+impl ModelInfo {
+    /// The info of a model made of parts with these media, with its class.
+    pub fn new(class: Class, media: impl Iterator<Item = Medium>) -> ModelInfo {
+        let (mut some, mut all, mut any) = (0u8, 3u8, false);
+        for m in media {
+            let bit = medium_bit(m);
+            some |= bit;
+            all &= bit;
+            any = true;
+        }
+        ModelInfo {
+            class,
+            media: some,
+            all: if any { all } else { 0 },
+        }
+    }
+}
+
+/// What a cell key resolved to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub model: ModelId,
+    pub info: ModelInfo,
+}
+
+/// Block states, cell keys and their resolved models and classes; it stays the same from region
+/// to region so that a key is resolved once per run.
+#[derive(Debug, Default)]
+pub struct ClassTable {
+    /// Global block states; id 0 is air, and every air state maps to it.
+    pub(crate) states: Vec<BlockState>,
+    ids: HashMap<BlockState, u32>,
+    /// Per state id: its model depends on the neighbours.
+    pub(crate) needs: Vec<bool>,
+    pub(crate) entries: HashMap<u128, Entry, KeyBuild>,
+    pub(crate) models: HashMap<ModelId, ModelInfo>,
+}
+
+impl ClassTable {
+    /// An empty table.
+    pub fn new() -> ClassTable {
+        ClassTable {
+            states: vec![BlockState::new("minecraft:air", vec![])],
+            needs: vec![false],
+            ..ClassTable::default()
+        }
+    }
+
+    /// The number of distinct cell keys resolved so far.
+    pub fn keys(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// The number of distinct models met so far.
+    pub fn models(&self) -> usize {
+        self.models.len()
+    }
+
+    /// The id of `state`, adding it when new; air is 0.
+    pub(crate) fn intern(
+        &mut self,
+        state: BlockState,
+        rules: &dyn CellRules,
+    ) -> Result<u32, WorldError> {
+        if state.is_air() {
+            return Ok(0);
+        }
+        if let Some(&id) = self.ids.get(&state) {
+            return Ok(id);
+        }
+        if self.states.len() >= MAX_STATES {
+            return Err(WorldError::Unsupported(
+                "too many distinct block states".to_string(),
+            ));
+        }
+        let id = self.states.len() as u32;
+        self.needs.push(rules.needs_context(&state));
+        self.states.push(state.clone());
+        self.ids.insert(state, id);
+        Ok(id)
+    }
+}

@@ -13,6 +13,7 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -64,7 +65,9 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
   --exr <file>          render: also write the linear light (before exposure and tone) as a 32-bit float EXR
   --samples <n>         render: samples per pixel (default 1, the pixel centre; more are jittered)
   --seed <n>            render: the seed of the jitter (default 0)
-  --threads <n>         render: the number of threads (default: all cores)
+  --threads <n>         render, columns: the number of threads (default: all cores)
+  --region <rx> <rz>    columns: scan this region only (default: every region of the dimension); prints the layer
+                        counts of the map's columns and a checksum; --probe <x> <z> prints one column's layers
                         render writes a PNG (default out/render.png) and prints its checksum
                         biomes: the id table, one row per numeric biome id (default: out/biomes-<world>-<dim>.tsv);
                         tints: the table of all biomes (default: out/tints.tsv)

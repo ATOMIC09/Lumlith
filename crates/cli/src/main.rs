@@ -23,6 +23,9 @@ use scene::{CellModels, RenderBox, Scene};
 use trace::{Camera, PathSettings, Settings, Tracer};
 use world::{BlockState, Chunk, ChunkPos, Dimension, SyntheticWorld, WorldSource};
 
+mod columns;
+mod map_models;
+
 const USAGE: &str = "\
 usage: chunkray worlds [--worlds-dir <dir>]
        chunkray info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -34,6 +37,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -85,7 +89,9 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --exr <file>          render: also write the linear light (before exposure and tone) as a 32-bit float EXR
   --samples <n>         render: samples per pixel (default 1, the pixel centre; more are jittered)
   --seed <n>            render: the seed of the jitter (default 0)
-  --threads <n>         render: the number of threads (default: all cores)
+  --threads <n>         render, columns: the number of threads (default: all cores)
+  --region <rx> <rz>    columns: scan this region only (default: every region of the dimension); prints the layer
+                        counts of the map's columns and a checksum; --probe <x> <z> prints one column's layers
                         render writes a PNG (default out/render.png) and prints its checksum
                         biomes: the id table, one row per numeric biome id (default: out/biomes-<world>-<dim>.tsv);
                         tints: the table of all biomes (default: out/tints.tsv)
@@ -149,6 +155,10 @@ struct Options {
     exr: Option<PathBuf>,
     /// `--verify` for `icons`.
     verify: bool,
+    /// `--region` for `columns`.
+    region: Option<[i32; 2]>,
+    /// `--probe` for `columns`: block columns (x, z).
+    column_probes: Vec<[i32; 2]>,
 }
 
 /// The command a command line is parsed for; it decides which options are allowed.
@@ -164,6 +174,7 @@ enum Command {
     Scene,
     Render,
     Icons,
+    Columns,
     Packs,
     Biomes,
     Tints,
@@ -195,11 +206,17 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                         | Command::Attach
                         | Command::Neighbours
                         | Command::Biomes
+                        | Command::Columns
                 ) =>
             {
                 (opts.dim, opts.dim_name) = match *iter.next()? {
                     // One dimension at a time for `attach` and `neighbours`.
-                    "all" if !matches!(command, Command::Attach | Command::Neighbours) => {
+                    "all"
+                        if !matches!(
+                            command,
+                            Command::Attach | Command::Neighbours | Command::Columns
+                        ) =>
+                    {
                         (None, "all")
                     }
                     "overworld" => (Some(Dimension::Overworld), "overworld"),
@@ -230,6 +247,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                         | Command::Scene
                         | Command::Render
                         | Command::Icons
+                        | Command::Columns
                         | Command::Tints
                 ) =>
             {
@@ -296,7 +314,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.samples = Some(iter.next()?.parse().ok()?);
             }
             "--seed" if command == Command::Render => opts.seed = Some(iter.next()?.parse().ok()?),
-            "--threads" if command == Command::Render => {
+            "--threads" if matches!(command, Command::Render | Command::Columns) => {
                 opts.threads = Some(iter.next()?.parse().ok()?);
             }
             "--depth" if command == Command::Render => {
@@ -318,6 +336,16 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.exr = Some(PathBuf::from(iter.next()?));
             }
             "--verify" if command == Command::Icons => opts.verify = true,
+            "--region" if command == Command::Columns => {
+                let rx = iter.next()?.parse().ok()?;
+                let rz = iter.next()?.parse().ok()?;
+                opts.region = Some([rx, rz]);
+            }
+            "--probe" if command == Command::Columns => {
+                let x = iter.next()?.parse().ok()?;
+                let z = iter.next()?.parse().ok()?;
+                opts.column_probes.push([x, z]);
+            }
             "--dump" if command == Command::Packs => {
                 opts.dump = Some(iter.next()?.to_string());
             }
@@ -391,6 +419,10 @@ fn main() -> ExitCode {
             Some(o) if o.positional.len() == 1 && o.bbox.is_some() => {
                 icons_command(&o.positional[0], &o)
             }
+            _ => return usage_error(),
+        },
+        ["columns", rest @ ..] => match parse_options(rest, Command::Columns) {
+            Some(o) if o.positional.len() == 1 => columns_command(&o.positional[0], &o),
             _ => return usage_error(),
         },
         ["packs", rest @ ..] => match parse_options(rest, Command::Packs) {
@@ -1338,6 +1370,34 @@ checksum  {checksum:016x}
     }
     text.push_str(&format!("out  {}\n", path.display()));
     Ok(text)
+}
+
+/// Builds the text printed by `chunkray columns`.
+fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
+    let dir = opts
+        .packs_dir
+        .clone()
+        .or_else(default_packs_dir)
+        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
+    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
+    let tint_colours = BiomeTints::load(&dir, &stack)
+        .map_err(|e| e.to_string())?
+        .colours("plains")?;
+    let opened = open_world(spec, opts)?;
+    let source: &dyn WorldSource = match &opened {
+        OpenWorld::Synthetic(w) => w,
+        OpenWorld::Bedrock(w, _) => w.as_ref(),
+    };
+    if opts.threads == Some(0) {
+        return Err("--threads must be at least 1".to_string());
+    }
+    let request = columns::Request {
+        dim: opts.dim.unwrap_or(Dimension::Overworld),
+        region: opts.region,
+        probes: opts.column_probes.clone(),
+        threads: opts.threads,
+    };
+    columns::run(source, &stack, tint_colours, &request)
 }
 
 /// Builds the text printed by `chunkray scene`.
