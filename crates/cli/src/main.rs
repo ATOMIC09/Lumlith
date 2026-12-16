@@ -32,7 +32,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -77,7 +77,10 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --sun-azimuth <deg>   render, path: with --sun-altitude, sets the sun by compass degrees (0 north, 90 east)
                         and height above the horizon instead of --time
   --sun-altitude <deg>  render, path: see --sun-azimuth
-  --exposure <stops>    render, path: the light is multiplied by 2^stops (default 0), then clamped
+  --exposure <stops>    render, path: the light is multiplied by 2^stops (default 0), then the tone curve
+  --tone <curve>        render, path: shoulder (default; highlights above 0.8 roll off towards 1) or none (clamp)
+  --bits <8|16>         render: PNG depth (default 8)
+  --exr <file>          render: also write the linear light (before exposure and tone) as a 32-bit float EXR
   --samples <n>         render: samples per pixel (default 1, the pixel centre; more are jittered)
   --seed <n>            render: the seed of the jitter (default 0)
   --threads <n>         render: the number of threads (default: all cores)
@@ -136,6 +139,10 @@ struct Options {
     sun_azimuth: Option<f64>,
     sun_altitude: Option<f64>,
     exposure: Option<f32>,
+    /// `--tone`, `--bits` and `--exr` for `render`.
+    tone: Option<String>,
+    bits: Option<u32>,
+    exr: Option<PathBuf>,
 }
 
 /// The command a command line is parsed for; it decides which options are allowed.
@@ -292,6 +299,11 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             }
             "--exposure" if command == Command::Render => {
                 opts.exposure = Some(iter.next()?.parse().ok()?);
+            }
+            "--tone" if command == Command::Render => opts.tone = Some(iter.next()?.to_string()),
+            "--bits" if command == Command::Render => opts.bits = Some(iter.next()?.parse().ok()?),
+            "--exr" if command == Command::Render => {
+                opts.exr = Some(PathBuf::from(iter.next()?));
             }
             "--dump" if command == Command::Packs => {
                 opts.dump = Some(iter.next()?.to_string());
@@ -1046,7 +1058,17 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
         (None, None) => trace::sun_at_time(opts.time.unwrap_or(6000.0)),
         _ => return Err("--sun-azimuth and --sun-altitude go together".to_string()),
     };
+    let tone = match opts.tone.as_deref() {
+        None | Some("shoulder") => trace::Tone::Shoulder,
+        Some("none") => trace::Tone::None,
+        _ => return Err("--tone must be shoulder or none".to_string()),
+    };
+    let bits = opts.bits.unwrap_or(8);
+    if bits != 8 && bits != 16 {
+        return Err("--bits must be 8 or 16".to_string());
+    }
     let path = PathSettings {
+        tone,
         depth: opts.depth.unwrap_or(5),
         sun,
         exposure: opts.exposure.unwrap_or(0.0),
@@ -1102,7 +1124,16 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
         .out
         .clone()
         .unwrap_or_else(|| PathBuf::from("out/render.png"));
-    trace::write_png(&path, &result.image)?;
+    if bits == 16 {
+        let im = &result.image;
+        trace::write_png16(&path, im.width, im.height, &result.rgb16)?;
+    } else {
+        trace::write_png(&path, &result.image)?;
+    }
+    if let Some(exr) = &opts.exr {
+        let im = &result.image;
+        trace::write_exr(exr, im.width, im.height, &result.linear)?;
+    }
     let r = &result.stats;
     let hex = |c: [u8; 3]| tints::hex(c);
     Ok(format!(
@@ -1114,6 +1145,7 @@ samples  {}
 render_ms  {:.1}
 samples_per_second  {:.0}
 magenta_pixels  {}
+clipped_pixels  {}
 checksum {:016x}
 out  {}
 ",
@@ -1137,6 +1169,7 @@ out  {}
         r.render_time.as_secs_f64() * 1000.0,
         r.samples_per_second,
         r.magenta_pixels,
+        r.clipped_pixels,
         r.checksum,
         path.display(),
     ))

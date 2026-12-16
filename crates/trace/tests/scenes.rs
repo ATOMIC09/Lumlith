@@ -671,3 +671,54 @@ fn path_images_are_the_same_for_any_number_of_threads() {
     assert_eq!(run(2).image, one.image);
     assert_eq!(one.stats.magenta_pixels, four.stats.magenta_pixels);
 }
+
+/// A small path render with an exposure that pushes the lit faces and the sun into the shoulder.
+fn bright_path_render() -> trace::Render {
+    let (scene, registry) = test_scene();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let settings = Settings {
+        samples: 4,
+        seed: 5,
+        threads: Some(2),
+    };
+    let path = PathSettings {
+        depth: 2,
+        exposure: 1.0,
+        ..PathSettings::default()
+    };
+    render_path(&tracer, &camera(48, 32), &settings, &path).unwrap()
+}
+
+#[test]
+fn exr_reads_back_the_linear_image_exactly() {
+    let out = bright_path_render();
+    let dir = std::env::temp_dir().join("chunkray-trace-exr-test");
+    let file = dir.join("linear.exr");
+    trace::write_exr(&file, 48, 32, &out.linear).unwrap();
+    let image = exr::prelude::read_first_rgba_layer_from_file(
+        &file,
+        |size, _| vec![0f32; size.width() * size.height() * 3],
+        |buf: &mut Vec<f32>, pos, (r, g, b, _a): (f32, f32, f32, f32)| {
+            let i = (pos.y() * 48 + pos.x()) * 3;
+            buf[i..i + 3].copy_from_slice(&[r, g, b]);
+        },
+    )
+    .unwrap();
+    assert_eq!(image.layer_data.channel_data.pixels, out.linear);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn the_16_bit_and_8_bit_outputs_agree() {
+    let out = bright_path_render();
+    assert_eq!(out.rgb16.len(), out.image.rgb.len());
+    let mut off_by_one = 0;
+    for (&v16, &v8) in out.rgb16.iter().zip(&out.image.rgb) {
+        let d = (f64::from(v16) / 257.0).round() as i32 - i32::from(v8);
+        assert!(d.abs() <= 1, "{v16} {v8}");
+        off_by_one += usize::from(d != 0);
+    }
+    println!("16-bit values one off from the 8-bit value: {off_by_one}");
+    assert!(out.stats.clipped_pixels > 0);
+}

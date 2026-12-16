@@ -3,10 +3,8 @@
 use std::f64::consts::TAU;
 use std::time::Instant;
 
-use rayon::prelude::*;
-
-use crate::colour::to_srgb;
-use crate::render::{Image, Render, RenderStats, fnv1a, in_pool, jitter, mix};
+use crate::colour::{Tone, srgb_encode, tone_map};
+use crate::render::{Pixel, Render, RenderStats, draw_with, fnv1a, in_pool, jitter, mix};
 use crate::sky::{SUN_IRRADIANCE, SUN_RADIUS_DEGREES, sky_k, sky_luminance, sky_radiance};
 use crate::{Camera, Settings, Spot, Tracer};
 
@@ -22,6 +20,8 @@ pub struct PathSettings {
     pub sun: [f64; 3],
     /// Exposure in stops: the output is the light times `2^exposure`.
     pub exposure: f32,
+    /// How light above the display range is brought into it.
+    pub tone: Tone,
 }
 
 impl Default for PathSettings {
@@ -30,6 +30,7 @@ impl Default for PathSettings {
             depth: 5,
             sun: crate::sun_at_time(6000.0),
             exposure: 0.0,
+            tone: Tone::Shoulder,
         }
     }
 }
@@ -185,31 +186,10 @@ pub fn render_path(
     };
     let gain = path.exposure.exp2();
     let started = Instant::now();
-    let (image, magenta_pixels) = in_pool(settings.threads, || {
-        let (w, h) = (camera.width as usize, camera.height as usize);
-        let mut rgb = vec![0u8; w * h * 3];
-        let magenta: u64 = rgb
-            .par_chunks_mut(w * 3)
-            .enumerate()
-            .map(|(y, row)| {
-                let mut magenta = 0u64;
-                for x in 0..w {
-                    let (c, fallback) =
-                        pixel(tracer, &light, camera, settings, x as u32, y as u32, gain);
-                    row[x * 3..x * 3 + 3].copy_from_slice(&c);
-                    magenta += u64::from(fallback);
-                }
-                magenta
-            })
-            .sum();
-        (
-            Image {
-                width: camera.width,
-                height: camera.height,
-                rgb,
-            },
-            magenta,
-        )
+    let out = in_pool(settings.threads, || {
+        draw_with(camera, |x, y| {
+            pixel(tracer, &light, camera, settings, x, y, (gain, path.tone))
+        })
     })?;
     let render_time = started.elapsed();
     let samples = u64::from(camera.width) * u64::from(camera.height) * u64::from(settings.samples);
@@ -219,10 +199,16 @@ pub fn render_path(
         samples: settings.samples,
         render_time,
         samples_per_second: samples as f64 / render_time.as_secs_f64().max(1e-9),
-        magenta_pixels,
-        checksum: fnv1a(&image.rgb),
+        magenta_pixels: out.magenta,
+        clipped_pixels: out.clipped,
+        checksum: fnv1a(&out.image.rgb),
     };
-    Ok(Render { image, stats })
+    Ok(Render {
+        image: out.image,
+        rgb16: out.rgb16,
+        linear: out.linear,
+        stats,
+    })
 }
 
 /// One pixel: sample 0 through the centre, the others jittered; averaged in linear light.
@@ -233,8 +219,8 @@ fn pixel(
     settings: &Settings,
     x: u32,
     y: u32,
-    gain: f32,
-) -> ([u8; 3], bool) {
+    (gain, tone): (f32, Tone),
+) -> Pixel {
     let index = u64::from(y) * u64::from(camera.width) + u64::from(x);
     let base = mix(mix(settings.seed) ^ index);
     let mut sum = [0f32; 3];
@@ -255,6 +241,18 @@ fn pixel(
             sum[k] += c[k];
         }
     }
-    let scale = gain / settings.samples as f32;
-    (sum.map(|v| to_srgb(v * scale)), fallback)
+    let n = settings.samples as f32;
+    let linear = sum.map(|v| v / n);
+    // Scaled as before the tone curve existed, so `Tone::None` keeps its bytes.
+    let scale = gain / n;
+    let v = sum.map(|s| s * scale);
+    // Rounded values: the 8-bit and the 16-bit output come from the same tone-mapped number.
+    let encoded = v.map(|v| srgb_encode(tone_map(v, tone)));
+    Pixel {
+        rgb: encoded.map(|c| (c * 255.0).round() as u8),
+        rgb16: encoded.map(|c| (c * 65535.0).round() as u16),
+        linear,
+        fallback,
+        clipped: v.iter().any(|&c| c >= 1.0),
+    }
 }

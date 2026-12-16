@@ -8,7 +8,7 @@ use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ExtendedColorType, ImageEncoder};
 use rayon::prelude::*;
 
-use crate::colour::{srgb_table, to_srgb};
+use crate::colour::{srgb_table, to_srgb, to_srgb16};
 use crate::{Camera, Tracer};
 
 /// The colour of a ray that meets nothing: a plain light blue.
@@ -61,6 +61,8 @@ pub struct RenderStats {
     pub samples_per_second: f64,
     /// Pixels whose centre sample first hit a fallback face or a face with no image.
     pub magenta_pixels: u64,
+    /// Pixels with any channel at or above 1.0 before the tone curve (always 0 in albedo mode).
+    pub clipped_pixels: u64,
     /// FNV-1a 64 over the RGB8 bytes.
     pub checksum: u64,
 }
@@ -70,6 +72,11 @@ pub struct RenderStats {
 pub struct Render {
     /// The picture.
     pub image: Image,
+    /// The same picture as `width * height * 3` 16-bit sRGB values (the 8-bit values are these,
+    /// rounded to a byte).
+    pub rgb16: Vec<u16>,
+    /// The linear light per pixel, before exposure and tone curve, `width * height * 3` values.
+    pub linear: Vec<f32>,
     /// What the render did.
     pub stats: RenderStats,
 }
@@ -112,7 +119,7 @@ pub fn render(tracer: &Tracer<'_>, camera: &Camera, settings: &Settings) -> Resu
         return Err("samples must be at least 1".to_string());
     }
     let started = Instant::now();
-    let (image, magenta_pixels) = in_pool(settings.threads, || draw(tracer, camera, settings))?;
+    let out = in_pool(settings.threads, || draw(tracer, camera, settings))?;
     let render_time = started.elapsed();
     let samples = u64::from(camera.width) * u64::from(camera.height) * u64::from(settings.samples);
     let stats = RenderStats {
@@ -121,10 +128,16 @@ pub fn render(tracer: &Tracer<'_>, camera: &Camera, settings: &Settings) -> Resu
         samples: settings.samples,
         render_time,
         samples_per_second: samples as f64 / render_time.as_secs_f64().max(1e-9),
-        magenta_pixels,
-        checksum: fnv1a(&image.rgb),
+        magenta_pixels: out.magenta,
+        clipped_pixels: out.clipped,
+        checksum: fnv1a(&out.image.rgb),
     };
-    Ok(Render { image, stats })
+    Ok(Render {
+        image: out.image,
+        rgb16: out.rgb16,
+        linear: out.linear,
+        stats,
+    })
 }
 
 /// Runs `work` in a pool of `threads` threads, or in rayon's global pool for `None`.
@@ -144,33 +157,67 @@ pub(crate) fn in_pool<T: Send>(
     }
 }
 
-/// Traces every pixel, rows in parallel; also counts the magenta pixels.
-fn draw(tracer: &Tracer<'_>, camera: &Camera, settings: &Settings) -> (Image, u64) {
+/// One finished pixel.
+pub(crate) struct Pixel {
+    pub rgb: [u8; 3],
+    pub rgb16: [u16; 3],
+    pub linear: [f32; 3],
+    pub fallback: bool,
+    pub clipped: bool,
+}
+
+/// The buffers of a drawn image and its counts.
+pub(crate) struct Drawn {
+    pub image: Image,
+    pub rgb16: Vec<u16>,
+    pub linear: Vec<f32>,
+    pub magenta: u64,
+    pub clipped: u64,
+}
+
+/// Calls `pixel` for every pixel, rows in parallel, and gathers the buffers and counts.
+pub(crate) fn draw_with(camera: &Camera, pixel: impl Fn(u32, u32) -> Pixel + Sync) -> Drawn {
     let (w, h) = (camera.width as usize, camera.height as usize);
-    let linear = srgb_table();
     let mut rgb = vec![0u8; w * h * 3];
-    let magenta: u64 = rgb
+    let mut rgb16 = vec![0u16; w * h * 3];
+    let mut linear = vec![0f32; w * h * 3];
+    let (magenta, clipped) = rgb
         .par_chunks_mut(w * 3)
+        .zip(rgb16.par_chunks_mut(w * 3))
+        .zip(linear.par_chunks_mut(w * 3))
         .enumerate()
-        .map(|(y, row)| {
-            let mut magenta = 0u64;
+        .map(|(y, ((row, row16), row_lin))| {
+            let (mut magenta, mut clipped) = (0u64, 0u64);
             for x in 0..w {
-                let (colour, fallback) =
-                    pixel(tracer, camera, settings, &linear, x as u32, y as u32);
-                row[x * 3..x * 3 + 3].copy_from_slice(&colour);
-                magenta += u64::from(fallback);
+                let p = pixel(x as u32, y as u32);
+                row[x * 3..x * 3 + 3].copy_from_slice(&p.rgb);
+                row16[x * 3..x * 3 + 3].copy_from_slice(&p.rgb16);
+                row_lin[x * 3..x * 3 + 3].copy_from_slice(&p.linear);
+                magenta += u64::from(p.fallback);
+                clipped += u64::from(p.clipped);
             }
-            magenta
+            (magenta, clipped)
         })
-        .sum();
-    (
-        Image {
+        .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    Drawn {
+        image: Image {
             width: camera.width,
             height: camera.height,
             rgb,
         },
+        rgb16,
+        linear,
         magenta,
-    )
+        clipped,
+    }
+}
+
+/// Traces every pixel of an albedo render.
+fn draw(tracer: &Tracer<'_>, camera: &Camera, settings: &Settings) -> Drawn {
+    let linear = srgb_table();
+    draw_with(camera, |x, y| {
+        pixel(tracer, camera, settings, &linear, x, y)
+    })
 }
 
 /// The colour of one ray, and whether it first hit a fallback face.
@@ -189,10 +236,16 @@ fn pixel(
     linear: &[f32; 256],
     x: u32,
     y: u32,
-) -> ([u8; 3], bool) {
+) -> Pixel {
     let (centre, fallback) = shoot(tracer, camera, f64::from(x) + 0.5, f64::from(y) + 0.5);
     if settings.samples == 1 {
-        return (centre, fallback);
+        return Pixel {
+            rgb: centre,
+            rgb16: centre.map(|c| u16::from(c) * 257),
+            linear: centre.map(|c| linear[usize::from(c)]),
+            fallback,
+            clipped: false,
+        };
     }
     let mut sum = centre.map(|c| linear[usize::from(c)]);
     for s in 1..settings.samples {
@@ -203,7 +256,51 @@ fn pixel(
         }
     }
     let n = settings.samples as f32;
-    (sum.map(|v| to_srgb(v / n)), fallback)
+    let avg = sum.map(|v| v / n);
+    Pixel {
+        rgb: avg.map(to_srgb),
+        rgb16: avg.map(to_srgb16),
+        linear: avg,
+        fallback,
+        clipped: false,
+    }
+}
+
+/// Writes `image` as an RGB16 PNG from `width * height * 3` values; same fixed encoder settings.
+pub fn write_png16(path: &Path, width: u32, height: u32, rgb16: &[u16]) -> Result<(), String> {
+    if rgb16.len() != width as usize * height as usize * 3 {
+        return Err("the 16-bit buffer does not match the size".to_string());
+    }
+    // The encoder takes 16-bit samples as native-endian bytes.
+    let bytes: Vec<u8> = rgb16.iter().flat_map(|v| v.to_ne_bytes()).collect();
+    let mut out = Cursor::new(Vec::new());
+    PngEncoder::new_with_quality(&mut out, CompressionType::Default, FilterType::Adaptive)
+        .write_image(&bytes, width, height, ExtendedColorType::Rgb16)
+        .map_err(|e| e.to_string())?;
+    make_dir(path)?;
+    std::fs::write(path, out.into_inner()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Writes linear RGB (`width * height * 3` values, rows from the top) as a 32-bit float EXR.
+pub fn write_exr(path: &Path, width: u32, height: u32, linear: &[f32]) -> Result<(), String> {
+    let (w, h) = (width as usize, height as usize);
+    if linear.len() != w * h * 3 {
+        return Err("the linear buffer does not match the size".to_string());
+    }
+    make_dir(path)?;
+    exr::prelude::write_rgb_file(path, w, h, |x, y| {
+        let i = (y * w + x) * 3;
+        (linear[i], linear[i + 1], linear[i + 2])
+    })
+    .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Creates the folder of `path` if it is missing.
+fn make_dir(path: &Path) -> Result<(), String> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    Ok(())
 }
 
 /// Writes `image` as an RGB8 PNG; the compression and filter are fixed, so the same image always
@@ -218,9 +315,7 @@ pub fn write_png(path: &Path, image: &Image) -> Result<(), String> {
             ExtendedColorType::Rgb8,
         )
         .map_err(|e| e.to_string())?;
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
+    make_dir(path)?;
     std::fs::write(path, bytes.into_inner()).map_err(|e| format!("{}: {e}", path.display()))
 }
 
