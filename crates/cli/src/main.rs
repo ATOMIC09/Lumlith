@@ -1139,6 +1139,7 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
     Ok(format!(
         "biome  {biome}  grass {} foliage {} birch {} evergreen {} dry {} water {}
 scene  non_air_cells {}  bricks_stored {}  fallback_cells {}  build_ms {:.1}
+emitter_cells  {}
 atlas  {} x {}  images {}  missing {}
 size  {}x{}
 samples  {}
@@ -1159,6 +1160,7 @@ out  {}
         stats.bricks_stored,
         stats.fallback_cells,
         stats.build_time.as_secs_f64() * 1000.0,
+        tracer.emitter_cells(),
         packed.atlas.width,
         packed.atlas.height,
         packed.atlas.ids.len(),
@@ -1248,10 +1250,51 @@ checksum {:016x}
         ms(stats.build_time),
         scene.checksum(),
     );
+    out.push_str(&emitter_table(&scene, cells.registry()));
     for &p in &opts.probes {
         out.push_str(&probe_text(source, &scene, &mut cells, p)?);
     }
     Ok(out)
+}
+
+/// The emitters of a scene: the number of cells whose model gives light, then per light level
+/// (highest first) and per block name the cells, sorted by level and name.
+fn emitter_table(scene: &Scene, registry: &Registry) -> String {
+    let counts = scene.cell_counts();
+    let mut rows: std::collections::BTreeMap<(std::cmp::Reverse<u8>, String), u64> =
+        std::collections::BTreeMap::new();
+    let mut total = 0u64;
+    for (i, &id) in scene.models().iter().enumerate() {
+        let emits = registry
+            .get(id)
+            .parts
+            .iter()
+            .any(|p| p.material.emission > 0.0);
+        if !emits || counts[i + 1] == 0 {
+            continue;
+        }
+        total += counts[i + 1];
+        for state in registry.states(id) {
+            let level = bedrock::light::light_level(state);
+            if level > 0 {
+                let name = state.name.strip_prefix("minecraft:").unwrap_or(&state.name);
+                *rows
+                    .entry((std::cmp::Reverse(level), name.to_string()))
+                    .or_insert(0) += counts[i + 1];
+            }
+        }
+    }
+    let mut out = format!(
+        "emitter_cells  {total}
+"
+    );
+    for ((std::cmp::Reverse(level), name), cells) in rows {
+        out.push_str(&format!(
+            "emitter  level {level:2}  {name}  {cells}
+"
+        ));
+    }
+    out
 }
 
 /// One `--probe` line: the cell's states read from the world, its context, and what the scene

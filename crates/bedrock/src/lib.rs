@@ -9,6 +9,7 @@ pub mod db;
 pub mod discover;
 pub mod key;
 pub mod level;
+pub mod light;
 pub mod models;
 pub mod nbt;
 pub mod neighbours;

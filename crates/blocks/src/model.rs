@@ -33,7 +33,7 @@ pub enum Medium {
 pub struct Material {
     /// How the surface lets light through.
     pub opacity: Opacity,
-    /// Light the part gives off; 0 for now.
+    /// The game's light level (0 to 15) of a part that gives off light; 0 for a part that does not.
     pub emission: f32,
     /// The fluid the part holds.
     pub medium: Medium,
@@ -555,6 +555,8 @@ impl Context {
 #[derive(Debug, Default)]
 pub struct Registry {
     models: Vec<(Family, Model)>,
+    /// The block states each model was built from, in the order of `models` (two for a pair).
+    states: Vec<Vec<BlockState>>,
     ids: HashMap<BlockState, ModelId>,
     /// Models of states with a context other than 0.
     in_context: HashMap<(BlockState, u8), ModelId>,
@@ -579,6 +581,7 @@ impl Registry {
         }
         let id = ModelId(u32::try_from(self.models.len()).expect("fewer than 2^32 models"));
         self.models.push(build(state));
+        self.states.push(vec![state.clone()]);
         self.ids.insert(state.clone(), id);
         id
     }
@@ -600,6 +603,7 @@ impl Registry {
         }
         let id = ModelId(u32::try_from(self.models.len()).expect("fewer than 2^32 models"));
         self.models.push(build(state, ctx));
+        self.states.push(vec![state.clone()]);
         self.in_context.insert(key, id);
         id
     }
@@ -647,8 +651,11 @@ impl Registry {
             fallback: a.fallback || b.fallback,
         };
         let family = *family;
+        let mut states = self.states[first.0 as usize].clone();
+        states.extend(self.states[second.0 as usize].iter().cloned());
         let id = ModelId(u32::try_from(self.models.len()).expect("fewer than 2^32 models"));
         self.models.push((family, combined));
+        self.states.push(states);
         self.pairs.insert((first, second), id);
         id
     }
@@ -656,6 +663,11 @@ impl Registry {
     /// The model with this id.
     pub fn get(&self, id: ModelId) -> &Model {
         &self.models[id.0 as usize].1
+    }
+
+    /// The block states the model with this id was built from: one, or two for a two-layer cell.
+    pub fn states(&self, id: ModelId) -> &[BlockState] {
+        &self.states[id.0 as usize]
     }
 
     /// The family of the model with this id.

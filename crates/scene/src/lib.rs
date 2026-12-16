@@ -169,6 +169,25 @@ impl Scene {
         }
     }
 
+    /// How many cells hold each scene id: entry `i` counts scene id `i`, `models().len() + 1`
+    /// entries. Entry 0 only counts the air in stored bricks (empty bricks are not counted).
+    pub fn cell_counts(&self) -> Vec<u64> {
+        let mut counts = vec![0u64; self.models.len() + 1];
+        for &entry in &self.top {
+            if entry & UNIFORM_BIT != 0
+                && let Some(c) = counts.get_mut((entry & 0xffff) as usize)
+            {
+                *c += BRICK_CELLS as u64;
+            }
+        }
+        for &id in &self.pool {
+            if let Some(c) = counts.get_mut(usize::from(id)) {
+                *c += 1;
+            }
+        }
+        counts
+    }
+
     /// The bytes held: top grid, pool and model table.
     pub fn bytes(&self) -> usize {
         self.top.len() * 4 + self.pool.len() * 2 + self.models.len() * 4

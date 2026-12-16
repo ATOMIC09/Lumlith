@@ -4,6 +4,7 @@ use std::f64::consts::TAU;
 use std::time::Instant;
 
 use crate::colour::{Tone, srgb_encode, tone_map};
+use crate::emitter::day_factor;
 use crate::render::{Pixel, Render, RenderStats, draw_with, fnv1a, in_pool, jitter, mix};
 use crate::sky::{SUN_IRRADIANCE, SUN_RADIUS_DEGREES, sky_k, sky_luminance, sky_radiance};
 use crate::{Camera, Settings, Spot, Tracer};
@@ -66,6 +67,10 @@ struct Light {
     /// Cosine of the sun's angular radius.
     cos_radius: f64,
     k: f32,
+    /// True when the sun is above the horizon; below it there is no sun term.
+    sun_up: bool,
+    /// The factor on the sky, seen and as light: 1 by day, 0.005 at night.
+    day: f32,
 }
 
 /// Two uniform values in [0, 1) for one use at one bounce of a sample; a pure function of its
@@ -96,14 +101,14 @@ fn radiance(
         let Some(hit) = tracer.trace_skipping(origin, dir, skip) else {
             if bounce == 0 {
                 // The sky as seen, and the sun's disc, white (the output clamps it).
-                sum = if dot(dir, light.sun) >= light.cos_radius {
+                sum = if light.sun_up && dot(dir, light.sun) >= light.cos_radius {
                     [1.0; 3]
                 } else {
-                    sky_radiance(dir[1])
+                    sky_radiance(dir[1]).map(|c| c * light.day)
                 };
             } else {
                 // Light from the sky is grey: the seen gradient's luminance.
-                let s = light.k * sky_luminance(dir[1]);
+                let s = light.k * sky_luminance(dir[1]) * light.day;
                 for k in 0..3 {
                     sum[k] += throughput[k] * s;
                 }
@@ -113,6 +118,18 @@ fn radiance(
         if bounce == 0 {
             fallback = hit.fallback;
         }
+        if hit.emits {
+            // Seen: the texel as it is, nothing else. Cast: what a bounce ray from a surface
+            // receives from this texel.
+            if bounce == 0 {
+                sum = hit.albedo;
+            } else {
+                for k in 0..3 {
+                    sum[k] += throughput[k] * hit.cast;
+                }
+            }
+            break;
+        }
         let n: V3 = hit.normal.map(f64::from);
         let shade: V3 = hit.shade_normal.map(f64::from);
         let up_plant = hit.shade_normal != hit.normal;
@@ -120,7 +137,7 @@ fn radiance(
         let point: V3 = std::array::from_fn(|a| origin[a] + dir[a] * hit.t + n[a] * OFFSET);
 
         // The sun: one shadow ray to a point of the disc, uniform in solid angle.
-        if dot(shade, light.sun) > 0.0 {
+        if light.sun_up && dot(shade, light.sun) > 0.0 {
             let (u1, u2) = random(key, bounce, 0);
             let cos_t = 1.0 - u1 * (1.0 - light.cos_radius);
             let sin_t = (1.0 - cos_t * cos_t).max(0.0).sqrt();
@@ -183,6 +200,8 @@ pub fn render_path(
         sun_b,
         cos_radius: SUN_RADIUS_DEGREES.to_radians().cos(),
         k: sky_k(),
+        sun_up: sun[1] >= 0.0,
+        day: day_factor(sun[1]),
     };
     let gain = path.exposure.exp2();
     let started = Instant::now();

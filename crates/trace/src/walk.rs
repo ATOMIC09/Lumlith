@@ -17,7 +17,7 @@ use blocks::{Face, Opacity, Registry};
 use scene::{BRICK, Brick, Scene};
 
 use crate::colour::srgb_table;
-use crate::compiled::{CFace, CModel, CPart, CShape, compile};
+use crate::compiled::{CFace, CModel, CPart, CShape, compile, emitter_cells, luminance};
 
 /// The colour of a fallback face or one whose image is not in the atlas.
 const MAGENTA: [u8; 3] = [255, 0, 255];
@@ -49,6 +49,10 @@ pub struct Hit {
     pub shade_normal: [f32; 3],
     /// The scene cell (relative to the box minimum) and the part within its model that was hit.
     pub spot: Spot,
+    /// True when the part gives off light: `albedo` is then the colour it is seen with.
+    pub emits: bool,
+    /// The grey radiance the part casts from this texel (0 when it does not emit).
+    pub cast: f32,
 }
 
 /// A part of a model in a cell of the scene.
@@ -64,6 +68,8 @@ pub struct Spot {
 struct Surface {
     rgb: [u8; 3],
     albedo: [f32; 3],
+    /// The luminance of the texel in linear light, without the tint.
+    luminance: f32,
     fallback: bool,
 }
 
@@ -100,6 +106,11 @@ impl<'a> Tracer<'a> {
             atlas,
             linear: srgb_table(),
         }
+    }
+
+    /// How many cells of the scene hold a model with an emitting part.
+    pub fn emitter_cells(&self) -> u64 {
+        emitter_cells(self.scene, &self.models)
     }
 
     /// The table from an sRGB byte to linear light.
@@ -241,6 +252,8 @@ impl<'a> Tracer<'a> {
                         cell,
                         part: cand.index / 6,
                     },
+                    emits: cand.part.emits,
+                    cast: cand.part.cast_scale * surface.luminance,
                 });
             }
             after = (cand.t, cand.index);
@@ -254,6 +267,7 @@ impl<'a> Tracer<'a> {
             return Some(Surface {
                 rgb: MAGENTA,
                 albedo: [1.0, 0.0, 1.0],
+                luminance: 0.0,
                 fallback: true,
             });
         };
@@ -273,9 +287,11 @@ impl<'a> Tracer<'a> {
                 self.linear[usize::from(texel[k])] * self.linear[usize::from(face.tint[k])]
             })
         };
+        let plain = [0, 1, 2].map(|k| self.linear[usize::from(texel[k])]);
         Some(Surface {
             rgb: texel_colour(face.overlay, face.tint, texel),
             albedo,
+            luminance: luminance(plain) as f32,
             fallback: false,
         })
     }

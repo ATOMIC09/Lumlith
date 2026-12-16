@@ -335,6 +335,23 @@ pub fn build_in(
     state: &BlockState,
     ctx: u8,
 ) -> Built {
+    let mut built = build_plain(resolve, state, ctx);
+    // A state that gives light makes all parts of its real model emit (a fallback never does).
+    let level = crate::light::light_level(state);
+    if level > 0 && !built.model.fallback {
+        for part in &mut built.model.parts {
+            part.material.emission = f32::from(level);
+        }
+    }
+    built
+}
+
+/// The family and model of a state without the light it gives off.
+fn build_plain(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    state: &BlockState,
+    ctx: u8,
+) -> Built {
     let name = short_name(&state.name);
     let ok = |family, model| Built {
         family,
@@ -4496,7 +4513,7 @@ mod tests {
             let p = part(&b);
             assert_eq!(p.material.opacity, Opacity::Opaque, "{name}");
             assert_eq!(p.material.medium, Medium::Lava, "{name}");
-            assert_eq!(p.material.emission, 0.0);
+            assert_eq!(p.material.emission, 15.0);
             assert!(p.model_faces().all(|f| f.tint == Tint::None));
         }
     }
@@ -5213,7 +5230,15 @@ mod tests {
                 assert_eq!(sides_of(&b), vec![side], "{name} bits {bits}");
                 let f = quad_face(&b.model.parts[0]);
                 assert_eq!(f.tint, Tint::None, "{name}");
-                assert_eq!(b.model.parts[0].material, Material::plain(Opacity::Cutout));
+                // Only glow lichen gives light (level 7).
+                let emission = if name == "glow_lichen" { 7.0 } else { 0.0 };
+                assert_eq!(
+                    b.model.parts[0].material,
+                    Material {
+                        emission,
+                        ..Material::plain(Opacity::Cutout)
+                    }
+                );
             }
         }
         let b = flat_state("glow_lichen", "multi_face_direction_bits", 2 | 4 | 32);
@@ -7036,8 +7061,14 @@ mod tests {
         for side in ["top", "west"] {
             let b = torch(side);
             for p in &b.model.parts {
-                assert_eq!(p.material, Material::plain(Opacity::Cutout));
-                assert_eq!(p.material.emission, 0.0);
+                // A torch gives light on every part (level 14).
+                assert_eq!(
+                    p.material,
+                    Material {
+                        emission: 14.0,
+                        ..Material::plain(Opacity::Cutout)
+                    }
+                );
             }
             let uvs: Vec<[f32; 4]> = b
                 .model

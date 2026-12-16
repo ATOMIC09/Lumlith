@@ -722,3 +722,79 @@ fn the_16_bit_and_8_bit_outputs_agree() {
     println!("16-bit values one off from the 8-bit value: {off_by_one}");
     assert!(out.stats.clipped_pixels > 0);
 }
+
+/// A full white cube of light level `level`.
+fn lamp(level: f32) -> Model {
+    Model::cube(
+        Face::ALL.map(|_| ModelFace::new("white")),
+        Material {
+            emission: level,
+            ..Material::plain(Opacity::Opaque)
+        },
+    )
+}
+
+/// A white floor cell (9, 0, 8) beside a lamp at (8, 1, 8), and a camera above the floor cell.
+fn lamp_by_the_floor(level: f32) -> (Scene, Registry) {
+    scene_of(
+        &[("white", [9, 0, 8]), ("lamp", [8, 1, 8])],
+        vec![
+            ("white", cube("white", Opacity::Opaque)),
+            ("lamp", lamp(level)),
+        ],
+        16,
+    )
+}
+
+#[test]
+fn a_level_15_lamp_lights_the_floor_beside_it_to_daylight() {
+    let (scene, registry) = lamp_by_the_floor(15.0);
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    assert_eq!(tracer.emitter_cells(), 1);
+    // Midnight: no sun, the sky 200 times dimmer. The linear output is read, so nothing clips.
+    let cam = narrow([9.5, 6.0, 8.5], 0.0, 90.0);
+    let path = PathSettings {
+        depth: 1,
+        sun: trace::sun_at_time(18000.0),
+        ..PathSettings::default()
+    };
+    let settings = Settings {
+        samples: 40000,
+        seed: 3,
+        threads: None,
+    };
+    let out = render_path(&tracer, &cam, &settings, &path).unwrap();
+    // The centre pixel looks at the point itself; the others see it a few percent nearer or
+    // further from the lamp.
+    for &l in &out.linear[12..15] {
+        assert!((l - 1.0).abs() < 0.02, "average {l}");
+    }
+    // A lamp of level 5 casts a third as much.
+    let (scene, registry) = lamp_by_the_floor(5.0);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let out = render_path(&tracer, &cam, &settings, &path).unwrap();
+    let l = out.linear[12];
+    assert!((l - 1.0 / 3.0).abs() < 0.01, "average {l}");
+}
+
+#[test]
+fn a_lamp_is_seen_as_its_texture_at_night() {
+    let (scene, registry) = lamp_by_the_floor(15.0);
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    // Looking at the lamp's west face from outside.
+    let cam = narrow([4.0, 1.5, 8.5], 270.0, 0.0);
+    let path = PathSettings {
+        depth: 3,
+        sun: trace::sun_at_time(18000.0),
+        tone: trace::Tone::None,
+        ..PathSettings::default()
+    };
+    let out = render_path(&tracer, &cam, &Settings::default(), &path).unwrap();
+    assert!(
+        out.image.rgb.iter().all(|&v| v == 255),
+        "{:?}",
+        out.image.rgb
+    );
+}
