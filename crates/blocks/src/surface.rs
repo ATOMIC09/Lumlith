@@ -350,12 +350,16 @@ pub fn liquid_flow(heights: &[f32; 4]) -> Option<[f32; 2]> {
     }
 }
 
+/// 1/16 blocks per width of the flowing image: 32 shows the centre half of the image per block,
+/// so the texels are as large as those of still water.
+const FLOW_IMAGE_SPAN: f32 = 32.0;
+
 /// The image position (0 to 1, tiling) of the flowing image at (`x`, `z`) of a liquid top that
 /// runs downhill along `flow`: the image's `v` runs downhill.
 pub fn flow_position(flow: [f32; 2], x: f32, z: f32) -> (f32, f32) {
     let (px, pz) = (x - 8.0, z - 8.0);
-    let v = 0.5 + (px * flow[0] + pz * flow[1]) / 16.0;
-    let u = 0.5 + (-px * flow[1] + pz * flow[0]) / 16.0;
+    let v = 0.5 + (px * flow[0] + pz * flow[1]) / FLOW_IMAGE_SPAN;
+    let u = 0.5 + (-px * flow[1] + pz * flow[0]) / FLOW_IMAGE_SPAN;
     let (u, v) = (u - u.floor(), v - v.floor());
     if FLOW_IMAGE_TURN_DEGREES == 180 {
         (1.0 - u, 1.0 - v)
@@ -417,12 +421,20 @@ mod tests {
         let flow = [1.0, 0.0];
         let (u, v) = flow_position(flow, 8.0, 8.0);
         assert!((u - 0.5).abs() < 1e-6 && (v - 0.5).abs() < 1e-6);
-        // Four sixteenths downhill adds a quarter to v (the turn constant is 0 here).
+        // Four sixteenths downhill adds an eighth to v (the turn constant is 0 here).
         let (u, v) = flow_position(flow, 12.0, 8.0);
-        assert!((u - 0.5).abs() < 1e-6 && (v - 0.75).abs() < 1e-6);
+        assert!((u - 0.5).abs() < 1e-6 && (v - 0.625).abs() < 1e-6);
         // The image tiles.
         let (_, v) = flow_position(flow, 16.0, 8.0);
         assert!((0.0..1.0).contains(&v));
+    }
+
+    #[test]
+    fn one_block_shows_the_centre_half_of_the_image() {
+        for (x, z) in [(0.0, 0.0), (16.0, 0.0), (0.0, 16.0), (16.0, 16.0)] {
+            let (u, v) = flow_position([1.0, 0.0], x, z);
+            assert!((0.25..=0.75).contains(&u) && (0.25..=0.75).contains(&v));
+        }
     }
 
     #[test]
