@@ -71,6 +71,7 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M4 T7 done (decision 95): `map --shade` (slope, shadows, water by depth); whole overworld shaded in 2.9 s from the cache. Candidate later task: model the fallback blocks listed in decision 95.
 - M4 T8a done (decision 96): biome id names, biome per map column (cache format 3), `map --biome-colours`.
 - M4 T8b done (decision 97): tracer biome tint per column (`render` without `--biome`).
+- M4 T8c done (decision 98): map tint per column, map-check 0 off outside tilted plants.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
@@ -206,3 +207,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M4 T7 shading | `ec79a45` | shadows match the path render's direction and length; same bytes twice; manifests unchanged |
 | M4 T8a biome names and column biome | `2a59722` | every big-town id named; drawing unchanged; manifests unchanged |
 | M4 T8b tracer tint per column | `c8372f9` | plains worlds byte-identical; swamp border looks right; manifests unchanged |
+| M4 T8c map tint per column | `288fa75` | 0 off on three areas; `--biome plains` unchanged; manifests unchanged |
