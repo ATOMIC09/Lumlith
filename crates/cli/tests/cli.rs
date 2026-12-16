@@ -15,6 +15,7 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -76,6 +77,11 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
   --cache-dir <dir>     map: the region cache folder (default: out/mapcache/<world folder name>)
   --no-cache            map: neither read nor write the cache
                         map writes a PNG (default out/map-<world>-<dim>.png) and prints the cache and time counts
+  --all                 map-check: check every region of the dimension in turn
+  --worst <n>           map-check: list this many off columns (default 20)
+  --out-dir <dir>       map-check: write a side by side PNG (map, render) of each of the 10 worst columns here
+                        map-check renders the area from above (albedo, 16 pixels per block), draws the map
+                        of it and prints, per block column, how far the two are apart
   --region <rx> <rz>    columns: scan this region only (default: every region of the dimension); prints the layer
                         counts of the map's columns and a checksum; --probe <x> <z> prints one column's layers
                         render writes a PNG (default out/render.png) and prints its checksum

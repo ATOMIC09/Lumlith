@@ -14,7 +14,7 @@ pub use cache::{FORMAT_VERSION, RegionCache, decode, encode};
 pub use draw::{
     Canvas, Top, column_colour, column_texels, flag_columns, palette_looks, palette_tops,
 };
-pub use flat::{FlatMap, FlatRequest, draw_flat};
+pub use flat::{FlatMap, FlatRequest, draw_flat, draw_flat_visit};
 pub use scan::{
     Layer, MapModels, PaletteEntry, RegionColumns, ScanStats, regions_of, scan_region, with_threads,
 };
@@ -24,8 +24,8 @@ pub use table::{Class, ClassTable, Look};
 pub const REGION_BLOCKS: usize = 512;
 /// Columns in a region.
 pub const REGION_COLUMNS: usize = REGION_BLOCKS * REGION_BLOCKS;
-/// The most layers kept for one column.
-pub const MAX_LAYERS: usize = 4;
+/// The most layers kept for one column: 8 partial or tilted ones and the floor.
+pub const MAX_LAYERS: usize = 9;
 
 #[cfg(test)]
 mod tests;

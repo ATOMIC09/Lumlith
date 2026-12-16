@@ -26,6 +26,7 @@ use world::{BlockState, Chunk, ChunkPos, Dimension, SyntheticWorld, WorldSource}
 mod columns;
 mod flatmap;
 mod map_models;
+mod mapcheck;
 
 const USAGE: &str = "\
 usage: chunkray worlds [--worlds-dir <dir>]
@@ -40,6 +41,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -101,6 +103,11 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --cache-dir <dir>     map: the region cache folder (default: out/mapcache/<world folder name>)
   --no-cache            map: neither read nor write the cache
                         map writes a PNG (default out/map-<world>-<dim>.png) and prints the cache and time counts
+  --all                 map-check: check every region of the dimension in turn
+  --worst <n>           map-check: list this many off columns (default 20)
+  --out-dir <dir>       map-check: write a side by side PNG (map, render) of each of the 10 worst columns here
+                        map-check renders the area from above (albedo, 16 pixels per block), draws the map
+                        of it and prints, per block column, how far the two are apart
   --region <rx> <rz>    columns: scan this region only (default: every region of the dimension); prints the layer
                         counts of the map's columns and a checksum; --probe <x> <z> prints one column's layers
                         render writes a PNG (default out/render.png) and prints its checksum
@@ -180,6 +187,12 @@ struct Options {
     cache_dir: Option<PathBuf>,
     /// `--no-cache` for `map`.
     no_cache: bool,
+    /// `--all` for `map-check`.
+    all: bool,
+    /// `--worst` for `map-check`.
+    worst: Option<usize>,
+    /// `--out-dir` for `map-check`.
+    out_dir: Option<PathBuf>,
 }
 
 /// The command a command line is parsed for; it decides which options are allowed.
@@ -197,6 +210,7 @@ enum Command {
     Icons,
     Columns,
     Map,
+    MapCheck,
     Packs,
     Biomes,
     Tints,
@@ -230,6 +244,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                         | Command::Biomes
                         | Command::Columns
                         | Command::Map
+                        | Command::MapCheck
                 ) =>
             {
                 (opts.dim, opts.dim_name) = match *iter.next()? {
@@ -237,7 +252,11 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                     "all"
                         if !matches!(
                             command,
-                            Command::Attach | Command::Neighbours | Command::Columns | Command::Map
+                            Command::Attach
+                                | Command::Neighbours
+                                | Command::Columns
+                                | Command::Map
+                                | Command::MapCheck
                         ) =>
                     {
                         (None, "all")
@@ -273,6 +292,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                         | Command::Icons
                         | Command::Columns
                         | Command::Map
+                        | Command::MapCheck
                         | Command::Tints
                 ) =>
             {
@@ -339,7 +359,12 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.samples = Some(iter.next()?.parse().ok()?);
             }
             "--seed" if command == Command::Render => opts.seed = Some(iter.next()?.parse().ok()?),
-            "--threads" if matches!(command, Command::Render | Command::Columns | Command::Map) => {
+            "--threads"
+                if matches!(
+                    command,
+                    Command::Render | Command::Columns | Command::Map | Command::MapCheck
+                ) =>
+            {
                 opts.threads = Some(iter.next()?.parse().ok()?);
             }
             "--depth" if command == Command::Render => {
@@ -371,7 +396,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 let z = iter.next()?.parse().ok()?;
                 opts.column_probes.push([x, z]);
             }
-            "--area" if command == Command::Map => {
+            "--area" if matches!(command, Command::Map | Command::MapCheck) => {
                 let mut a = [0i32; 4];
                 for v in &mut a {
                     *v = iter.next()?.parse().ok()?;
@@ -388,6 +413,13 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.cache_dir = Some(PathBuf::from(iter.next()?));
             }
             "--no-cache" if command == Command::Map => opts.no_cache = true,
+            "--all" if command == Command::MapCheck => opts.all = true,
+            "--worst" if command == Command::MapCheck => {
+                opts.worst = Some(iter.next()?.parse().ok()?);
+            }
+            "--out-dir" if command == Command::MapCheck => {
+                opts.out_dir = Some(PathBuf::from(iter.next()?));
+            }
             "--dump" if command == Command::Packs => {
                 opts.dump = Some(iter.next()?.to_string());
             }
@@ -469,6 +501,12 @@ fn main() -> ExitCode {
         },
         ["map", rest @ ..] => match parse_options(rest, Command::Map) {
             Some(o) if o.positional.len() == 1 => map_command(&o.positional[0], &o),
+            _ => return usage_error(),
+        },
+        ["map-check", rest @ ..] => match parse_options(rest, Command::MapCheck) {
+            Some(o) if o.positional.len() == 1 && o.all != o.area.is_some() => {
+                map_check_command(&o.positional[0], &o)
+            }
             _ => return usage_error(),
         },
         ["packs", rest @ ..] => match parse_options(rest, Command::Packs) {
@@ -1488,6 +1526,36 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
         }),
     };
     flatmap::run(source, &stack, tint_colours, &request)
+}
+
+/// Builds the text printed by `chunkray map-check`.
+fn map_check_command(spec: &str, opts: &Options) -> Result<String, String> {
+    let dir = opts
+        .packs_dir
+        .clone()
+        .or_else(default_packs_dir)
+        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
+    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
+    let tint_colours = BiomeTints::load(&dir, &stack)
+        .map_err(|e| e.to_string())?
+        .colours("plains")?;
+    let opened = open_world(spec, opts)?;
+    let source: &dyn WorldSource = match &opened {
+        OpenWorld::Synthetic(w) => w,
+        OpenWorld::Bedrock(w, _) => w.as_ref(),
+    };
+    if opts.threads == Some(0) {
+        return Err("--threads must be at least 1".to_string());
+    }
+    let request = mapcheck::Request {
+        dim: opts.dim.unwrap_or(Dimension::Overworld),
+        area: opts.area,
+        threads: opts.threads,
+        worst: opts.worst.unwrap_or(20),
+        out_dir: opts.out_dir.clone(),
+        cache_dir: PathBuf::from("out/mapcache").join(folder_name(spec)),
+    };
+    mapcheck::run(source, &stack, tint_colours, &request)
 }
 
 /// Builds the text printed by `chunkray scene`.

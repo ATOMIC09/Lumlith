@@ -53,9 +53,9 @@ pub struct ScanStats {
     pub chunks: u64,
     /// Columns of those chunks.
     pub columns: u64,
-    /// Columns with 0 to 4 layers.
-    pub layer_counts: [u64; 5],
-    /// Columns that stopped at 4 layers without a floor.
+    /// Columns with 0 to 9 layers.
+    pub layer_counts: [u64; MAX_LAYERS + 1],
+    /// Columns that skipped partial or tilted cells because 8 were held.
     pub capped: u64,
     /// Columns that reached the bottom without a floor.
     pub bottomless: u64,
@@ -272,8 +272,6 @@ enum State {
     Running,
     /// Stopped at a floor.
     Floor,
-    /// Stopped at the fourth layer.
-    Capped,
     /// Reached the bottom without a floor.
     Bottomless,
     /// The world has no chunk here.
@@ -294,6 +292,8 @@ struct Col {
     layers: [(u128, i32); MAX_LAYERS],
     n: u8,
     kept: u8,
+    /// True when a partial or tilted cell was skipped for the cap.
+    capped: bool,
     dropped: u16,
     /// The key the column waits for; 0 when it waits for none.
     need: u128,
@@ -382,8 +382,11 @@ fn run(col: &mut Col, view: &View<'_>) {
             };
             (used_key, used) = (dropped, e2.info);
         }
+        // Partial and tilted cells past the cap are skipped; the floor is still looked for.
+        let full = usize::from(col.n) >= MAX_LAYERS - 1;
         match used.class {
             Class::Empty => {}
+            Class::Tilted | Class::Partial if full => col.capped = true,
             Class::Tilted => {
                 let below = view.key(x, y - 1, z, false);
                 let floor_below = if below == 0 {
@@ -418,10 +421,6 @@ fn run(col: &mut Col, view: &View<'_>) {
         }
         col.above_model = entry.model.0;
         col.above_media = info.media;
-        if usize::from(col.n) == MAX_LAYERS {
-            col.state = State::Capped;
-            return;
-        }
         col.y -= 1;
     }
 }
@@ -506,6 +505,7 @@ pub fn scan_region(
                 layers: [(0, 0); MAX_LAYERS],
                 n: 0,
                 kept: 0,
+                capped: false,
                 dropped: 0,
                 need: 0,
             }
@@ -655,7 +655,7 @@ fn assemble(
         if c.state != State::Missing {
             stats.columns += 1;
             stats.layer_counts[usize::from(c.n)] += 1;
-            stats.capped += u64::from(c.state == State::Capped);
+            stats.capped += u64::from(c.capped);
             stats.bottomless += u64::from(c.state == State::Bottomless);
             stats.tilted_kept += u64::from(c.kept);
             stats.tilted_dropped += u64::from(c.dropped);

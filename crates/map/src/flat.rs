@@ -97,6 +97,17 @@ pub fn draw_flat(
     models: &mut dyn MapModels,
     cache: Option<&RegionCache>,
 ) -> Result<FlatMap, WorldError> {
+    draw_flat_visit(source, request, models, cache, &mut |_| {})
+}
+
+/// Like [`draw_flat`], and calls `visit` with each region's columns once the region is drawn.
+pub fn draw_flat_visit(
+    source: &dyn WorldSource,
+    request: &FlatRequest,
+    models: &mut dyn MapModels,
+    cache: Option<&RegionCache>,
+    visit: &mut dyn FnMut(&RegionColumns),
+) -> Result<FlatMap, WorldError> {
     let dim = request.dim;
     let regions = regions_in(source, dim, request.area)?;
     let mut classes = ClassTable::new();
@@ -181,6 +192,7 @@ pub fn draw_flat(
             out.fallback_columns += f;
             out.tilted_columns += t;
             out.columns_checksum = fnv(out.columns_checksum, &columns.checksum().to_le_bytes());
+            visit(&columns);
         }
     }
     (out.width, out.height) = canvas.size();

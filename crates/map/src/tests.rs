@@ -222,7 +222,7 @@ fn a_floor_under_air() {
     assert!(!r.is_missing(0, 0) && r.is_missing(16, 0) && r.is_missing(0, 16));
     assert_eq!(r.stats.columns, 256);
     assert_eq!(r.stats.chunks, 1);
-    assert_eq!(r.stats.layer_counts, [255, 1, 0, 0, 0]);
+    assert_eq!(r.stats.layer_counts, [255, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
     assert_eq!(r.stats.bottomless, 255);
 }
 
@@ -292,19 +292,25 @@ fn a_plant_under_water_with_water_in_layer_1_is_kept_alone() {
 }
 
 #[test]
-fn four_layers_cap_a_column() {
+fn eight_partial_layers_and_the_floor_cap_a_column() {
     let mut w = Blocks::default();
     w.put(6, 5, 6, "stone");
-    // Water, with a gap of air above each cell, so that none is skipped.
-    for y in [8, 10, 12, 14, 16] {
+    // Water, with a gap of air above each cell, so that none is skipped: 10 partial cells.
+    let ys: Vec<i32> = (0..10).map(|i| 8 + 2 * i).collect();
+    for &y in &ys {
         w.put(6, y, 6, "water");
     }
     let (r, _) = scan(&w);
-    assert_eq!(
-        names(&r, 6, 6),
-        pairs(&[("water", 16), ("water", 14), ("water", 12), ("water", 10)])
-    );
+    let mut want: Vec<(String, i32)> = ys
+        .iter()
+        .rev()
+        .take(8)
+        .map(|&y| ("water".to_string(), y))
+        .collect();
+    want.push(("stone".to_string(), 5));
+    assert_eq!(names(&r, 6, 6), want);
     assert_eq!(r.stats.capped, 1);
+    assert_eq!(r.stats.layer_counts[9], 1);
 }
 
 #[test]
