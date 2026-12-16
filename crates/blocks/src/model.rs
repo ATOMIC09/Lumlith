@@ -435,13 +435,17 @@ pub enum Family {
     Hopper,
     /// Repeaters and comparators.
     RedstoneGate,
+    /// Beds: one half per cell.
+    Bed,
+    /// Chests, trapped, ender and copper chests, drawn single.
+    Chest,
     Special,
     Unknown,
 }
 
 impl Family {
     /// Every family, in declaration order.
-    pub const ALL: [Family; 29] = [
+    pub const ALL: [Family; 31] = [
         Family::Air,
         Family::Cube,
         Family::Leaves,
@@ -469,6 +473,8 @@ impl Family {
         Family::FacingCube,
         Family::Hopper,
         Family::RedstoneGate,
+        Family::Bed,
+        Family::Chest,
         Family::Special,
         Family::Unknown,
     ];
@@ -508,6 +514,8 @@ impl Family {
             Family::FacingCube => "facing_cube",
             Family::Hopper => "hopper",
             Family::RedstoneGate => "redstone_gate",
+            Family::Bed => "bed",
+            Family::Chest => "chest",
             Family::Special => "special",
             Family::Unknown => "unknown",
         }

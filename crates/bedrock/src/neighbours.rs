@@ -35,6 +35,10 @@ enum Kind {
         arm: bool,
         sticky: bool,
     },
+    /// A bed half: whether it is the head.
+    Bed {
+        head: bool,
+    },
 }
 
 fn kind_of(state: &BlockState) -> Kind {
@@ -46,6 +50,12 @@ fn kind_of(state: &BlockState) -> Kind {
         Some(Family::Piston) => match piston_role(&state.name) {
             Some((arm, sticky)) => Kind::Piston { arm, sticky },
             None => Kind::Other,
+        },
+        Some(Family::Bed) => Kind::Bed {
+            head: matches!(
+                state.properties.iter().find(|(k, _)| k == "head_piece_bit"),
+                Some((_, world::PropValue::Bool(true)))
+            ),
         },
         Some(Family::Liquid) => {
             if state.name.contains("lava") {
@@ -246,6 +256,12 @@ pub struct NeighbourResult {
     pub piston_arms: BTreeMap<i32, PistonCounts>,
     /// Pistons and arms not checked.
     pub pistons_skipped: u64,
+    /// Bed feet by `direction`: where the head half stands (horizontal sides only).
+    pub bed_feet: BTreeMap<i32, PistonCounts>,
+    /// Bed heads by `direction`: where the foot half stands.
+    pub bed_heads: BTreeMap<i32, PistonCounts>,
+    /// Bed halves not checked.
+    pub beds_skipped: u64,
 }
 
 impl AddAssign<&NeighbourResult> for NeighbourResult {
@@ -276,12 +292,15 @@ impl AddAssign<&NeighbourResult> for NeighbourResult {
         for (mine, theirs) in [
             (&mut self.piston_bases, &other.piston_bases),
             (&mut self.piston_arms, &other.piston_arms),
+            (&mut self.bed_feet, &other.bed_feet),
+            (&mut self.bed_heads, &other.bed_heads),
         ] {
             for (facing, counts) in theirs {
                 mine.entry(*facing).or_default().merge(counts);
             }
         }
         self.pistons_skipped += other.pistons_skipped;
+        self.beds_skipped += other.beds_skipped;
     }
 }
 
@@ -404,6 +423,42 @@ fn count_piston<'a>(
     map.entry(value).or_default().add(found);
 }
 
+/// Counts one bed half: which of its four horizontal neighbours holds the other half (the head
+/// for a foot, the foot for a head) with the same `direction`. `inside` is false at the edge of
+/// the chunk.
+fn count_bed<'a>(
+    result: &mut NeighbourResult,
+    head: bool,
+    state: &BlockState,
+    inside: bool,
+    lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
+) {
+    let value = match property_int(state, "direction") {
+        Some(n) if inside => n,
+        _ => {
+            result.beds_skipped += 1;
+            return;
+        }
+    };
+    let found = PISTON_SIDES.map(|side| {
+        let (dx, dy, dz) = face_offset(side);
+        lookup(dx, dy, dz).iter().flatten().any(|s| {
+            rule_family(&s.name) == Some(Family::Bed)
+                && property_int(s, "direction") == Some(value)
+                && matches!(
+                    s.properties.iter().find(|(k, _)| k == "head_piece_bit"),
+                    Some((_, world::PropValue::Bool(h))) if *h != head
+                )
+        })
+    });
+    let map = if head {
+        &mut result.bed_heads
+    } else {
+        &mut result.bed_feet
+    };
+    map.entry(value).or_default().add(found);
+}
+
 /// An Int property of a state.
 fn property_int(state: &BlockState, key: &str) -> Option<i32> {
     match state.properties.iter().find(|(k, _)| k == key) {
@@ -478,6 +533,10 @@ fn count_chunk(chunk: &Chunk) -> NeighbourResult {
                             inside_xz && has_section(chunk, y + 1) && has_section(chunk, y - 1);
                         let state = &layer0.palette[index0];
                         count_piston(&mut result, (arm, sticky), state, inside, &lookup);
+                    }
+                    if let Kind::Bed { head } = kind0 {
+                        let state = &layer0.palette[index0];
+                        count_bed(&mut result, head, state, inside_xz, &lookup);
                     }
                     // Layer 0 holds the liquid of the cell, else layer 1.
                     let liquid = match kind0 {
@@ -596,6 +655,7 @@ pub fn table_text(result: &NeighbourResult) -> String {
     }
     push_gates(&mut out, result);
     push_pistons(&mut out, result);
+    push_beds(&mut out, result);
     out
 }
 
@@ -702,6 +762,62 @@ fn push_pistons(out: &mut String, result: &NeighbourResult) {
         );
         let side = piston_facing(&state).map_or("?", |f| f.name());
         out.push_str(&format!("{value}\t{side}\n"));
+    }
+}
+
+/// The lines for the beds: per `direction` value, where the other half stands.
+fn push_beds(out: &mut String, result: &NeighbourResult) {
+    let checked: u64 = result.bed_feet.values().map(|c| c.cells).sum();
+    out.push_str(&format!(
+        "beds	{checked} feet checked
+"
+    ));
+    for (title, label, map) in [
+        ("feet", "head on", &result.bed_feet),
+        ("heads", "foot on", &result.bed_heads),
+    ] {
+        out.push_str(&format!(
+            "bed {title} by direction, cells; {label} each side (same direction)
+"
+        ));
+        out.push_str("direction	cells");
+        for side in PISTON_SIDES {
+            out.push_str(&format!("	{}", side.name()));
+        }
+        out.push_str(if title == "feet" {
+            "	no head	several
+"
+        } else {
+            "	no foot	several
+"
+        });
+        for (direction, counts) in map {
+            out.push_str(&format!("{direction}	{}", counts.cells));
+            for n in counts.partner_on {
+                out.push_str(&format!("	{n}"));
+            }
+            out.push_str(&format!(
+                "	{}	{}
+",
+                counts.none, counts.several
+            ));
+        }
+    }
+    out.push_str(&format!(
+        "bed halves not checked	{} cells
+",
+        result.beds_skipped
+    ));
+    // The table the models use, for reading against the counts above.
+    out.push_str(
+        "model table: direction -> side of the foot the head is expected on
+",
+    );
+    for (value, side) in ["south", "west", "north", "east"].iter().enumerate() {
+        out.push_str(&format!(
+            "{value}	{side}
+"
+        ));
     }
 }
 
@@ -1041,5 +1157,41 @@ mod tests {
         assert_eq!(result.piston_arms[&0].partner_on[0], 1);
         assert_eq!(result.piston_arms[&2].none, 1);
         assert!(table_text(&result).contains("model table"));
+    }
+    fn bed(direction: i32, head: bool) -> BlockState {
+        state(
+            "minecraft:bed",
+            vec![
+                ("direction", PropValue::Int(direction)),
+                ("head_piece_bit", PropValue::Bool(head)),
+            ],
+        )
+    }
+
+    #[test]
+    fn beds_find_their_other_half_by_side() {
+        // A bed with direction 0 whose head is south of its foot, and one with direction 3
+        // whose head is east; a foot of direction 1 has a head of direction 2 beside it, which
+        // does not count.
+        let put = vec![
+            (5, 0, 5, 0, bed(0, false)),
+            (5, 0, 6, 0, bed(0, true)),
+            (9, 0, 9, 0, bed(3, false)),
+            (10, 0, 9, 0, bed(3, true)),
+            (3, 0, 3, 0, bed(1, false)),
+            (2, 0, 3, 0, bed(2, true)),
+        ];
+        let result = count_chunk(&chunk_with(&put));
+        let south = result.bed_feet[&0];
+        assert_eq!((south.cells, south.partner_on[3], south.none), (1, 1, 0));
+        let east = result.bed_feet[&3];
+        assert_eq!((east.cells, east.partner_on[4]), (1, 1));
+        assert_eq!(result.bed_feet[&1].none, 1);
+        assert_eq!(result.bed_heads[&0].partner_on[2], 1);
+        assert_eq!(result.bed_heads[&3].partner_on[5], 1);
+        assert!(table_text(&result).contains(
+            "beds	3 feet checked
+"
+        ));
     }
 }

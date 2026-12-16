@@ -114,9 +114,6 @@ const FLAT_COVERS: &[&str] = &[
 ];
 
 const SPECIALS: &[&str] = &[
-    "chest",
-    "ender_chest",
-    "bed",
     "skull",
     "skeleton_skull",
     "wither_skeleton_skull",
@@ -270,13 +267,16 @@ pub fn rule_family(name: &str) -> Option<Family> {
         "unpowered_repeater" | "powered_repeater" | "unpowered_comparator" | "powered_comparator"
     ) {
         Family::RedstoneGate
+    } else if n == "bed" {
+        Family::Bed
+    } else if n == "chest" || ends("_chest") {
+        Family::Chest
     } else if one_of(SPECIALS)
         || ends("candle")
         || ends("_shelf")
         || (ends("_lantern") && n != "sea_lantern")
         || ends("lightning_rod")
         || ends("_chain")
-        || ends("_chest")
         || ends("shulker_box")
         || ends("_head")
     {
@@ -399,6 +399,10 @@ pub fn build_in(
         Family::FacingCube => shaped(family, facing_cube_model(resolve, name, state)),
         Family::Hopper => shaped(family, hopper_model(resolve, state)),
         Family::RedstoneGate => shaped(family, redstone_gate_model(resolve, name, state)),
+        Family::Bed => shaped(family, bed_model(state)),
+        Family::Chest => shaped(family, chest_model(name, state)),
+        // Banners are still fallback; the rest of the family is signs.
+        Family::SignBanner if !name.ends_with("banner") => shaped(family, sign_model(name, state)),
         _ => ok(family, Model::fallback()),
     }
 }
@@ -3480,6 +3484,416 @@ fn redstone_gate_model(
     Some(turn_model(parts_model(parts), &turn))
 }
 
+// ---- Beds, chests and signs: boxes cut from the game's entity images ----
+
+/// A rectangle of an entity image in texture pixels: `x0 y0 x1 y1`.
+type PixRect = [f32; 4];
+
+/// The six rectangles of an entity box (see [`box_unwrap`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Unwrap {
+    top: PixRect,
+    bottom: PixRect,
+    left: PixRect,
+    front: PixRect,
+    right: PixRect,
+    back: PixRect,
+}
+
+/// The image rectangles of a box `w` wide, `h` tall and `d` deep (texture pixels) whose unwrap
+/// starts at (`u`, `v`): the top and the bottom side by side above, then in one row `h` tall the
+/// left side (`d` wide), the front (`w`), the right side (`d`) and the back (`w`). Left and right
+/// are as a viewer outside the front sees them.
+fn box_unwrap(u: f32, v: f32, w: f32, h: f32, d: f32) -> Unwrap {
+    Unwrap {
+        top: [u + d, v, u + d + w, v + d],
+        bottom: [u + d + w, v, u + d + 2.0 * w, v + d],
+        left: [u, v + d, u + d, v + d + h],
+        front: [u + d, v + d, u + d + w, v + d + h],
+        right: [u + d + w, v + d, u + 2.0 * d + w, v + d + h],
+        back: [u + 2.0 * d + w, v + d, u + 2.0 * d + 2.0 * w, v + d + h],
+    }
+}
+
+/// The rows `a` to `b` (counted from the top) of a rectangle.
+fn rows(r: PixRect, a: f32, b: f32) -> PixRect {
+    [r[0], r[1] + a, r[2], r[1] + b]
+}
+
+/// A face showing `rect` (texture pixels) of an entity image of `size` pixels, turned clockwise
+/// by `rotation` degrees.
+fn entity_face(image: &str, size: (f32, f32), rect: PixRect, rotation: u16) -> ModelFace {
+    let mut face = ModelFace::new(image);
+    face.uv = [
+        rect[0] * 16.0 / size.0,
+        rect[1] * 16.0 / size.1,
+        rect[2] * 16.0 / size.0,
+        rect[3] * 16.0 / size.1,
+    ];
+    face.rotation = rotation;
+    face
+}
+
+/// A cut-out box from an entity unwrap. The box's front lies on the `front` face and its top on
+/// `up`; `keep` tells which faces are drawn. The image top points to `up` on the front, back and
+/// side faces; on the top and bottom faces it points away from the front.
+fn entity_box(
+    (min, max): ([f32; 3], [f32; 3]),
+    unwrap: &Unwrap,
+    (image, size): (&str, (f32, f32)),
+    (front, up): (Face, Face),
+    keep: &dyn Fn(Face) -> bool,
+) -> Part {
+    // The viewer outside the front has `up` above and this on the right.
+    let right = face_along(cross_product(axis(up), axis(front)));
+    let faces = Face::ALL.map(|face| {
+        if !keep(face) {
+            return None;
+        }
+        let (rect, top) = if face == front {
+            (unwrap.front, up)
+        } else if face == opposite(front) {
+            (unwrap.back, up)
+        } else if face == up {
+            (unwrap.top, opposite(front))
+        } else if face == opposite(up) {
+            (unwrap.bottom, opposite(front))
+        } else if face == right {
+            (unwrap.right, up)
+        } else {
+            (unwrap.left, up)
+        };
+        let rotation = (0..4u16)
+            .map(|k| k * 90)
+            .find(|r| image_top(face, *r) == axis(top))
+            .unwrap_or(0);
+        Some(entity_face(image, size, rect, rotation))
+    });
+    Part::boxed(min, max, faces, Material::plain(Opacity::Cutout))
+}
+
+/// Turns the parts of a model built with its front on the south (+z) clockwise as seen from
+/// above by `sixteenths` of a turn about the vertical line through the cell centre. Boxes turn
+/// by right angles stay boxes; other turns make quads (see [`tilted_box`]).
+fn spin(parts: Vec<Part>, sixteenths: i32) -> Model {
+    let k = sixteenths.rem_euclid(16);
+    let right_angle = k % 4 == 0;
+    let turn = frame_turn(
+        (Face::South, Face::Up),
+        (TURN[(k / 4) as usize % 4], Face::Up),
+    );
+    // Clockwise seen from above is a negative turn about +y.
+    let angle = -(k as f32) * std::f32::consts::TAU / 16.0;
+    let pivot = [8.0, 0.0, 8.0];
+    let mut out = Vec::new();
+    for part in parts {
+        match (&part.shape, &turn) {
+            (Shape::Box { .. }, Some(turn)) if right_angle => {
+                let turned = turn_model(parts_model(vec![part]), turn);
+                out.extend(turned.parts);
+            }
+            (Shape::Box { .. }, _) => out.extend(tilted_box(&part, pivot, [0.0, 1.0, 0.0], angle)),
+            (Shape::Quad { corners, face }, _) => {
+                let corners = corners.map(|c| {
+                    let (s, co) = angle.sin_cos();
+                    let (x, z) = (c[0] - pivot[0], c[2] - pivot[2]);
+                    [x * co + z * s + pivot[0], c[1], -x * s + z * co + pivot[2]]
+                });
+                out.push(Part {
+                    shape: Shape::Quad {
+                        corners,
+                        face: face.clone(),
+                    },
+                    material: part.material,
+                });
+            }
+        }
+    }
+    parts_model(out)
+}
+
+const BED_IMAGE: &str = "textures/entity/bed/red";
+const BED_SIZE: (f32, f32) = (64.0, 64.0);
+
+/// The model of one half of a bed. The bed's body is one 16 x 32 x 6 box (the image has its head
+/// end, with the pillow, at the top), cut in two; each half stands on two 3 px legs at its outer
+/// corners. Built with the head towards the south, then turned to `direction` (0 south, 1 west,
+/// 2 north, 3 east). The colour is always red (it lives in the block entity, which is not read yet).
+fn bed_model(state: &BlockState) -> Option<Model> {
+    let direction = match property(state, "direction") {
+        Some(PropValue::Int(n)) => *n,
+        _ => 0,
+    };
+    let head = bool_property(state, "head_piece_bit");
+    let image = (BED_IMAGE, BED_SIZE);
+    // The box: front up, image top (the head end) towards the south.
+    let body = box_unwrap(0.0, 0.0, 16.0, 32.0, 6.0);
+    let (a, b) = if head { (0.0, 16.0) } else { (16.0, 32.0) };
+    let half = Unwrap {
+        top: body.top,
+        bottom: body.bottom,
+        left: rows(body.left, a, b),
+        front: rows(body.front, a, b),
+        right: rows(body.right, a, b),
+        back: rows(body.back, a, b),
+    };
+    // The end cap of this half: the top cap at the head end (south), the bottom cap at the foot
+    // end (north). The side that meets the other half has none.
+    let end = if head { Face::South } else { Face::North };
+    let keep = |face: Face| !matches!(face, Face::North | Face::South) || face == end;
+    let mut parts = vec![entity_box(
+        ([0.0, 3.0, 0.0], [16.0, 9.0, 16.0]),
+        &half,
+        image,
+        (Face::Up, Face::South),
+        &keep,
+    )];
+    // Legs: 3 x 3 x 3 at the two corners away from the other half. The head end legs use the
+    // image at (0, 38) and (12, 38), the foot end legs the ones at (0, 44) and (12, 44).
+    let (z0, v) = if head { (13.0, 38.0) } else { (0.0, 44.0) };
+    for (x0, u) in [(0.0, 0.0), (13.0, 12.0)] {
+        parts.push(entity_box(
+            ([x0, 0.0, z0], [x0 + 3.0, 3.0, z0 + 3.0]),
+            &box_unwrap(u, v, 3.0, 3.0, 3.0),
+            image,
+            (Face::South, Face::Up),
+            &|face| face != Face::Up,
+        ));
+    }
+    Some(spin(parts, 4 * direction.rem_euclid(4)))
+}
+
+/// The entity image of a chest block name.
+fn chest_image(name: &str) -> Option<&'static str> {
+    let name = name.strip_prefix("waxed_").unwrap_or(name);
+    Some(match name {
+        "chest" => "textures/entity/chest/normal",
+        "trapped_chest" => "textures/entity/chest/trapped",
+        "ender_chest" => "textures/entity/chest/ender",
+        "copper_chest" => "textures/entity/chest/copper_default",
+        "exposed_copper_chest" => "textures/entity/chest/copper_exposed",
+        "weathered_copper_chest" => "textures/entity/chest/copper_weathered",
+        "oxidized_copper_chest" => "textures/entity/chest/copper_oxidized",
+        _ => return None,
+    })
+}
+
+const CHEST_SIZE: (f32, f32) = (64.0, 64.0);
+
+/// The model of a chest drawn single: the body, the lid and the latch on the front. Built with
+/// the front on the south, then turned so the front is on the side `minecraft:cardinal_direction`
+/// names.
+fn chest_model(name: &str, state: &BlockState) -> Option<Model> {
+    let image = (chest_image(name)?, CHEST_SIZE);
+    let front = str_property(state, "minecraft:cardinal_direction")
+        .and_then(face_named)
+        .unwrap_or(Face::South);
+    let at = TURN.iter().position(|f| *f == front)? as i32;
+    let frame = (Face::South, Face::Up);
+    // The body is 10 px tall and the lid starts 1 px below its top; the body stops where the lid
+    // starts (its top image row is under the lid) so no two faces share a plane.
+    let body = box_unwrap(0.0, 19.0, 14.0, 10.0, 14.0);
+    let body = Unwrap {
+        left: rows(body.left, 1.0, 10.0),
+        front: rows(body.front, 1.0, 10.0),
+        right: rows(body.right, 1.0, 10.0),
+        back: rows(body.back, 1.0, 10.0),
+        ..body
+    };
+    let lid = box_unwrap(0.0, 0.0, 14.0, 5.0, 14.0);
+    let latch = box_unwrap(0.0, 0.0, 2.0, 4.0, 1.0);
+    let parts = vec![
+        entity_box(
+            ([1.0, 0.0, 1.0], [15.0, 9.0, 15.0]),
+            &body,
+            image,
+            frame,
+            &|face| face != Face::Up,
+        ),
+        entity_box(
+            ([1.0, 9.0, 1.0], [15.0, 14.0, 15.0]),
+            &lid,
+            image,
+            frame,
+            &|face| face != Face::Down,
+        ),
+        // The latch sticks out 1 px on the front; its back is against the lid and the body.
+        entity_box(
+            ([7.0, 7.0, 15.0], [9.0, 11.0, 16.0]),
+            &latch,
+            image,
+            frame,
+            &|face| face != Face::North,
+        ),
+    ];
+    Some(spin(parts, 4 * at))
+}
+
+/// What a sign block name is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SignKind {
+    Standing,
+    Wall,
+    Hanging,
+}
+
+/// The kind of a sign block name and its wood (empty for oak).
+fn sign_kind(name: &str) -> Option<(SignKind, &str)> {
+    if name == "standing_sign" {
+        return Some((SignKind::Standing, ""));
+    }
+    if name == "wall_sign" {
+        return Some((SignKind::Wall, ""));
+    }
+    [
+        ("_standing_sign", SignKind::Standing),
+        ("_wall_sign", SignKind::Wall),
+        ("_hanging_sign", SignKind::Hanging),
+    ]
+    .into_iter()
+    .find_map(|(suffix, kind)| Some((kind, name.strip_suffix(suffix)?)))
+}
+
+/// The entity image of a sign of `wood` (empty for oak).
+fn sign_image(kind: SignKind, wood: &str) -> Option<String> {
+    let wood = if wood == "oak" { "" } else { wood };
+    if kind == SignKind::Hanging {
+        let wood = match wood {
+            "" => "oak",
+            "darkoak" => "dark_oak",
+            w => w,
+        };
+        return matches!(
+            wood,
+            "oak"
+                | "spruce"
+                | "birch"
+                | "jungle"
+                | "acacia"
+                | "dark_oak"
+                | "crimson"
+                | "warped"
+                | "mangrove"
+                | "cherry"
+                | "bamboo"
+                | "pale_oak"
+        )
+        .then(|| format!("textures/entity/{wood}_hanging_sign"));
+    }
+    Some(format!(
+        "textures/entity/{}",
+        match wood {
+            "" => "sign".to_string(),
+            "spruce" | "birch" | "jungle" | "acacia" | "darkoak" | "crimson" | "warped" => {
+                format!("sign_{wood}")
+            }
+            "mangrove" | "cherry" | "bamboo" | "pale_oak" => format!("{wood}_sign"),
+            _ => return None,
+        }
+    ))
+}
+
+const SIGN_SIZE: (f32, f32) = (64.0, 32.0);
+/// The game draws a sign at 2/3 of its image size: the board is this thick.
+const SIGN_THICK: f32 = 4.0 / 3.0;
+
+/// The turn of a wall sign or a hanging sign on a wall, in sixteenths: the face the sign looks
+/// at is named by `facing_direction` (2 north, 3 south, 4 west, 5 east); the sign stands against
+/// the opposite wall (checked with `chunkray attach`).
+fn wall_turn(state: &BlockState) -> Option<i32> {
+    let front = facing_in(state, &DROPPER_FACES)?;
+    Some(4 * TURN.iter().position(|f| *f == front)? as i32)
+}
+
+/// The model of a sign. Built with its front on the south, then turned.
+fn sign_model(name: &str, state: &BlockState) -> Option<Model> {
+    let (kind, wood) = sign_kind(name)?;
+    let key = sign_image(kind, wood)?;
+    let image = (key.as_str(), SIGN_SIZE);
+    let ground = int_property(state, "ground_sign_direction", 0);
+    let half = SIGN_THICK / 2.0;
+    match kind {
+        SignKind::Standing => {
+            // Board 16 x 8, post 4/3 wide, both centred on the cell.
+            let board = box_unwrap(0.0, 0.0, 24.0, 12.0, 2.0);
+            let board = Unwrap {
+                front: [2.0, 2.0, 26.0, 14.0],
+                ..board
+            };
+            let post = box_unwrap(0.0, 14.0, 2.0, 14.0, 2.0);
+            // The post is 8 px tall on screen against 9 1/3: its lowest 12 image rows show.
+            let post = Unwrap {
+                left: rows(post.left, 2.0, 14.0),
+                front: rows(post.front, 2.0, 14.0),
+                right: rows(post.right, 2.0, 14.0),
+                back: rows(post.back, 2.0, 14.0),
+                ..post
+            };
+            let frame = (Face::South, Face::Up);
+            let parts = vec![
+                entity_box(
+                    ([0.0, 8.0, 8.0 - half], [16.0, 16.0, 8.0 + half]),
+                    &board,
+                    image,
+                    frame,
+                    &|_| true,
+                ),
+                entity_box(
+                    ([8.0 - half, 0.0, 8.0 - half], [8.0 + half, 8.0, 8.0 + half]),
+                    &post,
+                    image,
+                    frame,
+                    &|face| face != Face::Up,
+                ),
+            ];
+            Some(spin(parts, ground))
+        }
+        SignKind::Wall => {
+            let board = box_unwrap(0.0, 0.0, 24.0, 12.0, 2.0);
+            let part = entity_box(
+                ([0.0, 4.0, 0.0], [16.0, 12.0, SIGN_THICK]),
+                &board,
+                image,
+                (Face::South, Face::Up),
+                // The back is against the wall.
+                &|face| face != Face::North,
+            );
+            Some(spin(vec![part], wall_turn(state)?))
+        }
+        SignKind::Hanging => {
+            let board = box_unwrap(0.0, 12.0, 14.0, 10.0, 2.0);
+            let mut parts = vec![entity_box(
+                ([1.0, 0.0, 7.0], [15.0, 10.0, 9.0]),
+                &board,
+                image,
+                (Face::South, Face::Up),
+                &|_| true,
+            )];
+            // Two chains to the top of the cell, flat in the board's plane.
+            for (x, u) in [(3.0, 0.0), (13.0, 6.0)] {
+                let (x0, x1) = (x - 1.5, x + 1.5);
+                parts.push(Part::quad(
+                    [
+                        [x0, 16.0, 8.0],
+                        [x1, 16.0, 8.0],
+                        [x1, 10.0, 8.0],
+                        [x0, 10.0, 8.0],
+                    ],
+                    entity_face(image.0, image.1, [u, 6.0, u + 3.0, 12.0], 0),
+                    Material::plain(Opacity::Cutout),
+                ));
+            }
+            let attached = bool_property(state, "attached_bit");
+            let turn = if attached {
+                ground
+            } else {
+                wall_turn(state).unwrap_or(ground)
+            };
+            Some(spin(parts, turn))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3625,8 +4039,11 @@ mod tests {
             ("heavy_weighted_pressure_plate", Family::ButtonPlateLever),
             ("lever", Family::ButtonPlateLever),
             ("tripwire_hook", Family::ButtonPlateLever),
-            ("chest", Family::Special),
-            ("trapped_chest", Family::Special),
+            ("chest", Family::Chest),
+            ("trapped_chest", Family::Chest),
+            ("ender_chest", Family::Chest),
+            ("waxed_copper_chest", Family::Chest),
+            ("bed", Family::Bed),
             ("white_candle", Family::Special),
             ("copper_lantern", Family::Special),
             ("red_shulker_box", Family::Special),
@@ -3685,7 +4102,7 @@ mod tests {
         assert_eq!(b.family, Family::Air);
         assert!(b.model.parts.is_empty());
         assert!(!b.model.fallback);
-        let b = build(&st("standing_sign", vec![]), entry(IMAGES));
+        let b = build(&st("standing_banner", vec![]), entry(IMAGES));
         assert_eq!(b.family, Family::SignBanner);
         assert!(b.model.fallback);
         assert!(!b.error);
@@ -3896,7 +4313,7 @@ mod tests {
             states: vec![
                 count("stone", 100, 0),
                 count("air", 500, 5),
-                count("standing_sign", 10, 1),
+                count("standing_banner", 10, 1),
                 count("oak_leaves", 0, 3),
                 count("broken", 4, 0),
             ],
@@ -3934,7 +4351,7 @@ mod tests {
             table_text(&rows),
             "state\tblocks\tfamily\tkind\n\
              minecraft:stone\t100\tcube\tmodel\n\
-             minecraft:standing_sign\t11\tsign_banner\tfallback\n\
+             minecraft:standing_banner\t11\tsign_banner\tfallback\n\
              minecraft:broken\t4\tcube\tfallback\n\
              minecraft:oak_leaves\t3\tleaves\tmodel\n"
         );
@@ -4127,7 +4544,7 @@ mod tests {
         assert_eq!(max_of(part(&b)), [16.0, 15.0, 16.0]);
         assert_eq!(part(&b).material.opacity, Opacity::Opaque);
         // Other special blocks are still fallback.
-        assert!(build(&st("chest", vec![]), entry(IMAGES)).model.fallback);
+        assert!(build(&st("lantern", vec![]), entry(IMAGES)).model.fallback);
     }
 
     #[test]
@@ -4139,7 +4556,7 @@ mod tests {
         };
         let pairs = vec![
             pair("stone", "water", 10),
-            pair("water", "chest", 4),
+            pair("water", "lantern", 4),
             pair("water", "water", 2),
         ];
         let rows = pair_rows_with(&|_| Ok(entry(IMAGES)), &pairs);
@@ -4161,7 +4578,7 @@ mod tests {
             pairs_table_text(&rows),
             "layer0\tlayer1\tcells\tkind\n\
              minecraft:stone\tminecraft:water\t10\tmodel\n\
-             minecraft:water\tminecraft:chest\t4\tfallback\n\
+             minecraft:water\tminecraft:lantern\t4\tfallback\n\
              minecraft:water\tminecraft:water\t2\tmodel\n"
         );
         assert_eq!(rows, pair_rows_with(&|_| Ok(entry(IMAGES)), &pairs));
@@ -7709,5 +8126,361 @@ mod redstone_tests {
         }
         assert_eq!(cross_product(turn[0], turn[1]), turn[2], "right-handed");
         assert!(frame_turn((Face::Up, Face::Up), (Face::East, Face::Up)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod entity_tests {
+    use super::*;
+
+    fn state(name: &str, props: Vec<(&str, PropValue)>) -> BlockState {
+        BlockState::new(
+            format!("minecraft:{name}"),
+            props.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+        )
+    }
+
+    /// Builds a state of a family that needs no block texture lookup.
+    fn built(state: &BlockState) -> Built {
+        let b = build_with(&|_| Err(TextureError::UnknownName), state);
+        assert!(!b.model.fallback && !b.error, "{}", state.name);
+        b
+    }
+
+    type BoxPart<'a> = ([f32; 3], [f32; 3], &'a [Option<ModelFace>; 6]);
+
+    fn boxes(b: &Built) -> Vec<BoxPart<'_>> {
+        b.model
+            .parts
+            .iter()
+            .map(|p| match &p.shape {
+                Shape::Box { min, max, faces } => (*min, *max, faces),
+                Shape::Quad { .. } => panic!("quad"),
+            })
+            .collect()
+    }
+
+    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3)
+    }
+
+    #[test]
+    fn families_of_beds_chests_and_signs() {
+        assert_eq!(rule_family("bed"), Some(Family::Bed));
+        for n in [
+            "chest",
+            "trapped_chest",
+            "ender_chest",
+            "copper_chest",
+            "waxed_oxidized_copper_chest",
+        ] {
+            assert_eq!(rule_family(n), Some(Family::Chest), "{n}");
+        }
+        assert_eq!(rule_family("standing_banner"), Some(Family::SignBanner));
+        assert_eq!(Family::from_name("bed"), Some(Family::Bed));
+    }
+
+    #[test]
+    fn box_unwrap_regions() {
+        // The chest body: 14 x 10 x 14 at (0, 19).
+        let u = box_unwrap(0.0, 19.0, 14.0, 10.0, 14.0);
+        assert_eq!(u.top, [14.0, 19.0, 28.0, 33.0]);
+        assert_eq!(u.bottom, [28.0, 19.0, 42.0, 33.0]);
+        assert_eq!(u.left, [0.0, 33.0, 14.0, 43.0]);
+        assert_eq!(u.front, [14.0, 33.0, 28.0, 43.0]);
+        assert_eq!(u.right, [28.0, 33.0, 42.0, 43.0]);
+        assert_eq!(u.back, [42.0, 33.0, 56.0, 43.0]);
+        // The region of a face in a 64 x 32 image is scaled to 16 texels by size.
+        let f = entity_face("x", (64.0, 32.0), [2.0, 2.0, 26.0, 14.0], 0);
+        assert_eq!(f.uv, [0.5, 1.0, 6.5, 7.0]);
+    }
+
+    #[test]
+    fn bed_halves_stand_on_their_outer_corners() {
+        // direction 0 south, 1 west, 2 north, 3 east: the side the head lies on.
+        let heads = [Face::South, Face::West, Face::North, Face::East];
+        for (direction, head_side) in heads.into_iter().enumerate() {
+            for head in [false, true] {
+                let s = state(
+                    "bed",
+                    vec![
+                        ("direction", PropValue::Int(direction as i32)),
+                        ("head_piece_bit", PropValue::Bool(head)),
+                        ("occupied_bit", PropValue::Bool(false)),
+                    ],
+                );
+                let b = built(&s);
+                assert_eq!(b.family, Family::Bed);
+                let parts = boxes(&b);
+                assert_eq!(parts.len(), 3);
+                // The mattress fills the cell from y 3 to 9.
+                assert_eq!(parts[0].0, [0.0, 3.0, 0.0]);
+                assert_eq!(parts[0].1, [16.0, 9.0, 16.0]);
+                // The outer side: the head's own side for a head, the opposite for a foot.
+                let outer = if head { head_side } else { opposite(head_side) };
+                let faces = parts[0].2;
+                // The end cap is on the outer side only.
+                assert!(faces[outer.index()].is_some());
+                assert!(faces[opposite(outer).index()].is_none());
+                let cap = faces[outer.index()].as_ref().unwrap();
+                let want = if head {
+                    [1.5, 0.0, 5.5, 1.5]
+                } else {
+                    [5.5, 0.0, 9.5, 1.5]
+                };
+                assert_eq!(cap.uv, want);
+                // The legs lie against the outer side at both corners.
+                let (dx, _, dz) = face_offset(outer);
+                for leg in &parts[1..] {
+                    assert_eq!((leg.1[1] - leg.0[1], leg.0[1]), (3.0, 0.0));
+                    assert_eq!(
+                        (leg.1[0] - leg.0[0], leg.1[2] - leg.0[2]),
+                        (3.0, 3.0),
+                        "{direction} {head}"
+                    );
+                    let on = |axis: usize, d: i32| match d {
+                        1 => leg.1[axis] == 16.0,
+                        -1 => leg.0[axis] == 0.0,
+                        _ => true,
+                    };
+                    assert!(on(0, dx) && on(2, dz), "{direction} {head} {leg:?}");
+                }
+                // Along the bed the two legs differ in the other coordinate.
+                let across = if dx == 0 { 0 } else { 2 };
+                let mut at: Vec<f32> = parts[1..].iter().map(|l| l.0[across]).collect();
+                at.sort_by(f32::total_cmp);
+                assert_eq!(at, [0.0, 13.0]);
+            }
+        }
+        // The two halves of one bed show consecutive halves of the top image.
+        let up = |head: bool| {
+            let s = state(
+                "bed",
+                vec![
+                    ("direction", PropValue::Int(0)),
+                    ("head_piece_bit", PropValue::Bool(head)),
+                ],
+            );
+            let b = built(&s);
+            let parts = boxes(&b);
+            parts[0].2[Face::Up.index()].clone().unwrap()
+        };
+        let (h, f) = (up(true), up(false));
+        assert_eq!(h.uv[3], f.uv[1]);
+        assert_eq!((h.uv[1], f.uv[3]), (1.5, 9.5));
+        // Head toward the south: the image top (the pillow) points south, so the image is
+        // turned half a turn on the Up face.
+        assert_eq!(h.rotation, 180);
+    }
+
+    #[test]
+    fn chest_latch_is_on_the_named_side() {
+        let latch = |dir: &str| {
+            let s = state(
+                "chest",
+                vec![("minecraft:cardinal_direction", PropValue::Str(dir.into()))],
+            );
+            let b = built(&s);
+            assert_eq!(b.family, Family::Chest);
+            let parts = boxes(&b);
+            assert_eq!(parts.len(), 3);
+            (parts[2].0, parts[2].1)
+        };
+        assert_eq!(latch("south"), ([7.0, 7.0, 15.0], [9.0, 11.0, 16.0]));
+        assert_eq!(latch("north"), ([7.0, 7.0, 0.0], [9.0, 11.0, 1.0]));
+        assert_eq!(latch("east"), ([15.0, 7.0, 7.0], [16.0, 11.0, 9.0]));
+        assert_eq!(latch("west"), ([0.0, 7.0, 7.0], [1.0, 11.0, 9.0]));
+        // The body and the lid.
+        let s = state(
+            "ender_chest",
+            vec![(
+                "minecraft:cardinal_direction",
+                PropValue::Str("south".into()),
+            )],
+        );
+        let b = built(&s);
+        let parts = boxes(&b);
+        assert_eq!(parts[0].0, [1.0, 0.0, 1.0]);
+        assert_eq!(parts[1].1, [15.0, 14.0, 15.0]);
+        assert_eq!(
+            parts[1].2[Face::South.index()].as_ref().unwrap().image,
+            "textures/entity/chest/ender"
+        );
+        // The lid front is the (14, 14) region: 14 x 5 texels of the 64 x 64 image.
+        assert_eq!(
+            parts[1].2[Face::South.index()].as_ref().unwrap().uv,
+            [3.5, 3.5, 7.0, 4.75]
+        );
+        // A chest turned north shows the same image on the north face.
+        let s = state(
+            "chest",
+            vec![(
+                "minecraft:cardinal_direction",
+                PropValue::Str("north".into()),
+            )],
+        );
+        let b = built(&s);
+        let n = boxes(&b)[1].2[Face::North.index()].clone().unwrap();
+        assert_eq!(n.uv, [3.5, 3.5, 7.0, 4.75]);
+    }
+
+    fn standing(direction: i32) -> Built {
+        let s = state(
+            "standing_sign",
+            vec![("ground_sign_direction", PropValue::Int(direction))],
+        );
+        let b = build_with(&|_| Err(TextureError::UnknownName), &s);
+        assert!(!b.model.fallback && !b.error);
+        assert_eq!(b.family, Family::SignBanner);
+        b
+    }
+
+    #[test]
+    fn standing_sign_rotations() {
+        let h = SIGN_THICK / 2.0;
+        // 0: board along x, front south.
+        let b = standing(0);
+        let parts = boxes(&b);
+        assert!(close(parts[0].0, [0.0, 8.0, 8.0 - h]));
+        assert!(close(parts[0].1, [16.0, 16.0, 8.0 + h]));
+        assert!(close(parts[1].0, [8.0 - h, 0.0, 8.0 - h]));
+        assert!(close(parts[1].1, [8.0 + h, 8.0, 8.0 + h]));
+        // 4: a quarter turn, the board lies along z.
+        let b = standing(4);
+        let parts = boxes(&b);
+        assert!(close(parts[0].0, [8.0 - h, 8.0, 0.0]));
+        assert!(close(parts[0].1, [8.0 + h, 16.0, 16.0]));
+        // The front image is now on the west face.
+        let front = parts[0].2[Face::West.index()].as_ref().unwrap();
+        assert!(front.uv[0] > 0.0);
+        // 2: an eighth of a turn, the board is diagonal and every corner stays in the cell.
+        let b = standing(2);
+        let mut far = 0.0f32;
+        for part in &b.model.parts {
+            let Shape::Quad { corners, .. } = &part.shape else {
+                panic!("box");
+            };
+            for c in corners {
+                assert!(c.iter().all(|v| (0.0..=16.0).contains(v)), "{c:?}");
+                far = far.max((c[0] - 8.0).abs());
+            }
+        }
+        // The board's ends are 8 * cos 45 + (2/3) * sin 45 from the centre.
+        assert!((far - 6.128).abs() < 0.01, "{far}");
+        assert_eq!(b.model.parts.len(), 11);
+        // Rotations 0 to 15 never leave the cell.
+        for d in 0..16 {
+            for part in &standing(d).model.parts {
+                let corners = match &part.shape {
+                    Shape::Quad { corners, .. } => corners.to_vec(),
+                    Shape::Box { min, max, .. } => vec![*min, *max],
+                };
+                for c in corners {
+                    assert!(c.iter().all(|v| (-1e-3..=16.001).contains(v)), "{d} {c:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wall_sign_stands_against_the_wall() {
+        // facing_direction names the side the sign looks at (2 north, 3 south, 4 west, 5 east);
+        // `attach` shows the wall solid on the opposite side.
+        let board = |facing: i32, name: &str| {
+            let s = state(name, vec![("facing_direction", PropValue::Int(facing))]);
+            let b = built(&s);
+            let parts = boxes(&b);
+            assert_eq!(parts.len(), 1);
+            let front = Face::ALL
+                .into_iter()
+                .find(|f| {
+                    parts[0].2[f.index()]
+                        .as_ref()
+                        .is_some_and(|x| x.uv == [0.5, 1.0, 6.5, 7.0])
+                })
+                .unwrap();
+            (parts[0].0, parts[0].1, front)
+        };
+        let t = SIGN_THICK;
+        let (min, max, front) = board(3, "wall_sign");
+        assert!(close(min, [0.0, 4.0, 0.0]) && close(max, [16.0, 12.0, t]));
+        assert_eq!(front, Face::South);
+        let (min, max, front) = board(2, "cherry_wall_sign");
+        assert!(close(min, [0.0, 4.0, 16.0 - t]) && close(max, [16.0, 12.0, 16.0]));
+        assert_eq!(front, Face::North);
+        let (min, max, front) = board(4, "darkoak_wall_sign");
+        assert!(close(min, [16.0 - t, 4.0, 0.0]) && close(max, [16.0, 12.0, 16.0]));
+        assert_eq!(front, Face::West);
+        let (min, max, front) = board(5, "bamboo_wall_sign");
+        assert!(close(min, [0.0, 4.0, 0.0]) && close(max, [t, 12.0, 16.0]));
+        assert_eq!(front, Face::East);
+    }
+
+    #[test]
+    fn sign_images_by_wood() {
+        let key = |name: &str| {
+            let (kind, wood) = sign_kind(name)?;
+            sign_image(kind, wood)
+        };
+        assert_eq!(
+            key("standing_sign").as_deref(),
+            Some("textures/entity/sign")
+        );
+        assert_eq!(
+            key("darkoak_standing_sign").as_deref(),
+            Some("textures/entity/sign_darkoak")
+        );
+        assert_eq!(
+            key("pale_oak_wall_sign").as_deref(),
+            Some("textures/entity/pale_oak_sign")
+        );
+        assert_eq!(
+            key("dark_oak_hanging_sign").as_deref(),
+            Some("textures/entity/dark_oak_hanging_sign")
+        );
+        assert_eq!(
+            key("oak_hanging_sign").as_deref(),
+            Some("textures/entity/oak_hanging_sign")
+        );
+        assert_eq!(key("banner"), None);
+    }
+
+    #[test]
+    fn hanging_sign_has_a_board_and_two_chains() {
+        let s = state(
+            "cherry_hanging_sign",
+            vec![
+                ("attached_bit", PropValue::Bool(false)),
+                ("facing_direction", PropValue::Int(4)),
+                ("ground_sign_direction", PropValue::Int(0)),
+                ("hanging", PropValue::Bool(false)),
+            ],
+        );
+        let b = built(&s);
+        let quads = b
+            .model
+            .parts
+            .iter()
+            .filter(|p| matches!(p.shape, Shape::Quad { .. }))
+            .count();
+        // Facing west is a quarter turn: the board lies along z, and all parts are boxes or
+        // quads inside the cell.
+        assert_eq!(quads, 2);
+        let board = b
+            .model
+            .parts
+            .iter()
+            .find_map(|p| match &p.shape {
+                Shape::Box { min, max, .. } => Some((*min, *max)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(board, ([7.0, 0.0, 1.0], [9.0, 10.0, 15.0]));
+        for part in &b.model.parts {
+            assert_eq!(part.material.opacity, Opacity::Cutout);
+            if let Shape::Quad { corners, .. } = &part.shape {
+                assert!(corners.iter().all(|c| c[1] == 10.0 || c[1] == 16.0));
+            }
+        }
     }
 }
