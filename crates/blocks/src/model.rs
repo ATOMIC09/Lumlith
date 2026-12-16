@@ -138,7 +138,7 @@ pub enum Shape {
         /// The faces in [`Face::ALL`] order; `None` means no face there.
         faces: [Option<ModelFace>; 6],
     },
-    /// One flat quad, visible from both sides (from the back its image is seen mirrored).
+    /// One flat quad, visible from both sides (from the back the image is seen mirrored, with the same texel at each point).
     Quad {
         /// The corners in 1/16 block, in the order top-left, top-right, bottom-right,
         /// bottom-left as seen from the front side. The front side is the one from which that

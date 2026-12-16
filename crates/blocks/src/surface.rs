@@ -82,14 +82,13 @@ pub fn quad_hit(corners: &[Vec3; 4], origin: Vec3, dir: Vec3) -> Option<(f32, f3
     (range.contains(&s) && range.contains(&v)).then_some((t, s, v))
 }
 
-/// The position on a quad as the viewer sees it (`a` to the right, `b` downwards, both 0 to 1)
-/// for a ray along `dir` that hit it at (`s`, `v`) as given by [`quad_hit`].
+/// The position on a quad (`a` to the right, `b` downwards, both 0 to 1) for a ray that hit it
+/// at (`s`, `v`) as given by [`quad_hit`].
 ///
-/// From the back (the ray runs along the front normal) the image is seen mirrored.
-pub fn quad_position(corners: &[Vec3; 4], dir: Vec3, s: f32, v: f32) -> (f32, f32) {
-    let front = cross3(sub(corners[3], corners[0]), sub(corners[1], corners[0]));
-    let a = if dot(front, dir) > 0.0 { 1.0 - s } else { s };
-    (a, v.clamp(0.0, 1.0))
+/// The texel is the one at the hit point from either side: seen from the back the image is
+/// mirrored, but a point of the quad always has the same texel. `dir` is kept for callers.
+pub fn quad_position(_corners: &[Vec3; 4], _dir: Vec3, s: f32, v: f32) -> (f32, f32) {
+    (s, v.clamp(0.0, 1.0))
 }
 
 /// The position on a box face as the viewer outside sees it: `a` to the right, `b` downwards,
@@ -500,10 +499,10 @@ mod tests {
         let (t, s, v) = quad_hit(&corners, [4.0, 12.0, 20.0], front).unwrap();
         assert!((t - 12.0).abs() < 1e-5 && (s - 0.25).abs() < 1e-5 && (v - 0.25).abs() < 1e-5);
         assert_eq!(quad_position(&corners, front, s, v), (0.25, 0.25));
-        // From behind, travelling along +z: the image is mirrored.
+        // From behind, the same point of the quad has the same texel.
         let back = [0.0, 0.0, 1.0];
         let (_, s, v) = quad_hit(&corners, [4.0, 12.0, 0.0], back).unwrap();
-        assert_eq!(quad_position(&corners, back, s, v), (0.75, 0.25));
+        assert_eq!(quad_position(&corners, back, s, v), (0.25, 0.25));
         // Outside the outline and parallel to the plane: no hit.
         assert!(quad_hit(&corners, [20.0, 12.0, 20.0], front).is_none());
         assert!(quad_hit(&corners, [4.0, 12.0, 20.0], [1.0, 0.0, 0.0]).is_none());

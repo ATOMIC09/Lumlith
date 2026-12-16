@@ -149,6 +149,11 @@ fn atlas() -> Atlas {
     b.add("white", 16, 16, solid([255, 255, 255, 255])).unwrap();
     // An opaque texture with alpha 0: opaque parts ignore it.
     b.add("ghost", 16, 16, solid([10, 200, 30, 0])).unwrap();
+    // Clear except for one opaque texel at (2, 3).
+    let mut dot = solid([0, 0, 0, 0]);
+    let at = (3 * 16 + 2) * 4;
+    dot[at..at + 4].copy_from_slice(&[255, 0, 0, 255]);
+    b.add("dot", 16, 16, dot).unwrap();
     b.build(4)
 }
 
@@ -263,7 +268,7 @@ fn every_face_of_a_cube_follows_the_convention() {
 }
 
 #[test]
-fn a_quad_is_mirrored_from_behind() {
+fn a_quad_has_the_same_texel_from_behind() {
     // A quad in the plane z = 8 of its block (local), front towards +z (south).
     let quad = Part::quad(
         [
@@ -287,14 +292,50 @@ fn a_quad_is_mirrored_from_behind() {
         // From the south the image reads left to right in +x.
         let front = tracer.trace([x, y, 12.0], [0.0, 0.0, -1.0]).unwrap();
         assert_eq!(front.rgb, texel(a, b), "front ({a}, {b})");
-        // From the north +x is to the viewer's left: mirrored.
+        // From the north the picture is seen mirrored, but the point has the same texel.
         let back = tracer.trace([x, y, 4.0], [0.0, 0.0, 1.0]).unwrap();
-        assert_eq!(back.rgb, texel(1.0 - a, b), "back ({a}, {b})");
+        assert_eq!(back.rgb, texel(a, b), "back ({a}, {b})");
         // The quad is half way through its block.
         assert!((front.t - (12.0 - 8.5)).abs() < 1e-5);
     }
     // Outside the block nothing is met.
     assert!(tracer.trace([20.0, 8.5, 12.0], [0.0, 0.0, -1.0]).is_none());
+}
+
+#[test]
+fn a_flat_quad_blocks_light_from_below_only_at_its_opaque_texel() {
+    // A quad 1/64 block above a floor, front up, with one opaque texel at (2, 3).
+    let quad = Part::quad(
+        [
+            [0.0, 0.25, 0.0],
+            [16.0, 0.25, 0.0],
+            [16.0, 0.25, 16.0],
+            [0.0, 0.25, 16.0],
+        ],
+        ModelFace::new("dot"),
+        Material::plain(Opacity::Cutout),
+    );
+    let model = Model {
+        parts: vec![quad],
+        fallback: false,
+    };
+    let (scene, registry) = scene_of(
+        &[("q", [8, 8, 8]), ("f", [8, 7, 8])],
+        vec![("q", model), ("f", cube("white", Opacity::Opaque))],
+        16,
+    );
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let up = [0.0, 1.0, 0.0];
+    let under = |tx: f64, tz: f64| {
+        let o = [8.0 + (tx + 0.5) / 16.0, 8.001, 8.0 + (tz + 0.5) / 16.0];
+        tracer.transmittance(o, up, None)
+    };
+    assert_eq!(under(2.0, 3.0), 0.0);
+    // The mirrored texel and others are clear.
+    assert_eq!(under(13.0, 3.0), 1.0);
+    assert_eq!(under(2.0, 12.0), 1.0);
+    assert_eq!(under(8.0, 8.0), 1.0);
 }
 
 #[test]

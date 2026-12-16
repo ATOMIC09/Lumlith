@@ -695,7 +695,7 @@ mod tests {
     }
 
     #[test]
-    fn quad_shows_its_colours_and_is_mirrored_from_behind() {
+    fn quad_shows_its_colours_and_the_same_texels_from_behind() {
         let m = south_quad(Material::plain(Opacity::Opaque));
         // From the south-east the front is seen, +x to the right.
         let image = draw_model(&m, View::SouthEast, SIZE, &quad_lookup);
@@ -709,7 +709,8 @@ mod tests {
         assert_eq!(at(0.75, 0.75), shaded_quad(GREEN));
         assert_eq!(at(0.25, 0.25), shaded_quad(BLUE));
         assert_eq!(at(0.75, 0.25), shaded_quad(YELLOW));
-        // From the north-west the back is seen, with +x to the left: mirrored.
+        // From the north-west the back is seen, with +x to the left, but each point of the
+        // quad keeps its texel.
         let image = draw_model(&m, View::NorthWest, SIZE, &quad_lookup);
         let at = |fx: f32, fy: f32| {
             pixel(
@@ -717,10 +718,10 @@ mod tests {
                 project(View::NorthWest, SIZE, [fx * 16.0, fy * 16.0, 8.0]),
             )
         };
-        assert_eq!(at(0.75, 0.75), shaded_quad(RED));
-        assert_eq!(at(0.25, 0.75), shaded_quad(GREEN));
-        assert_eq!(at(0.75, 0.25), shaded_quad(BLUE));
-        assert_eq!(at(0.25, 0.25), shaded_quad(YELLOW));
+        assert_eq!(at(0.25, 0.75), shaded_quad(RED));
+        assert_eq!(at(0.75, 0.75), shaded_quad(GREEN));
+        assert_eq!(at(0.25, 0.25), shaded_quad(BLUE));
+        assert_eq!(at(0.75, 0.25), shaded_quad(YELLOW));
         // Outside the quad's outline nothing is drawn.
         assert_eq!(pixel(&image, (0, 0))[3], 0);
     }
