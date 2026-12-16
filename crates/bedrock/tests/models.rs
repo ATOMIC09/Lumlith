@@ -58,8 +58,8 @@ fn big_town_models() {
             .map(|f| (f.states, f.blocks, f.fallback_states))
     };
     assert_eq!(totals(Family::Leaves), Some((29, 8_084_933, 0)));
-    assert_eq!(totals(Family::Cube), Some((475, 1_628_792_672, 0)));
-    assert_eq!(s.real_blocks, 1_703_140_639);
+    assert_eq!(totals(Family::Cube), Some((473, 1_628_792_670, 0)));
+    assert_eq!(s.real_blocks, 1_703_151_036);
     let share = s.real_blocks as f64 * 100.0 / s.non_air_blocks as f64;
     assert_eq!(format!("{share:.2}"), "99.99");
     assert_eq!(totals(Family::Liquid).map(|t| t.1), Some(60_863_760));
@@ -101,6 +101,13 @@ fn big_town_models() {
     assert_eq!(totals(Family::WallFan), Some((20, 7_522, 0)));
     assert_eq!(totals(Family::Door), Some((171, 1_846, 0)));
     assert_eq!(totals(Family::Trapdoor), Some((145, 4_752, 0)));
+    // Pistons and the other redstone blocks, beds and chests are real since M3 T3 to T5.
+    assert_eq!(totals(Family::Piston), Some((22, 433, 0)));
+    assert_eq!(totals(Family::FacingCube), Some((25, 2_327, 0)));
+    assert_eq!(totals(Family::Hopper), Some((10, 1_330, 0)));
+    assert_eq!(totals(Family::RedstoneGate), Some((39, 335, 0)));
+    assert_eq!(totals(Family::Bed), Some((8, 1_390, 0)));
+    assert_eq!(totals(Family::Chest), Some((12, 4_037, 0)));
     // Only the signs and banners and the rest of Special are still fallback.
     let still_fallback: Vec<Family> = s
         .families
@@ -130,7 +137,7 @@ fn big_town_models() {
     // Plants in layer 1 are real, and so are the covers, rails, slabs, stairs, fences and panes
     // that share a cell with water, and so are the attached shapes; the rest stay fallback until
     // their shapes exist.
-    assert_eq!((ps.real_pairs, ps.real_cells), (369, 1_012_179));
+    assert_eq!((ps.real_pairs, ps.real_cells), (373, 1_012_219));
     assert!(ps.fallback_pairs > 0);
     assert!(pairs.windows(2).all(|w| w[0].cells >= w[1].cells));
     let again = pair_rows(&stack, &census::pairs(&world, &dims).unwrap());
@@ -179,8 +186,8 @@ fn big_town_atlas() {
     }
 
     let s = summarize(&rows);
-    assert_eq!((s.fallback_states, s.fallback_blocks), (533, 185_665));
-    assert_eq!(fallback_table_text(&rows).lines().count(), 534);
+    assert_eq!((s.fallback_states, s.fallback_blocks), (325, 175_268));
+    assert_eq!(fallback_table_text(&rows).lines().count(), 326);
 
     // A second build gives the same bytes.
     let again = build_atlas(&stack, &keys);
