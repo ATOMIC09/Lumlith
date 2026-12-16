@@ -4,6 +4,7 @@
 //! The tracer knows no edition. It reads a [`scene::Scene`], the models of a [`blocks::Registry`]
 //! and a [`blocks::atlas::Atlas`].
 
+mod aim;
 mod camera;
 mod colour;
 mod compiled;

@@ -56,9 +56,26 @@ pub(crate) struct CPart {
     pub cast_scale: f32,
 }
 
+/// One emitting face of a model, for aimed rays.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct EFace {
+    /// The part within the model.
+    pub part: u32,
+    /// The face of a box part; `None` for a quad.
+    pub face: Option<Face>,
+    /// The area in blocks squared.
+    pub area: f64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CModel {
     pub parts: Vec<CPart>,
+    /// The faces of the emitting parts (empty when the model gives no usable light).
+    pub emit_faces: Vec<EFace>,
+    /// The sum of `emit_faces` areas, in blocks squared.
+    pub emit_area: f64,
+    /// The light level of the model over 15 (0 when it does not emit).
+    pub emit_power: f64,
 }
 
 fn face(f: &ModelFace, atlas: &Atlas, tints: &TintColours) -> CFace {
@@ -114,7 +131,10 @@ fn model(m: &Model, atlas: &Atlas, tints: &TintColours) -> CModel {
             }
         })
         .collect();
-    let mut model = CModel { parts };
+    let mut model = CModel {
+        parts,
+        ..CModel::default()
+    };
     set_cast_scales(&mut model, m, atlas);
     model
 }
@@ -209,12 +229,53 @@ fn set_cast_scales(model: &mut CModel, source: &Model, atlas: &Atlas) {
         return;
     }
     let lum_mean = lum_sum / area;
+    let mut power = 0.0f64;
     for (cp, part) in model.parts.iter_mut().zip(&source.parts) {
         if cp.emits {
             let level = f64::from(part.material.emission) / 15.0;
             cp.cast_scale = (EMITTER_C * level * CUBE_AREA / (area * lum_mean)) as f32;
+            power = power.max(level);
         }
     }
+    // The faces aimed rays sample: every face of an emitting part (see-through texels give 0).
+    let mut faces = Vec::new();
+    for (pi, cp) in model.parts.iter().enumerate() {
+        if !cp.emits {
+            continue;
+        }
+        match &cp.shape {
+            CShape::Box { faces: fs, .. } => {
+                let areas = face_areas(&cp.shape);
+                let mut it = areas.iter();
+                for f in Face::ALL {
+                    if fs[f.index()].is_some()
+                        && let Some((a, _)) = it.next()
+                        && *a > 0.0
+                    {
+                        faces.push(EFace {
+                            part: pi as u32,
+                            face: Some(f),
+                            area: a / 256.0,
+                        });
+                    }
+                }
+            }
+            CShape::Quad { .. } => {
+                if let Some((a, _)) = face_areas(&cp.shape).first()
+                    && *a > 0.0
+                {
+                    faces.push(EFace {
+                        part: pi as u32,
+                        face: None,
+                        area: a / 256.0,
+                    });
+                }
+            }
+        }
+    }
+    model.emit_area = faces.iter().map(|f| f.area).sum();
+    model.emit_faces = faces;
+    model.emit_power = power;
 }
 
 /// The models of the scene in scene id order: entry `i` belongs to scene id `i + 1`.

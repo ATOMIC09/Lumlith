@@ -798,3 +798,81 @@ fn a_lamp_is_seen_as_its_texture_at_night() {
         out.image.rgb
     );
 }
+
+/// A torch-sized emitter: a box 2 x 10 x 2 (1/16 block) standing in the middle of its cell.
+fn small_lamp() -> Model {
+    Model {
+        parts: vec![Part::boxed(
+            [7.0, 0.0, 7.0],
+            [9.0, 10.0, 9.0],
+            Face::ALL.map(|_| Some(ModelFace::new("white"))),
+            Material {
+                emission: 14.0,
+                ..Material::plain(Opacity::Opaque)
+            },
+        )],
+        fallback: false,
+    }
+}
+
+#[test]
+fn aimed_rays_keep_the_mean_light_of_a_small_emitter() {
+    // A white floor of 5 x 5 cells, a small lamp on it, and a block that shades part of it.
+    let mut blocks = vec![("lamp", [8, 1, 8]), ("white", [10, 1, 8])];
+    for x in 6..11 {
+        for z in 6..11 {
+            blocks.push(("white", [x, 0, z]));
+        }
+    }
+    let (scene, registry) = scene_of(
+        &blocks,
+        vec![
+            ("white", cube("white", Opacity::Opaque)),
+            ("lamp", small_lamp()),
+        ],
+        16,
+    );
+    let atlas = atlas();
+    let mut tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    assert_eq!(tracer.emitter_cells(), 1);
+    // Midnight, looking down at the floor beside the lamp; the linear light is compared.
+    let cam = Camera {
+        eye: [6.5, 3.0, 8.5],
+        yaw: 0.0,
+        pitch: 90.0,
+        fov: 20.0,
+        horizontal_fov: false,
+        width: 8,
+        height: 8,
+    };
+    let path = PathSettings {
+        depth: 3,
+        sun: trace::sun_at_time(18000.0),
+        tone: trace::Tone::None,
+        ..PathSettings::default()
+    };
+    let settings = Settings {
+        samples: 400000,
+        seed: 4,
+        threads: None,
+    };
+    let mean = |t: &Tracer| {
+        let out = render_path(t, &cam, &settings, &path).unwrap();
+        let n = (out.linear.len() / 3) as f64;
+        let mut m = [0.0f64; 3];
+        for px in out.linear.chunks(3) {
+            for k in 0..3 {
+                m[k] += f64::from(px[k]) / n;
+            }
+        }
+        m
+    };
+    let aimed = mean(&tracer);
+    tracer.set_aimed_rays(false);
+    let old = mean(&tracer);
+    println!("aimed {aimed:?} old {old:?}");
+    for k in 0..3 {
+        assert!(old[k] > 0.0);
+        assert!((aimed[k] / old[k] - 1.0).abs() < 0.01, "{aimed:?} {old:?}");
+    }
+}

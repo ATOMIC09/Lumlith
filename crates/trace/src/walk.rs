@@ -16,6 +16,7 @@ use blocks::surface::{
 use blocks::{Face, Opacity, Registry};
 use scene::{BRICK, Brick, Scene};
 
+use crate::aim::EmitterIndex;
 use crate::colour::srgb_table;
 use crate::compiled::{CFace, CModel, CPart, CShape, compile, emitter_cells, luminance};
 
@@ -65,11 +66,11 @@ pub struct Spot {
 }
 
 /// A surface as sampled: colours and whether it is a fallback.
-struct Surface {
+pub(crate) struct Surface {
     rgb: [u8; 3],
     albedo: [f32; 3],
     /// The luminance of the texel in linear light, without the tint.
-    luminance: f32,
+    pub luminance: f32,
     fallback: bool,
 }
 
@@ -82,9 +83,11 @@ struct Ray {
 
 /// A scene with its models and atlas, ready to trace rays.
 pub struct Tracer<'a> {
-    scene: &'a Scene,
-    models: Vec<CModel>,
+    pub(crate) scene: &'a Scene,
+    pub(crate) models: Vec<CModel>,
     atlas: &'a Atlas,
+    pub(crate) emitters: EmitterIndex,
+    pub(crate) aimed: bool,
     /// sRGB byte to linear light.
     linear: [f32; 256],
 }
@@ -100,9 +103,12 @@ impl<'a> Tracer<'a> {
         atlas: &'a Atlas,
         tints: &TintColours,
     ) -> Tracer<'a> {
+        let models = compile(scene, registry, atlas, tints);
         Tracer {
             scene,
-            models: compile(scene, registry, atlas, tints),
+            emitters: EmitterIndex::build(scene, &models),
+            models,
+            aimed: true,
             atlas,
             linear: srgb_table(),
         }
@@ -262,7 +268,12 @@ impl<'a> Tracer<'a> {
     }
 
     /// The colour of `face` at `position`, `None` when the texel is see-through.
-    fn colour(&self, face: &CFace, opacity: Opacity, position: (f32, f32)) -> Option<Surface> {
+    pub(crate) fn colour(
+        &self,
+        face: &CFace,
+        opacity: Opacity,
+        position: (f32, f32),
+    ) -> Option<Surface> {
         let Some(tex) = face.tex else {
             return Some(Surface {
                 rgb: MAGENTA,

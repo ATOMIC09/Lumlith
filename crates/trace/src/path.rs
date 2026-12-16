@@ -97,6 +97,9 @@ fn radiance(
     let mut throughput = [1f32; 3];
     let mut sum = [0f32; 3];
     let mut fallback = false;
+    // The region of the point the last bounce ray left from, when aimed rays are on.
+    let mut from: Option<([i64; 3], V3, V3)> = None;
+    let aims = tracer.aims();
     for bounce in 0..=light.depth {
         let Some(hit) = tracer.trace_skipping(origin, dir, skip) else {
             if bounce == 0 {
@@ -124,8 +127,19 @@ fn radiance(
             if bounce == 0 {
                 sum = hit.albedo;
             } else {
+                // Weighted against the aimed ray from the last hit, which can reach the same
+                // point (the weights of the two sum to 1).
+                let mut w = 1.0;
+                if let Some((region, from_point, from_shade)) = from {
+                    let cos_e = -dot(hit.normal.map(f64::from), dir);
+                    let p_a = tracer.aim_density(from_point, region, hit.spot.cell, hit.t, cos_e);
+                    let p_b = dot(from_shade, dir).max(0.0) / std::f64::consts::PI;
+                    if p_a > 0.0 {
+                        w = p_b / (p_a + p_b);
+                    }
+                }
                 for k in 0..3 {
-                    sum[k] += throughput[k] * hit.cast;
+                    sum[k] += throughput[k] * hit.cast * w as f32;
                 }
             }
             break;
@@ -155,6 +169,20 @@ fn radiance(
         }
         if bounce == light.depth {
             break;
+        }
+        if aims {
+            // One ray at a nearby emitter; it takes the place of the bounce ray's chance of
+            // meeting one, so it is not sent where no bounce ray follows.
+            let region = tracer.region_of(point);
+            from = Some((region, point, shade));
+            let (c1, c2) = random(key, bounce, 2);
+            let (c3, c4) = random(key, bounce, 3);
+            let w = tracer.aim(point, region, shade, skip_here, [c1, c2, c3, c4]) as f32;
+            if w > 0.0 {
+                for k in 0..3 {
+                    sum[k] += throughput[k] * hit.albedo[k] * w;
+                }
+            }
         }
         for (t, a) in throughput.iter_mut().zip(hit.albedo) {
             *t *= a;
