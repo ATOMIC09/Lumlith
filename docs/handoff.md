@@ -50,12 +50,17 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - Observer arrows fixed in T11b (decision 73); the observer at 45 -54 72 is still unexplained (low priority).
 - Pool cameras fitted (decision 74): the pool screenshots are crops shot at a narrower FOV (horizontal 126 over 2560 px). Side: eye 69.95 -52.8 188.375, yaw 179, pitch 38.4, `--fov 118.9 --hfov --size 2212x714`. Top: eye 72.875 -46.5 174.438, yaw 180.75, pitch 90, `--fov 126 --hfov --size 2560x1400`, then crop (464, 64) 1364 x 1256. T12 split: water corner heights are T12b.
 - M3 T12 done (decision 75): see-through coverage (water 0.65 from the biome, stained glass, ice, slime, honey), same-medium and same-block faces skipped, `see_through_pixels`. The pool floor shows through; flat stepped water tops still show a grid of dark sides (T12b).
+- M3 T12b done (decision 76): sloped water tops from our own corner rule (context `u32` per layer, scene key `u128`, `Shape::Liquid`). The pool's step grid is gone. Open: corners next to falling water rise to full height, which may not match the game's flatter cascade.
 - A stray uncommitted duplicate of `read_archive_files` in `crates/bedrock/src/packs.rs` was stashed at the start of T12 (`git stash list`); the user decides whether to drop it.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M3 T12b water corner heights** (plan.md, decision 74), after the user's go: each water top corner from the cells around it (own rule; full height when the same liquid is above), which needs a wider cell context than one byte per layer (scene key today 24 + 24 + 8 + 8 bits) and sloped water tops in the walk (and sheets). Acceptance: views without water byte-identical; pool side and top beside the screenshots (the corner slopes, no grid of step sides); same-medium skip still right. Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set; `cargo fmt --all -- --check` in every acceptance check. Then T13 (Fresnel, refraction).
+After the user's go, one of:
+- **M3 T12c** (optional): check the corner rule next to falling water against the pool screenshots (side, top and the `inside` ones), e.g. a corner beside a falling column not raised to 16, before T13.
+- **M3 T13 Fresnel and refraction** (plan.md): Schlick mirror on water, glass and ice; Snell refraction in water; thin glass; views without these materials byte-identical; pool views beside the screenshots; speed on view b.
+
+Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set; `cargo fmt --all -- --check` in every acceptance check. Pool cameras: decision 74.
 
 Cameras (FOV 104, size 1280 x 618): a 51.7 -56.48 77.1 yaw 175.25 pitch 19.75; b 33.6 -55.98 208.5 yaw 179.5 pitch 60.75; c 18.3 -51.53 209.1 yaw 180.5 pitch 40.5; d -1.9 -58.23 102.6 yaw 188 pitch 28; e 105.6 -58.43 174.0 yaw 183 pitch 16.5; f 37.5 -26.08 228.6 yaw 178.75 pitch 43 (fitted without sky pixels). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
 
@@ -157,4 +162,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T11b review | `5a59311` | Decision 73 |
 | rustfmt packs test | `2706f62` | workspace passes `cargo fmt --check` |
 | M3 T12 see-through coverage | `7e21329` | no-see-through box byte-identical in both modes; glass inner frames gone; slime and stained glass show through; same bytes 1 and 20 threads; 8.1 to 8.3 M samples/s (2% slower); tests, clippy, fmt ok; manifest unchanged |
-| M3 T12 review | see `git log` | Decisions 74 and 75 |
+| M3 T12 review | `2edc250` | Decisions 74 and 75 |
+| M3 T12b sloped water tops | `342c453` | no-water box and views a, b, d, e byte-identical; c, f change only in the pool; sheets identical; same bytes 1 and 20 threads; speed equal; pool grid gone; no holes with opaque water; manifest unchanged |
+| M3 T12b review | see `git log` | Decision 76 |
