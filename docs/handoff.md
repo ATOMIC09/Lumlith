@@ -69,6 +69,7 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M4 T5 done (decision 92): textured map at 1 to 16 pixels per block; 99.9% of pixels equal to the 3D top view on 4-chunks.
 - M4 T6 done (decision 93): `chunkray map-check`; outside tilted plants every compared column is identical to the 3D top view.
 - M4 T7 done (decision 95): `map --shade` (slope, shadows, water by depth); whole overworld shaded in 2.9 s from the cache. Candidate later task: model the fallback blocks listed in decision 95.
+- M4 T8a done (decision 96): biome id names, biome per map column (cache format 3), `map --biome-colours`.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
@@ -202,3 +203,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M4 T5 textured map | `523094c` | 1,949 of 2.09 M pixels differ from the 3D top view (tilted plants, layer cap); manifests unchanged |
 | M4 T6 map-check and layer cap | `dde4e37` | 4-chunks and two big-town areas 0 off; confirmed by an independent comparison; manifests unchanged |
 | M4 T7 shading | `ec79a45` | shadows match the path render's direction and length; same bytes twice; manifests unchanged |
+| M4 T8a biome names and column biome | `2a59722` | every big-town id named; drawing unchanged; manifests unchanged |
