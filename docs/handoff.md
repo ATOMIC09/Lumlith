@@ -43,12 +43,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M3 T7 done (decision 64): `chunkray render --biome <name>` (default plains) tints grass, leaves and water from the game's data; grass patches within 2.3 of the screenshots in views a, d, e.
 - M3 T8 done with one review finding (decision 65): `--mode path` (sun, sky, shadows, bounces), 11.5 M samples/s on the benchmark. Blue sky light tints top faces (red 4 to 8 low) and vertical faces; T8b makes the sky light neutral. View f fitted.
 - M3 T8b done (decision 66): sky light neutral; lit grass patches within about 7 of the screenshots.
-- Redstone wire wrong (decision 67): straight pieces turned 90 degrees, corners, T joins and `up` pieces drawn as full crosses. Fix: T8c.
+- Redstone wire wrong (decision 67): straight pieces turned 90 degrees, corners, T joins and `up` pieces drawn as full crosses. Fixed in T8c (decision 68): matches views b and c.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M3 T8c redstone wire shapes** (decision 67), after the user's go: swap the straight rotations; centre dot plus arms toward connected sides (clipped from the cross image); line through for one or two opposite connections; vertical line quads on the wall for `up`. Check views b and c at 2560 x 1236 beside the screenshots. Then **T9 tone mapping**. Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set.
+**M3 T9 tone mapping and output** (plan.md), after the user's go: exposure in stops, filmic curve, `--tone none`; 16-bit PNG; EXR of linear radiance (new dependency `exr`, BSD-3-Clause). Acceptance: EXR read back equals the in-memory linear image; 16-bit and 8-bit PNG agree after rounding; `cargo deny check`; sun-lit view without clipped highlights beside the 8-bit clamp image. Also judge vertical-face brightness against the screenshots (decision 66). Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set.
 
 Cameras (FOV 104, size 1280 x 618): a 51.7 -56.48 77.1 yaw 175.25 pitch 19.75; b 33.6 -55.98 208.5 yaw 179.5 pitch 60.75; c 18.3 -51.53 209.1 yaw 180.5 pitch 40.5; d -1.9 -58.23 102.6 yaw 188 pitch 28; e 105.6 -58.43 174.0 yaw 183 pitch 16.5; f 37.5 -26.08 228.6 yaw 178.75 pitch 43 (fitted without sky pixels). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
 
@@ -137,4 +137,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T8 path mode | `922506f` | 11.3 to 11.8 M samples/s; same bytes 1 and 20 threads; albedo unchanged; tests, clippy, deny ok; blue cast found |
 | M3 T8 review | `ec81934` | Decision 65 |
 | M3 T8b neutral sky light | `bac0965` | open white face 1.0 per channel; grass patches within about 7; same bytes 1 and 20 threads; 11.7 M samples/s; tests ok |
-| M3 T8b review | this commit | Decisions 66 and 67 (redstone wire wrong) |
+| M3 T8b review | `eb15e2a` | Decisions 66 and 67 (redstone wire wrong) |
+| M3 T8c redstone wire | `93b8819` | lines, corners, T joins match views b and c; other sheets byte-identical; same bytes 1 and 20 threads; tests ok |
+| M3 T8c review | this commit | Decision 68 |
