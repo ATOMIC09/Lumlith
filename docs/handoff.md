@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-16)
+## State (2026-12-17)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -61,11 +61,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M3 T13c done (decision 84): redstone wire colour fitted to measurements of the game (powered wire orange-red); the junction holes match the game.
 - **M3 is complete and accepted by the user (decision 85).**
 - A stray uncommitted duplicate of `read_archive_files` in `crates/bedrock/src/packs.rs` was stashed at the start of T12 (`git stash list`); the user decides whether to drop it.
+- M4 research done: `docs/research/m4-map.md`; tasks M4 T1 to T9 proposed in `docs/plan.md` (decision 86), awaiting the user's go. Open for the user: the biome id table (options A, B, C in the research; A recommended).
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**Plan M4 (2D map) in detail**, after the user's go: research first (as for M2 and M3), then propose tasks in `plan.md` for the user's agreement. Starting points in plan.md: biome tint per column needs the numeric biome id table (decision 51); the map draws top-down icons made by the reference tracer, so map and 3D never disagree. Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set; `cargo fmt --all -- --check` in every acceptance check.
+**Wait for the user's go on the M4 plan** (`docs/plan.md`, decision 86) and their answer on the biome id table. Then M4 T1 (orthographic camera). Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set; `cargo fmt --all -- --check` in every acceptance check; expected checksums only from the current HEAD (build the previous commit in a throwaway worktree to compare).
 
 Cameras (FOV 104, size 1280 x 618): a 51.7 -56.48 77.1 yaw 175.25 pitch 19.75; b 33.6 -55.98 208.5 yaw 179.5 pitch 60.75; c 18.3 -51.53 209.1 yaw 180.5 pitch 40.5; d -1.9 -58.23 102.6 yaw 188 pitch 28; e 105.6 -58.43 174.0 yaw 183 pitch 16.5; f 37.5 -26.08 228.6 yaw 178.75 pitch 43 (fitted without sky pixels). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
 
@@ -186,3 +187,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T13c redstone colour | `fbeba8e` | wire colours within 5 of the game at signals 0 and 12 to 15; manifest unchanged |
 | M3 T13c review | `79cd7eb` | Decision 84 |
 | M3 accepted | see `git log` | Decision 85 |
+| M4 research | see `git log` | Decision 86; tasks T1 to T9 proposed |

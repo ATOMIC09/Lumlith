@@ -191,9 +191,41 @@ Research: [research/m3-tracer.md](research/m3-tracer.md) (trial facts, the six n
 
 The M3 proof: views a to f (and the pool) rendered in path mode beside the screenshots, 0 magenta pixels, samples per second on the benchmark view.
 
-## M4 to M7
+## M4 tasks (proposed 2026-12-17, after the research)
 
-Planned in detail when the milestone before is accepted. Known starting points:
-- **M4:** biome tint per column needs the numeric biome id to name table (deferred from M3, decision 51: the wiki table or ids found in-game).
-- **M4 map:** the map draws top-down icons made by the reference tracer, so map and 3D render never disagree.
+Research: [research/m4-map.md](research/m4-map.md). The map is what a straight-down ray of the reference tracer sees: cells resolved with the scene's `CellRules`, top-down icons traced by `trace`, checked column by column against an orthographic albedo render. New crate `map` (edition-neutral). Every task that reads a world ends with the manifest check; every map run prints time, sizes and a checksum, and a second run gives the same bytes. Comparison images are made by the main session in `out/`.
+
+1. **M4 T1 orthographic camera.**
+   - `trace`: parallel rays, `chunkray render ... --ortho <blocks across the image height>` (yaw and pitch as now; pitch 90 is straight down).
+   - Acceptance: perspective renders byte-identical to HEAD; 4-chunks seen from straight above at 16 pixels per block, albedo and path, same bytes for 1 and 20 threads; a block edge falls exactly on a pixel edge (number printed for a known block).
+2. **M4 T2 top-down icons.**
+   - `trace`: one cell's model traced from straight above, 16 x 16 texel-centre rays: linear colour, coverage, tint kind per texel; mips to 1 pixel. `chunkray icons <world> --box ...` writes a sheet of every model in the box.
+   - Acceptance: a one-cell scene rendered by T1 at 16 pixels per block equals the icon (tint applied) for every model of 4-chunks (count of models equal, 0 differ); sheet looks right (stairs, slabs, fences, rails, water slopes); same bytes twice.
+3. **M4 T3 column scan.**
+   - Crate `map`: per chunk, top-down layers (cell key, y; same-medium skip; stop at the first full-cover icon or after 4), biome id at the top layer. `chunkray columns <world> [--dim] [--region rx rz]`.
+   - Acceptance: probes of known columns in 4-chunks (pool, glass tower, a fence); layer-count table; big-town whole overworld time on 20 threads (goal under 30 s) and same checksum twice.
+4. **M4 T4 region cache and flat map.**
+   - Region file per 32 x 32 chunks (format version, world stamp, palette of cell keys, `flate2`); `chunkray map <world> [--dim] [--area] --ppb 1 --out` draws each column's composited mean colour (mip level 1 x 1, plains tint).
+   - Acceptance: big-town whole overworld image; scan time, cache bytes per chunk (trial mark 492), time from the cache; same cache bytes twice; a changed format version rebuilds.
+5. **M4 T5 textured map.**
+   - Icons drawn at 1, 2, 4, 8 and 16 pixels per block by mip level; zoom below 1 averages columns.
+   - Acceptance: 4-chunks at 16 pixels per block beside the T1 orthographic albedo render (should look the same); big-town spawn area at 4; time per million columns.
+6. **M4 T6 map-check.**
+   - `chunkray map-check <world> --area ...`: the same area as an orthographic albedo render at 16 pixels per block and as the map, compared per column (mean difference per column; off above a threshold); worst columns listed with block names.
+   - Acceptance: 4-chunks 0 columns off (or every one explained); big-town spawn 512 x 512 count printed; the main session looks at the worst columns.
+7. **M4 T7 shading.**
+   - Solid and floor heights per column; slope and stepped shadow with the user-accepted trial values; optional water darkened by depth; `--shade`, sun angles.
+   - Acceptance: 4-chunks and a big-town area beside the orthographic path render at the same sun: shadows fall the same way with the same lengths; whole overworld at 4 blocks per pixel shaded: time and memory.
+8. **M4 T8 biome tint per column** (needs the user's answer on the biome id table, decision 86).
+   - The id to name table; biome per column at its top layer, blended over 5 x 5 columns with 2 from neighbouring regions; the same tint in the scene for `render` and `map-check`.
+   - Acceptance: every big-town id named; a savanna or swamp border in big-town beside the same area in 3D; map-check counts unchanged on plains worlds.
+9. **M4 T9 nether and Y-cutoff.**
+   - Nether columns start at the first air below the roof; `--top <y>` starts every column lower (roofs off).
+   - Acceptance: big-town nether map (image, time); a town area with `--top` beside the orthographic render of the box with the same top.
+
+The M4 proof: the whole big-town overworld map, shaded, with scan time, cache size, time from the cache, and map-check's columns off.
+
+## M5 to M7
+
+Planned in detail when the milestone before is accepted. Known starting point:
 - **M7:** the isometric view keeps only the surface shell of the world, cached per region.
