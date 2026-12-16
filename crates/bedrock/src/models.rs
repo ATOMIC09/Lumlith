@@ -609,6 +609,17 @@ fn solid_model(
     Some(Model::cube(faces, material))
 }
 
+/// Redstone wire tint for a signal (0 to 15), fitted to measurements of the game's
+/// screenshots (brightest texels): signal 0 gives (75, 0, 0), 12 gives (220, 0, 0),
+/// 13 gives (230, 6, 0), 14 gives (240, 27, 0) and 15 gives (251, 49, 0).
+/// Fit: red = round(75 + 11.75 s), green = max(0, round(21.5 (s - 12.7))), blue = 0.
+fn redstone_wire_colour(signal: i32) -> Rgb {
+    let s = signal as f32;
+    let red = (75.0 + 11.75 * s).round().clamp(0.0, 255.0);
+    let green = (21.5 * (s - 12.7)).round().clamp(0.0, 255.0);
+    Rgb([red as u8, green as u8, 0])
+}
+
 /// An Int property, or `default` when it is missing or not an Int.
 fn int_property(state: &BlockState, key: &str, default: i32) -> i32 {
     match property(state, key) {
@@ -2641,7 +2652,7 @@ fn flat_model(
                 linked(Face::West),
             );
             let signal = int_property(state, "redstone_signal", 0).clamp(0, 15);
-            let tint = Tint::Fixed(Rgb([(76 + 179 * signal / 15) as u8, 0, 0]));
+            let tint = Tint::Fixed(redstone_wire_colour(signal));
             // A flat quad over x0..x1, z0..z1 showing the same region of the image.
             let flat = |mut face: ModelFace, x: [f32; 2], z: [f32; 2]| {
                 face.uv = [x[0], z[0], x[1], z[1]];
@@ -5704,11 +5715,32 @@ mod tests {
     #[test]
     fn redstone_tint_follows_the_signal() {
         let tint = |signal| quad_face(&wire(["none"; 4], signal).model.parts[0]).tint;
-        assert_eq!(tint(0), Tint::Fixed(Rgb([76, 0, 0])));
-        assert_eq!(tint(15), Tint::Fixed(Rgb([255, 0, 0])));
-        assert_eq!(tint(8), Tint::Fixed(Rgb([171, 0, 0])));
+        assert_eq!(tint(0), Tint::Fixed(Rgb([75, 0, 0])));
+        assert_eq!(tint(15), Tint::Fixed(Rgb([251, 49, 0])));
+        assert_eq!(tint(8), Tint::Fixed(Rgb([169, 0, 0])));
         // Out of range: clamped.
-        assert_eq!(tint(40), Tint::Fixed(Rgb([255, 0, 0])));
+        assert_eq!(tint(40), Tint::Fixed(Rgb([251, 49, 0])));
+    }
+
+    #[test]
+    fn redstone_wire_colour_matches_the_fit() {
+        let expect = [
+            (0, [75, 0, 0]),
+            (12, [216, 0, 0]),
+            (13, [228, 6, 0]),
+            (14, [240, 28, 0]),
+            (15, [251, 49, 0]),
+        ];
+        for (signal, rgb) in expect {
+            assert_eq!(redstone_wire_colour(signal), Rgb(rgb), "signal {signal}");
+        }
+        for s in 0..15 {
+            assert!(redstone_wire_colour(s + 1).0[0] >= redstone_wire_colour(s).0[0]);
+        }
+        let top = redstone_wire_colour(15).0;
+        for (got, want) in top.iter().zip([251i32, 49, 0]) {
+            assert!((*got as i32 - want).abs() <= 3);
+        }
     }
 
     #[test]
