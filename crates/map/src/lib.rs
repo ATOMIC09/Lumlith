@@ -21,8 +21,8 @@ pub use draw::{
 };
 pub use flat::{FlatMap, FlatRequest, draw_flat, draw_flat_visit};
 pub use scan::{
-    BiomeGrid, BiomeSource, Layer, MapModels, NO_BIOME, PaletteEntry, RegionColumns, ScanStats,
-    regions_of, scan_region, with_threads,
+    BiomeGrid, BiomeSource, Layer, MapModels, NO_BIOME, PaletteEntry, RegionColumns, ScanStart,
+    ScanStats, regions_of, scan_region, with_threads,
 };
 pub use shade::{
     HALO, HeightGrid, NO_HEIGHT, ShadeOptions, column_height, has_height, region_heights,

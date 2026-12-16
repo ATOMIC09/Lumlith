@@ -66,6 +66,45 @@ pub trait BiomeSource: Sync {
     ) -> Result<Option<Box<dyn BiomeGrid>>, WorldError>;
 }
 
+/// Where a column scan starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ScanStart {
+    /// At the top of the column.
+    Top,
+    /// Under a roof: at the first air cell that lies below a non-air cell; a column with no such
+    /// cell is empty.
+    UnderRoof,
+    /// At block y (included): the cells above it are skipped as air, but the neighbours of the
+    /// cells still see the real world.
+    Cut(i32),
+}
+
+/// The y a column starts at, `None` for a column that starts nowhere (it is empty).
+fn start_y(store: &Store, x: i32, z: i32, span: (i32, i32), start: ScanStart) -> Option<i32> {
+    let (top, bottom) = span;
+    match start {
+        ScanStart::Top => Some(top),
+        ScanStart::Cut(y) => Some(top.min(y)),
+        ScanStart::UnderRoof => {
+            let mut y = top;
+            let mut solid = false;
+            while y >= bottom {
+                let [a, b] = store.ids(x, y, z);
+                if a == 0 && b == 0 {
+                    if solid {
+                        return Some(y);
+                    }
+                    y = store.next_y(x, y, z);
+                } else {
+                    solid = true;
+                    y -= 1;
+                }
+            }
+            None
+        }
+    }
+}
+
 /// The value of a column's biome when it has none (no non-air cell, or no biome record).
 pub const NO_BIOME: u16 = u16::MAX;
 
@@ -527,7 +566,7 @@ pub fn with_threads<T: Send>(
     Ok(pool.install(f))
 }
 
-/// Scans region (`rx`, `rz`) of `dim`.
+/// Scans region (`rx`, `rz`) of `dim`, each column from `start`.
 ///
 /// The chunks of the region and a one-chunk ring around it are read in parallel and dropped when
 /// the scan is done. The result does not depend on the number of threads. `classes` keeps what
@@ -535,6 +574,7 @@ pub fn with_threads<T: Send>(
 pub fn scan_region(
     source: &dyn WorldSource,
     dim: Dimension,
+    start: ScanStart,
     rx: i32,
     rz: i32,
     models: &mut dyn MapModels,
@@ -554,11 +594,16 @@ pub fn scan_region(
                 oz + (i / REGION_BLOCKS) as i32,
             );
             let span = store.span(x, z);
+            let bottom = span.map_or(0, |s| s.1);
+            // Below the bottom, the column ends at once with no layer.
+            let y = span
+                .and_then(|s| start_y(&store, x, z, s, start))
+                .unwrap_or(bottom - 1);
             Col {
                 x,
                 z,
-                y: span.map_or(0, |s| s.0),
-                bottom: span.map_or(0, |s| s.1),
+                y,
+                bottom,
                 state: if store.has_chunk(x, z) {
                     State::Running
                 } else {

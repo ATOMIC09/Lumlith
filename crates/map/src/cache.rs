@@ -2,7 +2,7 @@
 //!
 //! File: the magic, the format version, the world's stamp, the length and checksum of the
 //! payload, then the payload, compressed. A file that does not fit (other magic, version or
-//! stamp, a bad checksum, anything that does not parse) is refused and the region is scanned
+//! stamp or start rule, a bad checksum, anything that does not parse) is refused and the region is scanned
 //! again. The same region always gives the same bytes.
 
 use std::io::{Read, Write};
@@ -15,13 +15,13 @@ use flate2::write::ZlibEncoder;
 use world::{BlockState, Dimension, PropValue, RegionPos};
 
 use crate::REGION_COLUMNS;
-use crate::scan::{Layer, PaletteEntry, RegionColumns, ScanStats};
+use crate::scan::{Layer, PaletteEntry, RegionColumns, ScanStart, ScanStats};
 use crate::table::Class;
 
 /// The first bytes of every cache file.
 const MAGIC: &[u8; 6] = b"CRMAP\0";
 /// The layout of the files; change it whenever the layout or what is stored changes.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 /// The most bytes a payload may unpack to; a guard against damaged files.
 const MAX_PAYLOAD: u64 = 1 << 30;
 
@@ -140,14 +140,27 @@ fn payload(r: &RegionColumns) -> Vec<u8> {
     out
 }
 
-/// The bytes of the cache file of `r` for a world with `stamp`.
-pub fn encode(r: &RegionColumns, stamp: &[u8]) -> Vec<u8> {
+/// The start rule as a tag and a number, for the header.
+fn start_bytes(start: ScanStart) -> [u8; 5] {
+    let (tag, y) = match start {
+        ScanStart::Top => (0u8, 0),
+        ScanStart::UnderRoof => (1, 0),
+        ScanStart::Cut(y) => (2, y),
+    };
+    let mut out = [tag, 0, 0, 0, 0];
+    out[1..].copy_from_slice(&y.to_le_bytes());
+    out
+}
+
+/// The bytes of the cache file of `r` for a world with `stamp`, scanned with `start`.
+pub fn encode(r: &RegionColumns, stamp: &[u8], start: ScanStart) -> Vec<u8> {
     let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
     z.write_all(&payload(r)).expect("writing to memory");
     let packed = z.finish().expect("writing to memory");
     let mut out = Vec::with_capacity(packed.len() + stamp.len() + 40);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+    out.extend_from_slice(&start_bytes(start));
     out.extend_from_slice(&(stamp.len() as u32).to_le_bytes());
     out.extend_from_slice(stamp);
     out.extend_from_slice(&(packed.len() as u64).to_le_bytes());
@@ -244,13 +257,16 @@ fn class_of_byte(b: u8) -> Res<Class> {
 }
 
 /// The region in the cache file bytes `bytes`; an error says why the file was refused.
-pub fn decode(bytes: &[u8], stamp: &[u8]) -> Result<RegionColumns, String> {
+pub fn decode(bytes: &[u8], stamp: &[u8], start: ScanStart) -> Result<RegionColumns, String> {
     let mut head = Reader { bytes, at: 0 };
     if head.take(MAGIC.len())? != MAGIC {
         return Err("not a cache file".to_string());
     }
     if head.u32()? != FORMAT_VERSION {
         return Err("another format version".to_string());
+    }
+    if head.take(5)? != start_bytes(start) {
+        return Err("another start rule".to_string());
     }
     let n = head.u32()? as usize;
     if head.take(n)? != stamp {
@@ -356,11 +372,12 @@ pub fn decode(bytes: &[u8], stamp: &[u8]) -> Result<RegionColumns, String> {
         .ok_or_else(|| "the columns do not fit together".to_string())
 }
 
-/// The cache folder of a world, and the stamp its files must carry.
+/// The cache folder of a world, and the stamp and start rule its files must carry.
 #[derive(Debug, Clone)]
 pub struct RegionCache {
     dir: PathBuf,
     stamp: Vec<u8>,
+    start: ScanStart,
 }
 
 fn dim_name(dim: Dimension) -> &'static str {
@@ -372,25 +389,30 @@ fn dim_name(dim: Dimension) -> &'static str {
 }
 
 impl RegionCache {
-    /// A cache in `dir` for a world with `stamp`.
-    pub fn new(dir: impl Into<PathBuf>, stamp: Vec<u8>) -> RegionCache {
+    /// A cache in `dir` for a world with `stamp`, of regions scanned with `start`.
+    pub fn new(dir: impl Into<PathBuf>, stamp: Vec<u8>, start: ScanStart) -> RegionCache {
         RegionCache {
             dir: dir.into(),
             stamp,
+            start,
         }
     }
 
-    /// The file of a region: `<dir>/<dim>/r.<rx>.<rz>.map`.
+    /// The file of a region: `<dir>/<dim>/r.<rx>.<rz>.map`, or `<dir>/<dim>-top<y>/...` for a cut.
     pub fn path(&self, dim: Dimension, region: RegionPos) -> PathBuf {
+        let folder = match self.start {
+            ScanStart::Cut(y) => format!("{}-top{y}", dim_name(dim)),
+            _ => dim_name(dim).to_string(),
+        };
         self.dir
-            .join(dim_name(dim))
+            .join(folder)
             .join(format!("r.{}.{}.map", region.x, region.z))
     }
 
     /// The region from its file and the file's size, or `None` when there is no usable file.
     pub fn load(&self, dim: Dimension, region: RegionPos) -> Option<(RegionColumns, u64)> {
         let bytes = std::fs::read(self.path(dim, region)).ok()?;
-        let columns = decode(&bytes, &self.stamp).ok()?;
+        let columns = decode(&bytes, &self.stamp, self.start).ok()?;
         (columns.region == region).then_some((columns, bytes.len() as u64))
     }
 
@@ -400,7 +422,7 @@ impl RegionCache {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let bytes = encode(columns, &self.stamp);
+        let bytes = encode(columns, &self.stamp, self.start);
         let mut tmp = path.clone().into_os_string();
         tmp.push(".tmp");
         let tmp = Path::new(&tmp);

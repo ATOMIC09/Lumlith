@@ -12,7 +12,7 @@ use crate::REGION_BLOCKS;
 use crate::biome_map::BiomeCanvas;
 use crate::cache::RegionCache;
 use crate::draw::{Canvas, Top, flag_columns, palette_looks};
-use crate::scan::{MapModels, RegionColumns, ScanStats, regions_of, scan_region};
+use crate::scan::{MapModels, RegionColumns, ScanStart, ScanStats, regions_of, scan_region};
 use crate::shade::{HALO, HeightGrid, ShadeOptions, region_heights};
 use crate::table::{ClassTable, Look};
 use crate::tint_grid::{TINT_HALO, region_tints};
@@ -25,6 +25,8 @@ const BATCH: usize = 16;
 pub struct FlatRequest {
     /// The dimension.
     pub dim: Dimension,
+    /// Where each column scan starts; the cache must have been made with the same rule.
+    pub start: ScanStart,
     /// The block area `[x0, z0, x1, z1]`, max exclusive.
     pub area: [i32; 4],
     /// Blocks per pixel along each side: 1, 2, 4, 8 or 16.
@@ -136,7 +138,8 @@ fn draw_biomes(
                 }
                 None => {
                     let started = Instant::now();
-                    let columns = scan_region(source, dim, r.x, r.z, models, &mut classes)?;
+                    let columns =
+                        scan_region(source, dim, request.start, r.x, r.z, models, &mut classes)?;
                     out.scan += started.elapsed();
                     out.scanned += 1;
                     if let Some(c) = cache {
@@ -257,7 +260,15 @@ pub fn draw_flat_visit(
                     }
                     None => {
                         let t = Instant::now();
-                        let columns = scan_region(source, dim, r.x, r.z, models, &mut classes)?;
+                        let columns = scan_region(
+                            source,
+                            dim,
+                            request.start,
+                            r.x,
+                            r.z,
+                            models,
+                            &mut classes,
+                        )?;
                         out.scan += t.elapsed();
                         if keep {
                             out.scanned += 1;
@@ -318,7 +329,15 @@ pub fn draw_flat_visit(
                     }
                     None => {
                         let started = Instant::now();
-                        let columns = scan_region(source, dim, r.x, r.z, models, &mut classes)?;
+                        let columns = scan_region(
+                            source,
+                            dim,
+                            request.start,
+                            r.x,
+                            r.z,
+                            models,
+                            &mut classes,
+                        )?;
                         out.scan += started.elapsed();
                         out.scanned += 1;
                         if let Some(c) = cache {

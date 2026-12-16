@@ -32,6 +32,8 @@ const REVIEWS: usize = 10;
 /// What to check.
 pub struct Request {
     pub dim: Dimension,
+    /// The highest block y compared; `None` for the whole height.
+    pub top: Option<i32>,
     /// The block area (x0, z0, x1, z1), max exclusive; `None` for every region of the dimension.
     pub area: Option<[i32; 4]>,
     pub threads: Option<usize>,
@@ -110,10 +112,12 @@ pub fn run(
         .bounds(request.dim)
         .map_err(|e| e.to_string())?
         .ok_or("the dimension has no chunks")?;
-    let y_range = (bounds.min_y, bounds.max_y);
+    // With a top, the box ends one above it (max exclusive), so that both sides see the same cells.
+    let y_range = (bounds.min_y, request.top.map_or(bounds.max_y, |y| y + 1));
+    let start = request.top.map_or(map::ScanStart::Top, map::ScanStart::Cut);
     let cache = source
         .stamp()
-        .map(|stamp| RegionCache::new(request.cache_dir.clone(), stamp));
+        .map(|stamp| RegionCache::new(request.cache_dir.clone(), stamp, start));
     let areas: Vec<[i32; 4]> = match request.area {
         Some(a) => {
             if a[2] <= a[0] || a[3] <= a[1] {
@@ -309,6 +313,7 @@ fn check_area(
     let started = Instant::now();
     let draw = FlatRequest {
         dim: request.dim,
+        start: request.top.map_or(map::ScanStart::Top, map::ScanStart::Cut),
         area,
         blocks_per_pixel: 1,
         pixels_per_block: PPB,

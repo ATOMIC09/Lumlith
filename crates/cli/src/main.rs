@@ -41,9 +41,9 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--shade] [--biome-colours] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -106,6 +106,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --biome-colours       map: one flat colour per numeric biome id, and a table of ids, names and columns
   --no-water-depth      map, with --shade: leave the water as it is
                         map, with --shade: --sun-azimuth (default 315) and --sun-altitude (default 55) set the sun
+  --top <y>             columns, map, map-check: draw as if every block above y were air (the nether
+                        is otherwise drawn from under its roof); map-check on the nether needs it
   --cache-dir <dir>     map: the region cache folder (default: out/mapcache/<world folder name>)
   --no-cache            map: neither read nor write the cache
                         map writes a PNG (default out/map-<world>-<dim>.png) and prints the cache and time counts
@@ -184,6 +186,8 @@ struct Options {
     region: Option<[i32; 2]>,
     /// `--probe` for `columns`: block columns (x, z).
     column_probes: Vec<[i32; 2]>,
+    /// `--top` for `columns`, `map` and `map-check`: the highest block y drawn.
+    top: Option<i32>,
     /// `--area` for `map`.
     area: Option<[i32; 4]>,
     /// `--blocks-per-pixel` for `map`.
@@ -417,6 +421,9 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 let x = iter.next()?.parse().ok()?;
                 let z = iter.next()?.parse().ok()?;
                 opts.column_probes.push([x, z]);
+            }
+            "--top" if matches!(command, Command::Columns | Command::Map | Command::MapCheck) => {
+                opts.top = Some(iter.next()?.parse().ok()?);
             }
             "--area" if matches!(command, Command::Map | Command::MapCheck) => {
                 let mut a = [0i32; 4];
@@ -1511,6 +1518,16 @@ fn biome_source(opened: &OpenWorld) -> Option<map_models::WorldBiomes<'_>> {
     }
 }
 
+/// Where the column scan starts: at `top` when given, else under the roof in the nether and at
+/// the top of the column elsewhere.
+fn scan_start(dim: Dimension, top: Option<i32>) -> map::ScanStart {
+    match (top, dim) {
+        (Some(y), _) => map::ScanStart::Cut(y),
+        (None, Dimension::Nether) => map::ScanStart::UnderRoof,
+        (None, _) => map::ScanStart::Top,
+    }
+}
+
 /// Builds the text printed by `chunkray columns`.
 fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
     let dir = opts
@@ -1530,10 +1547,12 @@ fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
     if opts.threads == Some(0) {
         return Err("--threads must be at least 1".to_string());
     }
+    let dim = opts.dim.unwrap_or(Dimension::Overworld);
     let request = columns::Request {
-        dim: opts.dim.unwrap_or(Dimension::Overworld),
+        dim,
         region: opts.region,
         probes: opts.column_probes.clone(),
+        start: scan_start(dim, opts.top),
         threads: opts.threads,
     };
     let biomes = biome_source(&opened);
@@ -1599,6 +1618,7 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
     }
     let request = flatmap::Request {
         dim,
+        start: scan_start(dim, opts.top),
         area: opts.area,
         shade,
         biome_colours: opts.biome_colours,
@@ -1640,8 +1660,17 @@ fn map_check_command(spec: &str, opts: &Options) -> Result<String, String> {
     if opts.threads == Some(0) {
         return Err("--threads must be at least 1".to_string());
     }
+    let dim = opts.dim.unwrap_or(Dimension::Overworld);
+    // The reference looks straight down from the box top, so it cannot start under a roof.
+    if dim == Dimension::Nether && opts.top.is_none() {
+        return Err(
+            "map-check on the nether needs --top <y>: the straight-down reference cannot start under the roof"
+                .to_string(),
+        );
+    }
     let request = mapcheck::Request {
-        dim: opts.dim.unwrap_or(Dimension::Overworld),
+        dim,
+        top: opts.top,
         area: opts.area,
         threads: opts.threads,
         worst: opts.worst.unwrap_or(20),

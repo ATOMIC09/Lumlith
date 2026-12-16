@@ -215,7 +215,16 @@ impl MapModels for TestModels {
 fn scan(world: &Blocks) -> (RegionColumns, ClassTable) {
     let mut models = TestModels::new();
     let mut table = ClassTable::new();
-    let r = scan_region(world, Dimension::Overworld, 0, 0, &mut models, &mut table).unwrap();
+    let r = scan_region(
+        world,
+        Dimension::Overworld,
+        crate::ScanStart::Top,
+        0,
+        0,
+        &mut models,
+        &mut table,
+    )
+    .unwrap();
     (r, table)
 }
 
@@ -384,8 +393,8 @@ fn sample_region() -> RegionColumns {
 #[test]
 fn a_region_is_written_and_read_back() {
     let r = sample_region();
-    let bytes = crate::encode(&r, b"stamp");
-    let back = crate::decode(&bytes, b"stamp").unwrap();
+    let bytes = crate::encode(&r, b"stamp", crate::ScanStart::Top);
+    let back = crate::decode(&bytes, b"stamp", crate::ScanStart::Top).unwrap();
     assert_eq!(back.checksum(), r.checksum());
     assert_eq!(back.palette, r.palette);
     assert_eq!(back.counts, r.counts);
@@ -428,7 +437,12 @@ fn properties_and_negative_heights_survive() {
         Default::default(),
     )
     .unwrap();
-    let back = crate::decode(&crate::encode(&r, b""), b"").unwrap();
+    let back = crate::decode(
+        &crate::encode(&r, b"", crate::ScanStart::Top),
+        b"",
+        crate::ScanStart::Top,
+    )
+    .unwrap();
     assert_eq!(back.checksum(), r.checksum());
     assert_eq!(back.region, r.region);
     assert_eq!(back.palette, r.palette);
@@ -437,26 +451,29 @@ fn properties_and_negative_heights_survive() {
 #[test]
 fn the_reader_refuses_what_does_not_fit() {
     let r = sample_region();
-    let bytes = crate::encode(&r, b"stamp");
-    assert!(crate::decode(&bytes, b"other").is_err());
+    let bytes = crate::encode(&r, b"stamp", crate::ScanStart::Top);
+    assert!(crate::decode(&bytes, b"other", crate::ScanStart::Top).is_err());
     let mut bad = bytes.clone();
     bad[6] ^= 1; // the version
-    assert!(crate::decode(&bad, b"stamp").is_err());
+    assert!(crate::decode(&bad, b"stamp", crate::ScanStart::Top).is_err());
     let mut bad = bytes.clone();
     bad[0] = b'X'; // the magic
-    assert!(crate::decode(&bad, b"stamp").is_err());
+    assert!(crate::decode(&bad, b"stamp", crate::ScanStart::Top).is_err());
     for at in [bytes.len() - 1, bytes.len() / 2, bytes.len() - 20] {
         let mut bad = bytes.clone();
         bad[at] ^= 0x10;
-        assert!(crate::decode(&bad, b"stamp").is_err(), "byte {at}");
+        assert!(
+            crate::decode(&bad, b"stamp", crate::ScanStart::Top).is_err(),
+            "byte {at}"
+        );
     }
-    assert!(crate::decode(&bytes[..bytes.len() - 1], b"stamp").is_err());
+    assert!(crate::decode(&bytes[..bytes.len() - 1], b"stamp", crate::ScanStart::Top).is_err());
 }
 
 #[test]
 fn two_writes_give_the_same_bytes() {
-    let a = crate::encode(&sample_region(), b"stamp");
-    let b = crate::encode(&sample_region(), b"stamp");
+    let a = crate::encode(&sample_region(), b"stamp", crate::ScanStart::Top);
+    let b = crate::encode(&sample_region(), b"stamp", crate::ScanStart::Top);
     assert_eq!(a, b);
 }
 
@@ -464,10 +481,10 @@ fn two_writes_give_the_same_bytes() {
 fn a_file_with_another_stamp_is_scanned_again() {
     let dir = std::env::temp_dir().join(format!("chunkray-cache-test-{}", std::process::id()));
     let r = sample_region();
-    let cache = crate::RegionCache::new(&dir, b"one".to_vec());
+    let cache = crate::RegionCache::new(&dir, b"one".to_vec(), crate::ScanStart::Top);
     cache.store(Dimension::Overworld, &r).unwrap();
     assert!(cache.load(Dimension::Overworld, r.region).is_some());
-    let other = crate::RegionCache::new(&dir, b"two".to_vec());
+    let other = crate::RegionCache::new(&dir, b"two".to_vec(), crate::ScanStart::Top);
     assert!(other.load(Dimension::Overworld, r.region).is_none());
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -665,6 +682,7 @@ fn shaded_draw(shade: Option<crate::ShadeOptions>) -> Vec<u8> {
         shade,
         biome_colours: false,
         column_tints: false,
+        start: crate::ScanStart::Top,
     };
     let mut models = TestModels::new();
     crate::draw_flat(&w, &request, &mut models, None)
@@ -698,7 +716,16 @@ fn a_column_has_the_biome_of_its_highest_cell() {
     let mut models = TestModels::new();
     models.biomes = Some(HeightBiomes);
     let mut table = ClassTable::new();
-    let r = scan_region(&w, Dimension::Overworld, 0, 0, &mut models, &mut table).unwrap();
+    let r = scan_region(
+        &w,
+        Dimension::Overworld,
+        crate::ScanStart::Top,
+        0,
+        0,
+        &mut models,
+        &mut table,
+    )
+    .unwrap();
     assert_eq!(r.biome(1, 1), Some(5));
     assert_eq!(r.biome(2, 1), Some(9));
     // No cell at all, and a chunk without biomes: none.
@@ -707,8 +734,87 @@ fn a_column_has_the_biome_of_its_highest_cell() {
     let (plain, _) = scan(&w);
     assert_eq!(plain.biome(1, 1), None);
     // The cache keeps it, and the checksum sees it.
-    let back = crate::decode(&crate::encode(&r, b"s"), b"s").unwrap();
+    let back = crate::decode(
+        &crate::encode(&r, b"s", crate::ScanStart::Top),
+        b"s",
+        crate::ScanStart::Top,
+    )
+    .unwrap();
     assert_eq!(back.biomes, r.biomes);
     assert_eq!(back.checksum(), r.checksum());
     assert_ne!(plain.checksum(), r.checksum());
+}
+
+/// Column (1, 1): a roof at y 20 over a floor at y 5. Column (2, 2): solid from y 0 to 31.
+fn roofed() -> Blocks {
+    let mut w = Blocks::default();
+    w.put(1, 20, 1, "stone");
+    w.put(1, 5, 1, "stone");
+    for y in 0..32 {
+        w.put(2, y, 2, "stone");
+    }
+    w
+}
+
+fn scan_from(w: &Blocks, start: crate::ScanStart) -> RegionColumns {
+    let mut models = TestModels::new();
+    let mut table = ClassTable::new();
+    scan_region(
+        w,
+        Dimension::Overworld,
+        start,
+        0,
+        0,
+        &mut models,
+        &mut table,
+    )
+    .unwrap()
+}
+
+#[test]
+fn under_a_roof_the_floor_shows() {
+    let w = roofed();
+    let top = scan_from(&w, crate::ScanStart::Top);
+    assert_eq!(names(&top, 1, 1), vec![("stone".to_string(), 20)]);
+    let under = scan_from(&w, crate::ScanStart::UnderRoof);
+    assert_eq!(names(&under, 1, 1), vec![("stone".to_string(), 5)]);
+    // Solid to the bottom: no air below a block, so the column is empty.
+    assert!(under.column(2, 2).is_empty());
+    assert_eq!(names(&top, 2, 2), vec![("stone".to_string(), 31)]);
+}
+
+#[test]
+fn a_cut_skips_what_is_above_it() {
+    let w = roofed();
+    let cut = scan_from(&w, crate::ScanStart::Cut(10));
+    assert_eq!(names(&cut, 1, 1), vec![("stone".to_string(), 5)]);
+    assert_eq!(names(&cut, 2, 2), vec![("stone".to_string(), 10)]);
+    // The cell at the cut is kept.
+    let at = scan_from(&w, crate::ScanStart::Cut(20));
+    assert_eq!(names(&at, 1, 1), vec![("stone".to_string(), 20)]);
+}
+
+#[test]
+fn the_cache_refuses_a_file_of_another_start_rule() {
+    use crate::ScanStart::{Cut, Top, UnderRoof};
+    let r = sample_region();
+    let bytes = crate::encode(&r, b"s", UnderRoof);
+    assert!(crate::decode(&bytes, b"s", UnderRoof).is_ok());
+    assert!(crate::decode(&bytes, b"s", Top).is_err());
+    let cut = crate::encode(&r, b"s", Cut(60));
+    assert!(crate::decode(&cut, b"s", Cut(60)).is_ok());
+    assert!(crate::decode(&cut, b"s", Cut(61)).is_err());
+    // A cut has a folder of its own.
+    let c = crate::RegionCache::new("x", b"s".to_vec(), Cut(60));
+    let t = crate::RegionCache::new("x", b"s".to_vec(), Top);
+    let region = world::RegionPos { x: 0, z: 0 };
+    assert_ne!(
+        c.path(Dimension::Nether, region),
+        t.path(Dimension::Nether, region)
+    );
+    assert!(
+        c.path(Dimension::Nether, region)
+            .to_string_lossy()
+            .contains("nether-top60")
+    );
 }

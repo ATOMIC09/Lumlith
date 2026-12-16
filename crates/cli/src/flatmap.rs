@@ -30,6 +30,8 @@ pub struct Request {
     /// One flat colour per biome id.
     pub biome_colours: bool,
     pub dim: Dimension,
+    /// Where each column scan starts.
+    pub start: map::ScanStart,
     /// The block area (x0, z0, x1, z1), max exclusive; `None` for the whole dimension.
     pub area: Option<[i32; 4]>,
     pub blocks_per_pixel: usize,
@@ -103,11 +105,12 @@ pub fn run(
     }
     // A source without a stamp cannot say when its data changed: no cache.
     let cache = match (&request.cache_dir, source.stamp()) {
-        (Some(dir), Some(stamp)) => Some(RegionCache::new(dir.clone(), stamp)),
+        (Some(dir), Some(stamp)) => Some(RegionCache::new(dir.clone(), stamp, request.start)),
         _ => None,
     };
     let draw = FlatRequest {
         dim: request.dim,
+        start: request.start,
         area,
         blocks_per_pixel: request.blocks_per_pixel,
         pixels_per_block: request.pixels_per_block,

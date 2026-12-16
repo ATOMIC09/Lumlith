@@ -18,6 +18,8 @@ pub struct Request {
     pub region: Option<[i32; 2]>,
     /// Block columns (x, z) to print.
     pub probes: Vec<[i32; 2]>,
+    /// Where each column scan starts.
+    pub start: map::ScanStart,
     pub threads: Option<usize>,
 }
 
@@ -53,8 +55,16 @@ pub fn run(
         let mut checksum = 0xcbf2_9ce4_8422_2325u64;
         let mut kept: Vec<RegionColumns> = Vec::new();
         for r in &regions {
-            let columns = map::scan_region(source, dim, r.x, r.z, &mut models, &mut table)
-                .map_err(|e| e.to_string())?;
+            let columns = map::scan_region(
+                source,
+                dim,
+                request.start,
+                r.x,
+                r.z,
+                &mut models,
+                &mut table,
+            )
+            .map_err(|e| e.to_string())?;
             total.add(&columns.stats);
             checksum = fnv(checksum, &columns.checksum().to_le_bytes());
             if probes.iter().any(|p| {
