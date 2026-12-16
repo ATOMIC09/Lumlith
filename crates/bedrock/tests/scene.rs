@@ -60,7 +60,7 @@ fn four_chunks_cells_match_read_chunk() {
     let world = BedrockWorld::open(&data.join("4-chunks")).unwrap();
     let bbox = RenderBox::new(Dimension::Overworld, [-128, -64, -128], [240, -16, 352]).unwrap();
     let mut recorder = Recorder {
-        rules: BedrockRules,
+        rules: BedrockRules::default(),
         ids: HashMap::new(),
         keys: Vec::new(),
     };

@@ -316,7 +316,17 @@ pub fn build_model(stack: &PackStack, state: &BlockState) -> (Family, Model) {
 
 /// The family and model of a state in the context `ctx` of [`context_of`].
 pub fn build_model_in(stack: &PackStack, state: &BlockState, ctx: u32) -> (Family, Model) {
-    let built = build_in(&|name| block_entry(stack, name), state, ctx);
+    build_model_in_with(stack, state, ctx, WaterRule::default())
+}
+
+/// Like [`build_model_in`], reading the water corners of `ctx` by `rule`.
+pub fn build_model_in_with(
+    stack: &PackStack,
+    state: &BlockState,
+    ctx: u32,
+    rule: WaterRule,
+) -> (Family, Model) {
+    let built = build_in_with(&|name| block_entry(stack, name), state, ctx, rule);
     (built.family, built.model)
 }
 
@@ -335,7 +345,17 @@ pub fn build_in(
     state: &BlockState,
     ctx: u32,
 ) -> Built {
-    let mut built = build_plain(resolve, state, ctx);
+    build_in_with(resolve, state, ctx, WaterRule::default())
+}
+
+/// Like [`build_in`], reading the water corners of `ctx` by `rule`.
+pub fn build_in_with(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    state: &BlockState,
+    ctx: u32,
+    rule: WaterRule,
+) -> Built {
+    let mut built = build_plain(resolve, state, ctx, rule);
     // A state that gives light makes all parts of its real model emit (a fallback never does).
     let level = crate::light::light_level(state);
     if level > 0 && !built.model.fallback {
@@ -351,6 +371,7 @@ fn build_plain(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     state: &BlockState,
     ctx: u32,
+    rule: WaterRule,
 ) -> Built {
     let name = short_name(&state.name);
     let ok = |family, model| Built {
@@ -387,12 +408,14 @@ fn build_plain(
                 },
             }
         }
-        Family::Liquid | Family::SnowLayer | Family::Carpet => {
-            shaped(family, shaped_model(resolve, name, family, state, ctx))
-        }
-        Family::Special if matches!(name, "farmland" | "grass_path") => {
-            shaped(family, shaped_model(resolve, name, family, state, ctx))
-        }
+        Family::Liquid | Family::SnowLayer | Family::Carpet => shaped(
+            family,
+            shaped_model(resolve, name, family, state, ctx, rule),
+        ),
+        Family::Special if matches!(name, "farmland" | "grass_path") => shaped(
+            family,
+            shaped_model(resolve, name, family, state, ctx, rule),
+        ),
         Family::Slab => match upgrade_slab(state) {
             Some(slab) => shaped(family, slab_model(resolve, &slab)),
             // An old name or type that has no new name stays fallback; it is not a texture error.
@@ -609,6 +632,7 @@ fn shaped_model(
     family: Family,
     state: &BlockState,
     ctx: u32,
+    rule: WaterRule,
 ) -> Option<Model> {
     let opaque = Material::plain(Opacity::Opaque);
     let own_culls = Face::ALL.map(Some);
@@ -668,7 +692,7 @@ fn shaped_model(
                 });
                 model.parts.push(Part {
                     shape: Shape::Liquid {
-                        heights: water_corner_heights(ctx),
+                        heights: water_corner_heights_with(rule, ctx),
                         faces,
                     },
                     material: part.material,
@@ -782,11 +806,87 @@ fn cell_water_level(cell: Cell<'_>) -> Option<u32> {
     cell.iter().flatten().find_map(|s| water_level(s))
 }
 
+/// How the four top corners of a water cell are worked out from the water around them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WaterRule {
+    /// The mean level of the water cells around the corner; 16 when one has water above it.
+    #[default]
+    Shared,
+    /// The cell's own height counts twice with the others around the corner; 16 when one has
+    /// water above it.
+    OwnWeighted,
+    /// A corner only goes down: the mean of the cell and the lower cells around it.
+    Tilt,
+    /// Like `Shared`, but water above a cell never raises the corner.
+    NoRaise,
+}
+
+impl WaterRule {
+    /// The names `--water-rule` accepts, in the order of the variants.
+    pub const NAMES: [&'static str; 4] = ["shared", "own-weighted", "tilt", "no-raise"];
+
+    /// The rule with this name, if there is one.
+    pub fn from_name(name: &str) -> Option<WaterRule> {
+        match name {
+            "shared" => Some(WaterRule::Shared),
+            "own-weighted" => Some(WaterRule::OwnWeighted),
+            "tilt" => Some(WaterRule::Tilt),
+            "no-raise" => Some(WaterRule::NoRaise),
+            _ => None,
+        }
+    }
+}
+
+/// `num / den` rounded to the nearest integer.
+fn round_div(num: u32, den: u32) -> u32 {
+    (2 * num + den) / (2 * den)
+}
+
+/// The height of a corner in ninths of 1/16 block (0 to 144) under a rule other than `Shared`.
+/// `corner` holds the cells around it: the cell itself first, then the others, each with its
+/// level and whether it has water above it; cells without water are `None`.
+fn corner_ninths(rule: WaterRule, own: u32, corner: [Option<(u32, bool)>; 4]) -> u32 {
+    let own_h = 16 * own;
+    let others = || corner[1..].iter().flatten();
+    match rule {
+        WaterRule::OwnWeighted => {
+            if corner.iter().flatten().any(|c| c.1) {
+                144
+            } else {
+                let sum: u32 = others().map(|c| 16 * c.0).sum();
+                round_div(2 * own_h + sum, 2 + others().count() as u32)
+            }
+        }
+        WaterRule::Tilt => {
+            // Water above a cell makes it a full one, which is never lower.
+            let lower: Vec<u32> = others()
+                .map(|&(level, above)| if above { 144 } else { 16 * level })
+                .filter(|&h| h < own_h)
+                .collect();
+            if lower.is_empty() {
+                own_h
+            } else {
+                round_div(own_h + lower.iter().sum::<u32>(), 1 + lower.len() as u32)
+            }
+        }
+        _ => {
+            let count = corner.iter().flatten().count() as u32;
+            let sum: u32 = corner.iter().flatten().map(|c| 16 * c.0).sum();
+            round_div(sum, count)
+        }
+    }
+}
+
 /// The context of a water state that is not under water: one byte per top corner (north-west,
 /// north-east, south-east, south-west from the low byte up), 0 when the surface is flat at the
-/// cell's own height. Each byte is `(count - 1) << 6 | sum` of the levels of the `count` water
-/// cells around the corner, or 9 when one of them has water above (the corner is at 16).
-fn water_corner_context<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> u32 {
+/// cell's own height. Under `Shared` each byte is `(count - 1) << 6 | sum` of the levels of the
+/// `count` water cells around the corner, or 9 when one of them has water above (the corner is
+/// at 16). Under the other rules each byte is the corner height times 9, rounded (0 to 144).
+fn water_corner_context<'a>(
+    rule: WaterRule,
+    state: &BlockState,
+    lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
+) -> u32 {
     let Some(own) = water_level(state) else {
         return 0;
     };
@@ -815,30 +915,46 @@ fn water_corner_context<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -
     }
     let (mut context, mut flat) = (0u32, true);
     for (i, (sx, sz)) in [(-1, -1), (1, -1), (1, 1), (-1, 1)].into_iter().enumerate() {
-        let (mut sum, mut count, mut raised) = (0u32, 0u32, false);
-        for (dx, dz) in [(0, 0), (sx, 0), (0, sz), (sx, sz)] {
-            let Some((level, above)) = levels[(dz + 1) as usize][(dx + 1) as usize] else {
-                continue;
+        let around = [(0, 0), (sx, 0), (0, sz), (sx, sz)]
+            .map(|(dx, dz)| levels[(dz + 1) as usize][(dx + 1) as usize]);
+        let byte = if rule == WaterRule::Shared {
+            let (mut sum, mut count, mut raised) = (0u32, 0u32, false);
+            for &(level, above) in around.iter().flatten() {
+                sum += level;
+                count += 1;
+                raised |= above;
+            }
+            let (byte, num, den) = if raised {
+                (9, 9, 1)
+            } else {
+                (((count - 1) << 6) | sum, sum, count)
             };
-            sum += level;
-            count += 1;
-            raised |= above;
-        }
-        let (byte, num, den) = if raised {
-            (9, 9, 1)
+            flat &= num == own * den;
+            byte
         } else {
-            (((count - 1) << 6) | sum, sum, count)
+            let byte = corner_ninths(rule, own, around);
+            flat &= byte == 16 * own;
+            byte
         };
-        flat &= num == own * den;
         context |= byte << (8 * i);
     }
     if flat { 0 } else { context }
 }
 
-/// The corner heights (1/16 block) of a water context made by [`water_corner_context`].
+/// The corner heights (1/16 block) of a `Shared` water context made by [`water_corner_context`].
+#[cfg(test)]
 fn water_corner_heights(context: u32) -> [f32; 4] {
+    water_corner_heights_with(WaterRule::Shared, context)
+}
+
+/// The corner heights (1/16 block) of a water context made by [`water_corner_context`] under
+/// `rule`.
+fn water_corner_heights_with(rule: WaterRule, context: u32) -> [f32; 4] {
     std::array::from_fn(|i| {
         let byte = (context >> (8 * i)) & 0xff;
+        if rule != WaterRule::Shared {
+            return byte as f32 / 9.0;
+        }
         let (count, sum) = ((byte >> 6) + 1, byte & 0x3f);
         if sum == 9 && count == 1 {
             16.0
@@ -1339,6 +1455,15 @@ pub fn needs_neighbours(state: &BlockState) -> bool {
 ///
 /// `lookup(dx, dy, dz)` gives the cell at that offset from the state's own cell.
 pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> u32 {
+    context_of_with(WaterRule::default(), state, lookup)
+}
+
+/// Like [`context_of`], working the corners of water out by `rule`.
+pub fn context_of_with<'a>(
+    rule: WaterRule,
+    state: &BlockState,
+    lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
+) -> u32 {
     if !needs_neighbours(state) {
         return 0;
     }
@@ -1348,7 +1473,7 @@ pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell
                 return 0;
             };
             if kind == LiquidKind::Water {
-                return water_corner_context(state, lookup);
+                return water_corner_context(rule, state, lookup);
             }
             if liquid_height(liquid_depth(state)) >= 16.0 {
                 return 0;
@@ -1375,9 +1500,19 @@ pub fn cell_context<'a>(
     layer1: Option<&BlockState>,
     lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
 ) -> Context {
+    cell_context_with(WaterRule::default(), layer0, layer1, lookup)
+}
+
+/// Like [`cell_context`], working the corners of water out by `rule`.
+pub fn cell_context_with<'a>(
+    rule: WaterRule,
+    layer0: &BlockState,
+    layer1: Option<&BlockState>,
+    lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
+) -> Context {
     Context {
-        layer0: context_of(layer0, lookup),
-        layer1: layer1.map_or(0, |s| context_of(s, lookup)),
+        layer0: context_of_with(rule, layer0, lookup),
+        layer1: layer1.map_or(0, |s| context_of_with(rule, s, lookup)),
     }
 }
 
@@ -6452,6 +6587,71 @@ mod tests {
             water_ctx(&source, &[((0, 1, 0), st("water", vec![]))]),
             LIQUID_FULL
         );
+    }
+
+    #[test]
+    fn the_default_water_rule_is_shared() {
+        assert_eq!(WaterRule::default(), WaterRule::Shared);
+        for (name, rule) in WaterRule::NAMES.iter().zip([
+            WaterRule::Shared,
+            WaterRule::OwnWeighted,
+            WaterRule::Tilt,
+            WaterRule::NoRaise,
+        ]) {
+            assert_eq!(WaterRule::from_name(name), Some(rule));
+        }
+        assert_eq!(WaterRule::from_name("other"), None);
+    }
+
+    #[test]
+    fn each_water_rule_gives_its_corner_heights() {
+        // A source (level 8) in the middle, depth 2 (level 6) to the east, falling water with
+        // water above it to the north, stone to the west; the diagonals are empty.
+        let source = water_depth("water", 0);
+        let cells = [
+            ((1, 0, 0), water_depth("flowing_water", 2)),
+            ((0, 0, -1), water_depth("flowing_water", 8)),
+            ((0, 1, -1), st("water", vec![])),
+            ((-1, 0, 0), st("stone", vec![])),
+        ];
+        let mut around = Around(vec![]);
+        for (at, s) in &cells {
+            around = around.with(*at, 0, s.clone());
+        }
+        let heights = |rule| {
+            let ctx = context_of_with(rule, &source, &|x, y, z| around.cell(x, y, z));
+            water_corner_heights_with(rule, ctx)
+        };
+        // Corners are NW, NE, SE, SW. Own height 128/9, east 96/9, north 144/9 (16).
+        let cases = [
+            // Water above the north cell raises both north corners; SE is (8 + 6) / 2 levels.
+            (
+                WaterRule::Shared,
+                [16.0, 16.0, 16.0 * 14.0 / 18.0, 16.0 * 8.0 / 9.0],
+            ),
+            // SE is (2 * 128 + 96) / 3 ninths, rounded.
+            (
+                WaterRule::OwnWeighted,
+                [16.0, 16.0, 117.0 / 9.0, 128.0 / 9.0],
+            ),
+            // Only the east cell is lower: NE and SE are the mean of 128 and 96.
+            (
+                WaterRule::Tilt,
+                [128.0 / 9.0, 112.0 / 9.0, 112.0 / 9.0, 128.0 / 9.0],
+            ),
+            // NW is (8 + 9) / 2 levels, NE (8 + 6 + 9) / 3 levels, rounded to ninths.
+            (
+                WaterRule::NoRaise,
+                [136.0 / 9.0, 123.0 / 9.0, 112.0 / 9.0, 128.0 / 9.0],
+            ),
+        ];
+        for (rule, want) in cases {
+            let got = heights(rule);
+            assert!(
+                got.iter().zip(want).all(|(&g, w)| near(g, w)),
+                "{rule:?}: {got:?} want {want:?}"
+            );
+        }
     }
 
     #[test]
