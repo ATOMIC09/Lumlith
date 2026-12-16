@@ -37,13 +37,14 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - View b and d cameras refitted (decision 57): b eye 33.6 -55.98 208.5, yaw 179.5, pitch 60.75; d eye -1.9 -58.23 102.6, yaw 188, pitch 28.
 - M3 T4 done with two review faults (decision 58): repeaters, comparators, wall torch and lever tilts; 4-chunks fallback 5 states / 56 blocks (beds, sign). Faults: gate `cardinal_direction` is the input side (flip `GATE_OUTPUT_OPPOSITE`); floor lever axis swapped (`up_north_south` swings along x, off leans west).
 - M3 T4b done (decision 59): gate output opposite `cardinal_direction`; floor levers `*_north_south` swing along x. Comparator, repeaters and floor lever match the screenshots. Unproven: `up_east_west` and ceiling lever leans.
+- M3 T5 done (decision 60): beds, chests, standing, wall and hanging signs from entity textures. 4-chunks and test-world fallback 0; views a to f 0 magenta in albedo. Gaps: bed colour and double chests need block entities; sign text later. View e fitted; view f not yet.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M3 T5 beds and signs** (plan.md), after the user's go. 4-chunks fallback left: beds (`direction` 0 and 3, head and foot) and one cherry standing sign; test-world: a chest and a standing sign. Acceptance: 4-chunks and test-world fallback 0 states; views a to f 0 magenta (view e needs a camera fit first, decision 55 method).
+**M3 T6 biome data** (plan.md), after the user's go: decode `Data3D` (check the format on the test data first) into numeric biome ids per cell; `chunkray biomes <world>`. Before path-mode comparisons (T8), fit view f with the decision 55 search.
 
-Cameras: decisions 55 and 57 (a to d fitted; e not yet). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
+Cameras (FOV 104, size 1280 x 618): a 51.7 -56.48 77.1 yaw 175.25 pitch 19.75; b 33.6 -55.98 208.5 yaw 179.5 pitch 60.75; c 18.3 -51.53 209.1 yaw 180.5 pitch 40.5; d -1.9 -58.23 102.6 yaw 188 pitch 28; e 105.6 -58.43 174.0 yaw 183 pitch 16.5; f 37.5 -26.38 228.5 yaw 180 pitch 45 (not fitted). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
 
 Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x and z are below 16 (x = 16 silently reads the next row).
 
@@ -118,4 +119,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T4 repeaters, comparators, tilts | `45bffac` | 4-chunks fallback 5 / 56; big-town 439 / 181,242; magenta only beds; tests, clippy, deny ok; manifests unchanged; two orientation faults found |
 | M3 T4 review | `ffbf2d9` | Decisions 57 and 58 |
 | M3 T4b gate and lever fix | `835182a` | Comparator, repeaters, floor lever match the screenshots at 2560 x 1236; fallback 5 / 56; tests, clippy, deny ok; manifest unchanged |
-| M3 T4b review | this commit | Decision 59 |
+| M3 T4b review | `49c9ab0` | Decision 59 |
+| M3 T5 beds, chests, signs | `cc1de3d` | 4-chunks and test-world fallback 0; big-town 325 / 175,268; bed rule proved by data; views a to f 0 magenta; tests, clippy, deny ok; manifests unchanged |
+| M3 T5 review | this commit | Decision 60 |
