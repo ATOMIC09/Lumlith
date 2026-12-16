@@ -34,14 +34,15 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M3 T2 done: crate `trace` (camera, walk, albedo), `blocks::surface`, `chunkray render`. Views a to f render at 24 to 38 million samples per second, same bytes for any thread count. Game FOV 90 = our vertical FOV 104 (screenshot aligned on its crosshair); fitted pitches b 57, d 26, f 45 (decision 54). Magenta = 4-chunks fallback cubes (T3 to T5).
 - Views a and c fitted by a search (decision 55): a eye 51.7 -56.48 77.1, yaw 175.25, pitch 19.75; c eye 18.3 -51.53 209.1, yaw 180.5, pitch 40.5 (FOV 104). b, d, f keep block-centre eyes (b looks rough); e not fitted.
 - M3 T3 done: families `Piston`, `FacingCube`, `Hopper`; `turn_model` (general box turn); extended piston base from the neighbour context; `chunkray neighbours` pistons table proves the piston `facing_direction` table on big-town (all six values). 4-chunks fallback 30 states / 213 blocks (beds, sign, repeaters, comparators); views a, b, c magenta 3,624 / 38,674 / 52,295. Decision 56.
+- View b and d cameras refitted (decision 57): b eye 33.6 -55.98 208.5, yaw 179.5, pitch 60.75; d eye -1.9 -58.23 102.6, yaw 188, pitch 28.
+- M3 T4 done with two review faults (decision 58): repeaters, comparators, wall torch and lever tilts; 4-chunks fallback 5 states / 56 blocks (beds, sign). Faults: gate `cardinal_direction` is the input side (flip `GATE_OUTPUT_OPPOSITE`); floor lever axis swapped (`up_north_south` swings along x, off leans west).
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M3 T4 repeaters, comparators, tilts** (plan.md), after the user's go. Cameras: decision 55 for a and c; refit b and d with the same search when they are compared.
+**M3 T4b fix gates and floor levers** (decision 58), after the user's go: flip the gate direction constant; floor and ceiling levers: `*_north_south` swing along x, `*_east_west` along z, `up_north_south` off leans west. Check views b and c at 2560 x 1236 beside the screenshots. Then T5 beds and signs.
 
-1. Write the task prompt from `plan.md` and `docs/research/m3-tracer.md`; spawn the `coder` agent (prompts are not shown first, decision 26).
-2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
+Cameras: decisions 55 and 57 (a to d fitted; e not yet). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
 
 Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x and z are below 16 (x = 16 silently reads the next row).
 
@@ -112,4 +113,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T2 camera and albedo | `595e9b4` | Views a to f, 24 to 38 M samples/s; same bytes 1 vs 20 threads; sheets byte-identical; magenta 6,571 to 146,470 (fallback cubes); tests, clippy, deny ok; manifest unchanged |
 | M3 T2 review | `8b75fb1` | Decision 54 (game FOV 90 = vertical 104) |
 | M3 T3 redstone cubes | `a119893` | 4-chunks fallback 30 / 213; big-town 478 / 181,577; piston table proved on big-town; views a to c beside the screenshots; other sheets byte-identical; tests, clippy, deny ok; manifests unchanged |
-| M3 T3 review | this commit | Decisions 55 and 56 |
+| M3 T3 review | `d260585` | Decisions 55 and 56 |
+| M3 T4 repeaters, comparators, tilts | `45bffac` | 4-chunks fallback 5 / 56; big-town 439 / 181,242; magenta only beds; tests, clippy, deny ok; manifests unchanged; two orientation faults found |
+| M3 T4 review | this commit | Decisions 57 and 58 |
