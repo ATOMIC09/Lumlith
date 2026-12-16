@@ -184,8 +184,7 @@ fn radiance(
     key: u64,
 ) -> ([f32; 3], bool, bool) {
     let mut see = false;
-    let mut origin = camera.eye;
-    let mut dir = camera.ray(px, py);
+    let (mut origin, mut dir) = camera.ray_from(px, py);
     let mut skip: Option<Spot> = None;
     let mut throughput = [1f32; 3];
     let mut sum = [0f32; 3];

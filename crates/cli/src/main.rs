@@ -32,7 +32,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -68,6 +68,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --yaw <deg>           render: 0 looks south (+z), 90 west (-x), 180 north (-z), 270 east (+x)
   --pitch <deg>         render: positive looks down
   --fov <deg>           render: the vertical field of view, or the horizontal one with --hfov
+  --ortho <blocks>      render: parallel rays; the image height spans this many blocks (--fov is ignored)
   --size <W>x<H>        render: the image size in pixels
   --mode albedo|path    render: albedo is the texture colour of the first surface, no lighting; path is
                         sunlit diffuse surfaces with sky light, shadows and bounced light
@@ -125,6 +126,8 @@ struct Options {
     fov: Option<f64>,
     /// `--hfov` for `render`.
     hfov: bool,
+    /// `--ortho` for `render`: blocks spanned by the image height.
+    ortho: Option<f64>,
     /// `--size` for `render`: width and height.
     size: Option<(u32, u32)>,
     /// `--mode` for `render`.
@@ -275,6 +278,9 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             }
             "--fov" if command == Command::Render => opts.fov = Some(iter.next()?.parse().ok()?),
             "--hfov" if command == Command::Render => opts.hfov = true,
+            "--ortho" if command == Command::Render => {
+                opts.ortho = Some(iter.next()?.parse().ok()?)
+            }
             "--size" if command == Command::Render => {
                 let (w, h) = iter.next()?.split_once('x')?;
                 opts.size = Some((w.parse().ok()?, h.parse().ok()?));
@@ -366,7 +372,7 @@ fn main() -> ExitCode {
                     && o.camera.is_some()
                     && o.yaw.is_some()
                     && o.pitch.is_some()
-                    && o.fov.is_some()
+                    && (o.fov.is_some() || o.ortho.is_some())
                     && o.size.is_some()
                     && o.mode.is_some() =>
             {
@@ -1041,13 +1047,15 @@ fn neighbours_command(spec: &str, opts: &Options) -> Result<String, String> {
 fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
     let (dim, min, max) = opts.bbox.ok_or("render needs --box")?;
     let (width, height) = opts.size.ok_or("render needs --size")?;
+    // With --ortho the field of view is ignored, so it may be left out.
+    let fov = opts.fov.or(opts.ortho.map(|_| 60.0));
     let (eye, yaw, pitch, fov) = opts
         .camera
         .zip(opts.yaw)
         .zip(opts.pitch)
-        .zip(opts.fov)
+        .zip(fov)
         .map(|(((eye, yaw), pitch), fov)| (eye, yaw, pitch, fov))
-        .ok_or("render needs --camera, --yaw, --pitch and --fov")?;
+        .ok_or("render needs --camera, --yaw, --pitch and --fov (or --ortho)")?;
     let path_mode = match opts.mode.as_deref() {
         Some("albedo") => false,
         Some("path") => true,
@@ -1081,6 +1089,7 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
         horizontal_fov: opts.hfov,
         width,
         height,
+        ortho: opts.ortho,
     };
     camera.validate()?;
     let settings = Settings {

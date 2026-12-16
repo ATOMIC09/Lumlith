@@ -249,8 +249,8 @@ struct Shot {
 /// is left, until a full-coverage surface, 16 partial ones or the end of the box (the rest is
 /// [`SKY`]). The mix is done on sRGB byte values.
 fn shoot(tracer: &Tracer<'_>, camera: &Camera, px: f64, py: f64) -> Shot {
-    let dir = camera.ray(px, py);
-    let (first, skipped) = tracer.trace_counting(camera.eye, dir, None);
+    let (start, dir) = camera.ray_from(px, py);
+    let (first, skipped) = tracer.trace_counting(start, dir, None);
     let see = skipped > 0;
     match first {
         // The ordinary case, with no see-through surface: the first surface's colour.
@@ -274,7 +274,7 @@ fn shoot(tracer: &Tracer<'_>, camera: &Camera, px: f64, py: f64) -> Shot {
     let unit = dir.map(|c| c / len);
     let fallback = first.is_some_and(|h| h.fallback);
     let (mut acc, mut left) = ([0f32; 3], 1.0f32);
-    let (mut origin, mut hit, mut crossed) = (camera.eye, first, 0);
+    let (mut origin, mut hit, mut crossed) = (start, first, 0);
     while let Some(h) = hit {
         if h.coverage >= 1.0 {
             add(&mut acc, left, h.rgb);

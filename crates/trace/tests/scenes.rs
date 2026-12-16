@@ -502,6 +502,7 @@ fn camera(w: u32, h: u32) -> Camera {
         horizontal_fov: false,
         width: w,
         height: h,
+        ortho: None,
     }
 }
 
@@ -556,6 +557,7 @@ fn sky_and_magenta_in_a_render() {
         horizontal_fov: false,
         width: 21,
         height: 21,
+        ortho: None,
     };
     let out = render(&tracer, &cam, &Settings::default()).unwrap();
     let at = |x: usize, y: usize| {
@@ -627,6 +629,7 @@ fn narrow(eye: [f64; 3], yaw: f64, pitch: f64) -> Camera {
         horizontal_fov: false,
         width: 3,
         height: 3,
+        ortho: None,
     }
 }
 
@@ -885,6 +888,7 @@ fn aimed_rays_keep_the_mean_light_of_a_small_emitter() {
         horizontal_fov: false,
         width: 8,
         height: 8,
+        ortho: None,
     };
     let path = PathSettings {
         depth: 3,
@@ -1077,6 +1081,7 @@ fn albedo_mixes_the_surfaces_front_to_back() {
         horizontal_fov: false,
         width: 1,
         height: 1,
+        ortho: None,
     };
     let out = render(&tracer, &cam, &Settings::default()).unwrap();
     // 0.65 of the water, then 0.35 of the blue block behind it.
@@ -1235,4 +1240,38 @@ fn a_part_with_an_index_of_refraction_mirrors_and_one_without_does_not() {
     };
     assert_eq!(render(0.0), render(0.0));
     assert_ne!(render(0.0), render(1.5));
+}
+
+#[test]
+fn an_orthographic_top_view_shows_the_top_texels_one_to_one() {
+    let (scene, registry) = scene_of(
+        &[("coords", [8, 8, 8])],
+        vec![("coords", cube("coords", Opacity::Opaque))],
+        16,
+    );
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    // Straight down, yaw 180 (the top of the image is north), over exactly the one block.
+    let cam = Camera {
+        eye: [8.5, 20.0, 8.5],
+        yaw: 180.0,
+        pitch: 90.0,
+        fov: 60.0,
+        horizontal_fov: false,
+        width: 16,
+        height: 16,
+        ortho: Some(1.0),
+    };
+    let out = render(&tracer, &cam, &Settings::default()).unwrap();
+    let mut differ = 0;
+    for j in 0..16usize {
+        for i in 0..16usize {
+            let want = texel((i as f64 + 0.5) / 16.0, (j as f64 + 0.5) / 16.0);
+            let at = (j * 16 + i) * 3;
+            if out.image.rgb[at..at + 3] != want {
+                differ += 1;
+            }
+        }
+    }
+    assert_eq!(differ, 0);
 }

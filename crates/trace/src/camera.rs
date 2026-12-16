@@ -20,6 +20,8 @@ pub struct Camera {
     pub width: u32,
     /// Image height in pixels.
     pub height: u32,
+    /// When set, parallel rays: the number of blocks the image height spans. `fov` is then ignored.
+    pub ortho: Option<f64>,
 }
 
 fn normalised(v: [f64; 3]) -> [f64; 3] {
@@ -33,7 +35,13 @@ impl Camera {
         if self.width == 0 || self.height == 0 {
             return Err("the image size must be at least 1 x 1".to_string());
         }
-        if !(self.fov > 0.0 && self.fov < 180.0) {
+        if let Some(blocks) = self.ortho {
+            if !(blocks > 0.0 && blocks.is_finite()) {
+                return Err(
+                    "the orthographic height must be a positive number of blocks".to_string(),
+                );
+            }
+        } else if !(self.fov > 0.0 && self.fov < 180.0) {
             return Err("the field of view must be between 0 and 180 degrees".to_string());
         }
         if !self
@@ -67,6 +75,23 @@ impl Camera {
         [-sy * sp, cp, cy * sp]
     }
 
+    /// The origin and unit direction of the camera ray through the point (`px`, `py`), as for
+    /// [`Camera::ray`]. Perspective rays start at the eye; orthographic rays all look along
+    /// `forward()` and start on the plane through the eye, spread over the image.
+    pub fn ray_from(&self, px: f64, py: f64) -> ([f64; 3], [f64; 3]) {
+        let Some(blocks) = self.ortho else {
+            return (self.eye, self.ray(px, py));
+        };
+        let (w, h) = (f64::from(self.width), f64::from(self.height));
+        let half_h = blocks / 2.0;
+        let half_w = half_h * w / h;
+        let x = (px / w * 2.0 - 1.0) * half_w;
+        let y = (1.0 - py / h * 2.0) * half_h;
+        let (r, u) = (self.right(), self.up());
+        let origin = [0, 1, 2].map(|k| self.eye[k] + r[k] * x + u[k] * y);
+        (origin, self.forward())
+    }
+
     /// The unit direction of the ray through the point (`px`, `py`) of the image, in pixels from
     /// the top left corner: pixel (0, 0) has its centre at (0.5, 0.5).
     pub fn ray(&self, px: f64, py: f64) -> [f64; 3] {
@@ -97,6 +122,7 @@ mod tests {
             horizontal_fov: false,
             width: 100,
             height: 100,
+            ortho: None,
         }
     }
 
@@ -160,6 +186,26 @@ mod tests {
         assert!((side[0] / side[2] - 1.0).abs() < 1e-9);
         let top = h.ray(100.0, 0.0);
         assert!((top[1] / top[2] - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn orthographic_rays_are_parallel_and_spread_over_the_image() {
+        let c = Camera {
+            ortho: Some(10.0),
+            eye: [1.0, 2.0, 3.0],
+            ..camera(180.0, 90.0)
+        };
+        let (o, d) = c.ray_from(50.0, 50.0);
+        assert!(near(o, [1.0, 2.0, 3.0]) && near(d, [0.0, -1.0, 0.0]));
+        // Straight down looking north: the top of the image is north, the right is east.
+        let (o, d) = c.ray_from(100.0, 0.0);
+        assert!(near(o, [6.0, 2.0, -2.0]) && near(d, [0.0, -1.0, 0.0]));
+        assert!(near(camera(0.0, 0.0).ray_from(10.0, 20.0).0, [0.0; 3]));
+        let bad = Camera {
+            ortho: Some(0.0),
+            ..c
+        };
+        assert!(bad.validate().is_err());
     }
 
     #[test]
