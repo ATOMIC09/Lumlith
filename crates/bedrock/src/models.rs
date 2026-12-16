@@ -2453,23 +2453,83 @@ fn flat_model(
             Some(one(corners, face))
         }
         "redstone_wire" => {
-            let linked = |key: &str| str_property(state, key).map(|v| v != "none");
-            let sides = (
-                linked("redstone_north"),
-                linked("redstone_south"),
-                linked("redstone_east"),
-                linked("redstone_west"),
-            );
-            let (slot, rotation) = match sides {
-                (Some(true), Some(true), Some(false), Some(false)) => (Face::Down, 0),
-                (Some(false), Some(false), Some(true), Some(true)) => (Face::Down, 90),
-                _ => (Face::Up, 0),
+            // A side is connected when it is `side` or `up`; a missing property counts as none.
+            let state_of = |key: &str| str_property(state, key).unwrap_or("none");
+            let keys = [
+                ("redstone_north", Face::North),
+                ("redstone_south", Face::South),
+                ("redstone_east", Face::East),
+                ("redstone_west", Face::West),
+            ];
+            let linked = |side: Face| {
+                let key = keys.iter().find(|(_, f)| *f == side).map(|(k, _)| *k);
+                key.is_some_and(|k| state_of(k) != "none")
             };
-            let (mut face, _) = flat_face(&entry, slot)?;
-            face.rotation = rotation;
-            let s = int_property(state, "redstone_signal", 0).clamp(0, 15);
-            face.tint = Tint::Fixed(Rgb([(76 + 179 * s / 15) as u8, 0, 0]));
-            Some(one(flat_corners(0.25), face))
+            let (n, s_, e, w) = (
+                linked(Face::North),
+                linked(Face::South),
+                linked(Face::East),
+                linked(Face::West),
+            );
+            let signal = int_property(state, "redstone_signal", 0).clamp(0, 15);
+            let tint = Tint::Fixed(Rgb([(76 + 179 * signal / 15) as u8, 0, 0]));
+            // A flat quad over x0..x1, z0..z1 showing the same region of the image.
+            let flat = |mut face: ModelFace, x: [f32; 2], z: [f32; 2]| {
+                face.uv = [x[0], z[0], x[1], z[1]];
+                let y = 0.25;
+                Shape::Quad {
+                    corners: [
+                        [x[0], y, z[0]],
+                        [x[1], y, z[0]],
+                        [x[1], y, z[1]],
+                        [x[0], y, z[1]],
+                    ],
+                    face,
+                }
+            };
+            let count = [n, s_, e, w].iter().filter(|c| **c).count();
+            let mut shapes: Vec<Shape> = Vec::new();
+            let (mut line, _) = flat_face(&entry, Face::Down)?;
+            line.tint = tint;
+            let (mut cross, _) = flat_face(&entry, Face::Up)?;
+            cross.tint = tint;
+            let whole = [0.0, 16.0];
+            if count == 0 {
+                shapes.push(flat(cross, whole, whole));
+            } else if count == 1 || (count == 2 && n == s_) || (count == 2 && e == w) {
+                // The line image runs east-west at rotation 0.
+                if n || s_ {
+                    line.rotation = 90;
+                }
+                shapes.push(flat(line.clone(), whole, whole));
+            } else {
+                let (lo, hi) = (5.0, 11.0);
+                shapes.push(flat(cross.clone(), [lo, hi], [lo, hi]));
+                if n {
+                    shapes.push(flat(cross.clone(), [lo, hi], [0.0, lo]));
+                }
+                if s_ {
+                    shapes.push(flat(cross.clone(), [lo, hi], [hi, 16.0]));
+                }
+                if w {
+                    shapes.push(flat(cross.clone(), [0.0, lo], [lo, hi]));
+                }
+                if e {
+                    shapes.push(flat(cross.clone(), [hi, 16.0], [lo, hi]));
+                }
+            }
+            // Wire climbing a wall: a vertical line against that side.
+            let mut vertical = line.clone();
+            vertical.rotation = 90;
+            for (key, side) in keys {
+                if state_of(key) == "up" {
+                    shapes.push(Shape::Quad {
+                        corners: side_corners(side, 0.25),
+                        face: vertical.clone(),
+                    });
+                }
+            }
+            Some(model_of(shapes, material))
         }
         "trip_wire" => {
             let (face, _) = flat_face(&entry, Face::Up)?;
@@ -5353,31 +5413,93 @@ mod tests {
         )
     }
 
+    /// The image, rotation, uv and corners of a wire quad.
+    type WireQuad = (String, u16, [f32; 4], [[f32; 3]; 4]);
+
+    /// The quads of a wire.
+    fn wire_quads(b: &Built) -> Vec<WireQuad> {
+        b.model
+            .parts
+            .iter()
+            .map(|p| {
+                let f = quad_face(p);
+                (
+                    f.image.trim_start_matches("textures/blocks/").to_string(),
+                    f.rotation,
+                    f.uv,
+                    quad_corners(p),
+                )
+            })
+            .collect()
+    }
+
     #[test]
-    fn redstone_line_and_cross() {
-        let line = wire(["side", "side", "none", "none"], 0);
-        assert_eq!(line.family, Family::FlatCover);
-        assert_eq!(image_of(&line), ("line".to_string(), 0));
-        let c = quad_corners(&line.model.parts[0]);
-        assert!(c.iter().all(|c| c[1] == 0.25));
-        assert_eq!(
-            image_of(&wire(["none", "none", "side", "up"], 0)),
-            ("line".to_string(), 90)
+    fn redstone_straight_lines() {
+        let ns = wire(["side", "side", "none", "none"], 0);
+        assert_eq!(ns.family, Family::FlatCover);
+        assert_eq!(ns.model.parts.len(), 1);
+        assert_eq!(image_of(&ns), ("line".to_string(), 90));
+        assert!(
+            quad_corners(&ns.model.parts[0])
+                .iter()
+                .all(|c| c[1] == 0.25)
         );
-        // Anything else is the cross: all four, one side only, a corner, none.
-        for sides in [
-            ["side", "side", "side", "side"],
-            ["side", "none", "none", "none"],
-            ["side", "none", "none", "side"],
-            ["none", "none", "none", "none"],
-            ["side", "side", "side", "none"],
-        ] {
-            assert_eq!(
-                image_of(&wire(sides, 0)),
-                ("cross".to_string(), 0),
-                "{sides:?}"
-            );
+        let ew = wire(["none", "none", "side", "side"], 0);
+        assert_eq!(image_of(&ew), ("line".to_string(), 0));
+        // One side: the line along that axis through the whole cell.
+        let one = wire(["none", "none", "none", "side"], 0);
+        assert_eq!(one.model.parts.len(), 1);
+        assert_eq!(image_of(&one), ("line".to_string(), 0));
+        assert_eq!(image_of(&wire(["side", "none", "none", "none"], 0)).1, 90);
+    }
+
+    #[test]
+    fn redstone_cross_when_alone_or_all_four() {
+        for sides in [["none"; 4], ["side"; 4]] {
+            let b = wire(sides, 0);
+            let q = wire_quads(&b);
+            if sides[0] == "none" {
+                assert_eq!(q.len(), 1);
+                assert_eq!((q[0].0.as_str(), q[0].1), ("cross", 0));
+                assert_eq!(q[0].2, [0.0, 0.0, 16.0, 16.0]);
+            } else {
+                // Centre plus four arms.
+                assert_eq!(q.len(), 5);
+                assert!(q.iter().all(|x| x.0 == "cross" && x.1 == 0));
+            }
         }
+    }
+
+    #[test]
+    fn redstone_corner_has_two_arms() {
+        let b = wire(["side", "none", "side", "none"], 0);
+        let q = wire_quads(&b);
+        assert_eq!(q.len(), 3);
+        // The centre, then the north arm and the east arm.
+        assert_eq!(q[0].2, [5.0, 5.0, 11.0, 11.0]);
+        assert_eq!(q[1].2, [5.0, 0.0, 11.0, 5.0]);
+        assert_eq!(q[1].3[0], [5.0, 0.25, 0.0]);
+        assert_eq!(q[1].3[2], [11.0, 0.25, 5.0]);
+        assert_eq!(q[2].2, [11.0, 5.0, 16.0, 11.0]);
+        assert_eq!(q[2].3[0], [11.0, 0.25, 5.0]);
+        assert_eq!(q[2].3[2], [16.0, 0.25, 11.0]);
+    }
+
+    #[test]
+    fn redstone_up_adds_a_vertical_quad() {
+        let b = wire(["none", "none", "up", "side"], 0);
+        let q = wire_quads(&b);
+        // The flat line, then the vertical one against the east face.
+        assert_eq!(q.len(), 2);
+        assert_eq!((q[0].0.as_str(), q[0].1), ("line", 0));
+        assert_eq!((q[1].0.as_str(), q[1].1), ("line", 90));
+        assert!(q[1].3.iter().all(|c| c[0] == 15.75));
+        let ys: Vec<f32> = q[1].3.iter().map(|c| c[1]).collect();
+        assert!(ys.contains(&0.0) && ys.contains(&16.0));
+        assert_eq!(
+            quad_face(&b.model.parts[1]).tint,
+            quad_face(&b.model.parts[0]).tint
+        );
         // Without the side properties (the old states): the cross.
         let b = build(
             &st(
