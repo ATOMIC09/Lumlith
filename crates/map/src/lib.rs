@@ -3,10 +3,16 @@
 //!
 //! The crate knows no edition. The caller gives the rules and models through [`MapModels`].
 
+mod cache;
+mod draw;
+mod flat;
 mod scan;
 mod store;
 mod table;
 
+pub use cache::{FORMAT_VERSION, RegionCache, decode, encode};
+pub use draw::{Canvas, Top, column_colour, palette_tops};
+pub use flat::{FlatMap, FlatRequest, draw_flat};
 pub use scan::{
     Layer, MapModels, PaletteEntry, RegionColumns, ScanStats, regions_of, scan_region, with_threads,
 };

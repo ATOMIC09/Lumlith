@@ -324,3 +324,135 @@ fn the_bytes_do_not_depend_on_the_threads() {
     assert_eq!(one.layers, four.layers);
     assert!(one.stats.rounds >= 2);
 }
+
+/// A region with water over plants, grass, stone and missing chunks.
+fn sample_region() -> RegionColumns {
+    let mut w = Blocks::default();
+    for x in 0..16 {
+        for z in 0..16 {
+            w.put(
+                x,
+                5 + (x + z) % 4,
+                z,
+                if (x + z) % 3 == 0 { "stone" } else { "grass" },
+            );
+            w.put(
+                x,
+                12,
+                z,
+                ["water", "plant", "glass"][((x * z) % 3) as usize],
+            );
+        }
+    }
+    w.put1(2, 12, 2, "water");
+    scan(&w).0
+}
+
+#[test]
+fn a_region_is_written_and_read_back() {
+    let r = sample_region();
+    let bytes = crate::encode(&r, b"stamp");
+    let back = crate::decode(&bytes, b"stamp").unwrap();
+    assert_eq!(back.checksum(), r.checksum());
+    assert_eq!(back.palette, r.palette);
+    assert_eq!(back.counts, r.counts);
+    assert_eq!(back.missing, r.missing);
+    assert_eq!(back.layers, r.layers);
+    assert_eq!(back.column(2, 2), r.column(2, 2));
+    assert!(back.is_missing(100, 100));
+}
+
+#[test]
+fn properties_and_negative_heights_survive() {
+    use crate::{Layer, PaletteEntry};
+    use world::PropValue;
+    let palette = vec![PaletteEntry {
+        layer0: BlockState::new(
+            "minecraft:test",
+            vec![
+                ("a".to_string(), PropValue::Bool(true)),
+                ("b".to_string(), PropValue::Int(-3)),
+                ("c".to_string(), PropValue::Str("north".to_string())),
+            ],
+        ),
+        layer1: Some(state("water")),
+        ctx: Context {
+            layer0: 7,
+            layer1: u32::MAX,
+        },
+        class: Class::Partial,
+    }];
+    let mut counts = vec![0u8; crate::REGION_COLUMNS];
+    counts[5] = 2;
+    let layers = vec![Layer { palette: 0, y: -60 }, Layer { palette: 0, y: -64 }];
+    let r = RegionColumns::from_parts(
+        world::RegionPos { x: -3, z: 4 },
+        palette,
+        counts,
+        vec![false; crate::REGION_COLUMNS],
+        layers,
+        Default::default(),
+    )
+    .unwrap();
+    let back = crate::decode(&crate::encode(&r, b""), b"").unwrap();
+    assert_eq!(back.checksum(), r.checksum());
+    assert_eq!(back.region, r.region);
+    assert_eq!(back.palette, r.palette);
+}
+
+#[test]
+fn the_reader_refuses_what_does_not_fit() {
+    let r = sample_region();
+    let bytes = crate::encode(&r, b"stamp");
+    assert!(crate::decode(&bytes, b"other").is_err());
+    let mut bad = bytes.clone();
+    bad[6] ^= 1; // the version
+    assert!(crate::decode(&bad, b"stamp").is_err());
+    let mut bad = bytes.clone();
+    bad[0] = b'X'; // the magic
+    assert!(crate::decode(&bad, b"stamp").is_err());
+    for at in [bytes.len() - 1, bytes.len() / 2, bytes.len() - 20] {
+        let mut bad = bytes.clone();
+        bad[at] ^= 0x10;
+        assert!(crate::decode(&bad, b"stamp").is_err(), "byte {at}");
+    }
+    assert!(crate::decode(&bytes[..bytes.len() - 1], b"stamp").is_err());
+}
+
+#[test]
+fn two_writes_give_the_same_bytes() {
+    let a = crate::encode(&sample_region(), b"stamp");
+    let b = crate::encode(&sample_region(), b"stamp");
+    assert_eq!(a, b);
+}
+
+#[test]
+fn a_file_with_another_stamp_is_scanned_again() {
+    let dir = std::env::temp_dir().join(format!("chunkray-cache-test-{}", std::process::id()));
+    let r = sample_region();
+    let cache = crate::RegionCache::new(&dir, b"one".to_vec());
+    cache.store(Dimension::Overworld, &r).unwrap();
+    assert!(cache.load(Dimension::Overworld, r.region).is_some());
+    let other = crate::RegionCache::new(&dir, b"two".to_vec());
+    assert!(other.load(Dimension::Overworld, r.region).is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_column_is_its_layers_over_the_sky() {
+    let mut w = Blocks::default();
+    w.put(1, 5, 1, "stone");
+    let (r, mut table) = scan(&w);
+    let mut models = TestModels::new();
+    let tops =
+        crate::palette_tops(&mut table, &mut models, &r.palette, &mut Default::default()).unwrap();
+    // A floor covers all: its own colour. A column of a missing chunk is black.
+    assert_eq!(crate::column_colour(&r, &tops, 1, 1), tops_colour(&tops[0]));
+    assert_eq!(crate::column_colour(&r, &tops, 100, 100), [0, 0, 0]);
+    // A chunk without blocks shows the sky.
+    assert_eq!(crate::column_colour(&r, &tops, 3, 3), trace::SKY);
+}
+
+fn tops_colour(t: &crate::Top) -> [u8; 3] {
+    t.0.map(|c| c.round() as u8)
+}

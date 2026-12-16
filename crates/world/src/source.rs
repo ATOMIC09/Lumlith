@@ -10,4 +10,8 @@ pub trait WorldSource: Send + Sync {
     fn read_chunk(&self, dim: Dimension, pos: ChunkPos) -> Result<Option<Chunk>, WorldError>;
     /// None when the dimension has no chunks.
     fn bounds(&self, dim: Dimension) -> Result<Option<Bounds>, WorldError>;
+    /// Bytes that change when the world's data changes, for caches; `None` when there are none.
+    fn stamp(&self) -> Option<Vec<u8>> {
+        None
+    }
 }

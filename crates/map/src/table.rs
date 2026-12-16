@@ -123,6 +123,8 @@ pub struct ClassTable {
     pub(crate) needs: Vec<bool>,
     pub(crate) entries: HashMap<u128, Entry, KeyBuild>,
     pub(crate) models: HashMap<ModelId, ModelInfo>,
+    /// Per model: the 1 x 1 icon level, the colour it adds and what it leaves uncovered.
+    pub(crate) tops: HashMap<ModelId, ([f32; 3], f32)>,
 }
 
 impl ClassTable {

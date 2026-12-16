@@ -198,6 +198,7 @@ name = "map"
 version = "0.1.0"
 dependencies = [
  "blocks",
+ "flate2",
  "rayon",
  "scene",
  "trace",

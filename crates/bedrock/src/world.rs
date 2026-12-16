@@ -66,6 +66,8 @@ pub struct BedrockWorld {
     db: Db,
     db_stats: DbStats,
     dims: [DimData; 3],
+    /// `db/CURRENT` and the manifest name it holds, read once at open.
+    stamp: Option<Vec<u8>>,
 }
 
 /// Position of a dimension in `DIMENSIONS`.
@@ -84,6 +86,14 @@ fn default_y(dim: Dimension) -> (i32, i32) {
         Dimension::Nether => (0, 128),
         Dimension::End => (0, 256),
     }
+}
+
+/// The contents of the `CURRENT` file followed by the manifest name in it; `None` when unreadable.
+fn read_stamp(path: &Path) -> Option<Vec<u8>> {
+    let mut bytes = std::fs::read(path).ok()?;
+    let name = String::from_utf8_lossy(&bytes).trim().to_string();
+    bytes.extend_from_slice(name.as_bytes());
+    Some(bytes)
 }
 
 impl BedrockWorld {
@@ -118,11 +128,13 @@ impl BedrockWorld {
                 rec.subchunks.sort_by_key(|(i, _)| *i);
             }
         }
+        let stamp = read_stamp(&world_dir.join("db").join("CURRENT"));
         Ok(BedrockWorld {
             level_name: level.level_name,
             db,
             db_stats,
             dims,
+            stamp,
         })
     }
 
@@ -282,6 +294,10 @@ impl BedrockWorld {
 }
 
 impl WorldSource for BedrockWorld {
+    fn stamp(&self) -> Option<Vec<u8>> {
+        self.stamp.clone()
+    }
+
     fn dimensions(&self) -> Vec<Dimension> {
         DIMENSIONS
             .into_iter()

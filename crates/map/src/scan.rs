@@ -114,6 +114,45 @@ pub struct RegionColumns {
 }
 
 impl RegionColumns {
+    /// Builds a region from its parts; `counts` and `missing` have one entry per column and
+    /// `layers` holds the layers of all columns in order. `None` when they do not fit together.
+    pub(crate) fn from_parts(
+        region: RegionPos,
+        palette: Vec<PaletteEntry>,
+        counts: Vec<u8>,
+        missing: Vec<bool>,
+        layers: Vec<Layer>,
+        stats: ScanStats,
+    ) -> Option<RegionColumns> {
+        if counts.len() != REGION_COLUMNS || missing.len() != REGION_COLUMNS {
+            return None;
+        }
+        let mut starts = Vec::with_capacity(REGION_COLUMNS + 1);
+        let mut total = 0u32;
+        for &c in &counts {
+            if usize::from(c) > MAX_LAYERS {
+                return None;
+            }
+            starts.push(total);
+            total += u32::from(c);
+        }
+        starts.push(total);
+        if total as usize != layers.len()
+            || layers.iter().any(|l| l.palette as usize >= palette.len())
+        {
+            return None;
+        }
+        Some(RegionColumns {
+            region,
+            palette,
+            counts,
+            missing,
+            layers,
+            starts,
+            stats,
+        })
+    }
+
     /// The layers of the column at (x, z) inside the region, top first.
     pub fn column(&self, x: usize, z: usize) -> &[Layer] {
         let i = z * REGION_BLOCKS + x;
@@ -508,7 +547,7 @@ pub fn scan_region(
 }
 
 /// Resolves `keys` serially, then the icons of the models that are new.
-fn resolve(
+pub(crate) fn resolve(
     keys: &[u128],
     models: &mut dyn MapModels,
     classes: &mut ClassTable,
@@ -546,6 +585,9 @@ fn resolve(
             classes
                 .models
                 .insert(*id, ModelInfo::new(class_of(icon), media.into_iter()));
+            // The 1 x 1 level is the whole icon in one texel.
+            let top = icon.levels.last().expect("an icon has levels");
+            classes.tops.insert(*id, (top.acc[0], top.left[0]));
         }
     }
     for (key, model) in resolved {
