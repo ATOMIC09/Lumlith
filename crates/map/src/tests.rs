@@ -505,3 +505,156 @@ fn a_partial_layer_over_a_floor_is_drawn_texel_by_texel() {
     crate::column_texels(&r, &looks, 100, 100, 4, &mut out);
     assert!(out[..16].iter().all(|p| *p == [0, 0, 0]));
 }
+
+/// A unit vector towards a sun at compass `azimuth` and `altitude` (degrees).
+fn sun(azimuth: f64, altitude: f64) -> [f64; 3] {
+    trace::sun_at_angles(azimuth, altitude)
+}
+
+/// A grid of 100 x 100 columns at height 10 with its north-west corner at (0, 0).
+fn flat_grid() -> crate::HeightGrid {
+    let mut g = crate::HeightGrid::new(0, 0, 100, 100);
+    for z in 0..100 {
+        for x in 0..100 {
+            g.set(x, z, 10.0);
+        }
+    }
+    g
+}
+
+#[test]
+fn flat_ground_has_factor_one_and_no_shadow() {
+    let g = flat_grid();
+    for (az, alt) in [(315.0, 55.0), (90.0, 20.0), (0.0, 90.0)] {
+        assert_eq!(g.factor(sun(az, alt), 50.5, 50.5), 1.0);
+    }
+    // A column without height is left alone.
+    assert_eq!(g.factor(sun(315.0, 55.0), 500.5, 50.5), 1.0);
+}
+
+#[test]
+fn a_wall_casts_a_shadow_away_from_the_sun() {
+    let mut g = flat_grid();
+    for z in 0..100 {
+        g.set(50, z, 14.0);
+    }
+    // The sun is in the west at 45 degrees: the shadow falls to the east, 4 blocks long.
+    let s = sun(270.0, 45.0);
+    for x in [51.5, 52.5, 53.5] {
+        assert_eq!(g.factor(s, x, 40.5), 0.55, "x {x}");
+    }
+    for x in [54.5, 60.5, 48.5, 20.5] {
+        assert_eq!(g.factor(s, x, 40.5), 1.0, "x {x}");
+    }
+    // The sun in the east: the shadow falls to the west.
+    let s = sun(90.0, 45.0);
+    for x in [46.5, 48.5, 49.5] {
+        assert_eq!(g.factor(s, x, 40.5), 0.55, "x {x}");
+    }
+    assert_eq!(g.factor(s, 45.5, 40.5), 1.0);
+    assert_eq!(g.factor(s, 52.5, 40.5), 1.0);
+}
+
+#[test]
+fn a_slope_toward_the_sun_is_lighter() {
+    let mut g = crate::HeightGrid::new(0, 0, 10, 10);
+    // Rising to the east by half a block per column.
+    for z in 0..10 {
+        for x in 0..10 {
+            g.set(x, z, 10.0 + x as f32 * 0.5);
+        }
+    }
+    // The slope faces west, away from an eastern sun; and toward a western one.
+    let east = g.factor(sun(90.0, 55.0), 5.5, 5.5);
+    let west = g.factor(sun(270.0, 55.0), 5.5, 5.5);
+    assert!(west > 1.0 && east < 1.0, "{west} {east}");
+    assert!((0.75..=1.25).contains(&east) && (0.75..=1.25).contains(&west));
+}
+
+#[test]
+fn a_shadow_crosses_a_region_border() {
+    use std::collections::BTreeMap;
+    let flat = vec![10.0f32; crate::REGION_COLUMNS];
+    let mut wall = flat.clone();
+    // The east region's first column is a wall, 4 blocks higher.
+    for z in 0..crate::REGION_BLOCKS {
+        wall[z * crate::REGION_BLOCKS] = 14.0;
+    }
+    let at = |x, z| world::RegionPos { x, z };
+    let mut heights = BTreeMap::new();
+    heights.insert(at(0, 0), flat.clone());
+    let alone = crate::HeightGrid::around(at(0, 0), &heights);
+    heights.insert(at(1, 0), wall);
+    let grid = crate::HeightGrid::around(at(0, 0), &heights);
+    // The sun is in the east, at 45 degrees.
+    let s = sun(90.0, 45.0);
+    assert_eq!(alone.factor(s, 511.5, 100.5), 1.0);
+    for x in [511.5, 510.5, 509.5] {
+        assert_eq!(grid.factor(s, x, 100.5), 0.55, "x {x}");
+    }
+    assert_eq!(grid.factor(s, 100.5, 100.5), 1.0);
+    // The neighbours across the north border are read too.
+    heights.insert(at(0, -1), vec![10.0; crate::REGION_COLUMNS]);
+    let grid = crate::HeightGrid::around(at(0, 0), &heights);
+    assert_eq!(grid.get(10, -1), 10.0);
+    assert!(!crate::has_height(grid.get(10, -40)));
+}
+
+#[test]
+fn water_depth_one_is_unchanged_and_eight_is_darker() {
+    let (acc, left) = ([40.0f32, 50.0, 90.0], 0.5f32);
+    assert_eq!(crate::water_texel(acc, left, 1), (acc, left));
+    let (deep, deep_left) = crate::water_texel(acc, left, 8);
+    // Over a white background the deep water gives less light.
+    let over = |a: [f32; 3], l: f32| a.map(|c| c + l * 255.0);
+    for (d, s) in over(deep, deep_left).into_iter().zip(over(acc, left)) {
+        assert!(d < s, "{d} {s}");
+    }
+    assert!((crate::water_colour_factor(8) - 0.55).abs() < 1e-6);
+    assert_eq!(crate::water_colour_factor(1), 1.0);
+    // Opaque water keeps its alpha and is only darker.
+    let (c, l) = crate::water_texel([100.0; 3], 0.0, 8);
+    assert_eq!(l, 0.0);
+    assert!((c[0] - 55.0).abs() < 1e-3);
+}
+
+/// Draws chunk (0, 0): a stone floor at y 5 and a stone pillar up to y 9 at (8, 8).
+fn shaded_draw(shade: Option<crate::ShadeOptions>) -> Vec<u8> {
+    let mut w = Blocks::default();
+    for z in 0..16 {
+        for x in 0..16 {
+            w.put(x, 5, z, "stone");
+        }
+    }
+    for y in 6..=9 {
+        w.put(8, y, 8, "stone");
+    }
+    let request = crate::FlatRequest {
+        dim: Dimension::Overworld,
+        area: [0, 0, 16, 16],
+        blocks_per_pixel: 1,
+        pixels_per_block: 1,
+        shade,
+    };
+    let mut models = TestModels::new();
+    crate::draw_flat(&w, &request, &mut models, None)
+        .unwrap()
+        .rgb
+}
+
+#[test]
+fn a_shaded_map_darkens_the_shadow_only() {
+    let plain = shaded_draw(None);
+    let shaded = shaded_draw(Some(crate::ShadeOptions {
+        sun: sun(270.0, 45.0),
+        water_depth: true,
+    }));
+    let px = |img: &[u8], x: usize, z: usize| img[(z * 16 + x) * 3..(z * 16 + x) * 3 + 3].to_vec();
+    // The pillar is 4 blocks above the floor: its shadow covers x 9 to 11 of its row.
+    for x in [9, 10, 11] {
+        assert!(px(&shaded, x, 8)[1] < px(&plain, x, 8)[1], "x {x}");
+    }
+    for (x, z) in [(12, 8), (7, 8), (11, 6), (0, 0), (15, 15)] {
+        assert_eq!(px(&shaded, x, z), px(&plain, x, z), "({x}, {z})");
+    }
+}

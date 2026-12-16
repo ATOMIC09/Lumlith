@@ -582,9 +582,8 @@ pub(crate) fn resolve(
                 .iter()
                 .map(|p| p.material.medium)
                 .collect::<Vec<_>>();
-            classes
-                .models
-                .insert(*id, ModelInfo::new(class_of(icon), media.into_iter()));
+            let info = ModelInfo::new(class_of(icon), media.into_iter());
+            classes.models.insert(*id, info);
             // The 1 x 1 level is the whole icon in one texel.
             let top = icon.levels.last().expect("an icon has levels");
             classes.tops.insert(*id, (top.acc[0], top.left[0]));
@@ -594,6 +593,9 @@ pub(crate) fn resolve(
                     levels: icon.levels.clone(),
                     fallback: icon.fallback,
                     tilted: icon.tilted,
+                    top: icon.top,
+                    cover: icon.cover,
+                    water: info.is_water(),
                 }),
             );
         }

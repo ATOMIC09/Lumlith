@@ -32,6 +32,12 @@ pub struct Look {
     pub fallback: bool,
     /// The icon was made with the tilted rays.
     pub tilted: bool,
+    /// The icon's highest straight-down hit, in cell units above the cell floor.
+    pub top: f32,
+    /// The mean coverage of the icon's level 0.
+    pub cover: f32,
+    /// Every part of the model holds water.
+    pub water: bool,
 }
 
 impl Look {
@@ -109,6 +115,11 @@ pub(crate) struct ModelInfo {
 }
 
 impl ModelInfo {
+    /// True when every part of the model holds water.
+    pub fn is_water(&self) -> bool {
+        self.all == medium_bit(Medium::Water)
+    }
+
     /// The info of a model made of parts with these media, with its class.
     pub fn new(class: Class, media: impl Iterator<Item = Medium>) -> ModelInfo {
         let (mut some, mut all, mut any) = (0u8, 3u8, false);

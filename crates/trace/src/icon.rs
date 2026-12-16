@@ -55,6 +55,12 @@ pub struct Icon {
     pub fallback: bool,
     /// True when the icon was made with the tilted rays because straight down saw nothing.
     pub tilted: bool,
+    /// The highest point, in cell units above the cell's floor, that a straight-down ray hits
+    /// with coverage above 0 (0 when nothing is hit). A tilted icon keeps the straight-down
+    /// value, 0.
+    pub top: f32,
+    /// The mean coverage of level 0 (1 minus the mean of `left`); 0 for a tilted icon.
+    pub cover: f32,
 }
 
 /// The mean of each 2 x 2 block of `level`.
@@ -89,13 +95,16 @@ fn halve(level: &IconLevel) -> IconLevel {
 
 /// Shoots one ray per texel of level 0: straight down, or along [`TILT`] when `tilted`. Each ray
 /// passes through the texel centre on the cell's top plane y = 1.
-fn shoot_level(tracer: &Tracer<'_>, tilted: bool) -> (IconLevel, bool) {
+///
+/// Also returns the highest first hit above the cell floor (straight down only, else 0).
+fn shoot_level(tracer: &Tracer<'_>, tilted: bool) -> (IconLevel, bool, f32) {
     let dir = if tilted { TILT } else { [0.0, -1.0, 0.0] };
     let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
     let unit = dir.map(|c| c / len);
     let mut acc = Vec::with_capacity(SIDE * SIDE);
     let mut left = Vec::with_capacity(SIDE * SIDE);
     let mut fallback = false;
+    let mut top = 0f64;
     for j in 0..SIDE {
         for i in 0..SIDE {
             let centre = [(i as f64 + 0.5) / 16.0, 1.0, (j as f64 + 0.5) / 16.0];
@@ -110,6 +119,12 @@ fn shoot_level(tracer: &Tracer<'_>, tilted: bool) -> (IconLevel, bool) {
             acc.push(a);
             left.push(l);
             fallback |= f;
+            if !tilted && l < 1.0 {
+                // The ray's first hit; it falls from y = start[1] along a unit vector.
+                if let (Some(hit), _) = tracer.trace_counting(start, unit, None) {
+                    top = top.max(start[1] + unit[1] * hit.t);
+                }
+            }
         }
     }
     (
@@ -119,6 +134,7 @@ fn shoot_level(tracer: &Tracer<'_>, tilted: bool) -> (IconLevel, bool) {
             left,
         },
         fallback,
+        top as f32,
     )
 }
 
@@ -129,11 +145,12 @@ pub fn make_icon(registry: &Registry, atlas: &Atlas, tints: &TintColours, model:
     let scene = Scene::single(model);
     let tracer = Tracer::new(&scene, registry, atlas, tints);
     let is_empty = |l: &IconLevel| l.left.iter().all(|&v| v == 1.0);
-    let (mut level, mut fallback) = shoot_level(&tracer, false);
+    let (mut level, mut fallback, top) = shoot_level(&tracer, false);
+    let cover = 1.0 - level.left.iter().sum::<f32>() / level.left.len() as f32;
     let mut empty = is_empty(&level);
     let mut tilted = false;
     if empty {
-        let (t, f) = shoot_level(&tracer, true);
+        let (t, f, _) = shoot_level(&tracer, true);
         if !is_empty(&t) {
             (level, fallback, empty, tilted) = (t, f, false, true);
         }
@@ -150,6 +167,8 @@ pub fn make_icon(registry: &Registry, atlas: &Atlas, tints: &TintColours, model:
         floor,
         fallback,
         tilted,
+        top,
+        cover,
     }
 }
 
@@ -189,6 +208,7 @@ mod tests {
         assert!(top.acc.iter().all(|a| *a == [10.0, 200.0, 30.0]));
         assert!(top.left.iter().all(|&l| l == 0.0));
         assert_eq!(icon.levels[4].size, 1);
+        assert!((icon.top - 1.0).abs() < 1e-5 && icon.cover == 1.0);
     }
 
     #[test]
@@ -201,6 +221,7 @@ mod tests {
         let icon = make_icon(&r, &atlas(), &TintColours::default(), id);
         assert!(icon.tilted && !icon.empty && !icon.floor);
         assert!(icon.levels[0].left.iter().any(|&l| l < 1.0));
+        assert_eq!((icon.top, icon.cover), (0.0, 0.0));
     }
 
     #[test]

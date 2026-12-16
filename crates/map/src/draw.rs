@@ -6,7 +6,8 @@ use rayon::prelude::*;
 use trace::SKY;
 use world::WorldError;
 
-use crate::scan::{MapModels, PaletteEntry, RegionColumns, ScanStats, resolve};
+use crate::scan::{Layer, MapModels, PaletteEntry, RegionColumns, ScanStats, resolve};
+use crate::shade::{HeightGrid, ShadeOptions, water_texel};
 use crate::table::{ClassTable, Look, pack};
 use crate::{REGION_BLOCKS, REGION_COLUMNS};
 
@@ -88,6 +89,9 @@ pub fn flag_columns(region: &RegionColumns, looks: &[Arc<Look>], area: [i32; 4])
     (fallback, tilted)
 }
 
+/// Fills the texels of the column (x, z) inside a region.
+type ColumnTexels<'a> = dyn Fn(usize, usize, &mut [[u8; 3]]) + Sync + 'a;
+
 /// The `p * p` texels of the column (x, z), row by row from the north-west corner: the layers'
 /// level-`p` texels composited top down, then over the sky. A column without a chunk is black.
 /// `out` has `p * p` places; `p` is 1, 2, 4, 8 or 16.
@@ -144,6 +148,104 @@ pub fn column_colour(region: &RegionColumns, tops: &[Top], x: usize, z: usize) -
         *a += left * f32::from(s);
     }
     acc.map(|c| c.round().clamp(0.0, 255.0) as u8)
+}
+
+/// The layers of a column composited at texel `t` of level `p`, over the sky, not rounded. With
+/// `water_depth`, a water layer is darker and more opaque the deeper it is (the y distance to
+/// the next layer, at most 8).
+fn composite_texel(
+    layers: &[Layer],
+    looks: &[Arc<Look>],
+    p: usize,
+    t: usize,
+    water_depth: bool,
+) -> [f32; 3] {
+    let mut acc = [0f32; 3];
+    let mut left = 1f32;
+    for (i, l) in layers.iter().enumerate() {
+        let look = &looks[l.palette as usize];
+        let level = look.level(p).expect("an icon has the level");
+        let (mut c, mut l_left) = (level.acc[t], level.left[t]);
+        if water_depth && look.water {
+            let d = layers.get(i + 1).map_or(8, |n| (l.y - n.y).clamp(1, 8));
+            (c, l_left) = water_texel(c, l_left, d as u32);
+        }
+        for (a, v) in acc.iter_mut().zip(c) {
+            *a += left * v;
+        }
+        left *= l_left;
+    }
+    for (a, s) in acc.iter_mut().zip(SKY) {
+        *a += left * f32::from(s);
+    }
+    acc
+}
+
+/// `colour` rounded to bytes and, when `factor` is not 1, multiplied by it in linear light.
+fn lit(colour: [f32; 3], factor: f32) -> [u8; 3] {
+    let bytes = colour.map(|c| c.round().clamp(0.0, 255.0) as u8);
+    if factor == 1.0 {
+        return bytes;
+    }
+    bytes.map(|b| from_linear(to_linear(b) * factor))
+}
+
+/// Like [`column_texels`], shaded: the water layers by depth (if asked) and every texel by the
+/// light factor at the texel's centre.
+pub fn column_texels_shaded(
+    region: &RegionColumns,
+    looks: &[Arc<Look>],
+    (x, z, p): (usize, usize, usize),
+    grid: &HeightGrid,
+    shade: &ShadeOptions,
+    out: &mut [[u8; 3]],
+) {
+    if region.is_missing(x, z) {
+        out[..p * p].fill([0, 0, 0]);
+        return;
+    }
+    let layers = region.column(x, z);
+    let side = REGION_BLOCKS as i32;
+    let (wx, wz) = (
+        region.region.x * side + x as i32,
+        region.region.z * side + z as i32,
+    );
+    for (t, px) in out[..p * p].iter_mut().enumerate() {
+        let c = composite_texel(layers, looks, p, t, shade.water_depth);
+        let (i, j) = ((t % p) as f64, (t / p) as f64);
+        let step = p as f64;
+        let f = grid.factor(
+            shade.sun,
+            f64::from(wx) + (i + 0.5) / step,
+            f64::from(wz) + (j + 0.5) / step,
+        );
+        *px = lit(c, f);
+    }
+}
+
+/// The shaded colours of all columns of a region, x fastest, each sampled at its centre.
+pub fn region_shaded_colours(
+    region: &RegionColumns,
+    looks: &[Arc<Look>],
+    grid: &HeightGrid,
+    shade: &ShadeOptions,
+) -> Vec<[u8; 3]> {
+    let mut out = vec![[0u8; 3]; REGION_COLUMNS];
+    out.par_chunks_mut(REGION_BLOCKS)
+        .enumerate()
+        .for_each(|(z, row)| {
+            for (x, px) in row.iter_mut().enumerate() {
+                column_texels_shaded(
+                    region,
+                    looks,
+                    (x, z, 1),
+                    grid,
+                    shade,
+                    std::slice::from_mut(px),
+                );
+            }
+        });
+    out
 }
 
 /// The colours of all columns of a region, x fastest.
@@ -238,6 +340,29 @@ impl Canvas {
     /// Draws the part of a region that lies in the area from the icon levels of size `ppb`.
     pub fn paint_textured(&mut self, region: &RegionColumns, looks: &[Arc<Look>]) {
         let p = self.ppb;
+        self.paint_texels(region, &|x, z, out| {
+            column_texels(region, looks, x, z, p, out)
+        });
+    }
+
+    /// Like [`Canvas::paint_textured`], shaded.
+    pub fn paint_textured_shaded(
+        &mut self,
+        region: &RegionColumns,
+        looks: &[Arc<Look>],
+        grid: &HeightGrid,
+        shade: &ShadeOptions,
+    ) {
+        let p = self.ppb;
+        self.paint_texels(region, &|x, z, out| {
+            column_texels_shaded(region, looks, (x, z, p), grid, shade, out);
+        });
+    }
+
+    /// Draws the part of a region in the area; `texels` fills the `p * p` texels of the column
+    /// (x, z) inside the region.
+    fn paint_texels(&mut self, region: &RegionColumns, texels_of: &ColumnTexels<'_>) {
+        let p = self.ppb;
         let [ax0, az0, ax1, az1] = self.area;
         let side = REGION_BLOCKS as i32;
         let (ox, oz) = (region.region.x * side, region.region.z * side);
@@ -258,14 +383,7 @@ impl Canvas {
                 }
                 let mut texels = [[0u8; 3]; 256];
                 for x in x_from..x_to {
-                    column_texels(
-                        region,
-                        looks,
-                        (x - ox) as usize,
-                        (z - oz) as usize,
-                        p,
-                        &mut texels,
-                    );
+                    texels_of((x - ox) as usize, (z - oz) as usize, &mut texels);
                     let px0 = (x - ax0) as usize * p;
                     for j in 0..p {
                         for i in 0..p {
@@ -286,6 +404,23 @@ impl Canvas {
     /// always gives the same bytes.
     pub fn paint(&mut self, region: &RegionColumns, tops: &[Top]) {
         let colours = region_colours(region, tops);
+        self.paint_colours(region, &colours);
+    }
+
+    /// Like [`Canvas::paint`], shaded; the image has one column per pixel or more.
+    pub fn paint_shaded(
+        &mut self,
+        region: &RegionColumns,
+        looks: &[Arc<Look>],
+        grid: &HeightGrid,
+        shade: &ShadeOptions,
+    ) {
+        let colours = region_shaded_colours(region, looks, grid, shade);
+        self.paint_colours(region, &colours);
+    }
+
+    /// Draws the part of a region that lies in the area from its column colours.
+    fn paint_colours(&mut self, region: &RegionColumns, colours: &[[u8; 3]]) {
         let [ax0, az0, ax1, az1] = self.area;
         let (ox, oz) = (
             region.region.x * REGION_BLOCKS as i32,

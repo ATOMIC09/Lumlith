@@ -2,6 +2,9 @@
 
 use std::time::{Duration, Instant};
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use rayon::prelude::*;
 use world::{Dimension, RegionPos, WorldError, WorldSource};
 
@@ -9,7 +12,8 @@ use crate::REGION_BLOCKS;
 use crate::cache::RegionCache;
 use crate::draw::{Canvas, Top, flag_columns, palette_looks};
 use crate::scan::{MapModels, RegionColumns, ScanStats, regions_of, scan_region};
-use crate::table::ClassTable;
+use crate::shade::{HALO, HeightGrid, ShadeOptions, region_heights};
+use crate::table::{ClassTable, Look};
 
 /// Regions read from the cache at once.
 const BATCH: usize = 16;
@@ -25,6 +29,8 @@ pub struct FlatRequest {
     pub blocks_per_pixel: usize,
     /// Pixels per block along each side: 1, 2, 4, 8 or 16; above 1 only with one block per pixel.
     pub pixels_per_block: usize,
+    /// Slope shading, shadows and water depth; `None` for the plain map.
+    pub shade: Option<ShadeOptions>,
 }
 
 /// The image and what it took.
@@ -62,6 +68,9 @@ pub struct FlatMap {
     pub resolve: Duration,
     /// Time to draw.
     pub draw: Duration,
+    /// Time to get the heights of the regions in and around the area (0 without shading); the
+    /// shading itself is part of `draw`.
+    pub shade: Duration,
 }
 
 /// The regions of `dim` that have chunks and touch `area`.
@@ -139,7 +148,68 @@ pub fn draw_flat_visit(
         load: Duration::ZERO,
         resolve: Duration::ZERO,
         draw: Duration::ZERO,
+        shade: Duration::ZERO,
     };
+    // Heights of every region that touches the area and its halo, for slopes and shadows.
+    let mut heights: BTreeMap<RegionPos, Vec<f32>> = BTreeMap::new();
+    // Without a cache a drawn region is kept, so that it is not scanned twice.
+    let mut kept: BTreeMap<RegionPos, (RegionColumns, Vec<Arc<Look>>)> = BTreeMap::new();
+    if request.shade.is_some() {
+        let started = Instant::now();
+        let halo = HALO as i32;
+        let [a, b, c, d] = request.area;
+        let wanted = regions_in(source, dim, [a - halo, b - halo, c + halo, d + halo])?;
+        for batch in wanted.chunks(BATCH) {
+            let t = Instant::now();
+            let loaded: Vec<Option<(RegionColumns, u64)>> = batch
+                .par_iter()
+                .map(|&r| cache.and_then(|c| c.load(dim, r)))
+                .collect();
+            out.load += t.elapsed();
+            for (&r, hit) in batch.iter().zip(loaded) {
+                let keep = cache.is_none() && regions.contains(&r);
+                let columns = match hit {
+                    Some((columns, bytes)) => {
+                        if keep {
+                            out.loaded += 1;
+                            out.cache_bytes += bytes;
+                        }
+                        columns
+                    }
+                    None => {
+                        let t = Instant::now();
+                        let columns = scan_region(source, dim, r.x, r.z, models, &mut classes)?;
+                        out.scan += t.elapsed();
+                        if keep {
+                            out.scanned += 1;
+                        }
+                        if let Some(c) = cache {
+                            let bytes = c
+                                .store(dim, &columns)
+                                .map_err(|e| WorldError::Unsupported(format!("cache: {e}")))?;
+                            if keep {
+                                out.cache_bytes += bytes;
+                            }
+                        }
+                        columns
+                    }
+                };
+                let t = Instant::now();
+                let looks = palette_looks(
+                    &mut classes,
+                    models,
+                    &columns.palette,
+                    &mut Default::default(),
+                )?;
+                out.resolve += t.elapsed();
+                heights.insert(r, region_heights(&columns, &looks));
+                if keep {
+                    kept.insert(r, (columns, looks));
+                }
+            }
+        }
+        out.shade += started.elapsed();
+    }
     for batch in regions.chunks(BATCH) {
         let started = Instant::now();
         let loaded: Vec<Option<(RegionColumns, u64)>> = batch
@@ -148,31 +218,48 @@ pub fn draw_flat_visit(
             .collect();
         out.load += started.elapsed();
         for (&r, hit) in batch.iter().zip(loaded) {
-            let mut stats = ScanStats::default();
-            let columns = match hit {
-                Some((columns, bytes)) => {
-                    out.loaded += 1;
-                    out.cache_bytes += bytes;
-                    columns
-                }
-                None => {
-                    let started = Instant::now();
-                    let columns = scan_region(source, dim, r.x, r.z, models, &mut classes)?;
-                    out.scan += started.elapsed();
-                    out.scanned += 1;
-                    if let Some(c) = cache {
-                        out.cache_bytes += c
-                            .store(dim, &columns)
-                            .map_err(|e| WorldError::Unsupported(format!("cache: {e}")))?;
+            let (columns, looks) = if let Some(k) = kept.remove(&r) {
+                // Got, and counted, when the heights were made.
+                k
+            } else {
+                let columns = match hit {
+                    Some((columns, bytes)) => {
+                        out.loaded += 1;
+                        out.cache_bytes += bytes;
+                        columns
                     }
-                    columns
-                }
+                    None => {
+                        let started = Instant::now();
+                        let columns = scan_region(source, dim, r.x, r.z, models, &mut classes)?;
+                        out.scan += started.elapsed();
+                        out.scanned += 1;
+                        if let Some(c) = cache {
+                            out.cache_bytes += c
+                                .store(dim, &columns)
+                                .map_err(|e| WorldError::Unsupported(format!("cache: {e}")))?;
+                        }
+                        columns
+                    }
+                };
+                let started = Instant::now();
+                let looks = palette_looks(
+                    &mut classes,
+                    models,
+                    &columns.palette,
+                    &mut ScanStats::default(),
+                )?;
+                out.resolve += started.elapsed();
+                (columns, looks)
             };
             let started = Instant::now();
-            let looks = palette_looks(&mut classes, models, &columns.palette, &mut stats)?;
-            out.resolve += started.elapsed();
-            let started = Instant::now();
-            if textured {
+            if let Some(shade) = &request.shade {
+                let grid = HeightGrid::around(r, &heights);
+                if textured {
+                    canvas.paint_textured_shaded(&columns, &looks, &grid, shade);
+                } else {
+                    canvas.paint_shaded(&columns, &looks, &grid, shade);
+                }
+            } else if textured {
                 canvas.paint_textured(&columns, &looks);
             } else {
                 // The 1 x 1 level of each icon is one colour for the whole column.

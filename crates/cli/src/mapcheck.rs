@@ -290,6 +290,7 @@ fn check_area(
         area,
         blocks_per_pixel: 1,
         pixels_per_block: PPB,
+        shade: None,
     };
     let mut regions: Vec<RegionColumns> = Vec::new();
     let drawn = map::with_threads(request.threads, || {

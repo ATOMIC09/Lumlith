@@ -40,7 +40,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--shade] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -100,6 +100,9 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         map: 1, 2, 4, 8 or 16 (default 1)
   --pixels-per-block <n>
                         map: 1, 2, 4, 8 or 16 (default 1); draws the textures; not with --blocks-per-pixel above 1
+  --shade               map: slope shading, sun shadows (up to 32 blocks) and water darkened by depth
+  --no-water-depth      map, with --shade: leave the water as it is
+                        map, with --shade: --sun-azimuth (default 315) and --sun-altitude (default 55) set the sun
   --cache-dir <dir>     map: the region cache folder (default: out/mapcache/<world folder name>)
   --no-cache            map: neither read nor write the cache
                         map writes a PNG (default out/map-<world>-<dim>.png) and prints the cache and time counts
@@ -187,6 +190,10 @@ struct Options {
     cache_dir: Option<PathBuf>,
     /// `--no-cache` for `map`.
     no_cache: bool,
+    /// `--shade` for `map`.
+    shade: bool,
+    /// `--no-water-depth` for `map`.
+    no_water_depth: bool,
     /// `--all` for `map-check`.
     all: bool,
     /// `--worst` for `map-check`.
@@ -371,10 +378,10 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.depth = Some(iter.next()?.parse().ok()?);
             }
             "--time" if command == Command::Render => opts.time = Some(iter.next()?.parse().ok()?),
-            "--sun-azimuth" if command == Command::Render => {
+            "--sun-azimuth" if matches!(command, Command::Render | Command::Map) => {
                 opts.sun_azimuth = Some(iter.next()?.parse().ok()?);
             }
-            "--sun-altitude" if command == Command::Render => {
+            "--sun-altitude" if matches!(command, Command::Render | Command::Map) => {
                 opts.sun_altitude = Some(iter.next()?.parse().ok()?);
             }
             "--exposure" if command == Command::Render => {
@@ -413,6 +420,8 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.cache_dir = Some(PathBuf::from(iter.next()?));
             }
             "--no-cache" if command == Command::Map => opts.no_cache = true,
+            "--shade" if command == Command::Map => opts.shade = true,
+            "--no-water-depth" if command == Command::Map => opts.no_water_depth = true,
             "--all" if command == Command::MapCheck => opts.all = true,
             "--worst" if command == Command::MapCheck => {
                 opts.worst = Some(iter.next()?.parse().ok()?);
@@ -1514,9 +1523,28 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
                 .unwrap_or_else(|| PathBuf::from("out/mapcache").join(&name)),
         )
     };
+    let shade = if opts.shade {
+        let (az, alt) = (
+            opts.sun_azimuth.unwrap_or(315.0),
+            opts.sun_altitude.unwrap_or(55.0),
+        );
+        if !(alt > 0.0 && alt <= 90.0) {
+            return Err("--sun-altitude must be above 0 and at most 90".to_string());
+        }
+        Some(flatmap::Shade {
+            azimuth: az,
+            altitude: alt,
+            water_depth: !opts.no_water_depth,
+        })
+    } else if opts.no_water_depth || opts.sun_azimuth.is_some() || opts.sun_altitude.is_some() {
+        return Err("--sun-azimuth, --sun-altitude and --no-water-depth need --shade".to_string());
+    } else {
+        None
+    };
     let request = flatmap::Request {
         dim,
         area: opts.area,
+        shade,
         blocks_per_pixel: opts.blocks_per_pixel.unwrap_or(1),
         pixels_per_block: opts.pixels_per_block.unwrap_or(1),
         cache_dir,

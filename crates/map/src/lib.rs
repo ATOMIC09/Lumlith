@@ -7,16 +7,22 @@ mod cache;
 mod draw;
 mod flat;
 mod scan;
+mod shade;
 mod store;
 mod table;
 
 pub use cache::{FORMAT_VERSION, RegionCache, decode, encode};
 pub use draw::{
-    Canvas, Top, column_colour, column_texels, flag_columns, palette_looks, palette_tops,
+    Canvas, Top, column_colour, column_texels, column_texels_shaded, flag_columns, palette_looks,
+    palette_tops, region_shaded_colours,
 };
 pub use flat::{FlatMap, FlatRequest, draw_flat, draw_flat_visit};
 pub use scan::{
     Layer, MapModels, PaletteEntry, RegionColumns, ScanStats, regions_of, scan_region, with_threads,
+};
+pub use shade::{
+    HALO, HeightGrid, NO_HEIGHT, ShadeOptions, column_height, has_height, region_heights,
+    water_colour_factor, water_texel,
 };
 pub use table::{Class, ClassTable, Look};
 

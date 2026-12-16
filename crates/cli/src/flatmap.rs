@@ -13,8 +13,19 @@ use world::{Dimension, WorldSource};
 
 use crate::map_models::BedrockMap;
 
+/// The sun and water of a shaded map.
+pub struct Shade {
+    /// Compass degrees: 0 north, 90 east.
+    pub azimuth: f64,
+    /// Degrees above the horizon, above 0 and at most 90.
+    pub altitude: f64,
+    pub water_depth: bool,
+}
+
 /// What to draw.
 pub struct Request {
+    /// `None` for the plain map.
+    pub shade: Option<Shade>,
     pub dim: Dimension,
     /// The block area (x0, z0, x1, z1), max exclusive; `None` for the whole dimension.
     pub area: Option<[i32; 4]>,
@@ -95,6 +106,10 @@ pub fn run(
         area,
         blocks_per_pixel: request.blocks_per_pixel,
         pixels_per_block: request.pixels_per_block,
+        shade: request.shade.as_ref().map(|s| map::ShadeOptions {
+            sun: trace::sun_at_angles(s.azimuth, s.altitude),
+            water_depth: s.water_depth,
+        }),
     };
     let result = map::with_threads(request.threads, || {
         let mut registry = Registry::new();
@@ -128,6 +143,15 @@ pub fn run(
     .unwrap();
     writeln!(text, "blocks_per_pixel  {}", request.blocks_per_pixel).unwrap();
     writeln!(text, "pixels_per_block  {}", request.pixels_per_block).unwrap();
+    if let Some(s) = &request.shade {
+        writeln!(
+            text,
+            "sun  azimuth {} altitude {}  water_depth {}",
+            s.azimuth, s.altitude, s.water_depth
+        )
+        .unwrap();
+        writeln!(text, "shade_s  {:.2}", secs(result.shade)).unwrap();
+    }
     writeln!(text, "regions  {}", result.regions).unwrap();
     writeln!(text, "regions_scanned  {}", result.scanned).unwrap();
     writeln!(text, "regions_loaded  {}", result.loaded).unwrap();
