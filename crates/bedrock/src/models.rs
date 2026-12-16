@@ -3403,12 +3403,23 @@ fn facing_cube_model(
         let (slot, i) = slots[face.index()]?;
         images[face.index()] = Some(image(slot, i)?);
     }
-    let part = placed(
+    let mut part = placed(
         [0.0; 3],
         [16.0; 3],
         |face| images[face.index()].clone(),
         material,
     );
+    // In the game the arrow of the observer image points to the image bottom, and it must point
+    // at the front (north here), so the up and down images are turned half a circle.
+    if name == "observer"
+        && let Shape::Box { faces, .. } = &mut part.shape
+    {
+        for face in [Face::Up, Face::Down] {
+            if let Some(f) = faces[face.index()].as_mut() {
+                f.rotation = 180;
+            }
+        }
+    }
     Some(turn_model(parts_model(vec![part]), &turn))
 }
 
@@ -7987,6 +7998,35 @@ mod redstone_tests {
         let b = built(&obs("south", false), 0);
         let f = boxes(&b)[0].2;
         assert_eq!(f[Face::East.index()].as_ref().unwrap().rotation, 0);
+    }
+
+    #[test]
+    fn observer_arrow_points_to_the_front() {
+        let obs = |facing: &str| {
+            state(
+                "observer",
+                vec![
+                    ("minecraft:facing_direction", st(facing)),
+                    ("powered_bit", PropValue::Bool(false)),
+                ],
+            )
+        };
+        // The game shows the arrow of `observer_top` pointing to the image bottom (its broad
+        // end leads), so the arrow points against the image top.
+        let tip = |f: &[Option<ModelFace>; 6], face: Face| {
+            image_top(face, f[face.index()].as_ref().unwrap().rotation).map(|v| -v)
+        };
+        let b = built(&obs("west"), 0);
+        let f = boxes(&b)[0].2;
+        assert_eq!(tip(f, Face::Up), [-1, 0, 0]);
+        assert_eq!(tip(f, Face::Down), [-1, 0, 0]);
+        let b = built(&obs("down"), 0);
+        let f = boxes(&b)[0].2;
+        assert_eq!(tip(f, Face::South), [0, -1, 0]);
+        assert_eq!(tip(f, Face::North), [0, -1, 0]);
+        let b = built(&obs("north"), 0);
+        let f = boxes(&b)[0].2;
+        assert_eq!(tip(f, Face::Up), [0, 0, -1]);
     }
 
     #[test]
