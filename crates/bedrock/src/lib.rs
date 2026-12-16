@@ -2,6 +2,7 @@
 
 pub mod atlas;
 pub mod attach;
+pub mod biome_names;
 pub mod biomes;
 pub mod blockdata;
 pub mod census;

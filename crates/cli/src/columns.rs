@@ -6,7 +6,7 @@ use std::time::Instant;
 use bedrock::packs::PackStack;
 use blocks::Registry;
 use blocks::surface::TintColours;
-use map::{ClassTable, REGION_BLOCKS, RegionColumns, ScanStats};
+use map::{BiomeSource, ClassTable, REGION_BLOCKS, RegionColumns, ScanStats};
 use world::{Dimension, RegionPos, WorldSource};
 
 use crate::map_models::BedrockMap;
@@ -35,6 +35,7 @@ pub fn run(
     source: &dyn WorldSource,
     stack: &PackStack,
     tints: TintColours,
+    biomes: Option<&dyn BiomeSource>,
     request: &Request,
 ) -> Result<String, String> {
     let started = Instant::now();
@@ -46,7 +47,7 @@ pub fn run(
     let probes = &request.probes;
     let (stats, checksum, kept, table_counts) = map::with_threads(request.threads, || {
         let mut registry = Registry::new();
-        let mut models = BedrockMap::new(stack, &mut registry, tints);
+        let mut models = BedrockMap::new(stack, &mut registry, tints, biomes);
         let mut table = ClassTable::new();
         let mut total = ScanStats::default();
         let mut checksum = 0xcbf2_9ce4_8422_2325u64;
@@ -112,6 +113,15 @@ pub fn run(
         if r.is_missing(x, z) {
             writeln!(text, "{label}  no chunk").unwrap();
             continue;
+        }
+        match r.biome(x, z) {
+            Some(id) => writeln!(
+                text,
+                "  biome {id}  {}",
+                bedrock::biome_names::biome_name(i32::from(id)).unwrap_or("unknown")
+            )
+            .unwrap(),
+            None => writeln!(text, "  biome none").unwrap(),
         }
         let layers = r.column(x, z);
         writeln!(text, "{label}  {} layers", layers.len()).unwrap();

@@ -57,3 +57,23 @@ fn a_chunk_answers_id_at() {
     }
     panic!("no chunk with biomes");
 }
+
+#[test]
+fn every_id_of_big_town_has_a_name() {
+    let Some(data) = data_dir() else {
+        return;
+    };
+    let world = BedrockWorld::open(&data.join("big-town")).unwrap();
+    for dim in [Dimension::Overworld, Dimension::Nether] {
+        let result = census(&world, &[dim]).unwrap();
+        assert_eq!(result.errors, 0, "{dim:?}: {:?}", result.error_messages);
+        assert!(!result.ids.is_empty(), "{dim:?}");
+        for r in &result.ids {
+            assert!(
+                bedrock::biome_names::biome_name(r.id).is_some(),
+                "{dim:?}: id {} has no name",
+                r.id
+            );
+        }
+    }
+}

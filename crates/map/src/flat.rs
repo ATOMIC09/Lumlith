@@ -9,6 +9,7 @@ use rayon::prelude::*;
 use world::{Dimension, RegionPos, WorldError, WorldSource};
 
 use crate::REGION_BLOCKS;
+use crate::biome_map::BiomeCanvas;
 use crate::cache::RegionCache;
 use crate::draw::{Canvas, Top, flag_columns, palette_looks};
 use crate::scan::{MapModels, RegionColumns, ScanStats, regions_of, scan_region};
@@ -31,6 +32,8 @@ pub struct FlatRequest {
     pub pixels_per_block: usize,
     /// Slope shading, shadows and water depth; `None` for the plain map.
     pub shade: Option<ShadeOptions>,
+    /// One flat colour per biome id instead of the blocks; not with shading or textures.
+    pub biome_colours: bool,
 }
 
 /// The image and what it took.
@@ -71,6 +74,9 @@ pub struct FlatMap {
     /// Time to get the heights of the regions in and around the area (0 without shading); the
     /// shading itself is part of `draw`.
     pub shade: Duration,
+    /// With biome colours: the columns of the area per biome id ([`crate::NO_BIOME`] for none),
+    /// most columns first; empty otherwise.
+    pub biome_columns: Vec<(u16, u64)>,
 }
 
 /// The regions of `dim` that have chunks and touch `area`.
@@ -96,6 +102,60 @@ fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     h
+}
+
+/// The biome map: the regions are loaded or scanned as for the blocks, then drawn in biome colours.
+fn draw_biomes(
+    source: &dyn WorldSource,
+    request: &FlatRequest,
+    models: &mut dyn MapModels,
+    cache: Option<&RegionCache>,
+    regions: &[RegionPos],
+    mut out: FlatMap,
+) -> Result<FlatMap, WorldError> {
+    let dim = request.dim;
+    let mut classes = ClassTable::new();
+    let mut canvas = BiomeCanvas::new(request.area, request.blocks_per_pixel);
+    for batch in regions.chunks(BATCH) {
+        let started = Instant::now();
+        let loaded: Vec<Option<(RegionColumns, u64)>> = batch
+            .par_iter()
+            .map(|&r| cache.and_then(|c| c.load(dim, r)))
+            .collect();
+        out.load += started.elapsed();
+        for (&r, hit) in batch.iter().zip(loaded) {
+            let columns = match hit {
+                Some((columns, bytes)) => {
+                    out.loaded += 1;
+                    out.cache_bytes += bytes;
+                    columns
+                }
+                None => {
+                    let started = Instant::now();
+                    let columns = scan_region(source, dim, r.x, r.z, models, &mut classes)?;
+                    out.scan += started.elapsed();
+                    out.scanned += 1;
+                    if let Some(c) = cache {
+                        out.cache_bytes += c
+                            .store(dim, &columns)
+                            .map_err(|e| WorldError::Unsupported(format!("cache: {e}")))?;
+                    }
+                    columns
+                }
+            };
+            let started = Instant::now();
+            canvas.paint(&columns);
+            out.draw += started.elapsed();
+            out.chunks += columns.stats.chunks;
+            out.columns += columns.stats.columns;
+            out.columns_checksum = fnv(out.columns_checksum, &columns.checksum().to_le_bytes());
+        }
+    }
+    (out.width, out.height) = canvas.size();
+    let started = Instant::now();
+    (out.rgb, out.biome_columns) = canvas.finish();
+    out.draw += started.elapsed();
+    Ok(out)
 }
 
 /// Draws the area of `request`. With a `cache`, a region is read from it when it can be and is
@@ -126,11 +186,6 @@ pub fn draw_flat_visit(
             "pixels per block and blocks per pixel cannot both be above 1".to_string(),
         ));
     }
-    let mut canvas = if textured {
-        Canvas::textured(request.area, request.pixels_per_block)
-    } else {
-        Canvas::new(request.area, request.blocks_per_pixel)
-    };
     let mut out = FlatMap {
         width: 0,
         height: 0,
@@ -149,6 +204,20 @@ pub fn draw_flat_visit(
         resolve: Duration::ZERO,
         draw: Duration::ZERO,
         shade: Duration::ZERO,
+        biome_columns: Vec::new(),
+    };
+    if request.biome_colours {
+        if textured || request.shade.is_some() {
+            return Err(WorldError::Unsupported(
+                "biome colours go with neither textures nor shading".to_string(),
+            ));
+        }
+        return draw_biomes(source, request, models, cache, &regions, out);
+    }
+    let mut canvas = if textured {
+        Canvas::textured(request.area, request.pixels_per_block)
+    } else {
+        Canvas::new(request.area, request.blocks_per_pixel)
     };
     // Heights of every region that touches the area and its halo, for slopes and shadows.
     let mut heights: BTreeMap<RegionPos, Vec<f32>> = BTreeMap::new();

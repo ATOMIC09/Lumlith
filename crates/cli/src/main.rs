@@ -19,6 +19,7 @@ use bedrock::scene_cells::BedrockCells;
 use bedrock::snapshot::{default_snapshot_dir, snapshot_world};
 use bedrock::tints::{self, BiomeTints};
 use blocks::{Context, Registry};
+use map::BiomeSource;
 use scene::{CellModels, RenderBox, Scene};
 use trace::{Camera, PathSettings, Settings, Tracer};
 use world::{BlockState, Chunk, ChunkPos, Dimension, SyntheticWorld, WorldSource};
@@ -40,7 +41,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--shade] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--shade] [--biome-colours] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -101,6 +102,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --pixels-per-block <n>
                         map: 1, 2, 4, 8 or 16 (default 1); draws the textures; not with --blocks-per-pixel above 1
   --shade               map: slope shading, sun shadows (up to 32 blocks) and water darkened by depth
+  --biome-colours       map: one flat colour per numeric biome id, and a table of ids, names and columns
   --no-water-depth      map, with --shade: leave the water as it is
                         map, with --shade: --sun-azimuth (default 315) and --sun-altitude (default 55) set the sun
   --cache-dir <dir>     map: the region cache folder (default: out/mapcache/<world folder name>)
@@ -194,6 +196,8 @@ struct Options {
     shade: bool,
     /// `--no-water-depth` for `map`.
     no_water_depth: bool,
+    /// `--biome-colours` for `map`.
+    biome_colours: bool,
     /// `--all` for `map-check`.
     all: bool,
     /// `--worst` for `map-check`.
@@ -422,6 +426,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--no-cache" if command == Command::Map => opts.no_cache = true,
             "--shade" if command == Command::Map => opts.shade = true,
             "--no-water-depth" if command == Command::Map => opts.no_water_depth = true,
+            "--biome-colours" if command == Command::Map => opts.biome_colours = true,
             "--all" if command == Command::MapCheck => opts.all = true,
             "--worst" if command == Command::MapCheck => {
                 opts.worst = Some(iter.next()?.parse().ok()?);
@@ -832,8 +837,12 @@ fn biomes_command(spec: &str, opts: &Options) -> Result<String, String> {
     ));
     for r in &result.ids {
         out.push_str(&format!(
-            "id {}  {} cells, {} chunks, {} sub-chunks\n",
-            r.id, r.cells, r.chunks, r.subchunks
+            "id {}  {}  {} cells, {} chunks, {} sub-chunks\n",
+            r.id,
+            bedrock::biome_names::biome_name(r.id).unwrap_or("unknown"),
+            r.cells,
+            r.chunks,
+            r.subchunks
         ));
     }
     for message in &result.error_messages {
@@ -1465,6 +1474,14 @@ checksum  {checksum:016x}
     Ok(text)
 }
 
+/// The biomes of an opened world, if it has any.
+fn biome_source(opened: &OpenWorld) -> Option<map_models::WorldBiomes<'_>> {
+    match opened {
+        OpenWorld::Synthetic(_) => None,
+        OpenWorld::Bedrock(w, _) => Some(map_models::WorldBiomes(w.as_ref())),
+    }
+}
+
 /// Builds the text printed by `chunkray columns`.
 fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
     let dir = opts
@@ -1490,7 +1507,14 @@ fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
         probes: opts.column_probes.clone(),
         threads: opts.threads,
     };
-    columns::run(source, &stack, tint_colours, &request)
+    let biomes = biome_source(&opened);
+    columns::run(
+        source,
+        &stack,
+        tint_colours,
+        biomes.as_ref().map(|b| b as &dyn BiomeSource),
+        &request,
+    )
 }
 
 /// Builds the text printed by `chunkray map`.
@@ -1541,10 +1565,14 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
     } else {
         None
     };
+    if opts.biome_colours && (opts.shade || opts.pixels_per_block.is_some_and(|p| p > 1)) {
+        return Err("--biome-colours goes with neither --shade nor --pixels-per-block".to_string());
+    }
     let request = flatmap::Request {
         dim,
         area: opts.area,
         shade,
+        biome_colours: opts.biome_colours,
         blocks_per_pixel: opts.blocks_per_pixel.unwrap_or(1),
         pixels_per_block: opts.pixels_per_block.unwrap_or(1),
         cache_dir,
@@ -1553,7 +1581,14 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
             PathBuf::from(format!("out/map-{name}-{}.png", dimension_name(dim)))
         }),
     };
-    flatmap::run(source, &stack, tint_colours, &request)
+    let biomes = biome_source(&opened);
+    flatmap::run(
+        source,
+        &stack,
+        tint_colours,
+        biomes.as_ref().map(|b| b as &dyn BiomeSource),
+        &request,
+    )
 }
 
 /// Builds the text printed by `chunkray map-check`.
@@ -1583,7 +1618,14 @@ fn map_check_command(spec: &str, opts: &Options) -> Result<String, String> {
         out_dir: opts.out_dir.clone(),
         cache_dir: PathBuf::from("out/mapcache").join(folder_name(spec)),
     };
-    mapcheck::run(source, &stack, tint_colours, &request)
+    let biomes = biome_source(&opened);
+    mapcheck::run(
+        source,
+        &stack,
+        tint_colours,
+        biomes.as_ref().map(|b| b as &dyn BiomeSource),
+        &request,
+    )
 }
 
 /// Builds the text printed by `chunkray scene`.

@@ -3,6 +3,7 @@
 //!
 //! The crate knows no edition. The caller gives the rules and models through [`MapModels`].
 
+mod biome_map;
 mod cache;
 mod draw;
 mod flat;
@@ -11,6 +12,7 @@ mod shade;
 mod store;
 mod table;
 
+pub use biome_map::{BiomeCanvas, biome_colour};
 pub use cache::{FORMAT_VERSION, RegionCache, decode, encode};
 pub use draw::{
     Canvas, Top, column_colour, column_texels, column_texels_shaded, flag_columns, palette_looks,
@@ -18,7 +20,8 @@ pub use draw::{
 };
 pub use flat::{FlatMap, FlatRequest, draw_flat, draw_flat_visit};
 pub use scan::{
-    Layer, MapModels, PaletteEntry, RegionColumns, ScanStats, regions_of, scan_region, with_threads,
+    BiomeGrid, BiomeSource, Layer, MapModels, NO_BIOME, PaletteEntry, RegionColumns, ScanStats,
+    regions_of, scan_region, with_threads,
 };
 pub use shade::{
     HALO, HeightGrid, NO_HEIGHT, ShadeOptions, column_height, has_height, region_heights,

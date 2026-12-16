@@ -21,7 +21,7 @@ use crate::table::Class;
 /// The first bytes of every cache file.
 const MAGIC: &[u8; 6] = b"CRMAP\0";
 /// The layout of the files; change it whenever the layout or what is stored changes.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 /// The most bytes a payload may unpack to; a guard against damaged files.
 const MAX_PAYLOAD: u64 = 1 << 30;
 
@@ -116,6 +116,9 @@ fn payload(r: &RegionColumns) -> Vec<u8> {
     }
     out.extend_from_slice(&bits);
     out.extend_from_slice(&r.counts);
+    for b in &r.biomes {
+        out.extend_from_slice(&b.to_le_bytes());
+    }
     // Palette indices of all layers, then their heights as steps: the first layer of a column
     // from the first layer of the last column that had one, the others from the layer above.
     for l in &r.layers {
@@ -315,6 +318,13 @@ pub fn decode(bytes: &[u8], stamp: &[u8]) -> Result<RegionColumns, String> {
             .collect()
     };
     let counts = r.take(REGION_COLUMNS)?.to_vec();
+    let biomes: Vec<u16> = r
+        .take(REGION_COLUMNS * 2)?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u16::from_le_bytes(*b))
+        .collect();
     let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
     let mut indices = Vec::new();
     for _ in 0..total {
@@ -342,7 +352,7 @@ pub fn decode(bytes: &[u8], stamp: &[u8]) -> Result<RegionColumns, String> {
     if r.at != data.len() {
         return Err("bytes left over".to_string());
     }
-    RegionColumns::from_parts(region, palette, counts, missing, layers, stats)
+    RegionColumns::from_parts(region, palette, counts, missing, layers, biomes, stats)
         .ok_or_else(|| "the columns do not fit together".to_string())
 }
 

@@ -63,3 +63,18 @@ fn leaf_colours_and_biome_lookup() {
     assert_ne!(tints.colours("desert").unwrap().grass, c.grass);
     assert!(tints.colours("plain").unwrap_err().contains("plains"));
 }
+
+#[test]
+fn every_named_biome_is_known_to_the_game() {
+    let Some(dir) = packs_dir() else {
+        return;
+    };
+    let stack = PackStack::open(&dir).unwrap();
+    let tints = BiomeTints::load(&dir, &stack).unwrap();
+    let unknown: Vec<&str> = bedrock::biome_names::BIOME_NAMES
+        .iter()
+        .map(|e| e.1)
+        .filter(|n| tints.get(n).is_none())
+        .collect();
+    assert!(unknown.is_empty(), "not in the game's files: {unknown:?}");
+}

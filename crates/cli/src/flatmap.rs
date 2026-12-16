@@ -7,7 +7,7 @@ use std::time::Instant;
 use bedrock::packs::PackStack;
 use blocks::Registry;
 use blocks::surface::TintColours;
-use map::{FlatRequest, RegionCache};
+use map::{BiomeSource, FlatRequest, RegionCache};
 use trace::Image;
 use world::{Dimension, WorldSource};
 
@@ -26,6 +26,8 @@ pub struct Shade {
 pub struct Request {
     /// `None` for the plain map.
     pub shade: Option<Shade>,
+    /// One flat colour per biome id.
+    pub biome_colours: bool,
     pub dim: Dimension,
     /// The block area (x0, z0, x1, z1), max exclusive; `None` for the whole dimension.
     pub area: Option<[i32; 4]>,
@@ -54,6 +56,7 @@ pub fn run(
     source: &dyn WorldSource,
     stack: &PackStack,
     tints: TintColours,
+    biomes: Option<&dyn BiomeSource>,
     request: &Request,
 ) -> Result<String, String> {
     let started = Instant::now();
@@ -110,10 +113,11 @@ pub fn run(
             sun: trace::sun_at_angles(s.azimuth, s.altitude),
             water_depth: s.water_depth,
         }),
+        biome_colours: request.biome_colours,
     };
     let result = map::with_threads(request.threads, || {
         let mut registry = Registry::new();
-        let mut models = BedrockMap::new(stack, &mut registry, tints);
+        let mut models = BedrockMap::new(stack, &mut registry, tints, biomes);
         map::draw_flat(source, &draw, &mut models, cache.as_ref())
     })?
     .map_err(|e| e.to_string())?;
@@ -181,5 +185,18 @@ pub fn run(
     writeln!(text, "image_checksum  {image_sum:016x}").unwrap();
     writeln!(text, "columns_checksum  {:016x}", result.columns_checksum).unwrap();
     writeln!(text, "out  {}", request.out.display()).unwrap();
+    if request.biome_colours {
+        writeln!(text, "biome  name  columns").unwrap();
+        for &(id, n) in &result.biome_columns {
+            let label = if id == map::NO_BIOME {
+                "none".to_string()
+            } else {
+                id.to_string()
+            };
+            let name = bedrock::biome_names::biome_name(i32::from(id)).unwrap_or("unknown");
+            let name = if id == map::NO_BIOME { "-" } else { name };
+            writeln!(text, "{label}  {name}  {n}").unwrap();
+        }
+    }
     Ok(text)
 }

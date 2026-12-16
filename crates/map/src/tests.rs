@@ -111,6 +111,7 @@ impl CellRules for NoContext {
 struct TestModels {
     registry: Registry,
     rules: NoContext,
+    biomes: Option<HeightBiomes>,
 }
 
 impl TestModels {
@@ -118,7 +119,29 @@ impl TestModels {
         TestModels {
             registry: Registry::new(),
             rules: NoContext,
+            biomes: None,
         }
+    }
+}
+
+/// Biomes where the id of a cell is its height, in the chunks 0 to 15 only.
+struct HeightBiomes;
+
+struct HeightGrid;
+
+impl crate::BiomeGrid for HeightGrid {
+    fn id_at(&self, _x: usize, y: i32, _z: usize) -> Option<i32> {
+        Some(y)
+    }
+}
+
+impl crate::BiomeSource for HeightBiomes {
+    fn chunk_biomes(
+        &self,
+        _dim: Dimension,
+        pos: ChunkPos,
+    ) -> Result<Option<Box<dyn crate::BiomeGrid>>, WorldError> {
+        Ok((0..16).contains(&pos.x).then(|| Box::new(HeightGrid) as _))
     }
 }
 
@@ -168,6 +191,10 @@ impl CellModels for TestModels {
 impl MapModels for TestModels {
     fn registry(&self) -> &Registry {
         &self.registry
+    }
+
+    fn biome_source(&self) -> Option<&dyn crate::BiomeSource> {
+        self.biomes.as_ref().map(|b| b as _)
     }
 
     fn icons(&mut self, models: &[ModelId]) -> Vec<trace::Icon> {
@@ -397,6 +424,7 @@ fn properties_and_negative_heights_survive() {
         counts,
         vec![false; crate::REGION_COLUMNS],
         layers,
+        vec![crate::NO_BIOME; crate::REGION_COLUMNS],
         Default::default(),
     )
     .unwrap();
@@ -635,6 +663,7 @@ fn shaded_draw(shade: Option<crate::ShadeOptions>) -> Vec<u8> {
         blocks_per_pixel: 1,
         pixels_per_block: 1,
         shade,
+        biome_colours: false,
     };
     let mut models = TestModels::new();
     crate::draw_flat(&w, &request, &mut models, None)
@@ -657,4 +686,28 @@ fn a_shaded_map_darkens_the_shadow_only() {
     for (x, z) in [(12, 8), (7, 8), (11, 6), (0, 0), (15, 15)] {
         assert_eq!(px(&shaded, x, z), px(&plain, x, z), "({x}, {z})");
     }
+}
+
+#[test]
+fn a_column_has_the_biome_of_its_highest_cell() {
+    let mut w = Blocks::default();
+    w.put(1, 5, 1, "stone");
+    w.put(2, 5, 1, "stone");
+    w.put(2, 9, 1, "plant");
+    let mut models = TestModels::new();
+    models.biomes = Some(HeightBiomes);
+    let mut table = ClassTable::new();
+    let r = scan_region(&w, Dimension::Overworld, 0, 0, &mut models, &mut table).unwrap();
+    assert_eq!(r.biome(1, 1), Some(5));
+    assert_eq!(r.biome(2, 1), Some(9));
+    // No cell at all, and a chunk without biomes: none.
+    assert_eq!(r.biome(3, 3), None);
+    // Without a source every column has none.
+    let (plain, _) = scan(&w);
+    assert_eq!(plain.biome(1, 1), None);
+    // The cache keeps it, and the checksum sees it.
+    let back = crate::decode(&crate::encode(&r, b"s"), b"s").unwrap();
+    assert_eq!(back.biomes, r.biomes);
+    assert_eq!(back.checksum(), r.checksum());
+    assert_ne!(plain.checksum(), r.checksum());
 }

@@ -8,7 +8,7 @@ use blocks::{Context, ModelId, Registry};
 use rayon::prelude::*;
 use scene::{Cell, CellModels, CellRules};
 use trace::Icon;
-use world::{BlockState, Dimension, PropValue, RegionPos, WorldError, WorldSource};
+use world::{BlockState, ChunkPos, Dimension, PropValue, RegionPos, WorldError, WorldSource};
 
 use crate::store::{REGION_CHUNKS, Store};
 use crate::table::{Class, ClassTable, Entry, KeyBuild, ModelInfo, pack, unpack};
@@ -22,7 +22,32 @@ pub trait MapModels: CellModels {
     /// The icons of `models`, in the same order; called serially, with the models resolved since
     /// the last call.
     fn icons(&mut self, models: &[ModelId]) -> Vec<Icon>;
+
+    /// Where the numeric biome ids come from; `None` when the edition gives none.
+    fn biome_source(&self) -> Option<&dyn BiomeSource> {
+        None
+    }
 }
+
+/// The numeric biome ids of one chunk.
+pub trait BiomeGrid: Send {
+    /// The id at the local column (`x`, `z`) in 0..16 and block height `y`; `None` when the chunk
+    /// has none there.
+    fn id_at(&self, x: usize, y: i32, z: usize) -> Option<i32>;
+}
+
+/// The biomes of a world's chunks; called in parallel, one chunk at a time.
+pub trait BiomeSource: Sync {
+    /// The biomes of a chunk; `Ok(None)` when it has none.
+    fn chunk_biomes(
+        &self,
+        dim: Dimension,
+        pos: ChunkPos,
+    ) -> Result<Option<Box<dyn BiomeGrid>>, WorldError>;
+}
+
+/// The value of a column's biome when it has none (no non-air cell, or no biome record).
+pub const NO_BIOME: u16 = u16::MAX;
 
 /// One layer of a column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +133,8 @@ pub struct RegionColumns {
     pub missing: Vec<bool>,
     /// The layers of all columns in column order, top layer first.
     pub layers: Vec<Layer>,
+    /// Per column: the numeric biome id at its highest non-air cell, [`NO_BIOME`] for none.
+    pub biomes: Vec<u16>,
     starts: Vec<u32>,
     /// What the scan counted.
     pub stats: ScanStats,
@@ -122,9 +149,13 @@ impl RegionColumns {
         counts: Vec<u8>,
         missing: Vec<bool>,
         layers: Vec<Layer>,
+        biomes: Vec<u16>,
         stats: ScanStats,
     ) -> Option<RegionColumns> {
-        if counts.len() != REGION_COLUMNS || missing.len() != REGION_COLUMNS {
+        if counts.len() != REGION_COLUMNS
+            || missing.len() != REGION_COLUMNS
+            || biomes.len() != REGION_COLUMNS
+        {
             return None;
         }
         let mut starts = Vec::with_capacity(REGION_COLUMNS + 1);
@@ -148,9 +179,16 @@ impl RegionColumns {
             counts,
             missing,
             layers,
+            biomes,
             starts,
             stats,
         })
+    }
+
+    /// The biome id of the column at (x, z) inside the region; `None` when it has none.
+    pub fn biome(&self, x: usize, z: usize) -> Option<u16> {
+        let b = self.biomes[z * REGION_BLOCKS + x];
+        (b != NO_BIOME).then_some(b)
     }
 
     /// The layers of the column at (x, z) inside the region, top first.
@@ -188,6 +226,9 @@ impl RegionColumns {
         for l in &self.layers {
             h = fnv(h, &l.palette.to_le_bytes());
             h = fnv(h, &l.y.to_le_bytes());
+        }
+        for b in &self.biomes {
+            h = fnv(h, &b.to_le_bytes());
         }
         h
     }
@@ -297,6 +338,8 @@ struct Col {
     dropped: u16,
     /// The key the column waits for; 0 when it waits for none.
     need: u128,
+    /// The y of the first non-air cell met, the one the biome is read at.
+    top: Option<i32>,
 }
 
 /// What a pass over the columns reads.
@@ -356,6 +399,7 @@ fn run(col: &mut Col, view: &View<'_>) {
             col.y = view.store.next_y(x, y, z);
             continue;
         }
+        col.top.get_or_insert(y);
         let Some(&entry) = view.entries.get(&key) else {
             col.need = key;
             return;
@@ -508,6 +552,7 @@ pub fn scan_region(
                 capped: false,
                 dropped: 0,
                 need: 0,
+                top: None,
             }
         })
         .collect();
@@ -543,7 +588,31 @@ pub fn scan_region(
     }
     drop(store);
 
-    Ok(assemble(rx, rz, &cols, classes, stats))
+    let grids = read_biomes(models.biome_source(), dim, rx, rz)?;
+    assemble(rx, rz, &cols, &grids, classes, stats)
+}
+
+/// The biomes of the chunks of region (rx, rz), z-major; all `None` without a source.
+fn read_biomes(
+    source: Option<&dyn BiomeSource>,
+    dim: Dimension,
+    rx: i32,
+    rz: i32,
+) -> Result<Vec<Option<Box<dyn BiomeGrid>>>, WorldError> {
+    let side = REGION_CHUNKS;
+    (0..side * side)
+        .into_par_iter()
+        .map(|i| match source {
+            Some(s) => s.chunk_biomes(
+                dim,
+                ChunkPos {
+                    x: rx * side + i % side,
+                    z: rz * side + i / side,
+                },
+            ),
+            None => Ok(None),
+        })
+        .collect()
 }
 
 /// Resolves `keys` serially, then the icons of the models that are new.
@@ -611,9 +680,10 @@ fn assemble(
     rx: i32,
     rz: i32,
     cols: &[Col],
+    grids: &[Option<Box<dyn BiomeGrid>>],
     classes: &ClassTable,
     mut stats: ScanStats,
-) -> RegionColumns {
+) -> Result<RegionColumns, WorldError> {
     let mut used: Vec<u128> = cols
         .iter()
         .flat_map(|c| c.layers[..usize::from(c.n)].iter().map(|l| l.0))
@@ -643,9 +713,25 @@ fn assemble(
     let mut counts = Vec::with_capacity(cols.len());
     let mut missing = Vec::with_capacity(cols.len());
     let mut layers = Vec::new();
+    let mut biomes = Vec::with_capacity(cols.len());
     let mut starts = Vec::with_capacity(cols.len() + 1);
-    for c in cols {
+    for (i, c) in cols.iter().enumerate() {
         starts.push(layers.len() as u32);
+        let id = match c.top {
+            Some(y) => {
+                let (lx, lz) = (i % REGION_BLOCKS, i / REGION_BLOCKS);
+                let grid = &grids[(lz / 16) * REGION_CHUNKS as usize + lx / 16];
+                grid.as_ref().and_then(|g| g.id_at(lx % 16, y, lz % 16))
+            }
+            None => None,
+        };
+        biomes.push(match id {
+            None => NO_BIOME,
+            Some(id) => u16::try_from(id)
+                .ok()
+                .filter(|&b| b != NO_BIOME)
+                .ok_or_else(|| WorldError::Corrupt(format!("biome id {id} does not fit")))?,
+        });
         counts.push(c.n);
         missing.push(c.state == State::Missing);
         for &(key, y) in &c.layers[..usize::from(c.n)] {
@@ -665,13 +751,14 @@ fn assemble(
     }
     starts.push(layers.len() as u32);
     stats.chunks = (stats.columns / 256).min(u64::from((REGION_CHUNKS * REGION_CHUNKS) as u32));
-    RegionColumns {
+    Ok(RegionColumns {
         region: RegionPos { x: rx, z: rz },
         palette: entries.into_iter().map(|e| e.0).collect(),
         counts,
         missing,
         layers,
+        biomes,
         starts,
         stats,
-    }
+    })
 }

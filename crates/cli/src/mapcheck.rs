@@ -11,7 +11,7 @@ use bedrock::packs::PackStack;
 use bedrock::scene_cells::BedrockCells;
 use blocks::Registry;
 use blocks::surface::TintColours;
-use map::{Class, FlatRequest, REGION_BLOCKS, RegionCache, RegionColumns};
+use map::{BiomeSource, Class, FlatRequest, REGION_BLOCKS, RegionCache, RegionColumns};
 use scene::RenderBox;
 use trace::{Camera, Image, Settings, Tracer};
 use world::{Dimension, WorldSource};
@@ -89,6 +89,7 @@ pub fn run(
     source: &dyn WorldSource,
     stack: &PackStack,
     tints: TintColours,
+    biomes: Option<&dyn BiomeSource>,
     request: &Request,
 ) -> Result<String, String> {
     let bounds = source
@@ -130,6 +131,7 @@ pub fn run(
             source,
             stack,
             tints,
+            biomes,
             request,
             cache.as_ref(),
             *area,
@@ -234,6 +236,7 @@ fn check_area(
     source: &dyn WorldSource,
     stack: &PackStack,
     tints: TintColours,
+    biomes: Option<&dyn BiomeSource>,
     request: &Request,
     cache: Option<&RegionCache>,
     area: [i32; 4],
@@ -291,11 +294,12 @@ fn check_area(
         blocks_per_pixel: 1,
         pixels_per_block: PPB,
         shade: None,
+        biome_colours: false,
     };
     let mut regions: Vec<RegionColumns> = Vec::new();
     let drawn = map::with_threads(request.threads, || {
         let mut registry = Registry::new();
-        let mut models = BedrockMap::new(stack, &mut registry, tints);
+        let mut models = BedrockMap::new(stack, &mut registry, tints, biomes);
         map::draw_flat_visit(source, &draw, &mut models, cache, &mut |r| {
             regions.push(r.clone());
         })
