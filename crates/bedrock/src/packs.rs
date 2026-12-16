@@ -34,6 +34,13 @@ impl fmt::Display for PackError {
 
 impl std::error::Error for PackError {}
 
+impl PackError {
+    /// An error with this message.
+    pub fn new(message: String) -> PackError {
+        PackError(message)
+    }
+}
+
 /// Why a `.brarchive` could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArchiveError {
@@ -152,6 +159,19 @@ fn read_archive_file(path: &Path) -> Result<Vec<ArchiveEntry>, String> {
     head.resize(table_len as usize, 0);
     file.read_exact(&mut head[ARCHIVE_HEADER..]).map_err(io)?;
     parse_archive_table(&head, file_len).map_err(|e| e.to_string())
+}
+
+/// Reads every file of a `.brarchive` into memory, as (name, bytes) pairs in table order.
+pub fn read_archive_files(path: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let entries = parse_archive(&bytes).map_err(|e| e.to_string())?;
+    Ok(entries
+        .into_iter()
+        .map(|e| {
+            let start = e.offset as usize;
+            (e.name, bytes[start..start + e.size as usize].to_vec())
+        })
+        .collect())
 }
 
 /// Turns the text of a game JSON file into strict JSON text.

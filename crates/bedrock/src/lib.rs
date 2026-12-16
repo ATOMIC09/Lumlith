@@ -2,6 +2,7 @@
 
 pub mod atlas;
 pub mod attach;
+pub mod biomes;
 pub mod blockdata;
 pub mod census;
 pub mod db;
@@ -15,6 +16,7 @@ pub mod packs;
 pub mod scene_cells;
 pub mod snapshot;
 pub mod subchunk;
+pub mod tints;
 mod world;
 
 pub use level::LevelDat;

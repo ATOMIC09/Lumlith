@@ -8,6 +8,7 @@ use std::time::Instant;
 use bedrock::BedrockWorld;
 use bedrock::atlas;
 use bedrock::attach;
+use bedrock::biomes;
 use bedrock::blockdata;
 use bedrock::census;
 use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
@@ -16,6 +17,7 @@ use bedrock::neighbours;
 use bedrock::packs::{PackStack, default_packs_dir};
 use bedrock::scene_cells::BedrockCells;
 use bedrock::snapshot::{default_snapshot_dir, snapshot_world};
+use bedrock::tints::{self, BiomeTints};
 use blocks::{Context, Registry};
 use scene::{CellModels, RenderBox, Scene};
 use trace::{Camera, Settings, Tracer};
@@ -32,16 +34,19 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] --size <W>x<H> --mode albedo [--samples <n>] [--seed <n>] [--threads <n>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
+       chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
-  --dim <dim>           census, blocks, models: the dimension to count (default: all)
+  --dim <dim>           census, blocks, models, biomes: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
                         blocks: the texture table (default: out/textures-<world>-<dim>.tsv);
                         blocks also writes the model table out/blocks-<world>-<dim>.tsv,
                         the cell pair table out/pairs-<world>-<dim>.tsv, the fallback table
                         out/fallback-<world>-<dim>.tsv and the atlas image out/atlas-<world>-<dim>.png
-  --packs-dir <dir>     packs, blocks, models: the game's resource packs folder (default: the game's own folder)
+  --packs-dir <dir>     packs, blocks, models, tints: the game's resource packs folder (default: the game's own folder);
+                        tints reads the behaviour packs from its sibling folder behavior_packs
   --family <f>          models: draw the states of this family (default: cube)
   --name <block name>   models: draw all states of this block name instead (with or without minecraft:)
                         attach: the block to check (with or without minecraft:); for each state, the share of its
@@ -69,6 +74,9 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --seed <n>            render: the seed of the jitter (default 0)
   --threads <n>         render: the number of threads (default: all cores)
                         render writes a PNG (default out/render.png) and prints its checksum
+                        biomes: the id table, one row per numeric biome id (default: out/biomes-<world>-<dim>.tsv);
+                        tints: the table of all biomes (default: out/tints.tsv)
+  --biome <name>        tints: the biome whose line is printed (default: plains)
 ";
 
 /// The command line after the command word.
@@ -83,6 +91,8 @@ struct Options {
     dim_name: &'static str,
     out: Option<PathBuf>,
     packs_dir: Option<PathBuf>,
+    /// `--biome` for `tints`.
+    biome: Option<String>,
     /// `--dump` for `packs`: the texture to write as PNG.
     dump: Option<String>,
     /// `--family` for `models`.
@@ -126,6 +136,8 @@ enum Command {
     Scene,
     Render,
     Packs,
+    Biomes,
+    Tints,
 }
 
 /// Parses options (in any order) and positional arguments; `None` on a bad option.
@@ -137,10 +149,12 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match *arg {
-            "--worlds-dir" if command != Command::Packs => {
+            "--worlds-dir" if !matches!(command, Command::Packs | Command::Tints) => {
                 opts.worlds_dir = Some(PathBuf::from(iter.next()?));
             }
-            "--snapshot-dir" if !matches!(command, Command::Worlds | Command::Packs) => {
+            "--snapshot-dir"
+                if !matches!(command, Command::Worlds | Command::Packs | Command::Tints) =>
+            {
                 opts.snapshot_dir = Some(PathBuf::from(iter.next()?));
             }
             "--dim"
@@ -151,6 +165,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                         | Command::Models
                         | Command::Attach
                         | Command::Neighbours
+                        | Command::Biomes
                 ) =>
             {
                 (opts.dim, opts.dim_name) = match *iter.next()? {
@@ -164,7 +179,16 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                     _ => return None,
                 };
             }
-            "--out" if matches!(command, Command::Census | Command::Blocks | Command::Render) => {
+            "--out"
+                if matches!(
+                    command,
+                    Command::Census
+                        | Command::Blocks
+                        | Command::Render
+                        | Command::Biomes
+                        | Command::Tints
+                ) =>
+            {
                 opts.out = Some(PathBuf::from(iter.next()?));
             }
             "--packs-dir"
@@ -175,9 +199,13 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                         | Command::Models
                         | Command::Scene
                         | Command::Render
+                        | Command::Tints
                 ) =>
             {
                 opts.packs_dir = Some(PathBuf::from(iter.next()?));
+            }
+            "--biome" if command == Command::Tints => {
+                opts.biome = Some(iter.next()?.to_string());
             }
             "--family" if command == Command::Models => {
                 opts.family = Some(iter.next()?.to_string());
@@ -308,6 +336,14 @@ fn main() -> ExitCode {
         },
         ["packs", rest @ ..] => match parse_options(rest, Command::Packs) {
             Some(o) if o.positional.is_empty() => packs_command(&o),
+            _ => return usage_error(),
+        },
+        ["biomes", rest @ ..] => match parse_options(rest, Command::Biomes) {
+            Some(o) if o.positional.len() == 1 => biomes_command(&o.positional[0], &o),
+            _ => return usage_error(),
+        },
+        ["tints", rest @ ..] => match parse_options(rest, Command::Tints) {
+            Some(o) if o.positional.is_empty() => tints_command(&o),
             _ => return usage_error(),
         },
         _ => return usage_error(),
@@ -562,6 +598,106 @@ fn census_command(spec: &str, opts: &Options) -> Result<String, String> {
     ));
     for message in result.errors.iter().take(10) {
         out.push_str(&format!("error  {message}\n"));
+    }
+    Ok(out)
+}
+
+/// Builds the text printed by `chunkray biomes` and writes the id table.
+fn biomes_command(spec: &str, opts: &Options) -> Result<String, String> {
+    let opened = open_world(spec, opts)?;
+    let OpenWorld::Bedrock(world, copied) = &opened else {
+        return Err("biomes needs a Bedrock world".to_string());
+    };
+    let dims = match opts.dim {
+        Some(dim) => vec![dim],
+        None => world.dimensions(),
+    };
+    let start = Instant::now();
+    let result = biomes::census(world, &dims).map_err(|e| e.to_string())?;
+    let time = start.elapsed().as_secs_f64();
+
+    let out_path = opts.out.clone().unwrap_or_else(|| {
+        PathBuf::from("out").join(format!(
+            "biomes-{}-{}.tsv",
+            folder_name(spec),
+            opts.dim_name
+        ))
+    });
+    write_file(&out_path, &biomes::table_text(&result))?;
+
+    let dim_names: Vec<&str> = dims.iter().map(|d| dimension_name(*d)).collect();
+    let mut out = format!("world  {spec}\n");
+    out.push_str(&format!(
+        "source  {}\n",
+        if *copied { "snapshot copy" } else { "in place" }
+    ));
+    out.push_str(&format!("dimensions  {}\n", dim_names.join(", ")));
+    out.push_str(&format!(
+        "chunks  {} listed, {} from 3D data, {} from 2D data, {} without biomes\n",
+        result.chunks, result.chunks_3d, result.chunks_2d, result.chunks_without
+    ));
+    out.push_str(&format!(
+        "sub-chunks  {} decoded, {} errors\n",
+        result.subchunks, result.errors
+    ));
+    out.push_str(&format!("time  {time:.2} s\n"));
+    out.push_str(&format!(
+        "table  {} ({} ids)\n",
+        out_path.display(),
+        result.ids.len()
+    ));
+    for r in &result.ids {
+        out.push_str(&format!(
+            "id {}  {} cells, {} chunks, {} sub-chunks\n",
+            r.id, r.cells, r.chunks, r.subchunks
+        ));
+    }
+    for message in &result.error_messages {
+        out.push_str(&format!("error  {message}\n"));
+    }
+    Ok(out)
+}
+
+/// Writes `text` to `path`, creating its folder.
+fn write_file(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Builds the text printed by `chunkray tints` and writes the table of all biomes.
+fn tints_command(opts: &Options) -> Result<String, String> {
+    let dir = opts
+        .packs_dir
+        .clone()
+        .or_else(default_packs_dir)
+        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
+    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
+    let all = BiomeTints::load(&dir, &stack).map_err(|e| e.to_string())?;
+    let out_path = opts
+        .out
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("out").join("tints.tsv"));
+    write_file(&out_path, &tints::table_text(&all))?;
+
+    let mut out = format!(
+        "biomes  {} loaded from {} behaviour packs\n",
+        all.len(),
+        all.biome_packs.len()
+    );
+    for (pack, count) in &all.biome_packs {
+        out.push_str(&format!("pack  {pack}  {count} biome files\n"));
+    }
+    for (kind, count) in &all.map_tint_kinds {
+        out.push_str(&format!("map tint  {kind}  {count}\n"));
+    }
+    out.push_str(&format!("table  {}\n", out_path.display()));
+    out.push_str("columns  name, temperature, downfall, grass, foliage, dry foliage, water, transparency, notes\n");
+    let name = opts.biome.as_deref().unwrap_or("plains");
+    match all.get(name) {
+        Some(b) => out.push_str(&format!("{}\n", tints::row_text(b))),
+        None => return Err(format!("no biome named {name}")),
     }
     Ok(out)
 }

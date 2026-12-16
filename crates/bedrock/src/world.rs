@@ -8,7 +8,7 @@ use world::{Biomes, Bounds, Chunk, ChunkPos, Dimension, WorldError, WorldSource}
 
 use crate::db::table::{Kind, Table};
 use crate::db::{Db, DbStats, Entry, Location};
-use crate::key::{ChunkKey, TAG_DATA_3D, TAG_SUBCHUNK, TAG_VERSION, parse_chunk_key};
+use crate::key::{ChunkKey, TAG_DATA_2D, TAG_DATA_3D, TAG_SUBCHUNK, TAG_VERSION, parse_chunk_key};
 use crate::level::LevelDat;
 use crate::subchunk::decode_subchunk;
 
@@ -22,6 +22,8 @@ pub struct ChunkRecords {
     pub version: Option<Entry>,
     /// The 3D data record (heights and biomes).
     pub data_3d: Option<Entry>,
+    /// The old 2D data record (heights and one biome id per column).
+    pub data_2d: Option<Entry>,
     /// Sub-chunk records, sorted by index.
     pub subchunks: Vec<(i8, Entry)>,
     /// Count of other chunk-tag records.
@@ -100,6 +102,7 @@ impl BedrockWorld {
             match (k.tag, k.subchunk) {
                 (TAG_VERSION, _) => rec.version = Some(*entry),
                 (TAG_DATA_3D, _) => rec.data_3d = Some(*entry),
+                (TAG_DATA_2D, _) => rec.data_2d = Some(*entry),
                 (TAG_SUBCHUNK, Some(i)) => {
                     rec.subchunks.push((i, *entry));
                     data.index_range = Some(match data.index_range {

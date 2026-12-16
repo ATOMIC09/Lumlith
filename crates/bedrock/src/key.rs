@@ -4,6 +4,8 @@ use world::{ChunkPos, Dimension};
 
 /// Tag of the 3D data record (heights and biomes).
 pub const TAG_DATA_3D: u8 = 43;
+/// Tag of the old 2D data record (heights and one biome id per column).
+pub const TAG_DATA_2D: u8 = 45;
 /// Tag of the chunk version record.
 pub const TAG_VERSION: u8 = 44;
 /// Tag of a sub-chunk record.

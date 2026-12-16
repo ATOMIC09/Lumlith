@@ -13,16 +13,19 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] --size <W>x<H> --mode albedo [--samples <n>] [--seed <n>] [--threads <n>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
+       chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
-  --dim <dim>           census, blocks, models: the dimension to count (default: all)
+  --dim <dim>           census, blocks, models, biomes: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
                         blocks: the texture table (default: out/textures-<world>-<dim>.tsv);
                         blocks also writes the model table out/blocks-<world>-<dim>.tsv,
                         the cell pair table out/pairs-<world>-<dim>.tsv, the fallback table
                         out/fallback-<world>-<dim>.tsv and the atlas image out/atlas-<world>-<dim>.png
-  --packs-dir <dir>     packs, blocks, models: the game's resource packs folder (default: the game's own folder)
+  --packs-dir <dir>     packs, blocks, models, tints: the game's resource packs folder (default: the game's own folder);
+                        tints reads the behaviour packs from its sibling folder behavior_packs
   --family <f>          models: draw the states of this family (default: cube)
   --name <block name>   models: draw all states of this block name instead (with or without minecraft:)
                         attach: the block to check (with or without minecraft:); for each state, the share of its
@@ -50,6 +53,9 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
   --seed <n>            render: the seed of the jitter (default 0)
   --threads <n>         render: the number of threads (default: all cores)
                         render writes a PNG (default out/render.png) and prints its checksum
+                        biomes: the id table, one row per numeric biome id (default: out/biomes-<world>-<dim>.tsv);
+                        tints: the table of all biomes (default: out/tints.tsv)
+  --biome <name>        tints: the biome whose line is printed (default: plains)
 ";
 
 fn run(args: &[&str]) -> Output {
