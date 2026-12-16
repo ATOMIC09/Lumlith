@@ -1761,24 +1761,26 @@ fn button_side(facing: i32) -> Face {
 }
 
 /// The side that holds a lever with this `lever_direction`, and whether the base of a lever on the
-/// floor or ceiling is long along z (its handle axis is north to south). A lever on a wall is
-/// named by the way it points, so the wall is on the other side.
+/// floor or ceiling is long along z (its handle swings along z). On the floor and ceiling the axis
+/// in the name is the other one: `*_north_south` swings along x, `*_east_west` along z. A lever on
+/// a wall is named by the way it points, so the wall is on the other side.
 fn lever_placement(state: &BlockState) -> (Face, bool) {
     match str_property(state, "lever_direction") {
         Some("east") => (Face::West, true),
         Some("west") => (Face::East, true),
         Some("south") => (Face::North, true),
         Some("north") => (Face::South, true),
-        Some("up_east_west") => (Face::Down, false),
-        Some("down_north_south") => (Face::Up, true),
-        Some("down_east_west") => (Face::Up, false),
+        Some("up_east_west") => (Face::Down, true),
+        Some("down_north_south") => (Face::Up, false),
+        Some("down_east_west") => (Face::Up, true),
         // up_north_south, and anything unknown.
-        _ => (Face::Down, true),
+        _ => (Face::Down, false),
     }
 }
 
 /// The side a lever handle on the floor or ceiling leans to when it is on, for a base that is long
 /// along z (the handle leans along z) or along x; off leans the other way. One constant per axis.
+/// The x one is proven (`up_north_south` off leans west); the z one is not.
 const LEVER_ON_LEAN_Z: Face = Face::South;
 const LEVER_ON_LEAN_X: Face = Face::East;
 
@@ -3398,8 +3400,8 @@ fn hopper_model(
 }
 
 /// True when the output end of a repeater or comparator lies on the opposite side of the one
-/// `minecraft:cardinal_direction` names. One constant, to be checked against the game.
-const GATE_OUTPUT_OPPOSITE: bool = false;
+/// `minecraft:cardinal_direction` names (that property names the input side; checked in the game).
+const GATE_OUTPUT_OPPOSITE: bool = true;
 
 /// The side the output end of a repeater or comparator faces.
 fn gate_output(state: &BlockState) -> Face {
@@ -6644,22 +6646,22 @@ mod tests {
             (
                 "up_north_south",
                 Face::Down,
-                ([5.0, 0.0, 4.0], [11.0, 3.0, 12.0]),
+                ([4.0, 0.0, 5.0], [12.0, 3.0, 11.0]),
             ),
             (
                 "up_east_west",
                 Face::Down,
-                ([4.0, 0.0, 5.0], [12.0, 3.0, 11.0]),
+                ([5.0, 0.0, 4.0], [11.0, 3.0, 12.0]),
             ),
             (
                 "down_north_south",
                 Face::Up,
-                ([5.0, 13.0, 4.0], [11.0, 16.0, 12.0]),
+                ([4.0, 13.0, 5.0], [12.0, 16.0, 11.0]),
             ),
             (
                 "down_east_west",
                 Face::Up,
-                ([4.0, 13.0, 5.0], [12.0, 16.0, 11.0]),
+                ([5.0, 13.0, 4.0], [11.0, 16.0, 12.0]),
             ),
             ("east", Face::West, ([0.0, 4.0, 5.0], [3.0, 12.0, 11.0])),
             ("west", Face::East, ([13.0, 4.0, 5.0], [16.0, 12.0, 11.0])),
@@ -6725,6 +6727,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn floor_lever_north_south_swings_along_x_and_leans_west_when_off() {
+        let b = lever_with("up_north_south", false);
+        let base = &b.model.parts[0];
+        let (lo, hi) = (min_of(base), max_of(base));
+        assert!(hi[0] - lo[0] > hi[2] - lo[2]);
+        let (pivot, _) = against(Face::Down, [1.0, 1.0], [8.0, 8.0], [8.0, 8.0]);
+        assert!(handle_tip(&b, Face::Down)[0] < pivot[0]);
+        let on = lever_with("up_north_south", true);
+        assert!(handle_tip(&on, Face::Down)[0] > pivot[0]);
     }
 
     #[test]
@@ -7504,7 +7518,7 @@ mod redstone_tests {
     #[test]
     fn repeater_delay_moves_the_back_torch() {
         for delay in 0..4 {
-            let b = repeater("unpowered_repeater", "north", delay);
+            let b = repeater("unpowered_repeater", "south", delay);
             assert_eq!(b.family, Family::RedstoneGate);
             assert!(!b.error && !b.model.fallback);
             let parts = boxes(&b);
@@ -7519,7 +7533,7 @@ mod redstone_tests {
             );
         }
         assert_eq!(
-            boxes(&repeater("unpowered_repeater", "north", 3))[2].0[2],
+            boxes(&repeater("unpowered_repeater", "south", 3))[2].0[2],
             12.0
         );
     }
@@ -7530,7 +7544,7 @@ mod redstone_tests {
             ("unpowered_repeater", "rp_off", TORCH_OFF),
             ("powered_repeater", "rp_on", TORCH_ON),
         ] {
-            let b = repeater(name, "north", 1);
+            let b = repeater(name, "south", 1);
             let parts = boxes(&b);
             assert_eq!(
                 image(parts[0].2, Face::Up),
@@ -7553,29 +7567,29 @@ mod redstone_tests {
             assert_eq!(b.model.parts[1].material, Material::plain(Opacity::Cutout));
             assert_eq!(b.model.parts[0].material, Material::plain(Opacity::Opaque));
         }
-        // The top image's top is at the output end: north needs no turn, east turns it.
-        let north = boxes(&repeater("powered_repeater", "north", 0))[0].2[Face::Up.index()]
+        // The top image's top is at the output end: named south needs no turn, named west turns it.
+        let north = boxes(&repeater("powered_repeater", "south", 0))[0].2[Face::Up.index()]
             .clone()
             .unwrap();
         assert_eq!(north.rotation, 0);
-        let east = repeater("powered_repeater", "east", 0);
+        let east = repeater("powered_repeater", "west", 0);
         let up = boxes(&east)[0].2[Face::Up.index()].clone().unwrap();
         assert_eq!(up.rotation, 90);
-        // The output end goes with the named side: the fixed torch is on the east side.
+        // The output end is opposite the named side: the fixed torch is on the east side.
         assert_eq!(boxes(&east)[1].0, [12.0, 2.0, 7.0]);
         assert_eq!(
-            boxes(&repeater("powered_repeater", "south", 0))[1].0,
+            boxes(&repeater("powered_repeater", "north", 0))[1].0,
             [7.0, 2.0, 12.0]
         );
         assert_eq!(
-            boxes(&repeater("powered_repeater", "west", 0))[1].0,
+            boxes(&repeater("powered_repeater", "east", 0))[1].0,
             [2.0, 2.0, 7.0]
         );
     }
 
     #[test]
     fn comparator_torches_light_by_state() {
-        let b = comparator("unpowered_comparator", "north", false, false);
+        let b = comparator("unpowered_comparator", "south", false, false);
         assert_eq!(b.family, Family::RedstoneGate);
         let parts = boxes(&b);
         assert_eq!(parts.len(), 4);
@@ -7602,18 +7616,28 @@ mod redstone_tests {
         // Lit by the bit or by the block name: the back torches and the image; the front torch
         // follows the subtract bit.
         for b in [
-            comparator("unpowered_comparator", "north", true, false),
-            comparator("powered_comparator", "north", false, false),
+            comparator("unpowered_comparator", "south", true, false),
+            comparator("powered_comparator", "south", false, false),
         ] {
             assert_eq!(torch(&b), vec![TORCH_ON, TORCH_ON, TORCH_OFF]);
             assert_eq!(top(&b), off("cmp_on"));
         }
-        let b = comparator("unpowered_comparator", "north", false, true);
+        let b = comparator("unpowered_comparator", "south", false, true);
         assert_eq!(torch(&b), vec![TORCH_OFF, TORCH_OFF, TORCH_ON]);
         assert_eq!(top(&b), off("cmp_off"));
-        // Turned to the east, the output end (front torch) is on the east side.
-        let e = comparator("unpowered_comparator", "east", false, false);
+        // Named west (input side), the output end (front torch) is on the east side.
+        let e = comparator("unpowered_comparator", "west", false, false);
         assert_eq!(boxes(&e)[3].0, [12.0, 2.0, 7.0]);
+    }
+
+    #[test]
+    fn comparator_north_has_its_front_torch_at_the_south_end() {
+        // The name gives the input side; the output end is opposite.
+        let b = comparator("unpowered_comparator", "north", false, false);
+        let parts = boxes(&b);
+        assert_eq!(parts[3].0, [7.0, 2.0, 12.0]);
+        assert_eq!(parts[1].0[2], 3.0);
+        assert_eq!(parts[2].0[2], 3.0);
     }
 
     #[test]
