@@ -46,11 +46,13 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - Redstone wire wrong (decision 67): straight pieces turned 90 degrees, corners, T joins and `up` pieces drawn as full crosses. Fixed in T8c (decision 68): matches views b and c.
 - M3 T9 done (decision 69): `--tone shoulder|none`, `--bits 16`, `--exr`; new dependency `exr` (BSD-3-Clause) and 12 crates under it (all MIT, Apache-2.0, BSD or Zlib).
 - M3 T10 done (decision 70): emitters from our light table, seen and cast brightness, night (`--time 18000`). Night view of test-blocks5 fitted (eye 40.6 -12 331, yaw 180, pitch 90, FOV 40). Open: night ambient (moon), fallback emitters (lanterns, campfires, candles, beacon, end rod).
+- M3 T11 done (decision 71): aimed emitter rays with balance weighting; same mean, less noise near lights; 9.8 M samples/s.
+- Observer arrows turned 180 degrees (decision 72): fix in T11b; recheck the observer at 45 -54 72.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M3 T11 aimed emitter rays** (plan.md), after the user's go: one aimed ray per hit at an emitter near the hit, bounce hits on those candidates not counted again. Acceptance: same mean light as T10 at many samples (within 1% on a fixed view) with lower noise at 64 samples (measured); samples per second printed. Use the test-blocks5 night view and 4-chunks view a (lamp). Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set.
+**M3 T11b observer arrows** (decision 72), after the user's go: turn the arrow image on observer faces 180 degrees so it points toward the face; check view a at 2560 x 1236 (observers at 51 -60 72, 50 -59 72) and recheck 45 -54 72. Then **T12 water and glass coverage**. Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set.
 
 Cameras (FOV 104, size 1280 x 618): a 51.7 -56.48 77.1 yaw 175.25 pitch 19.75; b 33.6 -55.98 208.5 yaw 179.5 pitch 60.75; c 18.3 -51.53 209.1 yaw 180.5 pitch 40.5; d -1.9 -58.23 102.6 yaw 188 pitch 28; e 105.6 -58.43 174.0 yaw 183 pitch 16.5; f 37.5 -26.08 228.6 yaw 178.75 pitch 43 (fitted without sky pixels). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
 
@@ -145,4 +147,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T9 tone and output | `d2235a9` | tone none byte-identical to the pre-T9 build; EXR exact read-back; 16-bit PNG; deny ok; 11.5 M samples/s; tests ok |
 | M3 T9 review | `a433a69` | Decision 69 (`exr` and its crates logged) |
 | M3 T10 emitters | `27674c0` | emitters glow as in the night screenshot (real models); no-emitter box byte-identical; same bytes 1 and 20 threads; 11.6 M samples/s |
-| M3 T10 review | this commit | Decision 70 |
+| M3 T10 review | `34fe436` | Decision 70 |
+| M3 T11 aimed emitter rays | `b5af5fc` | same mean within 0.25%; 64-sample noise 30 to 45% lower (night); no-emitter box byte-identical; 9.8 M samples/s; tests ok |
+| M3 T11 review | this commit | Decisions 71 and 72 (observer arrows wrong) |
