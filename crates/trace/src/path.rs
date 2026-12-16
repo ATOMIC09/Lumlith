@@ -7,7 +7,8 @@ use crate::colour::{Tone, srgb_encode, tone_map};
 use crate::emitter::day_factor;
 use crate::render::{Pixel, Render, RenderStats, draw_with, fnv1a, in_pool, jitter, mix};
 use crate::sky::{SUN_IRRADIANCE, SUN_RADIUS_DEGREES, sky_k, sky_luminance, sky_radiance};
-use crate::{Camera, Settings, Spot, Tracer};
+use crate::walk::MAX_PARTIAL;
+use crate::{Camera, Hit, Settings, Spot, Tracer};
 
 /// How far (in blocks) a ray starts from the surface it leaves, along the surface normal.
 const OFFSET: f64 = 1e-3;
@@ -82,7 +83,44 @@ fn random(key: u64, bounce: u32, usage: u32) -> (f64, f64) {
     (unit(h >> 40), unit(h >> 8))
 }
 
-/// Light arriving along one camera ray, in linear RGB, and whether its first hit was a fallback.
+/// The first surface a ray stops at. A surface with coverage `c` below 1 stops it with chance
+/// `c` (a draw of usage 16 plus the number of partial surfaces already crossed); otherwise the
+/// ray goes on from there, ignoring that surface. After 16 crossings the next partial surface
+/// stops it. The returned distance counts from `origin`. `see` is set when the ray met a partial
+/// surface or skipped a same-medium face.
+fn first_stop(
+    tracer: &Tracer<'_>,
+    origin: V3,
+    dir: V3,
+    skip: Option<Spot>,
+    (key, bounce): (u64, u32),
+    see: &mut bool,
+) -> Option<Hit> {
+    let (mut from, mut skip, mut travelled) = (origin, skip, 0.0f64);
+    let mut crossed = 0;
+    loop {
+        let (hit, skipped) = tracer.trace_counting(from, dir, skip);
+        *see |= skipped > 0;
+        let mut hit = hit?;
+        if hit.coverage < 1.0 {
+            *see = true;
+            if crossed < MAX_PARTIAL
+                && random(key, bounce, 16 + crossed).0 >= f64::from(hit.coverage)
+            {
+                crossed += 1;
+                travelled += hit.t;
+                from = std::array::from_fn(|a| origin[a] + dir[a] * travelled);
+                skip = Some(hit.spot);
+                continue;
+            }
+        }
+        hit.t += travelled;
+        return Some(hit);
+    }
+}
+
+/// Light arriving along one camera ray, in linear RGB, whether its first hit was a fallback and
+/// whether the ray met a see-through surface.
 fn radiance(
     tracer: &Tracer<'_>,
     light: &Light,
@@ -90,7 +128,8 @@ fn radiance(
     px: f64,
     py: f64,
     key: u64,
-) -> ([f32; 3], bool) {
+) -> ([f32; 3], bool, bool) {
+    let mut see = false;
     let mut origin = camera.eye;
     let mut dir = camera.ray(px, py);
     let mut skip: Option<Spot> = None;
@@ -101,7 +140,11 @@ fn radiance(
     let mut from: Option<([i64; 3], V3, V3)> = None;
     let aims = tracer.aims();
     for bounce in 0..=light.depth {
-        let Some(hit) = tracer.trace_skipping(origin, dir, skip) else {
+        // Only the camera ray (bounce 0) counts for the see-through statistic.
+        let mut seen = false;
+        let found = first_stop(tracer, origin, dir, skip, (key, bounce), &mut seen);
+        see |= seen && bounce == 0;
+        let Some(hit) = found else {
             if bounce == 0 {
                 // The sky as seen, and the sun's disc, white (the output clamps it).
                 sum = if light.sun_up && dot(dir, light.sun) >= light.cos_radius {
@@ -160,8 +203,13 @@ fn radiance(
                 light.sun[a] * cos_t + (light.sun_t[a] * c + light.sun_b[a] * s) * sin_t
             });
             let cos_l = dot(shade, l);
-            if cos_l > 0.0 && tracer.trace_skipping(point, l, skip_here).is_none() {
-                let w = (SUN_IRRADIANCE / std::f64::consts::PI * cos_l) as f32;
+            let lit = if cos_l > 0.0 {
+                tracer.transmittance(point, l, skip_here)
+            } else {
+                0.0
+            };
+            if lit > 0.0 {
+                let w = (SUN_IRRADIANCE / std::f64::consts::PI * cos_l) as f32 * lit;
                 for k in 0..3 {
                     sum[k] += throughput[k] * hit.albedo[k] * w;
                 }
@@ -197,7 +245,7 @@ fn radiance(
         origin = point;
         skip = skip_here;
     }
-    (sum, fallback)
+    (sum, fallback, see)
 }
 
 /// Renders `camera`'s view lit by the sun and the sky; see [`PathSettings`].
@@ -248,6 +296,7 @@ pub fn render_path(
         samples_per_second: samples as f64 / render_time.as_secs_f64().max(1e-9),
         magenta_pixels: out.magenta,
         clipped_pixels: out.clipped,
+        see_through_pixels: out.see_through,
         checksum: fnv1a(&out.image.rgb),
     };
     Ok(Render {
@@ -272,6 +321,7 @@ fn pixel(
     let base = mix(mix(settings.seed) ^ index);
     let mut sum = [0f32; 3];
     let mut fallback = false;
+    let mut see_through = false;
     for s in 0..settings.samples {
         let (px, py) = if s == 0 {
             (f64::from(x) + 0.5, f64::from(y) + 0.5)
@@ -280,9 +330,10 @@ fn pixel(
             (f64::from(x) + jx, f64::from(y) + jy)
         };
         let key = mix(base ^ u64::from(s));
-        let (c, f) = radiance(tracer, light, camera, px, py, key);
+        let (c, f, st) = radiance(tracer, light, camera, px, py, key);
         if s == 0 {
             fallback = f;
+            see_through = st;
         }
         for k in 0..3 {
             sum[k] += c[k];
@@ -301,5 +352,6 @@ fn pixel(
         linear,
         fallback,
         clipped: v.iter().any(|&c| c >= 1.0),
+        see_through,
     }
 }

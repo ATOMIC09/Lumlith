@@ -385,6 +385,7 @@ impl BiomeTints {
             evergreen: b.evergreen,
             dry_foliage: b.dry_foliage,
             water: b.water,
+            water_coverage: b.transparency,
         })
     }
 

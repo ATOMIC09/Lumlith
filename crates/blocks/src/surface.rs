@@ -139,7 +139,7 @@ pub fn texel_index(uv: [f32; 4], u: f32, v: f32, width: u32, height: u32) -> (u3
 }
 
 /// The colours the tints stand for: one per kind of biome tint.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TintColours {
     /// Grass.
     pub grass: [u8; 3],
@@ -153,6 +153,8 @@ pub struct TintColours {
     pub dry_foliage: [u8; 3],
     /// Water.
     pub water: [u8; 3],
+    /// The share of the light a water surface covers (the biome's water transparency, 0 to 1).
+    pub water_coverage: f32,
 }
 
 impl Default for TintColours {
@@ -165,6 +167,7 @@ impl Default for TintColours {
             evergreen: [0x61, 0x99, 0x61],
             dry_foliage: [0xa0, 0x84, 0x3f],
             water: [0x44, 0xaf, 0xf5],
+            water_coverage: 0.65,
         }
     }
 }

@@ -13,11 +13,13 @@ use blocks::surface::{
     TintColours, Vec3, cross3, dot, face_position, normal, plane, quad_hit, quad_position, sub,
     texel_alpha, texel_colour, texel_index, unrotate,
 };
-use blocks::{Face, Opacity, Registry};
+use blocks::{Face, Medium, Opacity, Registry};
 use scene::{BRICK, Brick, Scene};
 
 use crate::aim::EmitterIndex;
 use crate::colour::srgb_table;
+use std::cell::Cell;
+
 use crate::compiled::{CFace, CModel, CPart, CShape, compile, emitter_cells, luminance};
 
 /// The colour of a fallback face or one whose image is not in the atlas.
@@ -25,6 +27,9 @@ const MAGENTA: [u8; 3] = [255, 0, 255];
 
 /// A texel with alpha below this is skipped on a cut-out or blend part.
 const ALPHA_CUT: u8 = 128;
+
+/// How many partial surfaces a ray is followed through.
+pub(crate) const MAX_PARTIAL: u32 = 16;
 
 /// How far (in 1/16 block) a hit may lie outside the ray's segment in its cell. Neighbouring
 /// cells share their border, and rounding must not open a gap there.
@@ -54,6 +59,9 @@ pub struct Hit {
     pub emits: bool,
     /// The grey radiance the part casts from this texel (0 when it does not emit).
     pub cast: f32,
+    /// The share of the light the surface covers at this texel, above 0 and at most 1; below 1
+    /// the surface is see-through there.
+    pub coverage: f32,
 }
 
 /// A part of a model in a cell of the scene.
@@ -72,6 +80,8 @@ pub(crate) struct Surface {
     /// The luminance of the texel in linear light, without the tint.
     pub luminance: f32,
     fallback: bool,
+    /// See [`Hit::coverage`].
+    pub coverage: f32,
 }
 
 /// A ray in box coordinates: origin, unit direction and the part it ignores.
@@ -79,6 +89,8 @@ struct Ray {
     o: [f64; 3],
     d: [f64; 3],
     skip: Option<Spot>,
+    /// How many faces the same-medium rule has skipped.
+    skipped: Cell<u32>,
 }
 
 /// A scene with its models and atlas, ready to trace rays.
@@ -126,8 +138,10 @@ impl<'a> Tracer<'a> {
 
     /// The first surface met by the ray from `origin` (block coordinates) along `dir`, if any.
     ///
-    /// The direction need not be a unit vector. A cut-out or blend texel with alpha below 128 is
-    /// passed through. `None` when the ray leaves the scene's box without meeting anything.
+    /// The direction need not be a unit vector. A cut-out texel with alpha below 128 and a blend
+    /// texel with coverage 0 are passed through; a blend surface with coverage below 1 is
+    /// returned like any other (see [`Hit::coverage`]). `None` when the ray leaves the scene's
+    /// box without meeting anything.
     pub fn trace(&self, origin: [f64; 3], dir: [f64; 3]) -> Option<Hit> {
         self.trace_skipping(origin, dir, None)
     }
@@ -140,18 +154,35 @@ impl<'a> Tracer<'a> {
         dir: [f64; 3],
         skip: Option<Spot>,
     ) -> Option<Hit> {
+        self.trace_counting(origin, dir, skip).0
+    }
+
+    /// Like [`Tracer::trace_skipping`], and how many faces the same-medium rule skipped on the way.
+    pub(crate) fn trace_counting(
+        &self,
+        origin: [f64; 3],
+        dir: [f64; 3],
+        skip: Option<Spot>,
+    ) -> (Option<Hit>, u32) {
         let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
         if len == 0.0 || !len.is_finite() {
-            return None;
+            return (None, 0);
         }
         let d = dir.map(|c| c / len);
         let bbox = self.scene.bbox();
         // Work relative to the box minimum, so bricks and cells sit on whole numbers.
         let o: [f64; 3] = std::array::from_fn(|a| origin[a] - f64::from(bbox.min[a]));
         let size = self.scene.size().map(|s| s as f64);
-        let (t_enter, t_exit) = clip(o, d, size)?;
+        let Some((t_enter, t_exit)) = clip(o, d, size) else {
+            return (None, 0);
+        };
         let grid = self.scene.grid().map(|g| g as i64);
-        let ray = Ray { o, d, skip };
+        let ray = Ray {
+            o,
+            d,
+            skip,
+            skipped: Cell::new(0),
+        };
         let mut bricks = Dda::new(o, d, t_enter, BRICK as f64, [0; 3], grid);
         let mut t_in = t_enter;
         loop {
@@ -163,10 +194,10 @@ impl<'a> Tracer<'a> {
             if brick != Brick::Empty
                 && let Some(hit) = self.walk_brick(&brick, c, &ray, t_in, t_out)
             {
-                return Some(hit);
+                return (Some(hit), ray.skipped.get());
             }
             if t_out >= t_exit || !bricks.advance() {
-                return None;
+                return (None, ray.skipped.get());
             }
             t_in = t_out;
         }
@@ -199,7 +230,7 @@ impl<'a> Tracer<'a> {
             let c_out = cells.t_exit().min(t_out).max(c_in);
             if id != 0
                 && let Some(model) = self.models.get(usize::from(id) - 1)
-                && let Some(hit) = self.hit_cell(model, c, ray, c_in, c_out)
+                && let Some(hit) = self.hit_cell(model, id, c, ray, c_in, c_out)
             {
                 return Some(hit);
             }
@@ -214,6 +245,7 @@ impl<'a> Tracer<'a> {
     fn hit_cell(
         &self,
         model: &CModel,
+        id: u16,
         cell: [i64; 3],
         ray: &Ray,
         t_in: f64,
@@ -229,7 +261,18 @@ impl<'a> Tracer<'a> {
         let mut after = (f32::NEG_INFINITY, 0u32);
         // Take the nearest surface after the last skipped one, until one is solid.
         while let Some(cand) = nearest(model, local_o, local_d, length, after, skip_part) {
-            if let Some(surface) = self.colour(cand.face, cand.part.opacity, cand.position) {
+            if let Some(face) = cand.box_face
+                && cand.part.opacity == Opacity::Blend
+                && let CShape::Box { min, max, .. } = &cand.part.shape
+            {
+                let point: Vec3 = std::array::from_fn(|k| local_o[k] + local_d[k] * cand.t);
+                if self.same_across(id, cand.part, face, (*min, *max), cell, point) {
+                    ray.skipped.set(ray.skipped.get() + 1);
+                    after = (cand.t, cand.index);
+                    continue;
+                }
+            }
+            if let Some(surface) = self.colour(cand.face, cand.part, cand.position) {
                 let mut n = match (&cand.part.shape, cand.box_face) {
                     (CShape::Box { .. }, Some(face)) => normal(face),
                     (CShape::Quad { corners, .. }, _) => {
@@ -260,6 +303,7 @@ impl<'a> Tracer<'a> {
                     },
                     emits: cand.part.emits,
                     cast: cand.part.cast_scale * surface.luminance,
+                    coverage: surface.coverage,
                 });
             }
             after = (cand.t, cand.index);
@@ -267,11 +311,104 @@ impl<'a> Tracer<'a> {
         None
     }
 
-    /// The colour of `face` at `position`, `None` when the texel is see-through.
+    /// True when the face `face` of a blend box part `part` (box `min` to `max`) in `cell` lies
+    /// inside a body of the same stuff: the face is on the cell's border and the cell across it
+    /// holds, where `point` (cell coordinates) lies, the same medium (for a part with a medium)
+    /// or the same scene id `id` (for a part without).
+    fn same_across(
+        &self,
+        id: u16,
+        part: &CPart,
+        face: Face,
+        (min, max): (Vec3, Vec3),
+        cell: [i64; 3],
+        point: Vec3,
+    ) -> bool {
+        let (axis, high) = plane(face);
+        let border = if high { 16.0 } else { 0.0 };
+        if (if high { max[axis] } else { min[axis] }) != border {
+            return false;
+        }
+        let mut next = cell;
+        next[axis] += if high { 1 } else { -1 };
+        // Cells outside the render box are never neighbours.
+        let size = self.scene.size();
+        if (0..3).any(|a| next[a] < 0 || next[a] >= size[a] as i64) {
+            return false;
+        }
+        let at = self.scene.bbox().min;
+        let nid = self.scene.cell(
+            at[0] + next[0] as i32,
+            at[1] + next[1] as i32,
+            at[2] + next[2] as i32,
+        );
+        if nid == 0 {
+            return false;
+        }
+        if part.medium == Medium::None {
+            return nid == id;
+        }
+        let Some(model) = self.models.get(usize::from(nid) - 1) else {
+            return false;
+        };
+        model.parts.iter().any(|p| {
+            let CShape::Box {
+                min: nmin,
+                max: nmax,
+                ..
+            } = &p.shape
+            else {
+                return false;
+            };
+            // The box touches the shared border and covers the point on it.
+            let touches = if high {
+                nmin[axis] == 0.0
+            } else {
+                nmax[axis] == 16.0
+            };
+            p.medium == part.medium
+                && touches
+                && (0..3).all(|k| {
+                    k == axis
+                        || (point[k] >= nmin[k] - EDGE_SLACK && point[k] <= nmax[k] + EDGE_SLACK)
+                })
+        })
+    }
+
+    /// The fraction of light that gets along a ray through see-through surfaces: each partial
+    /// surface met lets (1 - coverage) pass. A coverage-1 surface, or more than 16 partial
+    /// ones, block (0). `skip` is the part the ray starts out ignoring.
+    pub fn transmittance(&self, origin: [f64; 3], dir: [f64; 3], skip: Option<Spot>) -> f32 {
+        let (mut o, mut skip, mut left) = (origin, skip, 1.0f32);
+        for _ in 0..=MAX_PARTIAL {
+            let Some(hit) = self.trace_skipping(o, dir, skip) else {
+                return left;
+            };
+            if hit.coverage >= 1.0 {
+                return 0.0;
+            }
+            left *= 1.0 - hit.coverage;
+            o = std::array::from_fn(|a| o[a] + dir[a] * hit.t);
+            skip = Some(hit.spot);
+        }
+        0.0
+    }
+
+    /// The colour of `face` of `part` at `position`, `None` when the texel is see-through.
     pub(crate) fn colour(
         &self,
         face: &CFace,
+        part: &CPart,
+        position: (f32, f32),
+    ) -> Option<Surface> {
+        self.colour_of(face, part.opacity, part.coverage_k, position)
+    }
+
+    fn colour_of(
+        &self,
+        face: &CFace,
         opacity: Opacity,
+        coverage_k: f32,
         position: (f32, f32),
     ) -> Option<Surface> {
         let Some(tex) = face.tex else {
@@ -280,6 +417,7 @@ impl<'a> Tracer<'a> {
                 albedo: [1.0, 0.0, 1.0],
                 luminance: 0.0,
                 fallback: true,
+                coverage: 1.0,
             });
         };
         let (u, v) = unrotate(position.0, position.1, face.rotation);
@@ -287,7 +425,16 @@ impl<'a> Tracer<'a> {
         let at = ((tex.y + y) as usize * self.atlas.width as usize + (tex.x + x) as usize) * 4;
         let p = &self.atlas.levels[0][at..at + 4];
         let texel = [p[0], p[1], p[2], p[3]];
-        if texel_alpha(opacity, face.overlay, texel[3]) < ALPHA_CUT {
+        let alpha = texel_alpha(opacity, face.overlay, texel[3]);
+        // A blend texel covers in proportion to its alpha; any other is all or nothing.
+        let coverage = if opacity == Opacity::Blend {
+            f32::from(alpha) / 255.0 * coverage_k
+        } else if alpha < ALPHA_CUT {
+            0.0
+        } else {
+            1.0
+        };
+        if coverage <= 0.0 {
             return None;
         }
         // The tint applies unless this is an overlay texel with alpha 0 (see `texel_colour`).
@@ -304,6 +451,7 @@ impl<'a> Tracer<'a> {
             albedo,
             luminance: luminance(plain) as f32,
             fallback: false,
+            coverage,
         })
     }
 }

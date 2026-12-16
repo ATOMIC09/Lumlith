@@ -1146,6 +1146,7 @@ samples  {}
 render_ms  {:.1}
 samples_per_second  {:.0}
 magenta_pixels  {}
+see_through_pixels {}
 clipped_pixels  {}
 checksum {:016x}
 out  {}
@@ -1171,6 +1172,7 @@ out  {}
         r.render_time.as_secs_f64() * 1000.0,
         r.samples_per_second,
         r.magenta_pixels,
+        r.see_through_pixels,
         r.clipped_pixels,
         r.checksum,
         path.display(),

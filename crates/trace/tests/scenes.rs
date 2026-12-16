@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use blocks::atlas::{Atlas, AtlasBuilder};
 use blocks::surface::TintColours;
 use blocks::{
-    Context, Face, Family, Material, Model, ModelFace, Opacity, Part, Registry, cube_part,
+    Context, Face, Family, Material, Medium, Model, ModelFace, Opacity, Part, Registry, cube_part,
 };
 use scene::{Cell, CellModel, CellModels, CellRules, RenderBox, Scene};
 use trace::{Camera, Hit, PathSettings, SKY, Settings, Tracer, render, render_path};
@@ -875,4 +875,220 @@ fn aimed_rays_keep_the_mean_light_of_a_small_emitter() {
         assert!(old[k] > 0.0);
         assert!((aimed[k] / old[k] - 1.0).abs() < 0.01, "{aimed:?} {old:?}");
     }
+}
+
+// ---- See-through surfaces ----
+
+/// An image: left half alpha 255, right half alpha `right`, both with colour `rgb`.
+fn halves(rgb: [u8; 3], right: u8) -> Vec<u8> {
+    (0..16)
+        .flat_map(|_| {
+            (0..16).flat_map(move |x| {
+                let a = if x < 8 { 255 } else { right };
+                [rgb[0], rgb[1], rgb[2], a]
+            })
+        })
+        .collect()
+}
+
+fn see_atlas() -> Atlas {
+    let mut b = AtlasBuilder::new();
+    b.add("water", 16, 16, solid([100, 140, 200, 255])).unwrap();
+    b.add("blue", 16, 16, solid([0, 0, 200, 255])).unwrap();
+    // Clear glass: alpha 255 in the left half and 0 in the right half.
+    b.add("glass", 16, 16, halves([200, 220, 230], 0)).unwrap();
+    b.add("stained", 16, 16, solid([200, 20, 20, 102])).unwrap();
+    b.build(4)
+}
+
+fn blend(medium: Medium) -> Material {
+    Material {
+        opacity: Opacity::Blend,
+        emission: 0.0,
+        medium,
+        shade_up: false,
+    }
+}
+
+/// A cube of a blend material.
+fn blend_cube(image: &str, medium: Medium) -> Model {
+    cube_of(image, blend(medium), 16.0)
+}
+
+/// A box from the bottom of the cell up to `height` (in 1/16 block).
+fn cube_of(image: &str, material: Material, height: f32) -> Model {
+    let faces = Face::ALL.map(|_| Some(ModelFace::new(image)));
+    Model {
+        parts: vec![Part::boxed([0.0; 3], [16.0, height, 16.0], faces, material)],
+        fallback: false,
+    }
+}
+
+/// Follows a ray through partial surfaces, returning every surface it stops at or passes.
+fn crossings(tracer: &Tracer, mut origin: [f64; 3], dir: [f64; 3]) -> Vec<Hit> {
+    let mut out = Vec::new();
+    let mut skip = None;
+    while let Some(hit) = tracer.trace_skipping(origin, dir, skip) {
+        out.push(hit);
+        if hit.coverage >= 1.0 {
+            break;
+        }
+        origin = [0, 1, 2].map(|k| origin[k] + dir[k] * hit.t);
+        skip = Some(hit.spot);
+    }
+    out
+}
+
+#[test]
+fn water_covers_by_the_biome_transparency() {
+    let models = vec![("w", blend_cube("water", Medium::Water))];
+    let (scene, registry) = scene_of(&[("w", [8, 8, 8])], models, 16);
+    let atlas = see_atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let hit = tracer.trace([8.5, 8.5, 12.0], [0.0, 0.0, -1.0]).unwrap();
+    assert!((hit.coverage - 0.65).abs() < 1e-6, "{}", hit.coverage);
+    let tints = TintColours {
+        water_coverage: 0.4,
+        ..TintColours::default()
+    };
+    let tracer = Tracer::new(&scene, &registry, &atlas, &tints);
+    let hit = tracer.trace([8.5, 8.5, 12.0], [0.0, 0.0, -1.0]).unwrap();
+    assert!((hit.coverage - 0.4).abs() < 1e-6);
+}
+
+#[test]
+fn clear_glass_is_all_or_nothing() {
+    let models = vec![("g", blend_cube("glass", Medium::None))];
+    let (scene, registry) = scene_of(&[("g", [8, 8, 8])], models, 16);
+    let atlas = see_atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    // Facing south, +x is to the right: the left half of the image is alpha 255.
+    let solid = tracer.trace([8.25, 8.5, 12.0], [0.0, 0.0, -1.0]).unwrap();
+    assert_eq!(solid.coverage, 1.0);
+    assert_eq!(solid.rgb, [200, 220, 230]);
+    // The clear half is passed, and so is the back face of the cell.
+    assert!(tracer.trace([8.75, 8.5, 12.0], [0.0, 0.0, -1.0]).is_none());
+}
+
+#[test]
+fn faces_between_cells_of_one_medium_are_skipped() {
+    let models = vec![
+        ("w", blend_cube("water", Medium::Water)),
+        ("low", cube_of("water", blend(Medium::Water), 8.0)),
+    ];
+    let atlas = see_atlas();
+    let dir = [1.0, 0.0, 0.0];
+
+    // Two water cells side by side: from inside the first, the inner face is not drawn.
+    let (scene, registry) = scene_of(&[("w", [8, 8, 8]), ("w", [9, 8, 8])], models.clone(), 16);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    assert!(tracer.trace([8.5, 8.5, 8.5], dir).is_none());
+    // With a gap between them it is drawn.
+    let (scene, registry) = scene_of(&[("w", [8, 8, 8]), ("w", [10, 8, 8])], models.clone(), 16);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let hit = tracer.trace([8.5, 8.5, 8.5], dir).unwrap();
+    assert!((hit.t - 1.5).abs() < 1e-5);
+
+    // Low water at x = 8, a full cell at x = 9: the part of the side beside the low water is
+    // skipped, the part above it is drawn.
+    let (scene, registry) = scene_of(&[("low", [8, 8, 8]), ("w", [9, 8, 8])], models, 16);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    assert!(tracer.trace([8.5, 8.25, 8.5], dir).is_none());
+    let hit = tracer.trace([8.5, 8.9, 8.5], dir).unwrap();
+    assert!((hit.t - 0.5).abs() < 1e-5);
+}
+
+#[test]
+fn faces_between_cells_of_one_glass_are_skipped() {
+    let models = vec![
+        ("g", blend_cube("glass", Medium::None)),
+        ("s", blend_cube("stained", Medium::None)),
+    ];
+    let atlas = see_atlas();
+    let dir = [1.0, 0.0, 0.0];
+    // Two glass cells: the inner face is skipped (the left half of its image is solid).
+    let (scene, registry) = scene_of(&[("g", [8, 8, 8]), ("g", [9, 8, 8])], models.clone(), 16);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    assert!(tracer.trace([8.5, 8.5, 8.25], dir).is_none());
+    // Glass beside stained glass: a different block, so the face is drawn.
+    let (scene, registry) = scene_of(&[("g", [8, 8, 8]), ("s", [9, 8, 8])], models, 16);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let hit = tracer.trace([8.5, 8.5, 8.25], dir).unwrap();
+    assert!((hit.coverage - 102.0 / 255.0).abs() < 1e-6);
+    assert!((hit.t - 0.5).abs() < 1e-5);
+}
+
+#[test]
+fn albedo_mixes_the_surfaces_front_to_back() {
+    let models = vec![
+        ("w", blend_cube("water", Medium::Water)),
+        ("blue", cube("blue", Opacity::Opaque)),
+    ];
+    let (scene, registry) = scene_of(&[("w", [8, 8, 6]), ("blue", [8, 8, 8])], models, 16);
+    let atlas = see_atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let cam = Camera {
+        eye: [8.5, 8.5, 3.5],
+        yaw: 0.0,
+        pitch: 0.0,
+        fov: 10.0,
+        horizontal_fov: false,
+        width: 1,
+        height: 1,
+    };
+    let out = render(&tracer, &cam, &Settings::default()).unwrap();
+    // 0.65 of the water, then 0.35 of the blue block behind it.
+    let want = [65i32, 91, 200];
+    for (got, want) in out.image.rgb.iter().zip(want) {
+        assert!((i32::from(*got) - want).abs() <= 1, "{:?}", out.image.rgb);
+    }
+    assert_eq!(out.stats.see_through_pixels, 1);
+    // Nothing behind the water: the rest is the sky colour.
+    let (scene, registry) = scene_of(
+        &[("w", [8, 8, 6])],
+        vec![("w", blend_cube("water", Medium::Water))],
+        16,
+    );
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let out = render(&tracer, &cam, &Settings::default()).unwrap();
+    let want = [
+        (0.65 * 100.0 + 0.35 * f64::from(SKY[0])) as i32,
+        (0.65 * 140.0 + 0.35 * f64::from(SKY[1])) as i32,
+        (0.65 * 200.0 + 0.35 * f64::from(SKY[2])) as i32,
+    ];
+    for (got, want) in out.image.rgb.iter().zip(want) {
+        assert!((i32::from(*got) - want).abs() <= 1, "{:?}", out.image.rgb);
+    }
+}
+
+#[test]
+fn a_shadow_ray_keeps_the_light_a_partial_surface_lets_through() {
+    let models = vec![
+        ("w", blend_cube("water", Medium::Water)),
+        ("blue", cube("blue", Opacity::Opaque)),
+    ];
+    let atlas = see_atlas();
+    let up = [0.0, 1.0, 0.0];
+    let (scene, registry) = scene_of(&[("w", [8, 10, 8])], models.clone(), 16);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    // One water cell above: 0.35 of the light.
+    let lit = tracer.transmittance([8.5, 8.5, 8.5], up, None);
+    assert!((lit - 0.35).abs() < 1e-6, "{lit}");
+    // Free sky: all of it. An opaque cell: none.
+    assert_eq!(tracer.transmittance([2.5, 8.5, 2.5], up, None), 1.0);
+    let (scene, registry) = scene_of(&[("w", [8, 10, 8]), ("blue", [8, 12, 8])], models, 16);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    assert_eq!(tracer.transmittance([8.5, 8.5, 8.5], up, None), 0.0);
+}
+
+#[test]
+fn a_ray_follows_partial_surfaces_one_after_another() {
+    let models = vec![("w", blend_cube("water", Medium::Water))];
+    // Two cells with a gap: two partial hits, one per cell's near face.
+    let (scene, registry) = scene_of(&[("w", [8, 8, 6]), ("w", [8, 8, 9])], models, 16);
+    let atlas = see_atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let list = crossings(&tracer, [8.5, 8.5, 3.5], [0.0, 0.0, 1.0]);
+    assert_eq!(list.len(), 2);
+    assert!(list.iter().all(|h| (h.coverage - 0.65).abs() < 1e-6));
 }

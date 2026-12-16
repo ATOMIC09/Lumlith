@@ -9,6 +9,7 @@ use image::{ExtendedColorType, ImageEncoder};
 use rayon::prelude::*;
 
 use crate::colour::{srgb_table, to_srgb, to_srgb16};
+use crate::walk::MAX_PARTIAL;
 use crate::{Camera, Tracer};
 
 /// The colour of a ray that meets nothing: a plain light blue.
@@ -63,6 +64,9 @@ pub struct RenderStats {
     pub magenta_pixels: u64,
     /// Pixels with any channel at or above 1.0 before the tone curve (always 0 in albedo mode).
     pub clipped_pixels: u64,
+    /// Pixels whose centre camera ray met a surface with coverage between 0 and 1, or skipped a
+    /// face between cells of the same medium, before its first full-coverage hit.
+    pub see_through_pixels: u64,
     /// FNV-1a 64 over the RGB8 bytes.
     pub checksum: u64,
 }
@@ -130,6 +134,7 @@ pub fn render(tracer: &Tracer<'_>, camera: &Camera, settings: &Settings) -> Resu
         samples_per_second: samples as f64 / render_time.as_secs_f64().max(1e-9),
         magenta_pixels: out.magenta,
         clipped_pixels: out.clipped,
+        see_through_pixels: out.see_through,
         checksum: fnv1a(&out.image.rgb),
     };
     Ok(Render {
@@ -164,6 +169,7 @@ pub(crate) struct Pixel {
     pub linear: [f32; 3],
     pub fallback: bool,
     pub clipped: bool,
+    pub see_through: bool,
 }
 
 /// The buffers of a drawn image and its counts.
@@ -173,6 +179,7 @@ pub(crate) struct Drawn {
     pub linear: Vec<f32>,
     pub magenta: u64,
     pub clipped: u64,
+    pub see_through: u64,
 }
 
 /// Calls `pixel` for every pixel, rows in parallel, and gathers the buffers and counts.
@@ -181,13 +188,13 @@ pub(crate) fn draw_with(camera: &Camera, pixel: impl Fn(u32, u32) -> Pixel + Syn
     let mut rgb = vec![0u8; w * h * 3];
     let mut rgb16 = vec![0u16; w * h * 3];
     let mut linear = vec![0f32; w * h * 3];
-    let (magenta, clipped) = rgb
+    let (magenta, clipped, see_through) = rgb
         .par_chunks_mut(w * 3)
         .zip(rgb16.par_chunks_mut(w * 3))
         .zip(linear.par_chunks_mut(w * 3))
         .enumerate()
         .map(|(y, ((row, row16), row_lin))| {
-            let (mut magenta, mut clipped) = (0u64, 0u64);
+            let (mut magenta, mut clipped, mut see_through) = (0u64, 0u64, 0u64);
             for x in 0..w {
                 let p = pixel(x as u32, y as u32);
                 row[x * 3..x * 3 + 3].copy_from_slice(&p.rgb);
@@ -195,10 +202,11 @@ pub(crate) fn draw_with(camera: &Camera, pixel: impl Fn(u32, u32) -> Pixel + Syn
                 row_lin[x * 3..x * 3 + 3].copy_from_slice(&p.linear);
                 magenta += u64::from(p.fallback);
                 clipped += u64::from(p.clipped);
+                see_through += u64::from(p.see_through);
             }
-            (magenta, clipped)
+            (magenta, clipped, see_through)
         })
-        .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        .reduce(|| (0, 0, 0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2));
     Drawn {
         image: Image {
             width: camera.width,
@@ -209,6 +217,7 @@ pub(crate) fn draw_with(camera: &Camera, pixel: impl Fn(u32, u32) -> Pixel + Syn
         linear,
         magenta,
         clipped,
+        see_through,
     }
 }
 
@@ -220,11 +229,73 @@ fn draw(tracer: &Tracer<'_>, camera: &Camera, settings: &Settings) -> Drawn {
     })
 }
 
-/// The colour of one ray, and whether it first hit a fallback face.
-fn shoot(tracer: &Tracer<'_>, camera: &Camera, px: f64, py: f64) -> ([u8; 3], bool) {
-    match tracer.trace(camera.eye, camera.ray(px, py)) {
-        Some(hit) => (hit.rgb, hit.fallback),
-        None => (SKY, false),
+/// Adds `weight` times the colour `rgb` to `acc`.
+fn add(acc: &mut [f32; 3], weight: f32, rgb: [u8; 3]) {
+    for (a, c) in acc.iter_mut().zip(rgb) {
+        *a += weight * f32::from(c);
+    }
+}
+
+/// What one ray showed.
+struct Shot {
+    rgb: [u8; 3],
+    /// True when the first surface was a fallback face.
+    fallback: bool,
+    /// True when the ray met a partial surface or skipped a same-medium face.
+    see_through: bool,
+}
+
+/// The colour of one ray: the surfaces it meets front to back, each adding its coverage of what
+/// is left, until a full-coverage surface, 16 partial ones or the end of the box (the rest is
+/// [`SKY`]). The mix is done on sRGB byte values.
+fn shoot(tracer: &Tracer<'_>, camera: &Camera, px: f64, py: f64) -> Shot {
+    let dir = camera.ray(px, py);
+    let (first, skipped) = tracer.trace_counting(camera.eye, dir, None);
+    let see = skipped > 0;
+    match first {
+        // The ordinary case, with no see-through surface: the first surface's colour.
+        Some(hit) if hit.coverage >= 1.0 => {
+            return Shot {
+                rgb: hit.rgb,
+                fallback: hit.fallback,
+                see_through: see,
+            };
+        }
+        None => {
+            return Shot {
+                rgb: SKY,
+                fallback: false,
+                see_through: see,
+            };
+        }
+        Some(_) => {}
+    }
+    let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+    let unit = dir.map(|c| c / len);
+    let fallback = first.is_some_and(|h| h.fallback);
+    let (mut acc, mut left) = ([0f32; 3], 1.0f32);
+    let (mut origin, mut hit, mut crossed) = (camera.eye, first, 0);
+    while let Some(h) = hit {
+        if h.coverage >= 1.0 {
+            add(&mut acc, left, h.rgb);
+            left = 0.0;
+            break;
+        }
+        let w = h.coverage * left;
+        add(&mut acc, w, h.rgb);
+        left -= w;
+        crossed += 1;
+        if crossed == MAX_PARTIAL {
+            break;
+        }
+        origin = std::array::from_fn(|a| origin[a] + unit[a] * h.t);
+        hit = tracer.trace_skipping(origin, unit, Some(h.spot));
+    }
+    add(&mut acc, left, SKY);
+    Shot {
+        rgb: acc.map(|c| c.round().clamp(0.0, 255.0) as u8),
+        fallback,
+        see_through: true,
     }
 }
 
@@ -237,7 +308,11 @@ fn pixel(
     x: u32,
     y: u32,
 ) -> Pixel {
-    let (centre, fallback) = shoot(tracer, camera, f64::from(x) + 0.5, f64::from(y) + 0.5);
+    let Shot {
+        rgb: centre,
+        fallback,
+        see_through,
+    } = shoot(tracer, camera, f64::from(x) + 0.5, f64::from(y) + 0.5);
     if settings.samples == 1 {
         return Pixel {
             rgb: centre,
@@ -245,12 +320,13 @@ fn pixel(
             linear: centre.map(|c| linear[usize::from(c)]),
             fallback,
             clipped: false,
+            see_through,
         };
     }
     let mut sum = centre.map(|c| linear[usize::from(c)]);
     for s in 1..settings.samples {
         let (jx, jy) = jitter(settings.seed, x, y, s);
-        let (c, _) = shoot(tracer, camera, f64::from(x) + jx, f64::from(y) + jy);
+        let c = shoot(tracer, camera, f64::from(x) + jx, f64::from(y) + jy).rgb;
         for k in 0..3 {
             sum[k] += linear[usize::from(c[k])];
         }
@@ -263,6 +339,7 @@ fn pixel(
         linear: avg,
         fallback,
         clipped: false,
+        see_through,
     }
 }
 

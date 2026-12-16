@@ -2,7 +2,7 @@
 
 use blocks::atlas::Atlas;
 use blocks::surface::{TintColours, cross3, dot, sub, texel_alpha};
-use blocks::{Face, Model, ModelFace, Opacity, Registry, Shape};
+use blocks::{Face, Medium, Model, ModelFace, Opacity, Registry, Shape};
 use scene::Scene;
 
 use crate::colour::srgb_table;
@@ -48,6 +48,10 @@ pub(crate) enum CShape {
 pub(crate) struct CPart {
     pub shape: CShape,
     pub opacity: Opacity,
+    /// The fluid the part holds.
+    pub medium: Medium,
+    /// The factor on a blend texel's alpha: the biome's water coverage for water, else 1.
+    pub coverage_k: f32,
     /// Light shades the part as if it faced up.
     pub shade_up: bool,
     /// True when the part gives off light.
@@ -125,6 +129,12 @@ fn model(m: &Model, atlas: &Atlas, tints: &TintColours) -> CModel {
             CPart {
                 shape,
                 opacity: part.material.opacity,
+                medium: part.material.medium,
+                coverage_k: if part.material.medium == Medium::Water {
+                    tints.water_coverage.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                },
                 shade_up: part.material.shade_up,
                 emits: part.material.emission > 0.0,
                 cast_scale: 0.0,

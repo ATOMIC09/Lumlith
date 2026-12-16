@@ -15,7 +15,7 @@ use blocks::surface::{cross3, normal, quad_position, sub};
 use scene::{BRICK, Brick, Scene};
 
 use crate::compiled::{CModel, CShape};
-use crate::walk::{Spot, Tracer};
+use crate::walk::{MAX_PARTIAL, Spot, Tracer};
 
 /// The side of a region, in cells.
 const REGION: i64 = 16;
@@ -320,7 +320,7 @@ impl Tracer<'_> {
             CShape::Quad { corners, .. } => quad_position(corners, dir.map(|c| c as f32), a, b),
             _ => position,
         };
-        let Some(surface) = self.colour(cface, part.opacity, position) else {
+        let Some(surface) = self.colour(cface, part, position) else {
             return 0.0;
         };
         let cast = f64::from(part.cast_scale) * f64::from(surface.luminance);
@@ -328,15 +328,33 @@ impl Tracer<'_> {
             return 0.0;
         }
         // The shadow ray must meet the emitter's cell at the chosen point first.
-        match self.trace_skipping(point, dir, skip) {
-            Some(h) if h.emits && h.spot.cell == e.cell && (h.t - dist).abs() < TOLERANCE => {}
-            _ => return 0.0,
+        // Partial surfaces on the way let part of the light through.
+        let (mut from, mut skip, mut travelled, mut crossed) = (point, skip, 0.0, 0);
+        let mut through = 1.0f64;
+        loop {
+            match self.trace_skipping(from, dir, skip) {
+                Some(h)
+                    if h.emits
+                        && h.spot.cell == e.cell
+                        && (h.t + travelled - dist).abs() < TOLERANCE =>
+                {
+                    break;
+                }
+                Some(h) if h.coverage < 1.0 && crossed < MAX_PARTIAL => {
+                    through *= f64::from(1.0 - h.coverage);
+                    travelled += h.t;
+                    from = std::array::from_fn(|a| point[a] + dir[a] * travelled);
+                    skip = Some(h.spot);
+                    crossed += 1;
+                }
+                _ => return 0.0,
+            }
         }
         // Balance heuristic against the cosine-weighted bounce ray, which can meet the same
         // point: `p_a` and `p_b` are the two densities of the direction, per solid angle. This
         // keeps the estimate finite where the point is close to the emitter.
         let p_a = p_j * dist2 / (model.emit_area * cos_e);
         let p_b = cos_x / std::f64::consts::PI;
-        cast * p_b / (p_a + p_b)
+        cast * p_b / (p_a + p_b) * through
     }
 }
