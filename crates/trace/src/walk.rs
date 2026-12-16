@@ -10,7 +10,7 @@
 
 use blocks::atlas::Atlas;
 use blocks::surface::{
-    TintColours, Vec3, cross3, dot, face_position, liquid_edge_height, liquid_hits,
+    ColumnTints, TintColours, Vec3, cross3, dot, face_position, liquid_edge_height, liquid_hits,
     liquid_top_height, normal, plane, quad_hit, quad_position, sub, texel_alpha, texel_colour,
     texel_index, unrotate,
 };
@@ -107,6 +107,8 @@ pub struct Tracer<'a> {
     pub(crate) aimed: bool,
     /// sRGB byte to linear light.
     linear: [f32; 256],
+    /// Per-column tints; `None` tints every face with the colours it was compiled with.
+    columns: Option<ColumnTints>,
 }
 
 impl<'a> Tracer<'a> {
@@ -128,7 +130,15 @@ impl<'a> Tracer<'a> {
             aimed: true,
             atlas,
             linear: srgb_table(),
+            columns: None,
         }
+    }
+
+    /// Tints the grass, foliage, dry foliage and water faces by the column of the cell they are
+    /// in, from `columns` (a face in a column outside the grid keeps its compiled colour).
+    pub fn with_column_tints(mut self, columns: ColumnTints) -> Tracer<'a> {
+        self.columns = Some(columns);
+        self
     }
 
     /// How many cells of the scene hold a model with an emitting part.
@@ -282,7 +292,7 @@ impl<'a> Tracer<'a> {
                     continue;
                 }
             }
-            if let Some(surface) = self.colour(cand.face, cand.part, cand.position) {
+            if let Some(surface) = self.colour(cand.face, cand.part, cand.position, cell) {
                 let mut n = match (&cand.part.shape, cand.box_face) {
                     _ if cand.normal.is_some() => cand.normal.unwrap_or([0.0, 1.0, 0.0]),
                     (CShape::Box { .. } | CShape::Liquid { .. }, Some(face)) => normal(face),
@@ -435,13 +445,28 @@ impl<'a> Tracer<'a> {
         face: &CFace,
         part: &CPart,
         position: (f32, f32),
+        cell: [i64; 3],
     ) -> Option<Surface> {
-        self.colour_of(face, part.opacity, part.coverage_k, position)
+        // With a column grid the tint and the water coverage come from the cell's column.
+        let min = self.scene.bbox().min;
+        let column = self
+            .columns
+            .as_ref()
+            .and_then(|g| g.at(i64::from(min[0]) + cell[0], i64::from(min[2]) + cell[2]));
+        let tint = column
+            .and_then(|c| c.colour(face.kind))
+            .unwrap_or(face.tint);
+        let coverage_k = match column {
+            Some(c) if part.medium == Medium::Water => c.water_coverage.clamp(0.0, 1.0),
+            _ => part.coverage_k,
+        };
+        self.colour_of(face, tint, part.opacity, coverage_k, position)
     }
 
     fn colour_of(
         &self,
         face: &CFace,
+        tint: [u8; 3],
         opacity: Opacity,
         coverage_k: f32,
         position: (f32, f32),
@@ -476,13 +501,12 @@ impl<'a> Tracer<'a> {
         let albedo = if face.overlay && texel[3] == 0 {
             [0, 1, 2].map(|k| self.linear[usize::from(texel[k])])
         } else {
-            [0, 1, 2].map(|k| {
-                self.linear[usize::from(texel[k])] * self.linear[usize::from(face.tint[k])]
-            })
+            [0, 1, 2]
+                .map(|k| self.linear[usize::from(texel[k])] * self.linear[usize::from(tint[k])])
         };
         let plain = [0, 1, 2].map(|k| self.linear[usize::from(texel[k])]);
         Some(Surface {
-            rgb: texel_colour(face.overlay, face.tint, texel),
+            rgb: texel_colour(face.overlay, tint, texel),
             albedo,
             luminance: luminance(plain) as f32,
             fallback: false,

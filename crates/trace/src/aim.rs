@@ -322,7 +322,7 @@ impl Tracer<'_> {
             CShape::Quad { corners, .. } => quad_position(corners, dir.map(|c| c as f32), a, b),
             _ => position,
         };
-        let Some(surface) = self.colour(cface, part, position) else {
+        let Some(surface) = self.colour(cface, part, position, e.cell) else {
             return 0.0;
         };
         let cast = f64::from(part.cast_scale) * f64::from(surface.luminance);

@@ -1275,3 +1275,60 @@ fn an_orthographic_top_view_shows_the_top_texels_one_to_one() {
     }
     assert_eq!(differ, 0);
 }
+
+fn grass_cube() -> Model {
+    let mut face = ModelFace::new("white");
+    face.tint = blocks::Tint::Grass;
+    Model::cube(
+        Face::ALL.map(|_| face.clone()),
+        Material::plain(Opacity::Opaque),
+    )
+}
+
+#[test]
+fn a_uniform_column_grid_changes_nothing() {
+    let (scene, registry) = scene_of(
+        &[("g", [8, 8, 8]), ("g", [9, 8, 8])],
+        vec![("g", grass_cube())],
+        16,
+    );
+    let atlas = atlas();
+    let plain = TintColours::default();
+    let bare = Tracer::new(&scene, &registry, &atlas, &plain);
+    let grid = blocks::surface::blend_columns(0, 0, 16, 16, &vec![Some(plain); 20 * 20], &plain);
+    let gridded = Tracer::new(&scene, &registry, &atlas, &plain).with_column_tints(grid);
+    for x in [8.5, 9.5, 3.5] {
+        let o = [x, 12.0, 8.5];
+        assert_eq!(
+            bare.trace(o, [0.0, -1.0, 0.0]),
+            gridded.trace(o, [0.0, -1.0, 0.0])
+        );
+    }
+}
+
+#[test]
+fn a_face_takes_the_tint_of_its_column() {
+    let (scene, registry) = scene_of(
+        &[("g", [8, 8, 8]), ("g", [9, 8, 8])],
+        vec![("g", grass_cube())],
+        16,
+    );
+    let atlas = atlas();
+    let plain = TintColours::default();
+    let mut grid =
+        blocks::surface::blend_columns(0, 0, 16, 16, &vec![Some(plain); 20 * 20], &plain);
+    let mut other = blocks::surface::ColumnTint::of(&plain);
+    other.grass = [10, 20, 30];
+    grid.columns[8 * 16 + 9] = other;
+    let tracer = Tracer::new(&scene, &registry, &atlas, &plain).with_column_tints(grid);
+    let down = [0.0, -1.0, 0.0];
+    // White times the tint is the tint.
+    assert_eq!(
+        tracer.trace([8.5, 12.0, 8.5], down).unwrap().rgb,
+        plain.grass
+    );
+    assert_eq!(
+        tracer.trace([9.5, 12.0, 8.5], down).unwrap().rgb,
+        [10, 20, 30]
+    );
+}

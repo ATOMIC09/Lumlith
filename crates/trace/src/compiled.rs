@@ -2,7 +2,7 @@
 
 use blocks::atlas::Atlas;
 use blocks::surface::{TintColours, cross3, dot, sub, texel_alpha};
-use blocks::{Face, Medium, Model, ModelFace, Opacity, Registry, Shape};
+use blocks::{Face, Medium, Model, ModelFace, Opacity, Registry, Shape, Tint};
 use scene::Scene;
 
 use crate::colour::srgb_table;
@@ -29,6 +29,8 @@ pub(crate) struct CFace {
     pub rotation: u16,
     pub overlay: bool,
     pub tint: [u8; 3],
+    /// The kind of tint, to pick a column's colour when the tracer has a column grid.
+    pub kind: Tint,
 }
 
 #[derive(Debug, Clone)]
@@ -109,6 +111,7 @@ fn face(f: &ModelFace, atlas: &Atlas, tints: &TintColours) -> CFace {
         rotation: f.rotation,
         overlay: f.overlay.is_some(),
         tint: tints.colour(f.tint),
+        kind: f.tint,
     }
 }
 

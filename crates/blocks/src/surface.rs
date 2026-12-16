@@ -201,6 +201,139 @@ pub fn texel_colour(overlay: bool, tint: [u8; 3], texel: [u8; 4]) -> [u8; 3] {
     }
 }
 
+/// The varying tint colours of one block column.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColumnTint {
+    /// Grass.
+    pub grass: [u8; 3],
+    /// Leaves that use the foliage map.
+    pub foliage: [u8; 3],
+    /// Dry foliage.
+    pub dry_foliage: [u8; 3],
+    /// Water.
+    pub water: [u8; 3],
+    /// The water coverage of the column's own biome (not blended).
+    pub water_coverage: f32,
+}
+
+impl ColumnTint {
+    /// The varying colours of a biome.
+    pub fn of(t: &TintColours) -> ColumnTint {
+        ColumnTint {
+            grass: t.grass,
+            foliage: t.foliage,
+            dry_foliage: t.dry_foliage,
+            water: t.water,
+            water_coverage: t.water_coverage,
+        }
+    }
+
+    /// The colour of a tint that varies by column; `None` for the others.
+    pub fn colour(&self, tint: Tint) -> Option<[u8; 3]> {
+        match tint {
+            Tint::Grass => Some(self.grass),
+            Tint::Foliage => Some(self.foliage),
+            Tint::DryFoliage => Some(self.dry_foliage),
+            Tint::Water => Some(self.water),
+            _ => None,
+        }
+    }
+}
+
+/// The margin, in columns, that [`blend_columns`] needs around the area on each side.
+pub const TINT_MARGIN: usize = 2;
+
+/// The tint colours of a rectangle of block columns.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColumnTints {
+    /// The x of the first column.
+    pub origin_x: i32,
+    /// The z of the first column.
+    pub origin_z: i32,
+    /// The columns along x.
+    pub width: usize,
+    /// The columns along z.
+    pub depth: usize,
+    /// One entry per column, x fastest.
+    pub columns: Vec<ColumnTint>,
+}
+
+impl ColumnTints {
+    /// The tint of the column (x, z); `None` outside the rectangle.
+    pub fn at(&self, x: i64, z: i64) -> Option<&ColumnTint> {
+        let dx = x - i64::from(self.origin_x);
+        let dz = z - i64::from(self.origin_z);
+        if dx < 0 || dz < 0 || dx >= self.width as i64 || dz >= self.depth as i64 {
+            return None;
+        }
+        self.columns.get(dz as usize * self.width + dx as usize)
+    }
+}
+
+/// Blends the biome colours over the 5 x 5 columns around each column.
+///
+/// `biomes` holds the biome colours of the rectangle plus [`TINT_MARGIN`] columns on every side:
+/// `width + 4` columns along x, `depth + 4` along z, x fastest, starting at
+/// (`origin_x - 2`, `origin_z - 2`); `None` is a column with no biome. Each varying colour of a
+/// column is the mean over those of the 25 columns that have a biome, per channel, as
+/// `(sum + n / 2) / n`; with none it is the `default` biome's. `water_coverage` is the column's
+/// own, or the default's. Panics when `biomes` has the wrong length.
+pub fn blend_columns(
+    origin_x: i32,
+    origin_z: i32,
+    width: usize,
+    depth: usize,
+    biomes: &[Option<TintColours>],
+    default: &TintColours,
+) -> ColumnTints {
+    let stride = width + 2 * TINT_MARGIN;
+    assert_eq!(biomes.len(), stride * (depth + 2 * TINT_MARGIN));
+    let mut columns = Vec::with_capacity(width * depth);
+    for z in 0..depth {
+        for x in 0..width {
+            // The column itself is at (x + 2, z + 2) in `biomes`.
+            let mut sums = [[0u32; 3]; 4];
+            let mut n = 0u32;
+            for bz in z..z + 2 * TINT_MARGIN + 1 {
+                for bx in x..x + 2 * TINT_MARGIN + 1 {
+                    let Some(b) = &biomes[bz * stride + bx] else {
+                        continue;
+                    };
+                    n += 1;
+                    for (sum, c) in
+                        sums.iter_mut()
+                            .zip([b.grass, b.foliage, b.dry_foliage, b.water])
+                    {
+                        for k in 0..3 {
+                            sum[k] += u32::from(c[k]);
+                        }
+                    }
+                }
+            }
+            let own = biomes[(z + TINT_MARGIN) * stride + x + TINT_MARGIN]
+                .as_ref()
+                .unwrap_or(default);
+            let mut tint = ColumnTint::of(default);
+            if n > 0 {
+                let mean = |s: [u32; 3]| s.map(|v| ((v + n / 2) / n) as u8);
+                tint.grass = mean(sums[0]);
+                tint.foliage = mean(sums[1]);
+                tint.dry_foliage = mean(sums[2]);
+                tint.water = mean(sums[3]);
+            }
+            tint.water_coverage = own.water_coverage;
+            columns.push(tint);
+        }
+    }
+    ColumnTints {
+        origin_x,
+        origin_z,
+        width,
+        depth,
+        columns,
+    }
+}
+
 /// The opacity (0 to 255) a texel gives on a part of `opacity`.
 ///
 /// An overlay face and an opaque part are always 255; a cut-out part is 0 below alpha 128 and 255
@@ -589,5 +722,61 @@ mod tests {
         // Parallel to the top, nothing of the top.
         let hits = liquid_list(&heights, [-10.0, 8.0, 8.0], [1.0, 0.0, 0.0]);
         assert!(hits.iter().all(|h| h.face != Face::Up));
+    }
+
+    fn biome(grass: u8, water: u8, coverage: f32) -> TintColours {
+        TintColours {
+            grass: [grass; 3],
+            water: [water; 3],
+            water_coverage: coverage,
+            ..TintColours::default()
+        }
+    }
+
+    #[test]
+    fn blend_of_a_uniform_grid_is_the_biome() {
+        let b = biome(100, 50, 0.4);
+        let grid = vec![Some(b); 7 * 6];
+        let t = blend_columns(10, -3, 3, 2, &grid, &TintColours::default());
+        assert_eq!(t.columns.len(), 6);
+        for c in &t.columns {
+            assert_eq!(*c, ColumnTint::of(&b));
+        }
+        assert_eq!(t.at(10, -3), Some(&ColumnTint::of(&b)));
+        assert_eq!(t.at(13, -3), None);
+        assert_eq!(t.at(9, -3), None);
+    }
+
+    #[test]
+    fn blend_at_a_border_is_the_mean_of_25_columns() {
+        // Width 6, depth 1: the left 5 columns of the 10 x 5 grid are biome a, the rest b.
+        let (a, b) = (biome(10, 0, 0.1), biome(200, 255, 0.9));
+        let grid: Vec<Option<TintColours>> = (0..5)
+            .flat_map(|_| (0..10).map(|x| Some(if x < 5 { a } else { b })))
+            .collect();
+        let t = blend_columns(0, 0, 6, 1, &grid, &TintColours::default());
+        // Column 0 sees grid x 0..=4: all a. Column 1 sees x 1..=5: 4 of a and 1 of b.
+        assert_eq!(t.columns[0].grass, [10; 3]);
+        assert_eq!(t.columns[1].grass, [((4 * 10 + 200 + 2) / 5) as u8; 3]);
+        // Column 3 sees x 3..=7: 2 of a, 3 of b: (20 + 600 + 2) / 5.
+        assert_eq!(t.columns[3].grass, [((2 * 10 + 3 * 200 + 2) / 5) as u8; 3]);
+        // Water coverage is the column's own: column 2 is grid x 4 (a), column 3 is x 5 (b).
+        assert_eq!(t.columns[2].water_coverage, 0.1);
+        assert_eq!(t.columns[3].water_coverage, 0.9);
+    }
+
+    #[test]
+    fn blend_skips_columns_without_a_biome() {
+        let d = biome(77, 66, 0.5);
+        let b = biome(20, 20, 0.2);
+        let mut grid = vec![None; 5 * 5];
+        let t = blend_columns(0, 0, 1, 1, &grid, &d);
+        assert_eq!(t.columns[0], ColumnTint::of(&d));
+        grid[0] = Some(b);
+        grid[1] = Some(b);
+        let t = blend_columns(0, 0, 1, 1, &grid, &d);
+        assert_eq!(t.columns[0].grass, [20; 3]);
+        // The own column has none: the default's coverage.
+        assert_eq!(t.columns[0].water_coverage, 0.5);
     }
 }

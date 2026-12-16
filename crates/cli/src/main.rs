@@ -24,6 +24,7 @@ use scene::{CellModels, RenderBox, Scene};
 use trace::{Camera, PathSettings, Settings, Tracer};
 use world::{BlockState, Chunk, ChunkPos, Dimension, SyntheticWorld, WorldSource};
 
+mod column_tints;
 mod columns;
 mod flatmap;
 mod map_models;
@@ -1255,9 +1256,8 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
         .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
     let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
     let biome = opts.biome.as_deref().unwrap_or("plains");
-    let tint_colours = BiomeTints::load(&dir, &stack)
-        .map_err(|e| e.to_string())?
-        .colours(biome)?;
+    let biome_tints = BiomeTints::load(&dir, &stack).map_err(|e| e.to_string())?;
+    let tint_colours = biome_tints.colours(biome)?;
     let opened = open_world(spec, opts)?;
     let source: &dyn WorldSource = match &opened {
         OpenWorld::Synthetic(w) => w,
@@ -1269,7 +1269,22 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
     let (scene, stats) = scene::build(source, bbox, &mut cells).map_err(|e| e.to_string())?;
     let keys = atlas::model_image_keys(&registry);
     let packed = atlas::build_atlas(&stack, &keys);
-    let tracer = Tracer::new(&scene, &registry, &packed.atlas, &tint_colours);
+    let mut tracer = Tracer::new(&scene, &registry, &packed.atlas, &tint_colours);
+    // Without --biome each column takes its tint from the world's own biomes.
+    let mut column_biomes = None;
+    if opts.biome.is_none()
+        && let OpenWorld::Bedrock(w, _) = &opened
+    {
+        let (grid, count) = column_tints::column_tints(
+            w.as_ref(),
+            scene.bbox(),
+            &stack,
+            &biome_tints,
+            &tint_colours,
+        )?;
+        tracer = tracer.with_column_tints(grid);
+        column_biomes = Some(count);
+    }
     let result = if path_mode {
         trace::render_path(&tracer, &camera, &settings, &path)?
     } else {
@@ -1293,7 +1308,7 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
     let r = &result.stats;
     let hex = |c: [u8; 3]| tints::hex(c);
     Ok(format!(
-        "biome  {biome}  grass {} foliage {} birch {} evergreen {} dry {} water {}
+        "biome  {biome}  grass {} foliage {} birch {} evergreen {} dry {} water {}{}
 scene  non_air_cells {}  bricks_stored {}  fallback_cells {}  build_ms {:.1}
 emitter_cells  {}
 atlas  {} x {}  images {}  missing {}
@@ -1313,6 +1328,10 @@ out  {}
         hex(tint_colours.evergreen),
         hex(tint_colours.dry_foliage),
         hex(tint_colours.water),
+        column_biomes.map_or(String::new(), |n| format!(
+            "
+column_biomes  {n}"
+        )),
         stats.non_air_cells,
         stats.bricks_stored,
         stats.fallback_cells,
