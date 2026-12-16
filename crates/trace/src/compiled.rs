@@ -1,7 +1,7 @@
 //! The scene's models prepared for tracing: textures resolved to atlas places, tints to colours.
 
 use blocks::atlas::Atlas;
-use blocks::surface::tint_colour;
+use blocks::surface::TintColours;
 use blocks::{Face, Model, ModelFace, Opacity, Registry, Shape};
 use scene::Scene;
 
@@ -49,7 +49,7 @@ pub(crate) struct CModel {
     pub parts: Vec<CPart>,
 }
 
-fn face(f: &ModelFace, atlas: &Atlas) -> CFace {
+fn face(f: &ModelFace, atlas: &Atlas, tints: &TintColours) -> CFace {
     let tex = atlas
         .id(&f.image)
         .filter(|_| !f.image.is_empty())
@@ -67,11 +67,11 @@ fn face(f: &ModelFace, atlas: &Atlas) -> CFace {
         uv: f.uv,
         rotation: f.rotation,
         overlay: f.overlay.is_some(),
-        tint: tint_colour(f.tint),
+        tint: tints.colour(f.tint),
     }
 }
 
-fn model(m: &Model, atlas: &Atlas) -> CModel {
+fn model(m: &Model, atlas: &Atlas, tints: &TintColours) -> CModel {
     let parts = m
         .parts
         .iter()
@@ -80,7 +80,7 @@ fn model(m: &Model, atlas: &Atlas) -> CModel {
                 Shape::Box { min, max, faces } => {
                     let mut out: [Option<CFace>; 6] = Default::default();
                     for f in Face::ALL {
-                        out[f.index()] = faces[f.index()].as_ref().map(|mf| face(mf, atlas));
+                        out[f.index()] = faces[f.index()].as_ref().map(|mf| face(mf, atlas, tints));
                     }
                     CShape::Box {
                         min: *min,
@@ -90,7 +90,7 @@ fn model(m: &Model, atlas: &Atlas) -> CModel {
                 }
                 Shape::Quad { corners, face: mf } => CShape::Quad {
                     corners: *corners,
-                    face: face(mf, atlas),
+                    face: face(mf, atlas, tints),
                 },
             };
             CPart {
@@ -103,10 +103,15 @@ fn model(m: &Model, atlas: &Atlas) -> CModel {
 }
 
 /// The models of the scene in scene id order: entry `i` belongs to scene id `i + 1`.
-pub(crate) fn compile(scene: &Scene, registry: &Registry, atlas: &Atlas) -> Vec<CModel> {
+pub(crate) fn compile(
+    scene: &Scene,
+    registry: &Registry,
+    atlas: &Atlas,
+    tints: &TintColours,
+) -> Vec<CModel> {
     scene
         .models()
         .iter()
-        .map(|&id| model(registry.get(id), atlas))
+        .map(|&id| model(registry.get(id), atlas, tints))
         .collect()
 }

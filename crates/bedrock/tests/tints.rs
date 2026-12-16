@@ -44,3 +44,22 @@ fn plains_and_names() {
     );
     assert!(tints.get("no_such_biome").is_none());
 }
+
+#[test]
+fn leaf_colours_and_biome_lookup() {
+    let Some(dir) = packs_dir() else {
+        return;
+    };
+    let stack = PackStack::open(&dir).unwrap();
+    let tints = BiomeTints::load(&dir, &stack).unwrap();
+    let plains = tints.get("plains").unwrap();
+    eprintln!(
+        "plains birch {:?} evergreen {:?}",
+        plains.birch, plains.evergreen
+    );
+    let c = tints.colours("plains").unwrap();
+    assert_eq!(c.birch, plains.birch);
+    assert_eq!(c.evergreen, plains.evergreen);
+    assert_ne!(tints.colours("desert").unwrap().grass, c.grass);
+    assert!(tints.colours("plain").unwrap_err().contains("plains"));
+}

@@ -10,8 +10,8 @@
 
 use blocks::atlas::Atlas;
 use blocks::surface::{
-    Vec3, dot, face_position, normal, plane, quad_hit, quad_position, texel_alpha, texel_colour,
-    texel_index, unrotate,
+    TintColours, Vec3, dot, face_position, normal, plane, quad_hit, quad_position, texel_alpha,
+    texel_colour, texel_index, unrotate,
 };
 use blocks::{Face, Opacity, Registry};
 use scene::{BRICK, Brick, Scene};
@@ -50,13 +50,19 @@ pub struct Tracer<'a> {
 }
 
 impl<'a> Tracer<'a> {
-    /// Prepares the models of `scene` (from `registry`) and their textures (from `atlas`).
+    /// Prepares the models of `scene` (from `registry`) and their textures (from `atlas`); tints take their
+    /// colours from `tints`.
     ///
     /// A face whose image is empty or not in the atlas will be magenta.
-    pub fn new(scene: &'a Scene, registry: &Registry, atlas: &'a Atlas) -> Tracer<'a> {
+    pub fn new(
+        scene: &'a Scene,
+        registry: &Registry,
+        atlas: &'a Atlas,
+        tints: &TintColours,
+    ) -> Tracer<'a> {
         Tracer {
             scene,
-            models: compile(scene, registry, atlas),
+            models: compile(scene, registry, atlas, tints),
             atlas,
         }
     }

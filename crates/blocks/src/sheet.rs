@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 
 use crate::surface::{
-    Vec3, dot, face_position, normal, plane, quad_hit, quad_position, texel_alpha, texel_colour,
-    texel_index, tint_colour, unrotate,
+    TintColours, Vec3, dot, face_position, normal, plane, quad_hit, quad_position, texel_alpha,
+    texel_colour, texel_index, unrotate,
 };
 use crate::{Face, Model, ModelFace, Part, Shape};
 
@@ -216,7 +216,7 @@ fn face_colour(hit: &Hit, textures: &HashMap<String, Option<Texture>>) -> ([u8; 
     let (u, v) = unrotate(a, b, face.rotation);
     let texel = sample(texture, face.uv, u, v);
     let overlay = face.overlay.is_some();
-    let colour = texel_colour(overlay, tint_colour(face.tint), texel);
+    let colour = texel_colour(overlay, TintColours::default().colour(face.tint), texel);
     (
         colour,
         texel_alpha(hit.part.material.opacity, overlay, texel[3]),

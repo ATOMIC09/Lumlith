@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use blocks::surface::TintColours;
 use serde_json::{Map, Value};
 
 use crate::packs::{
@@ -52,6 +53,10 @@ pub struct BiomeTint {
     pub foliage_source: TintSource,
     /// Dry foliage colour (from the colour map).
     pub dry_foliage: Rgb,
+    /// Birch leaf colour (from the birch colour map, by the same climate rule).
+    pub birch: Rgb,
+    /// Spruce leaf colour (from the evergreen colour map, by the same climate rule).
+    pub evergreen: Rgb,
     /// Water surface colour.
     pub water: Rgb,
     /// Water surface transparency (opacity as the game's file calls it).
@@ -283,6 +288,7 @@ impl BiomeTints {
         let map = |name: &str| stack.image(&format!("textures/colormap/{name}"));
         let (grass_map, foliage_map, dry_map) =
             (map("grass")?, map("foliage")?, map("dry_foliage")?);
+        let (birch_map, evergreen_map) = (map("birch")?, map("evergreen")?);
 
         let default_water = water.get("default");
         for (name, def) in definitions {
@@ -337,6 +343,8 @@ impl BiomeTints {
                     foliage,
                     foliage_source,
                     dry_foliage: lookup(&dry_map, temperature, downfall),
+                    birch: lookup(&birch_map, temperature, downfall),
+                    evergreen: lookup(&evergreen_map, temperature, downfall),
                     water: water_color,
                     transparency,
                     notes: notes.join("; "),
@@ -344,6 +352,40 @@ impl BiomeTints {
             );
         }
         Ok(out)
+    }
+
+    /// The tint colours of a biome for the renderer; an unknown name is an error that lists
+    /// close names.
+    pub fn colours(&self, name: &str) -> Result<TintColours, String> {
+        let Some(b) = self.get(name) else {
+            let wanted = short_name(name).to_lowercase();
+            let mut close: Vec<&str> = self
+                .biomes
+                .keys()
+                .map(String::as_str)
+                .filter(|k| !wanted.is_empty() && (k.contains(&wanted) || wanted.contains(k)))
+                .take(8)
+                .collect();
+            if close.is_empty() {
+                close = self.biomes.keys().map(String::as_str).take(8).collect();
+                return Err(format!(
+                    "no biome named {name}; some biomes: {}",
+                    close.join(", ")
+                ));
+            }
+            return Err(format!(
+                "no biome named {name}; close names: {}",
+                close.join(", ")
+            ));
+        };
+        Ok(TintColours {
+            grass: b.grass,
+            foliage: b.foliage,
+            birch: b.birch,
+            evergreen: b.evergreen,
+            dry_foliage: b.dry_foliage,
+            water: b.water,
+        })
     }
 
     /// The tints of a biome; the name may have `minecraft:` in front.
@@ -458,6 +500,8 @@ mod tests {
                 foliage: [4, 5, 6],
                 foliage_source: TintSource::ColorMap,
                 dry_foliage: [7, 8, 9],
+                birch: [1, 1, 1],
+                evergreen: [2, 2, 2],
                 water: [10, 11, 12],
                 transparency: 0.65,
                 notes: String::new(),
@@ -467,6 +511,14 @@ mod tests {
         assert!(tints.get("minecraft:plains").is_some());
         assert!(tints.get("desert").is_none());
         assert_eq!(tints.len(), 1);
+        let c = tints.colours("minecraft:plains").unwrap();
+        assert_eq!(
+            (c.grass, c.birch, c.evergreen, c.water),
+            ([1, 2, 3], [1, 1, 1], [2, 2, 2], [10, 11, 12])
+        );
+        let err = tints.colours("plain").unwrap_err();
+        assert!(err.contains("plains"), "{err}");
+        assert!(tints.colours("zzz").is_err());
     }
 
     #[test]

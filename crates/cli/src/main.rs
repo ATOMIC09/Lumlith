@@ -32,7 +32,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] --size <W>x<H> --mode albedo [--samples <n>] [--seed <n>] [--threads <n>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] --size <W>x<H> --mode albedo [--samples <n>] [--seed <n>] [--threads <n>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -76,7 +76,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         render writes a PNG (default out/render.png) and prints its checksum
                         biomes: the id table, one row per numeric biome id (default: out/biomes-<world>-<dim>.tsv);
                         tints: the table of all biomes (default: out/tints.tsv)
-  --biome <name>        tints: the biome whose line is printed (default: plains)
+  --biome <name>        tints: the biome whose line is printed; render: the biome whose grass, leaf and water
+                        colours tint the render (default: plains for both)
 ";
 
 /// The command line after the command word.
@@ -91,7 +92,7 @@ struct Options {
     dim_name: &'static str,
     out: Option<PathBuf>,
     packs_dir: Option<PathBuf>,
-    /// `--biome` for `tints`.
+    /// `--biome` for `tints` and `render`.
     biome: Option<String>,
     /// `--dump` for `packs`: the texture to write as PNG.
     dump: Option<String>,
@@ -204,7 +205,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             {
                 opts.packs_dir = Some(PathBuf::from(iter.next()?));
             }
-            "--biome" if command == Command::Tints => {
+            "--biome" if matches!(command, Command::Tints | Command::Render) => {
                 opts.biome = Some(iter.next()?.to_string());
             }
             "--family" if command == Command::Models => {
@@ -1036,6 +1037,10 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
         .or_else(default_packs_dir)
         .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
     let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
+    let biome = opts.biome.as_deref().unwrap_or("plains");
+    let tint_colours = BiomeTints::load(&dir, &stack)
+        .map_err(|e| e.to_string())?
+        .colours(biome)?;
     let opened = open_world(spec, opts)?;
     let source: &dyn WorldSource = match &opened {
         OpenWorld::Synthetic(w) => w,
@@ -1047,7 +1052,7 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
     let (scene, stats) = scene::build(source, bbox, &mut cells).map_err(|e| e.to_string())?;
     let keys = atlas::model_image_keys(&registry);
     let packed = atlas::build_atlas(&stack, &keys);
-    let tracer = Tracer::new(&scene, &registry, &packed.atlas);
+    let tracer = Tracer::new(&scene, &registry, &packed.atlas, &tint_colours);
     let result = trace::render(&tracer, &camera, &settings)?;
 
     let path = opts
@@ -1056,8 +1061,10 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
         .unwrap_or_else(|| PathBuf::from("out/render.png"));
     trace::write_png(&path, &result.image)?;
     let r = &result.stats;
+    let hex = |c: [u8; 3]| tints::hex(c);
     Ok(format!(
-        "scene  non_air_cells {}  bricks_stored {}  fallback_cells {}  build_ms {:.1}
+        "biome  {biome}  grass {} foliage {} birch {} evergreen {} dry {} water {}
+scene  non_air_cells {}  bricks_stored {}  fallback_cells {}  build_ms {:.1}
 atlas  {} x {}  images {}  missing {}
 size  {}x{}
 samples  {}
@@ -1067,6 +1074,12 @@ magenta_pixels  {}
 checksum {:016x}
 out  {}
 ",
+        hex(tint_colours.grass),
+        hex(tint_colours.foliage),
+        hex(tint_colours.birch),
+        hex(tint_colours.evergreen),
+        hex(tint_colours.dry_foliage),
+        hex(tint_colours.water),
         stats.non_air_cells,
         stats.bricks_stored,
         stats.fallback_cells,

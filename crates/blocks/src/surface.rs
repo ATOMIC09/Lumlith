@@ -5,7 +5,7 @@
 //! finally into a colour and an opacity ([`texel_colour`], [`texel_alpha`]). The texture convention
 //! itself is described on [`crate::ModelFace`].
 
-use crate::{Face, Opacity, Rgb, Tint};
+use crate::{Face, Opacity, Tint};
 
 /// A point or direction in block units (or 1/16 block, as the caller chooses).
 pub type Vec3 = [f32; 3];
@@ -138,22 +138,54 @@ pub fn texel_index(uv: [f32; 4], u: f32, v: f32, width: u32, height: u32) -> (u3
     (x, y)
 }
 
-/// The placeholder colour of a tint (until biome colours exist).
-pub fn tint_colour(tint: Tint) -> [u8; 3] {
-    let hex = |s: &str| Rgb::from_hex(s).map_or([255; 3], |c| c.0);
-    match tint {
-        Tint::None => [255; 3],
-        Tint::Grass => hex("#79c05a"),
-        Tint::Foliage => hex("#59ae30"),
-        Tint::Birch => hex("#80a755"),
-        Tint::Evergreen => hex("#619961"),
-        Tint::DryFoliage => hex("#a0843f"),
-        Tint::Water => hex("#44aff5"),
-        Tint::Fixed(c) => c.0,
+/// The colours the tints stand for: one per kind of biome tint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TintColours {
+    /// Grass.
+    pub grass: [u8; 3],
+    /// Leaves that use the foliage map.
+    pub foliage: [u8; 3],
+    /// Birch leaves.
+    pub birch: [u8; 3],
+    /// Spruce (evergreen) leaves.
+    pub evergreen: [u8; 3],
+    /// Dry foliage.
+    pub dry_foliage: [u8; 3],
+    /// Water.
+    pub water: [u8; 3],
+}
+
+impl Default for TintColours {
+    /// The placeholder colours used when no biome is chosen (and by the model sheet).
+    fn default() -> TintColours {
+        TintColours {
+            grass: [0x79, 0xc0, 0x5a],
+            foliage: [0x59, 0xae, 0x30],
+            birch: [0x80, 0xa7, 0x55],
+            evergreen: [0x61, 0x99, 0x61],
+            dry_foliage: [0xa0, 0x84, 0x3f],
+            water: [0x44, 0xaf, 0xf5],
+        }
     }
 }
 
-/// The colour a texel gives, multiplied by `tint` (a [`tint_colour`]).
+impl TintColours {
+    /// The colour of a tint: white for none, the fixed colour for a fixed tint.
+    pub fn colour(&self, tint: Tint) -> [u8; 3] {
+        match tint {
+            Tint::None => [255; 3],
+            Tint::Grass => self.grass,
+            Tint::Foliage => self.foliage,
+            Tint::Birch => self.birch,
+            Tint::Evergreen => self.evergreen,
+            Tint::DryFoliage => self.dry_foliage,
+            Tint::Water => self.water,
+            Tint::Fixed(c) => c.0,
+        }
+    }
+}
+
+/// The colour a texel gives, multiplied by `tint` (a [`TintColours::colour`]).
 ///
 /// On an overlay face the texel's alpha is a mask: the tint applies only where alpha is above 0.
 pub fn texel_colour(overlay: bool, tint: [u8; 3], texel: [u8; 4]) -> [u8; 3] {

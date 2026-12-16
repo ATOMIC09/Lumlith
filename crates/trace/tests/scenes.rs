@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use blocks::atlas::{Atlas, AtlasBuilder};
+use blocks::surface::TintColours;
 use blocks::{
     Context, Face, Family, Material, Model, ModelFace, Opacity, Part, Registry, cube_part,
 };
@@ -244,7 +245,7 @@ fn every_face_of_a_cube_follows_the_convention() {
             faces[face.index()].as_mut().unwrap().rotation = rotation;
             let (scene, registry) = scene_of(&[("a", [8, 8, 8])], vec![("a", model)], 16);
             let atlas = atlas();
-            let tracer = Tracer::new(&scene, &registry, &atlas);
+            let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
             for (a, b) in corners {
                 let hit = shoot_at(&tracer, face, point_on(face, CELL, a, b))
                     .unwrap_or_else(|| panic!("{face:?} {rotation} ({a}, {b}) missed"));
@@ -279,7 +280,7 @@ fn a_quad_is_mirrored_from_behind() {
     };
     let (scene, registry) = scene_of(&[("q", [8, 8, 8])], vec![("q", model)], 16);
     let atlas = atlas();
-    let tracer = Tracer::new(&scene, &registry, &atlas);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
     for (a, b) in [(0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9)] {
         let (x, y) = (8.0 + a, 8.0 + 1.0 - b);
         // From the south the image reads left to right in +x.
@@ -303,7 +304,7 @@ fn a_cutout_hole_shows_the_cell_behind() {
     ];
     let (scene, registry) = scene_of(&[("leaf", [8, 8, 8]), ("blue", [8, 8, 6])], models, 16);
     let atlas = atlas();
-    let tracer = Tracer::new(&scene, &registry, &atlas);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
     // Going north (-z) through the south face of the leaf cell: the left half (x < 8.5) is solid.
     let solid = tracer.trace([8.25, 8.5, 12.0], [0.0, 0.0, -1.0]).unwrap();
     assert_eq!(solid.rgb, [200, 0, 0]);
@@ -325,7 +326,7 @@ fn opaque_parts_ignore_the_alpha_of_the_texel() {
         16,
     );
     let atlas = atlas();
-    let tracer = Tracer::new(&scene, &registry, &atlas);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
     let hit = shoot_at(&tracer, Face::Up, [8.5, 9.0, 8.5]).unwrap();
     assert_eq!(hit.rgb, [10, 200, 30]);
 }
@@ -346,7 +347,7 @@ fn missing_images_are_magenta_and_counted_as_fallback() {
     ];
     let (scene, registry) = scene_of(&blocks, models, 16);
     let atlas = atlas();
-    let tracer = Tracer::new(&scene, &registry, &atlas);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
     for (name, x) in [("empty", 2.5), ("absent", 4.5), ("fallback", 6.5)] {
         let hit = shoot_at(&tracer, Face::Up, [x, 9.0, 8.5]).unwrap();
         assert_eq!((hit.rgb, hit.fallback), ([255, 0, 255], true), "{name}");
@@ -393,7 +394,7 @@ fn the_walk_finds_the_nearest_cube_like_a_brute_force_search() {
     }
     let (scene, registry) = scene_of(&blocks, vec![("blue", cube("blue", Opacity::Opaque))], side);
     let atlas = atlas();
-    let tracer = Tracer::new(&scene, &registry, &atlas);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
     let (mut hits, mut misses) = (0, 0);
     for _ in 0..3000 {
         // Origins from a little way outside the box, so some rays start outside.
@@ -466,7 +467,7 @@ fn camera(w: u32, h: u32) -> Camera {
 fn the_image_is_the_same_for_any_number_of_threads() {
     let (scene, registry) = test_scene();
     let atlas = atlas();
-    let tracer = Tracer::new(&scene, &registry, &atlas);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
     let run = |threads, samples| {
         let settings = Settings {
             samples,
@@ -503,7 +504,7 @@ fn sky_and_magenta_in_a_render() {
         16,
     );
     let atlas = atlas();
-    let tracer = Tracer::new(&scene, &registry, &atlas);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
     // Looking south from the north side of the block, in the middle of the image.
     let cam = Camera {
         eye: [8.5, 8.5, 3.5],
@@ -559,7 +560,7 @@ fn cube_part_is_usable_here() {
     };
     let (scene, registry) = scene_of(&[("c", [8, 8, 8])], vec![("c", model)], 16);
     let atlas = atlas();
-    let tracer = Tracer::new(&scene, &registry, &atlas);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
     // From inside the block, its own faces are behind the ray: nothing is met.
     assert!(tracer.trace([8.5, 8.5, 8.5], [0.0, 1.0, 0.0]).is_none());
 }
