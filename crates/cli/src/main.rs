@@ -42,8 +42,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--shade] [--biome-colours] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--shade] [--biome-colours] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -120,7 +120,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         biomes: the id table, one row per numeric biome id (default: out/biomes-<world>-<dim>.tsv);
                         tints: the table of all biomes (default: out/tints.tsv)
   --biome <name>        tints: the biome whose line is printed; render: the biome whose grass, leaf and water
-                        colours tint the render (default: plains for both)
+                        colours tint the render (default: plains for both). map, map-check and render: without it, each
+                        block column is tinted by the world's own biomes; with it, one biome for all
 ";
 
 /// The command line after the command word.
@@ -310,7 +311,16 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             {
                 opts.packs_dir = Some(PathBuf::from(iter.next()?));
             }
-            "--biome" if matches!(command, Command::Tints | Command::Render | Command::Icons) => {
+            "--biome"
+                if matches!(
+                    command,
+                    Command::Tints
+                        | Command::Render
+                        | Command::Icons
+                        | Command::Map
+                        | Command::MapCheck
+                ) =>
+            {
                 opts.biome = Some(iter.next()?.to_string());
             }
             "--family" if command == Command::Models => {
@@ -1544,9 +1554,9 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
         .or_else(default_packs_dir)
         .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
     let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
-    let tint_colours = BiomeTints::load(&dir, &stack)
-        .map_err(|e| e.to_string())?
-        .colours("plains")?;
+    let biome_tints = BiomeTints::load(&dir, &stack).map_err(|e| e.to_string())?;
+    // Without --biome each column takes its tint from the world's own biomes.
+    let tint_colours = biome_tints.colours(opts.biome.as_deref().unwrap_or("plains"))?;
     let opened = open_world(spec, opts)?;
     let source: &dyn WorldSource = match &opened {
         OpenWorld::Synthetic(w) => w,
@@ -1601,11 +1611,12 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
         }),
     };
     let biomes = biome_source(&opened);
+    let per_column = opts.biome.is_none().then_some(&biome_tints);
     flatmap::run(
         source,
         &stack,
         tint_colours,
-        biomes.as_ref().map(|b| b as &dyn BiomeSource),
+        (biomes.as_ref().map(|b| b as &dyn BiomeSource), per_column),
         &request,
     )
 }
@@ -1618,9 +1629,9 @@ fn map_check_command(spec: &str, opts: &Options) -> Result<String, String> {
         .or_else(default_packs_dir)
         .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
     let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
-    let tint_colours = BiomeTints::load(&dir, &stack)
-        .map_err(|e| e.to_string())?
-        .colours("plains")?;
+    let biome_tints = BiomeTints::load(&dir, &stack).map_err(|e| e.to_string())?;
+    // Without --biome each column takes its tint from the world's own biomes.
+    let tint_colours = biome_tints.colours(opts.biome.as_deref().unwrap_or("plains"))?;
     let opened = open_world(spec, opts)?;
     let source: &dyn WorldSource = match &opened {
         OpenWorld::Synthetic(w) => w,
@@ -1638,11 +1649,18 @@ fn map_check_command(spec: &str, opts: &Options) -> Result<String, String> {
         cache_dir: PathBuf::from("out/mapcache").join(folder_name(spec)),
     };
     let biomes = biome_source(&opened);
+    let column = match &opened {
+        OpenWorld::Bedrock(w, _) if opts.biome.is_none() => Some(mapcheck::ColumnTintSource {
+            world: w.as_ref(),
+            biome_tints: &biome_tints,
+        }),
+        _ => None,
+    };
     mapcheck::run(
         source,
         &stack,
         tint_colours,
-        biomes.as_ref().map(|b| b as &dyn BiomeSource),
+        (biomes.as_ref().map(|b| b as &dyn BiomeSource), column),
         &request,
     )
 }

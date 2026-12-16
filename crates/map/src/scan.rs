@@ -4,10 +4,11 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use blocks::surface::TintColours;
 use blocks::{Context, ModelId, Registry};
 use rayon::prelude::*;
 use scene::{Cell, CellModels, CellRules};
-use trace::Icon;
+use trace::{Icon, SplitIcon};
 use world::{BlockState, ChunkPos, Dimension, PropValue, RegionPos, WorldError, WorldSource};
 
 use crate::store::{REGION_CHUNKS, Store};
@@ -22,6 +23,25 @@ pub trait MapModels: CellModels {
     /// The icons of `models`, in the same order; called serially, with the models resolved since
     /// the last call.
     fn icons(&mut self, models: &[ModelId]) -> Vec<Icon>;
+
+    /// Like [`MapModels::icons`], each split by tint (see [`SplitIcon`]); a model with water has
+    /// one per water coverage the edition's biomes have. The default has no varying tint.
+    fn split_icons(&mut self, models: &[ModelId]) -> Vec<Vec<SplitIcon>> {
+        self.icons(models)
+            .into_iter()
+            .map(|i| vec![SplitIcon::plain(i)])
+            .collect()
+    }
+
+    /// The tint colours of the biome with numeric id `id`; `None` when the edition has none.
+    fn biome_colours(&self, _id: u16) -> Option<TintColours> {
+        None
+    }
+
+    /// The colours of a column that has no biome.
+    fn default_colours(&self) -> TintColours {
+        TintColours::default()
+    }
 
     /// Where the numeric biome ids come from; `None` when the edition gives none.
     fn biome_source(&self) -> Option<&dyn BiomeSource> {
@@ -640,11 +660,23 @@ pub(crate) fn resolve(
 
     if !fresh.is_empty() {
         let started = Instant::now();
-        let icons = models.icons(&fresh);
+        // With a split, the first variant's plain part serves for the flags and the classes.
+        let (icons, mut splits): (Vec<Icon>, Vec<Vec<SplitIcon>>) = if classes.split {
+            let s = models.split_icons(&fresh);
+            (s.iter().map(|v| v[0].icon.clone()).collect(), s)
+        } else {
+            let icons = models.icons(&fresh);
+            let n = icons.len();
+            (icons, vec![Vec::new(); n])
+        };
         stats.icons += started.elapsed();
         assert_eq!(icons.len(), fresh.len(), "one icon per model");
         let registry = models.registry();
-        for (id, icon) in fresh.iter().zip(&icons) {
+        for ((id, icon), split) in fresh.iter().zip(&icons).zip(splits.iter_mut()) {
+            // A model with no varying kind needs no split.
+            if split.len() == 1 && split[0].terms.is_empty() {
+                split.clear();
+            }
             let media = registry
                 .get(*id)
                 .parts
@@ -665,6 +697,7 @@ pub(crate) fn resolve(
                     top: icon.top,
                     cover: icon.cover,
                     water: info.is_water(),
+                    split: std::mem::take(split),
                 }),
             );
         }

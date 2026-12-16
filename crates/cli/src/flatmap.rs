@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use bedrock::packs::PackStack;
+use bedrock::tints::BiomeTints;
 use blocks::Registry;
 use blocks::surface::TintColours;
 use map::{BiomeSource, FlatRequest, RegionCache};
@@ -51,12 +52,13 @@ fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
     h
 }
 
-/// Draws the map, writes the PNG and returns the report text.
+/// Draws the map, writes the PNG and returns the report text. With `column_tints`, each column
+/// is tinted from the biomes around it; otherwise every column uses `tints`.
 pub fn run(
     source: &dyn WorldSource,
     stack: &PackStack,
     tints: TintColours,
-    biomes: Option<&dyn BiomeSource>,
+    (biomes, column_tints): (Option<&dyn BiomeSource>, Option<&BiomeTints>),
     request: &Request,
 ) -> Result<String, String> {
     let started = Instant::now();
@@ -114,10 +116,14 @@ pub fn run(
             water_depth: s.water_depth,
         }),
         biome_colours: request.biome_colours,
+        column_tints: column_tints.is_some() && biomes.is_some(),
     };
     let result = map::with_threads(request.threads, || {
         let mut registry = Registry::new();
         let mut models = BedrockMap::new(stack, &mut registry, tints, biomes);
+        if let Some(b) = column_tints {
+            models = models.with_biome_tints(b);
+        }
         map::draw_flat(source, &draw, &mut models, cache.as_ref())
     })?
     .map_err(|e| e.to_string())?;

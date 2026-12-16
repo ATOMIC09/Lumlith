@@ -1,0 +1,61 @@
+//! The tint of each column of a region, blended from the biomes around it.
+
+use std::collections::{BTreeMap, HashMap};
+
+use blocks::surface::{ColumnTint, TINT_MARGIN, TintColours, blend_columns};
+use rayon::prelude::*;
+use world::RegionPos;
+
+use crate::REGION_BLOCKS;
+use crate::scan::{MapModels, NO_BIOME};
+
+/// Rows blended by one task.
+const BAND: usize = 32;
+
+/// How far the biomes of the neighbouring regions reach into a region's tints, in blocks.
+pub const TINT_HALO: usize = TINT_MARGIN;
+
+/// The blended tint of every column of `region`, x fastest.
+///
+/// `biomes` holds the biome ids of the regions in and around it (a region it lacks has none);
+/// `known` remembers the colours of the ids met, across regions.
+pub fn region_tints(
+    models: &dyn MapModels,
+    region: RegionPos,
+    biomes: &BTreeMap<RegionPos, Vec<u16>>,
+    known: &mut HashMap<u16, Option<TintColours>>,
+) -> Vec<ColumnTint> {
+    let side = REGION_BLOCKS as i32;
+    let m = TINT_MARGIN as i32;
+    let stride = REGION_BLOCKS + 2 * TINT_MARGIN;
+    let (ox, oz) = (region.x * side, region.z * side);
+    let mut grid: Vec<Option<TintColours>> = Vec::with_capacity(stride * stride);
+    for z in oz - m..oz + side + m {
+        for x in ox - m..ox + side + m {
+            let at = RegionPos {
+                x: x.div_euclid(side),
+                z: z.div_euclid(side),
+            };
+            let id = biomes.get(&at).map(|b| {
+                b[z.rem_euclid(side) as usize * REGION_BLOCKS + x.rem_euclid(side) as usize]
+            });
+            grid.push(match id {
+                Some(id) if id != NO_BIOME => {
+                    *known.entry(id).or_insert_with(|| models.biome_colours(id))
+                }
+                _ => None,
+            });
+        }
+    }
+    let default = models.default_colours();
+    // Bands of rows: a band needs its rows and two more on each side of the grid.
+    let bands: Vec<Vec<ColumnTint>> = (0..REGION_BLOCKS / BAND)
+        .into_par_iter()
+        .map(|b| {
+            let z0 = b * BAND;
+            let rows = &grid[z0 * stride..(z0 + BAND + 2 * TINT_MARGIN) * stride];
+            blend_columns(ox, oz + z0 as i32, REGION_BLOCKS, BAND, rows, &default).columns
+        })
+        .collect();
+    bands.into_iter().flatten().collect()
+}

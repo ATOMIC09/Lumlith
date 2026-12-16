@@ -11,12 +11,13 @@ mod scan;
 mod shade;
 mod store;
 mod table;
+mod tint_grid;
 
 pub use biome_map::{BiomeCanvas, biome_colour};
 pub use cache::{FORMAT_VERSION, RegionCache, decode, encode};
 pub use draw::{
     Canvas, Top, column_colour, column_texels, column_texels_shaded, flag_columns, palette_looks,
-    palette_tops, region_shaded_colours,
+    palette_tops, region_shaded_colours, region_tinted_colours,
 };
 pub use flat::{FlatMap, FlatRequest, draw_flat, draw_flat_visit};
 pub use scan::{
@@ -28,6 +29,7 @@ pub use shade::{
     water_colour_factor, water_texel,
 };
 pub use table::{Class, ClassTable, Look};
+pub use tint_grid::{TINT_HALO, region_tints};
 
 /// Block columns along one side of a region.
 pub const REGION_BLOCKS: usize = 512;

@@ -18,7 +18,7 @@ mod walk;
 pub use camera::Camera;
 pub use colour::{SHOULDER_START, Tone, shoulder};
 pub use emitter::EMITTER_C;
-pub use icon::{Icon, IconLevel, make_icon};
+pub use icon::{Icon, IconLevel, IconTerm, SplitIcon, Vary, make_icon, make_split_icons};
 pub use path::{PathSettings, render_path};
 pub use render::{
     Image, Render, RenderStats, SKY, Settings, render, write_exr, write_png, write_png16,

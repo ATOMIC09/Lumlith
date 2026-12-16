@@ -3,8 +3,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use blocks::surface::ColumnTint;
 use std::hash::{BuildHasherDefault, Hasher};
-use trace::IconLevel;
+use trace::{IconLevel, SplitIcon};
 
 use blocks::{Context, Medium, ModelId};
 use scene::CellRules;
@@ -38,9 +39,38 @@ pub struct Look {
     pub cover: f32,
     /// Every part of the model holds water.
     pub water: bool,
+    /// The icon split by tint, one per water coverage for a model with water; empty when the
+    /// drawing uses one tint for the whole map (then `levels` is the whole icon).
+    pub split: Vec<SplitIcon>,
 }
 
 impl Look {
+    /// The colour and the uncovered share of texel `t` of the level of `size` texels a side, in
+    /// a column with `tint`. Without a tint, or without a split, it is the icon's own texel.
+    pub fn texel(&self, size: usize, t: usize, tint: Option<&ColumnTint>) -> ([f32; 3], f32) {
+        let index = self
+            .levels
+            .iter()
+            .position(|l| l.size == size)
+            .expect("an icon has the level");
+        let (Some(tint), false) = (tint, self.split.is_empty()) else {
+            let l = &self.levels[index];
+            return (l.acc[t], l.left[t]);
+        };
+        // The variant made for the column's water coverage (the only one for most models).
+        let variant = match self.split.as_slice() {
+            [one] => one,
+            many => many
+                .iter()
+                .min_by(|a, b| {
+                    let d = |s: &SplitIcon| (s.coverage.unwrap_or(0.0) - tint.water_coverage).abs();
+                    d(a).total_cmp(&d(b))
+                })
+                .expect("a split has a variant"),
+        };
+        variant.texel(index, t, tint)
+    }
+
     /// The level of `size` texels a side, if the icon has one.
     pub fn level(&self, size: usize) -> Option<&IconLevel> {
         self.levels.iter().find(|l| l.size == size)
@@ -159,6 +189,8 @@ pub struct ClassTable {
     pub(crate) tops: HashMap<ModelId, ([f32; 3], f32)>,
     /// Per model: all icon levels and the icon's flags.
     pub(crate) looks: HashMap<ModelId, Arc<Look>>,
+    /// Make the icons split by tint.
+    pub(crate) split: bool,
 }
 
 impl ClassTable {
@@ -168,6 +200,14 @@ impl ClassTable {
             states: vec![BlockState::new("minecraft:air", vec![])],
             needs: vec![false],
             ..ClassTable::default()
+        }
+    }
+
+    /// An empty table whose icons are split by tint when `split`.
+    pub fn with_split(split: bool) -> ClassTable {
+        ClassTable {
+            split,
+            ..ClassTable::new()
         }
     }
 

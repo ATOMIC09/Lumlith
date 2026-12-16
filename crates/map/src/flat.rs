@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use rayon::prelude::*;
@@ -15,6 +15,7 @@ use crate::draw::{Canvas, Top, flag_columns, palette_looks};
 use crate::scan::{MapModels, RegionColumns, ScanStats, regions_of, scan_region};
 use crate::shade::{HALO, HeightGrid, ShadeOptions, region_heights};
 use crate::table::{ClassTable, Look};
+use crate::tint_grid::{TINT_HALO, region_tints};
 
 /// Regions read from the cache at once.
 const BATCH: usize = 16;
@@ -34,6 +35,9 @@ pub struct FlatRequest {
     pub shade: Option<ShadeOptions>,
     /// One flat colour per biome id instead of the blocks; not with shading or textures.
     pub biome_colours: bool,
+    /// Tint each column from the biomes around it (the icons are split by tint); otherwise the
+    /// models' own single tint is used.
+    pub column_tints: bool,
 }
 
 /// The image and what it took.
@@ -179,7 +183,8 @@ pub fn draw_flat_visit(
 ) -> Result<FlatMap, WorldError> {
     let dim = request.dim;
     let regions = regions_in(source, dim, request.area)?;
-    let mut classes = ClassTable::new();
+    let tinted = request.column_tints && !request.biome_colours;
+    let mut classes = ClassTable::with_split(tinted);
     let textured = request.pixels_per_block > 1;
     if textured && request.blocks_per_pixel > 1 {
         return Err(WorldError::Unsupported(
@@ -221,11 +226,16 @@ pub fn draw_flat_visit(
     };
     // Heights of every region that touches the area and its halo, for slopes and shadows.
     let mut heights: BTreeMap<RegionPos, Vec<f32>> = BTreeMap::new();
+    // The biome ids of every region that touches the area and its halo, for the tints.
+    let mut biome_ids: BTreeMap<RegionPos, Vec<u16>> = BTreeMap::new();
+    let mut known: HashMap<u16, Option<blocks::surface::TintColours>> = HashMap::new();
     // Without a cache a drawn region is kept, so that it is not scanned twice.
     let mut kept: BTreeMap<RegionPos, (RegionColumns, Vec<Arc<Look>>)> = BTreeMap::new();
-    if request.shade.is_some() {
+    if request.shade.is_some() || tinted {
         let started = Instant::now();
-        let halo = HALO as i32;
+        let halo =
+            if request.shade.is_some() { HALO } else { 0 }.max(if tinted { TINT_HALO } else { 0 })
+                as i32;
         let [a, b, c, d] = request.area;
         let wanted = regions_in(source, dim, [a - halo, b - halo, c + halo, d + halo])?;
         for batch in wanted.chunks(BATCH) {
@@ -263,6 +273,13 @@ pub fn draw_flat_visit(
                         columns
                     }
                 };
+                if tinted {
+                    biome_ids.insert(r, columns.biomes.clone());
+                }
+                // A neighbour that is only a halo for the tints needs no icons.
+                if request.shade.is_none() && !keep {
+                    continue;
+                }
                 let t = Instant::now();
                 let looks = palette_looks(
                     &mut classes,
@@ -271,7 +288,9 @@ pub fn draw_flat_visit(
                     &mut Default::default(),
                 )?;
                 out.resolve += t.elapsed();
-                heights.insert(r, region_heights(&columns, &looks));
+                if request.shade.is_some() {
+                    heights.insert(r, region_heights(&columns, &looks));
+                }
                 if keep {
                     kept.insert(r, (columns, looks));
                 }
@@ -321,15 +340,19 @@ pub fn draw_flat_visit(
                 (columns, looks)
             };
             let started = Instant::now();
+            let tints = tinted.then(|| region_tints(&*models, r, &biome_ids, &mut known));
+            let tints = tints.as_deref();
             if let Some(shade) = &request.shade {
                 let grid = HeightGrid::around(r, &heights);
                 if textured {
-                    canvas.paint_textured_shaded(&columns, &looks, &grid, shade);
+                    canvas.paint_textured_shaded(&columns, &looks, tints, (&grid, shade));
                 } else {
-                    canvas.paint_shaded(&columns, &looks, &grid, shade);
+                    canvas.paint_shaded(&columns, &looks, tints, (&grid, shade));
                 }
             } else if textured {
-                canvas.paint_textured(&columns, &looks);
+                canvas.paint_textured(&columns, &looks, tints);
+            } else if let Some(tints) = tints {
+                canvas.paint_tinted(&columns, &looks, tints);
             } else {
                 // The 1 x 1 level of each icon is one colour for the whole column.
                 let tops: Vec<Top> = looks

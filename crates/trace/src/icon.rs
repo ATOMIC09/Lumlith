@@ -1,10 +1,9 @@
 //! Top-down icons: a 16 x 16 picture of one block model seen from straight above, made by the
 //! tracer itself, with mips.
 
-use blocks::ModelId;
-use blocks::Registry;
 use blocks::atlas::Atlas;
-use blocks::surface::TintColours;
+use blocks::surface::{ColumnTint, TintColours};
+use blocks::{Medium, ModelFace, ModelId, Registry, Shape, Tint};
 use scene::Scene;
 
 use crate::Tracer;
@@ -172,11 +171,200 @@ pub fn make_icon(registry: &Registry, atlas: &Atlas, tints: &TintColours, model:
     }
 }
 
+/// A tint colour that changes from column to column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Vary {
+    /// Grass.
+    Grass,
+    /// Foliage.
+    Foliage,
+    /// Dry foliage.
+    DryFoliage,
+    /// Water.
+    Water,
+}
+
+impl Vary {
+    /// Every varying kind.
+    pub const ALL: [Vary; 4] = [Vary::Grass, Vary::Foliage, Vary::DryFoliage, Vary::Water];
+
+    /// The varying kind of a face tint; `None` for the others.
+    fn of(tint: Tint) -> Option<Vary> {
+        match tint {
+            Tint::Grass => Some(Vary::Grass),
+            Tint::Foliage => Some(Vary::Foliage),
+            Tint::DryFoliage => Some(Vary::DryFoliage),
+            Tint::Water => Some(Vary::Water),
+            _ => None,
+        }
+    }
+
+    /// This kind's colour in a column's tint.
+    fn pick(self, c: &ColumnTint) -> [u8; 3] {
+        match self {
+            Vary::Grass => c.grass,
+            Vary::Foliage => c.foliage,
+            Vary::DryFoliage => c.dry_foliage,
+            Vary::Water => c.water,
+        }
+    }
+
+    /// `base` with every varying colour black and only this kind white.
+    fn only(self, base: &TintColours) -> TintColours {
+        let mut t = black(base);
+        match self {
+            Vary::Grass => t.grass = [255; 3],
+            Vary::Foliage => t.foliage = [255; 3],
+            Vary::DryFoliage => t.dry_foliage = [255; 3],
+            Vary::Water => t.water = [255; 3],
+        }
+        t
+    }
+}
+
+/// `base` with every varying colour black.
+fn black(base: &TintColours) -> TintColours {
+    TintColours {
+        grass: [0; 3],
+        foliage: [0; 3],
+        dry_foliage: [0; 3],
+        water: [0; 3],
+        ..*base
+    }
+}
+
+/// What one varying kind adds to an icon: per level, per texel, the colour the icon gains when
+/// that kind is white (the others black), in the same units as [`IconLevel::acc`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct IconTerm {
+    /// The kind.
+    pub kind: Vary,
+    /// Per level (as in [`Icon::levels`]), per texel.
+    pub levels: Vec<Vec<[f32; 3]>>,
+}
+
+/// An icon split by tint: the plain part with the varying colours black, and one term per varying
+/// kind the model uses. The colour of a texel in a column is the plain part plus each term times
+/// the column's colour of that kind over 255 (the colour is linear in the tint).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplitIcon {
+    /// The icon with every varying colour black; its flags and `left` are the model's.
+    pub icon: Icon,
+    /// The water coverage the icon was made with, for a model whose water depends on it.
+    pub coverage: Option<f32>,
+    /// One term per varying kind present.
+    pub terms: Vec<IconTerm>,
+}
+
+impl SplitIcon {
+    /// An icon with no varying kind.
+    pub fn plain(icon: Icon) -> SplitIcon {
+        SplitIcon {
+            icon,
+            coverage: None,
+            terms: Vec::new(),
+        }
+    }
+
+    /// The colour and the uncovered share of texel `t` of level index `level` in a column.
+    pub fn texel(&self, level: usize, t: usize, tint: &ColumnTint) -> ([f32; 3], f32) {
+        let base = &self.icon.levels[level];
+        let mut acc = base.acc[t];
+        for term in &self.terms {
+            let c = term.kind.pick(tint);
+            let d = term.levels[level][t];
+            for k in 0..3 {
+                acc[k] += d[k] * f32::from(c[k]) / 255.0;
+            }
+        }
+        (acc, base.left[t])
+    }
+}
+
+/// The varying kinds some face of `model` uses, and whether some part holds water.
+fn varying_of(registry: &Registry, model: ModelId) -> (Vec<Vary>, bool) {
+    let mut kinds: Vec<Vary> = Vec::new();
+    let mut water = false;
+    let mut note = |f: &ModelFace| {
+        if let Some(k) = Vary::of(f.tint)
+            && !kinds.contains(&k)
+        {
+            kinds.push(k);
+        }
+    };
+    for part in &registry.get(model).parts {
+        water |= part.material.medium == Medium::Water;
+        match &part.shape {
+            Shape::Box { faces, .. } | Shape::Liquid { faces, .. } => {
+                faces.iter().flatten().for_each(&mut note);
+            }
+            Shape::Quad { face, .. } => note(face),
+        }
+    }
+    (kinds, water)
+}
+
+/// The split icon of `model` for the water coverage in `tints`.
+fn split_one(registry: &Registry, atlas: &Atlas, tints: &TintColours, model: ModelId) -> SplitIcon {
+    let (kinds, water) = varying_of(registry, model);
+    let icon = make_icon(registry, atlas, &black(tints), model);
+    let terms = kinds
+        .into_iter()
+        .map(|kind| {
+            let with = make_icon(registry, atlas, &kind.only(tints), model);
+            let levels = with
+                .levels
+                .iter()
+                .zip(&icon.levels)
+                .map(|(w, p)| {
+                    w.acc
+                        .iter()
+                        .zip(&p.acc)
+                        .map(|(a, b)| [a[0] - b[0], a[1] - b[1], a[2] - b[2]])
+                        .collect()
+                })
+                .collect();
+            IconTerm { kind, levels }
+        })
+        .collect();
+    SplitIcon {
+        icon,
+        coverage: water.then_some(tints.water_coverage),
+        terms,
+    }
+}
+
+/// The split icons of `model`: one, or for a model with water one per value of `coverages`
+/// (the one in `tints` when `coverages` is empty). Colours other than the varying ones come from
+/// `tints`.
+pub fn make_split_icons(
+    registry: &Registry,
+    atlas: &Atlas,
+    tints: &TintColours,
+    model: ModelId,
+    coverages: &[f32],
+) -> Vec<SplitIcon> {
+    let (_, water) = varying_of(registry, model);
+    if !water || coverages.is_empty() {
+        return vec![split_one(registry, atlas, tints, model)];
+    }
+    coverages
+        .iter()
+        .map(|&c| {
+            let t = TintColours {
+                water_coverage: c,
+                ..*tints
+            };
+            split_one(registry, atlas, &t, model)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use blocks::atlas::AtlasBuilder;
-    use blocks::{Face, Family, Material, Model, ModelFace, Opacity, cross, model_of};
+    use blocks::{Face, Family, Material, Model, Opacity, cross, model_of};
     use world::BlockState;
 
     fn atlas() -> Atlas {
@@ -235,5 +423,50 @@ mod tests {
         assert_eq!(half.size, 1);
         assert_eq!(half.acc, vec![[4.0, 1.0, 0.0]]);
         assert_eq!(half.left, vec![0.5]);
+    }
+
+    fn grass_cube() -> Model {
+        let mut face = ModelFace::new("green");
+        face.tint = Tint::Grass;
+        Model::cube(
+            Face::ALL.map(|_| face.clone()),
+            Material::plain(Opacity::Opaque),
+        )
+    }
+
+    #[test]
+    fn a_split_icon_with_the_plains_colours_is_the_plains_icon() {
+        let (r, id) = registry_with(grass_cube());
+        let plains = TintColours::default();
+        let whole = make_icon(&r, &atlas(), &plains, id);
+        let split = make_split_icons(&r, &atlas(), &plains, id, &[])
+            .pop()
+            .unwrap();
+        assert_eq!(split.terms.len(), 1);
+        let tint = ColumnTint::of(&plains);
+        for (li, level) in whole.levels.iter().enumerate() {
+            for t in 0..level.acc.len() {
+                let (acc, left) = split.texel(li, t, &tint);
+                assert_eq!(left, level.left[t]);
+                for (k, (a, b)) in acc.iter().zip(level.acc[t]).enumerate() {
+                    assert!((a - b).abs() <= 1.0, "{li} {t} {k}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_split_icon_with_black_tints_is_its_plain_part() {
+        let (r, id) = registry_with(grass_cube());
+        let split = make_split_icons(&r, &atlas(), &TintColours::default(), id, &[])
+            .pop()
+            .unwrap();
+        let mut tint = ColumnTint::of(&TintColours::default());
+        tint.grass = [0; 3];
+        for (li, level) in split.icon.levels.iter().enumerate() {
+            for t in 0..level.acc.len() {
+                assert_eq!(split.texel(li, t, &tint), (level.acc[t], level.left[t]));
+            }
+        }
     }
 }

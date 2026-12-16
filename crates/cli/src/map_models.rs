@@ -2,9 +2,11 @@
 
 use bedrock::BedrockWorld;
 use bedrock::atlas;
+use bedrock::biome_names::biome_name;
 use bedrock::biomes::{ChunkBiomes, read_chunk_biomes};
 use bedrock::packs::PackStack;
 use bedrock::scene_cells::BedrockCells;
+use bedrock::tints::BiomeTints;
 use blocks::surface::TintColours;
 use blocks::{Context, ModelId, Registry};
 use map::{BiomeGrid, BiomeSource, MapModels};
@@ -17,6 +19,7 @@ pub struct BedrockMap<'a> {
     stack: &'a PackStack,
     tints: TintColours,
     biomes: Option<&'a dyn BiomeSource>,
+    biome_tints: Option<&'a BiomeTints>,
 }
 
 impl<'a> BedrockMap<'a> {
@@ -33,7 +36,14 @@ impl<'a> BedrockMap<'a> {
             stack,
             tints,
             biomes,
+            biome_tints: None,
         }
+    }
+
+    /// Lets the map tint each column by its biome, with the colours of `biome_tints`.
+    pub fn with_biome_tints(mut self, biome_tints: &'a BiomeTints) -> BedrockMap<'a> {
+        self.biome_tints = Some(biome_tints);
+        self
     }
 }
 
@@ -92,5 +102,31 @@ impl MapModels for BedrockMap<'_> {
             .iter()
             .map(|&m| trace::make_icon(registry, &packed.atlas, &self.tints, m))
             .collect()
+    }
+
+    fn split_icons(&mut self, models: &[ModelId]) -> Vec<Vec<trace::SplitIcon>> {
+        let registry = self.cells.registry();
+        let keys = atlas::models_image_keys(registry, models);
+        let packed = atlas::build_atlas(self.stack, &keys);
+        // The water coverages the biomes have (three in the game), smallest first.
+        let mut coverages: Vec<f32> = self
+            .biome_tints
+            .map(|b| b.iter().map(|t| t.transparency).collect())
+            .unwrap_or_default();
+        coverages.sort_by(f32::total_cmp);
+        coverages.dedup();
+        models
+            .iter()
+            .map(|&m| trace::make_split_icons(registry, &packed.atlas, &self.tints, m, &coverages))
+            .collect()
+    }
+
+    fn biome_colours(&self, id: u16) -> Option<TintColours> {
+        let name = biome_name(i32::from(id))?;
+        self.biome_tints?.colours(name).ok()
+    }
+
+    fn default_colours(&self) -> TintColours {
+        self.tints
     }
 }

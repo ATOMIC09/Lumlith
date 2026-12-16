@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use blocks::surface::ColumnTint;
 use rayon::prelude::*;
 use trace::SKY;
 use world::WorldError;
@@ -94,13 +95,13 @@ type ColumnTexels<'a> = dyn Fn(usize, usize, &mut [[u8; 3]]) + Sync + 'a;
 
 /// The `p * p` texels of the column (x, z), row by row from the north-west corner: the layers'
 /// level-`p` texels composited top down, then over the sky. A column without a chunk is black.
-/// `out` has `p * p` places; `p` is 1, 2, 4, 8 or 16.
+/// `out` has `p * p` places; `p` is 1, 2, 4, 8 or 16. With `tints` (one per column of the
+/// region, x fastest) the icons take the column's tint.
 pub fn column_texels(
     region: &RegionColumns,
     looks: &[Arc<Look>],
-    x: usize,
-    z: usize,
-    p: usize,
+    (x, z, p): (usize, usize, usize),
+    tints: Option<&[ColumnTint]>,
     out: &mut [[u8; 3]],
 ) {
     if region.is_missing(x, z) {
@@ -112,15 +113,16 @@ pub fn column_texels(
         .iter()
         .map(|l| &*looks[l.palette as usize])
         .collect();
+    let tint = tints.map(|t| &t[z * REGION_BLOCKS + x]);
     for (t, px) in out[..p * p].iter_mut().enumerate() {
         let mut acc = [0f32; 3];
         let mut left = 1f32;
         for look in &layers {
-            let level = look.level(p).expect("an icon has the level");
-            for (a, v) in acc.iter_mut().zip(level.acc[t]) {
+            let (c, l_left) = look.texel(p, t, tint);
+            for (a, v) in acc.iter_mut().zip(c) {
                 *a += left * v;
             }
-            left *= level.left[t];
+            left *= l_left;
         }
         for (a, s) in acc.iter_mut().zip(SKY) {
             *a += left * f32::from(s);
@@ -159,13 +161,13 @@ fn composite_texel(
     p: usize,
     t: usize,
     water_depth: bool,
+    tint: Option<&ColumnTint>,
 ) -> [f32; 3] {
     let mut acc = [0f32; 3];
     let mut left = 1f32;
     for (i, l) in layers.iter().enumerate() {
         let look = &looks[l.palette as usize];
-        let level = look.level(p).expect("an icon has the level");
-        let (mut c, mut l_left) = (level.acc[t], level.left[t]);
+        let (mut c, mut l_left) = look.texel(p, t, tint);
         if water_depth && look.water {
             let d = layers.get(i + 1).map_or(8, |n| (l.y - n.y).clamp(1, 8));
             (c, l_left) = water_texel(c, l_left, d as u32);
@@ -196,8 +198,8 @@ pub fn column_texels_shaded(
     region: &RegionColumns,
     looks: &[Arc<Look>],
     (x, z, p): (usize, usize, usize),
-    grid: &HeightGrid,
-    shade: &ShadeOptions,
+    tints: Option<&[ColumnTint]>,
+    (grid, shade): (&HeightGrid, &ShadeOptions),
     out: &mut [[u8; 3]],
 ) {
     if region.is_missing(x, z) {
@@ -210,8 +212,9 @@ pub fn column_texels_shaded(
         region.region.x * side + x as i32,
         region.region.z * side + z as i32,
     );
+    let tint = tints.map(|t| &t[z * REGION_BLOCKS + x]);
     for (t, px) in out[..p * p].iter_mut().enumerate() {
-        let c = composite_texel(layers, looks, p, t, shade.water_depth);
+        let c = composite_texel(layers, looks, p, t, shade.water_depth, tint);
         let (i, j) = ((t % p) as f64, (t / p) as f64);
         let step = p as f64;
         let f = grid.factor(
@@ -227,6 +230,7 @@ pub fn column_texels_shaded(
 pub fn region_shaded_colours(
     region: &RegionColumns,
     looks: &[Arc<Look>],
+    tints: Option<&[ColumnTint]>,
     grid: &HeightGrid,
     shade: &ShadeOptions,
 ) -> Vec<[u8; 3]> {
@@ -239,8 +243,8 @@ pub fn region_shaded_colours(
                     region,
                     looks,
                     (x, z, 1),
-                    grid,
-                    shade,
+                    tints,
+                    (grid, shade),
                     std::slice::from_mut(px),
                 );
             }
@@ -256,6 +260,29 @@ pub fn region_colours(region: &RegionColumns, tops: &[Top]) -> Vec<[u8; 3]> {
         .for_each(|(z, row)| {
             for (x, px) in row.iter_mut().enumerate() {
                 *px = column_colour(region, tops, x, z);
+            }
+        });
+    out
+}
+
+/// The colours of all columns of a region with each column's own tint, x fastest.
+pub fn region_tinted_colours(
+    region: &RegionColumns,
+    looks: &[Arc<Look>],
+    tints: &[ColumnTint],
+) -> Vec<[u8; 3]> {
+    let mut out = vec![[0u8; 3]; REGION_COLUMNS];
+    out.par_chunks_mut(REGION_BLOCKS)
+        .enumerate()
+        .for_each(|(z, row)| {
+            for (x, px) in row.iter_mut().enumerate() {
+                column_texels(
+                    region,
+                    looks,
+                    (x, z, 1),
+                    Some(tints),
+                    std::slice::from_mut(px),
+                );
             }
         });
     out
@@ -338,10 +365,15 @@ impl Canvas {
     }
 
     /// Draws the part of a region that lies in the area from the icon levels of size `ppb`.
-    pub fn paint_textured(&mut self, region: &RegionColumns, looks: &[Arc<Look>]) {
+    pub fn paint_textured(
+        &mut self,
+        region: &RegionColumns,
+        looks: &[Arc<Look>],
+        tints: Option<&[ColumnTint]>,
+    ) {
         let p = self.ppb;
         self.paint_texels(region, &|x, z, out| {
-            column_texels(region, looks, x, z, p, out)
+            column_texels(region, looks, (x, z, p), tints, out)
         });
     }
 
@@ -350,12 +382,12 @@ impl Canvas {
         &mut self,
         region: &RegionColumns,
         looks: &[Arc<Look>],
-        grid: &HeightGrid,
-        shade: &ShadeOptions,
+        tints: Option<&[ColumnTint]>,
+        (grid, shade): (&HeightGrid, &ShadeOptions),
     ) {
         let p = self.ppb;
         self.paint_texels(region, &|x, z, out| {
-            column_texels_shaded(region, looks, (x, z, p), grid, shade, out);
+            column_texels_shaded(region, looks, (x, z, p), tints, (grid, shade), out);
         });
     }
 
@@ -407,15 +439,26 @@ impl Canvas {
         self.paint_colours(region, &colours);
     }
 
+    /// Like [`Canvas::paint`], with each column's own tint.
+    pub fn paint_tinted(
+        &mut self,
+        region: &RegionColumns,
+        looks: &[Arc<Look>],
+        tints: &[ColumnTint],
+    ) {
+        let colours = region_tinted_colours(region, looks, tints);
+        self.paint_colours(region, &colours);
+    }
+
     /// Like [`Canvas::paint`], shaded; the image has one column per pixel or more.
     pub fn paint_shaded(
         &mut self,
         region: &RegionColumns,
         looks: &[Arc<Look>],
-        grid: &HeightGrid,
-        shade: &ShadeOptions,
+        tints: Option<&[ColumnTint]>,
+        (grid, shade): (&HeightGrid, &ShadeOptions),
     ) {
-        let colours = region_shaded_colours(region, looks, grid, shade);
+        let colours = region_shaded_colours(region, looks, tints, grid, shade);
         self.paint_colours(region, &colours);
     }
 

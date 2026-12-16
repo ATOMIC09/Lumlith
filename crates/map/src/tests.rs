@@ -510,7 +510,7 @@ fn a_partial_layer_over_a_floor_is_drawn_texel_by_texel() {
         .collect();
     assert_eq!(layers.len(), 2);
     let mut out = [[0u8; 3]; 256];
-    crate::column_texels(&r, &looks, 2, 2, 16, &mut out);
+    crate::column_texels(&r, &looks, (2, 2, 16), None, &mut out);
     for (t, px) in out.iter().enumerate() {
         let (mut acc, mut left) = ([0f32; 3], 1f32);
         for look in &layers {
@@ -527,10 +527,10 @@ fn a_partial_layer_over_a_floor_is_drawn_texel_by_texel() {
         assert_eq!(*px, acc.map(|c| c.round() as u8), "texel {t}");
     }
     // One texel per block equals the column colour.
-    crate::column_texels(&r, &looks, 2, 2, 1, &mut out);
+    crate::column_texels(&r, &looks, (2, 2, 1), None, &mut out);
     assert_eq!(out[0], crate::column_colour(&r, &tops, 2, 2));
     // A missing chunk is black.
-    crate::column_texels(&r, &looks, 100, 100, 4, &mut out);
+    crate::column_texels(&r, &looks, (100, 100, 4), None, &mut out);
     assert!(out[..16].iter().all(|p| *p == [0, 0, 0]));
 }
 
@@ -664,6 +664,7 @@ fn shaded_draw(shade: Option<crate::ShadeOptions>) -> Vec<u8> {
         pixels_per_block: 1,
         shade,
         biome_colours: false,
+        column_tints: false,
     };
     let mut models = TestModels::new();
     crate::draw_flat(&w, &request, &mut models, None)

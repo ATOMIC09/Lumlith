@@ -6,9 +6,11 @@ use std::fmt::Write;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use bedrock::BedrockWorld;
 use bedrock::atlas;
 use bedrock::packs::PackStack;
 use bedrock::scene_cells::BedrockCells;
+use bedrock::tints::BiomeTints;
 use blocks::Registry;
 use blocks::surface::TintColours;
 use map::{BiomeSource, Class, FlatRequest, REGION_BLOCKS, RegionCache, RegionColumns};
@@ -84,12 +86,24 @@ fn percent(n: u64, of: u64) -> f64 {
     n as f64 * 100.0 / of.max(1) as f64
 }
 
+/// What the per-column tint of the render and the map is read from.
+#[derive(Clone, Copy)]
+pub struct ColumnTintSource<'a> {
+    /// The world, for the biomes under the render.
+    pub world: &'a BedrockWorld,
+    /// The colours of the biomes.
+    pub biome_tints: &'a BiomeTints,
+}
+
 /// Checks the area of `request` (or each region in turn) and returns the report text.
+///
+/// With `column`, the render and the map tint each column from the world's biomes; otherwise both
+/// use `tints` alone.
 pub fn run(
     source: &dyn WorldSource,
     stack: &PackStack,
     tints: TintColours,
-    biomes: Option<&dyn BiomeSource>,
+    (biomes, column): (Option<&dyn BiomeSource>, Option<ColumnTintSource<'_>>),
     request: &Request,
 ) -> Result<String, String> {
     let bounds = source
@@ -131,7 +145,7 @@ pub fn run(
             source,
             stack,
             tints,
-            biomes,
+            (biomes, column),
             request,
             cache.as_ref(),
             *area,
@@ -236,7 +250,7 @@ fn check_area(
     source: &dyn WorldSource,
     stack: &PackStack,
     tints: TintColours,
-    biomes: Option<&dyn BiomeSource>,
+    (biomes, column): (Option<&dyn BiomeSource>, Option<ColumnTintSource<'_>>),
     request: &Request,
     cache: Option<&RegionCache>,
     area: [i32; 4],
@@ -260,7 +274,12 @@ fn check_area(
     tally.scene = started.elapsed();
 
     let started = Instant::now();
-    let tracer = Tracer::new(&scene, &registry, &packed.atlas, &tints);
+    let mut tracer = Tracer::new(&scene, &registry, &packed.atlas, &tints);
+    if let Some(c) = &column {
+        let (grid, _) =
+            crate::column_tints::column_tints(c.world, scene.bbox(), stack, c.biome_tints, &tints)?;
+        tracer = tracer.with_column_tints(grid);
+    }
     let camera = Camera {
         eye: [
             f64::from(x0 + x1) / 2.0,
@@ -295,11 +314,15 @@ fn check_area(
         pixels_per_block: PPB,
         shade: None,
         biome_colours: false,
+        column_tints: column.is_some(),
     };
     let mut regions: Vec<RegionColumns> = Vec::new();
     let drawn = map::with_threads(request.threads, || {
         let mut registry = Registry::new();
         let mut models = BedrockMap::new(stack, &mut registry, tints, biomes);
+        if let Some(c) = &column {
+            models = models.with_biome_tints(c.biome_tints);
+        }
         map::draw_flat_visit(source, &draw, &mut models, cache, &mut |r| {
             regions.push(r.clone());
         })
