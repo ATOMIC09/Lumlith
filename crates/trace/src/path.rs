@@ -7,7 +7,7 @@ use rayon::prelude::*;
 
 use crate::colour::to_srgb;
 use crate::render::{Image, Render, RenderStats, fnv1a, in_pool, jitter, mix};
-use crate::sky::{SUN_IRRADIANCE, SUN_RADIUS_DEGREES, sky_k, sky_radiance};
+use crate::sky::{SUN_IRRADIANCE, SUN_RADIUS_DEGREES, sky_k, sky_luminance, sky_radiance};
 use crate::{Camera, Settings, Spot, Tracer};
 
 /// How far (in blocks) a ray starts from the surface it leaves, along the surface normal.
@@ -101,9 +101,10 @@ fn radiance(
                     sky_radiance(dir[1])
                 };
             } else {
-                let s = sky_radiance(dir[1]);
+                // Light from the sky is grey: the seen gradient's luminance.
+                let s = light.k * sky_luminance(dir[1]);
                 for k in 0..3 {
-                    sum[k] += throughput[k] * light.k * s[k];
+                    sum[k] += throughput[k] * s;
                 }
             }
             break;

@@ -612,9 +612,11 @@ fn an_open_white_face_at_noon_reflects_radiance_one() {
     };
     let out = render_path(&tracer, &cam, &settings, &path).unwrap();
     for px in out.image.rgb.chunks(3) {
-        // The sky is blue, so only the luminance is 1.
-        let l = 2.0 * (0.2126 * linear(px[0]) + 0.7152 * linear(px[1]) + 0.0722 * linear(px[2]));
-        assert!((l - 1.0).abs() < 0.02, "average {l}");
+        // Sky light is grey, so every channel is 1.
+        for &c in px {
+            let l = 2.0 * linear(c);
+            assert!((l - 1.0).abs() < 0.02, "average {l}");
+        }
     }
 }
 

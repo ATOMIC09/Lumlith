@@ -40,8 +40,15 @@ fn luminance(c: [f32; 3]) -> f64 {
     0.2126 * f64::from(c[0]) + 0.7152 * f64::from(c[1]) + 0.0722 * f64::from(c[2])
 }
 
-/// The constant `k` such that the sky, as light (`k` times [`sky_radiance`]), gives an
-/// unoccluded upward face an irradiance whose luminance is [`SKY_IRRADIANCE`].
+/// The neutral (grey) sky light in the direction with vertical component `y`, before the factor
+/// [`sky_k`]: the luminance of [`sky_radiance`] in all three channels. Light from the sky has no
+/// tint; only the sky as the camera sees it does.
+pub fn sky_luminance(y: f64) -> f32 {
+    luminance(sky_radiance(y)) as f32
+}
+
+/// The constant `k` such that the sky, as light (`k` times [`sky_luminance`], grey), gives an
+/// unoccluded upward face an irradiance of [`SKY_IRRADIANCE`] in every channel.
 ///
 /// Computed numerically: the irradiance is `2 pi` times the integral over elevation of the
 /// radiance times `sin(e) cos(e)`.
@@ -55,7 +62,7 @@ fn sky_k_with(steps: u32) -> f32 {
     let mut sum = 0.0;
     for i in 0..steps {
         let e = (f64::from(i) + 0.5) * h;
-        sum += luminance(sky_radiance(e.sin())) * e.sin() * e.cos() * h;
+        sum += f64::from(sky_luminance(e.sin())) * e.sin() * e.cos() * h;
     }
     (SKY_IRRADIANCE / (2.0 * std::f64::consts::PI * sum)) as f32
 }
@@ -88,7 +95,7 @@ mod tests {
         let mut e = 0.0;
         for i in 0..steps {
             let el = (f64::from(i) + 0.5) * h;
-            e += k * luminance(sky_radiance(el.sin())) * el.sin() * el.cos() * h;
+            e += k * f64::from(sky_luminance(el.sin())) * el.sin() * el.cos() * h;
         }
         e *= 2.0 * std::f64::consts::PI;
         assert!(
