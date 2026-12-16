@@ -181,8 +181,9 @@ Research: [research/m3-tracer.md](research/m3-tracer.md) (trial facts, the six n
 11. **M3 T11 aimed emitter rays.**
     - One aimed ray per hit at a nearby emitter, no double count.
     - Acceptance: same mean light as T10 at many samples (within 1% on a fixed view) with lower noise at 64 samples (measured); samples per second printed.
-12. **M3 T12 water and glass coverage.**
-    - Coverage by alpha times opacity, same-medium faces skipped, water corner heights from neighbours.
+12. **M3 T12 water and glass coverage** (split, decision 74).
+    - T12 (done, decision 75): coverage by alpha times opacity, same-medium faces skipped.
+    - T12b: water corner heights from neighbours (wider cell context, sloped water tops), own rule checked on the pool cameras of decision 74.
     - Acceptance: views without see-through parts byte-identical; pool views beside the pool screenshots (heights, steps); glass tower in view f.
 13. **M3 T13 Fresnel and refraction.**
     - Schlick mirror on water, glass and ice; Snell refraction in water; thin glass; own salted random numbers.
