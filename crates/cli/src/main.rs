@@ -13,7 +13,6 @@ use bedrock::blockdata;
 use bedrock::census;
 use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
 use bedrock::models;
-use bedrock::models::WaterRule;
 use bedrock::neighbours;
 use bedrock::packs::{PackStack, default_packs_dir};
 use bedrock::scene_cells::BedrockCells;
@@ -32,8 +31,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--water-rule shared|own-weighted|tilt|no-raise|shared-air|no-raise-air] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--water-rule shared|own-weighted|tilt|no-raise|shared-air|no-raise-air] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -90,8 +89,6 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         tints: the table of all biomes (default: out/tints.tsv)
   --biome <name>        tints: the biome whose line is printed; render: the biome whose grass, leaf and water
                         colours tint the render (default: plains for both)
-  --water-rule <rule>   scene, render: how the corners of the water top are worked out: shared (default),
-                        own-weighted, tilt, no-raise, shared-air or no-raise-air
 ";
 
 /// The command line after the command word.
@@ -116,8 +113,6 @@ struct Options {
     name: Option<String>,
     /// `--limit` for `models`.
     limit: Option<usize>,
-    /// `--water-rule` for `scene` and `render`.
-    water_rule: Option<String>,
     /// `--box` for `scene`.
     bbox: Option<(Dimension, [i32; 3], [i32; 3])>,
     /// `--probe` for `scene`, in the order given.
@@ -233,9 +228,6 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             }
             "--biome" if matches!(command, Command::Tints | Command::Render) => {
                 opts.biome = Some(iter.next()?.to_string());
-            }
-            "--water-rule" if matches!(command, Command::Scene | Command::Render) => {
-                opts.water_rule = Some(iter.next()?.to_string());
             }
             "--family" if command == Command::Models => {
                 opts.family = Some(iter.next()?.to_string());
@@ -1045,19 +1037,6 @@ fn neighbours_command(spec: &str, opts: &Options) -> Result<String, String> {
     Ok(neighbours::table_text(&result))
 }
 
-/// The rule of `--water-rule` (shared when not given); an error that lists the names otherwise.
-fn water_rule(opts: &Options) -> Result<WaterRule, String> {
-    match opts.water_rule.as_deref() {
-        None => Ok(WaterRule::default()),
-        Some(name) => WaterRule::from_name(name).ok_or_else(|| {
-            format!(
-                "--water-rule must be one of {}, not {name}",
-                WaterRule::NAMES.join(", ")
-            )
-        }),
-    }
-}
-
 /// Builds the text printed by `chunkray render` and writes the image.
 fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
     let (dim, min, max) = opts.bbox.ok_or("render needs --box")?;
@@ -1113,7 +1092,6 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
         return Err("--samples and --threads must be at least 1".to_string());
     }
     let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
-    let water = water_rule(opts)?;
     let dir = opts
         .packs_dir
         .clone()
@@ -1131,7 +1109,7 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
     };
 
     let mut registry = Registry::new();
-    let mut cells = BedrockCells::with_water_rule(&stack, &mut registry, water);
+    let mut cells = BedrockCells::new(&stack, &mut registry);
     let (scene, stats) = scene::build(source, bbox, &mut cells).map_err(|e| e.to_string())?;
     let keys = atlas::model_image_keys(&registry);
     let packed = atlas::build_atlas(&stack, &keys);
@@ -1205,7 +1183,6 @@ out  {}
 fn scene_command(spec: &str, opts: &Options) -> Result<String, String> {
     let (dim, min, max) = opts.bbox.ok_or("scene needs --box")?;
     let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
-    let water = water_rule(opts)?;
     let dir = opts
         .packs_dir
         .clone()
@@ -1219,7 +1196,7 @@ fn scene_command(spec: &str, opts: &Options) -> Result<String, String> {
     };
 
     let mut registry = Registry::new();
-    let mut cells = BedrockCells::with_water_rule(&stack, &mut registry, water);
+    let mut cells = BedrockCells::new(&stack, &mut registry);
     let (scene, stats) = scene::build(source, bbox, &mut cells).map_err(|e| e.to_string())?;
 
     let ms = |d: std::time::Duration| format!("{:.1}", d.as_secs_f64() * 1000.0);

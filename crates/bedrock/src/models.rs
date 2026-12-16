@@ -20,6 +20,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use blocks::sheet::{Texture, View, draw_model};
+use blocks::surface::liquid_flow;
 use blocks::{
     Context, Face, Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry,
     Rgb, Shape, TextureVariant, Tint, crop, cross, model_of, tilted_box,
@@ -316,17 +317,7 @@ pub fn build_model(stack: &PackStack, state: &BlockState) -> (Family, Model) {
 
 /// The family and model of a state in the context `ctx` of [`context_of`].
 pub fn build_model_in(stack: &PackStack, state: &BlockState, ctx: u32) -> (Family, Model) {
-    build_model_in_with(stack, state, ctx, WaterRule::default())
-}
-
-/// Like [`build_model_in`], reading the water corners of `ctx` by `rule`.
-pub fn build_model_in_with(
-    stack: &PackStack,
-    state: &BlockState,
-    ctx: u32,
-    rule: WaterRule,
-) -> (Family, Model) {
-    let built = build_in_with(&|name| block_entry(stack, name), state, ctx, rule);
+    let built = build_in(&|name| block_entry(stack, name), state, ctx);
     (built.family, built.model)
 }
 
@@ -345,17 +336,7 @@ pub fn build_in(
     state: &BlockState,
     ctx: u32,
 ) -> Built {
-    build_in_with(resolve, state, ctx, WaterRule::default())
-}
-
-/// Like [`build_in`], reading the water corners of `ctx` by `rule`.
-pub fn build_in_with(
-    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
-    state: &BlockState,
-    ctx: u32,
-    rule: WaterRule,
-) -> Built {
-    let mut built = build_plain(resolve, state, ctx, rule);
+    let mut built = build_plain(resolve, state, ctx);
     // A state that gives light makes all parts of its real model emit (a fallback never does).
     let level = crate::light::light_level(state);
     if level > 0 && !built.model.fallback {
@@ -371,7 +352,6 @@ fn build_plain(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     state: &BlockState,
     ctx: u32,
-    rule: WaterRule,
 ) -> Built {
     let name = short_name(&state.name);
     let ok = |family, model| Built {
@@ -408,14 +388,12 @@ fn build_plain(
                 },
             }
         }
-        Family::Liquid | Family::SnowLayer | Family::Carpet => shaped(
-            family,
-            shaped_model(resolve, name, family, state, ctx, rule),
-        ),
-        Family::Special if matches!(name, "farmland" | "grass_path") => shaped(
-            family,
-            shaped_model(resolve, name, family, state, ctx, rule),
-        ),
+        Family::Liquid | Family::SnowLayer | Family::Carpet => {
+            shaped(family, shaped_model(resolve, name, family, state, ctx))
+        }
+        Family::Special if matches!(name, "farmland" | "grass_path") => {
+            shaped(family, shaped_model(resolve, name, family, state, ctx))
+        }
         Family::Slab => match upgrade_slab(state) {
             Some(slab) => shaped(family, slab_model(resolve, &slab)),
             // An old name or type that has no new name stays fallback; it is not a texture error.
@@ -632,7 +610,6 @@ fn shaped_model(
     family: Family,
     state: &BlockState,
     ctx: u32,
-    rule: WaterRule,
 ) -> Option<Model> {
     let opaque = Material::plain(Opacity::Opaque);
     let own_culls = Face::ALL.map(Some);
@@ -690,9 +667,20 @@ fn shaped_model(
                         f
                     })
                 });
+                let heights = water_corner_heights(ctx);
+                let flow = liquid_flow(&heights);
+                let mut faces = faces;
+                // A sloped top shows the flowing image, turned downhill.
+                if flow.is_some() {
+                    let side = faces[Face::North.index()].as_ref().map(|f| f.image.clone());
+                    if let (Some(up), Some(image)) = (faces[Face::Up.index()].as_mut(), side) {
+                        up.image = image;
+                    }
+                }
                 model.parts.push(Part {
                     shape: Shape::Liquid {
-                        heights: water_corner_heights_with(rule, ctx),
+                        heights,
+                        flow,
                         faces,
                     },
                     material: part.material,
@@ -806,113 +794,12 @@ fn cell_water_level(cell: Cell<'_>) -> Option<u32> {
     cell.iter().flatten().find_map(|s| water_level(s))
 }
 
-/// How the four top corners of a water cell are worked out from the water around them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum WaterRule {
-    /// The mean level of the water cells around the corner; 16 when one has water above it.
-    #[default]
-    Shared,
-    /// The cell's own height counts twice with the others around the corner; 16 when one has
-    /// water above it.
-    OwnWeighted,
-    /// A corner only goes down: the mean of the cell and the lower cells around it.
-    Tilt,
-    /// Like `Shared`, but water above a cell never raises the corner.
-    NoRaise,
-    /// Like `Shared`, but an empty cell around the corner counts as water of level 0.
-    SharedAir,
-    /// Like `NoRaise`, but an empty cell around the corner counts as water of level 0.
-    NoRaiseAir,
-}
-
-impl WaterRule {
-    /// The names `--water-rule` accepts, in the order of the variants.
-    pub const NAMES: [&'static str; 6] = [
-        "shared",
-        "own-weighted",
-        "tilt",
-        "no-raise",
-        "shared-air",
-        "no-raise-air",
-    ];
-
-    /// Whether the corner bytes use the `(count - 1) << 6 | sum` encoding.
-    fn is_shared_encoded(self) -> bool {
-        matches!(
-            self,
-            WaterRule::Shared | WaterRule::SharedAir | WaterRule::NoRaiseAir
-        )
-    }
-
-    /// Whether an empty cell around a corner counts as water of level 0.
-    fn counts_air(self) -> bool {
-        matches!(self, WaterRule::SharedAir | WaterRule::NoRaiseAir)
-    }
-
-    /// The rule with this name, if there is one.
-    pub fn from_name(name: &str) -> Option<WaterRule> {
-        match name {
-            "shared" => Some(WaterRule::Shared),
-            "own-weighted" => Some(WaterRule::OwnWeighted),
-            "tilt" => Some(WaterRule::Tilt),
-            "no-raise" => Some(WaterRule::NoRaise),
-            "shared-air" => Some(WaterRule::SharedAir),
-            "no-raise-air" => Some(WaterRule::NoRaiseAir),
-            _ => None,
-        }
-    }
-}
-
-/// `num / den` rounded to the nearest integer.
-fn round_div(num: u32, den: u32) -> u32 {
-    (2 * num + den) / (2 * den)
-}
-
-/// The height of a corner in ninths of 1/16 block (0 to 144) under a rule other than `Shared`.
-/// `corner` holds the cells around it: the cell itself first, then the others, each with its
-/// level and whether it has water above it; cells without water are `None`.
-fn corner_ninths(rule: WaterRule, own: u32, corner: [Option<(u32, bool)>; 4]) -> u32 {
-    let own_h = 16 * own;
-    let others = || corner[1..].iter().flatten();
-    match rule {
-        WaterRule::OwnWeighted => {
-            if corner.iter().flatten().any(|c| c.1) {
-                144
-            } else {
-                let sum: u32 = others().map(|c| 16 * c.0).sum();
-                round_div(2 * own_h + sum, 2 + others().count() as u32)
-            }
-        }
-        WaterRule::Tilt => {
-            // Water above a cell makes it a full one, which is never lower.
-            let lower: Vec<u32> = others()
-                .map(|&(level, above)| if above { 144 } else { 16 * level })
-                .filter(|&h| h < own_h)
-                .collect();
-            if lower.is_empty() {
-                own_h
-            } else {
-                round_div(own_h + lower.iter().sum::<u32>(), 1 + lower.len() as u32)
-            }
-        }
-        _ => {
-            let count = corner.iter().flatten().count() as u32;
-            let sum: u32 = corner.iter().flatten().map(|c| 16 * c.0).sum();
-            round_div(sum, count)
-        }
-    }
-}
-
 /// The context of a water state that is not under water: one byte per top corner (north-west,
 /// north-east, south-east, south-west from the low byte up), 0 when the surface is flat at the
-/// cell's own height. Under `Shared` each byte is `(count - 1) << 6 | sum` of the levels of the
-/// `count` water cells around the corner, or 9 when one of them has water above (the corner is
-/// at 16). Under the other rules each byte is the corner height times 9, rounded (0 to 144).
-fn water_corner_context<'a>(
-    rule: WaterRule,
-    state: &BlockState,
-    lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
-) -> u32 {
+/// cell's own height. Each byte is `(count - 1) << 6 | sum` of the levels of the `count` water
+/// cells around the corner, or 9 when one of them has water above (the corner is at 16). An empty
+/// cell (air in both layers) counts as water of level 0; solid and other cells are ignored.
+fn water_corner_context<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> u32 {
     let Some(own) = water_level(state) else {
         return 0;
     };
@@ -937,7 +824,6 @@ fn water_corner_context<'a>(
                 levels[(dz + 1) as usize][(dx + 1) as usize] =
                     Some((level, has_water_above(dx, dz)));
             } else if (dx, dz) != (0, 0)
-                && rule.counts_air()
                 && lookup(dx, 0, dz)
                     .iter()
                     .flatten()
@@ -951,45 +837,27 @@ fn water_corner_context<'a>(
     for (i, (sx, sz)) in [(-1, -1), (1, -1), (1, 1), (-1, 1)].into_iter().enumerate() {
         let around = [(0, 0), (sx, 0), (0, sz), (sx, sz)]
             .map(|(dx, dz)| levels[(dz + 1) as usize][(dx + 1) as usize]);
-        let byte = if rule.is_shared_encoded() {
-            let (mut sum, mut count, mut raised) = (0u32, 0u32, false);
-            for &(level, above) in around.iter().flatten() {
-                sum += level;
-                count += 1;
-                raised |= above;
-            }
-            raised &= rule != WaterRule::NoRaiseAir;
-            let (byte, num, den) = if raised {
-                (9, 9, 1)
-            } else {
-                (((count - 1) << 6) | sum, sum, count)
-            };
-            flat &= num == own * den;
-            byte
+        let (mut sum, mut count, mut raised) = (0u32, 0u32, false);
+        for &(level, above) in around.iter().flatten() {
+            sum += level;
+            count += 1;
+            raised |= above;
+        }
+        let (byte, num, den) = if raised {
+            (9, 9, 1)
         } else {
-            let byte = corner_ninths(rule, own, around);
-            flat &= byte == 16 * own;
-            byte
+            (((count - 1) << 6) | sum, sum, count)
         };
+        flat &= num == own * den;
         context |= byte << (8 * i);
     }
     if flat { 0 } else { context }
 }
 
-/// The corner heights (1/16 block) of a `Shared` water context made by [`water_corner_context`].
-#[cfg(test)]
+/// The corner heights (1/16 block) of a water context made by [`water_corner_context`].
 fn water_corner_heights(context: u32) -> [f32; 4] {
-    water_corner_heights_with(WaterRule::Shared, context)
-}
-
-/// The corner heights (1/16 block) of a water context made by [`water_corner_context`] under
-/// `rule`.
-fn water_corner_heights_with(rule: WaterRule, context: u32) -> [f32; 4] {
     std::array::from_fn(|i| {
         let byte = (context >> (8 * i)) & 0xff;
-        if !rule.is_shared_encoded() {
-            return byte as f32 / 9.0;
-        }
         let (count, sum) = ((byte >> 6) + 1, byte & 0x3f);
         if sum == 9 && count == 1 {
             16.0
@@ -1490,15 +1358,6 @@ pub fn needs_neighbours(state: &BlockState) -> bool {
 ///
 /// `lookup(dx, dy, dz)` gives the cell at that offset from the state's own cell.
 pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> u32 {
-    context_of_with(WaterRule::default(), state, lookup)
-}
-
-/// Like [`context_of`], working the corners of water out by `rule`.
-pub fn context_of_with<'a>(
-    rule: WaterRule,
-    state: &BlockState,
-    lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
-) -> u32 {
     if !needs_neighbours(state) {
         return 0;
     }
@@ -1508,7 +1367,7 @@ pub fn context_of_with<'a>(
                 return 0;
             };
             if kind == LiquidKind::Water {
-                return water_corner_context(rule, state, lookup);
+                return water_corner_context(state, lookup);
             }
             if liquid_height(liquid_depth(state)) >= 16.0 {
                 return 0;
@@ -1535,19 +1394,9 @@ pub fn cell_context<'a>(
     layer1: Option<&BlockState>,
     lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
 ) -> Context {
-    cell_context_with(WaterRule::default(), layer0, layer1, lookup)
-}
-
-/// Like [`cell_context`], working the corners of water out by `rule`.
-pub fn cell_context_with<'a>(
-    rule: WaterRule,
-    layer0: &BlockState,
-    layer1: Option<&BlockState>,
-    lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
-) -> Context {
     Context {
-        layer0: context_of_with(rule, layer0, lookup),
-        layer1: layer1.map_or(0, |s| context_of_with(rule, s, lookup)),
+        layer0: context_of(layer0, lookup),
+        layer1: layer1.map_or(0, |s| context_of(s, lookup)),
     }
 }
 
@@ -6438,6 +6287,19 @@ mod tests {
         assert_eq!(cell.layer1, 0);
     }
 
+    /// Stone in the eight cells around a cell, which the water corners ignore.
+    fn stone_ring() -> Around {
+        let mut around = Around(vec![]);
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                if (dx, dz) != (0, 0) {
+                    around = around.with((dx, 0, dz), 0, st("stone", vec![]));
+                }
+            }
+        }
+        around
+    }
+
     fn water_depth(name: &str, depth: i32) -> BlockState {
         st(name, vec![("liquid_depth", PropValue::Int(depth))])
     }
@@ -6453,19 +6315,19 @@ mod tests {
         let ctx =
             |state: &BlockState, around: Around| context_of(state, &|x, y, z| around.cell(x, y, z));
         // Nothing above, a block above, the other liquid above: unchanged.
-        assert_eq!(ctx(&source, Around(vec![])), 0);
+        assert_eq!(ctx(&source, stone_ring()), 0);
         assert_eq!(
-            ctx(&source, Around(vec![]).with(up, 0, st("stone", vec![]))),
+            ctx(&source, stone_ring().with(up, 0, st("stone", vec![]))),
             0
         );
         assert_eq!(
-            ctx(&source, Around(vec![]).with(up, 0, st("lava", vec![]))),
+            ctx(&source, stone_ring().with(up, 0, st("lava", vec![]))),
             0
         );
         // Water in layer 0 of the cell above, or in layer 1 (under a block that holds water).
         for name in ["water", "flowing_water", "bubble_column"] {
             assert_eq!(
-                ctx(&source, Around(vec![]).with(up, 0, st(name, vec![]))),
+                ctx(&source, stone_ring().with(up, 0, st(name, vec![]))),
                 1,
                 "{name}"
             );
@@ -6473,27 +6335,23 @@ mod tests {
         assert_eq!(
             ctx(
                 &source,
-                Around(vec![])
-                    .with(up, 0, st("oak_slab", vh("bottom")))
-                    .with(up, 1, st("water", vec![]))
+                stone_ring().with(up, 0, st("oak_slab", vh("bottom"))).with(
+                    up,
+                    1,
+                    st("water", vec![])
+                )
             ),
             1
         );
         // A side neighbour does not count.
         assert_eq!(
-            ctx(&source, Around(vec![]).with(N, 0, st("water", vec![]))),
+            ctx(&source, stone_ring().with(N, 0, st("water", vec![]))),
             0
         );
         // The same for lava, and water never raises lava.
         let lava = water_depth("flowing_lava", 3);
-        assert_eq!(
-            ctx(&lava, Around(vec![]).with(up, 0, st("lava", vec![]))),
-            1
-        );
-        assert_eq!(
-            ctx(&lava, Around(vec![]).with(up, 0, st("water", vec![]))),
-            0
-        );
+        assert_eq!(ctx(&lava, stone_ring().with(up, 0, st("lava", vec![]))), 1);
+        assert_eq!(ctx(&lava, stone_ring().with(up, 0, st("water", vec![]))), 0);
         // A liquid that is already full has no context.
         assert_eq!(
             ctx(
@@ -6525,13 +6383,30 @@ mod tests {
         }
     }
 
-    /// The context of a water state with the cells (dx, dy, dz) given, all in layer 0.
-    fn water_ctx(state: &BlockState, cells: &[((i32, i32, i32), BlockState)]) -> u32 {
+    /// The context of a water state with the cells (dx, dy, dz) given, all in layer 0; the other
+    /// cells around it are `fill`.
+    fn water_ctx_filled(
+        state: &BlockState,
+        cells: &[((i32, i32, i32), BlockState)],
+        fill: &str,
+    ) -> u32 {
         let mut around = Around(vec![]);
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                if (dx, dz) != (0, 0) && !cells.iter().any(|(at, _)| *at == (dx, 0, dz)) {
+                    around = around.with((dx, 0, dz), 0, st(fill, vec![]));
+                }
+            }
+        }
         for (at, s) in cells {
             around = around.with(*at, 0, s.clone());
         }
         context_of(state, &|x, y, z| around.cell(x, y, z))
+    }
+
+    /// Like [`water_ctx_filled`] with stone, which the corners ignore, around.
+    fn water_ctx(state: &BlockState, cells: &[((i32, i32, i32), BlockState)]) -> u32 {
+        water_ctx_filled(state, cells, "stone")
     }
 
     fn corner_byte(context: u32, corner: usize) -> u32 {
@@ -6564,7 +6439,10 @@ mod tests {
         let flat = build_in(&resolve, &source, 0);
         let sloped = build_in(&resolve, &source, ctx);
         assert_eq!(sloped.model.parts.len(), 1);
-        let Shape::Liquid { heights: h, faces } = &sloped.model.parts[0].shape else {
+        let Shape::Liquid {
+            heights: h, faces, ..
+        } = &sloped.model.parts[0].shape
+        else {
             panic!("expected a liquid");
         };
         assert_eq!(*h, heights);
@@ -6573,7 +6451,13 @@ mod tests {
         for face in Face::ALL {
             let f = faces[face.index()].as_ref().unwrap();
             let g = flat_faces[face.index()].as_ref().unwrap();
-            assert_eq!((&f.image, f.tint), (&g.image, g.tint));
+            // The top of a sloped column shows the flowing image of the sides.
+            let image = if face == Face::Up {
+                &flat_faces[Face::North.index()].as_ref().unwrap().image
+            } else {
+                &g.image
+            };
+            assert_eq!((&f.image, f.tint), (image, g.tint));
             assert_eq!(f.uv, [0.0, 0.0, 16.0, 16.0]);
         }
     }
@@ -6596,27 +6480,21 @@ mod tests {
     }
 
     #[test]
-    fn cells_without_water_are_ignored_and_flat_water_has_no_context() {
+    fn solid_cells_are_ignored_and_flat_water_has_no_context() {
         let source = water_depth("water", 0);
-        let air = st("air", vec![]);
-        let cells: Vec<_> = [(-1, 0, 0), (0, 0, 1), (1, 0, 1), (-1, 0, -1)]
-            .into_iter()
-            .map(|at| (at, air.clone()))
-            .collect();
-        assert_eq!(water_ctx(&source, &cells), 0);
+        // Stone all around: flat.
+        assert_eq!(water_ctx(&source, &[]), 0);
         // Equal neighbours keep it flat too, and the model is the old box.
-        let mut level = cells.clone();
-        level.push(((1, 0, 0), water_depth("flowing_water", 0)));
-        assert_eq!(water_ctx(&source, &level), 0);
-        // The air to the east counts for nothing either.
-        level[4].1 = air.clone();
+        let level = [((1, 0, 0), water_depth("flowing_water", 0))];
         assert_eq!(water_ctx(&source, &level), 0);
         let resolve = |_: &str| Ok(entry(IMAGES));
         let b = build_in(&resolve, &source, 0);
         assert!(near(max_of(part(&b))[1], 128.0 / 9.0));
         // A depth 4 neighbour makes the east corners lower; the slope is not flat.
-        level[4].1 = water_depth("flowing_water", 4);
-        assert_ne!(water_ctx(&source, &level), 0);
+        let lower = [((1, 0, 0), water_depth("flowing_water", 4))];
+        assert_ne!(water_ctx(&source, &lower), 0);
+        // Air around the source lowers the corners: not flat.
+        assert_ne!(water_ctx_filled(&source, &[], "air"), 0);
         // Water above the cell itself stays the full-height context.
         assert_eq!(
             water_ctx(&source, &[((0, 1, 0), st("water", vec![]))]),
@@ -6625,75 +6503,9 @@ mod tests {
     }
 
     #[test]
-    fn the_default_water_rule_is_shared() {
-        assert_eq!(WaterRule::default(), WaterRule::Shared);
-        for (name, rule) in WaterRule::NAMES.iter().zip([
-            WaterRule::Shared,
-            WaterRule::OwnWeighted,
-            WaterRule::Tilt,
-            WaterRule::NoRaise,
-            WaterRule::SharedAir,
-            WaterRule::NoRaiseAir,
-        ]) {
-            assert_eq!(WaterRule::from_name(name), Some(rule));
-        }
-        assert_eq!(WaterRule::from_name("other"), None);
-    }
-
-    #[test]
-    fn each_water_rule_gives_its_corner_heights() {
-        // A source (level 8) in the middle, depth 2 (level 6) to the east, falling water with
-        // water above it to the north, stone to the west; the diagonals are empty.
-        let source = water_depth("water", 0);
-        let cells = [
-            ((1, 0, 0), water_depth("flowing_water", 2)),
-            ((0, 0, -1), water_depth("flowing_water", 8)),
-            ((0, 1, -1), st("water", vec![])),
-            ((-1, 0, 0), st("stone", vec![])),
-        ];
-        let mut around = Around(vec![]);
-        for (at, s) in &cells {
-            around = around.with(*at, 0, s.clone());
-        }
-        let heights = |rule| {
-            let ctx = context_of_with(rule, &source, &|x, y, z| around.cell(x, y, z));
-            water_corner_heights_with(rule, ctx)
-        };
-        // Corners are NW, NE, SE, SW. Own height 128/9, east 96/9, north 144/9 (16).
-        let cases = [
-            // Water above the north cell raises both north corners; SE is (8 + 6) / 2 levels.
-            (
-                WaterRule::Shared,
-                [16.0, 16.0, 16.0 * 14.0 / 18.0, 16.0 * 8.0 / 9.0],
-            ),
-            // SE is (2 * 128 + 96) / 3 ninths, rounded.
-            (
-                WaterRule::OwnWeighted,
-                [16.0, 16.0, 117.0 / 9.0, 128.0 / 9.0],
-            ),
-            // Only the east cell is lower: NE and SE are the mean of 128 and 96.
-            (
-                WaterRule::Tilt,
-                [128.0 / 9.0, 112.0 / 9.0, 112.0 / 9.0, 128.0 / 9.0],
-            ),
-            // NW is (8 + 9) / 2 levels, NE (8 + 6 + 9) / 3 levels, rounded to ninths.
-            (
-                WaterRule::NoRaise,
-                [136.0 / 9.0, 123.0 / 9.0, 112.0 / 9.0, 128.0 / 9.0],
-            ),
-        ];
-        for (rule, want) in cases {
-            let got = heights(rule);
-            assert!(
-                got.iter().zip(want).all(|(&g, w)| near(g, w)),
-                "{rule:?}: {got:?} want {want:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn air_water_rules_count_empty_cells_as_level_zero() {
-        // Same layout, but air to the west; the empty diagonals are air too.
+    fn empty_cells_count_as_level_zero() {
+        // A source in the middle, depth 2 (level 6) to the east, falling water with water above
+        // it to the north, air to the west; the empty diagonals are air too.
         let source = water_depth("water", 0);
         let cells = [
             ((1, 0, 0), water_depth("flowing_water", 2)),
@@ -6701,79 +6513,24 @@ mod tests {
             ((0, 1, -1), st("water", vec![])),
             ((-1, 0, 0), st("air", vec![])),
         ];
-        let mut around = Around(vec![]);
-        for (at, s) in &cells {
-            around = around.with(*at, 0, s.clone());
-        }
-        let heights = |rule| {
-            let ctx = context_of_with(rule, &source, &|x, y, z| around.cell(x, y, z));
-            water_corner_heights_with(rule, ctx)
-        };
-        // Corners are NW, NE, SE, SW; heights are 16 * sum / (9 * count).
-        let cases = [
-            // Water above the north cell raises both north corners. SE: 8 + 6 + 0 + 0 over 4;
-            // SW: 8 + 0 + 0 + 0 over 4.
-            (
-                WaterRule::SharedAir,
-                [16.0, 16.0, 16.0 * 14.0 / 36.0, 16.0 * 8.0 / 36.0],
-            ),
-            // NW: 8 + 0 + 9 + 0 over 4; NE: 8 + 6 + 9 + 0 over 4.
-            (
-                WaterRule::NoRaiseAir,
-                [
-                    16.0 * 17.0 / 36.0,
-                    16.0 * 23.0 / 36.0,
-                    16.0 * 14.0 / 36.0,
-                    16.0 * 8.0 / 36.0,
-                ],
-            ),
-        ];
-        for (rule, want) in cases {
-            let got = heights(rule);
-            assert!(
-                got.iter().zip(want).all(|(&g, w)| near(g, w)),
-                "{rule:?}: {got:?} want {want:?}"
-            );
-        }
-        // The four older rules ignore the air: with stone to the west they are as before.
-        let mut stone = Around(vec![]);
-        for (at, s) in &cells {
-            let s = if *at == (-1, 0, 0) {
-                st("stone", vec![])
-            } else {
-                s.clone()
-            };
-            stone = stone.with(*at, 0, s);
-        }
-        let old = |rule| {
-            let ctx = context_of_with(rule, &source, &|x, y, z| stone.cell(x, y, z));
-            water_corner_heights_with(rule, ctx)
-        };
-        let want = [
-            (
-                WaterRule::Shared,
-                [16.0, 16.0, 16.0 * 14.0 / 18.0, 16.0 * 8.0 / 9.0],
-            ),
-            (
-                WaterRule::OwnWeighted,
-                [16.0, 16.0, 117.0 / 9.0, 128.0 / 9.0],
-            ),
-            (
-                WaterRule::Tilt,
-                [128.0 / 9.0, 112.0 / 9.0, 112.0 / 9.0, 128.0 / 9.0],
-            ),
-            (
-                WaterRule::NoRaise,
-                [136.0 / 9.0, 123.0 / 9.0, 112.0 / 9.0, 128.0 / 9.0],
-            ),
-        ];
-        for (rule, w) in want {
-            let got = old(rule);
-            assert!(
-                got.iter().zip(w).all(|(&g, w)| near(g, w)),
-                "{rule:?}: {got:?}"
-            );
-        }
+        let ctx = water_ctx_filled(&source, &cells, "air");
+        let got = water_corner_heights(ctx);
+        // Corners are NW, NE, SE, SW; heights are 16 * sum / (9 * count). Water above the north
+        // cell raises both north corners. SE: 8 + 6 + 0 + 0 over 4; SW: 8 + 0 + 0 + 0 over 4.
+        let want = [16.0, 16.0, 16.0 * 14.0 / 36.0, 16.0 * 8.0 / 36.0];
+        assert!(
+            got.iter().zip(want).all(|(&g, w)| near(g, w)),
+            "{got:?} want {want:?}"
+        );
+        // Stone to the west is ignored instead: SW sees only the source.
+        let mut stone = cells.to_vec();
+        stone[3].1 = st("stone", vec![]);
+        let got = water_corner_heights(water_ctx(&source, &stone));
+        let want = [16.0, 16.0, 16.0 * 14.0 / 18.0, 16.0 * 8.0 / 9.0];
+        assert!(
+            got.iter().zip(want).all(|(&g, w)| near(g, w)),
+            "{got:?} want {want:?}"
+        );
     }
 
     #[test]
@@ -6804,7 +6561,7 @@ mod tests {
         let mut reg = Registry::new();
         let bubbles = st("bubble_column", vec![]);
         let water = st("water", vec![]);
-        let above = Around(vec![]).with((0, 1, 0), 0, st("water", vec![]));
+        let above = stone_ring().with((0, 1, 0), 0, st("water", vec![]));
         let lookup = |x, y, z| above.cell(x, y, z);
         let ctx = cell_context(&bubbles, Some(&water), &lookup);
         assert_eq!(
@@ -6820,7 +6577,8 @@ mod tests {
         assert_eq!(model.parts[0].material.medium, Medium::Water);
         assert_eq!(max_of(&model.parts[0])[1], 16.0);
         // Without water above: still one box, at the source height.
-        let none = cell_context(&bubbles, Some(&water), &|_, _, _| [None, None]);
+        let ring = stone_ring();
+        let none = cell_context(&bubbles, Some(&water), &|x, y, z| ring.cell(x, y, z));
         assert_eq!(none, Context::NONE);
         let id = reg.cell_in(&bubbles, Some(&water), none, build);
         assert_eq!(reg.get(id).parts.len(), 1);

@@ -153,6 +153,9 @@ pub enum Shape {
         /// The height of the top at the corners north-west (x 0, z 0), north-east (x 16, z 0),
         /// south-east (x 16, z 16) and south-west (x 0, z 16), in 1/16 block.
         heights: [f32; 4],
+        /// The unit vector (x, z) the top runs downhill, from [`crate::surface::liquid_flow`];
+        /// `None` for a flat or saddle top. The up face then shows its image turned that way.
+        flow: Option<[f32; 2]>,
         /// The faces in [`Face::ALL`] order: the sides and the bottom are the faces of a full
         /// cell with `uv` 0 0 16 16, the up face is shown on both top triangles.
         faces: [Option<ModelFace>; 6],

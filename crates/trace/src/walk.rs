@@ -578,8 +578,12 @@ fn nearest<'m>(
                     consider(t, base, face, part, None, position, None);
                 }
             }
-            CShape::Liquid { heights, faces } => {
-                liquid_hits(heights, o, d, |h| {
+            CShape::Liquid {
+                heights,
+                flow,
+                faces,
+            } => {
+                liquid_hits(heights, *flow, o, d, |h| {
                     let Some(f) = &faces[h.face.index()] else {
                         return;
                     };

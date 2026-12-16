@@ -45,6 +45,7 @@ pub(crate) enum CShape {
     /// A liquid column with a sloped top, see [`blocks::Shape::Liquid`].
     Liquid {
         heights: [f32; 4],
+        flow: Option<[f32; 2]>,
         faces: [Option<CFace>; 6],
     },
 }
@@ -126,13 +127,18 @@ fn model(m: &Model, atlas: &Atlas, tints: &TintColours) -> CModel {
                         faces: out,
                     }
                 }
-                Shape::Liquid { heights, faces } => {
+                Shape::Liquid {
+                    heights,
+                    flow,
+                    faces,
+                } => {
                     let mut out: [Option<CFace>; 6] = Default::default();
                     for f in Face::ALL {
                         out[f.index()] = faces[f.index()].as_ref().map(|mf| face(mf, atlas, tints));
                     }
                     CShape::Liquid {
                         heights: *heights,
+                        flow: *flow,
                         faces: out,
                     }
                 }

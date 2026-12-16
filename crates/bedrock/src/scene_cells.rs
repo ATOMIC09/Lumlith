@@ -5,15 +5,12 @@ use blocks::{Context, Registry};
 use scene::{Cell, CellModel, CellModels, CellRules};
 use world::BlockState;
 
-use crate::models::{WaterRule, build_model_in_with, cell_context_with, needs_neighbours};
+use crate::models::{build_model_in, cell_context, needs_neighbours};
 use crate::packs::PackStack;
 
 /// The neighbour rules of Bedrock blocks (stairs, fences, panes, liquids).
 #[derive(Clone, Copy, Debug, Default)]
-pub struct BedrockRules {
-    /// How the corners of water are worked out.
-    pub water: WaterRule,
-}
+pub struct BedrockRules;
 
 impl CellRules for BedrockRules {
     fn needs_context(&self, state: &BlockState) -> bool {
@@ -26,7 +23,7 @@ impl CellRules for BedrockRules {
         layer1: Option<&BlockState>,
         lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
     ) -> Context {
-        cell_context_with(self.water, layer0, layer1, lookup)
+        cell_context(layer0, layer1, lookup)
     }
 }
 
@@ -40,17 +37,8 @@ pub struct BedrockCells<'a> {
 impl<'a> BedrockCells<'a> {
     /// Cells that add their models to `registry`, built from `stack`.
     pub fn new(stack: &'a PackStack, registry: &'a mut Registry) -> BedrockCells<'a> {
-        BedrockCells::with_water_rule(stack, registry, WaterRule::default())
-    }
-
-    /// Like [`BedrockCells::new`], with the water corners worked out by `water`.
-    pub fn with_water_rule(
-        stack: &'a PackStack,
-        registry: &'a mut Registry,
-        water: WaterRule,
-    ) -> BedrockCells<'a> {
         BedrockCells {
-            rules: BedrockRules { water },
+            rules: BedrockRules,
             stack,
             registry,
         }
@@ -74,10 +62,9 @@ impl CellModels for BedrockCells<'_> {
         ctx: Context,
     ) -> CellModel {
         let stack = self.stack;
-        let water = self.rules.water;
-        let id = self.registry.cell_in(layer0, layer1, ctx, |s, c| {
-            build_model_in_with(stack, s, c, water)
-        });
+        let id = self
+            .registry
+            .cell_in(layer0, layer1, ctx, |s, c| build_model_in(stack, s, c));
         CellModel {
             id,
             fallback: self.registry.get(id).fallback,

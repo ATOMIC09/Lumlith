@@ -258,7 +258,15 @@ pub struct LiquidHit {
 /// Calls `each` for every surface of the liquid column with corner `heights` (see
 /// [`liquid_edge_height`]) that the line from `origin` along `dir` meets and that faces the
 /// ray (a surface seen from behind is not reported). The column is 0 to 16 in x and z.
-pub fn liquid_hits(heights: &[f32; 4], origin: Vec3, dir: Vec3, mut each: impl FnMut(LiquidHit)) {
+///
+/// With a `flow` (see [`liquid_flow`]) the position on a top surface is [`flow_position`].
+pub fn liquid_hits(
+    heights: &[f32; 4],
+    flow: Option<[f32; 2]>,
+    origin: Vec3,
+    dir: Vec3,
+    mut each: impl FnMut(LiquidHit),
+) {
     let (min, max) = ([0.0; 3], [16.0; 3]);
     let s = LIQUID_SLACK;
     let within = |v: f32| v >= -s && v <= 16.0 + s;
@@ -312,9 +320,47 @@ pub fn liquid_hits(heights: &[f32; 4], origin: Vec3, dir: Vec3, mut each: impl F
                 t,
                 face: Face::Up,
                 normal: n.map(|c| c / len),
-                position: face_position(Face::Up, min, max, p),
+                position: match flow {
+                    Some(f) => flow_position(f, p[0], p[2]),
+                    None => face_position(Face::Up, min, max, p),
+                },
             });
         }
+    }
+}
+
+/// The turn of the flowing image on a sloped water top: 0 or 180 degrees. Flip it when the
+/// ripples of the image point uphill.
+pub const FLOW_IMAGE_TURN_DEGREES: u16 = 0;
+
+/// The smallest slope (1/16 block) that gives a liquid top a flow direction.
+const FLOW_MIN_SLOPE: f32 = 0.001;
+
+/// The unit vector (x, z) a liquid top with corner `heights` (north-west, north-east, south-east,
+/// south-west) runs downhill; `None` for a flat or saddle top.
+pub fn liquid_flow(heights: &[f32; 4]) -> Option<[f32; 2]> {
+    let [nw, ne, se, sw] = *heights;
+    let gx = ((ne + se) - (nw + sw)) / 2.0;
+    let gz = ((sw + se) - (nw + ne)) / 2.0;
+    let len = gx.hypot(gz);
+    if len < FLOW_MIN_SLOPE {
+        None
+    } else {
+        Some([-gx / len, -gz / len])
+    }
+}
+
+/// The image position (0 to 1, tiling) of the flowing image at (`x`, `z`) of a liquid top that
+/// runs downhill along `flow`: the image's `v` runs downhill.
+pub fn flow_position(flow: [f32; 2], x: f32, z: f32) -> (f32, f32) {
+    let (px, pz) = (x - 8.0, z - 8.0);
+    let v = 0.5 + (px * flow[0] + pz * flow[1]) / 16.0;
+    let u = 0.5 + (-px * flow[1] + pz * flow[0]) / 16.0;
+    let (u, v) = (u - u.floor(), v - v.floor());
+    if FLOW_IMAGE_TURN_DEGREES == 180 {
+        (1.0 - u, 1.0 - v)
+    } else {
+        (u, v)
     }
 }
 
@@ -349,6 +395,34 @@ mod tests {
             face_position(Face::South, min, max, [8.0, 4.0, 16.0]),
             (0.5, 0.5)
         );
+    }
+
+    #[test]
+    fn a_sloped_top_flows_downhill() {
+        let near =
+            |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3;
+        // Down to the east.
+        let east = liquid_flow(&[16.0, 8.0, 8.0, 16.0]).unwrap();
+        assert!(near(east, [1.0, 0.0]));
+        // Down diagonally to the south-east.
+        let diagonal = liquid_flow(&[16.0, 8.0, 0.0, 8.0]).unwrap();
+        assert!(near(diagonal, [std::f32::consts::FRAC_1_SQRT_2; 2]));
+        // Flat and saddle tops have none.
+        assert_eq!(liquid_flow(&[10.0; 4]), None);
+        assert_eq!(liquid_flow(&[16.0, 0.0, 16.0, 0.0]), None);
+    }
+
+    #[test]
+    fn the_flow_position_runs_downhill() {
+        let flow = [1.0, 0.0];
+        let (u, v) = flow_position(flow, 8.0, 8.0);
+        assert!((u - 0.5).abs() < 1e-6 && (v - 0.5).abs() < 1e-6);
+        // Four sixteenths downhill adds a quarter to v (the turn constant is 0 here).
+        let (u, v) = flow_position(flow, 12.0, 8.0);
+        assert!((u - 0.5).abs() < 1e-6 && (v - 0.75).abs() < 1e-6);
+        // The image tiles.
+        let (_, v) = flow_position(flow, 16.0, 8.0);
+        assert!((0.0..1.0).contains(&v));
     }
 
     #[test]
@@ -425,7 +499,7 @@ mod tests {
 
     fn liquid_list(heights: &[f32; 4], origin: Vec3, dir: Vec3) -> Vec<LiquidHit> {
         let mut out = Vec::new();
-        liquid_hits(heights, origin, dir, |h| out.push(h));
+        liquid_hits(heights, None, origin, dir, |h| out.push(h));
         out.sort_by(|a, b| a.t.total_cmp(&b.t));
         out
     }

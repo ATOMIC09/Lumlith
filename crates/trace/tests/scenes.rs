@@ -1099,7 +1099,11 @@ fn liquid_of(image: &str, heights: [f32; 4]) -> Model {
     let faces = Face::ALL.map(|_| Some(ModelFace::new(image)));
     Model {
         parts: vec![blocks::Part {
-            shape: blocks::Shape::Liquid { heights, faces },
+            shape: blocks::Shape::Liquid {
+                heights,
+                flow: None,
+                faces,
+            },
             material: blend(Medium::Water),
         }],
         fallback: false,

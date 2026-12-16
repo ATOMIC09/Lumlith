@@ -169,8 +169,12 @@ fn hits<'a>(model: &'a Model, origin: Vec3, dir: Vec3) -> Vec<Hit<'a>> {
                     }
                 }
             }
-            Shape::Liquid { heights, faces } => {
-                liquid_hits(heights, origin, dir, |h| {
+            Shape::Liquid {
+                heights,
+                flow,
+                faces,
+            } => {
+                liquid_hits(heights, *flow, origin, dir, |h| {
                     if let Some(model_face) = &faces[h.face.index()] {
                         list.push(Hit {
                             t: h.t,
