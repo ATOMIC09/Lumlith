@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, HashMap};
 use blocks::sheet::{Texture, View, draw_model};
 use blocks::{
     Context, Face, Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry,
-    Rgb, Shape, TextureVariant, Tint, crop, cross, model_of,
+    Rgb, Shape, TextureVariant, Tint, crop, cross, model_of, tilted_box,
 };
 use world::{BlockState, PropValue};
 
@@ -265,6 +265,11 @@ pub fn rule_family(name: &str) -> Option<Family> {
         Family::FacingCube
     } else if n == "hopper" {
         Family::Hopper
+    } else if matches!(
+        n,
+        "unpowered_repeater" | "powered_repeater" | "unpowered_comparator" | "powered_comparator"
+    ) {
+        Family::RedstoneGate
     } else if one_of(SPECIALS)
         || ends("candle")
         || ends("_shelf")
@@ -393,6 +398,7 @@ pub fn build_in(
         Family::Piston => shaped(family, piston_model(name, state, ctx)),
         Family::FacingCube => shaped(family, facing_cube_model(resolve, name, state)),
         Family::Hopper => shaped(family, hopper_model(resolve, state)),
+        Family::RedstoneGate => shaped(family, redstone_gate_model(resolve, name, state)),
         _ => ok(family, Model::fallback()),
     }
 }
@@ -1681,40 +1687,64 @@ fn torch_side(state: &BlockState) -> Face {
     }
 }
 
-/// The model of a torch state: a 2 x 10 x 2 box on the floor, or against its wall side and raised
-/// to y 3 to 13 (no tilt). Every face shows the part of the torch image where the torch is drawn.
+/// The angle a wall torch and a lever handle lean, in radians.
+const TORCH_LEAN: f32 = 22.5 * std::f32::consts::PI / 180.0;
+const LEVER_LEAN: f32 = std::f32::consts::FRAC_PI_4;
+
+/// A torch stick (a box with the image `image`): every face shows the part of the torch image
+/// where the stick is drawn, for a stick of `height` pixels (its top is at image row 6).
+fn stick_part(image: &str, min: [f32; 3], max: [f32; 3], with_bottom: bool) -> Part {
+    let faces = Face::ALL.map(|face| {
+        if face == Face::Down && !with_bottom {
+            return None;
+        }
+        let mut f = ModelFace::new(image);
+        let height = max[1] - min[1];
+        f.uv = match face {
+            Face::Up => [7.0, 6.0, 9.0, 8.0],
+            Face::Down => [7.0, 14.0, 9.0, 16.0],
+            _ => [7.0, 6.0, 9.0, 6.0 + height],
+        };
+        // Faces on the cell boundary cull against the neighbour on that side.
+        let on_edge = match face {
+            Face::Up => max[1] == 16.0,
+            Face::Down => min[1] == 0.0,
+            Face::North => min[2] == 0.0,
+            Face::South => max[2] == 16.0,
+            Face::East => max[0] == 16.0,
+            Face::West => min[0] == 0.0,
+        };
+        f.cull = on_edge.then_some(face);
+        Some(f)
+    });
+    Part::boxed(min, max, faces, Material::plain(Opacity::Cutout))
+}
+
+/// The model of a torch state: a 2 x 10 x 2 stick upright on the floor, or against its wall side
+/// with its bottom edge on the wall at y 3.5, leaning 22.5 degrees away from the wall. Every face
+/// shows the part of the torch image where the torch is drawn.
 fn torch_model(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     name: &str,
     state: &BlockState,
 ) -> Option<Model> {
     let entry = resolve(name).ok()?;
+    let image = slot_image(&entry, Face::North, 0)?;
     let side = torch_side(state);
-    let (min, max) = if side == Face::Down {
-        against(side, [0.0, 10.0], [7.0, 9.0], [7.0, 9.0])
-    } else {
-        against(side, [0.0, 2.0], [7.0, 9.0], [3.0, 13.0])
-    };
-    let mut part = slot_part(
-        name,
-        &entry,
-        (min, max),
-        Face::North,
-        0,
-        Material::plain(Opacity::Cutout),
-    )?;
-    if let Shape::Box { faces, .. } = &mut part.shape {
-        for face in Face::ALL {
-            if let Some(f) = faces[face.index()].as_mut() {
-                f.uv = match face {
-                    Face::Up => [7.0, 6.0, 9.0, 8.0],
-                    Face::Down => [7.0, 14.0, 9.0, 16.0],
-                    _ => [7.0, 6.0, 9.0, 16.0],
-                };
-            }
-        }
+    if side == Face::Down {
+        let (min, max) = against(side, [0.0, 10.0], [7.0, 9.0], [7.0, 9.0]);
+        return Some(parts_model(vec![stick_part(&image, min, max, true)]));
     }
-    Some(parts_model(vec![part]))
+    let (min, max) = against(side, [0.0, 2.0], [7.0, 9.0], [3.5, 13.5]);
+    let stick = stick_part(&image, min, max, true);
+    // Turn about the bottom edge on the wall; the top moves away from the wall.
+    let (pivot, axis, angle) = match side {
+        Face::North => ([8.0, 3.5, 0.0], [1.0, 0.0, 0.0], TORCH_LEAN),
+        Face::South => ([8.0, 3.5, 16.0], [1.0, 0.0, 0.0], -TORCH_LEAN),
+        Face::East => ([16.0, 3.5, 8.0], [0.0, 0.0, 1.0], TORCH_LEAN),
+        _ => ([0.0, 3.5, 8.0], [0.0, 0.0, 1.0], -TORCH_LEAN),
+    };
+    Some(parts_model(tilted_box(&stick, pivot, axis, angle)))
 }
 
 /// The side of the cell that holds a button with this `facing_direction` (0 hangs from the ceiling,
@@ -1745,6 +1775,30 @@ fn lever_placement(state: &BlockState) -> (Face, bool) {
         // up_north_south, and anything unknown.
         _ => (Face::Down, true),
     }
+}
+
+/// The side a lever handle on the floor or ceiling leans to when it is on, for a base that is long
+/// along z (the handle leans along z) or along x; off leans the other way. One constant per axis.
+const LEVER_ON_LEAN_Z: Face = Face::South;
+const LEVER_ON_LEAN_X: Face = Face::East;
+
+/// The unit direction the free end of a lever handle leans to. On a wall it leans up when off and
+/// down when on; on the floor or ceiling along the base's long axis, see [`LEVER_ON_LEAN_Z`].
+fn lever_lean(side: Face, along_z: bool, on: bool) -> [f32; 3] {
+    let towards = if matches!(side, Face::Up | Face::Down) {
+        let on_side = if along_z {
+            LEVER_ON_LEAN_Z
+        } else {
+            LEVER_ON_LEAN_X
+        };
+        if on { on_side } else { opposite(on_side) }
+    } else if on {
+        Face::Down
+    } else {
+        Face::Up
+    };
+    let (x, y, z) = face_offset(towards);
+    [x as f32, y as f32, z as f32]
 }
 
 /// The side that holds a tripwire hook with this `direction` (0 north, 1 east, 2 south, 3 west).
@@ -1787,15 +1841,31 @@ fn attached_model(
             0,
             opaque,
         )?;
+        // The handle is 2 x 2 x 10 and turns about the centre of the base, 1 px in from the
+        // holding surface, along the base's long axis.
         let handle = slot_part(
             name,
             &entry,
-            against(side, [3.0, 11.0], [7.0, 9.0], [7.0, 9.0]),
+            against(side, [1.0, 11.0], [7.0, 9.0], [7.0, 9.0]),
             Face::Up,
             0,
             cutout,
         )?;
-        return Some(parts_model(vec![base, handle]));
+        let (pivot, _) = against(side, [1.0, 1.0], [8.0, 8.0], [8.0, 8.0]);
+        let on = bool_property(state, "open_bit");
+        let lean = lever_lean(side, along_z, on);
+        let into: [f32; 3] = {
+            let (x, y, z) = face_offset(side);
+            [-x as f32, -y as f32, -z as f32]
+        };
+        let axis = [
+            into[1] * lean[2] - into[2] * lean[1],
+            into[2] * lean[0] - into[0] * lean[2],
+            into[0] * lean[1] - into[1] * lean[0],
+        ];
+        let mut parts = vec![base];
+        parts.extend(tilted_box(&handle, pivot, axis, LEVER_LEAN));
+        return Some(parts_model(parts));
     }
     if name == "tripwire_hook" {
         let side = hook_side(int_property(state, "direction", 0));
@@ -3327,6 +3397,87 @@ fn hopper_model(
     Some(parts_model(parts))
 }
 
+/// True when the output end of a repeater or comparator lies on the opposite side of the one
+/// `minecraft:cardinal_direction` names. One constant, to be checked against the game.
+const GATE_OUTPUT_OPPOSITE: bool = false;
+
+/// The side the output end of a repeater or comparator faces.
+fn gate_output(state: &BlockState) -> Face {
+    let named = str_property(state, "minecraft:cardinal_direction")
+        .and_then(face_named)
+        .filter(|f| !matches!(f, Face::Up | Face::Down))
+        .unwrap_or(Face::North);
+    if GATE_OUTPUT_OPPOSITE {
+        opposite(named)
+    } else {
+        named
+    }
+}
+
+const TORCH_ON: &str = "textures/blocks/redstone_torch_on";
+const TORCH_OFF: &str = "textures/blocks/redstone_torch_off";
+
+/// The model of a repeater or comparator: a 2 px slab and its torches, built with the output end
+/// to the north and turned to [`gate_output`]. The image on top has its top at the output end.
+fn redstone_gate_model(
+    resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
+    name: &str,
+    state: &BlockState,
+) -> Option<Model> {
+    let entry = resolve(name).ok()?;
+    let comparator = name.ends_with("comparator");
+    let lit = if comparator {
+        name == "powered_comparator" || bool_property(state, "output_lit_bit")
+    } else {
+        name == "powered_repeater"
+    };
+    // The top image has an off and an on variant; else the fixed images.
+    let up = entry.textures.face(Face::Up);
+    let top = if up.variants.len() >= 2 {
+        slot_image(&entry, Face::Up, usize::from(lit))?
+    } else {
+        let key = match (comparator, lit) {
+            (false, false) => "repeater_off",
+            (false, true) => "repeater_on",
+            (true, false) => "comparator_off",
+            (true, true) => "comparator_on",
+        };
+        format!("textures/blocks/{key}")
+    };
+    let side = slot_image(&entry, Face::North, 0)?;
+    let bottom = slot_image(&entry, Face::Down, 0)?;
+    let slab = placed(
+        [0.0; 3],
+        [16.0, 2.0, 16.0],
+        |face| match face {
+            Face::Up => Some(top.clone()),
+            Face::Down => Some(bottom.clone()),
+            _ => Some(side.clone()),
+        },
+        Material::plain(Opacity::Opaque),
+    );
+    let torch = |lit: bool, x: [f32; 2], z: [f32; 2], top: f32| {
+        let image = if lit { TORCH_ON } else { TORCH_OFF };
+        stick_part(image, [x[0], 2.0, z[0]], [x[1], top, z[1]], false)
+    };
+    let mut parts = vec![slab];
+    if comparator {
+        // Two back torches at the input end, and the shorter front torch at the output end.
+        let subtract = bool_property(state, "output_subtract_bit");
+        parts.push(torch(lit, [4.0, 6.0], [11.0, 13.0], 7.0));
+        parts.push(torch(lit, [10.0, 12.0], [11.0, 13.0], 7.0));
+        parts.push(torch(subtract, [7.0, 9.0], [2.0, 4.0], 5.0));
+    } else {
+        // The fixed torch at the output end; the moving one 2 px further per delay step.
+        let delay = int_property(state, "repeater_delay", 0).clamp(0, 3) as f32;
+        let z = 6.0 + 2.0 * delay;
+        parts.push(torch(lit, [7.0, 9.0], [2.0, 4.0], 7.0));
+        parts.push(torch(lit, [7.0, 9.0], [z, z + 2.0], 7.0));
+    }
+    let turn = front_turn(gate_output(state))?;
+    Some(turn_model(parts_model(parts), &turn))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3436,6 +3587,10 @@ mod tests {
             ("wooden_door", Family::Door),
             ("iron_door", Family::Door),
             ("redstone_torch", Family::Torch),
+            ("unpowered_repeater", Family::RedstoneGate),
+            ("powered_repeater", Family::RedstoneGate),
+            ("unpowered_comparator", Family::RedstoneGate),
+            ("powered_comparator", Family::RedstoneGate),
             ("white_carpet", Family::Carpet),
             ("snow_layer", Family::SnowLayer),
             ("golden_rail", Family::Rail),
@@ -6264,20 +6419,66 @@ mod tests {
         b
     }
 
+    /// The distance of a point from the wall on `side`.
+    fn from_wall(side: Face, p: [f32; 3]) -> f32 {
+        match side {
+            Face::North => p[2],
+            Face::South => 16.0 - p[2],
+            Face::East => 16.0 - p[0],
+            _ => p[0],
+        }
+    }
+
+    fn corners_of(b: &Built) -> Vec<[f32; 3]> {
+        b.model.parts.iter().flat_map(quad_corners).collect()
+    }
+
+    fn middle(corners: [[f32; 3]; 4]) -> [f32; 3] {
+        std::array::from_fn(|k| corners.iter().map(|c| c[k]).sum::<f32>() / 4.0)
+    }
+
     #[test]
-    fn torch_stands_on_the_floor_or_against_a_wall() {
+    fn torch_stands_on_the_floor_or_leans_from_a_wall() {
         let floor: Bx = ([7.0, 0.0, 7.0], [9.0, 10.0, 9.0]);
         assert_eq!(boxes(&torch("top")), vec![floor]);
         assert_eq!(boxes(&torch("unknown")), vec![floor]);
-        // The wall side is the side the value names; the box is 2 deep and raised to y 3 to 13.
-        let walls: [(&str, Bx); 4] = [
-            ("north", ([7.0, 3.0, 0.0], [9.0, 13.0, 2.0])),
-            ("south", ([7.0, 3.0, 14.0], [9.0, 13.0, 16.0])),
-            ("east", ([14.0, 3.0, 7.0], [16.0, 13.0, 9.0])),
-            ("west", ([0.0, 3.0, 7.0], [2.0, 13.0, 9.0])),
-        ];
-        for (side, expected) in walls {
-            assert_eq!(boxes(&torch(side)), vec![expected], "{side}");
+        // The wall side is the side the value names; the stick is six quads.
+        for (value, side) in [
+            ("north", Face::North),
+            ("south", Face::South),
+            ("east", Face::East),
+            ("west", Face::West),
+        ] {
+            let b = torch(value);
+            assert_eq!(b.model.parts.len(), 6, "{value}");
+            let corners = corners_of(&b);
+            // Every corner stays inside the cell.
+            for c in &corners {
+                assert!(
+                    c.iter().all(|v| (-1e-3..=16.001).contains(v)),
+                    "{value} {c:?}"
+                );
+            }
+            // The top (Up face, first part) is 10 sin 22.5 = 3.83 further from the wall than the
+            // bottom (Down face) and 10 cos 22.5 = 9.24 higher.
+            let top = middle(quad_corners(&b.model.parts[0]));
+            let bottom = middle(quad_corners(&b.model.parts[1]));
+            assert!(
+                near(from_wall(side, top) - from_wall(side, bottom), 3.8268),
+                "{value}"
+            );
+            assert!(near(top[1] - bottom[1], 9.2388), "{value}");
+            // The lowest edge on the wall side stays on the wall at y 3.5.
+            let at_wall: Vec<_> = corners
+                .iter()
+                .filter(|c| near(from_wall(side, **c), 0.0))
+                .collect();
+            assert!(at_wall.iter().any(|c| near(c[1], 3.5)), "{value}");
+            // Nothing is nearer the wall than the wall itself.
+            assert!(
+                corners.iter().all(|c| from_wall(side, *c) > -1e-3),
+                "{value}"
+            );
         }
         assert_eq!(torch_side(&st("torch", vec![])), Face::Down);
     }
@@ -6286,32 +6487,41 @@ mod tests {
     fn torch_faces_show_the_torch_part_of_the_image() {
         for side in ["top", "west"] {
             let b = torch(side);
-            let p = &b.model.parts[0];
-            assert_eq!(p.material, Material::plain(Opacity::Cutout));
-            assert_eq!(p.material.emission, 0.0);
-            for face in [Face::North, Face::South, Face::East, Face::West] {
-                assert_eq!(
-                    face_of(p, face).uv,
-                    [7.0, 6.0, 9.0, 16.0],
-                    "{side} {face:?}"
-                );
+            for p in &b.model.parts {
+                assert_eq!(p.material, Material::plain(Opacity::Cutout));
+                assert_eq!(p.material.emission, 0.0);
             }
-            assert_eq!(face_of(p, Face::Up).uv, [7.0, 6.0, 9.0, 8.0], "{side}");
+            let uvs: Vec<[f32; 4]> = b
+                .model
+                .parts
+                .iter()
+                .map(|p| match &p.shape {
+                    Shape::Box { faces, .. } => faces[Face::North.index()].as_ref().unwrap().uv,
+                    Shape::Quad { face, .. } => face.uv,
+                })
+                .collect();
+            // Up, Down, then the four sides (a box has only the one part: its North face).
+            if side == "west" {
+                assert_eq!(uvs[0], [7.0, 6.0, 9.0, 8.0]);
+                assert_eq!(uvs[1], [7.0, 14.0, 9.0, 16.0]);
+                for uv in &uvs[2..] {
+                    assert_eq!(*uv, [7.0, 6.0, 9.0, 16.0]);
+                }
+            } else {
+                assert_eq!(uvs[0], [7.0, 6.0, 9.0, 16.0]);
+            }
         }
-        // Faces on the cell boundary cull in their direction, the others do not.
+        // The floor torch's faces on the cell boundary cull in their direction.
         let floor = torch("top");
         assert_eq!(
             face_of(&floor.model.parts[0], Face::Down).cull,
             Some(Face::Down)
         );
         assert_eq!(face_of(&floor.model.parts[0], Face::Up).cull, None);
-        let wall = torch("west");
         assert_eq!(
-            face_of(&wall.model.parts[0], Face::West).cull,
-            Some(Face::West)
+            face_of(&floor.model.parts[0], Face::Up).uv,
+            [7.0, 6.0, 9.0, 8.0]
         );
-        assert_eq!(face_of(&wall.model.parts[0], Face::Down).cull, None);
-        assert_eq!(face_of(&wall.model.parts[0], Face::East).cull, None);
         let b = build_with(&|_| Err(TextureError::NoTextures), &st("torch", vec![]));
         assert!(b.model.fallback && b.error);
     }
@@ -6403,94 +6613,140 @@ mod tests {
         b
     }
 
+    fn lever_with(direction: &str, on: bool) -> Built {
+        build(
+            &st(
+                "lever",
+                vec![
+                    ("lever_direction", s(direction)),
+                    ("open_bit", PropValue::Bool(on)),
+                ],
+            ),
+            entry(IMAGES),
+        )
+    }
+
+    fn corners_of_handle(b: &Built) -> Vec<[f32; 3]> {
+        b.model.parts[1..].iter().flat_map(quad_corners).collect()
+    }
+
+    /// The centre of the free end of the handle (the face opposite the holding side).
+    fn handle_tip(b: &Built, side: Face) -> [f32; 3] {
+        let quads = &b.model.parts[1..];
+        assert_eq!(quads.len(), 6);
+        middle(quad_corners(&quads[opposite(side).index()]))
+    }
+
     #[test]
     fn levers_on_the_floor_ceiling_and_walls() {
-        // (value, holding side, base, handle)
-        let cases: [(&str, Face, Bx, Bx); 8] = [
+        // (value, holding side, base)
+        let cases: [(&str, Face, Bx); 8] = [
             (
                 "up_north_south",
                 Face::Down,
                 ([5.0, 0.0, 4.0], [11.0, 3.0, 12.0]),
-                ([7.0, 3.0, 7.0], [9.0, 11.0, 9.0]),
             ),
             (
                 "up_east_west",
                 Face::Down,
                 ([4.0, 0.0, 5.0], [12.0, 3.0, 11.0]),
-                ([7.0, 3.0, 7.0], [9.0, 11.0, 9.0]),
             ),
             (
                 "down_north_south",
                 Face::Up,
                 ([5.0, 13.0, 4.0], [11.0, 16.0, 12.0]),
-                ([7.0, 5.0, 7.0], [9.0, 13.0, 9.0]),
             ),
             (
                 "down_east_west",
                 Face::Up,
                 ([4.0, 13.0, 5.0], [12.0, 16.0, 11.0]),
-                ([7.0, 5.0, 7.0], [9.0, 13.0, 9.0]),
             ),
-            (
-                "east",
-                Face::West,
-                ([0.0, 4.0, 5.0], [3.0, 12.0, 11.0]),
-                ([3.0, 7.0, 7.0], [11.0, 9.0, 9.0]),
-            ),
-            (
-                "west",
-                Face::East,
-                ([13.0, 4.0, 5.0], [16.0, 12.0, 11.0]),
-                ([5.0, 7.0, 7.0], [13.0, 9.0, 9.0]),
-            ),
-            (
-                "south",
-                Face::North,
-                ([5.0, 4.0, 0.0], [11.0, 12.0, 3.0]),
-                ([7.0, 7.0, 3.0], [9.0, 9.0, 11.0]),
-            ),
-            (
-                "north",
-                Face::South,
-                ([5.0, 4.0, 13.0], [11.0, 12.0, 16.0]),
-                ([7.0, 7.0, 5.0], [9.0, 9.0, 13.0]),
-            ),
+            ("east", Face::West, ([0.0, 4.0, 5.0], [3.0, 12.0, 11.0])),
+            ("west", Face::East, ([13.0, 4.0, 5.0], [16.0, 12.0, 11.0])),
+            ("south", Face::North, ([5.0, 4.0, 0.0], [11.0, 12.0, 3.0])),
+            ("north", Face::South, ([5.0, 4.0, 13.0], [11.0, 12.0, 16.0])),
         ];
-        for (value, side, base, handle) in cases {
+        let r = 10.0 * std::f32::consts::FRAC_1_SQRT_2;
+        for (value, side, base) in cases {
             let state = st("lever", vec![("lever_direction", s(value))]);
-            assert_eq!(lever_placement(&state).0, side, "{value}");
-            assert_eq!(boxes(&lever(value)), vec![base, handle], "{value}");
+            let (placed, along_z) = lever_placement(&state);
+            assert_eq!(placed, side, "{value}");
+            let off = lever_with(value, false);
+            let on = lever_with(value, true);
+            assert_eq!(
+                (min_of(&off.model.parts[0]), max_of(&off.model.parts[0])),
+                base,
+                "{value}"
+            );
+            assert_eq!(off.model.parts.len(), 7, "{value}");
+            // The pivot is the centre of the base, 1 px in from the holding surface.
+            let (x, y, z) = face_offset(side);
+            let into = [-x as f32, -y as f32, -z as f32];
+            let (pivot, _) = against(side, [1.0, 1.0], [8.0, 8.0], [8.0, 8.0]);
+            let (tip_off, tip_on) = (handle_tip(&off, side), handle_tip(&on, side));
+            let delta = |tip: [f32; 3]| -> [f32; 3] { std::array::from_fn(|k| tip[k] - pivot[k]) };
+            for tip in [tip_off, tip_on] {
+                // 45 degrees: as far in from the surface as along the lean, 10 px from the pivot.
+                let d = delta(tip);
+                let depth: f32 = (0..3).map(|k| d[k] * into[k]).sum();
+                assert!(near(depth, r), "{value}");
+                assert!(
+                    near(d.iter().map(|v| v * v).sum::<f32>().sqrt(), 10.0),
+                    "{value}"
+                );
+            }
+            // Every corner stays inside the cell.
+            for c in corners_of_handle(&off)
+                .iter()
+                .chain(&corners_of_handle(&on))
+            {
+                assert!(
+                    c.iter().all(|v| (-1e-3..=16.001).contains(v)),
+                    "{value} {c:?}"
+                );
+            }
+            // On and off lean opposite ways along the base's long axis.
+            let (d_off, d_on) = (delta(tip_off), delta(tip_on));
+            let long = if matches!(side, Face::Up | Face::Down) {
+                if along_z { 2 } else { 0 }
+            } else {
+                1
+            };
+            assert!(near(d_off[long], -d_on[long]), "{value}");
+            assert!(d_off[long].abs() > 7.0, "{value}");
+            if long == 1 {
+                // Wall levers: off points up, on points down.
+                assert!(d_off[1] > 0.0 && d_on[1] < 0.0, "{value}");
+            }
+            // The other lateral axis stays at the pivot.
+            for k in 0..3 {
+                if k != long && into[k] == 0.0 {
+                    assert!(near(d_off[k], 0.0) && near(d_on[k], 0.0), "{value}");
+                }
+            }
         }
     }
 
     #[test]
     fn lever_base_and_handle_use_their_own_slots_and_materials() {
         let b = lever("up_north_south");
-        let [base, handle] = &b.model.parts[..] else {
-            panic!("base and handle");
-        };
+        let (base, handle) = (&b.model.parts[0], &b.model.parts[1..]);
         // The base shows the East slot, the handle another one.
         for face in Face::ALL {
             assert_eq!(shows(base, face), "east");
-            assert_eq!(shows(handle, face), "up");
+        }
+        for quad in handle {
+            assert_eq!(quad_face(quad).image, "textures/blocks/up");
+            assert_eq!(quad.material, Material::plain(Opacity::Cutout));
+            assert_eq!(quad_face(quad).cull, None);
         }
         assert_eq!(base.material, Material::plain(Opacity::Opaque));
-        assert_eq!(handle.material, Material::plain(Opacity::Cutout));
         assert_eq!(face_of(base, Face::Down).cull, Some(Face::Down));
         assert_eq!(face_of(base, Face::Up).cull, None);
-        assert_eq!(face_of(handle, Face::Down).cull, None);
-        // Open and closed look the same for now (no tilt).
-        let open = build(
-            &st(
-                "lever",
-                vec![
-                    ("lever_direction", s("up_north_south")),
-                    ("open_bit", PropValue::Bool(true)),
-                ],
-            ),
-            entry(IMAGES),
-        );
-        assert_eq!(open.model, b.model);
+        // Open and closed differ in the handle only.
+        let open = lever_with("up_north_south", true);
+        assert_eq!(open.model.parts[0], b.model.parts[0]);
+        assert_ne!(open.model.parts[1..], b.model.parts[1..]);
     }
 
     fn hook(direction: i32) -> Built {
@@ -6871,6 +7127,22 @@ mod redstone_tests {
                 &["c_east"],
                 &["c_west"],
             ]),
+            "unpowered_repeater" | "powered_repeater" => entry([
+                &["rp_off", "rp_on"],
+                &["rp_floor"],
+                &["rp_floor"],
+                &["rp_floor"],
+                &["rp_floor"],
+                &["rp_floor"],
+            ]),
+            "unpowered_comparator" | "powered_comparator" => entry([
+                &["cmp_off", "cmp_on"],
+                &["cmp_slab"],
+                &["cmp_slab"],
+                &["cmp_slab"],
+                &["cmp_slab"],
+                &["cmp_slab"],
+            ]),
             "hopper" => entry([
                 &["h_top"],
                 &["h_inside"],
@@ -7200,6 +7472,170 @@ mod redstone_tests {
         // Front and top on one axis are not an orientation.
         assert!(built(&c("up_down", false, false), 0).error);
         assert!(built(&c("sideways", false, false), 0).error);
+    }
+
+    fn repeater(name: &str, direction: &str, delay: i32) -> Built {
+        built(
+            &state(
+                name,
+                vec![
+                    ("minecraft:cardinal_direction", st(direction)),
+                    ("repeater_delay", PropValue::Int(delay)),
+                ],
+            ),
+            0,
+        )
+    }
+
+    fn comparator(name: &str, direction: &str, lit: bool, subtract: bool) -> Built {
+        built(
+            &state(
+                name,
+                vec![
+                    ("minecraft:cardinal_direction", st(direction)),
+                    ("output_lit_bit", PropValue::Bool(lit)),
+                    ("output_subtract_bit", PropValue::Bool(subtract)),
+                ],
+            ),
+            0,
+        )
+    }
+
+    #[test]
+    fn repeater_delay_moves_the_back_torch() {
+        for delay in 0..4 {
+            let b = repeater("unpowered_repeater", "north", delay);
+            assert_eq!(b.family, Family::RedstoneGate);
+            assert!(!b.error && !b.model.fallback);
+            let parts = boxes(&b);
+            assert_eq!(parts.len(), 3);
+            assert_eq!((parts[0].0, parts[0].1), ([0.0; 3], [16.0, 2.0, 16.0]));
+            // The fixed torch at the output end, the moving one 2 px further per step.
+            assert_eq!((parts[1].0, parts[1].1), ([7.0, 2.0, 2.0], [9.0, 7.0, 4.0]));
+            let z = 6.0 + 2.0 * delay as f32;
+            assert_eq!(
+                (parts[2].0, parts[2].1),
+                ([7.0, 2.0, z], [9.0, 7.0, z + 2.0])
+            );
+        }
+        assert_eq!(
+            boxes(&repeater("unpowered_repeater", "north", 3))[2].0[2],
+            12.0
+        );
+    }
+
+    #[test]
+    fn repeater_images_follow_power() {
+        for (name, top, torch) in [
+            ("unpowered_repeater", "rp_off", TORCH_OFF),
+            ("powered_repeater", "rp_on", TORCH_ON),
+        ] {
+            let b = repeater(name, "north", 1);
+            let parts = boxes(&b);
+            assert_eq!(
+                image(parts[0].2, Face::Up),
+                format!("textures/blocks/{top}")
+            );
+            assert_eq!(image(parts[0].2, Face::North), "textures/blocks/rp_floor");
+            assert_eq!(image(parts[0].2, Face::Down), "textures/blocks/rp_floor");
+            for p in &parts[1..] {
+                assert_eq!(image(p.2, Face::North), torch);
+                assert_eq!(image(p.2, Face::Up), torch);
+                assert_eq!(
+                    p.2[Face::North.index()].as_ref().unwrap().uv,
+                    [7.0, 6.0, 9.0, 11.0]
+                );
+                assert_eq!(
+                    p.2[Face::Up.index()].as_ref().unwrap().uv,
+                    [7.0, 6.0, 9.0, 8.0]
+                );
+            }
+            assert_eq!(b.model.parts[1].material, Material::plain(Opacity::Cutout));
+            assert_eq!(b.model.parts[0].material, Material::plain(Opacity::Opaque));
+        }
+        // The top image's top is at the output end: north needs no turn, east turns it.
+        let north = boxes(&repeater("powered_repeater", "north", 0))[0].2[Face::Up.index()]
+            .clone()
+            .unwrap();
+        assert_eq!(north.rotation, 0);
+        let east = repeater("powered_repeater", "east", 0);
+        let up = boxes(&east)[0].2[Face::Up.index()].clone().unwrap();
+        assert_eq!(up.rotation, 90);
+        // The output end goes with the named side: the fixed torch is on the east side.
+        assert_eq!(boxes(&east)[1].0, [12.0, 2.0, 7.0]);
+        assert_eq!(
+            boxes(&repeater("powered_repeater", "south", 0))[1].0,
+            [7.0, 2.0, 12.0]
+        );
+        assert_eq!(
+            boxes(&repeater("powered_repeater", "west", 0))[1].0,
+            [2.0, 2.0, 7.0]
+        );
+    }
+
+    #[test]
+    fn comparator_torches_light_by_state() {
+        let b = comparator("unpowered_comparator", "north", false, false);
+        assert_eq!(b.family, Family::RedstoneGate);
+        let parts = boxes(&b);
+        assert_eq!(parts.len(), 4);
+        assert_eq!(
+            (parts[1].0, parts[1].1),
+            ([4.0, 2.0, 11.0], [6.0, 7.0, 13.0])
+        );
+        assert_eq!(
+            (parts[2].0, parts[2].1),
+            ([10.0, 2.0, 11.0], [12.0, 7.0, 13.0])
+        );
+        // The front torch is shorter.
+        assert_eq!((parts[3].0, parts[3].1), ([7.0, 2.0, 2.0], [9.0, 5.0, 4.0]));
+        let torch = |b: &Built| -> Vec<String> {
+            boxes(b)[1..]
+                .iter()
+                .map(|p| image(p.2, Face::North))
+                .collect()
+        };
+        let top = |b: &Built| image(boxes(b)[0].2, Face::Up);
+        let off = |s: &str| format!("textures/blocks/{s}");
+        assert_eq!(torch(&b), vec![TORCH_OFF; 3]);
+        assert_eq!(top(&b), off("cmp_off"));
+        // Lit by the bit or by the block name: the back torches and the image; the front torch
+        // follows the subtract bit.
+        for b in [
+            comparator("unpowered_comparator", "north", true, false),
+            comparator("powered_comparator", "north", false, false),
+        ] {
+            assert_eq!(torch(&b), vec![TORCH_ON, TORCH_ON, TORCH_OFF]);
+            assert_eq!(top(&b), off("cmp_on"));
+        }
+        let b = comparator("unpowered_comparator", "north", false, true);
+        assert_eq!(torch(&b), vec![TORCH_OFF, TORCH_OFF, TORCH_ON]);
+        assert_eq!(top(&b), off("cmp_off"));
+        // Turned to the east, the output end (front torch) is on the east side.
+        let e = comparator("unpowered_comparator", "east", false, false);
+        assert_eq!(boxes(&e)[3].0, [12.0, 2.0, 7.0]);
+    }
+
+    #[test]
+    fn gates_use_fixed_top_images_without_variants() {
+        let one = |name: &str| {
+            let e = entry([&["a"], &["b"], &["b"], &["b"], &["b"], &["b"]]);
+            let state = state(name, vec![]);
+            build_with(&|_| Ok(e.clone()), &state)
+        };
+        let img = |name: &str| image(boxes(&one(name))[0].2, Face::Up);
+        assert_eq!(img("powered_repeater"), "textures/blocks/repeater_on");
+        assert_eq!(img("unpowered_repeater"), "textures/blocks/repeater_off");
+        assert_eq!(img("powered_comparator"), "textures/blocks/comparator_on");
+        assert_eq!(
+            img("unpowered_comparator"),
+            "textures/blocks/comparator_off"
+        );
+        let b = build_with(
+            &|_| Err(TextureError::NoTextures),
+            &state("powered_repeater", vec![]),
+        );
+        assert!(b.model.fallback && b.error);
     }
 
     #[test]

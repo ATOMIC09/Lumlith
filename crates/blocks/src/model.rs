@@ -274,6 +274,54 @@ pub fn model_of(shapes: impl IntoIterator<Item = Shape>, material: Material) -> 
     }
 }
 
+/// The corners of one face of the box from `min` to `max`, in the order of [`Shape::Quad`] as
+/// seen from outside, with the image directions of the convention on [`ModelFace`].
+fn box_face_corners(face: Face, min: [f32; 3], max: [f32; 3]) -> [[f32; 3]; 4] {
+    let [x0, y0, z0] = min;
+    let [x1, y1, z1] = max;
+    match face {
+        Face::South => [[x0, y1, z1], [x1, y1, z1], [x1, y0, z1], [x0, y0, z1]],
+        Face::North => [[x1, y1, z0], [x0, y1, z0], [x0, y0, z0], [x1, y0, z0]],
+        Face::East => [[x1, y1, z1], [x1, y1, z0], [x1, y0, z0], [x1, y0, z1]],
+        Face::West => [[x0, y1, z0], [x0, y1, z1], [x0, y0, z1], [x0, y0, z0]],
+        Face::Up => [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]],
+        Face::Down => [[x1, y0, z0], [x0, y0, z0], [x0, y0, z1], [x1, y0, z1]],
+    }
+}
+
+/// Turns a point by `angle` radians (right-handed) about the line through `pivot` along the unit
+/// vector `axis`.
+fn rotate_about(p: [f32; 3], pivot: [f32; 3], axis: [f32; 3], angle: f32) -> [f32; 3] {
+    let v: [f32; 3] = std::array::from_fn(|i| p[i] - pivot[i]);
+    let (s, c) = angle.sin_cos();
+    let k = axis;
+    let kxv = [
+        k[1] * v[2] - k[2] * v[1],
+        k[2] * v[0] - k[0] * v[2],
+        k[0] * v[1] - k[1] * v[0],
+    ];
+    let kdv = k[0] * v[0] + k[1] * v[1] + k[2] * v[2];
+    std::array::from_fn(|i| v[i] * c + kxv[i] * s + k[i] * kdv * (1.0 - c) + pivot[i])
+}
+
+/// A box part as six quads (one per present face), turned by `angle` radians about the line
+/// through `pivot` along the unit vector `axis`. Each face keeps its image, region and
+/// rotation; the culling is dropped. A part that is not a box gives no quads.
+pub fn tilted_box(part: &Part, pivot: [f32; 3], axis: [f32; 3], angle: f32) -> Vec<Part> {
+    let Shape::Box { min, max, faces } = &part.shape else {
+        return Vec::new();
+    };
+    Face::ALL
+        .into_iter()
+        .filter_map(|face| {
+            let f = faces[face.index()].as_ref()?;
+            let corners =
+                box_face_corners(face, *min, *max).map(|c| rotate_about(c, pivot, axis, angle));
+            Some(Part::quad(corners, f.clone(), part.material))
+        })
+        .collect()
+}
+
 /// Turns a point of the block (0 to 16) about the block centre so that the block's up (+y)
 /// points along `up`.
 fn turn_point(p: [f32; 3], up: Face) -> [f32; 3] {
@@ -385,13 +433,15 @@ pub enum Family {
     FacingCube,
     /// Hoppers.
     Hopper,
+    /// Repeaters and comparators.
+    RedstoneGate,
     Special,
     Unknown,
 }
 
 impl Family {
     /// Every family, in declaration order.
-    pub const ALL: [Family; 28] = [
+    pub const ALL: [Family; 29] = [
         Family::Air,
         Family::Cube,
         Family::Leaves,
@@ -418,6 +468,7 @@ impl Family {
         Family::Piston,
         Family::FacingCube,
         Family::Hopper,
+        Family::RedstoneGate,
         Family::Special,
         Family::Unknown,
     ];
@@ -456,6 +507,7 @@ impl Family {
             Family::Piston => "piston",
             Family::FacingCube => "facing_cube",
             Family::Hopper => "hopper",
+            Family::RedstoneGate => "redstone_gate",
             Family::Special => "special",
             Family::Unknown => "unknown",
         }
@@ -757,11 +809,63 @@ mod tests {
     }
 
     #[test]
+    fn tilted_box_turns_each_face_about_the_pivot() {
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4);
+        let opaque = Material::plain(Opacity::Opaque);
+        let mut some = faces().map(Some);
+        some[Face::Down.index()] = None;
+        let part = Part::boxed_placed([7.0, 0.0, 7.0], [9.0, 10.0, 9.0], some, opaque);
+        // A quarter turn about the x axis through (y 0, z 8): +y goes to +z.
+        let quads = tilted_box(
+            &part,
+            [8.0, 0.0, 8.0],
+            [1.0, 0.0, 0.0],
+            std::f32::consts::FRAC_PI_2,
+        );
+        assert_eq!(quads.len(), 5);
+        // The South face (z 9) from its top-left corner: (7, 10, 9) goes to (7, -1, 18).
+        let south = quads
+            .iter()
+            .find(|q| matches!(&q.shape, Shape::Quad { face, .. } if face.image == "tex_south"))
+            .unwrap();
+        assert!(near(quad_corners(&south.shape)[0], [7.0, -1.0, 18.0]));
+        assert!(near(quad_corners(&south.shape)[3], [7.0, -1.0, 8.0]));
+        for q in &quads {
+            let Shape::Quad { face, .. } = &q.shape else {
+                panic!("quad")
+            };
+            assert_eq!(face.cull, None);
+            assert_eq!(q.material, opaque);
+        }
+        // The image region of a face is kept.
+        let Shape::Quad { face, .. } = &south.shape else {
+            panic!("quad")
+        };
+        assert_eq!(face.uv, [7.0, 6.0, 9.0, 16.0]);
+        // No turn: the corners are the box's own, in the quad order.
+        let flat = tilted_box(&part, [8.0, 0.0, 8.0], [1.0, 0.0, 0.0], 0.0);
+        let up = flat
+            .iter()
+            .find(|q| matches!(&q.shape, Shape::Quad { face, .. } if face.image == "tex_up"))
+            .unwrap();
+        assert_eq!(
+            quad_corners(&up.shape),
+            [
+                [7.0, 10.0, 7.0],
+                [9.0, 10.0, 7.0],
+                [9.0, 10.0, 9.0],
+                [7.0, 10.0, 9.0]
+            ]
+        );
+    }
+
+    #[test]
     fn family_names_are_snake_case() {
         assert_eq!(Family::FenceGate.name(), "fence_gate");
         assert_eq!(Family::ButtonPlateLever.name(), "button_plate_lever");
         assert_eq!(Family::SnowLayer.name(), "snow_layer");
         assert_eq!(Family::Unknown.name(), "unknown");
+        assert_eq!(Family::RedstoneGate.name(), "redstone_gate");
         for f in Family::ALL {
             assert_eq!(Family::from_name(f.name()), Some(f));
         }

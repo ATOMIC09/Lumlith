@@ -10,7 +10,7 @@ pub mod surface;
 
 pub use model::{
     Context, Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry, Shape,
-    Tint, crop, cross, cube_part, model_of,
+    Tint, crop, cross, cube_part, model_of, tilted_box,
 };
 
 /// One of the six faces of a block.
