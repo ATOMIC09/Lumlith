@@ -65,6 +65,7 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M4 T1 done (decision 88): orthographic camera, `render --ortho`.
 - M4 T2 done (decision 89): top-down icons, `chunkray icons`.
 - M4 T3 done (decision 90): crate `map`, column scan, `chunkray columns`.
+- M4 T4 done (decision 91): region cache, `chunkray map` flat colour, whole big-town overworld 1.9 s from the cache.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
@@ -194,3 +195,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M4 T1 orthographic camera | `264c0f3` | perspective byte-identical; top view same bytes 1 and 20 threads; manifest unchanged |
 | M4 T2 top-down icons | `e80d807` | verify 377 models 0 pixels differ; same checksum twice; manifest unchanged |
 | M4 T3 column scan | `9bda262` | big-town overworld 24.2 s, same checksum twice; 4-chunks same bytes 1 and 20 threads; manifests unchanged |
+| M4 T4 region cache and flat map | `3c2911a` | 283 bytes per chunk; warm 1.9 s; same cache bytes twice; manifests unchanged |
