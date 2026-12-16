@@ -72,6 +72,7 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M4 T8a done (decision 96): biome id names, biome per map column (cache format 3), `map --biome-colours`.
 - M4 T8b done (decision 97): tracer biome tint per column (`render` without `--biome`).
 - M4 T8c done (decision 98): map tint per column, map-check 0 off outside tilted plants.
+- M4 T9 done (decision 99): nether under the roof, `--top <y>` height cut. All M4 tasks done; the proof run follows.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
@@ -208,3 +209,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M4 T8a biome names and column biome | `2a59722` | every big-town id named; drawing unchanged; manifests unchanged |
 | M4 T8b tracer tint per column | `c8372f9` | plains worlds byte-identical; swamp border looks right; manifests unchanged |
 | M4 T8c map tint per column | `288fa75` | 0 off on three areas; `--biome plains` unchanged; manifests unchanged |
+| M4 T9 nether roof and height cut | `08bd600` | nether shows ground; cut town 0 off; manifests unchanged |
