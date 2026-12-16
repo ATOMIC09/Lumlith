@@ -52,12 +52,13 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M3 T12 done (decision 75): see-through coverage (water 0.65 from the biome, stained glass, ice, slime, honey), same-medium and same-block faces skipped, `see_through_pixels`. The pool floor shows through; flat stepped water tops still show a grid of dark sides (T12b).
 - M3 T12b done (decision 76): sloped water tops from our own corner rule (context `u32` per layer, scene key `u128`, `Shape::Liquid`). The pool's step grid is gone. Open: corners next to falling water rise to full height, which may not match the game's flatter cascade.
 - M3 T12c done (decision 77): `--water-rule shared|own-weighted|tilt|no-raise` for comparison; own-weighted and tilt rejected by the screenshots (steps across open water); shared and no-raise differ only beside falling water, where neither matches the game's ramps. Waiting for the user's choice.
+- M3 T12d done (decision 78): `shared-air` and `no-raise-air` (air around a corner counts as level 0). shared-air is the closest to the game (ramps at the corner cascades); waiting for the user's choice.
 - A stray uncommitted duplicate of `read_archive_files` in `crates/bedrock/src/packs.rs` was stashed at the start of T12 (`git stash list`); the user decides whether to drop it.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-The user chooses the water rule from the T12c sheets (decision 77). Options: keep `shared` or `no-raise` and remove the option; or a further variant beside falling water (the game shows ramps from the upper sheet down to the pool there). Then T13 (Fresnel and refraction). Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set; `cargo fmt --all -- --check` in every acceptance check. Pool cameras: decisions 74 and 77.
+The user chooses the water rule (decisions 77 and 78; recommended: shared-air). Then a small task makes it the only rule (remove `--water-rule` and the others, keep the chosen rule's tests), then T13 (Fresnel and refraction). Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set; `cargo fmt --all -- --check` in every acceptance check. Pool cameras: decisions 74 and 77.
 
 Cameras (FOV 104, size 1280 x 618): a 51.7 -56.48 77.1 yaw 175.25 pitch 19.75; b 33.6 -55.98 208.5 yaw 179.5 pitch 60.75; c 18.3 -51.53 209.1 yaw 180.5 pitch 40.5; d -1.9 -58.23 102.6 yaw 188 pitch 28; e 105.6 -58.43 174.0 yaw 183 pitch 16.5; f 37.5 -26.08 228.6 yaw 178.75 pitch 43 (fitted without sky pixels). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
 
@@ -163,4 +164,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T12b sloped water tops | `342c453` | no-water box and views a, b, d, e byte-identical; c, f change only in the pool; sheets identical; same bytes 1 and 20 threads; speed equal; pool grid gone; no holes with opaque water; manifest unchanged |
 | M3 T12b review | `cba73bc` | Decision 76 |
 | M3 T12c water rule option | `af6ede1` | default and `shared` byte-identical to `cba73bc`; four rules rendered on side, top and inside views; hand-checked corner heights; manifest unchanged |
-| M3 T12c review | see `git log` | Decision 77 |
+| M3 T12c review | `fba18b6` | Decision 77 |
+| M3 T12d air water rules | `ddca953` | default and old rules unchanged; shared-air and no-raise-air rendered on side, top and inside views; hand-checked corner heights; manifest unchanged |
+| M3 T12d review | see `git log` | Decision 78 |
