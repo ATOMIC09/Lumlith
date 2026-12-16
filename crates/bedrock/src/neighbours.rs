@@ -7,7 +7,7 @@
 //! next to a section that is not stored, would need the neighbouring chunk, so it is counted as
 //! not checked.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::AddAssign;
 
 use rayon::prelude::*;
@@ -224,6 +224,19 @@ impl PistonCounts {
     }
 }
 
+/// How the top corners of the water cells checked come out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WaterCorners {
+    /// Cells whose four corners are at their own height.
+    pub flat: u64,
+    /// Cells filled to the top because water is above them.
+    pub full: u64,
+    /// Cells with a sloped top.
+    pub sloped: u64,
+    /// The distinct contexts of the sloped cells.
+    pub contexts: BTreeSet<u32>,
+}
+
 /// The counts of the pass.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NeighbourResult {
@@ -240,6 +253,8 @@ pub struct NeighbourResult {
     pub water: (u64, u64),
     /// Lava cells checked, and raised to full height by the rules.
     pub lava: (u64, u64),
+    /// The top corners of the water cells checked.
+    pub water_corners: WaterCorners,
     /// Water and lava cells not checked.
     pub liquid_skipped: u64,
     /// Fences.
@@ -278,6 +293,12 @@ impl AddAssign<&NeighbourResult> for NeighbourResult {
         self.water.1 += other.water.1;
         self.lava.0 += other.lava.0;
         self.lava.1 += other.lava.1;
+        self.water_corners.flat += other.water_corners.flat;
+        self.water_corners.full += other.water_corners.full;
+        self.water_corners.sloped += other.water_corners.sloped;
+        self.water_corners
+            .contexts
+            .extend(other.water_corners.contexts.iter().copied());
         self.liquid_skipped += other.liquid_skipped;
         self.fences += &other.fences;
         self.panes += &other.panes;
@@ -558,14 +579,24 @@ fn count_chunk(chunk: &Chunk) -> NeighbourResult {
                         }
                     }
                     if let Some((kind, state)) = liquid {
-                        let raised = u64::from(context_of(state, &lookup) != 0);
-                        let counts = if kind == Kind::Lava {
-                            &mut result.lava
+                        let context = context_of(state, &lookup);
+                        if kind == Kind::Lava {
+                            result.lava.0 += 1;
+                            result.lava.1 += u64::from(context != 0);
                         } else {
-                            &mut result.water
-                        };
-                        counts.0 += 1;
-                        counts.1 += raised;
+                            // Water: 1 is filled to the top, any other value but 0 is sloped.
+                            result.water.0 += 1;
+                            result.water.1 += u64::from(context == 1);
+                            let corners = &mut result.water_corners;
+                            match context {
+                                0 => corners.flat += 1,
+                                1 => corners.full += 1,
+                                _ => {
+                                    corners.sloped += 1;
+                                    corners.contexts.insert(context);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -643,6 +674,15 @@ pub fn table_text(result: &NeighbourResult) -> String {
             "{name}\t{checked} cells checked, {raised} raised to full height\n"
         ));
     }
+    let corners = &result.water_corners;
+    out.push_str(&format!(
+        "water corners	{} cells flat, {} full, {} sloped, {} distinct sloped contexts
+",
+        corners.flat,
+        corners.full,
+        corners.sloped,
+        corners.contexts.len()
+    ));
     out.push_str(&format!(
         "water and lava not checked\t{} cells\n",
         result.liquid_skipped

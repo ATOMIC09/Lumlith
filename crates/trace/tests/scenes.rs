@@ -1092,3 +1092,73 @@ fn a_ray_follows_partial_surfaces_one_after_another() {
     assert_eq!(list.len(), 2);
     assert!(list.iter().all(|h| (h.coverage - 0.65).abs() < 1e-6));
 }
+
+/// A water column with a sloped top: `heights` are north-west, north-east, south-east and
+/// south-west, in 1/16 block.
+fn liquid_of(image: &str, heights: [f32; 4]) -> Model {
+    let faces = Face::ALL.map(|_| Some(ModelFace::new(image)));
+    Model {
+        parts: vec![blocks::Part {
+            shape: blocks::Shape::Liquid { heights, faces },
+            material: blend(Medium::Water),
+        }],
+        fallback: false,
+    }
+}
+
+#[test]
+fn the_side_between_two_sloped_cells_is_skipped_where_water_covers_it() {
+    // Cell a has its east edge at 8, cell b its west edge at 8 (the same height), and cell c
+    // its west edge at 12.
+    let models = vec![
+        ("a", liquid_of("water", [12.0, 8.0, 8.0, 12.0])),
+        ("b", liquid_of("water", [8.0, 12.0, 12.0, 8.0])),
+        ("c", liquid_of("water", [12.0, 12.0, 12.0, 12.0])),
+    ];
+    let atlas = see_atlas();
+    let dir = [1.0, 0.0, 0.0];
+    let tints = TintColours::default();
+
+    // Two cells that share an edge: from inside the first, the inner side is skipped fully
+    // (the ray at 4/16 and at 7.9/16 of the cell is under the edge).
+    let (scene, registry) = scene_of(&[("a", [8, 8, 8]), ("b", [9, 8, 8])], models.clone(), 16);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &tints);
+    for y in [8.25, 8.0 + 7.9 / 16.0] {
+        assert!(tracer.trace([8.5, y, 8.5], dir).is_none(), "{y}");
+    }
+    // The same two cells with a gap: the side of the second is drawn.
+    let (scene, registry) = scene_of(&[("a", [8, 8, 8]), ("b", [10, 8, 8])], models.clone(), 16);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &tints);
+    let hit = tracer.trace([8.5, 8.25, 8.5], dir).unwrap();
+    assert!((hit.t - 1.5).abs() < 1e-5);
+    // Where the next cell's side is higher than the edge of the first, the part above that edge
+    // is drawn: a's west edge is 12 high and its east edge 8; c's west edge is 12.
+    let (scene, registry) = scene_of(&[("a", [8, 8, 8]), ("c", [9, 8, 8])], models, 16);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &tints);
+    // Over a's surface (x 0.9 of the cell: its top is 8.4/16), at 10/16, above a and level
+    // with c's side.
+    let hit = tracer.trace([8.9, 8.0 + 10.0 / 16.0, 8.5], dir).unwrap();
+    assert!((hit.t - 0.1).abs() < 1e-4, "{}", hit.t);
+    assert_eq!(hit.normal, [-1.0, 0.0, 0.0]);
+    // Under that edge it is skipped.
+    assert!(tracer.trace([8.9, 8.0 + 5.0 / 16.0, 8.5], dir).is_none());
+}
+
+#[test]
+fn a_sloped_top_has_a_sloped_normal() {
+    let models = vec![("a", liquid_of("water", [4.0, 12.0, 12.0, 4.0]))];
+    let (scene, registry) = scene_of(&[("a", [8, 8, 8])], models, 16);
+    let atlas = see_atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    // The top rises from 4 at the west to 12 at the east: 8 at the middle.
+    let hit = tracer.trace([8.5, 12.0, 8.5], [0.0, -1.0, 0.0]).unwrap();
+    assert!(
+        (hit.t - (12.0 - (8.0 + 8.0 / 16.0))).abs() < 1e-4,
+        "{}",
+        hit.t
+    );
+    assert!(hit.normal[0] < 0.0 && hit.normal[1] > 0.0 && hit.normal[2].abs() < 1e-6);
+    // Its length is one.
+    let len: f32 = hit.normal.iter().map(|c| c * c).sum::<f32>().sqrt();
+    assert!((len - 1.0).abs() < 1e-5);
+}

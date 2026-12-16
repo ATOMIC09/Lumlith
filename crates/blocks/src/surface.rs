@@ -223,6 +223,111 @@ pub fn texel_alpha(opacity: Opacity, overlay: bool, alpha: u8) -> u8 {
     }
 }
 
+/// How far (in 1/16 block) a hit point may lie outside a liquid surface's edges.
+const LIQUID_SLACK: f32 = 1e-4;
+
+/// The height of the top of a liquid column with corner `heights` (north-west, north-east,
+/// south-east, south-west) along its `face` edge, at `along` (x for North and South, z for East
+/// and West; 0 to 16). The edge runs straight between its two corners. Up and Down give the
+/// highest corner.
+pub fn liquid_edge_height(heights: &[f32; 4], face: Face, along: f32) -> f32 {
+    let f = (along / 16.0).clamp(0.0, 1.0);
+    let lerp = |a: f32, b: f32| a + (b - a) * f;
+    match face {
+        Face::North => lerp(heights[0], heights[1]),
+        Face::East => lerp(heights[1], heights[2]),
+        Face::South => lerp(heights[3], heights[2]),
+        Face::West => lerp(heights[0], heights[3]),
+        Face::Up | Face::Down => heights.iter().copied().fold(0.0, f32::max),
+    }
+}
+
+/// One surface of a liquid column met by a ray.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LiquidHit {
+    /// The distance along the ray.
+    pub t: f32,
+    /// The bottom, a side, or [`Face::Up`] for either top triangle.
+    pub face: Face,
+    /// The unit normal facing outwards.
+    pub normal: Vec3,
+    /// The position on the face as the viewer sees it, see [`face_position`].
+    pub position: (f32, f32),
+}
+
+/// Calls `each` for every surface of the liquid column with corner `heights` (see
+/// [`liquid_edge_height`]) that the line from `origin` along `dir` meets and that faces the
+/// ray (a surface seen from behind is not reported). The column is 0 to 16 in x and z.
+pub fn liquid_hits(heights: &[f32; 4], origin: Vec3, dir: Vec3, mut each: impl FnMut(LiquidHit)) {
+    let (min, max) = ([0.0; 3], [16.0; 3]);
+    let s = LIQUID_SLACK;
+    let within = |v: f32| v >= -s && v <= 16.0 + s;
+    // The bottom and the four sides.
+    for face in [Face::Down, Face::North, Face::South, Face::East, Face::West] {
+        if dot(normal(face), dir) >= 0.0 {
+            continue;
+        }
+        let (axis, high) = plane(face);
+        let t = ((if high { 16.0 } else { 0.0 }) - origin[axis]) / dir[axis];
+        let p: Vec3 = std::array::from_fn(|k| origin[k] + dir[k] * t);
+        let inside = if face == Face::Down {
+            within(p[0]) && within(p[2])
+        } else {
+            let along = if axis == 2 { p[0] } else { p[2] };
+            within(along) && p[1] >= -s && p[1] <= liquid_edge_height(heights, face, along) + s
+        };
+        if inside {
+            each(LiquidHit {
+                t,
+                face,
+                normal: normal(face),
+                position: face_position(face, min, max, p),
+            });
+        }
+    }
+    // The two top triangles: north-west, north-east, south-east (where x >= z), and
+    // north-west, south-east, south-west (where z >= x).
+    let [nw, ne, se, sw] = *heights;
+    let planes = [
+        // y = nw + a x + b z
+        ((ne - nw) / 16.0, (se - ne) / 16.0, true),
+        ((se - sw) / 16.0, (sw - nw) / 16.0, false),
+    ];
+    for (a, b, first) in planes {
+        let n = [-a, 1.0, -b];
+        let denominator = dot(n, dir);
+        if denominator >= 0.0 {
+            continue;
+        }
+        let t = (nw + a * origin[0] + b * origin[2] - origin[1]) / denominator;
+        let p: Vec3 = std::array::from_fn(|k| origin[k] + dir[k] * t);
+        let in_triangle = if first {
+            p[0] >= p[2] - s
+        } else {
+            p[2] >= p[0] - s
+        };
+        if in_triangle && within(p[0]) && within(p[2]) {
+            let len = dot(n, n).sqrt();
+            each(LiquidHit {
+                t,
+                face: Face::Up,
+                normal: n.map(|c| c / len),
+                position: face_position(Face::Up, min, max, p),
+            });
+        }
+    }
+}
+
+/// The height of the top of a liquid column with corner `heights` at (`x`, `z`), 0 to 16.
+pub fn liquid_top_height(heights: &[f32; 4], x: f32, z: f32) -> f32 {
+    let [nw, ne, se, sw] = *heights;
+    if x >= z {
+        nw + (ne - nw) * x / 16.0 + (se - ne) * z / 16.0
+    } else {
+        nw + (sw - nw) * z / 16.0 + (se - sw) * x / 16.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,5 +421,88 @@ mod tests {
         // Outside the outline and parallel to the plane: no hit.
         assert!(quad_hit(&corners, [20.0, 12.0, 20.0], front).is_none());
         assert!(quad_hit(&corners, [4.0, 12.0, 20.0], [1.0, 0.0, 0.0]).is_none());
+    }
+
+    fn liquid_list(heights: &[f32; 4], origin: Vec3, dir: Vec3) -> Vec<LiquidHit> {
+        let mut out = Vec::new();
+        liquid_hits(heights, origin, dir, |h| out.push(h));
+        out.sort_by(|a, b| a.t.total_cmp(&b.t));
+        out
+    }
+
+    #[test]
+    fn a_liquid_top_is_two_triangles() {
+        // North-west 4, north-east 12, south-east 8, south-west 0.
+        let heights = [4.0, 12.0, 8.0, 0.0];
+        let down = [0.0, -1.0, 0.0];
+        // In the triangle x >= z: the plane y = 4 + x/2 - z/4.
+        let hits = liquid_list(&heights, [12.0, 30.0, 4.0], down);
+        // The bottom faces away from a ray that comes down: only the top is met.
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].face, Face::Up);
+        assert!((hits[0].t - (30.0 - 9.0)).abs() < 1e-4);
+        assert!((liquid_top_height(&heights, 12.0, 4.0) - 9.0).abs() < 1e-5);
+        let n = hits[0].normal;
+        assert!(n[1] > 0.0 && n[0] < 0.0 && n[2] > 0.0, "{n:?}");
+        assert_eq!(hits[0].position, (0.75, 0.25));
+        // In the triangle z >= x: the plane y = 4 - z/4 + ... (north-west, south-east, south-west).
+        let hits = liquid_list(&heights, [4.0, 30.0, 12.0], down);
+        let expected = liquid_top_height(&heights, 4.0, 12.0);
+        assert!((expected - (4.0 - 4.0 * 12.0 / 16.0 + 8.0 * 4.0 / 16.0)).abs() < 1e-5);
+        assert!((hits[0].t - (30.0 - expected)).abs() < 1e-4);
+        // From below, the bottom is the first surface met (the top faces away).
+        let hits = liquid_list(&heights, [4.0, -10.0, 12.0], [0.0, 1.0, 0.0]);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].face, Face::Down);
+        assert!((hits[0].t - 10.0).abs() < 1e-4);
+        // The top is a plain plane at the corners: the two triangles agree on the diagonal.
+        let (a, b) = (
+            liquid_top_height(&heights, 8.0 + 1e-3, 8.0),
+            liquid_top_height(&heights, 8.0, 8.0 + 1e-3),
+        );
+        assert!((a - b).abs() < 1e-2);
+    }
+
+    #[test]
+    fn a_liquid_side_follows_its_sloped_edge() {
+        // The east edge runs from 4 at the north-east corner to 12 at the south-east corner.
+        let heights = [8.0, 4.0, 12.0, 8.0];
+        let west = [-1.0, 0.0, 0.0];
+        // From the east at z = 8 the edge is 8 high: 7 is under it, 9 is above it.
+        let hits = liquid_list(&heights, [30.0, 7.0, 8.0], west);
+        assert_eq!(hits[0].face, Face::East);
+        assert!((hits[0].t - 14.0).abs() < 1e-4);
+        assert_eq!(hits[0].normal, [1.0, 0.0, 0.0]);
+        assert_eq!(hits[0].position, (0.5, 1.0 - 7.0 / 16.0));
+        // Above the edge the ray misses the side; it passes over the top.
+        let hits = liquid_list(&heights, [30.0, 9.0, 8.0], west);
+        assert!(hits.iter().all(|h| h.face != Face::East), "{hits:?}");
+        // Near the north-east corner the edge is lower: 6 is above it at z = 2 (edge 5).
+        let hits = liquid_list(&heights, [30.0, 6.0, 2.0], west);
+        assert!(hits.iter().all(|h| h.face != Face::East), "{hits:?}");
+        let hits = liquid_list(&heights, [30.0, 4.0, 2.0], west);
+        assert_eq!(hits[0].face, Face::East);
+    }
+
+    #[test]
+    fn a_liquid_is_not_drawn_from_behind() {
+        let heights = [8.0; 4];
+        // From inside, looking out through the east side, the bottom and the top.
+        // Surfaces behind the ray's start (negative distance) are the caller's to drop.
+        let from_inside = |dir: Vec3| {
+            let mut hits = liquid_list(&heights, [8.0, 4.0, 8.0], dir);
+            hits.retain(|h| h.t >= 0.0);
+            hits
+        };
+        assert!(from_inside([1.0, 0.0, 0.0]).is_empty());
+        assert!(from_inside([0.0, 1.0, 0.0]).is_empty());
+        assert!(from_inside([0.0, -1.0, 0.0]).is_empty());
+        // From outside, the far side is behind the near one and faces away.
+        let hits = liquid_list(&heights, [-10.0, 4.0, 8.0], [1.0, 0.0, 0.0]);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].face, Face::West);
+        // Parallel to the top, nothing of the top.
+        let hits = liquid_list(&heights, [-10.0, 8.0, 8.0], [1.0, 0.0, 0.0]);
+        assert!(hits.iter().all(|h| h.face != Face::Up));
     }
 }

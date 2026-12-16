@@ -10,8 +10,9 @@
 
 use blocks::atlas::Atlas;
 use blocks::surface::{
-    TintColours, Vec3, cross3, dot, face_position, normal, plane, quad_hit, quad_position, sub,
-    texel_alpha, texel_colour, texel_index, unrotate,
+    TintColours, Vec3, cross3, dot, face_position, liquid_edge_height, liquid_hits,
+    liquid_top_height, normal, plane, quad_hit, quad_position, sub, texel_alpha, texel_colour,
+    texel_index, unrotate,
 };
 use blocks::{Face, Medium, Opacity, Registry};
 use scene::{BRICK, Brick, Scene};
@@ -263,10 +264,15 @@ impl<'a> Tracer<'a> {
         while let Some(cand) = nearest(model, local_o, local_d, length, after, skip_part) {
             if let Some(face) = cand.box_face
                 && cand.part.opacity == Opacity::Blend
-                && let CShape::Box { min, max, .. } = &cand.part.shape
+                && let Some(extent) = match &cand.part.shape {
+                    CShape::Box { min, max, .. } => Some((*min, *max)),
+                    // A liquid column fills its cell from the floor; its sides are on the border.
+                    CShape::Liquid { .. } => Some(([0.0; 3], [16.0; 3])),
+                    CShape::Quad { .. } => None,
+                }
             {
                 let point: Vec3 = std::array::from_fn(|k| local_o[k] + local_d[k] * cand.t);
-                if self.same_across(id, cand.part, face, (*min, *max), cell, point) {
+                if self.same_across(id, cand.part, face, extent, cell, point) {
                     ray.skipped.set(ray.skipped.get() + 1);
                     after = (cand.t, cand.index);
                     continue;
@@ -274,7 +280,8 @@ impl<'a> Tracer<'a> {
             }
             if let Some(surface) = self.colour(cand.face, cand.part, cand.position) {
                 let mut n = match (&cand.part.shape, cand.box_face) {
-                    (CShape::Box { .. }, Some(face)) => normal(face),
+                    _ if cand.normal.is_some() => cand.normal.unwrap_or([0.0, 1.0, 0.0]),
+                    (CShape::Box { .. } | CShape::Liquid { .. }, Some(face)) => normal(face),
                     (CShape::Quad { corners, .. }, _) => {
                         let n = cross3(sub(corners[1], corners[0]), sub(corners[3], corners[0]));
                         let len = dot(n, n).sqrt().max(1e-12);
@@ -311,7 +318,7 @@ impl<'a> Tracer<'a> {
         None
     }
 
-    /// True when the face `face` of a blend box part `part` (box `min` to `max`) in `cell` lies
+    /// True when the face `face` of a blend box or liquid part `part` (box `min` to `max`) in `cell` lies
     /// inside a body of the same stuff: the face is on the cell's border and the cell across it
     /// holds, where `point` (cell coordinates) lies, the same medium (for a part with a medium)
     /// or the same scene id `id` (for a part without).
@@ -352,26 +359,48 @@ impl<'a> Tracer<'a> {
             return false;
         };
         model.parts.iter().any(|p| {
-            let CShape::Box {
-                min: nmin,
-                max: nmax,
-                ..
-            } = &p.shape
-            else {
+            if p.medium != part.medium {
                 return false;
-            };
-            // The box touches the shared border and covers the point on it.
-            let touches = if high {
-                nmin[axis] == 0.0
-            } else {
-                nmax[axis] == 16.0
-            };
-            p.medium == part.medium
-                && touches
-                && (0..3).all(|k| {
-                    k == axis
-                        || (point[k] >= nmin[k] - EDGE_SLACK && point[k] <= nmax[k] + EDGE_SLACK)
-                })
+            }
+            match &p.shape {
+                CShape::Box {
+                    min: nmin,
+                    max: nmax,
+                    ..
+                } => {
+                    // The box touches the shared border and covers the point on it.
+                    let touches = if high {
+                        nmin[axis] == 0.0
+                    } else {
+                        nmax[axis] == 16.0
+                    };
+                    touches
+                        && (0..3).all(|k| {
+                            k == axis
+                                || (point[k] >= nmin[k] - EDGE_SLACK
+                                    && point[k] <= nmax[k] + EDGE_SLACK)
+                        })
+                }
+                CShape::Liquid { heights, .. } => match face {
+                    // The neighbour's edge facing us: the surface must reach the point.
+                    Face::North | Face::South | Face::East | Face::West => {
+                        let edge = match face {
+                            Face::North => Face::South,
+                            Face::South => Face::North,
+                            Face::East => Face::West,
+                            _ => Face::East,
+                        };
+                        let along = if axis == 2 { point[0] } else { point[2] };
+                        point[1] <= liquid_edge_height(heights, edge, along) + EDGE_SLACK
+                    }
+                    // Above, the column starts at the floor of its cell; below, its top must
+                    // reach this cell's floor at the point.
+                    _ => {
+                        high || liquid_top_height(heights, point[0], point[2]) >= 16.0 - EDGE_SLACK
+                    }
+                },
+                CShape::Quad { .. } => false,
+            }
         })
     }
 
@@ -468,6 +497,8 @@ struct Candidate<'m> {
     box_face: Option<Face>,
     /// Across the face as the viewer sees it, see [`face_position`].
     position: (f32, f32),
+    /// The unit normal of a sloped liquid top; `None` for the other surfaces.
+    normal: Option<Vec3>,
 }
 
 /// The nearest surface of `model` met by the ray, strictly after `after` (distance, index) and
@@ -481,23 +512,29 @@ fn nearest<'m>(
     skip_part: Option<u32>,
 ) -> Option<Candidate<'m>> {
     let mut best: Option<Candidate<'m>> = None;
-    let mut consider =
-        |t: f32, index: u32, face: &'m CFace, part: &'m CPart, box_face: Option<Face>, position| {
-            let later = t > after.0 || (t == after.0 && index > after.1);
-            let sooner = best
-                .as_ref()
-                .is_none_or(|b| t < b.t || (t == b.t && index < b.index));
-            if later && sooner && (-SEGMENT_SLACK..=length + SEGMENT_SLACK).contains(&t) {
-                best = Some(Candidate {
-                    t,
-                    index,
-                    face,
-                    part,
-                    box_face,
-                    position,
-                });
-            }
-        };
+    let mut consider = |t: f32,
+                        index: u32,
+                        face: &'m CFace,
+                        part: &'m CPart,
+                        box_face: Option<Face>,
+                        position,
+                        top_normal: Option<Vec3>| {
+        let later = t > after.0 || (t == after.0 && index > after.1);
+        let sooner = best
+            .as_ref()
+            .is_none_or(|b| t < b.t || (t == b.t && index < b.index));
+        if later && sooner && (-SEGMENT_SLACK..=length + SEGMENT_SLACK).contains(&t) {
+            best = Some(Candidate {
+                t,
+                index,
+                face,
+                part,
+                box_face,
+                position,
+                normal: top_normal,
+            });
+        }
+    };
     for (pi, part) in model.parts.iter().enumerate() {
         if skip_part == Some(pi as u32) {
             continue;
@@ -523,14 +560,38 @@ fn nearest<'m>(
                     });
                     if inside {
                         let position = face_position(face, *min, *max, point);
-                        consider(t, base + face.index() as u32, f, part, Some(face), position);
+                        consider(
+                            t,
+                            base + face.index() as u32,
+                            f,
+                            part,
+                            Some(face),
+                            position,
+                            None,
+                        );
                     }
                 }
             }
             CShape::Quad { corners, face } => {
                 if let Some((t, s, v)) = quad_hit(corners, o, d) {
-                    consider(t, base, face, part, None, quad_position(corners, d, s, v));
+                    let position = quad_position(corners, d, s, v);
+                    consider(t, base, face, part, None, position, None);
                 }
+            }
+            CShape::Liquid { heights, faces } => {
+                liquid_hits(heights, o, d, |h| {
+                    let Some(f) = &faces[h.face.index()] else {
+                        return;
+                    };
+                    // Both top triangles share the Up index; a sloped top has its own normal.
+                    let (box_face, top_normal) = if h.face == Face::Up {
+                        (None, Some(h.normal))
+                    } else {
+                        (Some(h.face), None)
+                    };
+                    let index = base + h.face.index() as u32;
+                    consider(h.t, index, f, part, box_face, h.position, top_normal);
+                });
             }
         }
     }

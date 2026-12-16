@@ -315,7 +315,7 @@ pub fn build_model(stack: &PackStack, state: &BlockState) -> (Family, Model) {
 }
 
 /// The family and model of a state in the context `ctx` of [`context_of`].
-pub fn build_model_in(stack: &PackStack, state: &BlockState, ctx: u8) -> (Family, Model) {
+pub fn build_model_in(stack: &PackStack, state: &BlockState, ctx: u32) -> (Family, Model) {
     let built = build_in(&|name| block_entry(stack, name), state, ctx);
     (built.family, built.model)
 }
@@ -333,7 +333,7 @@ pub fn build_with(
 pub fn build_in(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     state: &BlockState,
-    ctx: u8,
+    ctx: u32,
 ) -> Built {
     let mut built = build_plain(resolve, state, ctx);
     // A state that gives light makes all parts of its real model emit (a fallback never does).
@@ -350,7 +350,7 @@ pub fn build_in(
 fn build_plain(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     state: &BlockState,
-    ctx: u8,
+    ctx: u32,
 ) -> Built {
     let name = short_name(&state.name);
     let ok = |family, model| Built {
@@ -608,7 +608,7 @@ fn shaped_model(
     name: &str,
     family: Family,
     state: &BlockState,
-    ctx: u8,
+    ctx: u32,
 ) -> Option<Model> {
     let opaque = Material::plain(Opacity::Opaque);
     let own_culls = Face::ALL.map(Some);
@@ -652,7 +652,29 @@ fn shaped_model(
                 )
             };
             let entry = resolve(name).ok()?;
-            low_box(name, &entry, height, culls, material, 0, Some(tint))
+            let mut model = low_box(name, &entry, height, culls, material, 0, Some(tint))?;
+            // A water cell with a context of corners: the same faces on a sloped column.
+            if !lava && ctx != 0 && ctx != LIQUID_FULL {
+                let part = model.parts.pop()?;
+                let Shape::Box { faces, .. } = part.shape else {
+                    return None;
+                };
+                let faces = faces.map(|f| {
+                    f.map(|mut f| {
+                        f.uv = [0.0, 0.0, 16.0, 16.0];
+                        f.cull = None;
+                        f
+                    })
+                });
+                model.parts.push(Part {
+                    shape: Shape::Liquid {
+                        heights: water_corner_heights(ctx),
+                        faces,
+                    },
+                    material: part.material,
+                });
+            }
+            Some(model)
         }
         Family::SnowLayer => {
             let layers = int_property(state, "height", 0).clamp(0, 7);
@@ -741,7 +763,90 @@ fn low_box(
 }
 
 /// The context of a liquid that fills its cell because the same liquid is in the cell above.
-const LIQUID_FULL: u8 = 1;
+const LIQUID_FULL: u32 = 1;
+
+/// The level of a water state: 8 minus its depth for a depth below 8, 9 for a falling water and
+/// 8 for a bubble column; `None` for any other state. Its height is 16 * level / 9.
+fn water_level(state: &BlockState) -> Option<u32> {
+    if liquid_kind(&state.name) != Some(LiquidKind::Water) {
+        return None;
+    }
+    Some(match liquid_depth(state) {
+        d @ 0..=7 => 8 - d as u32,
+        _ => 9,
+    })
+}
+
+/// The level of the water in a cell (layer 0 first), if it holds any.
+fn cell_water_level(cell: Cell<'_>) -> Option<u32> {
+    cell.iter().flatten().find_map(|s| water_level(s))
+}
+
+/// The context of a water state that is not under water: one byte per top corner (north-west,
+/// north-east, south-east, south-west from the low byte up), 0 when the surface is flat at the
+/// cell's own height. Each byte is `(count - 1) << 6 | sum` of the levels of the `count` water
+/// cells around the corner, or 9 when one of them has water above (the corner is at 16).
+fn water_corner_context<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> u32 {
+    let Some(own) = water_level(state) else {
+        return 0;
+    };
+    let has_water_above = |dx: i32, dz: i32| {
+        lookup(dx, 1, dz)
+            .iter()
+            .flatten()
+            .any(|s| liquid_kind(&s.name) == Some(LiquidKind::Water))
+    };
+    if has_water_above(0, 0) {
+        return if own < 9 { LIQUID_FULL } else { 0 };
+    }
+    // The level of the water in each of the 3 x 3 columns around the cell, and whether it has
+    // water above it (looked up only where there is water), indexed [dz + 1][dx + 1].
+    let mut levels = [[None::<(u32, bool)>; 3]; 3];
+    levels[1][1] = Some((own, false));
+    for dz in -1..=1i32 {
+        for dx in -1..=1i32 {
+            if (dx, dz) != (0, 0)
+                && let Some(level) = cell_water_level(lookup(dx, 0, dz))
+            {
+                levels[(dz + 1) as usize][(dx + 1) as usize] =
+                    Some((level, has_water_above(dx, dz)));
+            }
+        }
+    }
+    let (mut context, mut flat) = (0u32, true);
+    for (i, (sx, sz)) in [(-1, -1), (1, -1), (1, 1), (-1, 1)].into_iter().enumerate() {
+        let (mut sum, mut count, mut raised) = (0u32, 0u32, false);
+        for (dx, dz) in [(0, 0), (sx, 0), (0, sz), (sx, sz)] {
+            let Some((level, above)) = levels[(dz + 1) as usize][(dx + 1) as usize] else {
+                continue;
+            };
+            sum += level;
+            count += 1;
+            raised |= above;
+        }
+        let (byte, num, den) = if raised {
+            (9, 9, 1)
+        } else {
+            (((count - 1) << 6) | sum, sum, count)
+        };
+        flat &= num == own * den;
+        context |= byte << (8 * i);
+    }
+    if flat { 0 } else { context }
+}
+
+/// The corner heights (1/16 block) of a water context made by [`water_corner_context`].
+fn water_corner_heights(context: u32) -> [f32; 4] {
+    std::array::from_fn(|i| {
+        let byte = (context >> (8 * i)) & 0xff;
+        let (count, sum) = ((byte >> 6) + 1, byte & 0x3f);
+        if sum == 9 && count == 1 {
+            16.0
+        } else {
+            16.0 * sum as f32 / (9 * count) as f32
+        }
+    })
+}
 
 /// The old stone slab names that were split into one name per material, with their type
 /// property. The new single slab is `<type>_slab`; the new double slab is `<type>_double_slab`.
@@ -1117,7 +1222,7 @@ fn connection_bits(connections: [bool; 4]) -> u8 {
 }
 
 /// The connections of a fence or pane: the stored ones, else those in the context `ctx`.
-fn connections_of(state: &BlockState, ctx: u8) -> [bool; 4] {
+fn connections_of(state: &BlockState, ctx: u32) -> [bool; 4] {
     stored_connections(state).unwrap_or_else(|| std::array::from_fn(|i| (ctx >> i) & 1 == 1))
 }
 
@@ -1233,7 +1338,7 @@ pub fn needs_neighbours(state: &BlockState) -> bool {
 /// extended (see [`piston_extended`]).
 ///
 /// `lookup(dx, dy, dz)` gives the cell at that offset from the state's own cell.
-pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> u8 {
+pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> u32 {
     if !needs_neighbours(state) {
         return 0;
     }
@@ -1242,6 +1347,9 @@ pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell
             let Some(kind) = liquid_kind(&state.name) else {
                 return 0;
             };
+            if kind == LiquidKind::Water {
+                return water_corner_context(state, lookup);
+            }
             if liquid_height(liquid_depth(state)) >= 16.0 {
                 return 0;
             }
@@ -1252,11 +1360,11 @@ pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell
                 .any(|s| liquid_kind(&s.name) == Some(kind));
             if same { LIQUID_FULL } else { 0 }
         }
-        Some(Family::Stairs) => computed_corner(state, lookup).index() as u8,
+        Some(Family::Stairs) => computed_corner(state, lookup).index() as u32,
         Some(Family::Fence | Family::PaneBars) => {
-            connection_bits(computed_connections(state, lookup))
+            u32::from(connection_bits(computed_connections(state, lookup)))
         }
-        Some(Family::Piston) => u8::from(piston_extended(state, lookup)),
+        Some(Family::Piston) => u32::from(piston_extended(state, lookup)),
         _ => 0,
     }
 }
@@ -1324,7 +1432,7 @@ fn stairs_model(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     name: &str,
     state: &BlockState,
-    ctx: u8,
+    ctx: u32,
 ) -> Option<Model> {
     let entry = resolve(name).ok()?;
     let facing = stair_facing(state).unwrap_or(Face::East);
@@ -1428,7 +1536,7 @@ fn fence_model(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     name: &str,
     state: &BlockState,
-    ctx: u8,
+    ctx: u32,
 ) -> Option<Model> {
     let entry = resolve(name).ok()?;
     let same = |face: Face| face;
@@ -1456,7 +1564,7 @@ fn pane_model(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     name: &str,
     state: &BlockState,
-    ctx: u8,
+    ctx: u32,
 ) -> Option<Model> {
     let entry = resolve(name).ok()?;
     // The post shows the large-face texture on its four sides and the edge on its top and bottom.
@@ -3260,7 +3368,7 @@ const PISTON_INNER: &str = "textures/blocks/piston_inner";
 
 /// The model of a piston, sticky piston or arm state. It is built facing up and turned to the
 /// facing; `ctx` 1 is a base whose arm stands in front of it ([`piston_extended`]).
-fn piston_model(name: &str, state: &BlockState, ctx: u8) -> Option<Model> {
+fn piston_model(name: &str, state: &BlockState, ctx: u32) -> Option<Model> {
     let (arm, sticky) = piston_role(name)?;
     let facing = piston_facing(state)?;
     let head = if sticky {
@@ -3687,6 +3795,8 @@ fn spin(parts: Vec<Part>, sixteenths: i32) -> Model {
                 out.extend(turned.parts);
             }
             (Shape::Box { .. }, _) => out.extend(tilted_box(&part, pivot, [0.0, 1.0, 0.0], angle)),
+            // A liquid is never turned.
+            (Shape::Liquid { .. }, _) => out.push(part),
             (Shape::Quad { corners, face }, _) => {
                 let corners = corners.map(|c| {
                     let (s, co) = angle.sin_cos();
@@ -4045,7 +4155,7 @@ mod tests {
     fn box_of(p: &Part) -> ([f32; 3], [f32; 3], &[Option<ModelFace>; 6]) {
         match &p.shape {
             Shape::Box { min, max, faces } => (*min, *max, faces),
-            Shape::Quad { .. } => panic!("expected a box"),
+            Shape::Quad { .. } | Shape::Liquid { .. } => panic!("expected a box"),
         }
     }
 
@@ -4758,14 +4868,14 @@ mod tests {
     fn quad_face(p: &Part) -> &ModelFace {
         match &p.shape {
             Shape::Quad { face, .. } => face,
-            Shape::Box { .. } => panic!("expected a quad"),
+            Shape::Box { .. } | Shape::Liquid { .. } => panic!("expected a quad"),
         }
     }
 
     fn quad_corners(p: &Part) -> [[f32; 3]; 4] {
         match &p.shape {
             Shape::Quad { corners, .. } => *corners,
-            Shape::Box { .. } => panic!("expected a quad"),
+            Shape::Box { .. } | Shape::Liquid { .. } => panic!("expected a quad"),
         }
     }
 
@@ -5909,14 +6019,14 @@ mod tests {
         let other = build_in(
             &|_| Ok(entry(IMAGES)),
             &stored,
-            Corner::InnerRight.index() as u8,
+            Corner::InnerRight.index() as u32,
         );
         assert_eq!(plain.model, other.model);
         assert_eq!(boxes(&plain).len(), 2);
         // Without a stored corner the context chooses it.
         let free = stairs_state(0, false, None);
         for corner in Corner::ALL {
-            let b = build_in(&|_| Ok(entry(IMAGES)), &free, corner.index() as u8);
+            let b = build_in(&|_| Ok(entry(IMAGES)), &free, corner.index() as u32);
             let expected = stairs(0, false, corner.name());
             assert_eq!(b.model, expected.model, "{}", corner.name());
         }
@@ -6146,7 +6256,7 @@ mod tests {
         let lookup = |x, y, z| around.cell(x, y, z);
         assert_eq!(
             context_of(&stair(D_E), &lookup),
-            Corner::OuterLeft.index() as u8
+            Corner::OuterLeft.index() as u32
         );
         assert_eq!(
             context_of(&stairs_state(0, false, Some("none")), &lookup),
@@ -6154,7 +6264,7 @@ mod tests {
         );
         assert_eq!(context_of(&st("stone", vec![]), &lookup), 0);
         let cell = cell_context(&stair(D_E), None, &lookup);
-        assert_eq!(cell.layer0, Corner::OuterLeft.index() as u8);
+        assert_eq!(cell.layer0, Corner::OuterLeft.index() as u32);
         assert_eq!(cell.layer1, 0);
     }
 
@@ -6245,10 +6355,127 @@ mod tests {
         }
     }
 
+    /// The context of a water state with the cells (dx, dy, dz) given, all in layer 0.
+    fn water_ctx(state: &BlockState, cells: &[((i32, i32, i32), BlockState)]) -> u32 {
+        let mut around = Around(vec![]);
+        for (at, s) in cells {
+            around = around.with(*at, 0, s.clone());
+        }
+        context_of(state, &|x, y, z| around.cell(x, y, z))
+    }
+
+    fn corner_byte(context: u32, corner: usize) -> u32 {
+        (context >> (8 * corner)) & 0xff
+    }
+
+    #[test]
+    fn water_corners_take_the_mean_of_the_water_around_them() {
+        let source = water_depth("water", 0);
+        let stone = st("stone", vec![]);
+        // A source with depth 4 water to the east and stone to the north.
+        let ctx = water_ctx(
+            &source,
+            &[
+                ((1, 0, 0), water_depth("flowing_water", 4)),
+                ((0, 0, -1), stone),
+            ],
+        );
+        // The west corners see only the source (level 8); the east corners the source and a
+        // level 4: sum 12 of 2 cells.
+        assert_eq!(corner_byte(ctx, 0), 8);
+        assert_eq!(corner_byte(ctx, 1), (1 << 6) | 12);
+        assert_eq!(corner_byte(ctx, 2), (1 << 6) | 12);
+        assert_eq!(corner_byte(ctx, 3), 8);
+        let heights = water_corner_heights(ctx);
+        assert!(near(heights[0], 128.0 / 9.0) && near(heights[3], 128.0 / 9.0));
+        assert!(near(heights[1], 96.0 / 9.0) && near(heights[2], 96.0 / 9.0));
+        // The model is the sloped column with the faces and the material of the flat water.
+        let resolve = |_: &str| Ok(entry(IMAGES));
+        let flat = build_in(&resolve, &source, 0);
+        let sloped = build_in(&resolve, &source, ctx);
+        assert_eq!(sloped.model.parts.len(), 1);
+        let Shape::Liquid { heights: h, faces } = &sloped.model.parts[0].shape else {
+            panic!("expected a liquid");
+        };
+        assert_eq!(*h, heights);
+        assert_eq!(sloped.model.parts[0].material, part(&flat).material);
+        let flat_faces = box_of(part(&flat)).2;
+        for face in Face::ALL {
+            let f = faces[face.index()].as_ref().unwrap();
+            let g = flat_faces[face.index()].as_ref().unwrap();
+            assert_eq!((&f.image, f.tint), (&g.image, g.tint));
+            assert_eq!(f.uv, [0.0, 0.0, 16.0, 16.0]);
+        }
+    }
+
+    #[test]
+    fn a_corner_under_falling_water_is_at_the_top() {
+        let source = water_depth("water", 0);
+        let falling = water_depth("flowing_water", 8);
+        let water = st("water", vec![]);
+        // Falling water to the east with water above it: both east corners are 16.
+        let ctx = water_ctx(&source, &[((1, 0, 0), falling), ((1, 1, 0), water)]);
+        assert_eq!(corner_byte(ctx, 0), 8);
+        assert_eq!(corner_byte(ctx, 1), 9);
+        assert_eq!(corner_byte(ctx, 2), 9);
+        assert_eq!(corner_byte(ctx, 3), 8);
+        let heights = water_corner_heights(ctx);
+        assert_eq!(heights[1], 16.0);
+        assert_eq!(heights[2], 16.0);
+        assert!(near(heights[0], 128.0 / 9.0));
+    }
+
+    #[test]
+    fn cells_without_water_are_ignored_and_flat_water_has_no_context() {
+        let source = water_depth("water", 0);
+        let air = st("air", vec![]);
+        let cells: Vec<_> = [(-1, 0, 0), (0, 0, 1), (1, 0, 1), (-1, 0, -1)]
+            .into_iter()
+            .map(|at| (at, air.clone()))
+            .collect();
+        assert_eq!(water_ctx(&source, &cells), 0);
+        // Equal neighbours keep it flat too, and the model is the old box.
+        let mut level = cells.clone();
+        level.push(((1, 0, 0), water_depth("flowing_water", 0)));
+        assert_eq!(water_ctx(&source, &level), 0);
+        // The air to the east counts for nothing either.
+        level[4].1 = air.clone();
+        assert_eq!(water_ctx(&source, &level), 0);
+        let resolve = |_: &str| Ok(entry(IMAGES));
+        let b = build_in(&resolve, &source, 0);
+        assert!(near(max_of(part(&b))[1], 128.0 / 9.0));
+        // A depth 4 neighbour makes the east corners lower; the slope is not flat.
+        level[4].1 = water_depth("flowing_water", 4);
+        assert_ne!(water_ctx(&source, &level), 0);
+        // Water above the cell itself stays the full-height context.
+        assert_eq!(
+            water_ctx(&source, &[((0, 1, 0), st("water", vec![]))]),
+            LIQUID_FULL
+        );
+    }
+
+    #[test]
+    fn corner_bytes_round_trip_to_heights() {
+        // (count - 1) << 6 | sum is exact in ninths.
+        for count in 1..=4u32 {
+            for sum in count..=9 * count {
+                if sum > 36 || (count == 1 && sum == 9) {
+                    continue;
+                }
+                let byte = ((count - 1) << 6) | sum;
+                let heights =
+                    water_corner_heights(byte | (byte << 8) | (byte << 16) | (byte << 24));
+                let want = 16.0 * sum as f32 / (9 * count) as f32;
+                assert!(heights.iter().all(|&h| near(h, want)), "{count} {sum}");
+            }
+        }
+        assert_eq!(water_corner_heights(0x0909_0909), [16.0; 4]);
+    }
+
     #[test]
     fn water_cells_with_water_in_both_layers_have_one_water_box() {
         let resolve = |_: &str| Ok(entry(IMAGES));
-        let build = |s: &BlockState, ctx: u8| {
+        let build = |s: &BlockState, ctx: u32| {
             let b = build_in(&resolve, s, ctx);
             (b.family, b.model)
         };
@@ -6399,7 +6626,7 @@ mod tests {
     #[test]
     fn a_fence_without_stored_connections_takes_them_from_the_context() {
         let free = st("oak_fence", vec![]);
-        let with = |ctx: u8| build_in(&|_| Ok(entry(IMAGES)), &free, ctx).model;
+        let with = |ctx: u32| build_in(&|_| Ok(entry(IMAGES)), &free, ctx).model;
         assert_eq!(with(0), connected("oak_fence", [false; 4]).model);
         // Bits: 1 north, 2 south, 4 east, 8 west.
         assert_eq!(
@@ -7086,7 +7313,9 @@ mod tests {
                 .parts
                 .iter()
                 .map(|p| match &p.shape {
-                    Shape::Box { faces, .. } => faces[Face::North.index()].as_ref().unwrap().uv,
+                    Shape::Box { faces, .. } | Shape::Liquid { faces, .. } => {
+                        faces[Face::North.index()].as_ref().unwrap().uv
+                    }
                     Shape::Quad { face, .. } => face.uv,
                 })
                 .collect();
@@ -7768,7 +7997,7 @@ mod redstone_tests {
         PropValue::Str(v.to_string())
     }
 
-    fn built(state: &BlockState, ctx: u8) -> Built {
+    fn built(state: &BlockState, ctx: u32) -> Built {
         build_in(&resolver, state, ctx)
     }
 
@@ -7780,7 +8009,7 @@ mod redstone_tests {
             .iter()
             .map(|p| match &p.shape {
                 Shape::Box { min, max, faces } => (*min, *max, faces),
-                Shape::Quad { .. } => panic!("quad"),
+                Shape::Quad { .. } | Shape::Liquid { .. } => panic!("quad"),
             })
             .collect()
     }
@@ -8355,7 +8584,7 @@ mod entity_tests {
             .iter()
             .map(|p| match &p.shape {
                 Shape::Box { min, max, faces } => (*min, *max, faces),
-                Shape::Quad { .. } => panic!("quad"),
+                Shape::Quad { .. } | Shape::Liquid { .. } => panic!("quad"),
             })
             .collect()
     }
@@ -8574,6 +8803,7 @@ mod entity_tests {
                 let corners = match &part.shape {
                     Shape::Quad { corners, .. } => corners.to_vec(),
                     Shape::Box { min, max, .. } => vec![*min, *max],
+                    Shape::Liquid { .. } => Vec::new(),
                 };
                 for c in corners {
                     assert!(c.iter().all(|v| (-1e-3..=16.001).contains(v)), "{d} {c:?}");

@@ -149,24 +149,30 @@ impl Hasher for KeyHasher {
     fn write_u64(&mut self, v: u64) {
         self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
+
+    // A key is 128 bits: mix its two halves one after the other.
+    fn write_u128(&mut self, v: u128) {
+        self.write_u64(v as u64);
+        self.write_u64((v >> 64) as u64);
+    }
 }
 
 type KeyBuild = BuildHasherDefault<KeyHasher>;
 
-/// A cell key: layer-0 id (24 bits), layer-1 id (24 bits), layer-0 context, layer-1 context.
-/// Air is key 0.
-fn pack(l0: u32, l1: u32, c0: u8, c1: u8) -> u64 {
-    (u64::from(l0) << 40) | (u64::from(l1) << 16) | (u64::from(c0) << 8) | u64::from(c1)
+/// A cell key: layer-0 id (24 bits), layer-1 id (24 bits), layer-0 context (32 bits), layer-1
+/// context (32 bits). Air is key 0.
+fn pack(l0: u32, l1: u32, c0: u32, c1: u32) -> u128 {
+    (u128::from(l0) << 88) | (u128::from(l1) << 64) | (u128::from(c0) << 32) | u128::from(c1)
 }
 
 /// The parts of a key.
-fn unpack(key: u64) -> (u32, u32, Context) {
+fn unpack(key: u128) -> (u32, u32, Context) {
     (
-        (key >> 40) as u32,
-        ((key >> 16) & 0xff_ffff) as u32,
+        (key >> 88) as u32,
+        ((key >> 64) & 0xff_ffff) as u32,
         Context {
-            layer0: (key >> 8) as u8,
-            layer1: key as u8,
+            layer0: (key >> 32) as u32,
+            layer1: key as u32,
         },
     )
 }
@@ -184,7 +190,7 @@ struct Cells<'a> {
 impl Cells<'_> {
     /// The key of every cell of a brick (0 for air and for cells outside the box); false when
     /// the brick has no cell but air.
-    fn brick_keys(&self, b: [usize; 3], keys: &mut [u64; BRICK_CELLS]) -> bool {
+    fn brick_keys(&self, b: [usize; 3], keys: &mut [u128; BRICK_CELLS]) -> bool {
         keys.fill(0);
         let mut any = false;
         let base: [i32; 3] = std::array::from_fn(|a| self.bbox.min[a] + (b[a] * BRICK) as i32);
@@ -239,9 +245,9 @@ impl Cells<'_> {
     }
 
     /// The distinct non-air keys of a brick column, sorted.
-    fn column_keys(&self, bx: usize, bz: usize) -> Vec<u64> {
-        let mut keys = [0u64; BRICK_CELLS];
-        let mut set: HashSet<u64, KeyBuild> = HashSet::default();
+    fn column_keys(&self, bx: usize, bz: usize) -> Vec<u128> {
+        let mut keys = [0u128; BRICK_CELLS];
+        let mut set: HashSet<u128, KeyBuild> = HashSet::default();
         let mut last = 0;
         for by in 0..self.grid[1] {
             if !self.brick_keys([bx, by, bz], &mut keys) {
@@ -254,7 +260,7 @@ impl Cells<'_> {
                 }
             }
         }
-        let mut out: Vec<u64> = set.into_iter().collect();
+        let mut out: Vec<u128> = set.into_iter().collect();
         out.sort_unstable();
         out
     }
@@ -305,7 +311,7 @@ pub fn build(
     let columns = grid[0] * grid[2];
 
     // Pass A: the distinct keys, in parallel over brick columns.
-    let per_column: Vec<Vec<u64>> = {
+    let per_column: Vec<Vec<u128>> = {
         let view = Cells {
             store: &store,
             rules: cells.rules(),
@@ -318,12 +324,12 @@ pub fn build(
             .map(|c| view.column_keys(c % grid[0], c / grid[0]))
             .collect()
     };
-    let mut keys: Vec<u64> = per_column.into_iter().flatten().collect();
+    let mut keys: Vec<u128> = per_column.into_iter().flatten().collect();
     keys.sort_unstable();
     keys.dedup();
 
     // Pass B: the models, serially, in key order. Scene ids follow the first key of each model.
-    let mut key_ids: HashMap<u64, u16, KeyBuild> = HashMap::default();
+    let mut key_ids: HashMap<u128, u16, KeyBuild> = HashMap::default();
     let mut by_model: HashMap<ModelId, u16> = HashMap::new();
     let mut models: Vec<ModelId> = Vec::new();
     let mut fallback_of: Vec<bool> = vec![false];
@@ -416,7 +422,7 @@ fn column_bricks(
     view: &Cells<'_>,
     bx: usize,
     bz: usize,
-    key_ids: &HashMap<u64, u16, KeyBuild>,
+    key_ids: &HashMap<u128, u16, KeyBuild>,
     fallback_of: &[bool],
 ) -> Column {
     let mut column = Column {
@@ -425,14 +431,14 @@ fn column_bricks(
         non_air: 0,
         fallback: 0,
     };
-    let mut keys = [0u64; BRICK_CELLS];
+    let mut keys = [0u128; BRICK_CELLS];
     let mut ids = [0u16; BRICK_CELLS];
     for by in 0..view.grid[1] {
         if !view.brick_keys([bx, by, bz], &mut keys) {
             column.tops.push(0);
             continue;
         }
-        let (mut last_key, mut last_id) = (0u64, 0u16);
+        let (mut last_key, mut last_id) = (0u128, 0u16);
         let mut uniform = true;
         for i in 0..BRICK_CELLS {
             let key = keys[i];

@@ -295,6 +295,8 @@ impl Tracer<'_> {
                 // The viewer direction is only known after the point; fill the position below.
                 (p, n.map(|c| c / l), face, (a, b))
             }
+            // A liquid part has no emitting faces.
+            (CShape::Liquid { .. }, _) => return 0.0,
             _ => return 0.0,
         };
         let world: [f64; 3] = std::array::from_fn(|k| e.cell[k] as f64 + local[k] / 16.0);

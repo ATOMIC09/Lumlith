@@ -42,6 +42,11 @@ pub(crate) enum CShape {
         corners: [[f32; 3]; 4],
         face: CFace,
     },
+    /// A liquid column with a sloped top, see [`blocks::Shape::Liquid`].
+    Liquid {
+        heights: [f32; 4],
+        faces: [Option<CFace>; 6],
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -121,6 +126,16 @@ fn model(m: &Model, atlas: &Atlas, tints: &TintColours) -> CModel {
                         faces: out,
                     }
                 }
+                Shape::Liquid { heights, faces } => {
+                    let mut out: [Option<CFace>; 6] = Default::default();
+                    for f in Face::ALL {
+                        out[f.index()] = faces[f.index()].as_ref().map(|mf| face(mf, atlas, tints));
+                    }
+                    CShape::Liquid {
+                        heights: *heights,
+                        faces: out,
+                    }
+                }
                 Shape::Quad { corners, face: mf } => CShape::Quad {
                     corners: *corners,
                     face: face(mf, atlas, tints),
@@ -171,6 +186,8 @@ fn face_areas(shape: &CShape) -> Vec<(f64, &CFace)> {
             let n = cross3(sub(corners[1], corners[0]), sub(corners[3], corners[0]));
             vec![(f64::from(dot(n, n)).sqrt(), face)]
         }
+        // A liquid gives off no light.
+        CShape::Liquid { .. } => Vec::new(),
     }
 }
 
@@ -270,6 +287,7 @@ fn set_cast_scales(model: &mut CModel, source: &Model, atlas: &Atlas) {
                     }
                 }
             }
+            CShape::Liquid { .. } => {}
             CShape::Quad { .. } => {
                 if let Some((a, _)) = face_areas(&cp.shape).first()
                     && *a > 0.0

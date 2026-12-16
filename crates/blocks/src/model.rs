@@ -145,6 +145,18 @@ pub enum Shape {
         /// the second and `v` from the first to the fourth.
         face: ModelFace,
     },
+    /// A liquid column from y 0 up to a sloped top, over the whole cell (0 to 16 in x and z).
+    ///
+    /// The top is two flat triangles split along the line from the north-west to the south-east
+    /// corner. Every surface is seen from outside only.
+    Liquid {
+        /// The height of the top at the corners north-west (x 0, z 0), north-east (x 16, z 0),
+        /// south-east (x 16, z 16) and south-west (x 0, z 16), in 1/16 block.
+        heights: [f32; 4],
+        /// The faces in [`Face::ALL`] order: the sides and the bottom are the faces of a full
+        /// cell with `uv` 0 0 16 16, the up face is shown on both top triangles.
+        faces: [Option<ModelFace>; 6],
+    },
 }
 
 /// One part of a model: a shape and what it is made of.
@@ -207,10 +219,10 @@ impl Part {
         }
     }
 
-    /// The faces of the part: up to six for a box, one for a quad.
+    /// The faces of the part: up to six for a box or a liquid, one for a quad.
     pub fn model_faces(&self) -> impl Iterator<Item = &ModelFace> {
         let (boxed, quad) = match &self.shape {
-            Shape::Box { faces, .. } => (Some(faces), None),
+            Shape::Box { faces, .. } | Shape::Liquid { faces, .. } => (Some(faces), None),
             Shape::Quad { face, .. } => (None, Some(face)),
         };
         boxed.into_iter().flatten().flatten().chain(quad)
@@ -378,6 +390,11 @@ impl Model {
         let mut parts = Vec::with_capacity(self.parts.len());
         for part in &self.parts {
             let Shape::Quad { corners, face } = &part.shape else {
+                // A liquid is never turned.
+                if matches!(part.shape, Shape::Liquid { .. }) {
+                    parts.push(part.clone());
+                    continue;
+                }
                 return None;
             };
             parts.push(Part {
@@ -537,9 +554,9 @@ pub struct ModelId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Context {
     /// The context of the layer-0 state.
-    pub layer0: u8,
+    pub layer0: u32,
     /// The context of the layer-1 state.
-    pub layer1: u8,
+    pub layer1: u32,
 }
 
 impl Context {
@@ -559,7 +576,7 @@ pub struct Registry {
     states: Vec<Vec<BlockState>>,
     ids: HashMap<BlockState, ModelId>,
     /// Models of states with a context other than 0.
-    in_context: HashMap<(BlockState, u8), ModelId>,
+    in_context: HashMap<(BlockState, u32), ModelId>,
     /// Combined models of two-layer cells, keyed by the one-state models of the two layers.
     pairs: HashMap<(ModelId, ModelId), ModelId>,
 }
@@ -591,8 +608,8 @@ impl Registry {
     pub fn model_in(
         &mut self,
         state: &BlockState,
-        ctx: u8,
-        build: impl FnOnce(&BlockState, u8) -> (Family, Model),
+        ctx: u32,
+        build: impl FnOnce(&BlockState, u32) -> (Family, Model),
     ) -> ModelId {
         if ctx == 0 {
             return self.model(state, |s| build(s, 0));
@@ -629,7 +646,7 @@ impl Registry {
         layer0: &BlockState,
         layer1: Option<&BlockState>,
         ctx: Context,
-        mut build: impl FnMut(&BlockState, u8) -> (Family, Model),
+        mut build: impl FnMut(&BlockState, u32) -> (Family, Model),
     ) -> ModelId {
         let first = self.model_in(layer0, ctx.layer0, &mut build);
         let Some(layer1) = layer1.filter(|s| !s.is_air()) else {
@@ -737,7 +754,7 @@ mod tests {
     fn quad_corners(shape: &Shape) -> [[f32; 3]; 4] {
         match shape {
             Shape::Quad { corners, .. } => *corners,
-            Shape::Box { .. } => panic!("expected a quad"),
+            Shape::Box { .. } | Shape::Liquid { .. } => panic!("expected a quad"),
         }
     }
 
@@ -1034,7 +1051,7 @@ mod tests {
         let mut reg = Registry::new();
         let stairs = BlockState::new("minecraft:oak_stairs", vec![]);
         let calls = std::cell::Cell::new(Vec::new());
-        let build = |_: &BlockState, ctx: u8| {
+        let build = |_: &BlockState, ctx: u32| {
             let mut v = calls.take();
             v.push(ctx);
             calls.set(v);
@@ -1059,7 +1076,7 @@ mod tests {
         let stone = BlockState::new("minecraft:stone", vec![]);
         let water = water_state();
         let calls = std::cell::Cell::new(0);
-        let mut build = |s: &BlockState, ctx: u8| {
+        let mut build = |s: &BlockState, ctx: u32| {
             calls.set(calls.get() + 1);
             // The context becomes the number of parts, so the models differ.
             let part = || {
@@ -1112,7 +1129,7 @@ mod tests {
         let mut reg = Registry::new();
         let water = water_state();
         let bubbles = BlockState::new("minecraft:bubble_column", vec![]);
-        let mut build = |_: &BlockState, _: u8| {
+        let mut build = |_: &BlockState, _: u32| {
             (
                 Family::Liquid,
                 Model::cube(faces(), Material::plain(Opacity::Blend)),
@@ -1126,7 +1143,7 @@ mod tests {
         assert_eq!(reg.get(column).parts.len(), 1);
         // A liquid under a non-liquid still combines.
         let stone = BlockState::new("minecraft:stone", vec![]);
-        let mut cube = |s: &BlockState, _: u8| {
+        let mut cube = |s: &BlockState, _: u32| {
             if s.name.ends_with("water") {
                 (Family::Liquid, Model::fallback())
             } else {

@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 
 use crate::surface::{
-    TintColours, Vec3, dot, face_position, normal, plane, quad_hit, quad_position, texel_alpha,
-    texel_colour, texel_index, unrotate,
+    TintColours, Vec3, dot, face_position, liquid_hits, normal, plane, quad_hit, quad_position,
+    texel_alpha, texel_colour, texel_index, unrotate,
 };
 use crate::{Face, Model, ModelFace, Part, Shape};
 
@@ -168,6 +168,19 @@ fn hits<'a>(model: &'a Model, origin: Vec3, dir: Vec3) -> Vec<Hit<'a>> {
                         });
                     }
                 }
+            }
+            Shape::Liquid { heights, faces } => {
+                liquid_hits(heights, origin, dir, |h| {
+                    if let Some(model_face) = &faces[h.face.index()] {
+                        list.push(Hit {
+                            t: h.t,
+                            shade: shade(h.face),
+                            part,
+                            model_face,
+                            position: h.position,
+                        });
+                    }
+                });
             }
             Shape::Quad { corners, face } => {
                 if let Some((t, s, v)) = quad_hit(corners, origin, dir) {
