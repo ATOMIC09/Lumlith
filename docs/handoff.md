@@ -59,12 +59,13 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M3 proof made (decision 82): nine path renders, 0 magenta, beside the screenshots; benchmark 8.7 to 8.9 M samples/s (20 threads). Waiting for the user's acceptance of M3.
 - M3 T13b done (decision 83): quads read the same texel from both sides; the black squares under redstone wire are gone. Redstone still differs: powered wire colour (game orange-red), holes in junction blobs.
 - M3 T13c done (decision 84): redstone wire colour fitted to measurements of the game (powered wire orange-red); the junction holes match the game.
+- **M3 is complete and accepted by the user (decision 85).**
 - A stray uncommitted duplicate of `read_archive_files` in `crates/bedrock/src/packs.rs` was stashed at the start of T12 (`git stash list`); the user decides whether to drop it.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-The user reviews the redstone again, then accepts M3 or names fixes (decisions 82 to 84). After acceptance: plan M4 in detail. Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set; `cargo fmt --all -- --check` in every acceptance check.
+**Plan M4 (2D map) in detail**, after the user's go: research first (as for M2 and M3), then propose tasks in `plan.md` for the user's agreement. Starting points in plan.md: biome tint per column needs the numeric biome id table (decision 51); the map draws top-down icons made by the reference tracer, so map and 3D never disagree. Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set; `cargo fmt --all -- --check` in every acceptance check.
 
 Cameras (FOV 104, size 1280 x 618): a 51.7 -56.48 77.1 yaw 175.25 pitch 19.75; b 33.6 -55.98 208.5 yaw 179.5 pitch 60.75; c 18.3 -51.53 209.1 yaw 180.5 pitch 40.5; d -1.9 -58.23 102.6 yaw 188 pitch 28; e 105.6 -58.43 174.0 yaw 183 pitch 16.5; f 37.5 -26.08 228.6 yaw 178.75 pitch 43 (fitted without sky pixels). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
 
@@ -183,4 +184,5 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T13b quad texel fix | `2cb9141` | black squares under wire gone; albedo changes only on quads seen from behind; same bytes 1 and 20 threads; manifest unchanged |
 | M3 T13b review | `05a5a45` | Decision 83 |
 | M3 T13c redstone colour | `fbeba8e` | wire colours within 5 of the game at signals 0 and 12 to 15; manifest unchanged |
-| M3 T13c review | see `git log` | Decision 84 |
+| M3 T13c review | `79cd7eb` | Decision 84 |
+| M3 accepted | see `git log` | Decision 85 |
