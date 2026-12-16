@@ -1,25 +1,26 @@
 //! Drawing the columns as a flat colour image.
 
+use std::sync::Arc;
+
 use rayon::prelude::*;
 use trace::SKY;
 use world::WorldError;
 
 use crate::scan::{MapModels, PaletteEntry, RegionColumns, ScanStats, resolve};
-use crate::table::{ClassTable, pack};
+use crate::table::{ClassTable, Look, pack};
 use crate::{REGION_BLOCKS, REGION_COLUMNS};
 
 /// What one palette entry adds to a column: the colour (sRGB byte units, weighted by its
 /// coverage) and the share it leaves uncovered.
 pub type Top = ([f32; 3], f32);
 
-/// The colour of each entry of `palette`. Entries the table does not know yet (a region read
-/// from the cache) are resolved through `models` the way the scan does, and their icons made.
-pub fn palette_tops(
+/// The cell keys of `palette`, resolved (with their icons) when the table does not know them.
+fn resolve_palette(
     classes: &mut ClassTable,
     models: &mut dyn MapModels,
     palette: &[PaletteEntry],
     stats: &mut ScanStats,
-) -> Result<Vec<Top>, WorldError> {
+) -> Result<Vec<u128>, WorldError> {
     let mut keys = Vec::with_capacity(palette.len());
     for e in palette {
         let l0 = classes.intern(e.layer0.clone(), models.rules())?;
@@ -39,10 +40,89 @@ pub fn palette_tops(
         wanted.dedup();
         resolve(&wanted, models, classes, stats);
     }
+    Ok(keys)
+}
+
+/// The colour of each entry of `palette`. Entries the table does not know yet (a region read
+/// from the cache) are resolved through `models` the way the scan does, and their icons made.
+pub fn palette_tops(
+    classes: &mut ClassTable,
+    models: &mut dyn MapModels,
+    palette: &[PaletteEntry],
+    stats: &mut ScanStats,
+) -> Result<Vec<Top>, WorldError> {
+    let keys = resolve_palette(classes, models, palette, stats)?;
     Ok(keys
         .iter()
         .map(|k| classes.tops[&classes.entries[k].model])
         .collect())
+}
+
+/// The look (all icon levels) of each entry of `palette`, resolved as [`palette_tops`] does.
+pub fn palette_looks(
+    classes: &mut ClassTable,
+    models: &mut dyn MapModels,
+    palette: &[PaletteEntry],
+    stats: &mut ScanStats,
+) -> Result<Vec<Arc<Look>>, WorldError> {
+    let keys = resolve_palette(classes, models, palette, stats)?;
+    Ok(keys
+        .iter()
+        .map(|k| classes.looks[&classes.entries[k].model].clone())
+        .collect())
+}
+
+/// The columns of the block `area` that have a layer whose icon has a fallback face, and those
+/// that have a tilted layer.
+pub fn flag_columns(region: &RegionColumns, looks: &[Arc<Look>], area: [i32; 4]) -> (u64, u64) {
+    let side = REGION_BLOCKS as i32;
+    let (ox, oz) = (region.region.x * side, region.region.z * side);
+    let (mut fallback, mut tilted) = (0, 0);
+    for z in area[1].max(oz)..area[3].min(oz + side) {
+        for x in area[0].max(ox)..area[2].min(ox + side) {
+            let col = region.column((x - ox) as usize, (z - oz) as usize);
+            fallback += u64::from(col.iter().any(|l| looks[l.palette as usize].fallback));
+            tilted += u64::from(col.iter().any(|l| looks[l.palette as usize].tilted));
+        }
+    }
+    (fallback, tilted)
+}
+
+/// The `p * p` texels of the column (x, z), row by row from the north-west corner: the layers'
+/// level-`p` texels composited top down, then over the sky. A column without a chunk is black.
+/// `out` has `p * p` places; `p` is 1, 2, 4, 8 or 16.
+pub fn column_texels(
+    region: &RegionColumns,
+    looks: &[Arc<Look>],
+    x: usize,
+    z: usize,
+    p: usize,
+    out: &mut [[u8; 3]],
+) {
+    if region.is_missing(x, z) {
+        out[..p * p].fill([0, 0, 0]);
+        return;
+    }
+    let layers: Vec<&crate::table::Look> = region
+        .column(x, z)
+        .iter()
+        .map(|l| &*looks[l.palette as usize])
+        .collect();
+    for (t, px) in out[..p * p].iter_mut().enumerate() {
+        let mut acc = [0f32; 3];
+        let mut left = 1f32;
+        for look in &layers {
+            let level = look.level(p).expect("an icon has the level");
+            for (a, v) in acc.iter_mut().zip(level.acc[t]) {
+                *a += left * v;
+            }
+            left *= level.left[t];
+        }
+        for (a, s) in acc.iter_mut().zip(SKY) {
+            *a += left * f32::from(s);
+        }
+        *px = acc.map(|c| c.round().clamp(0.0, 255.0) as u8);
+    }
 }
 
 /// The colour of the column (x, z) of a region: its layers composited top to bottom, then over
@@ -108,6 +188,8 @@ pub struct Canvas {
     /// Sums in linear light and counts of the columns that have a chunk, when `n` is above 1.
     sums: Vec<[f32; 3]>,
     counts: Vec<u16>,
+    /// Pixels per block along a side when drawing textures (`n` is 1 then).
+    ppb: usize,
 }
 
 impl Canvas {
@@ -133,7 +215,66 @@ impl Canvas {
                 Vec::new()
             },
             counts: if n > 1 { vec![0; pixels] } else { Vec::new() },
+            ppb: 1,
         }
+    }
+
+    /// A black canvas for the block area, `p` pixels per block along a side (above 1).
+    pub fn textured(area: [i32; 4], p: usize) -> Canvas {
+        let w = (area[2] - area[0]).max(0) as usize * p;
+        let h = (area[3] - area[1]).max(0) as usize * p;
+        Canvas {
+            area,
+            n: 1,
+            width: w,
+            height: h,
+            rgb: vec![0; w * h * 3],
+            sums: Vec::new(),
+            counts: Vec::new(),
+            ppb: p,
+        }
+    }
+
+    /// Draws the part of a region that lies in the area from the icon levels of size `ppb`.
+    pub fn paint_textured(&mut self, region: &RegionColumns, looks: &[Arc<Look>]) {
+        let p = self.ppb;
+        let [ax0, az0, ax1, az1] = self.area;
+        let side = REGION_BLOCKS as i32;
+        let (ox, oz) = (region.region.x * side, region.region.z * side);
+        let (x_from, x_to) = (ax0.max(ox), ax1.min(ox + side));
+        let (z_from, z_to) = (az0.max(oz), az1.min(oz + side));
+        if x_from >= x_to || z_from >= z_to {
+            return;
+        }
+        let width = self.width;
+        // One chunk of rows is the `p` pixel rows of one block row.
+        self.rgb
+            .par_chunks_mut(width * p * 3)
+            .enumerate()
+            .for_each(|(row, chunk)| {
+                let z = az0 + row as i32;
+                if z < z_from || z >= z_to {
+                    return;
+                }
+                let mut texels = [[0u8; 3]; 256];
+                for x in x_from..x_to {
+                    column_texels(
+                        region,
+                        looks,
+                        (x - ox) as usize,
+                        (z - oz) as usize,
+                        p,
+                        &mut texels,
+                    );
+                    let px0 = (x - ax0) as usize * p;
+                    for j in 0..p {
+                        for i in 0..p {
+                            let at = (j * width + px0 + i) * 3;
+                            chunk[at..at + 3].copy_from_slice(&texels[j * p + i]);
+                        }
+                    }
+                }
+            });
     }
 
     /// Image width and height in pixels.

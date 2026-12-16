@@ -1,7 +1,10 @@
 //! The class table: block states, cell keys and what each key resolved to, kept for a whole run.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+
 use std::hash::{BuildHasherDefault, Hasher};
+use trace::IconLevel;
 
 use blocks::{Context, Medium, ModelId};
 use scene::CellRules;
@@ -18,6 +21,24 @@ pub enum Class {
     Partial,
     /// Nothing is seen from straight above; a slanted look sees it (a plant).
     Tilted,
+}
+
+/// What the drawing keeps of a model's icon.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Look {
+    /// The icon levels, 16 x 16 first, 1 x 1 last.
+    pub levels: Vec<IconLevel>,
+    /// Some texel's first hit is a fallback face.
+    pub fallback: bool,
+    /// The icon was made with the tilted rays.
+    pub tilted: bool,
+}
+
+impl Look {
+    /// The level of `size` texels a side, if the icon has one.
+    pub fn level(&self, size: usize) -> Option<&IconLevel> {
+        self.levels.iter().find(|l| l.size == size)
+    }
 }
 
 /// The largest number of distinct block states (ids are packed in 24 bits).
@@ -125,6 +146,8 @@ pub struct ClassTable {
     pub(crate) models: HashMap<ModelId, ModelInfo>,
     /// Per model: the 1 x 1 icon level, the colour it adds and what it leaves uncovered.
     pub(crate) tops: HashMap<ModelId, ([f32; 3], f32)>,
+    /// Per model: all icon levels and the icon's flags.
+    pub(crate) looks: HashMap<ModelId, Arc<Look>>,
 }
 
 impl ClassTable {

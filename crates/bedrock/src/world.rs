@@ -66,7 +66,7 @@ pub struct BedrockWorld {
     db: Db,
     db_stats: DbStats,
     dims: [DimData; 3],
-    /// `db/CURRENT` and the manifest name it holds, read once at open.
+    /// `db/CURRENT` and the names and lengths of the other files of `db/`, read once at open.
     stamp: Option<Vec<u8>>,
 }
 
@@ -88,11 +88,25 @@ fn default_y(dim: Dimension) -> (i32, i32) {
     }
 }
 
-/// The contents of the `CURRENT` file followed by the manifest name in it; `None` when unreadable.
-fn read_stamp(path: &Path) -> Option<Vec<u8>> {
-    let mut bytes = std::fs::read(path).ok()?;
-    let name = String::from_utf8_lossy(&bytes).trim().to_string();
-    bytes.extend_from_slice(name.as_bytes());
+/// The contents of `db/CURRENT`, then the name and length of every other file of `db/` except
+/// `LOCK`, sorted by name; `None` when `CURRENT` is unreadable.
+fn read_stamp(db_dir: &Path) -> Option<Vec<u8>> {
+    let mut bytes = std::fs::read(db_dir.join("CURRENT")).ok()?;
+    let mut files: Vec<(String, u64)> = Vec::new();
+    for entry in std::fs::read_dir(db_dir).ok()? {
+        let entry = entry.ok()?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == "LOCK" {
+            continue;
+        }
+        files.push((name, entry.metadata().ok()?.len()));
+    }
+    files.sort();
+    for (name, len) in files {
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(&len.to_le_bytes());
+    }
     Some(bytes)
 }
 
@@ -128,7 +142,7 @@ impl BedrockWorld {
                 rec.subchunks.sort_by_key(|(i, _)| *i);
             }
         }
-        let stamp = read_stamp(&world_dir.join("db").join("CURRENT"));
+        let stamp = read_stamp(&world_dir.join("db"));
         Ok(BedrockWorld {
             level_name: level.level_name,
             db,

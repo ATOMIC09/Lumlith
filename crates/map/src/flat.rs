@@ -7,7 +7,7 @@ use world::{Dimension, RegionPos, WorldError, WorldSource};
 
 use crate::REGION_BLOCKS;
 use crate::cache::RegionCache;
-use crate::draw::{Canvas, palette_tops};
+use crate::draw::{Canvas, Top, flag_columns, palette_looks};
 use crate::scan::{MapModels, RegionColumns, ScanStats, regions_of, scan_region};
 use crate::table::ClassTable;
 
@@ -23,6 +23,8 @@ pub struct FlatRequest {
     pub area: [i32; 4],
     /// Blocks per pixel along each side: 1, 2, 4, 8 or 16.
     pub blocks_per_pixel: usize,
+    /// Pixels per block along each side: 1, 2, 4, 8 or 16; above 1 only with one block per pixel.
+    pub pixels_per_block: usize,
 }
 
 /// The image and what it took.
@@ -46,6 +48,12 @@ pub struct FlatMap {
     pub cache_bytes: u64,
     /// The checksums of the regions' columns, folded in region order as `columns` does.
     pub columns_checksum: u64,
+    /// Non-missing columns of the drawn regions.
+    pub columns: u64,
+    /// Columns of the area with a layer whose icon has a fallback face.
+    pub fallback_columns: u64,
+    /// Columns of the area with a tilted layer.
+    pub tilted_columns: u64,
     /// Time of the scans.
     pub scan: Duration,
     /// Time of cache reads.
@@ -92,7 +100,17 @@ pub fn draw_flat(
     let dim = request.dim;
     let regions = regions_in(source, dim, request.area)?;
     let mut classes = ClassTable::new();
-    let mut canvas = Canvas::new(request.area, request.blocks_per_pixel);
+    let textured = request.pixels_per_block > 1;
+    if textured && request.blocks_per_pixel > 1 {
+        return Err(WorldError::Unsupported(
+            "pixels per block and blocks per pixel cannot both be above 1".to_string(),
+        ));
+    }
+    let mut canvas = if textured {
+        Canvas::textured(request.area, request.pixels_per_block)
+    } else {
+        Canvas::new(request.area, request.blocks_per_pixel)
+    };
     let mut out = FlatMap {
         width: 0,
         height: 0,
@@ -103,6 +121,9 @@ pub fn draw_flat(
         chunks: 0,
         cache_bytes: 0,
         columns_checksum: 0xcbf2_9ce4_8422_2325,
+        columns: 0,
+        fallback_columns: 0,
+        tilted_columns: 0,
         scan: Duration::ZERO,
         load: Duration::ZERO,
         resolve: Duration::ZERO,
@@ -137,12 +158,28 @@ pub fn draw_flat(
                 }
             };
             let started = Instant::now();
-            let tops = palette_tops(&mut classes, models, &columns.palette, &mut stats)?;
+            let looks = palette_looks(&mut classes, models, &columns.palette, &mut stats)?;
             out.resolve += started.elapsed();
             let started = Instant::now();
-            canvas.paint(&columns, &tops);
+            if textured {
+                canvas.paint_textured(&columns, &looks);
+            } else {
+                // The 1 x 1 level of each icon is one colour for the whole column.
+                let tops: Vec<Top> = looks
+                    .iter()
+                    .map(|l| {
+                        let top = l.levels.last().expect("an icon has levels");
+                        (top.acc[0], top.left[0])
+                    })
+                    .collect();
+                canvas.paint(&columns, &tops);
+            }
             out.draw += started.elapsed();
             out.chunks += columns.stats.chunks;
+            out.columns += columns.stats.columns;
+            let (f, t) = flag_columns(&columns, &looks, request.area);
+            out.fallback_columns += f;
+            out.tilted_columns += t;
             out.columns_checksum = fnv(out.columns_checksum, &columns.checksum().to_le_bytes());
         }
     }

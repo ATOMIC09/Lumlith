@@ -588,6 +588,14 @@ pub(crate) fn resolve(
             // The 1 x 1 level is the whole icon in one texel.
             let top = icon.levels.last().expect("an icon has levels");
             classes.tops.insert(*id, (top.acc[0], top.left[0]));
+            classes.looks.insert(
+                *id,
+                std::sync::Arc::new(crate::table::Look {
+                    levels: icon.levels.clone(),
+                    fallback: icon.fallback,
+                    tilted: icon.tilted,
+                }),
+            );
         }
     }
     for (key, model) in resolved {

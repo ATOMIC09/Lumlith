@@ -19,11 +19,15 @@ pub struct Request {
     /// The block area (x0, z0, x1, z1), max exclusive; `None` for the whole dimension.
     pub area: Option<[i32; 4]>,
     pub blocks_per_pixel: usize,
+    pub pixels_per_block: usize,
     /// Where the cache files go; `None` for no cache.
     pub cache_dir: Option<PathBuf>,
     pub threads: Option<usize>,
     pub out: PathBuf,
 }
+
+/// The largest image drawn, in pixels.
+const MAX_PIXELS: u64 = 400_000_000;
 
 /// FNV-1a 64 over `bytes`, continuing from `h`.
 fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
@@ -42,6 +46,12 @@ pub fn run(
     request: &Request,
 ) -> Result<String, String> {
     let started = Instant::now();
+    if ![1, 2, 4, 8, 16].contains(&request.pixels_per_block) {
+        return Err("--pixels-per-block must be 1, 2, 4, 8 or 16".to_string());
+    }
+    if request.pixels_per_block > 1 && request.blocks_per_pixel > 1 {
+        return Err("--pixels-per-block and --blocks-per-pixel cannot both be above 1".to_string());
+    }
     if ![1, 2, 4, 8, 16].contains(&request.blocks_per_pixel) {
         return Err("--blocks-per-pixel must be 1, 2, 4, 8 or 16".to_string());
     }
@@ -63,6 +73,18 @@ pub fn run(
     if area[2] <= area[0] || area[3] <= area[1] {
         return Err("--area must have x1 > x0 and z1 > z0".to_string());
     }
+    let image_pixels = {
+        let (w, h) = (
+            (area[2] - area[0]) as u64 * request.pixels_per_block as u64,
+            (area[3] - area[1]) as u64 * request.pixels_per_block as u64,
+        );
+        w.div_ceil(request.blocks_per_pixel as u64) * h.div_ceil(request.blocks_per_pixel as u64)
+    };
+    if image_pixels > MAX_PIXELS {
+        return Err(format!(
+            "the image would have {image_pixels} pixels; the limit is {MAX_PIXELS}. Use a smaller --area, fewer --pixels-per-block or more --blocks-per-pixel"
+        ));
+    }
     // A source without a stamp cannot say when its data changed: no cache.
     let cache = match (&request.cache_dir, source.stamp()) {
         (Some(dir), Some(stamp)) => Some(RegionCache::new(dir.clone(), stamp)),
@@ -72,6 +94,7 @@ pub fn run(
         dim: request.dim,
         area,
         blocks_per_pixel: request.blocks_per_pixel,
+        pixels_per_block: request.pixels_per_block,
     };
     let result = map::with_threads(request.threads, || {
         let mut registry = Registry::new();
@@ -104,6 +127,7 @@ pub fn run(
     )
     .unwrap();
     writeln!(text, "blocks_per_pixel  {}", request.blocks_per_pixel).unwrap();
+    writeln!(text, "pixels_per_block  {}", request.pixels_per_block).unwrap();
     writeln!(text, "regions  {}", result.regions).unwrap();
     writeln!(text, "regions_scanned  {}", result.scanned).unwrap();
     writeln!(text, "regions_loaded  {}", result.loaded).unwrap();
@@ -119,6 +143,15 @@ pub fn run(
     writeln!(text, "load_s  {:.2}", secs(result.load)).unwrap();
     writeln!(text, "resolve_icons_s  {:.2}", secs(result.resolve)).unwrap();
     writeln!(text, "draw_s  {:.2}", secs(result.draw)).unwrap();
+    writeln!(text, "columns  {}", result.columns).unwrap();
+    writeln!(text, "fallback_columns  {}", result.fallback_columns).unwrap();
+    writeln!(text, "tilted_columns  {}", result.tilted_columns).unwrap();
+    writeln!(
+        text,
+        "draw_s_per_million_columns  {:.3}",
+        secs(result.draw) / (result.columns.max(1) as f64 / 1e6)
+    )
+    .unwrap();
     writeln!(text, "total_s  {:.2}", secs(total)).unwrap();
     writeln!(text, "image  {}x{}", image.width, image.height).unwrap();
     writeln!(text, "image_checksum  {image_sum:016x}").unwrap();

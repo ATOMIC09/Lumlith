@@ -456,3 +456,46 @@ fn a_column_is_its_layers_over_the_sky() {
 fn tops_colour(t: &crate::Top) -> [u8; 3] {
     t.0.map(|c| c.round() as u8)
 }
+
+#[test]
+fn a_partial_layer_over_a_floor_is_drawn_texel_by_texel() {
+    let mut w = Blocks::default();
+    w.put(2, 5, 2, "stone");
+    w.put(2, 6, 2, "glass");
+    let (r, mut table) = scan(&w);
+    let mut models = TestModels::new();
+    let looks =
+        crate::palette_looks(&mut table, &mut models, &r.palette, &mut Default::default()).unwrap();
+    let tops =
+        crate::palette_tops(&mut table, &mut models, &r.palette, &mut Default::default()).unwrap();
+    // The look of the layers, top (glass) first.
+    let layers: Vec<_> = r
+        .column(2, 2)
+        .iter()
+        .map(|l| &looks[l.palette as usize])
+        .collect();
+    assert_eq!(layers.len(), 2);
+    let mut out = [[0u8; 3]; 256];
+    crate::column_texels(&r, &looks, 2, 2, 16, &mut out);
+    for (t, px) in out.iter().enumerate() {
+        let (mut acc, mut left) = ([0f32; 3], 1f32);
+        for look in &layers {
+            let level = &look.levels[0];
+            assert_eq!(level.size, 16);
+            for (a, v) in acc.iter_mut().zip(level.acc[t]) {
+                *a += left * v;
+            }
+            left *= level.left[t];
+        }
+        for (a, s) in acc.iter_mut().zip(trace::SKY) {
+            *a += left * f32::from(s);
+        }
+        assert_eq!(*px, acc.map(|c| c.round() as u8), "texel {t}");
+    }
+    // One texel per block equals the column colour.
+    crate::column_texels(&r, &looks, 2, 2, 1, &mut out);
+    assert_eq!(out[0], crate::column_colour(&r, &tops, 2, 2));
+    // A missing chunk is black.
+    crate::column_texels(&r, &looks, 100, 100, 4, &mut out);
+    assert!(out[..16].iter().all(|p| *p == [0, 0, 0]));
+}

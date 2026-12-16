@@ -11,12 +11,14 @@ mod store;
 mod table;
 
 pub use cache::{FORMAT_VERSION, RegionCache, decode, encode};
-pub use draw::{Canvas, Top, column_colour, palette_tops};
+pub use draw::{
+    Canvas, Top, column_colour, column_texels, flag_columns, palette_looks, palette_tops,
+};
 pub use flat::{FlatMap, FlatRequest, draw_flat};
 pub use scan::{
     Layer, MapModels, PaletteEntry, RegionColumns, ScanStats, regions_of, scan_region, with_threads,
 };
-pub use table::{Class, ClassTable};
+pub use table::{Class, ClassTable, Look};
 
 /// Block columns along one side of a region.
 pub const REGION_BLOCKS: usize = 512;
