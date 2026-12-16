@@ -60,7 +60,10 @@ fn the_installed_pack_stack() {
         "block images {} (png {png}, tga {tga}, nested {nested}), texture sets {sets}",
         png + tga
     );
-    assert!(png >= 1243 && tga >= 1349 && nested >= 134, "{png} {tga} {nested}");
+    assert!(
+        png >= 1243 && tga >= 1349 && nested >= 134,
+        "{png} {tga} {nested}"
+    );
     assert!(sets >= 1293, "{sets}");
 
     let terracotta = &stack.blocks["orange_terracotta"];
