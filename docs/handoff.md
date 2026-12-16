@@ -62,6 +62,7 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - **M3 is complete and accepted by the user (decision 85).**
 - A stray uncommitted duplicate of `read_archive_files` in `crates/bedrock/src/packs.rs` was stashed at the start of T12 (`git stash list`); the user decides whether to drop it.
 - M4 research done: `docs/research/m4-map.md`; tasks M4 T1 to T9 proposed in `docs/plan.md` (decision 86), awaiting the user's go. Open for the user: the biome id table (options A, B, C in the research; A recommended).
+- M4 T1 done (decision 88): orthographic camera, `render --ortho`.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
@@ -188,3 +189,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T13c review | `79cd7eb` | Decision 84 |
 | M3 accepted | see `git log` | Decision 85 |
 | M4 research | see `git log` | Decision 86; tasks T1 to T9 proposed |
+| M4 T1 orthographic camera | `264c0f3` | perspective byte-identical; top view same bytes 1 and 20 threads; manifest unchanged |
