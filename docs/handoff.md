@@ -40,11 +40,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M3 T5 done (decision 60): beds, chests, standing, wall and hanging signs from entity textures. 4-chunks and test-world fallback 0; views a to f 0 magenta in albedo. Gaps: bed colour and double chests need block entities; sign text later. View e fitted; view f not yet.
 - M3 T6 done (decision 61): `chunkray biomes` (numeric ids from `Data3D`), `chunkray tints` (per-biome colours from the game). Small worlds: one id (1, plains); big-town 58 ids. Plains grass #92bc59.
 - **Pack tests had been skipping** (decision 62): set `CHUNKRAY_PACKS` to the game's `resource_packs` folder for every test run. The 4 stale pins were fixed in T6b (decision 63); the full suite passes with both variables set.
+- M3 T7 done (decision 64): `chunkray render --biome <name>` (default plains) tints grass, leaves and water from the game's data; grass patches within 2.3 of the screenshots in views a, d, e.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M3 T7 biome tint in the scene** (plan.md), after the user's go: `--biome <name>` (default `plains`), colours from `bedrock::tints` used by albedo. Acceptance: albedo grass-top patch near the camera within 6 of 255 per channel of the screenshot patch in views a, d and e; leaves and water beside the screenshots. Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set.
+**M3 T8 sun and sky** (plan.md), after the user's go: `--mode path` (diffuse bounces, sun disc with direct sampling, sky gradient, upward normal for upright quads, depth, seed, `--time`, sun angles; exposure and clamp only). Acceptance: same bytes twice and for 1 and 20 threads; benchmark view b at 1280 x 618, depth 5, 20 threads at least 5.0 million samples per second; views a to f at noon beside the screenshots. Fit view f with the decision 55 search first. Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set.
 
 Cameras (FOV 104, size 1280 x 618): a 51.7 -56.48 77.1 yaw 175.25 pitch 19.75; b 33.6 -55.98 208.5 yaw 179.5 pitch 60.75; c 18.3 -51.53 209.1 yaw 180.5 pitch 40.5; d -1.9 -58.23 102.6 yaw 188 pitch 28; e 105.6 -58.43 174.0 yaw 183 pitch 16.5; f 37.5 -26.38 228.5 yaw 180 pitch 45 (not fitted). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
 
@@ -127,4 +128,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T6 biome data | `d0267fa` | one id in every small world; big-town 58 ids, 0 errors, same table twice; plains colours match; manifests unchanged |
 | M3 T6 review | `f406b0b` | Decisions 61 and 62 (pack tests had been skipping; 4 stale pins) |
 | M3 T6b test pins | `f265c8c` | full suite 29 groups, 0 failures with both variables set; every changed pin explained |
-| M3 T6b review | this commit | Decision 63 |
+| M3 T6b review | `bc580fb` | Decision 63 |
+| M3 T7 biome tint | `6371eb8` | grass patches within 2.3 per channel in views a, d, e; sheets byte-identical; tests, clippy, deny ok; manifest unchanged |
+| M3 T7 review | this commit | Decision 64 |
