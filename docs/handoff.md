@@ -44,11 +44,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M3 T8 done with one review finding (decision 65): `--mode path` (sun, sky, shadows, bounces), 11.5 M samples/s on the benchmark. Blue sky light tints top faces (red 4 to 8 low) and vertical faces; T8b makes the sky light neutral. View f fitted.
 - M3 T8b done (decision 66): sky light neutral; lit grass patches within about 7 of the screenshots.
 - Redstone wire wrong (decision 67): straight pieces turned 90 degrees, corners, T joins and `up` pieces drawn as full crosses. Fixed in T8c (decision 68): matches views b and c.
+- M3 T9 done (decision 69): `--tone shoulder|none`, `--bits 16`, `--exr`; new dependency `exr` (BSD-3-Clause) and 12 crates under it (all MIT, Apache-2.0, BSD or Zlib).
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M3 T9 tone mapping and output** (plan.md), after the user's go: exposure in stops, filmic curve, `--tone none`; 16-bit PNG; EXR of linear radiance (new dependency `exr`, BSD-3-Clause). Acceptance: EXR read back equals the in-memory linear image; 16-bit and 8-bit PNG agree after rounding; `cargo deny check`; sun-lit view without clipped highlights beside the 8-bit clamp image. Also judge vertical-face brightness against the screenshots (decision 66). Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set.
+**M3 T10 emitters** (plan.md), after the user's go: emission per part from our own table of light levels (seen and cast brightness, cast light a near-white of the texel's luminance), emission on hit, emitter list in the scene. Acceptance: emitter counts per world (4-chunks, test-blocks5); night view of test-blocks5 beside `overall night glowing.png` (camera to fit): the same blocks glow; views without emitters byte-identical to T9. Note: albedo checksums after T8c are view a `8be96724f14fa2ed`, path view b 16 samples tone none `bf16d0835f3a48f7`. Every test run: `CHUNKRAY_DATA` and `CHUNKRAY_PACKS` set.
 
 Cameras (FOV 104, size 1280 x 618): a 51.7 -56.48 77.1 yaw 175.25 pitch 19.75; b 33.6 -55.98 208.5 yaw 179.5 pitch 60.75; c 18.3 -51.53 209.1 yaw 180.5 pitch 40.5; d -1.9 -58.23 102.6 yaw 188 pitch 28; e 105.6 -58.43 174.0 yaw 183 pitch 16.5; f 37.5 -26.08 228.6 yaw 178.75 pitch 43 (fitted without sky pixels). Commits are signed: if git cannot find gpg, use `git -c gpg.program="C:/Program Files/GnuPG/bin/gpg.exe" commit`.
 
@@ -139,4 +140,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T8b neutral sky light | `bac0965` | open white face 1.0 per channel; grass patches within about 7; same bytes 1 and 20 threads; 11.7 M samples/s; tests ok |
 | M3 T8b review | `eb15e2a` | Decisions 66 and 67 (redstone wire wrong) |
 | M3 T8c redstone wire | `93b8819` | lines, corners, T joins match views b and c; other sheets byte-identical; same bytes 1 and 20 threads; tests ok |
-| M3 T8c review | this commit | Decision 68 |
+| M3 T8c review | `8b0a4af` | Decision 68 |
+| M3 T9 tone and output | `d2235a9` | tone none byte-identical to the pre-T9 build; EXR exact read-back; 16-bit PNG; deny ok; 11.5 M samples/s; tests ok |
+| M3 T9 review | this commit | Decision 69 (`exr` and its crates logged) |
