@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-07)
+## State (2026-12-16)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -32,11 +32,13 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M3 research done: `docs/research/m3-tracer.md` (trial facts, the six named 4-chunks screenshots with their cameras, open M2 checks as acceptance checks, design of `scene` and `trace`). M3 tasks T1 to T13 proposed in `plan.md`, waiting for the user's go. The numeric biome id table is deferred to M4 (decision 51). Open: optional extra screenshots. 4-chunks still has 61 fallback states (601 blocks: pistons, observers, dispensers, hoppers, repeaters, comparators, beds, a sign), handled in T3 to T5.
 - M3 plan agreed (decision 52). M3 T1 done: crate `scene` (render box, 8 x 8 x 8 bricks of `u16` scene ids, `CellRules`/`CellModels`, checksum), `bedrock::scene_cells`, `chunkray scene <world> --box <dim> x0 y0 z0 x1 y1 z1 [--probe x,y,z]` (max exclusive). 4-chunks box `-128 -64 -128 240 -16 352`: 394,024 non-air cells, checksum `8b5611a2771db431`; big-town 512 box: 68 KB per chunk, 0.6 s. Decision 53.
 - M3 T2 done: crate `trace` (camera, walk, albedo), `blocks::surface`, `chunkray render`. Views a to f render at 24 to 38 million samples per second, same bytes for any thread count. Game FOV 90 = our vertical FOV 104 (screenshot aligned on its crosshair); fitted pitches b 57, d 26, f 45 (decision 54). Magenta = 4-chunks fallback cubes (T3 to T5).
+- Views a and c fitted by a search (decision 55): a eye 51.7 -56.48 77.1, yaw 175.25, pitch 19.75; c eye 18.3 -51.53 209.1, yaw 180.5, pitch 40.5 (FOV 104). b, d, f keep block-centre eyes (b looks rough); e not fitted.
+- M3 T3 done: families `Piston`, `FacingCube`, `Hopper`; `turn_model` (general box turn); extended piston base from the neighbour context; `chunkray neighbours` pistons table proves the piston `facing_direction` table on big-town (all six values). 4-chunks fallback 30 states / 213 blocks (beds, sign, repeaters, comparators); views a, b, c magenta 3,624 / 38,674 / 52,295. Decision 56.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M3 T3 redstone cubes** (plan.md), after the user's go. Compare with `--fov 104` and the fitted pitches (decision 54); fit views a and c first.
+**M3 T4 repeaters, comparators, tilts** (plan.md), after the user's go. Cameras: decision 55 for a and c; refit b and d with the same search when they are compared.
 
 1. Write the task prompt from `plan.md` and `docs/research/m3-tracer.md`; spawn the `coder` agent (prompts are not shown first, decision 26).
 2. After each task: review (checklist in `method.md`), log, update this file, commit, report the proof and wait for the go.
@@ -108,4 +110,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M3 T1 scene bricks | `7bf3f15` | 4-chunks 394,024 non-air cells, 1,593 stored bricks, same checksum twice; big-town 512 box 68,004 bytes per chunk, 0.6 s; workspace tests, clippy, deny ok; manifests unchanged |
 | M3 T1 review | `5f726ba` | Decisions 52 and 53 |
 | M3 T2 camera and albedo | `595e9b4` | Views a to f, 24 to 38 M samples/s; same bytes 1 vs 20 threads; sheets byte-identical; magenta 6,571 to 146,470 (fallback cubes); tests, clippy, deny ok; manifest unchanged |
-| M3 T2 review | this commit | Decision 54 (game FOV 90 = vertical 104) |
+| M3 T2 review | `8b75fb1` | Decision 54 (game FOV 90 = vertical 104) |
+| M3 T3 redstone cubes | `a119893` | 4-chunks fallback 30 / 213; big-town 478 / 181,577; piston table proved on big-town; views a to c beside the screenshots; other sheets byte-identical; tests, clippy, deny ok; manifests unchanged |
+| M3 T3 review | this commit | Decisions 55 and 56 |
