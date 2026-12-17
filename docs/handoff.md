@@ -83,11 +83,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M5 T3a done (decision 107): GPU albedo first hit, `render --gpu --compare`, off at most 0.0355% on views a to e.
 - M5 T3b done (decision 108): GPU albedo with see-through surfaces and column tints, all views within 0.05%. T4a and T4b joined as T4.
 - M5 T4 done (decision 109): GPU path tracing, mean within 0.02% of the CPU, 58 to 88 M samples/s (CPU 9.9 M).
+- M5 T5 done (decision 110): GPU aimed emitter rays; night noise as low as the CPU's; 81 M samples/s on view b.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M5 T5 (GPU aimed emitter rays)**, then T6 to T9 in order (plan.md, M5 tasks), without stops (decision 103). The M5 research prompt below is done; kept for reference, started in a new session with this prompt:
+**M5 T6 (icon cache, CPU)**, then T7 to T9 in order (plan.md, M5 tasks), without stops (decision 103). The M5 research prompt below is done; kept for reference, started in a new session with this prompt:
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M4 section and M5 starting points),
