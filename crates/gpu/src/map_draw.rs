@@ -1,11 +1,14 @@
 //! The 2D map on the GPU: the flat map (1 to 16 blocks per pixel) and the textured map (1 to 16
 //! pixels per block) with one tint for the whole map, byte for byte what `map::Canvas` draws.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use map::{Empty, Look, REGION_COLUMNS, RegionColumns, from_linear, to_linear};
+use map::{
+    Empty, HALO, HeightGrid, Look, REGION_BLOCKS, REGION_COLUMNS, RegionColumns, ShadeOptions,
+    from_linear, has_height, height_step, slope_factor, to_linear, water_colour_factor,
+};
 
 use crate::Gpu;
 
@@ -29,6 +32,9 @@ pub struct MapRequest {
     pub pixels_per_block: usize,
     /// What empty columns and missing chunks are drawn as.
     pub empty: Empty,
+    /// Slope shading, shadows and water depth; `None` for the plain map. Every region of the
+    /// scene must then have its height grid ([`MapScene::add_shaded_region`]).
+    pub shade: Option<ShadeOptions>,
 }
 
 /// The image and what it took.
@@ -56,7 +62,19 @@ struct Packed {
     cols: Vec<u32>,
     /// Per layer two words: the global look index and the block y.
     layers: Vec<u32>,
+    /// With shading: the largest height of the grid (as the bits of an f32), then the heights of
+    /// the region and its halo; empty otherwise.
+    grid: Vec<u32>,
 }
+
+/// Columns along a side of a height grid: a region and its halo on both sides.
+const GRID_SIDE: usize = REGION_BLOCKS + 2 * HALO;
+
+/// Words of a height grid in the shader: the maximum, then the heights.
+const GRID_WORDS: usize = 1 + GRID_SIDE * GRID_SIDE;
+
+/// Set in the look word of a layer whose look is water.
+const WATER_BIT: u32 = 1 << 31;
 
 /// The regions of a map in paint order, and the looks they use.
 #[derive(Default)]
@@ -65,6 +83,24 @@ pub struct MapScene {
     /// Kept so that the pointers in `index` stay valid.
     looks: Vec<Arc<Look>>,
     index: HashMap<usize, u32>,
+    /// The bits of the pairs (west step, north step) of the shaded regions' columns that are not
+    /// both 0 (see `slope_table`).
+    steps: HashSet<(u32, u32)>,
+    /// True when there are more distinct pairs than the table holds.
+    too_many_steps: bool,
+}
+
+/// The most distinct slope step pairs the table holds.
+const MAX_STEPS: usize = 1 << 20;
+
+/// The slot of the pair (a, b) in a slope table of `slots` slots (a power of two); the shader
+/// has the same function.
+fn slope_slot(a: u32, b: u32, slots: usize) -> usize {
+    let mut h = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA6B);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    h as usize & (slots - 1)
 }
 
 impl MapScene {
@@ -90,6 +126,68 @@ impl MapScene {
         columns: &RegionColumns,
         looks: &[Arc<Look>],
     ) -> Result<(), String> {
+        self.add(columns, looks, None)
+    }
+
+    /// Like [`MapScene::add_region`], with the heights of the region and its [`HALO`] columns
+    /// around it, for shading.
+    pub fn add_shaded_region(
+        &mut self,
+        columns: &RegionColumns,
+        looks: &[Arc<Look>],
+        grid: &HeightGrid,
+    ) -> Result<(), String> {
+        self.add(columns, looks, Some(grid))
+    }
+
+    /// Notes the slope steps of the columns of the region `grid` is around.
+    fn collect_steps(&mut self, grid: &HeightGrid) {
+        let v = grid.values();
+        for z in HALO..HALO + REGION_BLOCKS {
+            for x in HALO..HALO + REGION_BLOCKS {
+                let at = z * GRID_SIDE + x;
+                if self.too_many_steps || !has_height(v[at]) {
+                    continue;
+                }
+                // Adding 0.0 turns -0.0 into 0.0.
+                let dx = height_step(v[at], v[at - 1]) + 0.0;
+                let dz = height_step(v[at], v[at - GRID_SIDE]) + 0.0;
+                // A flat column has the factor 1 in any case.
+                if dx != 0.0 || dz != 0.0 {
+                    self.steps.insert((dx.to_bits(), dz.to_bits()));
+                }
+            }
+        }
+        self.too_many_steps = self.steps.len() > MAX_STEPS;
+    }
+
+    /// The slope table of the shader for `sun`: the number of slots (a power of two; 0 when there
+    /// are too many pairs for a table), then per slot the bits of the west step, the north step
+    /// and `map::slope_factor` of them. An empty slot has `u32::MAX` for the west step.
+    fn slope_table(&self, sun: [f64; 3]) -> Vec<u32> {
+        if self.too_many_steps || self.steps.is_empty() {
+            return vec![0];
+        }
+        let slots = (self.steps.len() * 2).next_power_of_two();
+        let mut words = vec![u32::MAX; 1 + slots * 3];
+        words[0] = slots as u32;
+        for &(a, b) in &self.steps {
+            let mut at = slope_slot(a, b, slots);
+            while words[1 + at * 3] != u32::MAX {
+                at = (at + 1) & (slots - 1);
+            }
+            let f = slope_factor(sun, f32::from_bits(a), f32::from_bits(b));
+            words[1 + at * 3..4 + at * 3].copy_from_slice(&[a, b, f.to_bits()]);
+        }
+        words
+    }
+
+    fn add(
+        &mut self,
+        columns: &RegionColumns,
+        looks: &[Arc<Look>],
+        grid: Option<&HeightGrid>,
+    ) -> Result<(), String> {
         if looks.len() != columns.palette.len() {
             return Err("a region needs one look per palette entry".to_string());
         }
@@ -112,14 +210,33 @@ impl MapScene {
         }
         let mut layers = Vec::with_capacity(columns.layers.len() * 2);
         for l in &columns.layers {
-            layers.push(global[l.palette as usize]);
+            let water = if looks[l.palette as usize].water {
+                WATER_BIT
+            } else {
+                0
+            };
+            layers.push(global[l.palette as usize] | water);
             layers.push(l.y as u32);
         }
+        let grid = match grid {
+            None => Vec::new(),
+            Some(g) => {
+                self.collect_steps(g);
+                if g.values().len() != GRID_SIDE * GRID_SIDE {
+                    return Err("a height grid must cover a region and its halo".to_string());
+                }
+                let mut words = Vec::with_capacity(GRID_WORDS);
+                words.push(g.max_height().to_bits());
+                words.extend(g.values().iter().map(|h| h.to_bits()));
+                words
+            }
+        };
         self.regions.push(Packed {
             x: columns.region.x,
             z: columns.region.z,
             cols,
             layers,
+            grid,
         });
         Ok(())
     }
@@ -134,6 +251,14 @@ struct Params {
     mode: [u32; 4],
     /// Always 0; see `product` in the shader.
     zero: [u32; 4],
+    /// The sun as f32, and 1 / p.
+    sun: [f32; 4],
+    /// The shadow ray (`map::shadow_ray`): ux, uz, rise, 1 when there is a shadow to test.
+    ray: [f32; 4],
+    /// Shading on, water depth on, the shadow's share of light (f32 bits).
+    shade: [u32; 4],
+    /// `map::water_colour_factor` of depth 1 to 8.
+    water: [f32; 8],
 }
 
 /// The sRGB curves as the CPU has them: `to_linear` of every byte, then the 255 thresholds (the
@@ -167,6 +292,7 @@ struct Batch {
     regions: wgpu::Buffer,
     cols: wgpu::Buffer,
     layers: wgpu::Buffer,
+    heights: wgpu::Buffer,
 }
 
 /// A buffer of `size` bytes (at least 16).
@@ -183,24 +309,28 @@ fn buffer(device: &wgpu::Device, size: u64, usage: wgpu::BufferUsages) -> wgpu::
 /// above the limit.
 fn batches(scene: &MapScene, wanted: &[usize]) -> Result<Vec<Vec<usize>>, String> {
     let mut out: Vec<Vec<usize>> = Vec::new();
-    let (mut cols, mut layers) = (0u64, 0u64);
+    // The bytes of the columns, layers and heights of the batch being filled.
+    let mut used = [0u64; 3];
     for &i in wanted {
-        let c = scene.regions[i].cols.len() as u64 * 4;
-        let l = scene.regions[i].layers.len() as u64 * 4;
-        if c > BUFFER_LIMIT || l > BUFFER_LIMIT {
+        let r = &scene.regions[i];
+        let size = [
+            r.cols.len() as u64 * 4,
+            r.layers.len() as u64 * 4,
+            r.grid.len() as u64 * 4,
+        ];
+        if size.iter().any(|&s| s > BUFFER_LIMIT) {
             return Err("a region is larger than the buffer limit".to_string());
         }
-        let fits = out
-            .last()
-            .is_some_and(|b| b.len() < BATCH_REGIONS && cols + c <= BUFFER_LIMIT)
-            && layers + l <= BUFFER_LIMIT;
+        let fits = out.last().is_some_and(|b| b.len() < BATCH_REGIONS)
+            && (0..3).all(|k| used[k] + size[k] <= BUFFER_LIMIT);
         if fits {
             out.last_mut().expect("a batch").push(i);
-            cols += c;
-            layers += l;
+            for k in 0..3 {
+                used[k] += size[k];
+            }
         } else {
             out.push(vec![i]);
-            (cols, layers) = (c, l);
+            used = size;
         }
     }
     Ok(out)
@@ -230,7 +360,10 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
     }
     let rows = (max_pixels / width).max(1).min(height);
     let device = &gpu.device;
-    let side = map::REGION_BLOCKS as i32;
+    let side = REGION_BLOCKS as i32;
+    if request.shade.is_some() && scene.regions.iter().any(|r| r.grid.is_empty()) {
+        return Err("a shaded map needs the height grid of every region".to_string());
+    }
 
     let mut upload = Duration::ZERO;
     let mut draw = Duration::ZERO;
@@ -257,6 +390,17 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
         gpu.queue
             .write_buffer(&looks, 0, bytemuck::cast_slice(&look_words));
     }
+    let slope_words = match &request.shade {
+        Some(s) => scene.slope_table(s.sun),
+        None => vec![0],
+    };
+    let slopes = buffer(
+        device,
+        slope_words.len() as u64 * 4,
+        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+    );
+    gpu.queue
+        .write_buffer(&slopes, 0, bytemuck::cast_slice(&slope_words));
     let table_buf = buffer(
         device,
         2048,
@@ -321,6 +465,8 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
             entry(5, read),
             entry(6, write),
             entry(7, write),
+            entry(8, read),
+            entry(9, read),
         ],
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -344,7 +490,10 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
         pipeline("accumulate"),
         pipeline("finish"),
     );
-    let bind = |regions: &wgpu::Buffer, cols: &wgpu::Buffer, layers: &wgpu::Buffer| {
+    let bind = |regions: &wgpu::Buffer,
+                cols: &wgpu::Buffer,
+                layers: &wgpu::Buffer,
+                heights: &wgpu::Buffer| {
         fn res(binding: u32, b: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry {
                 binding,
@@ -363,10 +512,12 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
                 res(5, &looks),
                 res(6, &sums),
                 res(7, &out),
+                res(8, heights),
+                res(9, &slopes),
             ],
         })
     };
-    let bare = bind(&no_regions, &no_words, &no_words);
+    let bare = bind(&no_regions, &no_words, &no_words, &no_words);
     upload += started.elapsed();
 
     let empty_mode = match request.empty {
@@ -376,6 +527,22 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
         Empty::Transparent => 3,
     };
     let transparent = request.empty == Empty::Transparent;
+    // What the shader needs of the sun, from the CPU's own f64 arithmetic.
+    let (sun, ray, shade) = match &request.shade {
+        Some(s) => {
+            let r = map::shadow_ray(s.sun);
+            (
+                [s.sun[0] as f32, s.sun[1] as f32, s.sun[2] as f32],
+                [r.ux, r.uz, r.rise, f32::from(u8::from(r.active))],
+                [1, u32::from(s.water_depth), map::SHADOW.to_bits(), 0],
+            )
+        }
+        None => ([0.0; 3], [0.0; 4], [0; 4]),
+    };
+    let mut water = [0f32; 8];
+    for (d, w) in water.iter_mut().enumerate() {
+        *w = water_colour_factor(d as u32 + 1);
+    }
     let mut rgb = Vec::with_capacity(width * height * 3);
     let mut alpha = Vec::new();
     if transparent {
@@ -396,6 +563,10 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
                 request.empty.colour()[0].into(),
             ],
             zero: [0; 4],
+            sun: [sun[0], sun[1], sun[2], 1.0 / p as f32],
+            ray,
+            shade,
+            water,
         };
         let groups = (width.div_ceil(8) as u32, band.div_ceil(8) as u32);
         let run = |pipeline: &wgpu::ComputePipeline, group: &wgpu::BindGroup| {
@@ -452,8 +623,14 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
                     layers_len as u64 * 4,
                     wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 );
+                let heights_len: usize = members.iter().map(|&i| scene.regions[i].grid.len()).sum();
+                let heights = buffer(
+                    device,
+                    heights_len as u64 * 4,
+                    wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                );
                 let mut table = vec![[0i32; 4]; BATCH_REGIONS];
-                let (mut col_at, mut layer_at) = (0usize, 0usize);
+                let (mut col_at, mut layer_at, mut height_at) = (0usize, 0usize, 0usize);
                 for (slot, &i) in members.iter().enumerate() {
                     let r = &scene.regions[i];
                     table[slot] = [r.x, r.z, col_at as i32, (layer_at / 2) as i32];
@@ -466,6 +643,14 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
                             bytemuck::cast_slice(&r.layers),
                         );
                     }
+                    if !r.grid.is_empty() {
+                        gpu.queue.write_buffer(
+                            &heights,
+                            height_at as u64 * 4,
+                            bytemuck::cast_slice(&r.grid),
+                        );
+                    }
+                    height_at += r.grid.len();
                     col_at += r.cols.len();
                     layer_at += r.layers.len();
                 }
@@ -476,12 +661,13 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
                     regions: regions_buf,
                     cols,
                     layers,
+                    heights,
                 });
             }
             upload += started.elapsed();
             let started = Instant::now();
             let b = kept.as_ref().expect("a batch");
-            let group = bind(&b.regions, &b.cols, &b.layers);
+            let group = bind(&b.regions, &b.cols, &b.layers, &b.heights);
             gpu.queue
                 .write_buffer(&params_buf, 0, bytemuck::bytes_of(&params(members.len())));
             run(if n > 1 { &accumulate } else { &paint }, &group);

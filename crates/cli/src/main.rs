@@ -135,14 +135,14 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --reference <file>    render, --mode path: also print rms_vs_reference, the root mean square of the linear
                         difference (render minus reference) over all pixels and channels, against a linear EXR
                         written by --exr with the same view and size
-  --gpu                 map: draw on the GPU (needs --biome; not with --shade or --biome-colours), prints
+  --gpu                 map: draw on the GPU (needs --biome; not with --biome-colours), prints
                         gpu_upload_ms, gpu_draw_ms and the image checksum
   --gpu                 render: draw on the GPU; --mode albedo with --samples 1 (column tints and see-through
                         surfaces as on the CPU), prints gpu_upload_ms, gpu_render_ms and the checksum;
                         --mode path with all its options (aimed emitter rays as on the CPU unless --no-aim), finished on the CPU, prints
                         also samples_per_second and batches
   --compare             map, with --gpu: also draw on the CPU; prints compared, off (pixels with a byte
-                        that differs), max_diff and writes <out stem>-diff.png when some differ
+                        that differs), max_diff, off_over_1 (pixels off by more than 1) and writes <out stem>-diff.png when some differ
   --compare             render, with --gpu: also render on the CPU. Albedo: print how many pixels differ (a channel
                         off by more than 2) and write <out stem>-diff.png (the CPU image dimmed; red: differs where
                         the GPU found a see-through surface, yellow: differs elsewhere). Path: print mean_ratio (GPU
@@ -2233,9 +2233,6 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
         return Err("--biome-colours goes with neither --shade nor --pixels-per-block".to_string());
     }
     let gpu = if opts.gpu {
-        if opts.shade {
-            return Err("map --gpu does not draw --shade yet (shading comes later)".to_string());
-        }
         if opts.biome_colours {
             return Err("map --gpu does not draw --biome-colours".to_string());
         }

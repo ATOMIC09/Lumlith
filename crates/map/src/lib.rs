@@ -21,15 +21,15 @@ pub use draw::{
     flag_columns, from_linear, palette_looks, palette_tops, region_shaded_colours,
     region_tinted_colours, to_linear,
 };
-pub use flat::{FlatMap, FlatRequest, draw_flat, draw_flat_visit, load_flat_regions};
+pub use flat::{FlatMap, FlatRequest, LoadedRegion, draw_flat, draw_flat_visit, load_flat_regions};
 pub use icon_cache::{Cached, Hasher, ICON_MAKER_VERSION, IconCache, IconKind, icon_key};
 pub use scan::{
     BiomeGrid, BiomeSource, Layer, MapModels, NO_BIOME, PaletteEntry, RegionColumns, ScanStart,
     ScanStats, regions_of, scan_region, with_threads,
 };
 pub use shade::{
-    HALO, HeightGrid, NO_HEIGHT, ShadeOptions, column_height, has_height, region_heights,
-    water_colour_factor, water_texel,
+    HALO, HeightGrid, NO_HEIGHT, SHADOW, ShadeOptions, ShadowRay, column_height, has_height,
+    height_step, region_heights, shadow_ray, slope_factor, water_colour_factor, water_texel,
 };
 pub use table::{Class, ClassTable, Look};
 pub use tint_grid::{TINT_HALO, region_tints};

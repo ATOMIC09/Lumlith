@@ -21,7 +21,41 @@ const SHADOW_BLOCKS: f32 = 32.0;
 /// The horizontal step along the sun ray, in blocks.
 const SHADOW_STEP: f32 = 0.5;
 /// What a shadow multiplies the light by.
-const SHADOW: f32 = 0.55;
+pub const SHADOW: f32 = 0.55;
+
+/// The constants of the shadow test that depend only on the sun, made once in f64 and cast to f32
+/// where [`HeightGrid::factor`] does its own arithmetic in f32. Another drawer (the GPU) takes
+/// them from here, so that it decides every shadow step as the CPU does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShadowRay {
+    /// The horizontal unit vector towards the sun: x (east).
+    pub ux: f32,
+    /// The horizontal unit vector towards the sun: z (south).
+    pub uz: f32,
+    /// The height the ray gains per block of horizontal distance.
+    pub rise: f32,
+    /// False when the sun is straight above (no horizontal direction): nothing is shadowed.
+    pub active: bool,
+}
+
+/// The shadow-test constants of `sun`.
+pub fn shadow_ray(sun: [f64; 3]) -> ShadowRay {
+    let sxz = (sun[0] * sun[0] + sun[2] * sun[2]).sqrt();
+    if sxz < 1e-9 {
+        return ShadowRay {
+            ux: 0.0,
+            uz: 0.0,
+            rise: 0.0,
+            active: false,
+        };
+    }
+    ShadowRay {
+        ux: (sun[0] / sxz) as f32,
+        uz: (sun[2] / sxz) as f32,
+        rise: (sun[1] / sxz) as f32,
+        active: true,
+    }
+}
 
 /// How the map is shaded.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -130,6 +164,16 @@ impl HeightGrid {
         grid
     }
 
+    /// The heights of the grid, row by row from the north-west column, x fastest.
+    pub fn values(&self) -> &[f32] {
+        &self.data
+    }
+
+    /// The largest height in the grid ([`NO_HEIGHT`] when it has none).
+    pub fn max_height(&self) -> f32 {
+        self.max
+    }
+
     /// Sets the height of the column (x, z); ignored outside the grid.
     pub fn set(&mut self, x: i32, z: i32, height: f32) {
         let (gx, gz) = (x - self.x0, z - self.z0);
@@ -167,27 +211,25 @@ impl HeightGrid {
 
     /// The factor from the tilt of the column against its west and north neighbours.
     fn slope(&self, sun: [f64; 3], x: i32, z: i32, h: f32) -> f32 {
-        // A step of more than a block is a cliff, not a slope.
-        let diff = |other: f32| {
-            let d = h - other;
-            if d.abs() > 1.0 { 0.0 } else { f64::from(d) }
-        };
-        let dx = diff(self.get(x - 1, z));
-        let dz = diff(self.get(x, z - 1));
-        let len = (dx * dx + 1.0 + dz * dz).sqrt();
-        let dot = (-dx * sun[0] + sun[1] - dz * sun[2]) / len;
-        (1.0 + 0.6 * (dot / sun[1] - 1.0)).clamp(0.75, 1.25) as f32
+        slope_factor(
+            sun,
+            height_step(h, self.get(x - 1, z)),
+            height_step(h, self.get(x, z - 1)),
+        )
     }
 
     /// True when a column towards the sun is higher than the ray from the point at the height
     /// of its column.
     fn shadowed(&self, sun: [f64; 3], px: f64, pz: f64, h: f32) -> bool {
-        let sxz = (sun[0] * sun[0] + sun[2] * sun[2]).sqrt();
-        if sxz < 1e-9 {
+        let ShadowRay {
+            ux,
+            uz,
+            rise,
+            active,
+        } = shadow_ray(sun);
+        if !active {
             return false;
         }
-        let (ux, uz) = ((sun[0] / sxz) as f32, (sun[2] / sxz) as f32);
-        let rise = (sun[1] / sxz) as f32;
         let (px, pz) = (px as f32, pz as f32);
         let start = h + 0.01;
         let steps = (SHADOW_BLOCKS / SHADOW_STEP) as usize;
@@ -204,6 +246,23 @@ impl HeightGrid {
         }
         false
     }
+}
+
+/// The step from a neighbour `other` up to a column of height `h` as the slope sees it: a step of
+/// more than a block is a cliff, not a slope, and counts as 0.
+pub fn height_step(h: f32, other: f32) -> f32 {
+    let d = h - other;
+    if d.abs() > 1.0 { 0.0 } else { d }
+}
+
+/// The slope factor of a column whose steps up from its west and north neighbours are `dx` and
+/// `dz` (see [`height_step`]), against `sun`: 1 on flat ground, clamped to 0.75 to 1.25. It
+/// depends on the two steps only, so another drawer can tabulate it for the steps it meets.
+pub fn slope_factor(sun: [f64; 3], dx: f32, dz: f32) -> f32 {
+    let (dx, dz) = (f64::from(dx), f64::from(dz));
+    let len = (dx * dx + 1.0 + dz * dz).sqrt();
+    let dot = (-dx * sun[0] + sun[1] - dz * sun[2]) / len;
+    (1.0 + 0.6 * (dot / sun[1] - 1.0)).clamp(0.75, 1.25) as f32
 }
 
 /// The share of light a water layer of depth `d` (1 to 8) keeps: the colour factor.

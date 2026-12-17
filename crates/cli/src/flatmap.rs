@@ -33,7 +33,7 @@ pub struct GpuOptions {
 
 /// What to draw.
 pub struct Request {
-    /// Draw on the GPU instead of the CPU (the plain map with one tint).
+    /// Draw on the GPU instead of the CPU (the map with one tint, shaded or not).
     pub gpu: Option<GpuOptions>,
     /// `None` for the plain map.
     pub shade: Option<Shade>,
@@ -158,7 +158,7 @@ fn compare_images(
         ));
     }
     let pixels = cpu.width * cpu.height;
-    let (mut off, mut max_diff) = (0usize, 0u8);
+    let (mut off, mut off_over_1, mut max_diff) = (0usize, 0usize, 0u8);
     let mut diff = Vec::with_capacity(pixels * 3);
     for i in 0..pixels {
         let mut pixel_diff = 0u8;
@@ -171,6 +171,7 @@ fn compare_images(
         max_diff = max_diff.max(pixel_diff);
         if pixel_diff > 0 {
             off += 1;
+            off_over_1 += usize::from(pixel_diff > 1);
             diff.extend([255, 0, 0]);
         } else {
             diff.extend(
@@ -185,6 +186,7 @@ fn compare_images(
 compared {pixels}
 off {off}
 max_diff {max_diff}
+off_over_1 {off_over_1}
 ",
         cpu.draw.as_secs_f64()
     );
@@ -298,9 +300,15 @@ pub fn run(
                     &draw,
                     &mut models,
                     cache.as_ref(),
-                    &mut |columns, looks| {
+                    &mut |loaded| {
                         if scene_error.is_none() {
-                            scene_error = scene.add_region(columns, looks).err();
+                            scene_error = match loaded.grid {
+                                Some(grid) => {
+                                    scene.add_shaded_region(loaded.columns, loaded.looks, grid)
+                                }
+                                None => scene.add_region(loaded.columns, loaded.looks),
+                            }
+                            .err();
                         }
                     },
                 );
@@ -336,6 +344,7 @@ pub fn run(
                 blocks_per_pixel: request.blocks_per_pixel,
                 pixels_per_block: request.pixels_per_block,
                 empty: request.empty,
+                shade: draw.shade,
             },
             &scene,
         )?;

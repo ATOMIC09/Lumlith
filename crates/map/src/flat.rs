@@ -202,31 +202,41 @@ pub fn draw_flat(
     draw_flat_visit(source, request, models, cache, &mut |_| {})
 }
 
-/// Like [`draw_flat`], and calls `visit` with each region's columns once the region is drawn.
-pub fn draw_flat_visit(
-    source: &dyn WorldSource,
-    request: &FlatRequest,
-    models: &mut dyn MapModels,
-    cache: Option<&RegionCache>,
-    visit: &mut dyn FnMut(&RegionColumns),
-) -> Result<FlatMap, WorldError> {
-    let dim = request.dim;
-    let regions = regions_in(source, dim, request.area)?;
-    let tinted = request.column_tints && !request.biome_colours;
-    let mut classes = ClassTable::with_split(tinted);
-    let textured = request.pixels_per_block > 1;
-    if textured && request.blocks_per_pixel > 1 {
-        return Err(WorldError::Unsupported(
-            "pixels per block and blocks per pixel cannot both be above 1".to_string(),
-        ));
+/// A region the loader has ready to be drawn.
+pub struct LoadedRegion<'a> {
+    /// The region's columns.
+    pub columns: &'a RegionColumns,
+    /// The look of each palette entry.
+    pub looks: &'a [Arc<Look>],
+    /// With shading: the heights of the region and its [`HALO`] columns around it.
+    pub grid: Option<&'a HeightGrid>,
+    /// The biome ids of the regions in and around it (only with column tints).
+    pub biome_ids: &'a BTreeMap<RegionPos, Vec<u16>>,
+}
+
+/// The size of the image of `request`, in pixels.
+fn image_size(request: &FlatRequest) -> (usize, usize) {
+    let w = (request.area[2] - request.area[0]).max(0) as usize;
+    let h = (request.area[3] - request.area[1]).max(0) as usize;
+    if request.pixels_per_block > 1 {
+        (w * request.pixels_per_block, h * request.pixels_per_block)
+    } else {
+        (
+            w.div_ceil(request.blocks_per_pixel),
+            h.div_ceil(request.blocks_per_pixel),
+        )
     }
-    let mut out = FlatMap {
-        width: 0,
-        height: 0,
+}
+
+/// A map with no pixels, no counts and no times.
+fn blank_map(regions: usize, (width, height): (usize, usize)) -> FlatMap {
+    FlatMap {
+        width,
+        height,
         rgb: Vec::new(),
         alpha: Vec::new(),
         empty_columns: 0,
-        regions: regions.len(),
+        regions,
         scanned: 0,
         loaded: 0,
         chunks: 0,
@@ -242,13 +252,33 @@ pub fn draw_flat_visit(
         draw: Duration::ZERO,
         shade: Duration::ZERO,
         biome_columns: Vec::new(),
-    };
+    }
+}
+
+/// Like [`draw_flat`], and calls `visit` with each region's columns once the region is drawn.
+pub fn draw_flat_visit(
+    source: &dyn WorldSource,
+    request: &FlatRequest,
+    models: &mut dyn MapModels,
+    cache: Option<&RegionCache>,
+    visit: &mut dyn FnMut(&RegionColumns),
+) -> Result<FlatMap, WorldError> {
+    let dim = request.dim;
+    let tinted = request.column_tints && !request.biome_colours;
+    let textured = request.pixels_per_block > 1;
+    if textured && request.blocks_per_pixel > 1 {
+        return Err(WorldError::Unsupported(
+            "pixels per block and blocks per pixel cannot both be above 1".to_string(),
+        ));
+    }
     if request.biome_colours {
+        let regions = regions_in(source, dim, request.area)?;
         if textured || request.shade.is_some() {
             return Err(WorldError::Unsupported(
                 "biome colours go with neither textures nor shading".to_string(),
             ));
         }
+        let out = blank_map(regions.len(), (0, 0));
         return draw_biomes(source, request, models, cache, &regions, out);
     }
     let canvas = if textured {
@@ -257,14 +287,98 @@ pub fn draw_flat_visit(
         Canvas::new(request.area, request.blocks_per_pixel)
     };
     let mut canvas = canvas.with_empty(request.empty);
+    let mut known: HashMap<u16, Option<blocks::surface::TintColours>> = HashMap::new();
+    let mut drawn = Duration::ZERO;
+    let mut out = load_regions(source, request, models, cache, &mut |loaded, models| {
+        let started = Instant::now();
+        let (columns, looks) = (loaded.columns, loaded.looks);
+        let tints =
+            tinted.then(|| region_tints(models, columns.region, loaded.biome_ids, &mut known));
+        let tints = tints.as_deref();
+        if let (Some(shade), Some(grid)) = (&request.shade, loaded.grid) {
+            if textured {
+                canvas.paint_textured_shaded(columns, looks, tints, (grid, shade));
+            } else {
+                canvas.paint_shaded(columns, looks, tints, (grid, shade));
+            }
+        } else if textured {
+            canvas.paint_textured(columns, looks, tints);
+        } else if let Some(tints) = tints {
+            canvas.paint_tinted(columns, looks, tints);
+        } else {
+            // The 1 x 1 level of each icon is one colour for the whole column.
+            let tops: Vec<Top> = looks
+                .iter()
+                .map(|l| {
+                    let top = l.levels.last().expect("an icon has levels");
+                    (top.acc[0], top.left[0])
+                })
+                .collect();
+            canvas.paint(columns, &tops);
+        }
+        drawn += started.elapsed();
+        visit(columns);
+    })?;
+    out.draw += drawn;
+    (out.width, out.height) = canvas.size();
+    let started = Instant::now();
+    (out.rgb, out.alpha) = canvas.finish_alpha();
+    out.draw += started.elapsed();
+    Ok(out)
+}
+
+/// Loads or scans the regions of `request` exactly as [`draw_flat_visit`] does (it is the same
+/// code), but draws nothing: `visit` gets each region's columns, looks and, with shading, height
+/// grid, in the order the CPU paints them, so that another drawer can paint them. The returned
+/// map has the image size and the counts and times, and no pixels. Tints per column and biome
+/// colours are not loaded this way.
+pub fn load_flat_regions(
+    source: &dyn WorldSource,
+    request: &FlatRequest,
+    models: &mut dyn MapModels,
+    cache: Option<&RegionCache>,
+    visit: &mut dyn FnMut(&LoadedRegion<'_>),
+) -> Result<FlatMap, WorldError> {
+    if request.biome_colours || request.column_tints {
+        return Err(WorldError::Unsupported(
+            "tints per column and biome colours cannot be loaded for another drawer".to_string(),
+        ));
+    }
+    load_regions(source, request, models, cache, &mut |l, _| visit(l))
+}
+
+/// The one region loader of the flat map: with shading or tints, the regions around the area are
+/// read first (for the heights and the biomes); then every region of the area is loaded, from
+/// the cache or by a scan, and handed to `visit` in paint order. A kept region is not read twice.
+fn load_regions(
+    source: &dyn WorldSource,
+    request: &FlatRequest,
+    models: &mut dyn MapModels,
+    cache: Option<&RegionCache>,
+    visit: &mut dyn FnMut(&LoadedRegion<'_>, &dyn MapModels),
+) -> Result<FlatMap, WorldError> {
+    let dim = request.dim;
+    let regions = regions_in(source, dim, request.area)?;
+    let tinted = request.column_tints && !request.biome_colours;
+    let mut classes = ClassTable::with_split(tinted);
+    if request.pixels_per_block > 1 && request.blocks_per_pixel > 1 {
+        return Err(WorldError::Unsupported(
+            "pixels per block and blocks per pixel cannot both be above 1".to_string(),
+        ));
+    }
+    if request.biome_colours {
+        return Err(WorldError::Unsupported(
+            "biome colours are not loaded by region".to_string(),
+        ));
+    }
+    let mut out = blank_map(regions.len(), image_size(request));
     // Columns of the area that have layers; the rest of the area is empty.
     let mut filled_columns = 0u64;
     // Heights of every region that touches the area and its halo, for slopes and shadows.
     let mut heights: BTreeMap<RegionPos, Vec<f32>> = BTreeMap::new();
     // The biome ids of every region that touches the area and its halo, for the tints.
     let mut biome_ids: BTreeMap<RegionPos, Vec<u16>> = BTreeMap::new();
-    let mut known: HashMap<u16, Option<blocks::surface::TintColours>> = HashMap::new();
-    // A drawn region is kept, so that it is not read or scanned twice.
+    // A loaded region is kept, so that it is not read or scanned twice.
     let mut kept: BTreeMap<RegionPos, (RegionColumns, Vec<Arc<Look>>)> = BTreeMap::new();
     if request.shade.is_some() || tinted {
         let started = Instant::now();
@@ -400,31 +514,20 @@ pub fn draw_flat_visit(
                 (columns, looks)
             };
             let started = Instant::now();
-            let tints = tinted.then(|| region_tints(&*models, r, &biome_ids, &mut known));
-            let tints = tints.as_deref();
-            if let Some(shade) = &request.shade {
-                let grid = HeightGrid::around(r, &heights);
-                if textured {
-                    canvas.paint_textured_shaded(&columns, &looks, tints, (&grid, shade));
-                } else {
-                    canvas.paint_shaded(&columns, &looks, tints, (&grid, shade));
-                }
-            } else if textured {
-                canvas.paint_textured(&columns, &looks, tints);
-            } else if let Some(tints) = tints {
-                canvas.paint_tinted(&columns, &looks, tints);
-            } else {
-                // The 1 x 1 level of each icon is one colour for the whole column.
-                let tops: Vec<Top> = looks
-                    .iter()
-                    .map(|l| {
-                        let top = l.levels.last().expect("an icon has levels");
-                        (top.acc[0], top.left[0])
-                    })
-                    .collect();
-                canvas.paint(&columns, &tops);
-            }
-            out.draw += started.elapsed();
+            let grid = request
+                .shade
+                .as_ref()
+                .map(|_| HeightGrid::around(r, &heights));
+            out.shade += started.elapsed();
+            visit(
+                &LoadedRegion {
+                    columns: &columns,
+                    looks: &looks,
+                    grid: grid.as_ref(),
+                    biome_ids: &biome_ids,
+                },
+                &*models,
+            );
             out.chunks += columns.stats.chunks;
             out.columns += columns.stats.columns;
             filled_columns += filled_in_area(&columns, request.area);
@@ -432,112 +535,6 @@ pub fn draw_flat_visit(
             out.fallback_columns += f;
             out.tilted_columns += t;
             out.columns_checksum = fnv(out.columns_checksum, &columns.checksum().to_le_bytes());
-            visit(&columns);
-        }
-    }
-    (out.width, out.height) = canvas.size();
-    let started = Instant::now();
-    (out.rgb, out.alpha) = canvas.finish_alpha();
-    let [a, b, c, d] = request.area;
-    out.empty_columns = (c - a) as u64 * (d - b) as u64 - filled_columns;
-    out.draw += started.elapsed();
-    Ok(out)
-}
-
-/// Loads or scans the regions of the plain map (no shading, tints or biome colours) as
-/// [`draw_flat_visit`] does, but draws nothing: `visit` gets each region's columns and looks, in
-/// the order the CPU paints them, so that another drawer can paint them. The returned map has the
-/// image size and the counts and times, and no pixels.
-pub fn load_flat_regions(
-    source: &dyn WorldSource,
-    request: &FlatRequest,
-    models: &mut dyn MapModels,
-    cache: Option<&RegionCache>,
-    visit: &mut dyn FnMut(&RegionColumns, &[Arc<Look>]),
-) -> Result<FlatMap, WorldError> {
-    if request.shade.is_some() || request.biome_colours || request.column_tints {
-        return Err(WorldError::Unsupported(
-            "only the plain map can be loaded for another drawer".to_string(),
-        ));
-    }
-    let dim = request.dim;
-    let regions = regions_in(source, dim, request.area)?;
-    let mut classes = ClassTable::new();
-    let canvas = if request.pixels_per_block > 1 {
-        Canvas::textured(request.area, request.pixels_per_block)
-    } else {
-        Canvas::new(request.area, request.blocks_per_pixel)
-    };
-    let (width, height) = canvas.size();
-    let mut out = FlatMap {
-        width,
-        height,
-        rgb: Vec::new(),
-        alpha: Vec::new(),
-        empty_columns: 0,
-        regions: regions.len(),
-        scanned: 0,
-        loaded: 0,
-        chunks: 0,
-        cache_bytes: 0,
-        columns_checksum: 0xcbf2_9ce4_8422_2325,
-        columns: 0,
-        fallback_columns: 0,
-        tilted_columns: 0,
-        scan: Duration::ZERO,
-        load: Duration::ZERO,
-        reads: 0,
-        resolve: Duration::ZERO,
-        draw: Duration::ZERO,
-        shade: Duration::ZERO,
-        biome_columns: Vec::new(),
-    };
-    let mut filled_columns = 0u64;
-    for batch in regions.chunks(BATCH) {
-        let started = Instant::now();
-        let loaded: Vec<Option<(RegionColumns, u64)>> = batch
-            .par_iter()
-            .map(|&r| cache.and_then(|c| c.load(dim, r)))
-            .collect();
-        out.reads += loaded.iter().flatten().count() as u64;
-        out.load += started.elapsed();
-        for (&r, hit) in batch.iter().zip(loaded) {
-            let columns = match hit {
-                Some((columns, bytes)) => {
-                    out.loaded += 1;
-                    out.cache_bytes += bytes;
-                    columns
-                }
-                None => {
-                    let started = Instant::now();
-                    let columns =
-                        scan_region(source, dim, request.start, r.x, r.z, models, &mut classes)?;
-                    out.scan += started.elapsed();
-                    out.scanned += 1;
-                    if let Some(c) = cache {
-                        out.cache_bytes += c
-                            .store(dim, &columns)
-                            .map_err(|e| WorldError::Unsupported(format!("cache: {e}")))?;
-                    }
-                    columns
-                }
-            };
-            let started = Instant::now();
-            let looks = palette_looks(
-                &mut classes,
-                models,
-                &columns.palette,
-                &mut ScanStats::default(),
-            )?;
-            out.resolve += started.elapsed();
-            out.chunks += columns.stats.chunks;
-            out.columns += columns.stats.columns;
-            filled_columns += filled_in_area(&columns, request.area);
-            let (f, t) = flag_columns(&columns, &looks, request.area);
-            out.fallback_columns += f;
-            out.tilted_columns += t;
-            out.columns_checksum = fnv(out.columns_checksum, &columns.checksum().to_le_bytes());
-            visit(&columns, &looks);
         }
     }
     let [a, b, c, d] = request.area;
