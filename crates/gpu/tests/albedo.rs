@@ -1,7 +1,7 @@
 //! The GPU albedo image against the CPU tracer on a small synthetic scene.
 
 use blocks::atlas::{Atlas, AtlasBuilder};
-use blocks::surface::TintColours;
+use blocks::surface::{ColumnTint, ColumnTints, TintColours};
 use blocks::{
     Context, Face, Family, Material, Medium, Model, ModelFace, Opacity, Part, Registry, Rgb, Shape,
     Tint, cross, model_of,
@@ -257,12 +257,39 @@ fn camera(eye: [f64; 3], yaw: f64, pitch: f64, ortho: Option<f64>) -> Camera {
     }
 }
 
+/// Column tints for x below 12 only (the columns from x = 12 keep their compiled colours), with a
+/// different grass, foliage, dry foliage and water colour and water coverage per column.
+fn column_tints() -> ColumnTints {
+    let base = ColumnTint::of(&TintColours::default());
+    let mut columns = Vec::new();
+    for z in 0..16u32 {
+        for x in 0..12u32 {
+            let k = (x * 7 + z * 13) as u8;
+            let mut c = base;
+            c.grass = [k.wrapping_mul(5), 200u8.wrapping_sub(k), 40 + x as u8 * 9];
+            c.foliage = [30 + z as u8 * 8, k.wrapping_mul(3), 90];
+            c.dry_foliage = [200, 120u8.wrapping_add(k), z as u8 * 15];
+            c.water = [20 + x as u8 * 6, 80, 200u8.wrapping_sub(z as u8 * 9)];
+            c.water_coverage = 0.3 + 0.05 * ((x + z) % 12) as f32;
+            columns.push(c);
+        }
+    }
+    ColumnTints {
+        origin_x: 0,
+        origin_z: 0,
+        width: 12,
+        depth: 16,
+        columns,
+    }
+}
+
 #[test]
 fn the_gpu_albedo_matches_the_cpu() {
     let _guard = gpu::test_lock();
     let (scene, registry) = scene_and_registry();
     let atlas = atlas();
-    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default())
+        .with_column_tints(column_tints());
     let packed = tracer.pack().unwrap();
     let device = match gpu::Gpu::open(None) {
         Ok(g) => g,
@@ -280,20 +307,28 @@ fn the_gpu_albedo_matches_the_cpu() {
         camera([2.0, 5.0, -8.0], 20.0, 10.0, None),
         camera([8.037, 30.0, 8.011], 180.0, 90.0, Some(23.7)),
         camera([1.013, 1.52, 7.007], 3.0, 2.0, None),
+        // Through the glass body and the water onto the floor, and across the tint grid's edge.
+        camera([5.013, 6.0, 0.507], 1.0, 35.0, None),
+        camera([2.013, 5.0, 1.011], -8.0, 40.0, None),
+        camera([12.5, 3.0, -6.0], 0.0, 20.0, None),
     ];
+    let mut see_total = 0;
     for (i, cam) in views.iter().enumerate() {
         let cpu = trace::render(&tracer, cam, &Settings::default()).unwrap();
         let params = gpu::CameraParams::new(cam, on_gpu.box_min());
         let out = gpu::render_albedo(&on_gpu, &params).unwrap();
         assert_eq!((out.width, out.height), (cam.width, cam.height));
-        let (mut off_other, mut non_sky) = (0, 0);
+        let (mut off, mut non_sky) = (0, 0);
         for p in 0..(cam.width * cam.height) as usize {
             let (a, b) = (&cpu.image.rgb[p * 3..p * 3 + 3], &out.rgb[p * 3..p * 3 + 3]);
             non_sky += usize::from(a != trace::SKY);
-            let off = a.iter().zip(b).any(|(x, y)| x.abs_diff(*y) > 2);
-            off_other += usize::from(off && !out.see_through[p]);
+            let differs = a.iter().zip(b).any(|(x, y)| x.abs_diff(*y) > 2);
+            off += usize::from(differs);
+            see_total += usize::from(out.see_through[p]);
         }
         assert!(non_sky > 1000, "view {i} shows too little: {non_sky}");
-        assert_eq!(off_other, 0, "view {i}");
+        // Every pixel, see-through ones too, equals the CPU's.
+        assert_eq!(off, 0, "view {i}");
     }
+    assert!(see_total > 500, "too few see-through pixels: {see_total}");
 }

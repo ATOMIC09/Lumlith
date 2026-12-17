@@ -102,8 +102,8 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
   --adapter <text>      gpu-info, gpu-test, render --gpu: the GPU whose name contains the text (default: the best real GPU)
                         gpu-test: runs a compute shader, compares its image with the CPU's, writes a PNG
                         (default size 512x256, default out/gpu-test.png) and prints both checksums
-  --gpu                 render: draw on the GPU; for now only --mode albedo, --samples 1 and --biome <name> (column
-                        tints come later); prints gpu_upload_ms, gpu_render_ms and the checksum
+  --gpu                 render: draw on the GPU; for now only --mode albedo and --samples 1 (column tints and see-through
+                        surfaces as on the CPU); prints gpu_upload_ms, gpu_render_ms and the checksum
   --compare             render, with --gpu: also render on the CPU, print how many pixels differ (a channel off by more
                         than 2) and write <out stem>-diff.png (the CPU image dimmed; red: differs where the GPU found
                         a see-through surface, yellow: differs elsewhere)

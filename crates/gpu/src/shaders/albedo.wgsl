@@ -1,6 +1,6 @@
-// Albedo image: one ray per pixel centre, first hit only. A port of the CPU tracer in
+// Albedo image: one ray per pixel centre, followed through see-through surfaces. A port of the CPU tracer in
 // `crates/trace/src/walk.rs` (and the shape and texel rules of `crates/blocks/src/surface.rs`);
-// every function names its CPU original. The words layout is documented at the top of
+// and of `crates/trace/src/render.rs` (`accumulate`, `shoot`); every function names its CPU original. The words layout is documented at the top of
 // `crates/trace/src/pack.rs`. All maths is f32; coordinates are relative to the scene box minimum.
 
 struct CameraU {
@@ -38,6 +38,9 @@ const FACE_WORDS: u32 = 12u;
 const MAX_BRICK_STEPS: u32 = 8192u;
 const MAX_CELL_STEPS: u32 = 64u;
 const MAX_SURFACES: u32 = 256u;
+// `MAX_PARTIAL` in walk.rs.
+const MAX_PARTIAL: u32 = 16u;
+const NO_PART: u32 = 0xffffffffu;
 
 // Section offsets and scene header, read once per invocation.
 var<private> o_top: u32;
@@ -47,6 +50,13 @@ var<private> o_parts: u32;
 var<private> o_faces: u32;
 var<private> g_size: vec3<i32>;
 var<private> g_grid: vec3<i32>;
+// The box minimum in blocks, and the offset of the column tints section.
+var<private> g_min: vec3<i32>;
+var<private> o_cols: u32;
+// The part the ray ignores (`Ray::skip`), when `g_skip_on`.
+var<private> g_skip_on: bool = false;
+var<private> g_skip_cell: vec3<i32>;
+var<private> g_skip_part: u32;
 // How many faces the same-medium rule has skipped (Ray::skipped).
 var<private> skipped: u32 = 0u;
 
@@ -57,8 +67,10 @@ fn init_tables() {
     n_models = words[7u] / 2u;
     o_parts = words[8u];
     o_faces = words[10u];
+    o_cols = words[12u];
     g_size = vec3<i32>(i32(words[o_scene]), i32(words[o_scene + 1u]), i32(words[o_scene + 2u]));
     g_grid = vec3<i32>(i32(words[o_scene + 3u]), i32(words[o_scene + 4u]), i32(words[o_scene + 5u]));
+    g_min = vec3<i32>(bitcast<i32>(words[o_scene + 6u]), bitcast<i32>(words[o_scene + 7u]), bitcast<i32>(words[o_scene + 8u]));
 }
 
 fn pf(base: u32, k: u32) -> f32 {
@@ -249,12 +261,13 @@ fn within(v: f32) -> bool {
 
 // `nearest`: the nearest surface of the model with parts `first` to `first + count`, strictly
 // after (`after_t`, `after_i`) and within the segment of `length`.
-fn nearest(first: u32, count: u32, o: vec3<f32>, d: vec3<f32>, length: f32, after_t: f32, after_i: u32) -> Candidate {
+fn nearest(first: u32, count: u32, o: vec3<f32>, d: vec3<f32>, length: f32, after_t: f32, after_i: u32, skip_part: u32) -> Candidate {
     var best = Candidate(false, 0.0, 0u, 0u, 0u, -1, vec2<f32>(0.0));
     g_after_t = after_t;
     g_after_i = after_i;
     g_length = length;
     for (var pi = 0u; pi < count; pi++) {
+        if pi == skip_part { continue; }
         let part = o_parts + (first + pi) * PART_WORDS;
         let base = pi * 6u;
         let shape = words[part];
@@ -336,7 +349,7 @@ fn nearest(first: u32, count: u32, o: vec3<f32>, d: vec3<f32>, length: f32, afte
     return best;
 }
 
-// ---- Colour: `Tracer::colour_of` (no column tints yet)
+// ---- Colour: `Tracer::colour` and `colour_of`
 
 struct Surface {
     ok: bool,
@@ -363,18 +376,38 @@ fn texel_index(uv: vec4<f32>, u: f32, v: f32, width: u32, height: u32) -> vec2<u
     return vec2<u32>(min(u32(fx), width - 1u), min(u32(fy), side_h - 1u));
 }
 
-// `Tracer::colour` and `colour_of`, `texel_alpha` and `texel_colour`.
-fn colour(face: u32, part: u32, position: vec2<f32>) -> Surface {
+// `Tracer::colour` and `colour_of`, `texel_alpha` and `texel_colour`; `cell` is relative to the box.
+fn colour(face: u32, part: u32, position: vec2<f32>, cell: vec3<i32>) -> Surface {
     if words[face] == NO_TEXTURE {
         return Surface(true, MAGENTA, 1.0);
     }
     let opacity = words[part + 1u];
-    let coverage_k = pf(part, 4u);
+    var coverage_k = pf(part, 4u);
     let tw = words[face + 2u];
     let th = words[face + 3u];
     let uv = vec4<f32>(pf(face, 4u), pf(face, 5u), pf(face, 6u), pf(face, 7u));
     let overlay = words[face + 9u] != 0u;
-    let tint_word = words[face + 10u];
+    var tint_word = words[face + 10u];
+    // With a column grid the tint and the water coverage come from the cell's column
+    // (`ColumnTints::at` and `ColumnTint::colour`); outside the grid the compiled colour stays.
+    if words[o_cols] != 0u {
+        let dx = g_min.x + cell.x - bitcast<i32>(words[o_cols + 1u]);
+        let dz = g_min.z + cell.z - bitcast<i32>(words[o_cols + 2u]);
+        let cw = i32(words[o_cols + 3u]);
+        let cd = i32(words[o_cols + 4u]);
+        if dx >= 0 && dz >= 0 && dx < cw && dz < cd {
+            let col = o_cols + 5u + u32(dz * cw + dx) * 5u;
+            // The tint kinds that vary: 1 grass, 2 foliage, 5 dry foliage, 6 water.
+            let kind = words[face + 11u];
+            if kind == 1u { tint_word = words[col]; }
+            else if kind == 2u { tint_word = words[col + 1u]; }
+            else if kind == 5u { tint_word = words[col + 2u]; }
+            else if kind == 6u { tint_word = words[col + 3u]; }
+            if words[part + 2u] == 1u {
+                coverage_k = clamp(pf(col, 4u), 0.0, 1.0);
+            }
+        }
+    }
     let r = unrotate(position.x, position.y, words[face + 8u]);
     let xy = texel_index(uv, r.x, r.y, tw, th);
     let texel = vec4<u32>(round(textureLoad(atlas, vec2<i32>(i32(words[face] + xy.x), i32(words[face + 1u] + xy.y)), 0) * 255.0));
@@ -388,7 +421,8 @@ fn colour(face: u32, part: u32, position: vec2<f32>) -> Surface {
     }
     var coverage = 1.0;
     if opacity == 2u {
-        coverage = f32(alpha) / 255.0 * coverage_k;
+        // Alpha 255 is exactly 1: GPU division is not exact, and the walk tests coverage >= 1.
+        coverage = select(f32(alpha) / 255.0, 1.0, alpha == 255u) * coverage_k;
     } else if alpha < ALPHA_CUT {
         coverage = 0.0;
     }
@@ -472,6 +506,15 @@ struct Hit {
     found: bool,
     rgb: u32,
     coverage: f32,
+    // The distance from the ray origin, in blocks (`Hit::t`).
+    t: f32,
+    // The cell and the part within its model (`Hit::spot`).
+    cell: vec3<i32>,
+    part: u32,
+}
+
+fn no_hit() -> Hit {
+    return Hit(false, 0u, 0.0, 0.0, vec3<i32>(0), 0u);
 }
 
 // `Tracer::hit_cell`: the ray's segment from `t_in` to `t_out` inside `cell` against the model
@@ -484,9 +527,13 @@ fn hit_cell(m: u32, id: u32, cell: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: 
     let length = (t_out - t_in) * 16.0;
     var after_t = -FAR;
     var after_i = 0u;
+    var skip_part = NO_PART;
+    if g_skip_on && all(g_skip_cell == cell) {
+        skip_part = g_skip_part;
+    }
     // Take the nearest surface after the last skipped one, until one is solid.
     for (var guard = 0u; guard < MAX_SURFACES; guard++) {
-        let cand = nearest(first, count, local_o, d, length, after_t, after_i);
+        let cand = nearest(first, count, local_o, d, length, after_t, after_i, skip_part);
         if !cand.found { break; }
         let part = cand.part;
         if cand.box_face >= 0 && words[part + 1u] == 2u {
@@ -508,14 +555,14 @@ fn hit_cell(m: u32, id: u32, cell: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: 
                 }
             }
         }
-        let s = colour(cand.face, part, cand.position);
+        let s = colour(cand.face, part, cand.position, cell);
         if s.ok {
-            return Hit(true, s.rgb, s.coverage);
+            return Hit(true, s.rgb, s.coverage, t_in + cand.t / 16.0, cell, cand.index / 6u);
         }
         after_t = cand.t;
         after_i = cand.index;
     }
-    return Hit(false, 0u, 0.0);
+    return no_hit();
 }
 
 struct Dda {
@@ -587,7 +634,7 @@ fn walk_brick(entry: u32, at: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, 
         }
         c_in = c_out;
     }
-    return Hit(false, 0u, 0.0);
+    return no_hit();
 }
 
 // `clip`: the part of the ray inside the box; ok is false when it misses.
@@ -627,7 +674,7 @@ fn clip(o: vec3<f32>, d: vec3<f32>, size: vec3<f32>) -> Clip {
 fn trace_counting(o: vec3<f32>, d: vec3<f32>) -> Hit {
     let cl = clip(o, d, vec3<f32>(g_size));
     if !cl.ok {
-        return Hit(false, 0u, 0.0);
+        return no_hit();
     }
     var bricks = dda_new(o, d, cl.t0, 8.0, vec3<i32>(0), g_grid);
     var t_in = cl.t0;
@@ -644,7 +691,73 @@ fn trace_counting(o: vec3<f32>, d: vec3<f32>) -> Hit {
         }
         t_in = t_out;
     }
-    return Hit(false, 0u, 0.0);
+    return no_hit();
+}
+
+// `add` in render.rs: `weight` times the colour `rgb` added to `acc`.
+fn add(acc: ptr<function, vec3<f32>>, weight: f32, rgb: u32) {
+    let c = vec3<f32>(f32(rgb & 255u), f32((rgb >> 8u) & 255u), f32((rgb >> 16u) & 255u));
+    *acc = *acc + weight * c;
+}
+
+// Rust's `f32::round` (halves away from zero), which WGSL's `round` is not (it goes to even).
+fn round_half_up(c: f32) -> f32 {
+    let f = floor(c);
+    return f + select(0.0, 1.0, c - f >= 0.5);
+}
+
+// `sky_rounded` in render.rs: an accumulated colour rounded to bytes, packed.
+fn sky_rounded(acc: vec3<f32>) -> u32 {
+    let r = vec3<u32>(clamp(vec3<f32>(round_half_up(acc.x), round_half_up(acc.y), round_half_up(acc.z)), vec3<f32>(0.0), vec3<f32>(255.0)));
+    return r.x | (r.y << 8u) | (r.z << 16u);
+}
+
+struct Shot {
+    rgb: u32,
+    // The ray met a partial surface or skipped a same-medium face (`Shot::see_through`).
+    see: bool,
+}
+
+// `accumulate` and `shoot` in render.rs: the surfaces a ray meets front to back, each adding its
+// coverage of what is left, until a full-coverage surface, `MAX_PARTIAL` partial ones or the end of
+// the box; what is left is `SKY`.
+fn shoot(start: vec3<f32>, dir: vec3<f32>) -> Shot {
+    g_skip_on = false;
+    let first = trace_counting(start, dir);
+    var acc = vec3<f32>(0.0);
+    var left = 1.0;
+    var partial = false;
+    if first.found && first.coverage >= 1.0 {
+        // The ordinary case, with no see-through surface: the first surface's colour.
+        add(&acc, 1.0, first.rgb);
+        left = 0.0;
+    } else if first.found {
+        partial = true;
+        var origin = start;
+        var hit = first;
+        var crossed = 0u;
+        loop {
+            if !hit.found { break; }
+            if hit.coverage >= 1.0 {
+                add(&acc, left, hit.rgb);
+                left = 0.0;
+                break;
+            }
+            let w = hit.coverage * left;
+            add(&acc, w, hit.rgb);
+            left -= w;
+            crossed += 1u;
+            if crossed == MAX_PARTIAL { break; }
+            // The restart: a new origin at the hit, ignoring the part that was hit.
+            origin = origin + dir * hit.t;
+            g_skip_on = true;
+            g_skip_cell = hit.cell;
+            g_skip_part = hit.part;
+            hit = trace_counting(origin, dir);
+        }
+    }
+    add(&acc, left, SKY);
+    return Shot(sky_rounded(acc), partial || skipped > 0u);
 }
 
 @compute @workgroup_size(8, 8)
@@ -668,16 +781,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     } else {
         o = o + cam.right.xyz * x + cam.up.xyz * y;
     }
-    let hit = trace_counting(o, d);
-    var rgb = SKY;
-    var see = skipped > 0u;
-    if hit.found {
-        rgb = hit.rgb;
-        // A partial surface (the CPU mixes what lies behind it; T3b does too). The margin keeps
-        // alpha 255 over 255 times a coverage of 1 from rounding below 1.
-        if hit.coverage < 0.9999 {
-            see = true;
-        }
-    }
-    pixels[gid.y * cam.size.x + gid.x] = rgb | select(0u, 1u << 24u, see);
+    let c = shoot(o, d);
+    pixels[gid.y * cam.size.x + gid.x] = c.rgb | select(0u, 1u << 24u, c.see);
 }
