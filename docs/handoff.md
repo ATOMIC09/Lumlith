@@ -78,11 +78,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M5 research done (decision 102): `docs/research/m5-gpu.md`; tasks M5 T1 to T9 proposed in `docs/plan.md`, awaiting the user's go. Open for the user: the albedo bar.
 - M4 T10 done (decision 104): `map --empty black|transparent|grey`, default black. **M4 is accepted (decision 103).**
 - Run mode (decision 103): M5 T1 to T9 without stops between tasks, then an M6 start prompt; at most two follow-ups per missed bar, then stop and ask.
+- M5 T1 done (decision 105): crate `gpu`, `chunkray gpu-info`, `gpu-test` (GPU bytes equal the CPU's on the RTX 3070 and the Intel UHD 770).
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M5 T1 (crate `gpu`, `gpu-info`)**, then T2 to T9 in order (plan.md, M5 tasks), without stops (decision 103). The M5 research prompt below is done; kept for reference, started in a new session with this prompt:
+**M5 T2 (tables as words)**, then T3a to T9 in order (plan.md, M5 tasks), without stops (decision 103). The M5 research prompt below is done; kept for reference, started in a new session with this prompt:
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M4 section and M5 starting points),
