@@ -80,11 +80,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - Run mode (decision 103): M5 T1 to T9 without stops between tasks, then an M6 start prompt; at most two follow-ups per missed bar, then stop and ask.
 - M5 T1 done (decision 105): crate `gpu`, `chunkray gpu-info`, `gpu-test` (GPU bytes equal the CPU's on the RTX 3070 and the Intel UHD 770).
 - M5 T2 done (decision 106): `trace::pack`, `scene --words`; big-town 1024 box fits the default limits.
+- M5 T3a done (decision 107): GPU albedo first hit, `render --gpu --compare`, off at most 0.0355% on views a to e.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M5 T3a (GPU albedo: walk and shapes)**, then T3b to T9 in order (plan.md, M5 tasks), without stops (decision 103). The M5 research prompt below is done; kept for reference, started in a new session with this prompt:
+**M5 T3b (GPU albedo: see-through and column tints)**, then T4a to T9 in order (plan.md, M5 tasks), without stops (decision 103). The M5 research prompt below is done; kept for reference, started in a new session with this prompt:
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M4 section and M5 starting points),
