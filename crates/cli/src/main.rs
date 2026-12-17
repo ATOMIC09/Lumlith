@@ -42,7 +42,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -104,6 +104,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         map: 1, 2, 4, 8 or 16 (default 1); draws the textures; not with --blocks-per-pixel above 1
   --shade               map: slope shading, sun shadows (up to 32 blocks) and water darkened by depth
   --biome-colours       map: one flat colour per numeric biome id, and a table of ids, names and columns
+  --empty <mode>        map: colour of columns with no blocks and of missing chunks: black (default),
+                        grey, or transparent (the PNG gets an alpha channel)
   --no-water-depth      map, with --shade: leave the water as it is
                         map, with --shade: --sun-azimuth (default 315) and --sun-altitude (default 55) set the sun
   --top <y>             columns, map, map-check: draw as if every block above y were air (the nether
@@ -204,6 +206,8 @@ struct Options {
     no_water_depth: bool,
     /// `--biome-colours` for `map`.
     biome_colours: bool,
+    /// `--empty` for `map`.
+    empty: Option<map::Empty>,
     /// `--all` for `map-check`.
     all: bool,
     /// `--worst` for `map-check`.
@@ -445,6 +449,14 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--shade" if command == Command::Map => opts.shade = true,
             "--no-water-depth" if command == Command::Map => opts.no_water_depth = true,
             "--biome-colours" if command == Command::Map => opts.biome_colours = true,
+            "--empty" if command == Command::Map => {
+                opts.empty = Some(match *iter.next()? {
+                    "black" => map::Empty::Black,
+                    "grey" => map::Empty::Grey,
+                    "transparent" => map::Empty::Transparent,
+                    _ => return None,
+                });
+            }
             "--all" if command == Command::MapCheck => opts.all = true,
             "--worst" if command == Command::MapCheck => {
                 opts.worst = Some(iter.next()?.parse().ok()?);
@@ -1622,6 +1634,7 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
         area: opts.area,
         shade,
         biome_colours: opts.biome_colours,
+        empty: opts.empty.unwrap_or_default(),
         blocks_per_pixel: opts.blocks_per_pixel.unwrap_or(1),
         pixels_per_block: opts.pixels_per_block.unwrap_or(1),
         cache_dir,

@@ -320,6 +320,7 @@ fn check_area(
         shade: None,
         biome_colours: false,
         column_tints: column.is_some(),
+        empty: map::Empty::Sky,
     };
     let mut regions: Vec<RegionColumns> = Vec::new();
     let drawn = map::with_threads(request.threads, || {

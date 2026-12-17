@@ -11,7 +11,7 @@ use world::{Dimension, RegionPos, WorldError, WorldSource};
 use crate::REGION_BLOCKS;
 use crate::biome_map::BiomeCanvas;
 use crate::cache::RegionCache;
-use crate::draw::{Canvas, Top, flag_columns, palette_looks};
+use crate::draw::{Canvas, Empty, Top, column_is_empty, flag_columns, palette_looks};
 use crate::scan::{MapModels, RegionColumns, ScanStart, ScanStats, regions_of, scan_region};
 use crate::shade::{HALO, HeightGrid, ShadeOptions, region_heights};
 use crate::table::{ClassTable, Look};
@@ -40,6 +40,8 @@ pub struct FlatRequest {
     /// Tint each column from the biomes around it (the icons are split by tint); otherwise the
     /// models' own single tint is used.
     pub column_tints: bool,
+    /// What columns with no layers and missing chunks are drawn as.
+    pub empty: Empty,
 }
 
 /// The image and what it took.
@@ -51,6 +53,10 @@ pub struct FlatMap {
     pub height: usize,
     /// `width * height * 3` bytes.
     pub rgb: Vec<u8>,
+    /// With [`Empty::Transparent`]: `width * height` alpha bytes; empty otherwise.
+    pub alpha: Vec<u8>,
+    /// Columns of the area that are empty: no layers, or no chunk.
+    pub empty_columns: u64,
     /// Regions drawn.
     pub regions: usize,
     /// Of them, scanned.
@@ -99,6 +105,23 @@ fn regions_in(
             x < area[2] && x + side > area[0] && z < area[3] && z + side > area[1]
         })
         .collect())
+}
+
+/// The columns of the block `area` that `region` has layers for.
+fn filled_in_area(region: &RegionColumns, area: [i32; 4]) -> u64 {
+    let side = REGION_BLOCKS as i32;
+    let (ox, oz) = (region.region.x * side, region.region.z * side);
+    let mut n = 0;
+    for z in area[1].max(oz)..area[3].min(oz + side) {
+        for x in area[0].max(ox)..area[2].min(ox + side) {
+            n += u64::from(!column_is_empty(
+                region,
+                (x - ox) as usize,
+                (z - oz) as usize,
+            ));
+        }
+    }
+    n
 }
 
 /// FNV-1a 64 over `bytes`, continuing from `h`.
@@ -198,6 +221,8 @@ pub fn draw_flat_visit(
         width: 0,
         height: 0,
         rgb: Vec::new(),
+        alpha: Vec::new(),
+        empty_columns: 0,
         regions: regions.len(),
         scanned: 0,
         loaded: 0,
@@ -222,11 +247,14 @@ pub fn draw_flat_visit(
         }
         return draw_biomes(source, request, models, cache, &regions, out);
     }
-    let mut canvas = if textured {
+    let canvas = if textured {
         Canvas::textured(request.area, request.pixels_per_block)
     } else {
         Canvas::new(request.area, request.blocks_per_pixel)
     };
+    let mut canvas = canvas.with_empty(request.empty);
+    // Columns of the area that have layers; the rest of the area is empty.
+    let mut filled_columns = 0u64;
     // Heights of every region that touches the area and its halo, for slopes and shadows.
     let mut heights: BTreeMap<RegionPos, Vec<f32>> = BTreeMap::new();
     // The biome ids of every region that touches the area and its halo, for the tints.
@@ -386,6 +414,7 @@ pub fn draw_flat_visit(
             out.draw += started.elapsed();
             out.chunks += columns.stats.chunks;
             out.columns += columns.stats.columns;
+            filled_columns += filled_in_area(&columns, request.area);
             let (f, t) = flag_columns(&columns, &looks, request.area);
             out.fallback_columns += f;
             out.tilted_columns += t;
@@ -395,7 +424,9 @@ pub fn draw_flat_visit(
     }
     (out.width, out.height) = canvas.size();
     let started = Instant::now();
-    out.rgb = canvas.finish();
+    (out.rgb, out.alpha) = canvas.finish_alpha();
+    let [a, b, c, d] = request.area;
+    out.empty_columns = (c - a) as u64 * (d - b) as u64 - filled_columns;
     out.draw += started.elapsed();
     Ok(out)
 }

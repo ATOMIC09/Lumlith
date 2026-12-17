@@ -683,6 +683,7 @@ fn shaded_draw(shade: Option<crate::ShadeOptions>) -> Vec<u8> {
         biome_colours: false,
         column_tints: false,
         start: crate::ScanStart::Top,
+        empty: crate::Empty::Sky,
     };
     let mut models = TestModels::new();
     crate::draw_flat(&w, &request, &mut models, None)
@@ -817,4 +818,81 @@ fn the_cache_refuses_a_file_of_another_start_rule() {
             .to_string_lossy()
             .contains("nether-top60")
     );
+}
+
+/// Draws area `[0, 0, 32, 16]` at `n` blocks per pixel: chunk (0, 0) has a stone floor at y 5
+/// where `floor(x)` says so; chunk (1, 0) is missing. Returns the image and its alpha.
+fn empty_draw(
+    mode: crate::Empty,
+    n: usize,
+    floor: impl Fn(i32) -> bool,
+) -> (Vec<u8>, Vec<u8>, u64, usize) {
+    let mut w = Blocks::default();
+    for z in 0..16 {
+        for x in (0..16).filter(|&x| floor(x)) {
+            w.put(x, 5, z, "stone");
+        }
+    }
+    let request = crate::FlatRequest {
+        dim: Dimension::Overworld,
+        area: [0, 0, 32, 16],
+        blocks_per_pixel: n,
+        pixels_per_block: 1,
+        shade: None,
+        biome_colours: false,
+        column_tints: false,
+        start: crate::ScanStart::Top,
+        empty: mode,
+    };
+    let mut models = TestModels::new();
+    let m = crate::draw_flat(&w, &request, &mut models, None).unwrap();
+    (m.rgb, m.alpha, m.empty_columns, m.width)
+}
+
+#[test]
+fn empty_columns_take_the_empty_colour() {
+    let floor = |x: i32| x < 8;
+    let px = |img: &[u8], w: usize, x: usize, z: usize| {
+        img[(z * w + x) * 3..(z * w + x) * 3 + 3].to_vec()
+    };
+    let (sky, _, _, w) = empty_draw(crate::Empty::Sky, 1, floor);
+    assert_eq!(px(&sky, w, 10, 3), trace::SKY.to_vec());
+    assert_eq!(px(&sky, w, 20, 3), vec![0, 0, 0]);
+    for (mode, rgb) in [
+        (crate::Empty::Black, [0u8; 3]),
+        (crate::Empty::Grey, [64; 3]),
+        (crate::Empty::Transparent, [0; 3]),
+    ] {
+        let (img, alpha, count, w) = empty_draw(mode, 1, floor);
+        // Empty inside a chunk, and a missing chunk.
+        assert_eq!(px(&img, w, 10, 3), rgb.to_vec());
+        assert_eq!(px(&img, w, 20, 3), rgb.to_vec());
+        // A column with layers is as in the sky mode.
+        assert_eq!(px(&img, w, 2, 3), px(&sky, w, 2, 3));
+        assert_eq!(count, 24 * 16);
+        if mode == crate::Empty::Transparent {
+            assert_eq!(alpha.len(), 32 * 16);
+            assert_eq!(alpha[3 * w + 2], 255);
+            assert_eq!(alpha[3 * w + 10], 0);
+            assert_eq!(alpha[3 * w + 20], 0);
+        } else {
+            assert!(alpha.is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_zoomed_out_pixel_leaves_empty_columns_out_of_the_mean() {
+    // Floor on even x only: every 2 x 2 pixel of chunk 0 has two floor columns and two empty ones.
+    let (full, _, _, w) = empty_draw(crate::Empty::Grey, 2, |_| true);
+    let (mixed, alpha, _, _) = empty_draw(crate::Empty::Transparent, 2, |x| x % 2 == 0);
+    assert_eq!(
+        mixed[(w + 3) * 3..(w + 3) * 3 + 3],
+        full[(w + 3) * 3..(w + 3) * 3 + 3]
+    );
+    assert_eq!(alpha[w + 3], 255);
+    // A pixel with only empty columns, and one with a missing chunk.
+    let (grey, _, _, w) = empty_draw(crate::Empty::Grey, 2, |x| x < 4);
+    assert_eq!(grey[(w + 6) * 3..(w + 6) * 3 + 3], [64, 64, 64]);
+    assert_eq!(grey[(w + 12) * 3..(w + 12) * 3 + 3], [64, 64, 64]);
 }

@@ -29,6 +29,8 @@ pub struct Request {
     pub shade: Option<Shade>,
     /// One flat colour per biome id.
     pub biome_colours: bool,
+    /// What empty columns are drawn as.
+    pub empty: map::Empty,
     pub dim: Dimension,
     /// Where each column scan starts.
     pub start: map::ScanStart,
@@ -52,6 +54,80 @@ fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     h
+}
+
+/// CRC-32 (the PNG polynomial) of the parts, in order.
+fn crc32(parts: &[&[u8]]) -> u32 {
+    let mut c = 0xffff_ffffu32;
+    for &b in parts.iter().copied().flatten() {
+        c ^= u32::from(b);
+        for _ in 0..8 {
+            c = if c & 1 == 1 {
+                (c >> 1) ^ 0xedb8_8320
+            } else {
+                c >> 1
+            };
+        }
+    }
+    !c
+}
+
+/// Appends a PNG chunk.
+fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    out.extend_from_slice(&crc32(&[kind, data]).to_be_bytes());
+}
+
+/// Writes `image` with `alpha` (one byte per pixel) as an RGBA8 PNG. The pixel data is stored
+/// without compression: `trace` has no RGBA writer and this needs no new dependency; the same
+/// image always gives the same bytes.
+fn write_png_rgba(path: &std::path::Path, image: &Image, alpha: &[u8]) -> Result<(), String> {
+    let (w, h) = (image.width as usize, image.height as usize);
+    if alpha.len() != w * h || image.rgb.len() != w * h * 3 {
+        return Err("the alpha does not match the image".to_string());
+    }
+    // Each scanline: filter byte 0, then RGBA.
+    let mut raw = Vec::with_capacity(h * (w * 4 + 1));
+    for z in 0..h {
+        raw.push(0);
+        for x in 0..w {
+            let i = z * w + x;
+            raw.extend_from_slice(&image.rgb[i * 3..i * 3 + 3]);
+            raw.push(alpha[i]);
+        }
+    }
+    // zlib stream of stored blocks.
+    let mut z = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
+    for (i, b) in blocks.iter().enumerate() {
+        z.push(u8::from(i + 1 == blocks.len()));
+        z.extend_from_slice(&(b.len() as u16).to_le_bytes());
+        z.extend_from_slice(&(!(b.len() as u16)).to_le_bytes());
+        z.extend_from_slice(b);
+    }
+    if raw.is_empty() {
+        z.extend_from_slice(&[1, 0, 0, 0xff, 0xff]);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &v in &raw {
+        a = (a + u32::from(v)) % 65521;
+        b = (b + a) % 65521;
+    }
+    z.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    let mut head = Vec::new();
+    head.extend_from_slice(&image.width.to_be_bytes());
+    head.extend_from_slice(&image.height.to_be_bytes());
+    head.extend_from_slice(&[8, 6, 0, 0, 0]);
+    png_chunk(&mut png, b"IHDR", &head);
+    png_chunk(&mut png, b"IDAT", &z);
+    png_chunk(&mut png, b"IEND", &[]);
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(path, png).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Draws the map, writes the PNG and returns the report text. With `column_tints`, each column
@@ -120,6 +196,7 @@ pub fn run(
         }),
         biome_colours: request.biome_colours,
         column_tints: column_tints.is_some() && biomes.is_some(),
+        empty: request.empty,
     };
     let result = map::with_threads(request.threads, || {
         let mut registry = Registry::new();
@@ -136,6 +213,7 @@ pub fn run(
         height: result.height as u32,
         rgb: result.rgb,
     };
+    let alpha = result.alpha;
     let image_sum = fnv(
         fnv(
             fnv(0xcbf2_9ce4_8422_2325, &image.width.to_le_bytes()),
@@ -143,7 +221,11 @@ pub fn run(
         ),
         &image.rgb,
     );
-    trace::write_png(&request.out, &image)?;
+    if alpha.is_empty() {
+        trace::write_png(&request.out, &image)?;
+    } else {
+        write_png_rgba(&request.out, &image, &alpha)?;
+    }
     let total = started.elapsed();
 
     let secs = |d: std::time::Duration| d.as_secs_f64();
@@ -181,6 +263,7 @@ pub fn run(
     writeln!(text, "resolve_icons_s  {:.2}", secs(result.resolve)).unwrap();
     writeln!(text, "draw_s  {:.2}", secs(result.draw)).unwrap();
     writeln!(text, "columns  {}", result.columns).unwrap();
+    writeln!(text, "empty_columns  {}", result.empty_columns).unwrap();
     writeln!(text, "fallback_columns  {}", result.fallback_columns).unwrap();
     writeln!(text, "tilted_columns  {}", result.tilted_columns).unwrap();
     writeln!(

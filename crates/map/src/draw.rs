@@ -12,6 +12,35 @@ use crate::shade::{HeightGrid, ShadeOptions, water_texel};
 use crate::table::{ClassTable, Look, pack};
 use crate::{REGION_BLOCKS, REGION_COLUMNS};
 
+/// What a column with no layers, or no chunk, is drawn as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Empty {
+    /// A column with a chunk but no layers shows the sky colour; a missing chunk is black.
+    Sky,
+    /// Black (0, 0, 0).
+    #[default]
+    Black,
+    /// Dark grey (64, 64, 64).
+    Grey,
+    /// Black with alpha 0 in the PNG.
+    Transparent,
+}
+
+impl Empty {
+    /// The RGB bytes of an empty pixel.
+    pub fn colour(self) -> [u8; 3] {
+        match self {
+            Empty::Grey => [64; 3],
+            _ => [0; 3],
+        }
+    }
+}
+
+/// True when the column (x, z) has no chunk or no layers.
+pub fn column_is_empty(region: &RegionColumns, x: usize, z: usize) -> bool {
+    region.is_missing(x, z) || region.column(x, z).is_empty()
+}
+
 /// What one palette entry adds to a column: the colour (sRGB byte units, weighted by its
 /// coverage) and the share it leaves uncovered.
 pub type Top = ([f32; 3], f32);
@@ -319,6 +348,10 @@ pub struct Canvas {
     counts: Vec<u16>,
     /// Pixels per block along a side when drawing textures (`n` is 1 then).
     ppb: usize,
+    /// What empty columns are drawn as.
+    empty: Empty,
+    /// With `n` 1: whether the pixel got a non-empty column (to give empty pixels alpha 0).
+    filled: Vec<bool>,
 }
 
 impl Canvas {
@@ -345,9 +378,36 @@ impl Canvas {
             },
             counts: if n > 1 { vec![0; pixels] } else { Vec::new() },
             ppb: 1,
+            empty: Empty::Sky,
+            filled: if n == 1 {
+                vec![false; pixels]
+            } else {
+                Vec::new()
+            },
         }
     }
 
+    /// Sets what empty columns are drawn as; call it before painting.
+    pub fn with_empty(mut self, empty: Empty) -> Canvas {
+        self.empty = empty;
+        if !self.rgb.is_empty() {
+            let c = empty.colour();
+            for px in self.rgb.as_chunks_mut::<3>().0 {
+                *px = c;
+            }
+        }
+        self
+    }
+
+    /// Whether `region`'s column (lx, lz) is left out of the drawing: with `Sky` only a missing
+    /// chunk is, otherwise every empty column.
+    fn skips(&self, region: &RegionColumns, lx: usize, lz: usize) -> bool {
+        if self.empty == Empty::Sky {
+            region.is_missing(lx, lz)
+        } else {
+            column_is_empty(region, lx, lz)
+        }
+    }
     /// A black canvas for the block area, `p` pixels per block along a side (above 1).
     pub fn textured(area: [i32; 4], p: usize) -> Canvas {
         let w = (area[2] - area[0]).max(0) as usize * p;
@@ -361,6 +421,8 @@ impl Canvas {
             sums: Vec::new(),
             counts: Vec::new(),
             ppb: p,
+            empty: Empty::Sky,
+            filled: vec![false; w * h],
         }
     }
 
@@ -404,23 +466,36 @@ impl Canvas {
             return;
         }
         let width = self.width;
+        let mode = self.empty;
         // One chunk of rows is the `p` pixel rows of one block row.
         self.rgb
             .par_chunks_mut(width * p * 3)
+            .zip(self.filled.par_chunks_mut(width * p))
             .enumerate()
-            .for_each(|(row, chunk)| {
+            .for_each(|(row, (chunk, filled))| {
                 let z = az0 + row as i32;
                 if z < z_from || z >= z_to {
                     return;
                 }
                 let mut texels = [[0u8; 3]; 256];
                 for x in x_from..x_to {
-                    texels_of((x - ox) as usize, (z - oz) as usize, &mut texels);
+                    let (lx, lz) = ((x - ox) as usize, (z - oz) as usize);
+                    let empty = if mode == Empty::Sky {
+                        false
+                    } else {
+                        column_is_empty(region, lx, lz)
+                    };
+                    if empty {
+                        texels[..p * p].fill(mode.colour());
+                    } else {
+                        texels_of(lx, lz, &mut texels);
+                    }
                     let px0 = (x - ax0) as usize * p;
                     for j in 0..p {
                         for i in 0..p {
                             let at = (j * width + px0 + i) * 3;
                             chunk[at..at + 3].copy_from_slice(&texels[j * p + i]);
+                            filled[j * width + px0 + i] = !empty && !region.is_missing(lx, lz);
                         }
                     }
                 }
@@ -479,8 +554,15 @@ impl Canvas {
                 let pz = (z - az0) as usize / self.n;
                 let p = pz * self.width + px;
                 if self.n == 1 {
-                    self.rgb[p * 3..p * 3 + 3].copy_from_slice(&colours[lz * REGION_BLOCKS + lx]);
-                } else if !region.is_missing(lx, lz) {
+                    let empty = self.empty != Empty::Sky && column_is_empty(region, lx, lz);
+                    let c = if empty {
+                        self.empty.colour()
+                    } else {
+                        colours[lz * REGION_BLOCKS + lx]
+                    };
+                    self.rgb[p * 3..p * 3 + 3].copy_from_slice(&c);
+                    self.filled[p] = !empty && !region.is_missing(lx, lz);
+                } else if !self.skips(region, lx, lz) {
                     let c = colours[lz * REGION_BLOCKS + lx];
                     for (s, v) in self.sums[p].iter_mut().zip(c) {
                         *s += to_linear(v);
@@ -491,19 +573,38 @@ impl Canvas {
         }
     }
 
-    /// The image bytes, `width * height * 3`; a pixel with no chunk under it is black.
+    /// The image bytes, `width * height * 3`; a pixel with no column under it is empty.
     pub fn finish(self) -> Vec<u8> {
+        self.finish_alpha().0
+    }
+
+    /// The image bytes and, with [`Empty::Transparent`], one alpha byte per pixel (0 where the
+    /// pixel is empty, else 255); the alpha is empty for the other modes.
+    pub fn finish_alpha(self) -> (Vec<u8>, Vec<u8>) {
+        let transparent = self.empty == Empty::Transparent;
         if self.n == 1 {
-            return self.rgb;
+            let alpha = if transparent {
+                self.filled
+                    .iter()
+                    .map(|&f| if f { 255 } else { 0 })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            return (self.rgb, alpha);
         }
         let mut out = Vec::with_capacity(self.sums.len() * 3);
+        let mut alpha = Vec::new();
         for (s, &c) in self.sums.iter().zip(&self.counts) {
             if c == 0 {
-                out.extend_from_slice(&[0, 0, 0]);
+                out.extend_from_slice(&self.empty.colour());
             } else {
                 out.extend(s.iter().map(|v| from_linear(v / f32::from(c))));
             }
+            if transparent {
+                alpha.push(if c == 0 { 0 } else { 255 });
+            }
         }
-        out
+        (out, alpha)
     }
 }
