@@ -29,6 +29,10 @@ pub struct GpuScene {
     pub(crate) pages: [wgpu::Buffer; 4],
     pub(crate) atlas: wgpu::TextureView,
     box_min: [i32; 3],
+    /// Emitter cells in the scene.
+    emitters: usize,
+    /// Aimed emitter rays on (the default); see [`GpuScene::set_aimed_rays`].
+    aimed: bool,
     /// Milliseconds spent building the shader and pipeline.
     pub pipeline_ms: f64,
 }
@@ -250,8 +254,22 @@ impl GpuScene {
             pages,
             atlas,
             box_min,
+            emitters: packed.emitters,
+            aimed: true,
             pipeline_ms,
         })
+    }
+
+    /// Turns the aimed emitter rays of the path render on or off (on by default), as
+    /// `Tracer::set_aimed_rays` does on the CPU. Off, a bounce ray that meets an emitter receives
+    /// its light with weight 1.
+    pub fn set_aimed_rays(&mut self, on: bool) {
+        self.aimed = on;
+    }
+
+    /// True when aimed rays are on and the scene has emitters (`Tracer::aims`).
+    pub(crate) fn aims(&self) -> bool {
+        self.aimed && self.emitters > 0
     }
 
     /// The minimum of the scene box in blocks, for [`CameraParams::new`].

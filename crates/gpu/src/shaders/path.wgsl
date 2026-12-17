@@ -1,8 +1,9 @@
 // Path mode: samples of lit paths added to a sum per pixel. A port of `crates/trace/src/path.rs`
 // (`pixel`, `radiance`, `first_stop`) with the sky of `sky.rs`, `day_factor` of `emitter.rs` and
 // `transmittance` of `walk.rs`; every function names its CPU original. The walk is in `walk.wgsl`,
-// which is placed before this file. Aimed emitter rays are not ported: `from` stays `None`, so an
-// emitter hit at a bounce counts with weight 1. All maths is f32.
+// which is placed before this file. The aimed emitter rays are a port of `aim.rs` (`aim`,
+// `aim_density`, `candidate_weight`, `region_of`) over the emitter sections 6 and 7 of the words.
+// All maths is f32.
 
 struct CameraU {
     eye: vec4<f32>,
@@ -32,6 +33,8 @@ struct LightU {
     // The bounces after the first hit, and 1 when the sun is above the horizon.
     depth: u32,
     sun_up: u32,
+    // 1 when aimed emitter rays are on and the scene has emitters (`Tracer::aims`).
+    aim: u32,
 }
 
 @group(0) @binding(0) var<uniform> cam: CameraU;
@@ -158,6 +161,255 @@ fn transmittance(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: ve
     return 0.0;
 }
 
+// ---- Aimed rays: aim.rs
+
+// How far (in blocks) the shadow ray's hit may lie from the chosen point (`TOLERANCE`).
+const AIM_TOLERANCE: f32 = 2e-3;
+const PI: f32 = 3.141592653589793;
+
+// The emitter sections (6 and 7 of the words): their offsets, the emitter count, the region grid and
+// the offsets of the per-region offsets and of the candidate list.
+var<private> o_emit: u32;
+var<private> o_edata: u32;
+var<private> a_grid: vec3<i32>;
+var<private> o_near: u32;
+var<private> o_list: u32;
+
+fn init_aim() {
+    o_emit = words[14u];
+    o_edata = words[16u];
+    let n = words[o_emit];
+    a_grid = vec3<i32>(i32(words[o_emit + 1u]), i32(words[o_emit + 2u]), i32(words[o_emit + 3u]));
+    o_near = o_emit + 5u + 4u * n;
+    o_list = o_near + u32(a_grid.x * a_grid.y * a_grid.z) + 1u;
+}
+
+// `Tracer::region_of` (and `EmitterIndex::region_of`): the region of a point, given relative to the
+// box minimum as all points here are.
+fn region_of(point: vec3<f32>) -> vec3<i32> {
+    let r = vec3<i32>(floor(clamp(point / 16.0, vec3<f32>(-1e6), vec3<f32>(1e6))));
+    return clamp(r, vec3<i32>(0), max(a_grid - vec3<i32>(1), vec3<i32>(0)));
+}
+
+// The candidates of `region` are the entries `x` to `y` of the list (`EmitterIndex::candidates`).
+fn candidate_range(region: vec3<i32>) -> vec2<u32> {
+    let r = o_near + u32((region.y * a_grid.z + region.z) * a_grid.x + region.x);
+    return vec2<u32>(words[r], words[r + 1u]);
+}
+
+// The emitter index of list entry `k`, and the words of that emitter (cell x, y, z, model).
+fn list_emitter(k: u32) -> u32 {
+    return o_emit + 5u + 4u * words[o_list + k];
+}
+
+// `Tracer::candidate_weight`: the power of the emitter record at word `e` over the squared distance
+// to its cell centre (at least 1) from `rel`.
+fn candidate_weight(e: u32, rel: vec3<f32>) -> f32 {
+    let c = vec3<f32>(f32(words[e]), f32(words[e + 1u]), f32(words[e + 2u])) + vec3<f32>(0.5);
+    let d = c - rel;
+    return pf(o_edata, 1u + 4u * words[e + 3u] + 3u) / max(dot(d, d), 1.0);
+}
+
+// `a` before `b` in cell order: y, then z, then x.
+fn cell_before(a: vec3<u32>, b: vec3<u32>) -> bool {
+    if a.y != b.y { return a.y < b.y; }
+    if a.z != b.z { return a.z < b.z; }
+    return a.x < b.x;
+}
+
+// `Tracer::aim_density`: the density per solid angle with which an aimed ray from `point` (in
+// `region`) would have gone along the direction to the emitter in `cell`, which it meets at distance
+// `dist` on a face with cosine `cos_e`; 0 when the emitter is not a candidate.
+fn aim_density(point: vec3<f32>, region: vec3<i32>, cell: vec3<i32>, dist: f32, cos_e: f32) -> f32 {
+    let range = candidate_range(region);
+    let want = vec3<u32>(cell);
+    var lo = range.x;
+    var hi = range.y;
+    var at = 0u;
+    var found = false;
+    while lo < hi {
+        let mid = (lo + hi) / 2u;
+        let e = list_emitter(mid);
+        let c = vec3<u32>(words[e], words[e + 1u], words[e + 2u]);
+        if cell_before(c, want) {
+            lo = mid + 1u;
+        } else if cell_before(want, c) {
+            hi = mid;
+        } else {
+            at = mid;
+            found = true;
+            break;
+        }
+    }
+    if !found || cos_e <= 0.0 {
+        return 0.0;
+    }
+    var total = 0.0;
+    for (var k = range.x; k < range.y; k++) {
+        total += candidate_weight(list_emitter(k), point);
+    }
+    if total <= 0.0 {
+        return 0.0;
+    }
+    let e = list_emitter(at);
+    let area = pf(o_edata, 1u + 4u * words[e + 3u] + 2u);
+    return candidate_weight(e, point) / total * dist * dist / (area * cos_e);
+}
+
+// `Tracer::aim`: the grey radiance factor of one aimed ray from `point` (shading normal `shade`, in
+// `region`) to a candidate emitter, for the light of the emitter chosen with `u`. The ray ignores the
+// part `skip_cell`, `skip_part` when `skip_on`.
+fn aim(point: vec3<f32>, region: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip_cell: vec3<i32>, skip_part: u32, u: vec4<f32>) -> f32 {
+    let range = candidate_range(region);
+    if range.x == range.y {
+        return 0.0;
+    }
+    var total = 0.0;
+    for (var k = range.x; k < range.y; k++) {
+        total += candidate_weight(list_emitter(k), point);
+    }
+    if total <= 0.0 {
+        return 0.0;
+    }
+    // The emitter: the first whose running weight passes `u.x * total`, else the last.
+    let target_w = u.x * total;
+    var acc = 0.0;
+    var chosen = list_emitter(range.y - 1u);
+    var chosen_w = candidate_weight(chosen, point);
+    for (var k = range.x; k < range.y; k++) {
+        let e = list_emitter(k);
+        let w = candidate_weight(e, point);
+        acc += w;
+        if target_w < acc {
+            chosen = e;
+            chosen_w = w;
+            break;
+        }
+    }
+    let p_j = chosen_w / total;
+    let cell = vec3<i32>(i32(words[chosen]), i32(words[chosen + 1u]), i32(words[chosen + 2u]));
+    let model = words[chosen + 3u];
+    let rec = o_edata + 1u + 4u * model;
+    let first_face = words[rec];
+    let face_count = words[rec + 1u];
+    let emit_area = pf(rec, 2u);
+    if face_count == 0u {
+        return 0.0;
+    }
+    // A face in proportion to its area, then a uniform point on it.
+    var left = u.y * emit_area;
+    var ef = o_edata + 1u + 4u * n_models + 3u * (first_face + face_count - 1u);
+    for (var i = 0u; i < face_count; i++) {
+        let f = o_edata + 1u + 4u * n_models + 3u * (first_face + i);
+        let area = pf(f, 2u);
+        if left < area {
+            ef = f;
+            break;
+        }
+        left -= area;
+    }
+    let part = o_parts + (words[o_models + 2u * model] + words[ef]) * PART_WORDS;
+    let face = words[ef + 1u];
+    let a = u.z;
+    let b = u.w;
+    // The point in cell coordinates (1/16 block), the unit normal and the face of the texture.
+    var local = vec3<f32>(0.0);
+    var n_e = vec3<f32>(0.0);
+    var cface = 0u;
+    let shape = words[part];
+    if shape == 0u && face < 6u {
+        var fr = vec3<f32>(a, 1.0 - b, 1.0);
+        if face == 2u { fr = vec3<f32>(1.0 - a, 1.0 - b, 0.0); }
+        else if face == 4u { fr = vec3<f32>(1.0, 1.0 - b, 1.0 - a); }
+        else if face == 5u { fr = vec3<f32>(0.0, 1.0 - b, a); }
+        else if face == 0u { fr = vec3<f32>(a, 1.0, b); }
+        else if face == 1u { fr = vec3<f32>(1.0 - a, 0.0, b); }
+        let mn = pv(part, 9u);
+        let mx = pv(part, 12u);
+        local = mn + fr * (mx - mn);
+        if !has_face(part, face) {
+            return 0.0;
+        }
+        n_e = face_normal(face);
+        cface = face_base(part, face);
+    } else if shape == 1u && face == 6u {
+        let c0 = pv(part, 9u);
+        let right = pv(part, 12u) - c0;
+        let down = pv(part, 18u) - c0;
+        local = c0 + a * right + b * down;
+        let n = cross(right, down);
+        n_e = n / max(sqrt(dot(n, n)), 1e-12);
+        cface = o_faces + words[part + 7u] * FACE_WORDS;
+    } else {
+        // A liquid part has no emitting faces.
+        return 0.0;
+    }
+    let world = vec3<f32>(cell) + local / 16.0;
+    let v = world - point;
+    let dist2 = dot(v, v);
+    if dist2 < 1e-12 {
+        return 0.0;
+    }
+    let dist = sqrt(dist2);
+    let dir = v / dist;
+    let cos_x = dot(shade, dir);
+    if cos_x <= 0.0 {
+        return 0.0;
+    }
+    var cos_e = -dot(n_e, dir);
+    if shape == 1u {
+        cos_e = abs(cos_e);
+    }
+    if cos_e <= 0.0 {
+        return 0.0;
+    }
+    let surface = colour(cface, part, vec2<f32>(a, b), cell);
+    if !surface.ok {
+        return 0.0;
+    }
+    let cast_k = pf(part, 6u) * surface.lum;
+    if cast_k <= 0.0 {
+        return 0.0;
+    }
+    // The shadow ray must meet the emitter's cell at the chosen point first. Partial surfaces on the
+    // way let part of the light through.
+    var origin = point;
+    var sk_on = skip_on;
+    var sk_cell = skip_cell;
+    var sk_part = skip_part;
+    var travelled = 0.0;
+    var crossed = 0u;
+    var through = 1.0;
+    // Only distances, coverages and spots are read.
+    g_want_linear = false;
+    loop {
+        g_skip_on = sk_on;
+        g_skip_cell = sk_cell;
+        g_skip_part = sk_part;
+        let h = trace_counting(origin, dir);
+        if h.found && (words[h.pword + 3u] & 2u) != 0u && all(h.cell == cell) && abs(h.t + travelled - dist) < AIM_TOLERANCE {
+            break;
+        }
+        if h.found && h.coverage < 1.0 && crossed < MAX_PARTIAL {
+            through *= 1.0 - h.coverage;
+            travelled += h.t;
+            origin = point + dir * travelled;
+            sk_on = true;
+            sk_cell = h.cell;
+            sk_part = h.part;
+            crossed += 1u;
+        } else {
+            g_want_linear = true;
+            return 0.0;
+        }
+    }
+    g_want_linear = true;
+    // Balance heuristic against the cosine-weighted bounce ray, which can meet the same point.
+    let p_a = p_j * dist2 / (emit_area * cos_e);
+    let p_b = cos_x / PI;
+    return cast_k * p_b / (p_a + p_b) * through;
+}
+
 // What a ray met, see `Stop` in path.rs: kind 0 is `Miss` (`d` is the direction), 1 is `Hit` (the
 // hit, and the origin `o` and direction `d` of the last segment) and 2 is `Mirror` (the new origin
 // `o`, direction `d` and the surface left, `cell` and `part`).
@@ -267,6 +519,13 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
     var fallback = false;
     // True while the path has only been mirrored since the camera or a diffuse bounce.
     var specular = false;
+    // The point, region and shading normal of the last diffuse bounce, when aimed rays are on
+    // (`from` in path.rs).
+    var from_on = false;
+    var from_region = vec3<i32>(0);
+    var from_point = vec3<f32>(0.0);
+    var from_shade = vec3<f32>(0.0);
+    let aims = light.aim != 0u;
     let sun = light.sun.xyz;
     let sun_up = light.sun_up != 0u;
     for (var bounce = 0u; bounce <= light.depth; bounce++) {
@@ -284,6 +543,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
             skip_cell = found.cell;
             skip_part = found.part;
             specular = true;
+            from_on = false;
             continue;
         }
         if found.kind == 0u {
@@ -314,11 +574,22 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         let part_flags = words[hit.pword + 3u];
         if (part_flags & 2u) != 0u {
             // Seen: the texel as it is, nothing else. Cast: what a bounce ray from a surface
-            // receives from this texel (weight 1: no aimed ray).
+            // receives from this texel.
             if bounce == 0u {
                 sum = hit.albedo;
             } else {
-                sum += throughput * (pf(hit.pword, 6u) * hit.lum);
+                // Weighted against the aimed ray from the last hit, which can reach the same point
+                // (the weights of the two sum to 1).
+                var w = 1.0;
+                if from_on {
+                    let cos_e = -dot(hit.normal, found.d);
+                    let p_a = aim_density(from_point, from_region, hit.cell, hit.t, cos_e);
+                    let p_b = max(dot(from_shade, found.d), 0.0) / PI;
+                    if p_a > 0.0 {
+                        w = p_b / (p_a + p_b);
+                    }
+                }
+                sum += throughput * (pf(hit.pword, 6u) * hit.lum * w);
             }
             break;
         }
@@ -352,6 +623,21 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         if bounce == light.depth {
             break;
         }
+        if aims {
+            // One ray at a nearby emitter; it takes the place of the bounce ray's chance of meeting
+            // one, so it is not sent where no bounce ray follows.
+            let region = region_of(point);
+            from_on = true;
+            from_region = region;
+            from_point = point;
+            from_shade = shade;
+            let c12 = random(key, bounce, 2u);
+            let c34 = random(key, bounce, 3u);
+            let w = aim(point, region, shade, up_plant, hit.cell, hit.part, vec4<f32>(c12, c34));
+            if w > 0.0 {
+                sum += throughput * hit.albedo * w;
+            }
+        }
         throughput *= hit.albedo;
         // A cosine-weighted bounce about the shading normal.
         let u = random(key, bounce, 1u);
@@ -378,6 +664,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     init_tables();
+    init_aim();
     g_want_linear = true;
     let index = gid.y * cam.size.x + gid.x;
     var sum = vec3<f32>(sums[index * 3u], sums[index * 3u + 1u], sums[index * 3u + 2u]);

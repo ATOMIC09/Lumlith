@@ -12,7 +12,7 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--gpu [--adapter <text>] [--compare]] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--no-aim] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare]] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -102,9 +102,14 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
   --adapter <text>      gpu-info, gpu-test, render --gpu: the GPU whose name contains the text (default: the best real GPU)
                         gpu-test: runs a compute shader, compares its image with the CPU's, writes a PNG
                         (default size 512x256, default out/gpu-test.png) and prints both checksums
+  --no-aim              render, --mode path: no aimed emitter rays (on the CPU and the GPU); a bounce ray that meets
+                        an emitter receives its light with weight 1
+  --reference <file>    render, --mode path: also print rms_vs_reference, the root mean square of the linear
+                        difference (render minus reference) over all pixels and channels, against a linear EXR
+                        written by --exr with the same view and size
   --gpu                 render: draw on the GPU; --mode albedo with --samples 1 (column tints and see-through
                         surfaces as on the CPU), prints gpu_upload_ms, gpu_render_ms and the checksum;
-                        --mode path with all its options (no aimed emitter rays yet), finished on the CPU, prints
+                        --mode path with all its options (aimed emitter rays as on the CPU unless --no-aim), finished on the CPU, prints
                         also samples_per_second and batches
   --compare             render, with --gpu: also render on the CPU. Albedo: print how many pixels differ (a channel
                         off by more than 2) and write <out stem>-diff.png (the CPU image dimmed; red: differs where
@@ -523,4 +528,75 @@ fn scene_words_pack_and_unpack_equal() {
     let second = String::from_utf8(run(&args).stdout).unwrap();
     assert!(checksum(&text).is_some());
     assert_eq!(checksum(&text), checksum(&second));
+}
+
+#[test]
+fn render_compares_with_a_reference_exr() {
+    let (Some(data), Some(packs)) = (
+        std::env::var_os("CHUNKRAY_DATA"),
+        std::env::var_os("CHUNKRAY_PACKS"),
+    ) else {
+        eprintln!("CHUNKRAY_DATA or CHUNKRAY_PACKS is not set; skipping");
+        return;
+    };
+    let world = Path::new(&data).join("test-blocks5");
+    let dir = std::env::temp_dir().join(format!("chunkray-ref-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let exr = dir.join("ref.exr");
+    let png = dir.join("out.png");
+    let render = |extra: &[&str]| {
+        let mut args = vec![
+            "render",
+            world.to_str().unwrap(),
+            "--box",
+            "overworld",
+            "0",
+            "-64",
+            "296",
+            "82",
+            "0",
+            "366",
+            "--camera",
+            "40.6",
+            "-12",
+            "331",
+            "--yaw",
+            "180",
+            "--pitch",
+            "90",
+            "--fov",
+            "40",
+            "--size",
+            "100x70",
+            "--time",
+            "18000",
+            "--mode",
+            "path",
+            "--samples",
+            "4",
+            "--packs-dir",
+            packs.to_str().unwrap(),
+            "--out",
+            png.to_str().unwrap(),
+        ];
+        args.extend_from_slice(extra);
+        let out = run(&args);
+        assert_eq!(out.status.code(), Some(0), "{extra:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let rms = |text: &str| -> f64 {
+        let line = text.lines().find(|l| l.starts_with("rms_vs_reference"));
+        line.expect(text)
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    render(&["--exr", exr.to_str().unwrap()]);
+    // The same render against its own EXR: no difference; without aimed rays: some.
+    assert_eq!(rms(&render(&["--reference", exr.to_str().unwrap()])), 0.0);
+    let off = render(&["--no-aim", "--reference", exr.to_str().unwrap()]);
+    assert!(rms(&off) > 0.0, "{off}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

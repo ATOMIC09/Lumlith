@@ -1,6 +1,7 @@
 //! The path-traced image on the GPU: samples added to a sum per pixel, batch by batch.
 //!
-//! The shader (`shaders/path.wgsl`) is a port of `trace`'s path mode without aimed emitter rays.
+//! The shader (`shaders/path.wgsl`) is a port of `trace`'s path mode, with its aimed emitter rays
+//! (see `GpuScene::set_aimed_rays`).
 //! The GPU only adds up linear light; the image is finished on the CPU by [`trace::finish_path`].
 
 use std::time::Instant;
@@ -37,7 +38,9 @@ struct LightParams {
     end: u32,
     depth: u32,
     sun_up: u32,
-    pad: [u32; 2],
+    /// 1 when aimed emitter rays are on and the scene has emitters.
+    aim: u32,
+    pad: u32,
 }
 
 /// A path render on the GPU: the sums of the samples per pixel.
@@ -77,6 +80,7 @@ fn light_params(
     path: &trace::PathSettings,
     seed: u64,
     (first, end): (u32, u32),
+    aim: bool,
 ) -> Result<LightParams, String> {
     let len = path.sun.iter().map(|c| c * c).sum::<f64>().sqrt();
     if !(len.is_finite() && len > 0.0) || !path.exposure.is_finite() {
@@ -100,7 +104,8 @@ fn light_params(
         end,
         depth: path.depth,
         sun_up: u32::from(sun[1] >= 0.0),
-        pad: [0; 2],
+        aim: u32::from(aim),
+        pad: 0,
     })
 }
 
@@ -190,7 +195,7 @@ pub fn render_path_batched(
     let mut batches = 0u32;
     while first < settings.samples {
         let end = first.saturating_add(batch).min(settings.samples);
-        let params = light_params(path, settings.seed, (first, end))?;
+        let params = light_params(path, settings.seed, (first, end), scene.aims())?;
         scene
             .queue
             .write_buffer(&light, 0, bytemuck::bytes_of(&params));

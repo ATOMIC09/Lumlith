@@ -107,3 +107,90 @@ fn the_sums_do_not_depend_on_the_batch_size() {
     assert_eq!(one.see_through, five.see_through);
     assert!(one.sums.iter().any(|v| *v > 0.0));
 }
+
+/// The night view of the test scene: the sun far below the horizon, so the lamp is the only light
+/// that matters. Small, so that the CPU can render it with many samples.
+fn night() -> (trace::Camera, PathSettings) {
+    let mut cam = camera([-5.0, 9.0, -5.0], -45.0, 35.0, None);
+    cam.width = 80;
+    cam.height = 60;
+    let path = PathSettings {
+        sun: trace::sun_at_angles(120.0, -40.0),
+        ..PathSettings::default()
+    };
+    (cam, path)
+}
+
+/// The root mean square of the difference of two lists of values.
+fn rms(a: &[f32], b: &[f32]) -> f64 {
+    let sum: f64 = a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| (f64::from(*x) - f64::from(*y)).powi(2))
+        .sum();
+    (sum / a.len() as f64).sqrt()
+}
+
+#[test]
+fn the_gpu_night_image_with_aimed_rays_has_the_cpu_mean() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default())
+        .with_column_tints(column_tints());
+    let packed = tracer.pack().unwrap();
+    assert!(packed.emitters > 0);
+    let on_gpu = gpu::GpuScene::new(&device, &packed).unwrap();
+    let settings = Settings {
+        samples: 1024,
+        seed: 5,
+        threads: None,
+    };
+    let (cam, path) = night();
+    let cpu = trace::render_path(&tracer, &cam, &settings, &path).unwrap();
+    let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+    let out = gpu::render_path(&on_gpu, &params, &settings, &path).unwrap();
+    let (c, g) = (mean(&cpu.linear, 1), mean(&out.sums, 1024));
+    for k in 0..3 {
+        let ratio = g[k] / c[k];
+        eprintln!("night channel {k}: mean ratio {ratio:.5}");
+        assert!((ratio - 1.0).abs() < 0.01, "channel {k}: {ratio}");
+    }
+}
+
+#[test]
+fn aimed_rays_lower_the_gpu_noise_at_night() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default())
+        .with_column_tints(column_tints());
+    let packed = tracer.pack().unwrap();
+    let mut on_gpu = gpu::GpuScene::new(&device, &packed).unwrap();
+    let (cam, path) = night();
+    let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+    let render = |scene: &gpu::GpuScene, samples: u32, seed: u64| {
+        let settings = Settings {
+            samples,
+            seed,
+            threads: None,
+        };
+        let out = gpu::render_path(scene, &params, &settings, &path).unwrap();
+        out.sums
+            .iter()
+            .map(|v| v / samples as f32)
+            .collect::<Vec<f32>>()
+    };
+    let reference = render(&on_gpu, 4096, 1);
+    let aimed = rms(&render(&on_gpu, 64, 2), &reference);
+    on_gpu.set_aimed_rays(false);
+    let plain = rms(&render(&on_gpu, 64, 2), &reference);
+    eprintln!("rms against the reference: aimed {aimed:.6}, not aimed {plain:.6}");
+    assert!(aimed < plain, "aimed {aimed}, not aimed {plain}");
+}

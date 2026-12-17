@@ -40,7 +40,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--gpu [--adapter <text>] [--compare]] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--no-aim] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare]] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -130,9 +130,14 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --adapter <text>      gpu-info, gpu-test, render --gpu: the GPU whose name contains the text (default: the best real GPU)
                         gpu-test: runs a compute shader, compares its image with the CPU's, writes a PNG
                         (default size 512x256, default out/gpu-test.png) and prints both checksums
+  --no-aim              render, --mode path: no aimed emitter rays (on the CPU and the GPU); a bounce ray that meets
+                        an emitter receives its light with weight 1
+  --reference <file>    render, --mode path: also print rms_vs_reference, the root mean square of the linear
+                        difference (render minus reference) over all pixels and channels, against a linear EXR
+                        written by --exr with the same view and size
   --gpu                 render: draw on the GPU; --mode albedo with --samples 1 (column tints and see-through
                         surfaces as on the CPU), prints gpu_upload_ms, gpu_render_ms and the checksum;
-                        --mode path with all its options (no aimed emitter rays yet), finished on the CPU, prints
+                        --mode path with all its options (aimed emitter rays as on the CPU unless --no-aim), finished on the CPU, prints
                         also samples_per_second and batches
   --compare             render, with --gpu: also render on the CPU. Albedo: print how many pixels differ (a channel
                         off by more than 2) and write <out stem>-diff.png (the CPU image dimmed; red: differs where
@@ -198,6 +203,10 @@ struct Options {
     tone: Option<String>,
     bits: Option<u32>,
     exr: Option<PathBuf>,
+    /// `--no-aim` for `render`: no aimed emitter rays, on the CPU and the GPU.
+    no_aim: bool,
+    /// `--reference` for `render`: a linear EXR to compare the render with.
+    reference: Option<PathBuf>,
     /// `--verify` for `icons`.
     verify: bool,
     /// `--words` for `scene`.
@@ -449,6 +458,10 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--bits" if command == Command::Render => opts.bits = Some(iter.next()?.parse().ok()?),
             "--exr" if command == Command::Render => {
                 opts.exr = Some(PathBuf::from(iter.next()?));
+            }
+            "--no-aim" if command == Command::Render => opts.no_aim = true,
+            "--reference" if command == Command::Render => {
+                opts.reference = Some(PathBuf::from(iter.next()?));
             }
             "--gpu" if command == Command::Render => opts.gpu = true,
             "--compare" if command == Command::Render => opts.compare = true,
@@ -1333,6 +1346,9 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
     if opts.adapter.is_some() && !opts.gpu {
         return Err("--adapter needs --gpu for render".to_string());
     }
+    if (opts.no_aim || opts.reference.is_some()) && !path_mode {
+        return Err("--no-aim and --reference need --mode path".to_string());
+    }
     if opts.gpu && !path_mode {
         if settings.samples != 1 {
             return Err("--gpu draws only --samples 1 in --mode albedo".to_string());
@@ -1380,6 +1396,9 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
         )?;
         tracer = tracer.with_column_tints(grid);
         column_biomes = Some(count);
+    }
+    if opts.no_aim {
+        tracer.set_aimed_rays(false);
     }
     let hex = |c: [u8; 3]| tints::hex(c);
     let head = format!(
@@ -1438,6 +1457,11 @@ column_biomes  {n}"
         trace::write_exr(exr, im.width, im.height, &result.linear)?;
     }
     let r = &result.stats;
+    let mut reference_line = String::new();
+    if let Some(file) = &opts.reference {
+        let rms = rms_vs_reference(file, camera.width, camera.height, &result.linear)?;
+        reference_line = format!("rms_vs_reference {rms:.6}\n");
+    }
     Ok(format!(
         "{head}size  {}x{}
 samples  {}
@@ -1447,7 +1471,7 @@ magenta_pixels  {}
 see_through_pixels {}
 clipped_pixels  {}
 checksum {:016x}
-out  {}
+{reference_line}out  {}
 ",
         r.width,
         r.height,
@@ -1576,7 +1600,8 @@ fn gpu_render_path(
     let device = gpu::Gpu::open(opts.adapter.as_deref())?;
     let adapter = device.adapter.get_info().name;
     let start = Instant::now();
-    let on_gpu = gpu::GpuScene::new(&device, &words)?;
+    let mut on_gpu = gpu::GpuScene::new(&device, &words)?;
+    on_gpu.set_aimed_rays(!opts.no_aim);
     let upload_ms = start.elapsed().as_secs_f64() * 1000.0;
     let pipeline_ms = on_gpu.prepare_path()?;
     let params = gpu::CameraParams::new(camera, on_gpu.box_min());
@@ -1601,6 +1626,13 @@ fn gpu_render_path(
         trace::write_exr(exr, width, height, &finished.linear)?;
     }
     let samples_per_second = pixels as f64 * f64::from(drawn.samples) / render_secs.max(1e-9);
+    let reference_line = match &opts.reference {
+        Some(file) => format!(
+            "rms_vs_reference {:.6}\n",
+            rms_vs_reference(file, width, height, &finished.linear)?
+        ),
+        None => String::new(),
+    };
     let mut text = format!(
         "gpu_adapter  {adapter}
 size  {width}x{height}
@@ -1615,7 +1647,7 @@ magenta_pixels  {magenta}
 see_through_pixels  {see_through}
 clipped_pixels  {}
 checksum {checksum:016x}
-out  {}
+{reference_line}out  {}
 ",
         drawn.samples,
         render_secs * 1000.0,
@@ -1696,6 +1728,7 @@ out  {}
 cpu_render_ms  {:.1}
 cpu_samples_per_second  {:.0}
 mean_ratio {:.5} {:.5} {:.5}
+rms_vs_cpu {:.6}
 blocks {}
 blocks_off {off_blocks}
 blocks_off_percent {:.4}
@@ -1708,6 +1741,7 @@ cpu_out  {}
             ratio[0],
             ratio[1],
             ratio[2],
+            rms_diff(&finished.linear, &cpu.linear),
             bw * bh,
             off_blocks as f64 * 100.0 / (bw * bh) as f64,
             diff_path.display(),
@@ -1715,6 +1749,197 @@ cpu_out  {}
         ));
     }
     Ok(text)
+}
+
+/// The root mean square of `a - b` over all values; 0 for no values.
+fn rms_diff(a: &[f32], b: &[f32]) -> f64 {
+    let n = a.len().min(b.len());
+    if n == 0 {
+        return 0.0;
+    }
+    let sum: f64 = a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| (f64::from(*x) - f64::from(*y)).powi(2))
+        .sum();
+    (sum / n as f64).sqrt()
+}
+
+/// The RMS of `linear` (`width * height * 3` values) against the EXR `file` of the same size.
+fn rms_vs_reference(file: &Path, width: u32, height: u32, linear: &[f32]) -> Result<f64, String> {
+    let (w, h, reference) = read_exr(file)?;
+    if (w, h) != (width, height) {
+        return Err(format!(
+            "{}: the reference is {w}x{h}, the render {width}x{height}",
+            file.display()
+        ));
+    }
+    Ok(rms_diff(linear, &reference))
+}
+
+/// Reads the red, green and blue channels (32-bit float) of an EXR written by `--exr`: width,
+/// height and `width * height * 3` values, rows from the top. It reads scan line and tiled files
+/// with no or run-length compression, one level, which is what `trace::write_exr` writes.
+fn read_exr(file: &Path) -> Result<(u32, u32, Vec<f32>), String> {
+    let bad = |what: &str| format!("{}: not a supported EXR ({what})", file.display());
+    let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    if bytes.len() < 8 || bytes[..4] != [0x76, 0x2f, 0x31, 0x01] {
+        return Err(bad("no EXR magic"));
+    }
+    let u32_at = |at: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+    };
+    let i32_at = |at: usize| u32_at(at).map(|v| v as i32);
+    let c_string = |at: usize| -> Option<(String, usize)> {
+        let len = bytes.get(at..)?.iter().position(|b| *b == 0)?;
+        Some((
+            String::from_utf8_lossy(&bytes[at..at + len]).into_owned(),
+            at + len + 1,
+        ))
+    };
+    // The header: attributes up to an empty name.
+    let mut at = 8;
+    let (mut window, mut compression, mut tiles) = (None, None, None);
+    let mut channels: Vec<(String, u32)> = Vec::new();
+    loop {
+        let (name, next) = c_string(at).ok_or_else(|| bad("header"))?;
+        if name.is_empty() {
+            at = next;
+            break;
+        }
+        let (_kind, next) = c_string(next).ok_or_else(|| bad("header"))?;
+        let size = u32_at(next).ok_or_else(|| bad("header"))? as usize;
+        let data = next + 4;
+        match name.as_str() {
+            "dataWindow" => {
+                window = Some([0, 1, 2, 3].map(|k| i32_at(data + 4 * k).unwrap_or(0)));
+            }
+            "compression" => compression = bytes.get(data).copied(),
+            "tiles" => {
+                tiles = Some((
+                    u32_at(data).ok_or_else(|| bad("tiles"))? as usize,
+                    u32_at(data + 4).ok_or_else(|| bad("tiles"))? as usize,
+                    bytes.get(data + 8).copied().unwrap_or(0),
+                ));
+            }
+            "channels" => {
+                let mut p = data;
+                while let Some((cname, n)) = c_string(p) {
+                    if cname.is_empty() {
+                        break;
+                    }
+                    channels.push((cname, u32_at(n).ok_or_else(|| bad("channels"))?));
+                    p = n + 16;
+                }
+            }
+            _ => {}
+        }
+        at = data + size;
+    }
+    let [x0, y0, x1, y1] = window.ok_or_else(|| bad("no data window"))?;
+    let (w, h) = ((x1 - x0 + 1) as usize, (y1 - y0 + 1) as usize);
+    let compression = compression.ok_or_else(|| bad("no compression"))?;
+    if compression > 1 {
+        return Err(bad("only no or RLE compression"));
+    }
+    // Pixel type 2 is 32-bit float; the channels are stored in name order.
+    if channels.iter().any(|(_, t)| *t != 2) {
+        return Err(bad("only 32-bit float channels"));
+    }
+    let slot = |name: &str| channels.iter().position(|(n, _)| n == name);
+    let (Some(cr), Some(cg), Some(cb)) = (slot("R"), slot("G"), slot("B")) else {
+        return Err(bad("no R, G, B channels"));
+    };
+    let nc = channels.len();
+    // The blocks: tiles of the one level, or groups of scan lines.
+    let (tw, th, lines) = match tiles {
+        Some((tw, th, mode)) => {
+            if mode & 15 != 0 {
+                return Err(bad("only one level"));
+            }
+            (tw, th, th)
+        }
+        None => (w, 1, 1),
+    };
+    let blocks = if tiles.is_some() {
+        w.div_ceil(tw) * h.div_ceil(th)
+    } else {
+        h
+    };
+    let mut out = vec![0f32; w * h * 3];
+    for i in 0..blocks {
+        let offset = bytes
+            .get(at + 8 * i..at + 8 * i + 8)
+            .ok_or_else(|| bad("offset table"))?;
+        let mut p = u64::from_le_bytes(offset.try_into().map_err(|_| bad("offset"))?) as usize;
+        let (bx, by, rows_from, cols_from);
+        if tiles.is_some() {
+            bx = i32_at(p).ok_or_else(|| bad("tile"))? as usize;
+            by = i32_at(p + 4).ok_or_else(|| bad("tile"))? as usize;
+            p += 16;
+            (rows_from, cols_from) = (by * th, bx * tw);
+        } else {
+            rows_from = (i32_at(p).ok_or_else(|| bad("line"))? - y0) as usize;
+            cols_from = 0;
+            p += 4;
+        }
+        let size = u32_at(p).ok_or_else(|| bad("block"))? as usize;
+        let data = bytes.get(p + 4..p + 4 + size).ok_or_else(|| bad("block"))?;
+        let (cols, rows) = ((w - cols_from).min(tw), (h - rows_from).min(lines));
+        let raw_len = cols * rows * nc * 4;
+        let raw = if compression == 0 || size == raw_len {
+            data.to_vec()
+        } else {
+            exr_rle(data, raw_len).ok_or_else(|| bad("run-length data"))?
+        };
+        for row in 0..rows {
+            for (c, dest) in [(cr, 0), (cg, 1), (cb, 2)] {
+                for col in 0..cols {
+                    let at = ((row * nc + c) * cols + col) * 4;
+                    let v =
+                        f32::from_le_bytes(raw[at..at + 4].try_into().map_err(|_| bad("data"))?);
+                    out[((rows_from + row) * w + cols_from + col) * 3 + dest] = v;
+                }
+            }
+        }
+    }
+    Ok((w as u32, h as u32, out))
+}
+
+/// Undoes the run-length coding of an EXR block: the runs, then the byte differences, then the
+/// interleaving of the two halves. `None` when the data does not give `len` bytes.
+fn exr_rle(data: &[u8], len: usize) -> Option<Vec<u8>> {
+    let mut buf = Vec::with_capacity(len);
+    let mut i = 0;
+    while i < data.len() {
+        let count = data[i] as i8;
+        i += 1;
+        if count < 0 {
+            let n = -i32::from(count) as usize;
+            buf.extend_from_slice(data.get(i..i + n)?);
+            i += n;
+        } else {
+            let value = *data.get(i)?;
+            i += 1;
+            buf.extend(std::iter::repeat_n(value, count as usize + 1));
+        }
+    }
+    if buf.len() != len {
+        return None;
+    }
+    for t in 1..len {
+        buf[t] = buf[t - 1].wrapping_add(buf[t]).wrapping_sub(128);
+    }
+    let half = len.div_ceil(2);
+    let mut out = vec![0u8; len];
+    for t in 0..len {
+        out[t] = if t % 2 == 0 {
+            buf[t / 2]
+        } else {
+            buf[half + t / 2]
+        };
+    }
+    Some(out)
 }
 
 /// Builds the text printed by `chunkray gpu-test`: the GPU smoke image against the CPU one.
