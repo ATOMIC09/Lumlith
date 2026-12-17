@@ -33,7 +33,7 @@ pub struct GpuOptions {
 
 /// What to draw.
 pub struct Request {
-    /// Draw on the GPU instead of the CPU (the map with one tint, shaded or not).
+    /// Draw on the GPU instead of the CPU (flat or textured, shaded or not).
     pub gpu: Option<GpuOptions>,
     /// `None` for the plain map.
     pub shade: Option<Shade>,
@@ -208,6 +208,17 @@ off_over_1 {off_over_1}
     Ok(text)
 }
 
+/// The colours of a biome as the GPU scene takes them.
+fn biome_colours(t: &TintColours) -> gpu::BiomeColours {
+    gpu::BiomeColours {
+        grass: t.grass,
+        foliage: t.foliage,
+        dry_foliage: t.dry_foliage,
+        water: t.water,
+        water_coverage: t.water_coverage,
+    }
+}
+
 /// Draws the map, writes the PNG and returns the report text. With `column_tints`, each column
 /// is tinted from the biomes around it; otherwise every column uses `tints`.
 pub fn run(
@@ -300,16 +311,35 @@ pub fn run(
                     &draw,
                     &mut models,
                     cache.as_ref(),
-                    &mut |loaded| {
-                        if scene_error.is_none() {
-                            scene_error = match loaded.grid {
+                    &mut |loaded, models| {
+                        if scene_error.is_some() {
+                            return;
+                        }
+                        scene_error = if draw.column_tints {
+                            // The GPU blends the tints from the biome ids and their colours.
+                            scene.set_default_colours(biome_colours(&models.default_colours()));
+                            let ids =
+                                map::region_biome_ids(loaded.columns.region, loaded.biome_ids);
+                            let colours =
+                                |id: u16| models.biome_colours(id).map(|c| biome_colours(&c));
+                            scene.add_tinted_region(
+                                loaded.columns,
+                                loaded.looks,
+                                loaded.grid,
+                                &gpu::TintInput {
+                                    ids: &ids,
+                                    colours: &colours,
+                                },
+                            )
+                        } else {
+                            match loaded.grid {
                                 Some(grid) => {
                                     scene.add_shaded_region(loaded.columns, loaded.looks, grid)
                                 }
                                 None => scene.add_region(loaded.columns, loaded.looks),
                             }
-                            .err();
                         }
+                        .err();
                     },
                 );
                 let cpu = g
@@ -356,6 +386,15 @@ pub fn run(
         writeln!(gpu_text, "gpu_adapter  {}", device.adapter.get_info().name).unwrap();
         writeln!(gpu_text, "gpu_regions  {}", scene.regions()).unwrap();
         writeln!(gpu_text, "gpu_looks  {}", scene.looks()).unwrap();
+        writeln!(gpu_text, "gpu_look_bytes  {}", image.look_bytes).unwrap();
+        if draw.column_tints {
+            writeln!(
+                gpu_text,
+                "gpu_tint_bytes_per_region  {}",
+                image.tint_bytes / scene.regions().max(1) as u64
+            )
+            .unwrap();
+        }
         writeln!(
             gpu_text,
             "gpu_upload_ms  {:.1}",

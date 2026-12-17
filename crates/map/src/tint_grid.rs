@@ -59,3 +59,28 @@ pub fn region_tints(
         .collect();
     bands.into_iter().flatten().collect()
 }
+
+/// Columns along one side of the biome ids [`region_biome_ids`] returns: a region and
+/// [`TINT_HALO`] columns on each side.
+pub const TINT_SIDE: usize = REGION_BLOCKS + 2 * TINT_MARGIN;
+
+/// The biome id of every column of `region` and the [`TINT_HALO`] columns around it, x fastest,
+/// as `region_tints` reads them: [`NO_BIOME`] for a column in a region `biomes` lacks.
+pub fn region_biome_ids(region: RegionPos, biomes: &BTreeMap<RegionPos, Vec<u16>>) -> Vec<u16> {
+    let side = REGION_BLOCKS as i32;
+    let m = TINT_MARGIN as i32;
+    let (ox, oz) = (region.x * side, region.z * side);
+    let mut out = Vec::with_capacity(TINT_SIDE * TINT_SIDE);
+    for z in oz - m..oz + side + m {
+        for x in ox - m..ox + side + m {
+            let at = RegionPos {
+                x: x.div_euclid(side),
+                z: z.div_euclid(side),
+            };
+            out.push(biomes.get(&at).map_or(NO_BIOME, |b| {
+                b[z.rem_euclid(side) as usize * REGION_BLOCKS + x.rem_euclid(side) as usize]
+            }));
+        }
+    }
+    out
+}

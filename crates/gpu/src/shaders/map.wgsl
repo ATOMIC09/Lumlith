@@ -13,6 +13,8 @@ struct Params {
     mode: vec4<u32>,
     // x is always 0; the shader cannot know that (see `product`).
     zero: vec4<u32>,
+    // x: 1 when the columns are tinted from the biomes around them.
+    tint: vec4<u32>,
     // The sun (x east, y up, z south) as f32, and 1 / p.
     sun: vec4<f32>,
     // The shadow ray (map::shadow_ray): ux, uz, rise, and 1 when there is a shadow to test.
@@ -33,15 +35,24 @@ struct Tables {
     items: array<vec4<f32>, 128>,
 }
 
+// Per biome slot two entries: the grass, foliage, dry foliage and water colours as
+// r | g << 8 | b << 16, then the water coverage's f32 bits in x. Slot 2047 is the default colours.
+struct Biomes {
+    items: array<vec4<u32>, 4096>,
+}
+
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<uniform> regions: Regions;
 @group(0) @binding(2) var<uniform> tables: Tables;
-// Per column: start in the region's layers << 5 | missing << 4 | layer count.
+// Per column: start in the region's layers << 5 | missing << 4 | layer count. With tints, after
+// the REGION_COLUMNS columns of a region: the biome slots of its 516 x 516 columns (the region
+// and 2 around it), x fastest, two to a word, the lower half first; 0xFFFF is no biome.
 @group(0) @binding(3) var<storage, read> cols: array<u32>;
 // Per layer: global look index, block y.
 @group(0) @binding(4) var<storage, read> layers: array<vec2<u32>>;
-// Per look: its texels of the one level used (acc rgb, left), p * p of them.
-@group(0) @binding(5) var<storage, read> looks: array<vec4<f32>>;
+// The looks, as map_draw.rs `pack_looks` lays them out, in groups of four words: a header per look,
+// then variants of texels (f32 bits) of the one level used, p * p of them each.
+@group(0) @binding(5) var<storage, read> looks: array<vec4<u32>>;
 // n > 1: per pixel the linear sums and, in w, the count of columns.
 @group(0) @binding(6) var<storage, read_write> sums: array<vec4<f32>>;
 // Per pixel of the band: r | g << 8 | b << 16 | alpha << 24.
@@ -54,6 +65,7 @@ struct Tables {
 // then per slot the bits of the west step, of the north step and of the factor. An empty slot
 // has 0xFFFFFFFF for the west step.
 @group(0) @binding(9) var<storage, read> slopes: array<u32>;
+@group(0) @binding(10) var<uniform> biomes: Biomes;
 
 const SKY: vec3<f32> = vec3<f32>(135.0, 206.0, 235.0);
 const REGION: i32 = 512;
@@ -64,6 +76,9 @@ const HALO: i32 = 33;
 const GRID_WORDS: u32 = 334085u;
 // shade.rs: NO_HEIGHT.
 const NO_HEIGHT: f32 = -1.0e9;
+// The tint grid of a region: its side in columns (a region and TINT_MARGIN = 2 on each side).
+const TINT_SIDE: i32 = 516;
+const DEFAULT_SLOT: u32 = 2047u;
 // Bit of a layer's look word that says the look is water.
 const WATER_BIT: u32 = 0x80000000u;
 
@@ -110,6 +125,130 @@ fn from_linear(v: f32) -> u32 {
     return lo;
 }
 
+// The varying colours of a column, ColumnTint (blocks::surface) with the colours as f32 bytes.
+struct Tint {
+    // Grass, foliage, dry foliage, water.
+    c: array<vec3<f32>, 4>,
+    // The water coverage of the column's own biome.
+    cov: f32,
+}
+
+// The colour of a kind of a biome slot, as bytes.
+fn biome_colour(slot: u32, kind: u32) -> vec3<u32> {
+    let v = biomes.items[2u * slot][kind];
+    return vec3<u32>(v & 255u, (v >> 8u) & 255u, (v >> 16u) & 255u);
+}
+
+// The biome slot of a column of the tint grid at word `base` of `cols`; grid index `i`.
+fn biome_slot(base: u32, i: u32) -> u32 {
+    return (cols[base + (i >> 1u)] >> ((i & 1u) * 16u)) & 0xFFFFu;
+}
+
+// blend_columns (blocks::surface) for the column (lx, lz) of the region whose tint grid starts at
+// word `base`: per channel (sum + n / 2) / n over the columns of the 5 x 5 around it that have a
+// biome, the default's colour when there is none; the water coverage is the column's own, or the
+// default's.
+fn tint_of(base: u32, lx: i32, lz: i32) -> Tint {
+    var s0 = vec3<u32>(0u);
+    var s1 = vec3<u32>(0u);
+    var s2 = vec3<u32>(0u);
+    var s3 = vec3<u32>(0u);
+    var n = 0u;
+    // The column (lx, lz) is at (lx + 2, lz + 2) in the grid, so its 5 x 5 starts at (lx, lz).
+    for (var gz = lz; gz < lz + 5; gz++) {
+        for (var gx = lx; gx < lx + 5; gx++) {
+            let slot = biome_slot(base, u32(gz * TINT_SIDE + gx));
+            if (slot == 0xFFFFu) {
+                continue;
+            }
+            n += 1u;
+            s0 += biome_colour(slot, 0u);
+            s1 += biome_colour(slot, 1u);
+            s2 += biome_colour(slot, 2u);
+            s3 += biome_colour(slot, 3u);
+        }
+    }
+    var own = biome_slot(base, u32((lz + 2) * TINT_SIDE + lx + 2));
+    if (own == 0xFFFFu) {
+        own = DEFAULT_SLOT;
+    }
+    var t: Tint;
+    t.cov = bitcast<f32>(biomes.items[2u * own + 1u].x);
+    if (n > 0u) {
+        let h = vec3<u32>(n / 2u);
+        let d = vec3<u32>(n);
+        t.c[0] = vec3<f32>((s0 + h) / d);
+        t.c[1] = vec3<f32>((s1 + h) / d);
+        t.c[2] = vec3<f32>((s2 + h) / d);
+        t.c[3] = vec3<f32>((s3 + h) / d);
+    } else {
+        for (var k = 0u; k < 4u; k++) {
+            t.c[k] = vec3<f32>(biome_colour(DEFAULT_SLOT, k));
+        }
+    }
+    return t;
+}
+
+// The tint of a scene without tints; no look has terms then.
+fn no_tint() -> Tint {
+    var t: Tint;
+    t.cov = 0.0;
+    return t;
+}
+
+// v, kept apart from the expressions around it: a compiler may not see through the or-ing with a
+// zero that only the host knows (see `product`).
+fn hold(v: f32) -> f32 {
+    return bitcast<f32>(bitcast<u32>(v) | params.zero.x);
+}
+
+// x / y rounded as the CPU rounds it. A GPU may divide by multiplying with a reciprocal, which is
+// off by an ulp now and then, so the quotient is corrected with its exact remainder (a fused
+// multiply-add); the steps are held apart so that they are not simplified away.
+fn divide(x: f32, y: f32) -> f32 {
+    let q = hold(x / y);
+    let r = hold(fma(-q, y, x));
+    return q + hold(r / y);
+}
+
+fn div255(x: f32) -> f32 {
+    return divide(x, 255.0);
+}
+
+// Look::texel and SplitIcon::texel (table.rs, icon.rs): the texel `t` of look `look` in a column
+// with `tint`: the variant whose water coverage is nearest the column's (the first of equals),
+// its plain texel plus each term's delta times the column's colour of that kind over 255, term
+// by term and channel by channel.
+fn look_texel(look: u32, t: u32, tint: Tint) -> vec4<f32> {
+    let head = looks[look];
+    let texels = params.mode.y * params.mode.y;
+    let terms = head.z & 15u;
+    let stride = 1u + texels * (1u + terms);
+    var v = 0u;
+    if (head.y > 1u) {
+        var best = abs(bitcast<f32>(looks[head.x].x) - tint.cov);
+        for (var k = 1u; k < head.y; k++) {
+            let d = abs(bitcast<f32>(looks[head.x + k * stride].x) - tint.cov);
+            if (d < best) {
+                best = d;
+                v = k;
+            }
+        }
+    }
+    let base = head.x + v * stride + 1u;
+    let plain = bitcast<vec4<f32>>(looks[base + t]);
+    var acc = plain.xyz;
+    for (var j = 0u; j < terms; j++) {
+        let kind = (head.z >> (4u + 4u * j)) & 15u;
+        let d = bitcast<vec4<f32>>(looks[base + texels * (1u + j) + t]);
+        let c = tint.c[kind];
+        acc.x += div255(product(d.x, c.x));
+        acc.y += div255(product(d.y, c.y));
+        acc.z += div255(product(d.z, c.z));
+    }
+    return vec4<f32>(acc, plain.w);
+}
+
 // water_texel (shade.rs): the water texel (acc weighted by its coverage, left what it does not
 // cover) seen through d blocks of water, d from 1 to 8: x y z the colour, w the share left.
 fn water_texel(acc: vec3<f32>, left: f32, d: u32) -> vec4<f32> {
@@ -133,21 +272,20 @@ fn water_texel(acc: vec3<f32>, left: f32, d: u32) -> vec4<f32> {
     }
     let new_a = 1.0 - r;
     let w = params.water[(d - 1u) >> 2u][(d - 1u) & 3u];
-    let k = product(w, new_a) / a;
+    let k = divide(product(w, new_a), a);
     return vec4<f32>(acc.x * k, acc.y * k, acc.z * k, 1.0 - new_a);
 }
 
 // column_texels and column_colour (draw.rs), and composite_texel when shading: the layers of a
 // column composited top down at texel t, then over the sky, not yet rounded.
-fn composite(col: u32, layer_base: u32, t: u32) -> vec3<f32> {
+fn composite(col: u32, layer_base: u32, t: u32, tint: Tint) -> vec3<f32> {
     let count = col & 15u;
     let start = layer_base + (col >> 5u);
-    let texels = params.mode.y * params.mode.y;
     var acc = vec3<f32>(0.0);
     var left = 1.0;
     for (var i = 0u; i < count; i++) {
         let layer = layers[start + i];
-        var texel = looks[(layer.x & ~WATER_BIT) * texels + t];
+        var texel = look_texel(layer.x & ~WATER_BIT, t, tint);
         if (params.shade.y == 1u && (layer.x & WATER_BIT) != 0u) {
             // The depth: the y distance to the next layer, 1 to 8; 8 for the last layer.
             var d = 8;
@@ -345,7 +483,14 @@ fn paint(@builtin(global_invocation_id) id: vec3<u32>) {
             // The texel's centre, as column_texels_shaded has it.
             let fx = f32(wx) + (f32(id.x % p) + 0.5) * params.sun.w;
             let fz = f32(wz) + (f32(gz % p) + 0.5) * params.sun.w;
-            px = pack(texel_bytes(composite(col, u32(reg.w), t), r, reg, wx, wz, fx, fz), 255u);
+            var tint = no_tint();
+            if (params.tint.x == 1u) {
+                tint = tint_of(u32(reg.z) + REGION_COLUMNS, lx, lz);
+            }
+            px = pack(
+                texel_bytes(composite(col, u32(reg.w), t, tint), r, reg, wx, wz, fx, fz),
+                255u,
+            );
         }
         out[id.y * params.size.x + id.x] = px;
         return;
@@ -386,9 +531,13 @@ fn accumulate(@builtin(global_invocation_id) id: vec3<u32>) {
                 if (skip) {
                     continue;
                 }
+                var tint = no_tint();
+                if (params.tint.x == 1u) {
+                    tint = tint_of(u32(reg.z) + REGION_COLUMNS, x - ox, z - oz);
+                }
                 // region_shaded_colours: the column's centre.
                 let b = texel_bytes(
-                    composite(col, u32(reg.w), 0u),
+                    composite(col, u32(reg.w), 0u, tint),
                     r,
                     reg,
                     x,
@@ -420,7 +569,7 @@ fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
         out[i] = pack(vec3<u32>(e, e, e), 0u);
     } else {
         out[i] = pack(
-            vec3<u32>(from_linear(s.x / s.w), from_linear(s.y / s.w), from_linear(s.z / s.w)),
+            vec3<u32>(from_linear(divide(s.x, s.w)), from_linear(divide(s.y, s.w)), from_linear(divide(s.z, s.w))),
             255u,
         );
     }

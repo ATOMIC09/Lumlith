@@ -135,7 +135,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --reference <file>    render, --mode path: also print rms_vs_reference, the root mean square of the linear
                         difference (render minus reference) over all pixels and channels, against a linear EXR
                         written by --exr with the same view and size
-  --gpu                 map: draw on the GPU (needs --biome; not with --biome-colours), prints
+  --gpu                 map: draw on the GPU (not with --biome-colours), prints
                         gpu_upload_ms, gpu_draw_ms and the image checksum
   --gpu                 render: draw on the GPU; --mode albedo with --samples 1 (column tints and see-through
                         surfaces as on the CPU), prints gpu_upload_ms, gpu_render_ms and the checksum;
@@ -2235,11 +2235,6 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
     let gpu = if opts.gpu {
         if opts.biome_colours {
             return Err("map --gpu does not draw --biome-colours".to_string());
-        }
-        if opts.biome.is_none() {
-            return Err(
-                "map --gpu needs --biome <name> (tints for each column come later)".to_string(),
-            );
         }
         Some(flatmap::GpuOptions {
             adapter: opts.adapter.clone(),

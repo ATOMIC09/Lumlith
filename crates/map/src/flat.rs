@@ -330,21 +330,22 @@ pub fn draw_flat_visit(
 /// Loads or scans the regions of `request` exactly as [`draw_flat_visit`] does (it is the same
 /// code), but draws nothing: `visit` gets each region's columns, looks and, with shading, height
 /// grid, in the order the CPU paints them, so that another drawer can paint them. The returned
-/// map has the image size and the counts and times, and no pixels. Tints per column and biome
-/// colours are not loaded this way.
+/// map has the image size and the counts and times, and no pixels. With `column_tints` the
+/// regions carry the biome ids of their tints and the icons are split by tint; `visit` also gets
+/// the models, for the biome colours. Biome colours are not loaded this way.
 pub fn load_flat_regions(
     source: &dyn WorldSource,
     request: &FlatRequest,
     models: &mut dyn MapModels,
     cache: Option<&RegionCache>,
-    visit: &mut dyn FnMut(&LoadedRegion<'_>),
+    visit: &mut dyn FnMut(&LoadedRegion<'_>, &dyn MapModels),
 ) -> Result<FlatMap, WorldError> {
-    if request.biome_colours || request.column_tints {
+    if request.biome_colours {
         return Err(WorldError::Unsupported(
-            "tints per column and biome colours cannot be loaded for another drawer".to_string(),
+            "biome colours cannot be loaded for another drawer".to_string(),
         ));
     }
-    load_regions(source, request, models, cache, &mut |l, _| visit(l))
+    load_regions(source, request, models, cache, visit)
 }
 
 /// The one region loader of the flat map: with shading or tints, the regions around the area are

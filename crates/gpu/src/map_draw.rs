@@ -6,9 +6,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use map::{
-    Empty, HALO, HeightGrid, Look, REGION_BLOCKS, REGION_COLUMNS, RegionColumns, ShadeOptions,
-    from_linear, has_height, height_step, slope_factor, to_linear, water_colour_factor,
+    Empty, HALO, HeightGrid, Look, NO_BIOME, REGION_BLOCKS, REGION_COLUMNS, RegionColumns,
+    ShadeOptions, TINT_SIDE, from_linear, has_height, height_step, slope_factor, to_linear,
+    water_colour_factor,
 };
+use trace::Vary;
 
 use crate::Gpu;
 
@@ -48,6 +50,10 @@ pub struct MapImage {
     pub rgb: Vec<u8>,
     /// With [`Empty::Transparent`]: `width * height` alpha bytes; empty otherwise.
     pub alpha: Vec<u8>,
+    /// Bytes of the look buffer (headers, plain levels and tint terms).
+    pub look_bytes: u64,
+    /// Bytes of tint data uploaded in all, for the regions of the scene (0 without tints).
+    pub tint_bytes: u64,
     /// Time to make and fill the GPU buffers.
     pub upload: Duration,
     /// Time to draw and read the image back.
@@ -58,7 +64,9 @@ pub struct MapImage {
 struct Packed {
     x: i32,
     z: i32,
-    /// Per column: start in the region's layers << 5 | missing << 4 | layer count.
+    /// Per column: start in the region's layers << 5 | missing << 4 | layer count. With tints,
+    /// then the biome slots of the columns and their halo ([`TINT_SIDE`] squared of them, two
+    /// to a word, the lower half first).
     cols: Vec<u32>,
     /// Per layer two words: the global look index and the block y.
     layers: Vec<u32>,
@@ -72,6 +80,35 @@ const GRID_SIDE: usize = REGION_BLOCKS + 2 * HALO;
 
 /// Words of a height grid in the shader: the maximum, then the heights.
 const GRID_WORDS: usize = 1 + GRID_SIDE * GRID_SIDE;
+
+/// The colours of one biome, as `blocks::surface::TintColours` has them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BiomeColours {
+    /// Grass.
+    pub grass: [u8; 3],
+    /// Leaves that use the foliage map.
+    pub foliage: [u8; 3],
+    /// Dry foliage.
+    pub dry_foliage: [u8; 3],
+    /// Water.
+    pub water: [u8; 3],
+    /// The share of the light a water surface covers.
+    pub water_coverage: f32,
+}
+
+/// What a region needs for tints per column.
+pub struct TintInput<'a> {
+    /// The biome ids of the region and its tint halo (`map::region_biome_ids`).
+    pub ids: &'a [u16],
+    /// The colours of a biome id; `None` for an id with no colours (the column has no biome).
+    pub colours: &'a dyn Fn(u16) -> Option<BiomeColours>,
+}
+
+/// Biome slots in the shader's table: the last one is the default colours.
+const BIOME_SLOTS: usize = 2048;
+
+/// The slot value of a column with no biome.
+const NO_SLOT: u16 = u16::MAX;
 
 /// Set in the look word of a layer whose look is water.
 const WATER_BIT: u32 = 1 << 31;
@@ -88,6 +125,14 @@ pub struct MapScene {
     steps: HashSet<(u32, u32)>,
     /// True when there are more distinct pairs than the table holds.
     too_many_steps: bool,
+    /// The regions are tinted per column (all of them or none).
+    tinted: bool,
+    /// The slot of each biome id met (`NO_SLOT` for an id without colours).
+    slots: HashMap<u16, u16>,
+    /// The colours of the slots, in order.
+    biomes: Vec<BiomeColours>,
+    /// The colours of a column with no biome around it.
+    default_colours: Option<BiomeColours>,
 }
 
 /// The most distinct slope step pairs the table holds.
@@ -119,6 +164,12 @@ impl MapScene {
         self.looks.len()
     }
 
+    /// Sets the colours of a column with no biome in its 5 x 5 columns (and of its water
+    /// coverage when it has none of its own); needed before a tinted region is added.
+    pub fn set_default_colours(&mut self, colours: BiomeColours) {
+        self.default_colours = Some(colours);
+    }
+
     /// Adds a region; `looks` has the look of each palette entry. Regions must be added in the
     /// order the CPU paints them.
     pub fn add_region(
@@ -126,7 +177,19 @@ impl MapScene {
         columns: &RegionColumns,
         looks: &[Arc<Look>],
     ) -> Result<(), String> {
-        self.add(columns, looks, None)
+        self.add(columns, looks, None, None)
+    }
+
+    /// Adds a region whose columns are tinted from the biomes around them; `looks` must be split
+    /// by tint (`Look::split`). Give every region of a scene a tint, or none.
+    pub fn add_tinted_region(
+        &mut self,
+        columns: &RegionColumns,
+        looks: &[Arc<Look>],
+        grid: Option<&HeightGrid>,
+        tint: &TintInput<'_>,
+    ) -> Result<(), String> {
+        self.add(columns, looks, grid, Some(tint))
     }
 
     /// Like [`MapScene::add_region`], with the heights of the region and its [`HALO`] columns
@@ -137,7 +200,7 @@ impl MapScene {
         looks: &[Arc<Look>],
         grid: &HeightGrid,
     ) -> Result<(), String> {
-        self.add(columns, looks, Some(grid))
+        self.add(columns, looks, Some(grid), None)
     }
 
     /// Notes the slope steps of the columns of the region `grid` is around.
@@ -187,7 +250,11 @@ impl MapScene {
         columns: &RegionColumns,
         looks: &[Arc<Look>],
         grid: Option<&HeightGrid>,
+        tint: Option<&TintInput<'_>>,
     ) -> Result<(), String> {
+        if !self.regions.is_empty() && self.tinted != tint.is_some() {
+            return Err("every region of a scene needs tints, or none".to_string());
+        }
         if looks.len() != columns.palette.len() {
             return Err("a region needs one look per palette entry".to_string());
         }
@@ -207,6 +274,47 @@ impl MapScene {
             let count = u32::from(columns.counts[i]);
             cols.push((start << 5) | (u32::from(columns.missing[i]) << 4) | count);
             start += count;
+        }
+        if let Some(t) = tint {
+            if t.ids.len() != TINT_SIDE * TINT_SIDE {
+                return Err("the biome ids must cover a region and its tint halo".to_string());
+            }
+            if self.default_colours.is_none() {
+                return Err("a tinted scene needs its default colours".to_string());
+            }
+            let mut slot_of = |id: u16| -> Result<u16, String> {
+                if id == NO_BIOME {
+                    return Ok(NO_SLOT);
+                }
+                if let Some(&s) = self.slots.get(&id) {
+                    return Ok(s);
+                }
+                let slot = match (t.colours)(id) {
+                    None => NO_SLOT,
+                    Some(c) => {
+                        if self.biomes.len() >= BIOME_SLOTS - 1 {
+                            return Err("too many distinct biomes for the GPU map".to_string());
+                        }
+                        self.biomes.push(c);
+                        (self.biomes.len() - 1) as u16
+                    }
+                };
+                self.slots.insert(id, slot);
+                Ok(slot)
+            };
+            let mut slots = Vec::with_capacity(t.ids.len());
+            for &id in t.ids {
+                slots.push(slot_of(id)?);
+            }
+            // The side is even, so the slots make whole words.
+            cols.extend(
+                slots
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u32::from(c[0]) | (u32::from(c[1]) << 16)),
+            );
+            self.tinted = true;
         }
         let mut layers = Vec::with_capacity(columns.layers.len() * 2);
         for l in &columns.layers {
@@ -251,6 +359,8 @@ struct Params {
     mode: [u32; 4],
     /// Always 0; see `product` in the shader.
     zero: [u32; 4],
+    /// x: 1 when the columns are tinted.
+    tint: [u32; 4],
     /// The sun as f32, and 1 / p.
     sun: [f32; 4],
     /// The shadow ray (`map::shadow_ray`): ux, uz, rise, 1 when there is a shadow to test.
@@ -283,6 +393,98 @@ fn tables() -> Vec<f32> {
         t[256 + usize::from(k) - 1] = f32::from_bits(hi);
     }
     t
+}
+
+/// The bits of a `Vary` kind in a look header and the column's colours: grass 0, foliage 1, dry
+/// foliage 2, water 3.
+fn kind_code(kind: Vary) -> u32 {
+    match kind {
+        Vary::Grass => 0,
+        Vary::Foliage => 1,
+        Vary::DryFoliage => 2,
+        Vary::Water => 3,
+    }
+}
+
+/// The look buffer in words, four to a texel. First one header per look: the index of its data
+/// (in groups of four words), the number of variants, and the number of terms with the kind code
+/// of each, four bits apiece, from bit 4. Then per look its variants, each of
+/// `1 + texels * (1 + terms)` groups: the water coverage (f32 bits, first word), the plain texels
+/// (acc rgb, left), and per term the texels' colour deltas (rgb, 0). A look with no split is one
+/// variant with no terms; so is every look of an untinted scene. `p` is the level's side.
+fn pack_looks(looks: &[Arc<Look>], p: usize, tinted: bool) -> Result<Vec<u32>, String> {
+    let mut words: Vec<u32> = vec![0; looks.len() * 4];
+    let put = |w: &mut Vec<u32>, v: [f32; 4]| w.extend(v.map(f32::to_bits));
+    for (i, look) in looks.iter().enumerate() {
+        let index = look
+            .levels
+            .iter()
+            .position(|l| l.size == p)
+            .ok_or_else(|| format!("a look has no {p} x {p} level"))?;
+        let head = (words.len() / 4) as u32;
+        if tinted && !look.split.is_empty() {
+            let kinds: Vec<Vary> = look.split[0].terms.iter().map(|t| t.kind).collect();
+            if kinds.len() > 4
+                || look
+                    .split
+                    .iter()
+                    .any(|s| s.terms.iter().map(|t| t.kind).ne(kinds.iter().copied()))
+            {
+                return Err("the variants of a look differ in their tint kinds".to_string());
+            }
+            let mut codes = kinds.len() as u32;
+            for (j, k) in kinds.iter().enumerate() {
+                codes |= kind_code(*k) << (4 + 4 * j);
+            }
+            for v in &look.split {
+                put(&mut words, [v.coverage.unwrap_or(0.0), 0.0, 0.0, 0.0]);
+                let level = &v.icon.levels[index];
+                for (c, l) in level.acc.iter().zip(&level.left) {
+                    put(&mut words, [c[0], c[1], c[2], *l]);
+                }
+                for term in &v.terms {
+                    for d in &term.levels[index] {
+                        put(&mut words, [d[0], d[1], d[2], 0.0]);
+                    }
+                }
+            }
+            words[i * 4..i * 4 + 3].copy_from_slice(&[head, look.split.len() as u32, codes]);
+        } else {
+            let level = &look.levels[index];
+            put(&mut words, [0.0; 4]);
+            for (c, l) in level.acc.iter().zip(&level.left) {
+                put(&mut words, [c[0], c[1], c[2], *l]);
+            }
+            words[i * 4..i * 4 + 3].copy_from_slice(&[head, 1, 0]);
+        }
+    }
+    Ok(words)
+}
+
+impl MapScene {
+    /// The biome table of the shader: per slot two groups of four words (the grass, foliage, dry
+    /// foliage and water colours as r | g << 8 | b << 16, then the water coverage's f32 bits and
+    /// three zeros); the last slot is the default colours.
+    fn biome_table(&self) -> Result<Vec<u32>, String> {
+        let mut words = vec![0u32; BIOME_SLOTS * 8];
+        let pack = |c: [u8; 3]| u32::from(c[0]) | (u32::from(c[1]) << 8) | (u32::from(c[2]) << 16);
+        let mut set = |slot: usize, c: &BiomeColours| {
+            words[slot * 8..slot * 8 + 5].copy_from_slice(&[
+                pack(c.grass),
+                pack(c.foliage),
+                pack(c.dry_foliage),
+                pack(c.water),
+                c.water_coverage.to_bits(),
+            ]);
+        };
+        for (slot, c) in self.biomes.iter().enumerate() {
+            set(slot, c);
+        }
+        if let Some(c) = &self.default_colours {
+            set(BIOME_SLOTS - 1, c);
+        }
+        Ok(words)
+    }
 }
 
 /// The uploaded columns and layers of some regions.
@@ -368,16 +570,7 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
     let mut upload = Duration::ZERO;
     let mut draw = Duration::ZERO;
     let started = Instant::now();
-    // The looks: the level of `p` texels a side, which is the 1 x 1 level for the flat map.
-    let mut look_words: Vec<f32> = Vec::with_capacity(scene.looks.len() * p * p * 4);
-    for look in &scene.looks {
-        let level = look
-            .level(p)
-            .ok_or_else(|| format!("a look has no {p} x {p} level"))?;
-        for (c, l) in level.acc.iter().zip(&level.left) {
-            look_words.extend_from_slice(&[c[0], c[1], c[2], *l]);
-        }
-    }
+    let look_words = pack_looks(&scene.looks, p, scene.tinted)?;
     if look_words.len() as u64 * 4 > BUFFER_LIMIT {
         return Err("the looks of the map are larger than the buffer limit".to_string());
     }
@@ -390,6 +583,24 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
         gpu.queue
             .write_buffer(&looks, 0, bytemuck::cast_slice(&look_words));
     }
+    let look_bytes = look_words.len() as u64 * 4;
+    let tint_bytes: u64 = if scene.tinted {
+        scene
+            .regions
+            .iter()
+            .map(|r| (r.cols.len() - REGION_COLUMNS) as u64 * 4)
+            .sum()
+    } else {
+        0
+    };
+    let biome_words = scene.biome_table()?;
+    let biome_buf = buffer(
+        device,
+        (BIOME_SLOTS * 32) as u64,
+        wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    );
+    gpu.queue
+        .write_buffer(&biome_buf, 0, bytemuck::cast_slice(&biome_words));
     let slope_words = match &request.shade {
         Some(s) => scene.slope_table(s.sun),
         None => vec![0],
@@ -467,6 +678,7 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
             entry(7, write),
             entry(8, read),
             entry(9, read),
+            entry(10, uniform),
         ],
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -514,6 +726,7 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
                 res(7, &out),
                 res(8, heights),
                 res(9, &slopes),
+                res(10, &biome_buf),
             ],
         })
     };
@@ -563,6 +776,7 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
                 request.empty.colour()[0].into(),
             ],
             zero: [0; 4],
+            tint: [u32::from(scene.tinted), 0, 0, 0],
             sun: [sun[0], sun[1], sun[2], 1.0 / p as f32],
             ray,
             shade,
@@ -605,7 +819,7 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
             if kept.as_ref().is_none_or(|b| b.members != members) {
                 // The previous batch is released first.
                 drop(kept.take());
-                let cols_len: usize = members.len() * REGION_COLUMNS;
+                let cols_len: usize = members.iter().map(|&i| scene.regions[i].cols.len()).sum();
                 let layers_len: usize =
                     members.iter().map(|&i| scene.regions[i].layers.len()).sum();
                 let regions_buf = buffer(
@@ -719,6 +933,8 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
         height,
         rgb,
         alpha,
+        look_bytes,
+        tint_bytes,
         upload,
         draw,
     })

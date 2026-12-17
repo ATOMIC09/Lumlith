@@ -32,7 +32,7 @@ pub use shade::{
     height_step, region_heights, shadow_ray, slope_factor, water_colour_factor, water_texel,
 };
 pub use table::{Class, ClassTable, Look};
-pub use tint_grid::{TINT_HALO, region_tints};
+pub use tint_grid::{TINT_HALO, TINT_SIDE, region_biome_ids, region_tints};
 
 /// Block columns along one side of a region.
 pub const REGION_BLOCKS: usize = 512;
