@@ -19,6 +19,8 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
+       chunkray gpu-info [--adapter <text>]
+       chunkray gpu-test [--adapter <text>] [--size <W>x<H>] [--out <file>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
@@ -95,6 +97,9 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
                         render writes a PNG (default out/render.png) and prints its checksum
                         biomes: the id table, one row per numeric biome id (default: out/biomes-<world>-<dim>.tsv);
                         tints: the table of all biomes (default: out/tints.tsv)
+  --adapter <text>      gpu-info, gpu-test: the GPU whose name contains the text (default: the best real GPU)
+                        gpu-test: runs a compute shader, compares its image with the CPU's, writes a PNG
+                        (default size 512x256, default out/gpu-test.png) and prints both checksums
   --biome <name>        tints: the biome whose line is printed; render: the biome whose grass, leaf and water
                         colours tint the render (default: plains for both). map, map-check and render: without it, each
                         block column is tinted by the world's own biomes; with it, one biome for all

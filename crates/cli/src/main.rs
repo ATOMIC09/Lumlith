@@ -47,6 +47,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
+       chunkray gpu-info [--adapter <text>]
+       chunkray gpu-test [--adapter <text>] [--size <W>x<H>] [--out <file>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
@@ -123,6 +125,9 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         render writes a PNG (default out/render.png) and prints its checksum
                         biomes: the id table, one row per numeric biome id (default: out/biomes-<world>-<dim>.tsv);
                         tints: the table of all biomes (default: out/tints.tsv)
+  --adapter <text>      gpu-info, gpu-test: the GPU whose name contains the text (default: the best real GPU)
+                        gpu-test: runs a compute shader, compares its image with the CPU's, writes a PNG
+                        (default size 512x256, default out/gpu-test.png) and prints both checksums
   --biome <name>        tints: the biome whose line is printed; render: the biome whose grass, leaf and water
                         colours tint the render (default: plains for both). map, map-check and render: without it, each
                         block column is tinted by the world's own biomes; with it, one biome for all
@@ -208,6 +213,8 @@ struct Options {
     biome_colours: bool,
     /// `--empty` for `map`.
     empty: Option<map::Empty>,
+    /// `--adapter` for `gpu-info` and `gpu-test`.
+    adapter: Option<String>,
     /// `--all` for `map-check`.
     all: bool,
     /// `--worst` for `map-check`.
@@ -235,6 +242,8 @@ enum Command {
     Packs,
     Biomes,
     Tints,
+    GpuInfo,
+    GpuTest,
 }
 
 /// Parses options (in any order) and positional arguments; `None` on a bad option.
@@ -298,6 +307,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                         | Command::Map
                         | Command::Biomes
                         | Command::Tints
+                        | Command::GpuTest
                 ) =>
             {
                 opts.out = Some(PathBuf::from(iter.next()?));
@@ -380,7 +390,10 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--ortho" if command == Command::Render => {
                 opts.ortho = Some(iter.next()?.parse().ok()?)
             }
-            "--size" if command == Command::Render => {
+            "--adapter" if matches!(command, Command::GpuInfo | Command::GpuTest) => {
+                opts.adapter = Some(iter.next()?.to_string());
+            }
+            "--size" if matches!(command, Command::Render | Command::GpuTest) => {
                 let (w, h) = iter.next()?.split_once('x')?;
                 opts.size = Some((w.parse().ok()?, h.parse().ok()?));
             }
@@ -565,9 +578,21 @@ fn main() -> ExitCode {
             Some(o) if o.positional.is_empty() => tints_command(&o),
             _ => return usage_error(),
         },
+        ["gpu-info", rest @ ..] => match parse_options(rest, Command::GpuInfo) {
+            Some(o) if o.positional.is_empty() => gpu::info_text(o.adapter.as_deref()),
+            _ => return usage_error(),
+        },
+        ["gpu-test", rest @ ..] => match parse_options(rest, Command::GpuTest) {
+            Some(o) if o.positional.is_empty() => gpu_test_command(&o),
+            _ => return usage_error(),
+        },
         _ => return usage_error(),
     };
     match result {
+        Ok(text) if text.contains("\nequal false\n") => {
+            print!("{text}");
+            ExitCode::FAILURE
+        }
         Ok(text) => {
             print!("{text}");
             ExitCode::SUCCESS
@@ -1380,6 +1405,45 @@ column_biomes  {n}"
         r.clipped_pixels,
         r.checksum,
         path.display(),
+    ))
+}
+
+/// Builds the text printed by `chunkray gpu-test`: the GPU smoke image against the CPU one.
+fn gpu_test_command(opts: &Options) -> Result<String, String> {
+    let (w, h) = opts.size.unwrap_or((512, 256));
+    let start = Instant::now();
+    let (name, gpu_rgb) = gpu::smoke_named(opts.adapter.as_deref(), w, h)?;
+    let ms = start.elapsed().as_millis();
+    let cpu_rgb = gpu::smoke_cpu(w, h);
+    let gpu_sum = fnv(0xcbf2_9ce4_8422_2325, &gpu_rgb);
+    let cpu_sum = fnv(0xcbf2_9ce4_8422_2325, &cpu_rgb);
+    let out = opts
+        .out
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("out/gpu-test.png"));
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    trace::write_png(
+        &out,
+        &trace::Image {
+            width: w,
+            height: h,
+            rgb: gpu_rgb.clone(),
+        },
+    )?;
+    Ok(format!(
+        "adapter {name}
+size {w}x{h}
+gpu_checksum {gpu_sum:016x}
+cpu_checksum {cpu_sum:016x}
+equal {}
+ms {ms}
+wrote {}
+",
+        gpu_rgb == cpu_rgb,
+        out.display()
     ))
 }
 
