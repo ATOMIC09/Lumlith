@@ -17,7 +17,7 @@ pub(crate) const CUBE_AREA: f64 = 6.0 * 16.0 * 16.0;
 /// The sky brightness factor for a sun at height `sun_y` (the vertical part of the unit vector
 /// towards the sun): 1 from 10 degrees of altitude up, 0.005 from -10 degrees down, linear in
 /// the altitude between.
-pub(crate) fn day_factor(sun_y: f64) -> f32 {
+pub fn day_factor(sun_y: f64) -> f32 {
     let altitude = sun_y.clamp(-1.0, 1.0).asin().to_degrees();
     if altitude >= 10.0 {
         1.0

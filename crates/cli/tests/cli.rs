@@ -102,11 +102,15 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
   --adapter <text>      gpu-info, gpu-test, render --gpu: the GPU whose name contains the text (default: the best real GPU)
                         gpu-test: runs a compute shader, compares its image with the CPU's, writes a PNG
                         (default size 512x256, default out/gpu-test.png) and prints both checksums
-  --gpu                 render: draw on the GPU; for now only --mode albedo and --samples 1 (column tints and see-through
-                        surfaces as on the CPU); prints gpu_upload_ms, gpu_render_ms and the checksum
-  --compare             render, with --gpu: also render on the CPU, print how many pixels differ (a channel off by more
-                        than 2) and write <out stem>-diff.png (the CPU image dimmed; red: differs where the GPU found
-                        a see-through surface, yellow: differs elsewhere)
+  --gpu                 render: draw on the GPU; --mode albedo with --samples 1 (column tints and see-through
+                        surfaces as on the CPU), prints gpu_upload_ms, gpu_render_ms and the checksum;
+                        --mode path with all its options (no aimed emitter rays yet), finished on the CPU, prints
+                        also samples_per_second and batches
+  --compare             render, with --gpu: also render on the CPU. Albedo: print how many pixels differ (a channel
+                        off by more than 2) and write <out stem>-diff.png (the CPU image dimmed; red: differs where
+                        the GPU found a see-through surface, yellow: differs elsewhere). Path: print mean_ratio (GPU
+                        over CPU mean of linear light), the 8 x 8 blocks whose mean 8-bit value differs by more than
+                        4, write <out stem>-diff.png (the GPU image dimmed, off blocks red) and <out stem>-cpu.png
   --biome <name>        tints: the biome whose line is printed; render: the biome whose grass, leaf and water
                         colours tint the render (default: plains for both). map, map-check and render: without it, each
                         block column is tinted by the world's own biomes; with it, one biome for all

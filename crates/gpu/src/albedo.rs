@@ -10,17 +10,24 @@ use wgpu::util::DeviceExt;
 
 use crate::Gpu;
 
-/// The albedo shader.
-const ALBEDO_WGSL: &str = include_str!("shaders/albedo.wgsl");
+/// The albedo shader: the walk, then the albedo part.
+const ALBEDO_WGSL: &str = concat!(
+    include_str!("shaders/walk.wgsl"),
+    "
+",
+    include_str!("shaders/albedo.wgsl")
+);
 
 /// The tables of a tracer on the GPU, and the pipeline that draws them.
 pub struct GpuScene {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    pub(crate) device: wgpu::Device,
+    pub(crate) queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
-    words: wgpu::Buffer,
-    pages: [wgpu::Buffer; 4],
-    atlas: wgpu::TextureView,
+    /// The path pipeline, built on first use (see `GpuScene::prepare_path`).
+    pub(crate) path_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
+    pub(crate) words: wgpu::Buffer,
+    pub(crate) pages: [wgpu::Buffer; 4],
+    pub(crate) atlas: wgpu::TextureView,
     box_min: [i32; 3],
     /// Milliseconds spent building the shader and pipeline.
     pub pipeline_ms: f64,
@@ -98,7 +105,49 @@ pub struct AlbedoImage {
     pub see_through: Vec<bool>,
 }
 
-fn limit_error(what: &str, bytes: u64, limit: u64) -> Result<(), String> {
+/// Builds the compute pipeline of `source` (entry point `main`); an error with the compiler's
+/// messages when the shader is not valid.
+pub(crate) fn build_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    source: &str,
+) -> Result<wgpu::ComputePipeline, String> {
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(label),
+        layout: None,
+        module: &module,
+        entry_point: Some("main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let info = pollster::block_on(module.get_compilation_info());
+    let errors: Vec<String> = info
+        .messages
+        .iter()
+        .filter(|m| m.message_type == wgpu::CompilationMessageType::Error)
+        .map(|m| m.message.clone())
+        .collect();
+    if let Some(e) = pollster::block_on(scope.pop()) {
+        return Err(format!(
+            "the {label} shader is not valid: {e} {}",
+            errors.join("; ")
+        ));
+    }
+    if !errors.is_empty() {
+        return Err(format!(
+            "the {label} shader is not valid: {}",
+            errors.join("; ")
+        ));
+    }
+    Ok(pipeline)
+}
+
+pub(crate) fn limit_error(what: &str, bytes: u64, limit: u64) -> Result<(), String> {
     if bytes > limit {
         return Err(format!(
             "{what} is {} MiB, more than the device limit of {} MiB",
@@ -190,43 +239,13 @@ impl GpuScene {
             .map_err(|e| format!("GPU wait failed: {e}"))?;
 
         let started = Instant::now();
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("albedo"),
-            source: wgpu::ShaderSource::Wgsl(ALBEDO_WGSL.into()),
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("albedo"),
-            layout: None,
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        let info = pollster::block_on(module.get_compilation_info());
-        let errors: Vec<String> = info
-            .messages
-            .iter()
-            .filter(|m| m.message_type == wgpu::CompilationMessageType::Error)
-            .map(|m| m.message.clone())
-            .collect();
-        if let Some(e) = pollster::block_on(scope.pop()) {
-            return Err(format!(
-                "the albedo shader is not valid: {e} {}",
-                errors.join("; ")
-            ));
-        }
-        if !errors.is_empty() {
-            return Err(format!(
-                "the albedo shader is not valid: {}",
-                errors.join("; ")
-            ));
-        }
+        let pipeline = build_pipeline(&device, "albedo", ALBEDO_WGSL)?;
         let pipeline_ms = started.elapsed().as_secs_f64() * 1000.0;
         Ok(GpuScene {
             device,
             queue,
             pipeline,
+            path_pipeline: std::sync::OnceLock::new(),
             words,
             pages,
             atlas,

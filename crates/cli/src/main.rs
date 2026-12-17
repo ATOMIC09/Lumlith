@@ -130,11 +130,15 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --adapter <text>      gpu-info, gpu-test, render --gpu: the GPU whose name contains the text (default: the best real GPU)
                         gpu-test: runs a compute shader, compares its image with the CPU's, writes a PNG
                         (default size 512x256, default out/gpu-test.png) and prints both checksums
-  --gpu                 render: draw on the GPU; for now only --mode albedo and --samples 1 (column tints and see-through
-                        surfaces as on the CPU); prints gpu_upload_ms, gpu_render_ms and the checksum
-  --compare             render, with --gpu: also render on the CPU, print how many pixels differ (a channel off by more
-                        than 2) and write <out stem>-diff.png (the CPU image dimmed; red: differs where the GPU found
-                        a see-through surface, yellow: differs elsewhere)
+  --gpu                 render: draw on the GPU; --mode albedo with --samples 1 (column tints and see-through
+                        surfaces as on the CPU), prints gpu_upload_ms, gpu_render_ms and the checksum;
+                        --mode path with all its options (no aimed emitter rays yet), finished on the CPU, prints
+                        also samples_per_second and batches
+  --compare             render, with --gpu: also render on the CPU. Albedo: print how many pixels differ (a channel
+                        off by more than 2) and write <out stem>-diff.png (the CPU image dimmed; red: differs where
+                        the GPU found a see-through surface, yellow: differs elsewhere). Path: print mean_ratio (GPU
+                        over CPU mean of linear light), the 8 x 8 blocks whose mean 8-bit value differs by more than
+                        4, write <out stem>-diff.png (the GPU image dimmed, off blocks red) and <out stem>-cpu.png
   --biome <name>        tints: the biome whose line is printed; render: the biome whose grass, leaf and water
                         colours tint the render (default: plains for both). map, map-check and render: without it, each
                         block column is tinted by the world's own biomes; with it, one biome for all
@@ -1329,15 +1333,15 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
     if opts.adapter.is_some() && !opts.gpu {
         return Err("--adapter needs --gpu for render".to_string());
     }
-    if opts.gpu {
-        if path_mode {
-            return Err("--gpu draws only --mode albedo for now".to_string());
-        }
+    if opts.gpu && !path_mode {
         if settings.samples != 1 {
-            return Err("--gpu draws only --samples 1 for now".to_string());
+            return Err("--gpu draws only --samples 1 in --mode albedo".to_string());
         }
         if bits != 8 || opts.exr.is_some() {
-            return Err("--gpu writes an 8-bit PNG only (no --bits 16 or --exr)".to_string());
+            return Err(
+                "--gpu writes an 8-bit PNG only in --mode albedo (no --bits 16 or --exr)"
+                    .to_string(),
+            );
         }
     }
     let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
@@ -1409,7 +1413,11 @@ column_biomes  {n}"
         .clone()
         .unwrap_or_else(|| PathBuf::from("out/render.png"));
     if opts.gpu {
-        let body = gpu_render(&tracer, &camera, &settings, opts, &out_path)?;
+        let body = if path_mode {
+            gpu_render_path(&tracer, &camera, &settings, &path, opts, &out_path)?
+        } else {
+            gpu_render(&tracer, &camera, &settings, opts, &out_path)?
+        };
         return Ok(format!("{head}{body}"));
     }
     let result = if path_mode {
@@ -1547,6 +1555,163 @@ diff  {}
             cpu.stats.render_time.as_secs_f64() * 1000.0,
             off_other as f64 * 100.0 / pixels as f64,
             diff_path.display()
+        ));
+    }
+    Ok(text)
+}
+
+/// Draws the path image on the GPU, finishes it on the CPU and writes it (with `--compare` it also
+/// renders on the CPU and compares); returns the text after the scene lines.
+fn gpu_render_path(
+    tracer: &Tracer<'_>,
+    camera: &Camera,
+    settings: &Settings,
+    path_settings: &PathSettings,
+    opts: &Options,
+    path: &Path,
+) -> Result<String, String> {
+    let start = Instant::now();
+    let words = tracer.pack()?;
+    let pack_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let device = gpu::Gpu::open(opts.adapter.as_deref())?;
+    let adapter = device.adapter.get_info().name;
+    let start = Instant::now();
+    let on_gpu = gpu::GpuScene::new(&device, &words)?;
+    let upload_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let pipeline_ms = on_gpu.prepare_path()?;
+    let params = gpu::CameraParams::new(camera, on_gpu.box_min());
+    let start = Instant::now();
+    let drawn = gpu::render_path(&on_gpu, &params, settings, path_settings)?;
+    let render_secs = start.elapsed().as_secs_f64();
+    let (width, height) = (drawn.width, drawn.height);
+    let finished = trace::finish_path(width, height, &drawn.sums, drawn.samples, path_settings)?;
+    let checksum = fnv(0xcbf2_9ce4_8422_2325, &finished.image.rgb);
+    let pixels = width as usize * height as usize;
+    let magenta = drawn.fallback.iter().filter(|f| **f).count();
+    let see_through = drawn.see_through.iter().filter(|s| **s).count();
+    let write = |file: &Path, image: &trace::Image, rgb16: &[u16]| -> Result<(), String> {
+        if opts.bits == Some(16) {
+            trace::write_png16(file, width, height, rgb16)
+        } else {
+            trace::write_png(file, image)
+        }
+    };
+    write(path, &finished.image, &finished.rgb16)?;
+    if let Some(exr) = &opts.exr {
+        trace::write_exr(exr, width, height, &finished.linear)?;
+    }
+    let samples_per_second = pixels as f64 * f64::from(drawn.samples) / render_secs.max(1e-9);
+    let mut text = format!(
+        "gpu_adapter  {adapter}
+size  {width}x{height}
+samples  {}
+pack_ms  {pack_ms:.1}
+gpu_upload_ms  {upload_ms:.1}
+gpu_pipeline_ms  {pipeline_ms:.1}
+gpu_render_ms  {:.1}
+samples_per_second  {samples_per_second:.0}
+batches  {}
+magenta_pixels  {magenta}
+see_through_pixels  {see_through}
+clipped_pixels  {}
+checksum {checksum:016x}
+out  {}
+",
+        drawn.samples,
+        render_secs * 1000.0,
+        drawn.batches,
+        finished.clipped,
+        path.display()
+    );
+    if opts.compare {
+        // The CPU render uses the tracer as it is: aimed emitter rays on.
+        let cpu = trace::render_path(tracer, camera, settings, path_settings)?;
+        let mean = |linear: &[f32]| -> [f64; 3] {
+            let mut m = [0f64; 3];
+            for p in linear.as_chunks::<3>().0 {
+                for (m, v) in m.iter_mut().zip(p) {
+                    *m += f64::from(*v);
+                }
+            }
+            m.map(|v| v / pixels as f64)
+        };
+        let (cm, gm) = (mean(&cpu.linear), mean(&finished.linear));
+        let ratio = [0, 1, 2].map(|k| gm[k] / cm[k]);
+        // Blocks of 8 x 8 pixels (the edge ones smaller): the mean of the final 8-bit values.
+        let (w, h) = (width as usize, height as usize);
+        let (bw, bh) = (w.div_ceil(8), h.div_ceil(8));
+        let mut diff = Vec::with_capacity(pixels * 3);
+        diff.extend(
+            finished
+                .image
+                .rgb
+                .iter()
+                .map(|c| (u16::from(*c) * 3 / 10) as u8),
+        );
+        let mut off_blocks = 0usize;
+        for by in 0..bh {
+            for bx in 0..bw {
+                let (x1, y1) = ((bx * 8 + 8).min(w), (by * 8 + 8).min(h));
+                let mut sums = [[0u64; 3]; 2];
+                for y in by * 8..y1 {
+                    for x in bx * 8..x1 {
+                        let at = (y * w + x) * 3;
+                        for (acc, c) in sums[0].iter_mut().zip(&cpu.image.rgb[at..at + 3]) {
+                            *acc += u64::from(*c);
+                        }
+                        for (acc, c) in sums[1].iter_mut().zip(&finished.image.rgb[at..at + 3]) {
+                            *acc += u64::from(*c);
+                        }
+                    }
+                }
+                let n = ((x1 - bx * 8) * (y1 - by * 8)) as f64;
+                let off = (0..3).any(|k| (sums[0][k] as f64 - sums[1][k] as f64).abs() / n > 4.0);
+                if off {
+                    off_blocks += 1;
+                    for y in by * 8..y1 {
+                        for x in bx * 8..x1 {
+                            diff[(y * w + x) * 3] = 255;
+                        }
+                    }
+                }
+            }
+        }
+        let stem = path.file_stem().map_or_else(
+            || "render".to_string(),
+            |s| s.to_string_lossy().into_owned(),
+        );
+        let diff_path = path.with_file_name(format!("{stem}-diff.png"));
+        let cpu_path = path.with_file_name(format!("{stem}-cpu.png"));
+        trace::write_png(
+            &diff_path,
+            &trace::Image {
+                width,
+                height,
+                rgb: diff,
+            },
+        )?;
+        write(&cpu_path, &cpu.image, &cpu.rgb16)?;
+        text.push_str(&format!(
+            "cpu_checksum {:016x}
+cpu_render_ms  {:.1}
+cpu_samples_per_second  {:.0}
+mean_ratio {:.5} {:.5} {:.5}
+blocks {}
+blocks_off {off_blocks}
+blocks_off_percent {:.4}
+diff  {}
+cpu_out  {}
+",
+            cpu.stats.checksum,
+            cpu.stats.render_time.as_secs_f64() * 1000.0,
+            cpu.stats.samples_per_second,
+            ratio[0],
+            ratio[1],
+            ratio[2],
+            bw * bh,
+            off_blocks as f64 * 100.0 / (bw * bh) as f64,
+            diff_path.display(),
+            cpu_path.display()
         ));
     }
     Ok(text)

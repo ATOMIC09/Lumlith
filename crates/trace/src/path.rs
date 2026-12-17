@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use crate::colour::{Tone, srgb_encode, tone_map};
 use crate::emitter::day_factor;
-use crate::render::{Pixel, Render, RenderStats, draw_with, fnv1a, in_pool, jitter, mix};
+use crate::render::{Image, Pixel, Render, RenderStats, draw_with, fnv1a, in_pool, jitter, mix};
 use crate::sky::{SUN_IRRADIANCE, SUN_RADIUS_DEGREES, sky_k, sky_luminance, sky_radiance};
 use crate::walk::MAX_PARTIAL;
 use crate::{Camera, Hit, Settings, Spot, Tracer};
@@ -415,26 +415,137 @@ fn pixel(
             sum[k] += c[k];
         }
     }
-    let n = settings.samples as f32;
+    let (rgb, rgb16, linear, clipped) = finish_pixel(sum, settings.samples, gain, tone);
+    Pixel {
+        rgb,
+        rgb16,
+        linear,
+        fallback,
+        clipped,
+        see_through,
+    }
+}
+
+/// One finished pixel of a path render: its 8-bit and 16-bit sRGB values, its linear light
+/// and whether any channel reached 1 before the tone curve.
+type Finished = ([u8; 3], [u16; 3], [f32; 3], bool);
+
+/// Turns the sum of `samples` linear samples into the outputs of a pixel, with the exposure
+/// `gain` (a factor) and the tone curve.
+fn finish_pixel(sum: [f32; 3], samples: u32, gain: f32, tone: Tone) -> Finished {
+    let n = samples as f32;
     let linear = sum.map(|v| v / n);
     // Scaled as before the tone curve existed, so `Tone::None` keeps its bytes.
     let scale = gain / n;
     let v = sum.map(|s| s * scale);
     // Rounded values: the 8-bit and the 16-bit output come from the same tone-mapped number.
     let encoded = v.map(|v| srgb_encode(tone_map(v, tone)));
-    Pixel {
-        rgb: encoded.map(|c| (c * 255.0).round() as u8),
-        rgb16: encoded.map(|c| (c * 65535.0).round() as u16),
+    (
+        encoded.map(|c| (c * 255.0).round() as u8),
+        encoded.map(|c| (c * 65535.0).round() as u16),
         linear,
-        fallback,
-        clipped: v.iter().any(|&c| c >= 1.0),
-        see_through,
+        v.iter().any(|&c| c >= 1.0),
+    )
+}
+
+/// The outputs of a path render finished from per-pixel sums, see [`finish_path`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct PathOutput {
+    /// The 8-bit picture.
+    pub image: Image,
+    /// The 16-bit sRGB values, `width * height * 3`.
+    pub rgb16: Vec<u16>,
+    /// The linear light per pixel before exposure and tone curve, `width * height * 3`.
+    pub linear: Vec<f32>,
+    /// Pixels with any channel at or above 1 before the tone curve.
+    pub clipped: u64,
+}
+
+/// Finishes a path render the way [`render_path`] does: `sums` holds `width * height * 3` sums of
+/// `samples` linear samples per pixel; the exposure and tone of `path` are applied.
+pub fn finish_path(
+    width: u32,
+    height: u32,
+    sums: &[f32],
+    samples: u32,
+    path: &PathSettings,
+) -> Result<PathOutput, String> {
+    let n = width as usize * height as usize;
+    if sums.len() != n * 3 {
+        return Err("the sum buffer does not match the size".to_string());
     }
+    if samples == 0 || !path.exposure.is_finite() {
+        return Err("samples must be at least 1 and the exposure finite".to_string());
+    }
+    let gain = path.exposure.exp2();
+    let mut out = PathOutput {
+        image: Image {
+            width,
+            height,
+            rgb: Vec::with_capacity(n * 3),
+        },
+        rgb16: Vec::with_capacity(n * 3),
+        linear: Vec::with_capacity(n * 3),
+        clipped: 0,
+    };
+    for s in sums.as_chunks::<3>().0 {
+        let (rgb, rgb16, linear, clipped) = finish_pixel(*s, samples, gain, path.tone);
+        out.image.rgb.extend(rgb);
+        out.rgb16.extend(rgb16);
+        out.linear.extend(linear);
+        out.clipped += u64::from(clipped);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The formulas `pixel` used before `finish_pixel` existed.
+    fn old_pixel(sum: [f32; 3], samples: u32, gain: f32, tone: Tone) -> Finished {
+        let n = samples as f32;
+        let linear = sum.map(|v| v / n);
+        let scale = gain / n;
+        let v = sum.map(|s| s * scale);
+        let encoded = v.map(|v| srgb_encode(tone_map(v, tone)));
+        (
+            encoded.map(|c| (c * 255.0).round() as u8),
+            encoded.map(|c| (c * 65535.0).round() as u16),
+            linear,
+            v.iter().any(|&c| c >= 1.0),
+        )
+    }
+
+    #[test]
+    fn finishing_reproduces_the_pixel_bytes() {
+        let samples = 7;
+        let mut sums = Vec::new();
+        for i in 0..400 {
+            let v = i as f32 * 0.037;
+            sums.extend([v, v * 0.6 + 0.01, (v * 1.7) % 9.0]);
+        }
+        for tone in [Tone::Shoulder, Tone::None] {
+            for exposure in [0.0f32, 1.5, -2.0] {
+                let path = PathSettings {
+                    tone,
+                    exposure,
+                    ..PathSettings::default()
+                };
+                let out = finish_path(400, 1, &sums, samples, &path).unwrap();
+                let mut clipped = 0;
+                for (p, s) in sums.as_chunks::<3>().0.iter().enumerate() {
+                    let (rgb, rgb16, linear, c) = old_pixel(*s, samples, exposure.exp2(), tone);
+                    assert_eq!(out.image.rgb[p * 3..p * 3 + 3], rgb);
+                    assert_eq!(out.rgb16[p * 3..p * 3 + 3], rgb16);
+                    assert_eq!(out.linear[p * 3..p * 3 + 3], linear);
+                    clipped += u64::from(c);
+                }
+                assert_eq!(out.clipped, clipped);
+            }
+        }
+        assert!(finish_path(2, 1, &sums, samples, &PathSettings::default()).is_err());
+    }
 
     #[test]
     fn schlick_values() {
