@@ -85,11 +85,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M5 T4 done (decision 109): GPU path tracing, mean within 0.02% of the CPU, 58 to 88 M samples/s (CPU 9.9 M).
 - M5 T5 done (decision 110): GPU aimed emitter rays; night noise as low as the CPU's; 81 M samples/s on view b.
 - M5 T6 done (decision 111): icon cache and single region reads; warm whole map 4.1 s (was 8.2 s).
+- M5 T7 done (decision 112): GPU map flat and textured with one tint, byte-identical to the CPU.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M5 T7 (GPU map: flat and textured)**, then T8 and T9 (plan.md, M5 tasks), without stops (decision 103). The M5 research prompt below is done; kept for reference, started in a new session with this prompt:
+**M5 T8 (GPU map shading)**, then T9 (plan.md, M5 tasks), without stops (decision 103). The M5 research prompt below is done; kept for reference, started in a new session with this prompt:
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M4 section and M5 starting points),
