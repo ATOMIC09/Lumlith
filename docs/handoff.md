@@ -86,11 +86,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M5 T5 done (decision 110): GPU aimed emitter rays; night noise as low as the CPU's; 81 M samples/s on view b.
 - M5 T6 done (decision 111): icon cache and single region reads; warm whole map 4.1 s (was 8.2 s).
 - M5 T7 done (decision 112): GPU map flat and textured with one tint, byte-identical to the CPU.
+- M5 T8 done (decision 113): GPU map shading, byte-identical; one region loader for CPU and GPU.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M5 T8 (GPU map shading)**, then T9 (plan.md, M5 tasks), without stops (decision 103). The M5 research prompt below is done; kept for reference, started in a new session with this prompt:
+**M5 T9 (GPU map: tint per column)**, then the M5 proof and the M6 start prompt (plan.md, M5 tasks), without stops (decision 103). The M5 research prompt below is done; kept for reference, started in a new session with this prompt:
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M4 section and M5 starting points),
