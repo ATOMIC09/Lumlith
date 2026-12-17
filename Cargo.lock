@@ -360,6 +360,7 @@ version = "0.1.0"
 dependencies = [
  "blocks",
  "bytemuck",
+ "map",
  "pollster",
  "scene",
  "trace",

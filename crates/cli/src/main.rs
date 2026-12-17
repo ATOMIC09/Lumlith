@@ -42,7 +42,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--no-aim] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare]] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -127,7 +127,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         render writes a PNG (default out/render.png) and prints its checksum
                         biomes: the id table, one row per numeric biome id (default: out/biomes-<world>-<dim>.tsv);
                         tints: the table of all biomes (default: out/tints.tsv)
-  --adapter <text>      gpu-info, gpu-test, render --gpu: the GPU whose name contains the text (default: the best real GPU)
+  --adapter <text>      gpu-info, gpu-test, render --gpu, map --gpu: the GPU whose name contains the text (default: the best real GPU)
                         gpu-test: runs a compute shader, compares its image with the CPU's, writes a PNG
                         (default size 512x256, default out/gpu-test.png) and prints both checksums
   --no-aim              render, --mode path: no aimed emitter rays (on the CPU and the GPU); a bounce ray that meets
@@ -135,10 +135,14 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --reference <file>    render, --mode path: also print rms_vs_reference, the root mean square of the linear
                         difference (render minus reference) over all pixels and channels, against a linear EXR
                         written by --exr with the same view and size
+  --gpu                 map: draw on the GPU (needs --biome; not with --shade or --biome-colours), prints
+                        gpu_upload_ms, gpu_draw_ms and the image checksum
   --gpu                 render: draw on the GPU; --mode albedo with --samples 1 (column tints and see-through
                         surfaces as on the CPU), prints gpu_upload_ms, gpu_render_ms and the checksum;
                         --mode path with all its options (aimed emitter rays as on the CPU unless --no-aim), finished on the CPU, prints
                         also samples_per_second and batches
+  --compare             map, with --gpu: also draw on the CPU; prints compared, off (pixels with a byte
+                        that differs), max_diff and writes <out stem>-diff.png when some differ
   --compare             render, with --gpu: also render on the CPU. Albedo: print how many pixels differ (a channel
                         off by more than 2) and write <out stem>-diff.png (the CPU image dimmed; red: differs where
                         the GPU found a see-through surface, yellow: differs elsewhere). Path: print mean_ratio (GPU
@@ -419,7 +423,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--adapter"
                 if matches!(
                     command,
-                    Command::GpuInfo | Command::GpuTest | Command::Render
+                    Command::GpuInfo | Command::GpuTest | Command::Render | Command::Map
                 ) =>
             {
                 opts.adapter = Some(iter.next()?.to_string());
@@ -463,8 +467,10 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--reference" if command == Command::Render => {
                 opts.reference = Some(PathBuf::from(iter.next()?));
             }
-            "--gpu" if command == Command::Render => opts.gpu = true,
-            "--compare" if command == Command::Render => opts.compare = true,
+            "--gpu" if matches!(command, Command::Render | Command::Map) => opts.gpu = true,
+            "--compare" if matches!(command, Command::Render | Command::Map) => {
+                opts.compare = true;
+            }
             "--verify" if command == Command::Icons => opts.verify = true,
             "--words" if command == Command::Scene => opts.words = true,
             "--region" if command == Command::Columns => {
@@ -2226,8 +2232,30 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
     if opts.biome_colours && (opts.shade || opts.pixels_per_block.is_some_and(|p| p > 1)) {
         return Err("--biome-colours goes with neither --shade nor --pixels-per-block".to_string());
     }
+    let gpu = if opts.gpu {
+        if opts.shade {
+            return Err("map --gpu does not draw --shade yet (shading comes later)".to_string());
+        }
+        if opts.biome_colours {
+            return Err("map --gpu does not draw --biome-colours".to_string());
+        }
+        if opts.biome.is_none() {
+            return Err(
+                "map --gpu needs --biome <name> (tints for each column come later)".to_string(),
+            );
+        }
+        Some(flatmap::GpuOptions {
+            adapter: opts.adapter.clone(),
+            compare: opts.compare,
+        })
+    } else if opts.compare || opts.adapter.is_some() {
+        return Err("--compare and --adapter need --gpu for map".to_string());
+    } else {
+        None
+    };
     let request = flatmap::Request {
         dim,
+        gpu,
         start: scan_start(dim, opts.top),
         area: opts.area,
         shade,

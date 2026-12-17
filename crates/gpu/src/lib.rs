@@ -1,9 +1,11 @@
 //! GPU access: adapter choice, device set-up and a compute smoke test.
 
 mod albedo;
+mod map_draw;
 mod path;
 
 pub use albedo::{AlbedoImage, CameraParams, GpuScene, render_albedo};
+pub use map_draw::{MapImage, MapRequest, MapScene, draw_map};
 pub use path::{PathSums, render_path, render_path_batched};
 
 use std::sync::{Mutex, MutexGuard};

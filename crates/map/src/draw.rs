@@ -317,7 +317,8 @@ pub fn region_tinted_colours(
     out
 }
 
-fn to_linear(c: u8) -> f32 {
+/// The linear-light value of the sRGB byte `c`.
+pub fn to_linear(c: u8) -> f32 {
     let v = f32::from(c) / 255.0;
     if v <= 0.04045 {
         v / 12.92
@@ -326,7 +327,8 @@ fn to_linear(c: u8) -> f32 {
     }
 }
 
-fn from_linear(v: f32) -> u8 {
+/// The sRGB byte of the linear-light value `v`.
+pub fn from_linear(v: f32) -> u8 {
     let s = if v <= 0.003_130_8 {
         v * 12.92
     } else {

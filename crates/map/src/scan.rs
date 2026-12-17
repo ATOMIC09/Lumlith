@@ -202,7 +202,7 @@ pub struct RegionColumns {
 impl RegionColumns {
     /// Builds a region from its parts; `counts` and `missing` have one entry per column and
     /// `layers` holds the layers of all columns in order. `None` when they do not fit together.
-    pub(crate) fn from_parts(
+    pub fn from_parts(
         region: RegionPos,
         palette: Vec<PaletteEntry>,
         counts: Vec<u8>,

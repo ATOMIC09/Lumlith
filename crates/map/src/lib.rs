@@ -18,9 +18,10 @@ pub use biome_map::{BiomeCanvas, biome_colour};
 pub use cache::{FORMAT_VERSION, RegionCache, decode, encode};
 pub use draw::{
     Canvas, Empty, Top, column_colour, column_is_empty, column_texels, column_texels_shaded,
-    flag_columns, palette_looks, palette_tops, region_shaded_colours, region_tinted_colours,
+    flag_columns, from_linear, palette_looks, palette_tops, region_shaded_colours,
+    region_tinted_colours, to_linear,
 };
-pub use flat::{FlatMap, FlatRequest, draw_flat, draw_flat_visit};
+pub use flat::{FlatMap, FlatRequest, draw_flat, draw_flat_visit, load_flat_regions};
 pub use icon_cache::{Cached, Hasher, ICON_MAKER_VERSION, IconCache, IconKind, icon_key};
 pub use scan::{
     BiomeGrid, BiomeSource, Layer, MapModels, NO_BIOME, PaletteEntry, RegionColumns, ScanStart,

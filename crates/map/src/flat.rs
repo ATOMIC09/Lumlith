@@ -443,3 +443,104 @@ pub fn draw_flat_visit(
     out.draw += started.elapsed();
     Ok(out)
 }
+
+/// Loads or scans the regions of the plain map (no shading, tints or biome colours) as
+/// [`draw_flat_visit`] does, but draws nothing: `visit` gets each region's columns and looks, in
+/// the order the CPU paints them, so that another drawer can paint them. The returned map has the
+/// image size and the counts and times, and no pixels.
+pub fn load_flat_regions(
+    source: &dyn WorldSource,
+    request: &FlatRequest,
+    models: &mut dyn MapModels,
+    cache: Option<&RegionCache>,
+    visit: &mut dyn FnMut(&RegionColumns, &[Arc<Look>]),
+) -> Result<FlatMap, WorldError> {
+    if request.shade.is_some() || request.biome_colours || request.column_tints {
+        return Err(WorldError::Unsupported(
+            "only the plain map can be loaded for another drawer".to_string(),
+        ));
+    }
+    let dim = request.dim;
+    let regions = regions_in(source, dim, request.area)?;
+    let mut classes = ClassTable::new();
+    let canvas = if request.pixels_per_block > 1 {
+        Canvas::textured(request.area, request.pixels_per_block)
+    } else {
+        Canvas::new(request.area, request.blocks_per_pixel)
+    };
+    let (width, height) = canvas.size();
+    let mut out = FlatMap {
+        width,
+        height,
+        rgb: Vec::new(),
+        alpha: Vec::new(),
+        empty_columns: 0,
+        regions: regions.len(),
+        scanned: 0,
+        loaded: 0,
+        chunks: 0,
+        cache_bytes: 0,
+        columns_checksum: 0xcbf2_9ce4_8422_2325,
+        columns: 0,
+        fallback_columns: 0,
+        tilted_columns: 0,
+        scan: Duration::ZERO,
+        load: Duration::ZERO,
+        reads: 0,
+        resolve: Duration::ZERO,
+        draw: Duration::ZERO,
+        shade: Duration::ZERO,
+        biome_columns: Vec::new(),
+    };
+    let mut filled_columns = 0u64;
+    for batch in regions.chunks(BATCH) {
+        let started = Instant::now();
+        let loaded: Vec<Option<(RegionColumns, u64)>> = batch
+            .par_iter()
+            .map(|&r| cache.and_then(|c| c.load(dim, r)))
+            .collect();
+        out.reads += loaded.iter().flatten().count() as u64;
+        out.load += started.elapsed();
+        for (&r, hit) in batch.iter().zip(loaded) {
+            let columns = match hit {
+                Some((columns, bytes)) => {
+                    out.loaded += 1;
+                    out.cache_bytes += bytes;
+                    columns
+                }
+                None => {
+                    let started = Instant::now();
+                    let columns =
+                        scan_region(source, dim, request.start, r.x, r.z, models, &mut classes)?;
+                    out.scan += started.elapsed();
+                    out.scanned += 1;
+                    if let Some(c) = cache {
+                        out.cache_bytes += c
+                            .store(dim, &columns)
+                            .map_err(|e| WorldError::Unsupported(format!("cache: {e}")))?;
+                    }
+                    columns
+                }
+            };
+            let started = Instant::now();
+            let looks = palette_looks(
+                &mut classes,
+                models,
+                &columns.palette,
+                &mut ScanStats::default(),
+            )?;
+            out.resolve += started.elapsed();
+            out.chunks += columns.stats.chunks;
+            out.columns += columns.stats.columns;
+            filled_columns += filled_in_area(&columns, request.area);
+            let (f, t) = flag_columns(&columns, &looks, request.area);
+            out.fallback_columns += f;
+            out.tilted_columns += t;
+            out.columns_checksum = fnv(out.columns_checksum, &columns.checksum().to_le_bytes());
+            visit(&columns, &looks);
+        }
+    }
+    let [a, b, c, d] = request.area;
+    out.empty_columns = (c - a) as u64 * (d - b) as u64 - filled_columns;
+    Ok(out)
+}

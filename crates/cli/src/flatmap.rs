@@ -23,8 +23,18 @@ pub struct Shade {
     pub water_depth: bool,
 }
 
+/// Drawing on the GPU.
+pub struct GpuOptions {
+    /// The adapter whose name contains this text; `None` for the best real GPU.
+    pub adapter: Option<String>,
+    /// Also draw on the CPU and compare.
+    pub compare: bool,
+}
+
 /// What to draw.
 pub struct Request {
+    /// Draw on the GPU instead of the CPU (the plain map with one tint).
+    pub gpu: Option<GpuOptions>,
     /// `None` for the plain map.
     pub shade: Option<Shade>,
     /// One flat colour per biome id.
@@ -130,6 +140,72 @@ fn write_png_rgba(path: &std::path::Path, image: &Image, alpha: &[u8]) -> Result
     std::fs::write(path, png).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Compares the GPU image `gpu` with the CPU's `cpu`: pixels where any byte (colour or alpha)
+/// differs and the largest byte difference. With any, writes `<out stem>-diff.png`: the CPU image
+/// dimmed, the pixels that differ red.
+fn compare_images(
+    cpu: &map::FlatMap,
+    gpu: &map::FlatMap,
+    out: &std::path::Path,
+) -> Result<String, String> {
+    if (cpu.width, cpu.height) != (gpu.width, gpu.height)
+        || cpu.rgb.len() != gpu.rgb.len()
+        || cpu.alpha.len() != gpu.alpha.len()
+    {
+        return Err(format!(
+            "the CPU image is {}x{} and the GPU image {}x{}",
+            cpu.width, cpu.height, gpu.width, gpu.height
+        ));
+    }
+    let pixels = cpu.width * cpu.height;
+    let (mut off, mut max_diff) = (0usize, 0u8);
+    let mut diff = Vec::with_capacity(pixels * 3);
+    for i in 0..pixels {
+        let mut pixel_diff = 0u8;
+        for k in 0..3 {
+            pixel_diff = pixel_diff.max(cpu.rgb[i * 3 + k].abs_diff(gpu.rgb[i * 3 + k]));
+        }
+        if !cpu.alpha.is_empty() {
+            pixel_diff = pixel_diff.max(cpu.alpha[i].abs_diff(gpu.alpha[i]));
+        }
+        max_diff = max_diff.max(pixel_diff);
+        if pixel_diff > 0 {
+            off += 1;
+            diff.extend([255, 0, 0]);
+        } else {
+            diff.extend(
+                cpu.rgb[i * 3..i * 3 + 3]
+                    .iter()
+                    .map(|c| (u16::from(*c) * 3 / 10) as u8),
+            );
+        }
+    }
+    let mut text = format!(
+        "cpu_draw_s  {:.2}
+compared {pixels}
+off {off}
+max_diff {max_diff}
+",
+        cpu.draw.as_secs_f64()
+    );
+    if off > 0 {
+        let stem = out
+            .file_stem()
+            .map_or_else(|| "map".to_string(), |s| s.to_string_lossy().into_owned());
+        let path = out.with_file_name(format!("{stem}-diff.png"));
+        trace::write_png(
+            &path,
+            &Image {
+                width: cpu.width as u32,
+                height: cpu.height as u32,
+                rgb: diff,
+            },
+        )?;
+        writeln!(text, "diff  {}", path.display()).unwrap();
+    }
+    Ok(text)
+}
+
 /// Draws the map, writes the PNG and returns the report text. With `column_tints`, each column
 /// is tinted from the biomes around it; otherwise every column uses `tints`.
 pub fn run(
@@ -208,13 +284,85 @@ pub fn run(
         if let (Some(dir), Some(_)) = (&request.cache_dir, &cache) {
             models = models.with_icon_cache(dir.join("icons.bin"));
         }
-        let drawn = map::draw_flat(source, &draw, &mut models, cache.as_ref());
+        let mut scene = gpu::MapScene::new();
+        let mut scene_error = None;
+        let (drawn, cpu) = match &request.gpu {
+            None => (
+                map::draw_flat(source, &draw, &mut models, cache.as_ref()),
+                None,
+            ),
+            Some(g) => {
+                // The regions are loaded in the CPU's order and handed to the GPU scene.
+                let loaded = map::load_flat_regions(
+                    source,
+                    &draw,
+                    &mut models,
+                    cache.as_ref(),
+                    &mut |columns, looks| {
+                        if scene_error.is_none() {
+                            scene_error = scene.add_region(columns, looks).err();
+                        }
+                    },
+                );
+                let cpu = g
+                    .compare
+                    .then(|| map::draw_flat(source, &draw, &mut models, cache.as_ref()));
+                (loaded, cpu)
+            }
+        };
         let saved = models.save_icons().map_err(|e| format!("icon cache: {e}"));
-        (drawn, saved, models.icon_counts())
+        (
+            drawn,
+            cpu,
+            (scene, scene_error),
+            saved,
+            models.icon_counts(),
+        )
     })?;
-    let (drawn, saved, (icons_cached, icons_made)) = result;
+    let (drawn, cpu, (scene, scene_error), saved, (icons_cached, icons_made)) = result;
     saved?;
-    let result = drawn.map_err(|e| e.to_string())?;
+    let mut result = drawn.map_err(|e| e.to_string())?;
+    let cpu = cpu.map(|c| c.map_err(|e| e.to_string())).transpose()?;
+    let mut gpu_text = String::new();
+    if let Some(g) = &request.gpu {
+        if let Some(e) = scene_error {
+            return Err(e);
+        }
+        let device = gpu::Gpu::open(g.adapter.as_deref())?;
+        let image = gpu::draw_map(
+            &device,
+            &gpu::MapRequest {
+                area,
+                blocks_per_pixel: request.blocks_per_pixel,
+                pixels_per_block: request.pixels_per_block,
+                empty: request.empty,
+            },
+            &scene,
+        )?;
+        result.draw = image.upload + image.draw;
+        result.width = image.width;
+        result.height = image.height;
+        result.rgb = image.rgb;
+        result.alpha = image.alpha;
+        writeln!(gpu_text, "gpu_adapter  {}", device.adapter.get_info().name).unwrap();
+        writeln!(gpu_text, "gpu_regions  {}", scene.regions()).unwrap();
+        writeln!(gpu_text, "gpu_looks  {}", scene.looks()).unwrap();
+        writeln!(
+            gpu_text,
+            "gpu_upload_ms  {:.1}",
+            image.upload.as_secs_f64() * 1000.0
+        )
+        .unwrap();
+        writeln!(
+            gpu_text,
+            "gpu_draw_ms  {:.1}",
+            image.draw.as_secs_f64() * 1000.0
+        )
+        .unwrap();
+        if let Some(cpu) = &cpu {
+            gpu_text.push_str(&compare_images(cpu, &result, &request.out)?);
+        }
+    }
 
     let image = Image {
         width: result.width as u32,
@@ -287,6 +435,7 @@ pub fn run(
     writeln!(text, "image  {}x{}", image.width, image.height).unwrap();
     writeln!(text, "image_checksum  {image_sum:016x}").unwrap();
     writeln!(text, "columns_checksum  {:016x}", result.columns_checksum).unwrap();
+    text.push_str(&gpu_text);
     writeln!(text, "out  {}", request.out.display()).unwrap();
     if request.biome_colours {
         writeln!(text, "biome  name  columns").unwrap();
