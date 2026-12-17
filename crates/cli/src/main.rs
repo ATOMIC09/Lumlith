@@ -39,7 +39,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -76,6 +76,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         scene: the render box, max coordinates exclusive; prints the brick counts, the bytes
                         per chunk read and a checksum
   --probe <x>,<y>,<z>   scene: also print the cell at this block (repeat for more)
+  --words               scene: also pack the tracer's tables as words for the GPU, check that they unpack to the
+                        tracer's own data and print their sizes and a checksum
                         render: the box is half-open as for scene; the render also takes
   --camera <x> <y> <z>  render: the eye position in block coordinates
   --yaw <deg>           render: 0 looks south (+z), 90 west (-x), 180 north (-z), 270 east (+x)
@@ -189,6 +191,8 @@ struct Options {
     exr: Option<PathBuf>,
     /// `--verify` for `icons`.
     verify: bool,
+    /// `--words` for `scene`.
+    words: bool,
     /// `--region` for `columns`.
     region: Option<[i32; 2]>,
     /// `--probe` for `columns`: block columns (x, z).
@@ -429,6 +433,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.exr = Some(PathBuf::from(iter.next()?));
             }
             "--verify" if command == Command::Icons => opts.verify = true,
+            "--words" if command == Command::Scene => opts.words = true,
             "--region" if command == Command::Columns => {
                 let rx = iter.next()?.parse().ok()?;
                 let rz = iter.next()?.parse().ok()?;
@@ -1848,7 +1853,81 @@ checksum {:016x}
     for &p in &opts.probes {
         out.push_str(&probe_text(source, &scene, &mut cells, p)?);
     }
+    if opts.words {
+        out.push_str(&words_text(
+            &scene,
+            cells.registry(),
+            &stack,
+            &dir,
+            &opened,
+        )?);
+    }
     Ok(out)
+}
+
+/// The `--words` lines of `chunkray scene`: the tracer's tables packed as words, checked against
+/// the tracer's own data.
+fn words_text(
+    scene: &Scene,
+    registry: &Registry,
+    stack: &PackStack,
+    dir: &Path,
+    opened: &OpenWorld,
+) -> Result<String, String> {
+    let biome_tints = BiomeTints::load(dir, stack).map_err(|e| e.to_string())?;
+    let tint_colours = biome_tints.colours("plains")?;
+    let keys = atlas::model_image_keys(registry);
+    let packed_atlas = atlas::build_atlas(stack, &keys);
+    let mut tracer = Tracer::new(scene, registry, &packed_atlas.atlas, &tint_colours);
+    // As in a render, each column takes its tint from the world's own biomes.
+    if let OpenWorld::Bedrock(w, _) = opened {
+        let (grid, _) = column_tints::column_tints(
+            w.as_ref(),
+            scene.bbox(),
+            stack,
+            &biome_tints,
+            &tint_colours,
+        )?;
+        tracer = tracer.with_column_tints(grid);
+    }
+    let started = Instant::now();
+    let packed = match tracer.pack() {
+        Ok(p) => p,
+        Err(e) => {
+            return Ok(format!(
+                "fits_default_limits false
+pack_error  {e}
+"
+            ));
+        }
+    };
+    let pack_ms = started.elapsed().as_secs_f64() * 1000.0;
+    tracer.check_packed(&packed)?;
+    let (w, h, _) = &packed.atlas;
+    let pool_bytes: usize = packed.pool_pages.iter().map(|p| p.len() * 4).sum();
+    Ok(format!(
+        "words_bytes  {}
+pool_pages  {}
+pool_bytes  {pool_bytes}
+atlas  {w}x{h}
+models  {}
+parts  {}
+faces  {}
+emitters  {}
+fits_default_limits  {}
+unpack_equal  true
+pack_ms  {pack_ms:.1}
+words_checksum  {:016x}
+",
+        packed.words.len() * 4,
+        packed.pool_pages.len(),
+        packed.models,
+        packed.parts,
+        packed.faces,
+        packed.emitters,
+        packed.fits_default_limits(),
+        packed.checksum(),
+    ))
 }
 
 /// The emitters of a scene: the number of cells whose model gives light, then per light level

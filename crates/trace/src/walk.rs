@@ -102,13 +102,13 @@ struct Ray {
 pub struct Tracer<'a> {
     pub(crate) scene: &'a Scene,
     pub(crate) models: Vec<CModel>,
-    atlas: &'a Atlas,
+    pub(crate) atlas: &'a Atlas,
     pub(crate) emitters: EmitterIndex,
     pub(crate) aimed: bool,
     /// sRGB byte to linear light.
     linear: [f32; 256],
     /// Per-column tints; `None` tints every face with the colours it was compiled with.
-    columns: Option<ColumnTints>,
+    pub(crate) columns: Option<ColumnTints>,
 }
 
 impl<'a> Tracer<'a> {

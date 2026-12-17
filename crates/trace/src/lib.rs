@@ -10,6 +10,7 @@ mod colour;
 mod compiled;
 mod emitter;
 mod icon;
+mod pack;
 mod path;
 mod render;
 mod sky;
@@ -19,6 +20,9 @@ pub use camera::Camera;
 pub use colour::{SHOULDER_START, Tone, shoulder};
 pub use emitter::EMITTER_C;
 pub use icon::{Icon, IconLevel, IconTerm, SplitIcon, Vary, make_icon, make_split_icons};
+pub use pack::{
+    BRICKS_PER_PAGE, MAX_BUFFER_BYTES, MAX_PAGES, Packed, Unpacked, page_count, unpack,
+};
 pub use path::{PathSettings, render_path};
 pub use render::{
     Image, Render, RenderStats, SKY, Settings, render, write_exr, write_png, write_png16,

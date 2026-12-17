@@ -11,7 +11,7 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -48,6 +48,8 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
                         scene: the render box, max coordinates exclusive; prints the brick counts, the bytes
                         per chunk read and a checksum
   --probe <x>,<y>,<z>   scene: also print the cell at this block (repeat for more)
+  --words               scene: also pack the tracer's tables as words for the GPU, check that they unpack to the
+                        tracer's own data and print their sizes and a checksum
                         render: the box is half-open as for scene; the render also takes
   --camera <x> <y> <z>  render: the eye position in block coordinates
   --yaw <deg>           render: 0 looks south (+z), 90 west (-x), 180 north (-z), 270 east (+x)
@@ -469,4 +471,47 @@ fn packs_dump_unknown_texture_exits_one() {
         "--dump",
         "no_such_texture",
     ]);
+}
+
+#[test]
+fn scene_words_pack_and_unpack_equal() {
+    let (Some(data), Some(packs)) = (
+        std::env::var_os("CHUNKRAY_DATA"),
+        std::env::var_os("CHUNKRAY_PACKS"),
+    ) else {
+        eprintln!("CHUNKRAY_DATA or CHUNKRAY_PACKS is not set; skipping");
+        return;
+    };
+    let world = Path::new(&data).join("4-chunks");
+    let args = [
+        "scene",
+        world.to_str().unwrap(),
+        "--box",
+        "overworld",
+        "-128",
+        "-64",
+        "-128",
+        "240",
+        "-16",
+        "352",
+        "--packs-dir",
+        packs.to_str().unwrap(),
+        "--words",
+    ];
+    let first = run(&args);
+    assert_eq!(first.status.code(), Some(0));
+    let text = String::from_utf8(first.stdout).unwrap();
+    // The words unpack to the tracer's own models, grid, pool, tints and emitters.
+    assert!(text.contains("\nunpack_equal  true\n"), "{text}");
+    assert!(text.contains("\nfits_default_limits  true\n"), "{text}");
+    assert!(text.contains("\npool_pages  1\n"), "{text}");
+    let checksum = |t: &str| {
+        t.lines()
+            .find(|l| l.starts_with("words_checksum"))
+            .map(str::to_string)
+    };
+    // Packing twice gives the same words.
+    let second = String::from_utf8(run(&args).stdout).unwrap();
+    assert!(checksum(&text).is_some());
+    assert_eq!(checksum(&text), checksum(&second));
 }

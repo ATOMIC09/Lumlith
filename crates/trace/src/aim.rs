@@ -24,23 +24,23 @@ const REGION: i64 = 16;
 const TOLERANCE: f64 = 2e-3;
 
 /// One cell of the scene whose model gives light.
-#[derive(Debug, Clone, Copy)]
-struct Emitter {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Emitter {
     /// The cell, relative to the box minimum.
-    cell: [i64; 3],
+    pub(crate) cell: [i64; 3],
     /// The index of the model in the tracer's table.
-    model: u32,
+    pub(crate) model: u32,
 }
 
 /// The emitter cells and, per region, the candidates around it.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct EmitterIndex {
-    emitters: Vec<Emitter>,
+    pub(crate) emitters: Vec<Emitter>,
     /// Regions per axis.
-    grid: [i64; 3],
+    pub(crate) grid: [i64; 3],
     /// Per region (x fastest, then z, then y), the indices into `emitters` of the 3 x 3 x 3
     /// regions around it.
-    near: Vec<Vec<u32>>,
+    pub(crate) near: Vec<Vec<u32>>,
 }
 
 fn region_of_cell(cell: [i64; 3]) -> [i64; 3] {

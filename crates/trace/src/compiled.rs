@@ -12,7 +12,7 @@ use crate::emitter::{CUBE_AREA, EMITTER_C};
 const ALPHA_CUT: u8 = 128;
 
 /// Where an image sits in level 0 of the atlas, in pixels.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Tex {
     pub x: u32,
     pub y: u32,
@@ -21,7 +21,7 @@ pub(crate) struct Tex {
 }
 
 /// A face ready to be sampled.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CFace {
     /// `None` when the image is empty or not in the atlas: the face is magenta.
     pub tex: Option<Tex>,
@@ -33,7 +33,7 @@ pub(crate) struct CFace {
     pub kind: Tint,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum CShape {
     Box {
         min: [f32; 3],
@@ -52,7 +52,7 @@ pub(crate) enum CShape {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CPart {
     pub shape: CShape,
     pub opacity: Opacity,
@@ -71,7 +71,7 @@ pub(crate) struct CPart {
 }
 
 /// One emitting face of a model, for aimed rays.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct EFace {
     /// The part within the model.
     pub part: u32,
@@ -81,7 +81,7 @@ pub(crate) struct EFace {
     pub area: f64,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct CModel {
     pub parts: Vec<CPart>,
     /// The faces of the emitting parts (empty when the model gives no usable light).
