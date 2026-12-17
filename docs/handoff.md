@@ -74,11 +74,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M4 T8c done (decision 98): map tint per column, map-check 0 off outside tilted plants.
 - M4 T9 done (decision 99): nether under the roof, `--top <y>` height cut. All M4 tasks done; the proof run follows.
 - **M4 is complete, awaiting the user's acceptance (decision 100)**: whole big-town overworld map shaded and tinted per column, 36 s cold, 7.6 s from a 15.5 MB cache, map-check 1 off column in 11.1 million (tilted plants apart). Open for the user: model the fallback blocks (decision 95); speed (split icon cache); empty chunks drawn sky-coloured.
+- M4 review (decision 101): speed items moved to M5; M4 T10 (`map --empty`, default black) proposed, waiting for the user's confirmation and go; magenta fallback shapes deferred until the user attaches screenshots (list in decision 101; trial screenshots already cover sculk sensor, campfires, fire, spawners, vault).
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**The user reviews M4 (decision 100).** Then M5 research, started in a new session with this prompt:
+**M4 T10 (empty-chunk colour), after the user confirms decision 101's reading.** Then the user accepts M4 (decision 100), then M5 research, started in a new session with this prompt:
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M4 section and M5 starting points),
