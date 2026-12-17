@@ -227,6 +227,46 @@ The M4 proof: the whole big-town overworld map, shaded, with scan time, cache si
 
 Done (decisions 88 to 99); proof in decision 100.
 
+## M5 tasks (proposed 2026-12-17, after the research)
+
+Research: [research/m5-gpu.md](research/m5-gpu.md). New crate `gpu` (`wgpu` 31, `pollster`, `bytemuck`), inside `wgpu`'s default limits. Every GPU step is a twin of named CPU code and is compared with it; the CPU stays the truth. GPU tests skip with a message when no adapter is found and share one lock. Every task that reads a world ends with the manifest check; speed is the median of 3 runs. Comparison images are made by the main session in `out/`.
+
+1. **M5 T1 crate `gpu` and `gpu-info`.**
+   - Adapter rule (high performance, discrete before integrated, no software adapter; `--adapter <text>`), device with default limits; a compute smoke shader that fills an image.
+   - Acceptance: `chunkray gpu-info` names the RTX 3070 and its backend and prints the limits; the smoke image's checksum equals the CPU-computed one; `cargo deny check` passes, new licences logged.
+2. **M5 T2 tables as words (CPU only).**
+   - `trace::pack`: compiled models, parts, faces, the scene's top grid and pool pages (at most 128 MiB each, at most 4), column tints, emitters and the aim index as `u32` words; unpack for tests.
+   - Acceptance: every model of 4-chunks and of the big-town 1024 box unpacks equal; `chunkray scene ... --words` prints the bytes per buffer: the 1024 box fits the default limits; renders unchanged.
+3. **M5 T3a GPU albedo: walk, boxes and quads.**
+   - Scene and table upload, pinhole and orthographic cameras, the brick and cell walk, box and quad parts, cut-out alpha; `render --gpu` and `--compare` (pixels off by more than 2, diff image).
+   - Acceptance: 4-chunks views a to e and an orthographic top view: pixels off only where the CPU ray meets water, glass or a liquid (counts printed); same bytes twice.
+4. **M5 T3b GPU albedo: liquids, see-through, tint.**
+   - Sloped liquid shapes with flow, blend coverage, per-column biome tint.
+   - Acceptance: views a to f, the pool views and a test-blocks sheet: at most 0.05% of pixels off, all on edges in the diff images; the swamp or savanna border of decision 97 beside the CPU.
+5. **M5 T4a GPU path: sun, sky, bounces.**
+   - Sun disc and shadow rays, sky gradient and neutral sky light, Lambert bounces, upright plant shading, night factor; emitter hits counted fully (no aimed rays yet); batches of about 0.1 to 0.2 s; sums read back and finished by `trace`'s own code (8 and 16-bit PNG, EXR).
+   - Acceptance: views a to e at 256 samples: mean within 0.5% per channel, at most 1% of 8 x 8 blocks off; same bytes twice and for two batch sizes; samples per second on view b against the CPU's 9.9 million.
+6. **M5 T4b GPU path: Fresnel and refraction.**
+   - Schlick mirror, Snell into water, thin glass, with the CPU's use numbers.
+   - Acceptance: view f and the pool views at 256 samples within the path bar; views without water or glass unchanged from T4a.
+7. **M5 T5 GPU aimed emitter rays.**
+   - Emitter list and region index, the CPU's choice rule and weighting.
+   - Acceptance: night view of test-blocks5: mean equal to T4a's within the bar, noise at 64 samples lower (measured); view b speed printed.
+8. **M5 T6 icon cache and single region reads (CPU speed items, decision 101).**
+   - Icons and split icons cached on disk with a format version and a pack stamp; each region read once in tinted shaded runs.
+   - Acceptance: warm whole-overworld map (4 blocks per pixel, shaded, tinted) with the same image checksum `7438a2f6090993b5`; icon time from 4.4 s to under 0.5 s; region reads counted once.
+9. **M5 T7 GPU map: flat and textured.**
+   - Icon levels 16 to 1 in one atlas texture; per-region column buffers; a compute draw of an area at 1 to 16 pixels per block or 1 to 16 blocks per pixel, in batches of regions; `map --gpu --compare`.
+   - Acceptance: 0 pixels off unshaded for the whole overworld at 4 blocks per pixel and the spawn at 16 pixels per block; draw time printed.
+10. **M5 T8 GPU map: shading.**
+    - Heights with the 33-block halo, slope, stepped shadow, water by depth.
+    - Acceptance: the same two maps shaded, pixels off by at most 1 of 255 (count printed); draw time.
+11. **M5 T9 GPU map: tint per column.**
+    - Split icon terms and the tint grid with its halo.
+    - Acceptance: the same two maps tinted within 1 of 255; a swamp border beside the CPU map.
+
+The M5 proof: views a to f and the pool on the GPU beside the CPU at 256 samples (mean ratio and blocks off), the GPU speed against the CPU on view b, and the whole tinted, shaded overworld map from the GPU with its pixels off and draw time.
+
 ## M5 to M7
 
 Planned in detail when the milestone before is accepted. Known starting points:
