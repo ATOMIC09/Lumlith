@@ -12,7 +12,7 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--gpu [--adapter <text>] [--compare]] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -99,9 +99,14 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
                         render writes a PNG (default out/render.png) and prints its checksum
                         biomes: the id table, one row per numeric biome id (default: out/biomes-<world>-<dim>.tsv);
                         tints: the table of all biomes (default: out/tints.tsv)
-  --adapter <text>      gpu-info, gpu-test: the GPU whose name contains the text (default: the best real GPU)
+  --adapter <text>      gpu-info, gpu-test, render --gpu: the GPU whose name contains the text (default: the best real GPU)
                         gpu-test: runs a compute shader, compares its image with the CPU's, writes a PNG
                         (default size 512x256, default out/gpu-test.png) and prints both checksums
+  --gpu                 render: draw on the GPU; for now only --mode albedo, --samples 1 and --biome <name> (column
+                        tints come later); prints gpu_upload_ms, gpu_render_ms and the checksum
+  --compare             render, with --gpu: also render on the CPU, print how many pixels differ (a channel off by more
+                        than 2) and write <out stem>-diff.png (the CPU image dimmed; red: differs where the GPU found
+                        a see-through surface, yellow: differs elsewhere)
   --biome <name>        tints: the biome whose line is printed; render: the biome whose grass, leaf and water
                         colours tint the render (default: plains for both). map, map-check and render: without it, each
                         block column is tinted by the world's own biomes; with it, one biome for all

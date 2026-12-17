@@ -40,7 +40,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--biome <name>] [--gpu [--adapter <text>] [--compare]] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -127,9 +127,14 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         render writes a PNG (default out/render.png) and prints its checksum
                         biomes: the id table, one row per numeric biome id (default: out/biomes-<world>-<dim>.tsv);
                         tints: the table of all biomes (default: out/tints.tsv)
-  --adapter <text>      gpu-info, gpu-test: the GPU whose name contains the text (default: the best real GPU)
+  --adapter <text>      gpu-info, gpu-test, render --gpu: the GPU whose name contains the text (default: the best real GPU)
                         gpu-test: runs a compute shader, compares its image with the CPU's, writes a PNG
                         (default size 512x256, default out/gpu-test.png) and prints both checksums
+  --gpu                 render: draw on the GPU; for now only --mode albedo, --samples 1 and --biome <name> (column
+                        tints come later); prints gpu_upload_ms, gpu_render_ms and the checksum
+  --compare             render, with --gpu: also render on the CPU, print how many pixels differ (a channel off by more
+                        than 2) and write <out stem>-diff.png (the CPU image dimmed; red: differs where the GPU found
+                        a see-through surface, yellow: differs elsewhere)
   --biome <name>        tints: the biome whose line is printed; render: the biome whose grass, leaf and water
                         colours tint the render (default: plains for both). map, map-check and render: without it, each
                         block column is tinted by the world's own biomes; with it, one biome for all
@@ -217,8 +222,12 @@ struct Options {
     biome_colours: bool,
     /// `--empty` for `map`.
     empty: Option<map::Empty>,
-    /// `--adapter` for `gpu-info` and `gpu-test`.
+    /// `--adapter` for `gpu-info`, `gpu-test` and `render --gpu`.
     adapter: Option<String>,
+    /// `--gpu` for `render`.
+    gpu: bool,
+    /// `--compare` for `render --gpu`.
+    compare: bool,
     /// `--all` for `map-check`.
     all: bool,
     /// `--worst` for `map-check`.
@@ -394,7 +403,12 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--ortho" if command == Command::Render => {
                 opts.ortho = Some(iter.next()?.parse().ok()?)
             }
-            "--adapter" if matches!(command, Command::GpuInfo | Command::GpuTest) => {
+            "--adapter"
+                if matches!(
+                    command,
+                    Command::GpuInfo | Command::GpuTest | Command::Render
+                ) =>
+            {
                 opts.adapter = Some(iter.next()?.to_string());
             }
             "--size" if matches!(command, Command::Render | Command::GpuTest) => {
@@ -432,6 +446,8 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--exr" if command == Command::Render => {
                 opts.exr = Some(PathBuf::from(iter.next()?));
             }
+            "--gpu" if command == Command::Render => opts.gpu = true,
+            "--compare" if command == Command::Render => opts.compare = true,
             "--verify" if command == Command::Icons => opts.verify = true,
             "--words" if command == Command::Scene => opts.words = true,
             "--region" if command == Command::Columns => {
@@ -1307,6 +1323,26 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
     if settings.samples == 0 || settings.threads == Some(0) {
         return Err("--samples and --threads must be at least 1".to_string());
     }
+    if opts.compare && !opts.gpu {
+        return Err("--compare needs --gpu".to_string());
+    }
+    if opts.adapter.is_some() && !opts.gpu {
+        return Err("--adapter needs --gpu for render".to_string());
+    }
+    if opts.gpu {
+        if path_mode {
+            return Err("--gpu draws only --mode albedo for now".to_string());
+        }
+        if settings.samples != 1 {
+            return Err("--gpu draws only --samples 1 for now".to_string());
+        }
+        if opts.biome.is_none() {
+            return Err("--gpu needs --biome <name>: column tints come in T3b".to_string());
+        }
+        if bits != 8 || opts.exr.is_some() {
+            return Err("--gpu writes an 8-bit PNG only (no --bits 16 or --exr)".to_string());
+        }
+    }
     let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
     let dir = opts
         .packs_dir
@@ -1344,42 +1380,12 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
         tracer = tracer.with_column_tints(grid);
         column_biomes = Some(count);
     }
-    let result = if path_mode {
-        trace::render_path(&tracer, &camera, &settings, &path)?
-    } else {
-        trace::render(&tracer, &camera, &settings)?
-    };
-
-    let path = opts
-        .out
-        .clone()
-        .unwrap_or_else(|| PathBuf::from("out/render.png"));
-    if bits == 16 {
-        let im = &result.image;
-        trace::write_png16(&path, im.width, im.height, &result.rgb16)?;
-    } else {
-        trace::write_png(&path, &result.image)?;
-    }
-    if let Some(exr) = &opts.exr {
-        let im = &result.image;
-        trace::write_exr(exr, im.width, im.height, &result.linear)?;
-    }
-    let r = &result.stats;
     let hex = |c: [u8; 3]| tints::hex(c);
-    Ok(format!(
+    let head = format!(
         "biome  {biome}  grass {} foliage {} birch {} evergreen {} dry {} water {}{}
 scene  non_air_cells {}  bricks_stored {}  fallback_cells {}  build_ms {:.1}
 emitter_cells  {}
 atlas  {} x {}  images {}  missing {}
-size  {}x{}
-samples  {}
-render_ms  {:.1}
-samples_per_second  {:.0}
-magenta_pixels  {}
-see_through_pixels {}
-clipped_pixels  {}
-checksum {:016x}
-out  {}
 ",
         hex(tint_colours.grass),
         hex(tint_colours.foliage),
@@ -1400,6 +1406,44 @@ column_biomes  {n}"
         packed.atlas.height,
         packed.atlas.ids.len(),
         packed.missing.len(),
+    );
+    let out_path = opts
+        .out
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("out/render.png"));
+    if opts.gpu {
+        let body = gpu_render(&tracer, &camera, &settings, opts, &out_path)?;
+        return Ok(format!("{head}{body}"));
+    }
+    let result = if path_mode {
+        trace::render_path(&tracer, &camera, &settings, &path)?
+    } else {
+        trace::render(&tracer, &camera, &settings)?
+    };
+
+    let path = out_path;
+    if bits == 16 {
+        let im = &result.image;
+        trace::write_png16(&path, im.width, im.height, &result.rgb16)?;
+    } else {
+        trace::write_png(&path, &result.image)?;
+    }
+    if let Some(exr) = &opts.exr {
+        let im = &result.image;
+        trace::write_exr(exr, im.width, im.height, &result.linear)?;
+    }
+    let r = &result.stats;
+    Ok(format!(
+        "{head}size  {}x{}
+samples  {}
+render_ms  {:.1}
+samples_per_second  {:.0}
+magenta_pixels  {}
+see_through_pixels {}
+clipped_pixels  {}
+checksum {:016x}
+out  {}
+",
         r.width,
         r.height,
         r.samples,
@@ -1411,6 +1455,104 @@ column_biomes  {n}"
         r.checksum,
         path.display(),
     ))
+}
+
+/// Draws the albedo image on the GPU (and with `--compare` on the CPU too); returns the text
+/// after the scene lines.
+fn gpu_render(
+    tracer: &Tracer<'_>,
+    camera: &Camera,
+    settings: &Settings,
+    opts: &Options,
+    path: &Path,
+) -> Result<String, String> {
+    let start = Instant::now();
+    let words = tracer.pack()?;
+    let pack_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let device = gpu::Gpu::open(opts.adapter.as_deref())?;
+    let adapter = device.adapter.get_info().name;
+    let start = Instant::now();
+    let on_gpu = gpu::GpuScene::new(&device, &words)?;
+    let upload_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let params = gpu::CameraParams::new(camera, on_gpu.box_min());
+    let start = Instant::now();
+    let drawn = gpu::render_albedo(&on_gpu, &params)?;
+    let render_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let (width, height) = (drawn.width, drawn.height);
+    let checksum = fnv(0xcbf2_9ce4_8422_2325, &drawn.rgb);
+    let see_through = drawn.see_through.iter().filter(|s| **s).count();
+    let image = trace::Image {
+        width,
+        height,
+        rgb: drawn.rgb.clone(),
+    };
+    trace::write_png(path, &image)?;
+    let mut text = format!(
+        "gpu_adapter  {adapter}
+size  {width}x{height}
+pack_ms  {pack_ms:.1}
+gpu_upload_ms  {upload_ms:.1}
+gpu_pipeline_ms  {:.1}
+gpu_render_ms  {render_ms:.1}
+gpu_see_through_pixels  {see_through}
+checksum {checksum:016x}
+out  {}
+",
+        on_gpu.pipeline_ms,
+        path.display()
+    );
+    if opts.compare {
+        let cpu = trace::render(tracer, camera, settings)?;
+        let pixels = width as usize * height as usize;
+        let (mut off_see, mut off_other) = (0usize, 0usize);
+        let mut diff = Vec::with_capacity(pixels * 3);
+        for p in 0..pixels {
+            let (a, b) = (
+                &cpu.image.rgb[p * 3..p * 3 + 3],
+                &drawn.rgb[p * 3..p * 3 + 3],
+            );
+            let off = a.iter().zip(b).any(|(x, y)| x.abs_diff(*y) > 2);
+            if !off {
+                diff.extend(a.iter().map(|c| (u16::from(*c) * 3 / 10) as u8));
+            } else if drawn.see_through[p] {
+                off_see += 1;
+                diff.extend([255, 0, 0]);
+            } else {
+                off_other += 1;
+                diff.extend([255, 255, 0]);
+            }
+        }
+        let stem = path.file_stem().map_or_else(
+            || "render".to_string(),
+            |s| s.to_string_lossy().into_owned(),
+        );
+        let diff_path = path.with_file_name(format!("{stem}-diff.png"));
+        trace::write_png(
+            &diff_path,
+            &trace::Image {
+                width,
+                height,
+                rgb: diff,
+            },
+        )?;
+        let off = off_see + off_other;
+        text.push_str(&format!(
+            "cpu_checksum {:016x}
+cpu_render_ms  {:.1}
+compared {pixels}
+off {off}
+off_see_through {off_see}
+off_other {off_other}
+off_other_percent {:.4}
+diff  {}
+",
+            cpu.stats.checksum,
+            cpu.stats.render_time.as_secs_f64() * 1000.0,
+            off_other as f64 * 100.0 / pixels as f64,
+            diff_path.display()
+        ));
+    }
+    Ok(text)
 }
 
 /// Builds the text printed by `chunkray gpu-test`: the GPU smoke image against the CPU one.

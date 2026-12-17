@@ -8,4 +8,10 @@ publish.workspace = true
 [dependencies]
 bytemuck = "1.25.2"
 pollster = "1.0.3"
+trace = { path = "../trace" }
 wgpu = "31.0.1"
+
+[dev-dependencies]
+blocks = { path = "../blocks" }
+scene = { path = "../scene" }
+world = { path = "../world" }

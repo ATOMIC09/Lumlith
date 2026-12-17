@@ -1,0 +1,340 @@
+//! The albedo image on the GPU: one ray per pixel centre, first hit only.
+//!
+//! The tracer's tables are uploaded as the words and pool pages of [`trace::Packed`]; the atlas
+//! is an `Rgba8Unorm` texture read with `textureLoad`. The shader is a port of the CPU tracer
+//! (`shaders/albedo.wgsl`).
+
+use std::time::Instant;
+
+use wgpu::util::DeviceExt;
+
+use crate::Gpu;
+
+/// The albedo shader.
+const ALBEDO_WGSL: &str = include_str!("shaders/albedo.wgsl");
+
+/// The tables of a tracer on the GPU, and the pipeline that draws them.
+pub struct GpuScene {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipeline: wgpu::ComputePipeline,
+    words: wgpu::Buffer,
+    pages: [wgpu::Buffer; 4],
+    atlas: wgpu::TextureView,
+    box_min: [i32; 3],
+    /// Milliseconds spent building the shader and pipeline.
+    pub pipeline_ms: f64,
+}
+
+/// What the shader needs for the camera ray of each pixel centre; matches `CameraU` in
+/// `albedo.wgsl`. All positions are relative to the scene box minimum.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct CameraParams {
+    /// The eye (perspective) or the centre of the image plane (orthographic); the last is unused.
+    pub eye: [f32; 4],
+    /// The unit vector the camera looks along.
+    pub forward: [f32; 4],
+    /// The unit vector to the right of the image.
+    pub right: [f32; 4],
+    /// The unit vector to the top of the image.
+    pub up: [f32; 4],
+    /// The step of the image plane per pixel: twice the half size (tan of the half field of view
+    /// per axis, or blocks when orthographic) over the image size.
+    pub step: [f32; 2],
+    /// Image width and height in pixels.
+    pub size: [u32; 2],
+    /// 1 for parallel rays, else 0.
+    pub ortho: u32,
+    /// Padding to 96 bytes.
+    pub pad: [u32; 3],
+}
+
+impl CameraParams {
+    /// The parameters of `camera` for a scene whose box starts at `box_min` (block coordinates).
+    /// The subtraction is done in f64, then the numbers are cast to f32.
+    pub fn new(camera: &trace::Camera, box_min: [i32; 3]) -> CameraParams {
+        let v4 = |v: [f64; 3]| [v[0] as f32, v[1] as f32, v[2] as f32, 0.0];
+        let eye = std::array::from_fn(|k| camera.eye[k] - f64::from(box_min[k]));
+        let (w, h) = (f64::from(camera.width), f64::from(camera.height));
+        let (extent, ortho) = match camera.ortho {
+            Some(blocks) => {
+                let half_h = blocks / 2.0;
+                ([half_h * w / h, half_h], 1)
+            }
+            None => {
+                let half = (camera.fov.to_radians() / 2.0).tan();
+                let e = if camera.horizontal_fov {
+                    [half, half * h / w]
+                } else {
+                    [half * w / h, half]
+                };
+                (e, 0)
+            }
+        };
+        CameraParams {
+            eye: v4(eye),
+            forward: v4(camera.forward()),
+            right: v4(camera.right()),
+            up: v4(camera.up()),
+            step: [(2.0 * extent[0] / w) as f32, (2.0 * extent[1] / h) as f32],
+            size: [camera.width, camera.height],
+            ortho,
+            pad: [0; 3],
+        }
+    }
+}
+
+/// An image drawn on the GPU.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbedoImage {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// `width * height * 3` RGB bytes, rows from the top.
+    pub rgb: Vec<u8>,
+    /// Per pixel: the first hit was partial, or the walk skipped a same-medium face.
+    pub see_through: Vec<bool>,
+}
+
+fn limit_error(what: &str, bytes: u64, limit: u64) -> Result<(), String> {
+    if bytes > limit {
+        return Err(format!(
+            "{what} is {} MiB, more than the device limit of {} MiB",
+            bytes >> 20,
+            limit >> 20
+        ));
+    }
+    Ok(())
+}
+
+impl GpuScene {
+    /// Uploads the words, the pool pages and the atlas, and builds the pipeline. Waits until the
+    /// uploads are done. An error when a table passes a device limit.
+    pub fn new(gpu: &Gpu, packed: &trace::Packed) -> Result<GpuScene, String> {
+        let device = gpu.device.clone();
+        let queue = gpu.queue.clone();
+        let limits = device.limits();
+        let max_buffer = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size);
+        limit_error("the word buffer", packed.words.len() as u64 * 4, max_buffer)?;
+        if packed.pool_pages.len() > 4 {
+            return Err("the brick pool needs more than 4 pages".to_string());
+        }
+        for page in &packed.pool_pages {
+            limit_error("a pool page", page.len() as u64 * 4, max_buffer)?;
+        }
+        let (aw, ah, bytes) = &packed.atlas;
+        let max_dim = limits.max_texture_dimension_2d;
+        if *aw > max_dim || *ah > max_dim {
+            return Err(format!(
+                "the atlas is {aw} x {ah}, more than the device limit of {max_dim}"
+            ));
+        }
+        if bytes.len() != *aw as usize * *ah as usize * 4 {
+            return Err("the atlas bytes do not match its size".to_string());
+        }
+        let words_at = packed.section(0)?;
+        let box_min = [0, 1, 2].map(|k| words_at[6 + k] as i32);
+
+        let storage = |label: &str, contents: &[u32]| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytemuck::cast_slice(contents),
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        };
+        let words = storage("words", &packed.words);
+        // A small buffer stands in for each page the pool does not have.
+        let page = |i: usize| match packed.pool_pages.get(i) {
+            Some(p) if !p.is_empty() => storage("pool page", p),
+            _ => storage("no pool page", &[0; 4]),
+        };
+        let pages = [page(0), page(1), page(2), page(3)];
+
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("atlas"),
+            size: wgpu::Extent3d {
+                width: *aw,
+                height: *ah,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        queue.write_texture(
+            texture.as_image_copy(),
+            bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(aw * 4),
+                rows_per_image: Some(*ah),
+            },
+            wgpu::Extent3d {
+                width: *aw,
+                height: *ah,
+                depth_or_array_layers: 1,
+            },
+        );
+        let atlas = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        queue.submit([]);
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| format!("GPU wait failed: {e}"))?;
+
+        let started = Instant::now();
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("albedo"),
+            source: wgpu::ShaderSource::Wgsl(ALBEDO_WGSL.into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("albedo"),
+            layout: None,
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let info = pollster::block_on(module.get_compilation_info());
+        let errors: Vec<String> = info
+            .messages
+            .iter()
+            .filter(|m| m.message_type == wgpu::CompilationMessageType::Error)
+            .map(|m| m.message.clone())
+            .collect();
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            return Err(format!(
+                "the albedo shader is not valid: {e} {}",
+                errors.join("; ")
+            ));
+        }
+        if !errors.is_empty() {
+            return Err(format!(
+                "the albedo shader is not valid: {}",
+                errors.join("; ")
+            ));
+        }
+        let pipeline_ms = started.elapsed().as_secs_f64() * 1000.0;
+        Ok(GpuScene {
+            device,
+            queue,
+            pipeline,
+            words,
+            pages,
+            atlas,
+            box_min,
+            pipeline_ms,
+        })
+    }
+
+    /// The minimum of the scene box in blocks, for [`CameraParams::new`].
+    pub fn box_min(&self) -> [i32; 3] {
+        self.box_min
+    }
+}
+
+/// Draws the first surface each pixel-centre ray meets, one dispatch with one invocation per
+/// pixel; the colour is the first hit's even when it is see-through (see [`AlbedoImage`]), and
+/// [`trace::SKY`] where nothing is hit.
+pub fn render_albedo(scene: &GpuScene, camera: &CameraParams) -> Result<AlbedoImage, String> {
+    let [width, height] = camera.size;
+    if width == 0 || height == 0 {
+        return Err("the size must not be zero".to_string());
+    }
+    let device = &scene.device;
+    let size = u64::from(width) * u64::from(height) * 4;
+    let limits = device.limits();
+    limit_error(
+        "the image buffer",
+        size,
+        limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size),
+    )?;
+    let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("camera"),
+        contents: bytemuck::bytes_of(camera),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    let pixels = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("pixels"),
+        size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"),
+        size,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    fn entry(binding: u32, resource: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> {
+        wgpu::BindGroupEntry { binding, resource }
+    }
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("albedo"),
+        layout: &scene.pipeline.get_bind_group_layout(0),
+        entries: &[
+            entry(0, params.as_entire_binding()),
+            entry(1, scene.words.as_entire_binding()),
+            entry(2, scene.pages[0].as_entire_binding()),
+            entry(3, scene.pages[1].as_entire_binding()),
+            entry(4, scene.pages[2].as_entire_binding()),
+            entry(5, scene.pages[3].as_entire_binding()),
+            entry(6, wgpu::BindingResource::TextureView(&scene.atlas)),
+            entry(7, pixels.as_entire_binding()),
+        ],
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("albedo"),
+    });
+    {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("albedo"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&scene.pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+    }
+    encoder.copy_buffer_to_buffer(&pixels, 0, &readback, 0, size);
+    scene.queue.submit([encoder.finish()]);
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|e| format!("GPU wait failed: {e}"))?;
+    rx.recv()
+        .map_err(|_| "the read-back callback never ran".to_string())?
+        .map_err(|e| format!("cannot map the read-back buffer: {e}"))?;
+    let view = readback
+        .slice(..)
+        .get_mapped_range()
+        .map_err(|e| e.to_string())?;
+    let n = width as usize * height as usize;
+    let mut rgb = Vec::with_capacity(n * 3);
+    let mut see_through = Vec::with_capacity(n);
+    for px in view.as_chunks::<4>().0 {
+        rgb.extend_from_slice(&px[..3]);
+        see_through.push(px[3] & 1 != 0);
+    }
+    drop(view);
+    readback.unmap();
+    Ok(AlbedoImage {
+        width,
+        height,
+        rgb,
+        see_through,
+    })
+}

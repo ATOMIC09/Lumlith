@@ -1,5 +1,9 @@
 //! GPU access: adapter choice, device set-up and a compute smoke test.
 
+mod albedo;
+
+pub use albedo::{AlbedoImage, CameraParams, GpuScene, render_albedo};
+
 use std::sync::{Mutex, MutexGuard};
 
 /// The smoke test shader.
