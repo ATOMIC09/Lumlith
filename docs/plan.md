@@ -225,7 +225,7 @@ Research: [research/m4-map.md](research/m4-map.md). The map is what a straight-d
 
 The M4 proof: the whole big-town overworld map, shaded, with scan time, cache size, time from the cache, and map-check's columns off.
 
-Done (decisions 88 to 99); proof in decision 100.
+Done (decisions 88 to 99); proof in decision 100. Added after the review: **M4 T10 empty columns** (`map --empty`, decision 104). M4 accepted (decision 103).
 
 ## M5 tasks (proposed 2026-12-17, after the research)
 

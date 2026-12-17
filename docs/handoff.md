@@ -76,11 +76,13 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - **M4 is complete, awaiting the user's acceptance (decision 100)**: whole big-town overworld map shaded and tinted per column, 36 s cold, 7.6 s from a 15.5 MB cache, map-check 1 off column in 11.1 million (tilted plants apart). Open for the user: model the fallback blocks (decision 95); speed (split icon cache); empty chunks drawn sky-coloured.
 - M4 review (decision 101): speed items moved to M5; M4 T10 (`map --empty`, default black) proposed, waiting for the user's confirmation and go; magenta fallback shapes deferred until the user attaches screenshots (list in decision 101; trial screenshots already cover sculk sensor, campfires, fire, spawners, vault).
 - M5 research done (decision 102): `docs/research/m5-gpu.md`; tasks M5 T1 to T9 proposed in `docs/plan.md`, awaiting the user's go. Open for the user: the albedo bar.
+- M4 T10 done (decision 104): `map --empty black|transparent|grey`, default black. **M4 is accepted (decision 103).**
+- Run mode (decision 103): M5 T1 to T9 without stops between tasks, then an M6 start prompt; at most two follow-ups per missed bar, then stop and ask.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**The user reviews the M5 plan (decision 102) and decides M4 T10 (empty-chunk colour, decision 101).** M4 still awaits acceptance (decision 100). The M5 research prompt below is done; kept for reference, started in a new session with this prompt:
+**M5 T1 (crate `gpu`, `gpu-info`)**, then T2 to T9 in order (plan.md, M5 tasks), without stops (decision 103). The M5 research prompt below is done; kept for reference, started in a new session with this prompt:
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M4 section and M5 starting points),
