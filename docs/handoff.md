@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-17)
+## State (2026-12-17, end of M5)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -87,40 +87,50 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M5 T6 done (decision 111): icon cache and single region reads; warm whole map 4.1 s (was 8.2 s).
 - M5 T7 done (decision 112): GPU map flat and textured with one tint, byte-identical to the CPU.
 - M5 T8 done (decision 113): GPU map shading, byte-identical; one region loader for CPU and GPU.
+- M5 T9 done (decision 114): GPU map tint per column, byte-identical.
+- **M5 is complete, awaiting the user's acceptance (decision 115)**: GPU path mean within 0.007% of the CPU on seven views, 80 M samples/s on view b (CPU 10.7 M); whole overworld map on the GPU 0 pixels off, draw 0.13 s. The run of decision 103 (no stops) ends here.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M5 T9 (GPU map: tint per column)**, then the M5 proof and the M6 start prompt (plan.md, M5 tasks), without stops (decision 103). The M5 research prompt below is done; kept for reference, started in a new session with this prompt:
+**The user reviews M5 (decision 115).** Then M6 research, started in a new session with this prompt:
 
 ```text
-Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M4 section and M5 starting points),
-docs/decisions.md (newest: 86 to 100), docs/method.md, docs/architecture.md,
-docs/research/m3-tracer.md and docs/research/m4-map.md.
+Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M5 section and M6 starting points),
+docs/decisions.md (newest: 101 to 115), docs/method.md, docs/architecture.md,
+docs/brief.md and docs/research/m5-gpu.md.
 
-State: M4 (2D map) is complete (decision 100): column scan through the scene's cell rules,
-region cache, flat, textured and shaded map, biome tint per column (our own id table,
-decision 96), nether under the roof, height cut, map-check against the CPU tracer
-(1 off column in 11.1 million; tilted plants counted apart). Known gaps: fallback blocks
-(decision 95), split icons remade every run, empty chunks drawn sky-coloured.
+State: M5 (GPU) is complete (decision 115): crate `gpu` on wgpu 31 with default limits;
+albedo and path tracing as twins of the CPU tracer (path mean within 0.007% at 256
+samples, 80 M samples/s on view b against the CPU's 10.7 M, aimed emitter rays);
+the map (flat, textured, shaded, tinted per column) byte-identical to the CPU map;
+icon cache on disk. Open: driver-dependent anti-fusing and division helpers; the
+RGBA PNG writer and EXR reader in `cli`; magenta fallback shapes wait for my screenshots.
 
-Next: M5 (GPU: wgpu path tracer and map pipeline). I give my go for the research only:
-- Research the GPU work the way M2 to M4 were researched: facts from the trial (read only,
-  start with its docs/lessons.md and its GPU decisions), the current CPU code (trace, map),
-  and measurements on the test data. Starting points in plan.md (M5).
-- Write docs/research/m5-gpu.md and propose M5 tasks in plan.md, small enough for one
-  Sonnet coder each, each with an acceptance check I can see (an image or a number).
+Next: M6 (the app: world picker, map view with pan, zoom and a dragged render box,
+scene files, render queue, progressive preview, own theme). I give my go for the
+research only:
+- Research the app the way M2 to M5 were researched: facts from the trial (read only:
+  its docs/lessons.md, its map-view and preview-window decisions), the current code
+  (gpu::path batches, gpu::map_draw, map::load_regions, the CLI commands), egui and
+  winit on wgpu (versions, licences), and measurements where they help.
+- The theme needs mockups shown to me before it is built (decision 15); include the
+  mockup step as its own task.
+- Write docs/research/m6-app.md and propose M6 tasks in plan.md, small enough for one
+  Sonnet coder each, each with an acceptance check I can see (an image, a number or a
+  window I try).
 - Log decisions, update docs/handoff.md, commit, then stop and wait for my go on the plan.
 
 For every coder task later:
 - Spawn the coder agent without showing me the prompt (decision 26).
-- In every prompt: set CHUNKRAY_DATA and CHUNKRAY_PACKS for tests, and add
-  `cargo fmt --all -- --check` to the acceptance checks.
+- In every prompt: set CHUNKRAY_DATA and CHUNKRAY_PACKS for tests, quote the packs path
+  (it has spaces), and add `cargo fmt --all -- --check` to the acceptance checks.
 - Give expected checksums only from the current HEAD; build the previous commit in a
   throwaway worktree to compare.
 - Tell the coder to report as soon as its checks finish.
 - Review with the checklist in method.md:
-  - re-run the acceptance checks yourself, and run the full test suite in the background;
+  - re-run the acceptance checks yourself, and run the full test suite in the background
+    (it takes several minutes);
   - look at every image beside the matching screenshot at full size;
   - run the manifest check for every world read.
 - After each step: log decisions, update handoff.md, commit, report one proof in plain

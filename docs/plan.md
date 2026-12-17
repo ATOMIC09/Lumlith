@@ -270,5 +270,12 @@ The M5 proof: views a to f and the pool on the GPU beside the CPU at 256 samples
 ## M5 to M7
 
 Planned in detail when the milestone before is accepted. Known starting points:
-- **M5:** the GPU twins of `trace` (path and albedo, per-column tint, orthographic camera) and of the map's drawing (icons as a texture array with mips, per-region column textures, slope, shadow, water depth, tint split). Trial facts: its GPU tracer used its own 32-bit random numbers and was compared with the CPU by statistics at 256 samples (whole-image mean within 0.5%, 8 x 8 block means), exact for albedo; its GPU map equalled its CPU map to 1 of 255 in at most 535 of 4.2 million pixels. Speed items from M4: cache the split icons; read each region once in tinted map runs.
+- **M5:** done (decisions 105 to 115); proof in decision 115.
+- **M6:** the app (decision 15: egui on `wgpu`, sharing the `gpu` crate's device). What M5 leaves for it:
+  - the path tracer already adds samples in batches of about 0.15 s into a sum buffer (`gpu::path`), so a progressive preview only has to show the sums after each batch instead of reading them back at the end;
+  - the GPU map draws an area into an image from region batches (`gpu::map_draw`); a live map view needs the regions kept on the GPU (a bounded set, nearest the view first, loaded by a worker thread: the trial kept at most 256 and scanned an uncached region in about 0.3 s), drawing into a texture instead of reading back, and free zoom between the exact levels;
+  - render boxes above 512 MiB of pool (about 2000 x 2000 blocks of this town) need the adapter's own limits or streaming;
+  - trial facts: map window frames 0.8 to 2.3 ms; preview window 120 frames in 1.73 s; `winit` 0.30; mockups of the theme shown to the user before it is built (decision 15).
+- **M5 leftovers (small tasks, any time):** move the RGBA PNG writer and the EXR reader from `cli` into `trace` on its existing `image` and `exr` crates; the magenta fallback shapes once the user's screenshots exist (decision 101).
+- **Before M5 (kept for history):** the GPU twins of `trace` (path and albedo, per-column tint, orthographic camera) and of the map's drawing (icons as a texture array with mips, per-region column textures, slope, shadow, water depth, tint split). Trial facts: its GPU tracer used its own 32-bit random numbers and was compared with the CPU by statistics at 256 samples (whole-image mean within 0.5%, 8 x 8 block means), exact for albedo; its GPU map equalled its CPU map to 1 of 255 in at most 535 of 4.2 million pixels. Speed items from M4: cache the split icons; read each region once in tinted map runs.
 - **M7:** the isometric view keeps only the surface shell of the world, cached per region.
