@@ -9,8 +9,10 @@ use bedrock::scene_cells::BedrockCells;
 use bedrock::tints::BiomeTints;
 use blocks::surface::TintColours;
 use blocks::{Context, ModelId, Registry};
-use map::{BiomeGrid, BiomeSource, MapModels};
+use map::{BiomeGrid, BiomeSource, Cached, IconCache, IconKind, MapModels, icon_key};
 use scene::{CellModel, CellModels, CellRules};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use world::{BlockState, ChunkPos, Dimension, WorldError};
 
 /// Bedrock cell models that also make icons.
@@ -20,6 +22,8 @@ pub struct BedrockMap<'a> {
     tints: TintColours,
     biomes: Option<&'a dyn BiomeSource>,
     biome_tints: Option<&'a BiomeTints>,
+    icon_cache: Option<IconCache>,
+    image_hashes: HashMap<String, u64>,
 }
 
 impl<'a> BedrockMap<'a> {
@@ -37,6 +41,8 @@ impl<'a> BedrockMap<'a> {
             tints,
             biomes,
             biome_tints: None,
+            icon_cache: None,
+            image_hashes: HashMap::new(),
         }
     }
 
@@ -44,6 +50,27 @@ impl<'a> BedrockMap<'a> {
     pub fn with_biome_tints(mut self, biome_tints: &'a BiomeTints) -> BedrockMap<'a> {
         self.biome_tints = Some(biome_tints);
         self
+    }
+
+    /// Keeps the icons in the file `path`: icons found there are not made again.
+    pub fn with_icon_cache(mut self, path: PathBuf) -> BedrockMap<'a> {
+        self.icon_cache = Some(IconCache::open(path));
+        self
+    }
+
+    /// How many icons came from the cache and how many were made (both 0 without a cache).
+    pub fn icon_counts(&self) -> (usize, usize) {
+        self.icon_cache
+            .as_ref()
+            .map_or((0, 0), |c| (c.cached, c.made))
+    }
+
+    /// Writes the icon cache file when icons were made; does nothing without a cache.
+    pub fn save_icons(&mut self) -> std::io::Result<()> {
+        match self.icon_cache.as_mut() {
+            Some(c) => c.save().map(|_| ()),
+            None => Ok(()),
+        }
     }
 }
 
@@ -95,19 +122,50 @@ impl MapModels for BedrockMap<'_> {
 
     fn icons(&mut self, models: &[ModelId]) -> Vec<trace::Icon> {
         let registry = self.cells.registry();
-        // An atlas of only the images these models use.
-        let keys = atlas::models_image_keys(registry, models);
-        let packed = atlas::build_atlas(self.stack, &keys);
-        models
+        let Some(cache) = self.icon_cache.as_mut() else {
+            // An atlas of only the images these models use.
+            let keys = atlas::models_image_keys(registry, models);
+            let packed = atlas::build_atlas(self.stack, &keys);
+            return models
+                .iter()
+                .map(|&m| trace::make_icon(registry, &packed.atlas, &self.tints, m))
+                .collect();
+        };
+        let (stack, hashes) = (self.stack, &mut self.image_hashes);
+        let keys: Vec<u64> = models
             .iter()
-            .map(|&m| trace::make_icon(registry, &packed.atlas, &self.tints, m))
+            .map(|&m| {
+                icon_key(registry, m, &self.tints, IconKind::Plain, &mut |k| {
+                    image_hash(stack, hashes, k)
+                })
+            })
+            .collect();
+        let mut icons: Vec<Option<trace::Icon>> = keys.iter().map(|&k| cache.plain(k)).collect();
+        let missing: Vec<ModelId> = models
+            .iter()
+            .zip(&icons)
+            .filter(|(_, i)| i.is_none())
+            .map(|(&m, _)| m)
+            .collect();
+        if !missing.is_empty() {
+            // An atlas of only the images the models to make use.
+            let packed = atlas::build_atlas(stack, &atlas::models_image_keys(registry, &missing));
+            for ((&m, &k), slot) in models.iter().zip(&keys).zip(&mut icons) {
+                if slot.is_none() {
+                    let icon = trace::make_icon(registry, &packed.atlas, &self.tints, m);
+                    cache.put(k, Cached::Plain(icon.clone()));
+                    *slot = Some(icon);
+                }
+            }
+        }
+        icons
+            .into_iter()
+            .map(|i| i.expect("made or found"))
             .collect()
     }
 
     fn split_icons(&mut self, models: &[ModelId]) -> Vec<Vec<trace::SplitIcon>> {
         let registry = self.cells.registry();
-        let keys = atlas::models_image_keys(registry, models);
-        let packed = atlas::build_atlas(self.stack, &keys);
         // The water coverages the biomes have (three in the game), smallest first.
         let mut coverages: Vec<f32> = self
             .biome_tints
@@ -115,9 +173,56 @@ impl MapModels for BedrockMap<'_> {
             .unwrap_or_default();
         coverages.sort_by(f32::total_cmp);
         coverages.dedup();
-        models
+        let Some(cache) = self.icon_cache.as_mut() else {
+            let keys = atlas::models_image_keys(registry, models);
+            let packed = atlas::build_atlas(self.stack, &keys);
+            return models
+                .iter()
+                .map(|&m| {
+                    trace::make_split_icons(registry, &packed.atlas, &self.tints, m, &coverages)
+                })
+                .collect();
+        };
+        let (stack, hashes) = (self.stack, &mut self.image_hashes);
+        let keys: Vec<u64> = models
             .iter()
-            .map(|&m| trace::make_split_icons(registry, &packed.atlas, &self.tints, m, &coverages))
+            .map(|&m| {
+                icon_key(
+                    registry,
+                    m,
+                    &self.tints,
+                    IconKind::Split(&coverages),
+                    &mut |k| image_hash(stack, hashes, k),
+                )
+            })
+            .collect();
+        let mut icons: Vec<Option<Vec<trace::SplitIcon>>> =
+            keys.iter().map(|&k| cache.split(k)).collect();
+        let missing: Vec<ModelId> = models
+            .iter()
+            .zip(&icons)
+            .filter(|(_, i)| i.is_none())
+            .map(|(&m, _)| m)
+            .collect();
+        if !missing.is_empty() {
+            let packed = atlas::build_atlas(stack, &atlas::models_image_keys(registry, &missing));
+            for ((&m, &k), slot) in models.iter().zip(&keys).zip(&mut icons) {
+                if slot.is_none() {
+                    let made = trace::make_split_icons(
+                        registry,
+                        &packed.atlas,
+                        &self.tints,
+                        m,
+                        &coverages,
+                    );
+                    cache.put(k, Cached::Split(made.clone()));
+                    *slot = Some(made);
+                }
+            }
+        }
+        icons
+            .into_iter()
+            .map(|i| i.expect("made or found"))
             .collect()
     }
 
@@ -129,4 +234,24 @@ impl MapModels for BedrockMap<'_> {
     fn default_colours(&self) -> TintColours {
         self.tints
     }
+}
+
+/// The hash of the pixels (and size) of the image `key` as the atlas would take it; a fixed value
+/// for an image that cannot be read. Kept per key.
+fn image_hash(stack: &PackStack, hashes: &mut HashMap<String, u64>, key: &str) -> u64 {
+    if let Some(&h) = hashes.get(key) {
+        return h;
+    }
+    let mut h = map::Hasher::new();
+    match atlas::load_texture(stack, key) {
+        Ok(img) => {
+            h.bytes(&img.width.to_le_bytes());
+            h.bytes(&img.height.to_le_bytes());
+            h.bytes(&img.pixels);
+        }
+        Err(_) => h.bytes(b"missing"),
+    }
+    let v = h.finish();
+    hashes.insert(key.to_string(), v);
+    v
 }

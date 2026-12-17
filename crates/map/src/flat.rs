@@ -79,6 +79,8 @@ pub struct FlatMap {
     pub scan: Duration,
     /// Time of cache reads.
     pub load: Duration,
+    /// Region cache files read (the tints and shadows read a region twice).
+    pub reads: u64,
     /// Time to resolve cached palettes and make their icons.
     pub resolve: Duration,
     /// Time to draw.
@@ -151,6 +153,7 @@ fn draw_biomes(
             .par_iter()
             .map(|&r| cache.and_then(|c| c.load(dim, r)))
             .collect();
+        out.reads += loaded.iter().flatten().count() as u64;
         out.load += started.elapsed();
         for (&r, hit) in batch.iter().zip(loaded) {
             let columns = match hit {
@@ -234,6 +237,7 @@ pub fn draw_flat_visit(
         tilted_columns: 0,
         scan: Duration::ZERO,
         load: Duration::ZERO,
+        reads: 0,
         resolve: Duration::ZERO,
         draw: Duration::ZERO,
         shade: Duration::ZERO,
@@ -260,7 +264,7 @@ pub fn draw_flat_visit(
     // The biome ids of every region that touches the area and its halo, for the tints.
     let mut biome_ids: BTreeMap<RegionPos, Vec<u16>> = BTreeMap::new();
     let mut known: HashMap<u16, Option<blocks::surface::TintColours>> = HashMap::new();
-    // Without a cache a drawn region is kept, so that it is not scanned twice.
+    // A drawn region is kept, so that it is not read or scanned twice.
     let mut kept: BTreeMap<RegionPos, (RegionColumns, Vec<Arc<Look>>)> = BTreeMap::new();
     if request.shade.is_some() || tinted {
         let started = Instant::now();
@@ -275,9 +279,10 @@ pub fn draw_flat_visit(
                 .par_iter()
                 .map(|&r| cache.and_then(|c| c.load(dim, r)))
                 .collect();
+            out.reads += loaded.iter().flatten().count() as u64;
             out.load += t.elapsed();
             for (&r, hit) in batch.iter().zip(loaded) {
-                let keep = cache.is_none() && regions.contains(&r);
+                let keep = regions.contains(&r);
                 let columns = match hit {
                     Some((columns, bytes)) => {
                         if keep {
@@ -341,8 +346,16 @@ pub fn draw_flat_visit(
         let started = Instant::now();
         let loaded: Vec<Option<(RegionColumns, u64)>> = batch
             .par_iter()
-            .map(|&r| cache.and_then(|c| c.load(dim, r)))
+            .map(|&r| {
+                // A kept region needs no second read.
+                if kept.contains_key(&r) {
+                    None
+                } else {
+                    cache.and_then(|c| c.load(dim, r))
+                }
+            })
             .collect();
+        out.reads += loaded.iter().flatten().count() as u64;
         out.load += started.elapsed();
         for (&r, hit) in batch.iter().zip(loaded) {
             let (columns, looks) = if let Some(k) = kept.remove(&r) {

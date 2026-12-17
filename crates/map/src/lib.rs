@@ -7,6 +7,7 @@ mod biome_map;
 mod cache;
 mod draw;
 mod flat;
+mod icon_cache;
 mod scan;
 mod shade;
 mod store;
@@ -20,6 +21,7 @@ pub use draw::{
     flag_columns, palette_looks, palette_tops, region_shaded_colours, region_tinted_colours,
 };
 pub use flat::{FlatMap, FlatRequest, draw_flat, draw_flat_visit};
+pub use icon_cache::{Cached, Hasher, ICON_MAKER_VERSION, IconCache, IconKind, icon_key};
 pub use scan::{
     BiomeGrid, BiomeSource, Layer, MapModels, NO_BIOME, PaletteEntry, RegionColumns, ScanStart,
     ScanStats, regions_of, scan_region, with_threads,

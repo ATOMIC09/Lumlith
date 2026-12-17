@@ -204,9 +204,17 @@ pub fn run(
         if let Some(b) = column_tints {
             models = models.with_biome_tints(b);
         }
-        map::draw_flat(source, &draw, &mut models, cache.as_ref())
-    })?
-    .map_err(|e| e.to_string())?;
+        // The icons are kept beside the region cache, when there is one.
+        if let (Some(dir), Some(_)) = (&request.cache_dir, &cache) {
+            models = models.with_icon_cache(dir.join("icons.bin"));
+        }
+        let drawn = map::draw_flat(source, &draw, &mut models, cache.as_ref());
+        let saved = models.save_icons().map_err(|e| format!("icon cache: {e}"));
+        (drawn, saved, models.icon_counts())
+    })?;
+    let (drawn, saved, (icons_cached, icons_made)) = result;
+    saved?;
+    let result = drawn.map_err(|e| e.to_string())?;
 
     let image = Image {
         width: result.width as u32,
@@ -250,6 +258,9 @@ pub fn run(
     writeln!(text, "regions  {}", result.regions).unwrap();
     writeln!(text, "regions_scanned  {}", result.scanned).unwrap();
     writeln!(text, "regions_loaded  {}", result.loaded).unwrap();
+    writeln!(text, "region_reads  {}", result.reads).unwrap();
+    writeln!(text, "icons_cached  {icons_cached}").unwrap();
+    writeln!(text, "icons_made  {icons_made}").unwrap();
     writeln!(text, "chunks  {}", result.chunks).unwrap();
     writeln!(text, "cache_bytes  {}", result.cache_bytes).unwrap();
     writeln!(

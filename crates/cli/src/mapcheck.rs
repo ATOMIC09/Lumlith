@@ -70,6 +70,8 @@ struct Tally {
     map: Duration,
     compare: Duration,
     worst: Vec<Worst>,
+    /// Icons found in the icon cache and icons made.
+    icons: (usize, usize),
 }
 
 impl Tally {
@@ -179,6 +181,8 @@ pub fn run(
         total.render += t.render;
         total.map += t.map;
         total.compare += t.compare;
+        total.icons.0 += t.icons.0;
+        total.icons.1 += t.icons.1;
         total.worst.extend(t.worst);
         total.trim(keep);
     }
@@ -188,6 +192,8 @@ pub fn run(
     let mut text = String::new();
     writeln!(text, "areas  {}", areas.len()).unwrap();
     writeln!(text, "columns_compared  {}", total.compared).unwrap();
+    writeln!(text, "icons_cached  {}", total.icons.0).unwrap();
+    writeln!(text, "icons_made  {}", total.icons.1).unwrap();
     for (name, n) in [
         ("identical", total.identical),
         ("close", total.close),
@@ -329,11 +335,19 @@ fn check_area(
         if let Some(c) = &column {
             models = models.with_biome_tints(c.biome_tints);
         }
-        map::draw_flat_visit(source, &draw, &mut models, cache, &mut |r| {
+        if cache.is_some() {
+            models = models.with_icon_cache(request.cache_dir.join("icons.bin"));
+        }
+        let drawn = map::draw_flat_visit(source, &draw, &mut models, cache, &mut |r| {
             regions.push(r.clone());
-        })
-    })?
-    .map_err(|e| e.to_string())?;
+        });
+        let saved = models.save_icons().map_err(|e| format!("icon cache: {e}"));
+        (drawn, saved, models.icon_counts())
+    })?;
+    let (drawn, saved, counts) = drawn;
+    saved?;
+    tally.icons = counts;
+    let drawn = drawn.map_err(|e| e.to_string())?;
     tally.map = started.elapsed();
     if drawn.width != width || drawn.height != height {
         return Err("the map and the render differ in size".to_string());
