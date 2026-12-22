@@ -3,9 +3,11 @@
 
 mod common;
 
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
 use blocks::surface::TintColours;
 use common::{atlas, camera, column_tints, scene_and_registry};
-use trace::{PathSettings, Settings, Tracer};
+use trace::{PathSettings, Settings, Tracer, Watch};
 
 fn open_gpu() -> Option<gpu::Gpu> {
     match gpu::Gpu::open(None) {
@@ -193,4 +195,78 @@ fn aimed_rays_lower_the_gpu_noise_at_night() {
     let plain = rms(&render(&on_gpu, 64, 2), &reference);
     eprintln!("rms against the reference: aimed {aimed:.6}, not aimed {plain:.6}");
     assert!(aimed < plain, "aimed {aimed}, not aimed {plain}");
+}
+
+/// Counts the progress reports and cancels from the start or at the first report.
+struct Watching {
+    stop: AtomicBool,
+    stop_on_progress: bool,
+    calls: AtomicU64,
+    most: AtomicU64,
+    total: AtomicU64,
+}
+
+impl Watching {
+    fn new(stopped: bool, stop_on_progress: bool) -> Watching {
+        Watching {
+            stop: AtomicBool::new(stopped),
+            stop_on_progress,
+            calls: AtomicU64::new(0),
+            most: AtomicU64::new(0),
+            total: AtomicU64::new(0),
+        }
+    }
+}
+
+impl Watch for Watching {
+    fn progress(&self, done: u64, total: u64) {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.most.fetch_max(done, Ordering::SeqCst);
+        self.total.store(total, Ordering::SeqCst);
+        if self.stop_on_progress {
+            self.stop.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn a_watched_gpu_render_reports_progress_and_can_be_cancelled() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default())
+        .with_column_tints(column_tints());
+    let packed = tracer.pack().unwrap();
+    let on_gpu = gpu::GpuScene::new(&device, &packed).unwrap();
+    let settings = Settings {
+        samples: 12,
+        seed: 9,
+        threads: None,
+    };
+    let path = PathSettings::default();
+    let cam = camera([5.013, 6.0, 0.507], 1.0, 35.0, None);
+    let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+    let call = |w: &Watching| {
+        gpu::render_path_watched(&on_gpu, &params, &settings, &path, Some(5), w).unwrap()
+    };
+    let total = u64::from(cam.width) * u64::from(cam.height) * 12;
+    let watch = Watching::new(false, false);
+    let plain = gpu::render_path_batched(&on_gpu, &params, &settings, &path, Some(5)).unwrap();
+    assert_eq!(call(&watch), Some(plain));
+    assert_eq!(watch.calls.load(Ordering::SeqCst), 3);
+    assert_eq!(watch.total.load(Ordering::SeqCst), total);
+    assert_eq!(watch.most.load(Ordering::SeqCst), total);
+    let from_start = Watching::new(true, false);
+    assert!(call(&from_start).is_none());
+    assert_eq!(from_start.calls.load(Ordering::SeqCst), 0);
+    let at_first = Watching::new(false, true);
+    assert!(call(&at_first).is_none());
+    assert_eq!(at_first.calls.load(Ordering::SeqCst), 1);
 }

@@ -7,7 +7,7 @@ mod path;
 
 pub use albedo::{AlbedoImage, CameraParams, GpuScene, render_albedo};
 pub use map_draw::{BiomeColours, MapImage, MapRequest, MapScene, TintInput, draw_map};
-pub use path::{PathSums, render_path, render_path_batched};
+pub use path::{PathSums, render_path, render_path_batched, render_path_watched};
 
 use std::sync::{Mutex, MutexGuard};
 

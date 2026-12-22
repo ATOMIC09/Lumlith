@@ -129,6 +129,27 @@ pub fn render_path_batched(
     path: &trace::PathSettings,
     fixed_batch: Option<u32>,
 ) -> Result<PathSums, String> {
+    render_path_watched(
+        scene,
+        camera,
+        settings,
+        path,
+        fixed_batch,
+        &trace::Unwatched,
+    )?
+    .ok_or_else(|| "the render was cancelled".to_string())
+}
+
+/// Like [`render_path_batched`], reporting to `watch` after each batch; `None` when it cancelled
+/// the render, which it can do before any batch.
+pub fn render_path_watched(
+    scene: &GpuScene,
+    camera: &CameraParams,
+    settings: &trace::Settings,
+    path: &trace::PathSettings,
+    fixed_batch: Option<u32>,
+    watch: &dyn trace::Watch,
+) -> Result<Option<PathSums>, String> {
     let [width, height] = camera.size;
     if width == 0 || height == 0 {
         return Err("the size must not be zero".to_string());
@@ -195,6 +216,9 @@ pub fn render_path_batched(
     let mut batch = fixed_batch.unwrap_or(1);
     let mut batches = 0u32;
     while first < settings.samples {
+        if watch.cancelled() {
+            return Ok(None);
+        }
         let end = first.saturating_add(batch).min(settings.samples);
         let params = light_params(path, settings.seed, (first, end), scene.aims())?;
         scene
@@ -221,6 +245,10 @@ pub fn render_path_batched(
         batches += 1;
         let done = end - first;
         first = end;
+        watch.progress(
+            pixels * u64::from(first),
+            pixels * u64::from(settings.samples),
+        );
         if fixed_batch.is_none() {
             // The next batch takes about the target time, at most twice as many samples as this
             // one and never more than the time cap allows.
@@ -277,7 +305,7 @@ pub fn render_path_batched(
     };
     sums_back.unmap();
     flags_back.unmap();
-    Ok(PathSums {
+    Ok(Some(PathSums {
         width,
         height,
         samples: settings.samples,
@@ -285,5 +313,5 @@ pub fn render_path_batched(
         fallback: flag_words.iter().map(|f| f & 1 != 0).collect(),
         see_through: flag_words.iter().map(|f| f & 2 != 0).collect(),
         batches,
-    })
+    }))
 }

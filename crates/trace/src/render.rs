@@ -2,6 +2,7 @@
 
 use std::io::Cursor;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
@@ -10,7 +11,7 @@ use rayon::prelude::*;
 
 use crate::colour::{srgb_table, to_srgb, to_srgb16};
 use crate::walk::MAX_PARTIAL;
-use crate::{Camera, Tracer};
+use crate::{Camera, Tracer, Unwatched, Watch};
 
 /// The colour of a ray that meets nothing: a plain light blue.
 pub const SKY: [u8; 3] = [135, 206, 235];
@@ -118,12 +119,26 @@ pub(crate) fn jitter(seed: u64, x: u32, y: u32, sample: u32) -> (f64, f64) {
 /// With more than one sample the samples of a pixel are averaged in linear light. All samples of
 /// one pixel are taken in order by one thread, so the image is the same for any thread count.
 pub fn render(tracer: &Tracer<'_>, camera: &Camera, settings: &Settings) -> Result<Render, String> {
+    render_watched(tracer, camera, settings, &Unwatched)?
+        .ok_or_else(|| "the render was cancelled".to_string())
+}
+
+/// Like [`render`], reporting to `watch`; `None` when it cancelled the render.
+pub fn render_watched(
+    tracer: &Tracer<'_>,
+    camera: &Camera,
+    settings: &Settings,
+    watch: &dyn Watch,
+) -> Result<Option<Render>, String> {
     camera.validate()?;
     if settings.samples == 0 {
         return Err("samples must be at least 1".to_string());
     }
     let started = Instant::now();
-    let out = in_pool(settings.threads, || draw(tracer, camera, settings))?;
+    let out = in_pool(settings.threads, || draw(tracer, camera, settings, watch))?;
+    let Some(out) = out else {
+        return Ok(None);
+    };
     let render_time = started.elapsed();
     let samples = u64::from(camera.width) * u64::from(camera.height) * u64::from(settings.samples);
     let stats = RenderStats {
@@ -137,12 +152,12 @@ pub fn render(tracer: &Tracer<'_>, camera: &Camera, settings: &Settings) -> Resu
         see_through_pixels: out.see_through,
         checksum: fnv1a(&out.image.rgb),
     };
-    Ok(Render {
+    Ok(Some(Render {
         image: out.image,
         rgb16: out.rgb16,
         linear: out.linear,
         stats,
-    })
+    }))
 }
 
 /// Runs `work` in a pool of `threads` threads, or in rayon's global pool for `None`.
@@ -183,11 +198,21 @@ pub(crate) struct Drawn {
 }
 
 /// Calls `pixel` for every pixel, rows in parallel, and gathers the buffers and counts.
-pub(crate) fn draw_with(camera: &Camera, pixel: impl Fn(u32, u32) -> Pixel + Sync) -> Drawn {
+///
+/// `samples` per pixel only scales what `watch` is told. `None` when `watch` cancelled.
+pub(crate) fn draw_with(
+    camera: &Camera,
+    samples: u32,
+    watch: &dyn Watch,
+    pixel: impl Fn(u32, u32) -> Pixel + Sync,
+) -> Option<Drawn> {
     let (w, h) = (camera.width as usize, camera.height as usize);
     let mut rgb = vec![0u8; w * h * 3];
     let mut rgb16 = vec![0u16; w * h * 3];
     let mut linear = vec![0f32; w * h * 3];
+    let per_row = u64::from(camera.width) * u64::from(samples);
+    let total = per_row * u64::from(camera.height);
+    let done = AtomicU64::new(0);
     let (magenta, clipped, see_through) = rgb
         .par_chunks_mut(w * 3)
         .zip(rgb16.par_chunks_mut(w * 3))
@@ -196,6 +221,9 @@ pub(crate) fn draw_with(camera: &Camera, pixel: impl Fn(u32, u32) -> Pixel + Syn
         .map(|(y, ((row, row16), row_lin))| {
             let (mut magenta, mut clipped, mut see_through) = (0u64, 0u64, 0u64);
             for x in 0..w {
+                if watch.cancelled() {
+                    return None;
+                }
                 let p = pixel(x as u32, y as u32);
                 row[x * 3..x * 3 + 3].copy_from_slice(&p.rgb);
                 row16[x * 3..x * 3 + 3].copy_from_slice(&p.rgb16);
@@ -204,10 +232,12 @@ pub(crate) fn draw_with(camera: &Camera, pixel: impl Fn(u32, u32) -> Pixel + Syn
                 clipped += u64::from(p.clipped);
                 see_through += u64::from(p.see_through);
             }
-            (magenta, clipped, see_through)
+            let finished = done.fetch_add(per_row, Ordering::Relaxed) + per_row;
+            watch.progress(finished, total);
+            Some((magenta, clipped, see_through))
         })
-        .reduce(|| (0, 0, 0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2));
-    Drawn {
+        .try_reduce(|| (0, 0, 0), |a, b| Some((a.0 + b.0, a.1 + b.1, a.2 + b.2)))?;
+    Some(Drawn {
         image: Image {
             width: camera.width,
             height: camera.height,
@@ -218,13 +248,18 @@ pub(crate) fn draw_with(camera: &Camera, pixel: impl Fn(u32, u32) -> Pixel + Syn
         magenta,
         clipped,
         see_through,
-    }
+    })
 }
 
 /// Traces every pixel of an albedo render.
-fn draw(tracer: &Tracer<'_>, camera: &Camera, settings: &Settings) -> Drawn {
+fn draw(
+    tracer: &Tracer<'_>,
+    camera: &Camera,
+    settings: &Settings,
+    watch: &dyn Watch,
+) -> Option<Drawn> {
     let linear = srgb_table();
-    draw_with(camera, |x, y| {
+    draw_with(camera, settings.samples, watch, |x, y| {
         pixel(tracer, camera, settings, &linear, x, y)
     })
 }
@@ -389,8 +424,9 @@ pub fn write_png16(path: &Path, width: u32, height: u32, rgb16: &[u16]) -> Resul
     PngEncoder::new_with_quality(&mut out, CompressionType::Default, FilterType::Adaptive)
         .write_image(&bytes, width, height, ExtendedColorType::Rgb16)
         .map_err(|e| e.to_string())?;
-    make_dir(path)?;
-    std::fs::write(path, out.into_inner()).map_err(|e| format!("{}: {e}", path.display()))
+    write_whole(path, |part| {
+        std::fs::write(part, out.into_inner()).map_err(|e| e.to_string())
+    })
 }
 
 /// Writes linear RGB (`width * height * 3` values, rows from the top) as a 32-bit float EXR.
@@ -399,12 +435,32 @@ pub fn write_exr(path: &Path, width: u32, height: u32, linear: &[f32]) -> Result
     if linear.len() != w * h * 3 {
         return Err("the linear buffer does not match the size".to_string());
     }
-    make_dir(path)?;
-    exr::prelude::write_rgb_file(path, w, h, |x, y| {
-        let i = (y * w + x) * 3;
-        (linear[i], linear[i + 1], linear[i + 2])
+    write_whole(path, |part| {
+        exr::prelude::write_rgb_file(part, w, h, |x, y| {
+            let i = (y * w + x) * 3;
+            (linear[i], linear[i + 1], linear[i + 2])
+        })
+        .map_err(|e| e.to_string())
     })
-    .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Lets `write` fill `<path>.part` and renames that to `path`, so the file at `path` is either
+/// complete or not written at all. Creates the folder of `path` if it is missing.
+fn write_whole(path: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    make_dir(path)?;
+    let failed = |e: String| format!("{}: {e}", path.display());
+    let mut name = path
+        .file_name()
+        .ok_or_else(|| failed("not a file name".to_string()))?
+        .to_os_string();
+    name.push(".part");
+    let part = path.with_file_name(name);
+    let done = write(&part).and_then(|()| std::fs::rename(&part, path).map_err(|e| e.to_string()));
+    if done.is_err() {
+        // The write error is the one worth reporting.
+        let _ = std::fs::remove_file(&part);
+    }
+    done.map_err(failed)
 }
 
 /// Creates the folder of `path` if it is missing.
@@ -427,8 +483,9 @@ pub fn write_png(path: &Path, image: &Image) -> Result<(), String> {
             ExtendedColorType::Rgb8,
         )
         .map_err(|e| e.to_string())?;
-    make_dir(path)?;
-    std::fs::write(path, bytes.into_inner()).map_err(|e| format!("{}: {e}", path.display()))
+    write_whole(path, |part| {
+        std::fs::write(part, bytes.into_inner()).map_err(|e| e.to_string())
+    })
 }
 
 #[cfg(test)]

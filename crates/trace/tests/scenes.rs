@@ -1,6 +1,7 @@
 //! The tracer on hand-made scenes and atlases.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use blocks::atlas::{Atlas, AtlasBuilder};
 use blocks::surface::TintColours;
@@ -8,7 +9,10 @@ use blocks::{
     Context, Face, Family, Material, Medium, Model, ModelFace, Opacity, Part, Registry, cube_part,
 };
 use scene::{Cell, CellModel, CellModels, CellRules, RenderBox, Scene};
-use trace::{Camera, Hit, PathSettings, SKY, Settings, Tracer, render, render_path};
+use trace::{
+    Camera, Hit, PathSettings, SKY, Settings, Tracer, Watch, render, render_path,
+    render_path_watched, render_watched,
+};
 use world::{
     Biomes, BlockState, Bounds, Chunk, ChunkPos, Dimension, Section, SectionLayer, WorldError,
     WorldSource,
@@ -1331,4 +1335,112 @@ fn a_face_takes_the_tint_of_its_column() {
         tracer.trace([9.5, 12.0, 8.5], down).unwrap().rgb,
         [10, 20, 30]
     );
+}
+
+/// Records the progress of a render and cancels it from the start or at the first report.
+struct Watching {
+    stop: AtomicBool,
+    stop_on_progress: bool,
+    most: AtomicU64,
+    total: AtomicU64,
+}
+
+impl Watching {
+    fn new(stopped: bool, stop_on_progress: bool) -> Watching {
+        Watching {
+            stop: AtomicBool::new(stopped),
+            stop_on_progress,
+            most: AtomicU64::new(0),
+            total: AtomicU64::new(0),
+        }
+    }
+}
+
+impl Watch for Watching {
+    fn progress(&self, done: u64, total: u64) {
+        self.most.fetch_max(done, Ordering::SeqCst);
+        self.total.store(total, Ordering::SeqCst);
+        if self.stop_on_progress {
+            self.stop.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn watched_renders_report_progress_and_can_be_cancelled() {
+    let (scene, registry) = test_scene();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let cam = camera(24, 16);
+    // One thread: a cancel at the first report then always has rows left to stop.
+    let settings = Settings {
+        samples: 3,
+        seed: 1,
+        threads: Some(1),
+    };
+    let path = PathSettings::default();
+    type Call<'a> = &'a dyn Fn(&dyn Watch) -> Option<trace::Render>;
+    let albedo: Call = &|w| render_watched(&tracer, &cam, &settings, w).unwrap();
+    let lit: Call = &|w| render_path_watched(&tracer, &cam, &settings, &path, w).unwrap();
+    let plain = [
+        render(&tracer, &cam, &settings).unwrap(),
+        render_path(&tracer, &cam, &settings, &path).unwrap(),
+    ];
+    for (call, plain) in [albedo, lit].into_iter().zip(plain) {
+        let watch = Watching::new(false, false);
+        let out = call(&watch).expect("never cancelled");
+        assert_eq!(out.image, plain.image);
+        assert_eq!(out.rgb16, plain.rgb16);
+        assert_eq!(out.linear, plain.linear);
+        assert_eq!(out.stats.checksum, plain.stats.checksum);
+        assert_eq!(watch.total.load(Ordering::SeqCst), 24 * 16 * 3);
+        assert_eq!(watch.most.load(Ordering::SeqCst), 24 * 16 * 3);
+        assert!(call(&Watching::new(true, false)).is_none());
+        assert!(call(&Watching::new(false, true)).is_none());
+    }
+}
+
+/// The names in `dir`, sorted.
+fn names_in(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn the_writers_leave_a_whole_file_or_none() {
+    let dir = std::env::temp_dir().join(format!("chunkray-trace-write-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let image = trace::Image {
+        width: 2,
+        height: 1,
+        rgb: vec![7; 6],
+    };
+    type Writer<'a> = &'a dyn Fn(&std::path::Path) -> Result<(), String>;
+    let writers: [(&str, Writer); 3] = [
+        ("a.png", &|p| trace::write_png(p, &image)),
+        ("b.png", &|p| trace::write_png16(p, 2, 1, &[7; 6])),
+        ("c.exr", &|p| trace::write_exr(p, 2, 1, &[0.5; 6])),
+    ];
+    for (name, write) in writers {
+        let good = dir.join(name).join("good");
+        write(&good.join(name)).unwrap();
+        // A second time, over the file that is there.
+        write(&good.join(name)).unwrap();
+        assert_eq!(names_in(&good), [name]);
+        // The target is a folder.
+        let bad = dir.join(name).join("bad");
+        std::fs::create_dir_all(bad.join(name)).unwrap();
+        let error = write(&bad.join(name)).unwrap_err();
+        assert!(error.starts_with(&format!("{}: ", bad.join(name).display())));
+        assert_eq!(names_in(&bad), [name]);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -8,7 +8,7 @@ use crate::emitter::day_factor;
 use crate::render::{Image, Pixel, Render, RenderStats, draw_with, fnv1a, in_pool, jitter, mix};
 use crate::sky::{SUN_IRRADIANCE, SUN_RADIUS_DEGREES, sky_k, sky_luminance, sky_radiance};
 use crate::walk::MAX_PARTIAL;
-use crate::{Camera, Hit, Settings, Spot, Tracer};
+use crate::{Camera, Hit, Settings, Spot, Tracer, Unwatched, Watch};
 
 /// How far (in blocks) a ray starts from the surface it leaves, along the surface normal.
 const OFFSET: f64 = 1e-3;
@@ -335,6 +335,18 @@ pub fn render_path(
     settings: &Settings,
     path: &PathSettings,
 ) -> Result<Render, String> {
+    render_path_watched(tracer, camera, settings, path, &Unwatched)?
+        .ok_or_else(|| "the render was cancelled".to_string())
+}
+
+/// Like [`render_path`], reporting to `watch`; `None` when it cancelled the render.
+pub fn render_path_watched(
+    tracer: &Tracer<'_>,
+    camera: &Camera,
+    settings: &Settings,
+    path: &PathSettings,
+    watch: &dyn Watch,
+) -> Result<Option<Render>, String> {
     camera.validate()?;
     if settings.samples == 0 {
         return Err("samples must be at least 1".to_string());
@@ -358,10 +370,13 @@ pub fn render_path(
     let gain = path.exposure.exp2();
     let started = Instant::now();
     let out = in_pool(settings.threads, || {
-        draw_with(camera, |x, y| {
+        draw_with(camera, settings.samples, watch, |x, y| {
             pixel(tracer, &light, camera, settings, x, y, (gain, path.tone))
         })
     })?;
+    let Some(out) = out else {
+        return Ok(None);
+    };
     let render_time = started.elapsed();
     let samples = u64::from(camera.width) * u64::from(camera.height) * u64::from(settings.samples);
     let stats = RenderStats {
@@ -375,12 +390,12 @@ pub fn render_path(
         see_through_pixels: out.see_through,
         checksum: fnv1a(&out.image.rgb),
     };
-    Ok(Render {
+    Ok(Some(Render {
         image: out.image,
         rgb16: out.rgb16,
         linear: out.linear,
         stats,
-    })
+    }))
 }
 
 /// One pixel: sample 0 through the centre, the others jittered; averaged in linear light.
