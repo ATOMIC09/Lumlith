@@ -8,6 +8,7 @@ use eframe::egui::{
     pos2, vec2,
 };
 
+use crate::focus::{self, Region};
 use crate::fonts::{SEMIBOLD, regular, semibold};
 use crate::opening::{NOT_A_WORLD, ONE_AT_A_TIME, is_world};
 use crate::wall::dashed;
@@ -29,6 +30,7 @@ pub fn world_screen(ui: &mut egui::Ui) -> WorldScreen {
     let ppp = ui.ctx().pixels_per_point();
     let button = Rect::from_min_size(screen.min + vec2(8.0, 8.0), vec2(32.0, 32.0));
     let back = ui.interact(button, egui::Id::unique("back"), Sense::click());
+    focus::stop(ui.ctx(), Region::Bar, back.id, button);
 
     let painter = ui.painter();
     painter.rect_filled(screen, 0.0, theme::BACKGROUND);
@@ -89,10 +91,20 @@ pub fn tabs(
     );
     let mut left = room.left();
     let mut clicked = None;
-    for ((tab, word), width) in words.into_iter().zip(widths) {
+    for (i, ((tab, word), width)) in words.into_iter().zip(widths).enumerate() {
         let slot = Rect::from_min_size(pos2(left, room.top()), vec2(width, room.height()));
         left = slot.right() + BETWEEN;
-        let response = ui.interact(slot, egui::Id::unique(word), Sense::click());
+        let id = |i: usize| egui::Id::unique(words[i].1);
+        let response = ui.interact(slot, id(i), Sense::click());
+        // The words have no shape of their own, so the line keeps off their letters.
+        let around = slot.expand2(vec2(6.0, 0.0));
+        focus::stop(ui.ctx(), Region::Bar, response.id, around);
+        let step = focus::arrows(ui, response.id, focus::ACROSS);
+        let to = focus::stepped(i as i32, step, [1, 1], (0, 1)) as usize;
+        if to != i {
+            ui.memory_mut(|m| m.request_focus(id(to)));
+            clicked = Some(words[to].0);
+        }
         if response.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }

@@ -5,6 +5,7 @@ use eframe::egui::{
     self, Align, Color32, CursorIcon, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, vec2,
 };
 
+use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::render_box::{GRIP, grip_centre, handles, label_places, size_text};
 use crate::status::stroke;
@@ -24,6 +25,7 @@ pub fn button(
     drawn: &mut Vec<String>,
 ) -> bool {
     let response = ui.interact(rect, egui::Id::unique("draw box"), Sense::click());
+    focus::stop(ui.ctx(), Region::Side, response.id, rect);
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -83,6 +85,7 @@ pub fn save_button(
         drawn.push(note.to_string());
     }
     let response = ui.interact(rect, egui::Id::unique("save scene"), Sense::click());
+    focus::stop(ui.ctx(), Region::Bar, response.id, rect);
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }

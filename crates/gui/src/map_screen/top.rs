@@ -23,6 +23,11 @@ impl MapScreen {
         self.boxes.escape(self.cut.editing())
     }
 
+    /// Whether a field of this screen is being edited.
+    pub fn editing(&self) -> bool {
+        self.cut.editing() || self.preview.editing()
+    }
+
     /// Goes to a tab.
     pub(super) fn go_to(&mut self, tab: Tab) {
         if tab == self.tab {

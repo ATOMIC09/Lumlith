@@ -423,7 +423,16 @@ impl MapScreen {
             self.save_ui(ui, bar, tab_room, drawn);
             return changing;
         }
-        let response = ui.interact(area, egui::Id::unique("map"), Sense::drag());
+        // Not in the order of Tab.
+        let response = ui.interact(area, egui::Id::unique("map"), Sense::DRAG);
+        // A press on the picture takes the focus off a button; fields end as they always did.
+        if response.is_pointer_button_down_on()
+            && ctx.input(|i| i.pointer.any_pressed())
+            && !self.cut.editing()
+            && let Some(held) = ctx.memory(|m| m.focused())
+        {
+            ctx.memory_mut(|m| m.surrender_focus(held));
+        }
         ui.painter().rect_filled(area, 0.0, Color32::BLACK);
 
         // Whole physical pixels, so that a resting tile covers 512 screen pixels.

@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, Align, Color32, CursorIcon, Rect, Sense, pos2, vec2};
 
+use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::{text, theme};
 
@@ -104,6 +105,7 @@ pub fn status(
     let min = pos2(bar.right() - 8.0 - size.x, middle - size.y / 2.0);
     let rect = Rect::from_min_size(min.round(), size);
     let response = ui.interact(rect, egui::Id::unique("whole box"), Sense::click());
+    focus::stop(ui.ctx(), Region::Status, response.id, rect);
     let painter = ui.painter();
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);

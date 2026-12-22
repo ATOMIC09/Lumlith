@@ -4,6 +4,7 @@ use eframe::egui::{
     self, Align, Color32, CursorIcon, Event, Frame, Key, Margin, Rect, Sense, ViewportCommand, vec2,
 };
 
+use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::theme;
 
@@ -21,6 +22,8 @@ pub struct CloseAsk {
     asking: bool,
     /// The window is to close whatever renders.
     sure: bool,
+    /// What had the focus before the question.
+    before: Option<egui::Id>,
 }
 
 impl CloseAsk {
@@ -43,6 +46,9 @@ impl CloseAsk {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             // So that the question is seen.
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            if !self.asking {
+                self.before = ctx.memory(|m| m.focused());
+            }
             self.asking = true;
             ctx.request_repaint();
         }
@@ -55,7 +61,10 @@ impl CloseAsk {
             return;
         }
         raw.events.retain(|event| match event {
-            Event::Key { key, pressed, .. } => *key == Key::Escape || !pressed,
+            // Escape, and what presses the focused button.
+            Event::Key { key, pressed, .. } => {
+                matches!(key, Key::Escape | Key::Enter | Key::Space) || !pressed
+            }
             Event::MouseWheel { .. } | Event::Text(_) | Event::Paste(_) => false,
             _ => true,
         });
@@ -85,10 +94,17 @@ impl CloseAsk {
                 let close =
                     Rect::from_min_size(room.right_bottom() - vec2(90.0, 36.0), vec2(90.0, 36.0));
                 let keep = Rect::from_min_size(close.min - vec2(140.0, 0.0), vec2(132.0, 36.0));
-                (
+                let answers = (
                     button(ui, keep, "Keep rendering", true),
                     button(ui, close, "Close", false),
-                )
+                );
+                // The focus stays in the question, on the harmless answer at first.
+                let held = ui.memory(|m| m.focused());
+                if held != Some(id("Keep rendering")) && held != Some(id("Close")) {
+                    ui.memory_mut(|m| m.request_focus(id("Keep rendering")));
+                    ui.ctx().request_repaint();
+                }
+                answers
             });
         drawn.extend([QUESTION, "Keep rendering", "Close"].map(String::from));
         let (keep, close) = modal.inner;
@@ -96,14 +112,28 @@ impl CloseAsk {
             self.close(ctx);
         } else if keep || modal.should_close() {
             self.asking = false;
+            ctx.memory_mut(|m| match self.before.take() {
+                Some(before) => m.request_focus(before),
+                None => {
+                    if let Some(held) = m.focused() {
+                        m.surrender_focus(held);
+                    }
+                }
+            });
             ctx.request_repaint();
         }
     }
 }
 
+/// The id of the button that says `text`.
+fn id(text: &str) -> egui::Id {
+    egui::Id::unique(("close ask", text))
+}
+
 /// One of the two buttons; true when clicked.
 fn button(ui: &mut egui::Ui, rect: Rect, text: &str, main: bool) -> bool {
-    let response = ui.interact(rect, egui::Id::unique(("close ask", text)), Sense::click());
+    let response = ui.interact(rect, id(text), Sense::click());
+    focus::stop(ui.ctx(), Region::Question, response.id, rect);
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }

@@ -94,6 +94,8 @@ pub enum Step {
     Drop(Vec<PathBuf>),
     /// Gives the window the focus back.
     Focus,
+    /// Asks the window to close, as its close button does.
+    Close,
     /// Shows the window on the screen, so that its frame times are real.
     Visible,
     /// Fails unless a drawn text contains this.
@@ -184,6 +186,7 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "unhover" if rest.is_empty() => Some(Step::Unhover),
         "drop" => paths(rest).map(Step::Drop),
         "focus" if rest.is_empty() => Some(Step::Focus),
+        "close" if rest.is_empty() => Some(Step::Close),
         "visible" if rest.is_empty() => Some(Step::Visible),
         "lose" if rest.is_empty() => Some(Step::Fault(Fault::Lose)),
         "gpuerror" if rest.is_empty() => Some(Step::Fault(Fault::Error)),
@@ -400,6 +403,7 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         | Step::Mark(_)
         | Step::Samples(_)
         | Step::Fault(_)
+        | Step::Close
         // Needs the place of the press, which the runner holds.
         | Step::Release
         | Step::Visible => VecDeque::new(),
@@ -656,6 +660,10 @@ impl Script {
             }
             Step::Fault(fault) => {
                 self.fault = Some(*fault);
+                Ok(true)
+            }
+            Step::Close => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 Ok(true)
             }
             Step::Release => {

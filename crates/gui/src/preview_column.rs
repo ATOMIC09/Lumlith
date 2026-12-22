@@ -7,6 +7,7 @@ use eframe::egui::{self, Align, Align2, CursorIcon, Rect, Sense, pos2, vec2};
 use project::{RenderId, RenderQueue, SceneFile};
 
 use crate::box_settings::BoxSettings;
+use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::output_fields::{OutputFields, estimate};
 use crate::renders::Renders;
@@ -69,6 +70,7 @@ pub fn upper(
     let min = pos2(left, bottom + 8.0 + 20.0 + 16.0).round();
     let button = Rect::from_min_size(min, vec2(width, 36.0));
     let response = ui.interact(button, egui::Id::unique("add to queue"), Sense::click());
+    focus::stop(ui.ctx(), Region::Side, response.id, button);
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }

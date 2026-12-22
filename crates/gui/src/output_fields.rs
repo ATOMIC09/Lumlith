@@ -3,6 +3,7 @@
 use eframe::egui::{self, Align, Rect, pos2, vec2};
 
 use crate::box_settings::BoxSettings;
+use crate::focus::{self, Region};
 use crate::fonts::regular;
 use crate::{number_field, text, theme};
 
@@ -131,8 +132,16 @@ impl OutputFields {
             match self.edit.as_mut().filter(|e| e.which == which) {
                 Some(edit) => {
                     let id = egui::Id::unique(("output edit", name));
+                    let shown = egui::Id::unique(("output field", name));
+                    focus::stop(ui.ctx(), Region::Side, id, rect);
+                    let step = focus::arrows(ui, id, focus::UPWARD);
+                    if step.0 != 0 {
+                        let from = edit.text.parse().unwrap_or(value as i32);
+                        edit.text = arrowed(from, step).to_string();
+                    }
                     let fresh = std::mem::take(&mut edit.fresh);
-                    let ended = number_field::edited(ui, id, rect, &mut edit.text, fresh, drawn);
+                    let ids = [id, shown];
+                    let ended = number_field::edited(ui, ids, rect, &mut edit.text, fresh, drawn);
                     // Digits only; six of them are past every limit.
                     let typed = edit.text.len();
                     edit.text.retain(|c| c.is_ascii_digit());
@@ -152,12 +161,25 @@ impl OutputFields {
                 }
                 None => {
                     let id = egui::Id::unique(("output field", name));
+                    focus::stop(ui.ctx(), Region::Side, id, rect);
                     // The other side may have changed a moment ago.
-                    let value = match which {
+                    let mut value = match which {
                         Which::Width => size[0],
                         Which::Height => size[1],
                         Which::Samples => value,
                     };
+                    let step = focus::arrows(ui, id, focus::UPWARD);
+                    if step.0 != 0 {
+                        let typed = arrowed(value as i32, step).to_string();
+                        take(settings, which, &typed, size);
+                        size = settings.size.unwrap_or(size);
+                        value = match which {
+                            Which::Width => size[0],
+                            Which::Height => size[1],
+                            Which::Samples => settings.samples.unwrap_or(value),
+                        };
+                        ui.ctx().request_repaint();
+                    }
                     if number_field::shown(ui, id, rect, value.to_string(), drawn) {
                         self.finish(settings);
                         size = settings.size.unwrap_or(size);
@@ -174,6 +196,11 @@ impl OutputFields {
         }
         count.bottom()
     }
+}
+
+/// The number after arrow presses; the field's own limits come after.
+fn arrowed(value: i32, step: (i32, bool)) -> i32 {
+    focus::stepped(value, step, [1, 10], (0, 999_999))
 }
 
 /// How long a render of `size` with `samples` takes at `rate` samples of a pixel per second.

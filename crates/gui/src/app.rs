@@ -18,6 +18,7 @@ pub use carry::{Carried, Geometry, Slot};
 
 use crate::card::Card;
 use crate::close_ask::CloseAsk;
+use crate::focus::Keys;
 use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
 use crate::opened::{held_folders, world_name, world_screen};
@@ -99,6 +100,9 @@ pub struct App {
     opener: Arc<Opener>,
     renders: Renders,
     close: CloseAsk,
+    keys: Keys,
+    /// A control had the focus before this frame's input.
+    had_focus: bool,
     /// When the last pointer, key or wheel event came.
     last_input: Option<Instant>,
     /// The texts of the last frame, for scripts.
@@ -188,6 +192,8 @@ impl App {
             opener,
             renders,
             close: CloseAsk::default(),
+            keys: Keys::default(),
+            had_focus: false,
             last_input: None,
             drawn: Vec::new(),
             frames: None,
@@ -340,8 +346,11 @@ impl App {
             self.scanner.read_list();
         }
         if matches!(self.screen, Screen::Opened { .. }) {
-            // The map may have a use of its own for Escape.
-            if escape && !self.map.as_mut().is_some_and(MapScreen::escape) {
+            // Escape first takes the focus away, which egui has done; a field has its own use
+            // for it. Then the map may have one.
+            let editing = self.map.as_ref().is_some_and(MapScreen::editing);
+            let taken = self.had_focus && !editing;
+            if escape && !taken && !self.map.as_mut().is_some_and(MapScreen::escape) {
                 self.go_back();
             }
             return;
@@ -492,11 +501,11 @@ impl eframe::App for App {
         self.close.check(ctx, self.renders.unfinished());
     }
 
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         if let Some(script) = &mut self.script {
             script.feed(raw);
         }
-        self.close.filter(raw);
+        self.had_focus = ctx.memory(|m| m.focused()).is_some();
         let used = raw.events.iter().any(|e| {
             matches!(
                 e,
@@ -510,6 +519,11 @@ impl eframe::App for App {
         if used {
             self.last_input = Some(Instant::now());
         }
+        // The wall walks its tiles with Tab itself.
+        let ours = matches!(self.screen, Screen::Opened { .. }) || self.close.asking();
+        self.keys.take(ctx, raw, ours);
+        // After Tab is taken: the question's filter would drop it.
+        self.close.filter(raw);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -539,6 +553,7 @@ impl eframe::App for App {
             || self.screen.is_opening();
         self.close.show(&ctx, &mut self.drawn);
         self.say_reset(&ctx);
+        self.keys.finish(&ctx, self.close.asking());
         self.tell_in_use(&ctx);
         if let Some(frames) = &mut self.frames {
             frames.work = frames.work.max(begun.elapsed());

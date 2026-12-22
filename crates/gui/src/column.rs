@@ -3,12 +3,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use eframe::egui::{
-    self, Align, Align2, CursorIcon, Key, Modifiers, Pos2, Rect, Sense, Stroke, pos2, vec2,
-};
+use eframe::egui::{self, Align, Align2, CursorIcon, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use project::NO_TOP;
 use world::{Dimension, RegionPos};
 
+use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::number_field;
 use crate::render_box::{Height, RenderBox};
@@ -414,7 +413,8 @@ impl Cut {
         let grab = ui.interact(
             scale.expand2(vec2(GRAB, REACH)),
             egui::Id::unique("cut scale"),
-            Sense::click_and_drag(),
+            // Not in the order of Tab: each line's field stands for it.
+            Sense::CLICK | Sense::DRAG,
         );
         let down = grab.is_pointer_button_down_on();
         let shown = self.pending.map_or(applied, |p| p.y);
@@ -545,7 +545,10 @@ impl Cut {
         let edited = self.edit.as_ref().map(|e| e.line);
         fields.sort_by_key(|f| Some(f.0) != edited);
         for (line, y, field) in fields {
-            if let Some(value) = self.field(ui, line, field, range, y, held.as_deref_mut(), drawn) {
+            let thick = if line == Line::Cut { 3.0 } else { 2.0 };
+            let mark = line_rect(ppp, scale, line_at(y), thick);
+            let held = held.as_deref_mut();
+            if let Some(value) = self.field(ui, line, [field, mark], range, y, held, drawn) {
                 apply = Some(value);
             }
         }
@@ -558,23 +561,53 @@ impl Cut {
         apply
     }
 
-    /// The number of a line in its field, edited after a click; returns a height for the cut to
-    /// show at once.
+    /// Takes the height `y` the arrows chose for a line.
+    fn nudge(
+        &mut self,
+        ctx: &egui::Context,
+        line: Line,
+        y: i32,
+        range: (i32, i32),
+        held: Option<&mut RenderBox>,
+    ) {
+        match held {
+            // While editing, the map's height is not at hand; an unchanged one is applied anew.
+            _ if line == Line::Cut => {
+                let since = ctx.input(|i| i.time);
+                self.pending = Some(Pending { y, since });
+            }
+            Some(held) => set_line(line, held, y, range),
+            None => {}
+        }
+        ctx.request_repaint();
+    }
+
+    /// The number of a line in its `field`, edited after a click; `mark` is the line's place on
+    /// the scale. Returns a height for the cut to show at once.
     #[allow(clippy::too_many_arguments)]
     fn field(
         &mut self,
         ui: &mut egui::Ui,
         line: Line,
-        field: Rect,
+        [field, mark]: [Rect; 2],
         range: (i32, i32),
         shown: i32,
         mut held: Option<&mut RenderBox>,
         drawn: &mut Vec<String>,
     ) -> Option<i32> {
         let ctx = ui.ctx().clone();
+        let shown_id = egui::Id::unique(("cut field", line.label()));
         let Some(edit) = self.edit.as_mut().filter(|e| e.line == line) else {
-            let id = egui::Id::unique(("cut field", line.label()));
-            if !number_field::shown(ui, id, field, shown.to_string(), drawn) {
+            focus::stop_with(&ctx, Region::Side, shown_id, field, mark);
+            let step = focus::arrows(ui, shown_id, focus::UPWARD);
+            if step.0 != 0 {
+                let limits = held
+                    .as_deref()
+                    .map_or(range, |held| allowed(line, held, range));
+                let y = focus::stepped(shown, step, [1, 10], limits);
+                self.nudge(&ctx, line, y, range, held.as_deref_mut());
+            }
+            if !number_field::shown(ui, shown_id, field, shown.to_string(), drawn) {
                 return None;
             }
             // A field still being edited is done with first.
@@ -596,32 +629,21 @@ impl Cut {
         };
 
         let id = egui::Id::unique(("cut edit", line.label()));
-        let now = ctx.input(|i| i.time);
-        let step = ui.input_mut(|i| {
-            let up = i.consume_key(Modifiers::NONE, Key::ArrowUp);
-            let down = i.consume_key(Modifiers::NONE, Key::ArrowDown);
-            i32::from(up) - i32::from(down)
-        });
-        if step != 0 {
+        focus::stop_with(&ctx, Region::Side, id, field, mark);
+        let step = focus::arrows(ui, id, focus::UPWARD);
+        let fresh = std::mem::take(&mut edit.fresh);
+        if step.0 != 0 {
             let limits = held
                 .as_deref()
                 .map_or(range, |held| allowed(line, held, range));
             let from = entry(&edit.text, limits).unwrap_or(shown);
-            let y = (from + step).clamp(limits.0, limits.1);
+            let y = focus::stepped(from, step, [1, 10], limits);
             edit.text = y.to_string();
-            match held.as_deref_mut() {
-                // While editing, the map's height is not at hand; an unchanged one is applied
-                // anew.
-                _ if line == Line::Cut => self.pending = Some(Pending { y, since: now }),
-                Some(held) => {
-                    set_line(line, held, y, range);
-                    ctx.request_repaint();
-                }
-                None => {}
-            }
+            self.nudge(&ctx, line, y, range, held.as_deref_mut());
         }
-        let fresh = std::mem::take(&mut edit.fresh);
-        let escaped = number_field::edited(ui, id, field, &mut edit.text, fresh, drawn)?;
+        let edit = self.edit.as_mut()?;
+        let escaped =
+            number_field::edited(ui, [id, shown_id], field, &mut edit.text, fresh, drawn)?;
         let value = self.commit(range, held, escaped);
         if line == Line::Cut {
             self.pending = None;
@@ -675,12 +697,21 @@ pub fn segments(
     let inner = rect.shrink(3.0);
     let width = inner.width() / dims.len() as f32;
     let mut clicked = None;
+    let id = |i: usize| egui::Id::unique(("segment", dims[i]));
     for (i, &dim) in dims.iter().enumerate() {
         let segment = Rect::from_min_size(
             inner.min + vec2(i as f32 * width, 0.0),
             vec2(width, inner.height()),
         );
-        let response = ui.interact(segment, egui::Id::unique(("segment", dim)), Sense::click());
+        let response = ui.interact(segment, id(i), Sense::click());
+        focus::stop(ui.ctx(), Region::Side, response.id, segment);
+        let step = focus::arrows(ui, response.id, focus::ACROSS);
+        let last = dims.len() as i32 - 1;
+        let to = focus::stepped(i as i32, step, [1, 1], (0, last)) as usize;
+        if to != i {
+            ui.memory_mut(|m| m.request_focus(id(to)));
+            clicked = Some(dims[to]).filter(|&d| d != chosen);
+        }
         if response.hovered() && dim != chosen {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }

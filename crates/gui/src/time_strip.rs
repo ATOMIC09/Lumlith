@@ -7,6 +7,7 @@ use eframe::egui::{
 };
 use project::{SceneFile, Sun};
 
+use crate::focus::{self, Region};
 use crate::fonts::semibold;
 use crate::{pixels, theme};
 
@@ -63,10 +64,19 @@ pub fn ui(ui: &mut egui::Ui, side: Rect, scene: &SceneFile, drawn: &mut Vec<Stri
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     let sets = held || response.clicked() || response.drag_stopped_by(PointerButton::Primary);
-    let picked = response
+    let mut picked = response
         .interact_pointer_pos()
         .filter(|_| sets)
         .map(|at| ticks_of(minutes_at((at.x - bar.left()) / bar.width())));
+    focus::stop(ui.ctx(), Region::Side, id, around);
+    let step = focus::arrows(ui, id, focus::ACROSS);
+    if step.0 != 0 {
+        let last = DAY_MINUTES - STEP;
+        let steps = [STEP as i32, 60];
+        let to = focus::stepped(minutes_of(ticks) as i32, step, steps, (0, last as i32));
+        picked = Some(ticks_of(to as u32));
+        ui.ctx().request_repaint();
+    }
 
     let now = minutes_of(picked.unwrap_or(ticks));
     let text = clock(now);

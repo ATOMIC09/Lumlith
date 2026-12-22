@@ -423,8 +423,17 @@ impl PreviewScreen {
     ) -> bool {
         let ctx = ui.ctx().clone();
         let ppp = ctx.pixels_per_point();
-        let response = ui.interact(area, egui::Id::unique("preview"), Sense::drag());
+        // Not in the order of Tab.
+        let response = ui.interact(area, egui::Id::unique("preview"), Sense::DRAG);
         let before = *camera;
+        // A press on the picture takes the focus off a control; fields end as they always did.
+        if response.is_pointer_button_down_on()
+            && ctx.input(|i| i.pointer.any_pressed())
+            && !self.fields.editing()
+            && let Some(held) = ctx.memory(|m| m.focused())
+        {
+            ctx.memory_mut(|m| m.surrender_focus(held));
+        }
 
         // The press frame's movement is from wherever the pointer was before.
         if (response.dragged() || response.drag_stopped()) && !response.drag_started() {
@@ -441,6 +450,11 @@ impl PreviewScreen {
 
         // While a field is edited the keys belong to it.
         let typing = self.fields.editing();
+        // Space and Shift belong to a focused control; W A S D still move.
+        let focused = ctx.memory(|m| m.focused()).is_some();
+        if focused {
+            self.held.remove(&Key::Space);
+        }
         let (shift, seconds) = ctx.input(|i| {
             for event in &i.events {
                 match event {
@@ -453,7 +467,10 @@ impl PreviewScreen {
                         let key = physical_key.unwrap_or(*key);
                         if !pressed {
                             self.held.remove(&key);
-                        } else if fly::KEYS.contains(&key) && !typing {
+                        } else if fly::KEYS.contains(&key)
+                            && !typing
+                            && !(focused && key == Key::Space)
+                        {
                             self.held.insert(key);
                         }
                     }
@@ -465,7 +482,7 @@ impl PreviewScreen {
                 self.held.clear();
             }
             (
-                i.focused && i.modifiers.shift && !typing,
+                i.focused && i.modifiers.shift && !typing && !focused,
                 f64::from(i.stable_dt),
             )
         });

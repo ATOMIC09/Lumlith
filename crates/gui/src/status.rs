@@ -3,6 +3,7 @@
 use eframe::egui::{self, Align, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use map::MapLevel;
 
+use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::{pixels, text, theme};
 
@@ -147,12 +148,11 @@ pub fn status(
 
 /// A button with a minus or a plus; true when clicked.
 fn zoom_button(ui: &mut egui::Ui, rect: Rect, name: &str, enabled: bool) -> bool {
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let response = ui.interact(rect, egui::Id::unique(name), sense);
+    // Also while disabled, so that the focus stays when the last level is reached.
+    let response = ui.interact(rect, egui::Id::unique(name), Sense::click());
+    if enabled || response.has_focus() {
+        focus::stop(ui.ctx(), Region::Status, response.id, rect);
+    }
     let painter = ui.painter();
     if enabled && response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);

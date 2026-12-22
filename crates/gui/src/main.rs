@@ -12,6 +12,7 @@ mod close_ask;
 mod column;
 mod dates;
 mod fly;
+mod focus;
 mod fonts;
 mod layout;
 mod map_layers;

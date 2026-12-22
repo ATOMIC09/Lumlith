@@ -8,6 +8,7 @@ use eframe::egui::{
     vec2,
 };
 
+use crate::focus;
 use crate::fonts::semibold;
 use crate::{pixels, theme};
 
@@ -48,10 +49,11 @@ pub fn shown(
 }
 
 /// The field while its `text` is edited; `fresh` on the first frame, which selects all of it.
-/// Gives whether it was given up with Escape once the editing has ended.
+/// Gives whether it was given up with Escape once the editing has ended. Ended by a key, the
+/// focus goes back to the field's number, which has the id `shown`.
 pub fn edited(
     ui: &mut egui::Ui,
-    id: egui::Id,
+    [id, shown]: [egui::Id; 2],
     rect: Rect,
     text: &mut String,
     fresh: bool,
@@ -80,5 +82,10 @@ pub fn edited(
     if fresh || (response.has_focus() && !response.lost_focus()) {
         return None;
     }
-    Some(ctx.input(|i| i.key_pressed(Key::Escape)))
+    let (enter, escape) = ctx.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+    let free = ctx.memory(|m| m.focused()).is_none();
+    if free && (enter || escape) && focus::by_keys(&ctx) {
+        ctx.memory_mut(|m| m.request_focus(shown));
+    }
+    Some(escape)
 }

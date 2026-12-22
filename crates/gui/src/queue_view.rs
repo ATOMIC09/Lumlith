@@ -10,6 +10,7 @@ use eframe::egui::{
 };
 use project::{Picture, RenderId, RenderRow, RenderState};
 
+use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::{pixels, text, theme};
 
@@ -61,6 +62,8 @@ pub struct QueueView {
     textures: HashMap<RenderId, (Arc<Picture>, TextureHandle)>,
     /// What went wrong when a row was opened.
     errors: HashMap<RenderId, String>,
+    /// A button of the row in hand just got the focus.
+    reveal: bool,
 }
 
 /// The lines of a text no wider than `width`, at most `rows` of them, the rest cut with `…`.
@@ -133,6 +136,14 @@ impl QueueView {
         for row in rows {
             let used = self.row(ui, row, &waiting, [list.left(), top], list, &mut action);
             drawn.extend(used.1);
+            // A row out of view is brought into view when its button gets the focus.
+            if std::mem::take(&mut self.reveal) {
+                let shift = to_view([top, top + used.0], [list.top(), list.bottom()]);
+                if shift != 0.0 {
+                    self.offset += shift;
+                    ui.ctx().request_repaint();
+                }
+            }
             top += used.0 + BETWEEN;
             height += used.0 + BETWEEN;
         }
@@ -201,10 +212,11 @@ impl QueueView {
             RenderState::Done { .. } => {
                 faces.push((Face::Icon(Icon::Cross), Action::Remove(id), "remove"));
                 faces.push((Face::Word("Open"), Action::Open(id), "open"));
+                // Does what "Open" does, so Tab passes it by.
                 let response = ui.interact(
                     field.intersect(list),
                     egui::Id::unique(("queue picture", id)),
-                    Sense::click(),
+                    Sense::CLICK,
                 );
                 if response.hovered() {
                     ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -225,7 +237,10 @@ impl QueueView {
             let rect = Rect::from_min_size(pos2(right - width, field.top()), vec2(width, BUTTON));
             right = rect.left();
             let id = egui::Id::unique(("queue button", id, part));
-            if button(ui, id, rect, list, face) {
+            let response = button(ui, id, rect, list, face);
+            focus::stop_within(ui.ctx(), Region::Side, id, rect, list.expand(6.0));
+            self.reveal |= focus::arrived(ui.ctx(), id);
+            if response.clicked() {
                 *action = Some(asks);
             }
             if let Face::Word(word) = face {
@@ -307,8 +322,20 @@ impl QueueView {
     }
 }
 
-/// A small button at `rect`, cut at `list`; true when clicked.
-fn button(ui: &mut egui::Ui, id: egui::Id, rect: Rect, list: Rect, face: Face) -> bool {
+/// How far a list has to move up for a row from `top` to `bottom` to be in view from `from` to
+/// `to`; a row taller than the view shows its top.
+fn to_view([top, bottom]: [f32; 2], [from, to]: [f32; 2]) -> f32 {
+    if top < from {
+        top - from
+    } else if bottom > to {
+        (bottom - to).min(top - from)
+    } else {
+        0.0
+    }
+}
+
+/// A small button at `rect`, cut at `list`.
+fn button(ui: &mut egui::Ui, id: egui::Id, rect: Rect, list: Rect, face: Face) -> egui::Response {
     let response = ui.interact(rect.intersect(list), id, Sense::click());
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -332,7 +359,7 @@ fn button(ui: &mut egui::Ui, id: egui::Id, rect: Rect, list: Rect, face: Face) -
             );
         }
     }
-    response.clicked()
+    response
 }
 
 /// An icon in a 16 x 16 field at `at`, with round ends.
@@ -358,5 +385,19 @@ fn draw_icon(painter: &Painter, at: Pos2, icon: Icon) {
             line([3.0, 3.0], [13.0, 13.0]);
             line([13.0, 3.0], [3.0, 13.0]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::to_view;
+
+    #[test]
+    fn a_row_comes_into_view() {
+        let view = [100.0, 300.0];
+        assert_eq!(to_view([120.0, 190.0], view), 0.0);
+        assert_eq!(to_view([60.0, 130.0], view), -40.0);
+        assert_eq!(to_view([280.0, 350.0], view), 50.0);
+        assert_eq!(to_view([150.0, 450.0], view), 50.0);
     }
 }
