@@ -244,9 +244,10 @@ pub fn read_chunk_biomes(
         return Ok(Some(biomes));
     }
     if let Some(entry) = &rec.data_2d {
-        let biomes = world
-            .db()
-            .with_value(&key(TAG_DATA_2D).to_bytes(), entry, decode_data_2d)??;
+        let biomes =
+            world
+                .db()
+                .with_value(&key(TAG_DATA_2D).to_bytes(), entry, decode_data_2d)??;
         return Ok(Some(biomes));
     }
     Ok(None)

@@ -11,7 +11,7 @@ use world::WorldError;
 use super::table::{BlockHandle, DataBlock, read_block};
 
 /// The bytes of blocks kept, unless those in use need more.
-const BUDGET: usize = 512 << 20;
+const BUDGET: usize = 128 << 20;
 
 /// Table number and handle of a block.
 type Key = (u32, u64, u64);
