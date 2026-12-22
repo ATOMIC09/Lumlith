@@ -3,9 +3,15 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use world::WorldError;
+
+/// How long replacing an old snapshot waits for another program to let go of a file.
+const REPLACE_LIMIT: Duration = Duration::from_secs(5);
+/// The pause between two tries.
+const REPLACE_PAUSE: Duration = Duration::from_millis(50);
 
 /// The default folder for snapshots, or `None` when the needed variable is not set.
 pub fn default_snapshot_dir() -> Option<PathBuf> {
@@ -125,6 +131,41 @@ fn copy_files(world_dir: &Path, tmp: &Path, copied: impl FnOnce()) -> Result<(),
     Ok(())
 }
 
+/// True when a failure can pass: another program holds a file for a moment, as virus scanners do.
+fn is_held(e: &io::Error) -> bool {
+    if cfg!(windows) {
+        // Access denied, sharing violation, lock violation.
+        matches!(e.raw_os_error(), Some(5 | 32 | 33))
+    } else {
+        e.kind() == io::ErrorKind::PermissionDenied
+    }
+}
+
+/// Puts the finished copy `tmp` in the place of `dest`, trying again for up to `limit`.
+fn replace(tmp: &Path, dest: &Path, limit: Duration) -> Result<(), WorldError> {
+    let once = || -> io::Result<()> {
+        match fs::remove_dir_all(dest) {
+            // No old copy, or an earlier try got that far.
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        fs::rename(tmp, dest)
+    };
+    let start = Instant::now();
+    loop {
+        match once() {
+            Ok(()) => return Ok(()),
+            Err(e) if !is_held(&e) => {
+                return Err(WorldError::Io(io::Error::other(format!(
+                    "could not replace the old snapshot: {e}"
+                ))));
+            }
+            Err(e) if start.elapsed() >= limit => return Err(WorldError::InUse(e.to_string())),
+            Err(_) => thread::sleep(REPLACE_PAUSE),
+        }
+    }
+}
+
 /// Copies the needed files of `world_dir` to `<snapshot_root>/<folder name>/` and returns that folder.
 ///
 /// Copies `level.dat`, `levelname.txt` and the files directly in `db/`
@@ -132,6 +173,16 @@ fn copy_files(world_dir: &Path, tmp: &Path, copied: impl FnOnce()) -> Result<(),
 /// an older snapshot only when it is complete. Nothing in `world_dir` is
 /// written, renamed or deleted.
 pub fn snapshot_world(world_dir: &Path, snapshot_root: &Path) -> Result<PathBuf, WorldError> {
+    snapshot_with(world_dir, snapshot_root, REPLACE_LIMIT, |_| {})
+}
+
+/// [`snapshot_world`] with the wait as a parameter; `copied` gets the folder of the new copy.
+fn snapshot_with(
+    world_dir: &Path,
+    snapshot_root: &Path,
+    limit: Duration,
+    copied: impl FnOnce(&Path),
+) -> Result<PathBuf, WorldError> {
     let world_real = world_dir.canonicalize()?;
     let root_real = resolve(snapshot_root)?;
     if root_real.starts_with(&world_real) || world_real.starts_with(&root_real) {
@@ -152,21 +203,13 @@ pub fn snapshot_world(world_dir: &Path, snapshot_root: &Path) -> Result<PathBuf,
     if tmp.exists() {
         fs::remove_dir_all(&tmp)?;
     }
-    if let Err(e) = copy_files(&world_real, &tmp, || {}) {
+    if let Err(e) = copy_files(&world_real, &tmp, || copied(&tmp)) {
         let _ = fs::remove_dir_all(&tmp);
         return Err(e);
     }
-    let replace = || -> io::Result<()> {
-        if dest.exists() {
-            fs::remove_dir_all(&dest)?;
-        }
-        fs::rename(&tmp, &dest)
-    };
-    if let Err(e) = replace() {
+    if let Err(e) = replace(&tmp, &dest, limit) {
         let _ = fs::remove_dir_all(&tmp);
-        return Err(WorldError::Io(io::Error::other(format!(
-            "could not replace the old snapshot: {e}"
-        ))));
+        return Err(e);
     }
     Ok(dest)
 }
@@ -296,6 +339,83 @@ mod tests {
             err.to_string(),
             "I/O error: the world changed while it was copied; close the game and try again"
         );
+    }
+
+    /// Opens a file so that nobody else can remove or rename it; only Windows does that.
+    #[cfg(windows)]
+    fn hold(path: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap()
+    }
+
+    /// Lets go of a held file after 300 ms.
+    #[cfg(windows)]
+    fn release_soon(file: fs::File) -> thread::JoinHandle<()> {
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            drop(file);
+        })
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn waits_for_a_file_of_the_old_copy() {
+        let tmp = Temp::new("snap-held-old");
+        let world = tmp.0.join("worlds").join("abc");
+        fake_world(&world);
+        let root = tmp.0.join("snaps");
+        let copy = snapshot_world(&world, &root).unwrap();
+        fs::write(world.join("db/000001.ldb"), b"newer").unwrap();
+        let released = release_soon(hold(&copy.join("db/000001.ldb")));
+        let copy = snapshot_world(&world, &root).unwrap();
+        released.join().unwrap();
+        assert_eq!(fs::read(copy.join("db/000001.ldb")).unwrap(), b"newer");
+        assert!(!root.join("abc.tmp").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn waits_for_a_file_of_the_new_copy() {
+        let tmp = Temp::new("snap-held-new");
+        let world = tmp.0.join("worlds").join("abc");
+        fake_world(&world);
+        let root = tmp.0.join("snaps");
+        let mut released = None;
+        let copy = snapshot_with(&world, &root, REPLACE_LIMIT, |new| {
+            released = Some(release_soon(hold(&new.join("db/000001.ldb"))));
+        })
+        .unwrap();
+        released.unwrap().join().unwrap();
+        assert_eq!(fs::read(copy.join("db/000001.ldb")).unwrap(), b"table");
+        assert!(!root.join("abc.tmp").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_too_long_is_told_apart() {
+        let tmp = Temp::new("snap-held-long");
+        let world = tmp.0.join("worlds").join("abc");
+        fake_world(&world);
+        let root = tmp.0.join("snaps");
+        let copy = snapshot_world(&world, &root).unwrap();
+        let held = hold(&copy.join("db/000001.ldb"));
+        let limit = Duration::from_millis(200);
+        let start = Instant::now();
+        let err = snapshot_with(&world, &root, limit, |_| {}).unwrap_err();
+        assert!(start.elapsed() >= limit);
+        assert!(matches!(err, WorldError::InUse(_)), "{err}");
+        let text = err.to_string();
+        assert!(
+            text.starts_with("I/O error: could not replace the old snapshot: ")
+                && text.ends_with("(os error 32)"),
+            "{text}"
+        );
+        assert!(!root.join("abc.tmp").exists());
+        drop(held);
     }
 
     #[test]

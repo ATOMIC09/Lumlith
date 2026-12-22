@@ -14,6 +14,9 @@ pub const CHANGED: &str =
     "The world changed while it was copied. Close Minecraft, then click again.";
 /// Said of a world with missing or damaged files.
 pub const DAMAGED: &str = "This world cannot be opened. Some of its files are missing or damaged.";
+/// What to do about a copy another program holds.
+pub const IN_USE: &str =
+    "The copy of this world is in use by another program. Close it, then click again.";
 /// What a folder without a world is called.
 pub const NOT_A_WORLD: &str = "This is not a world folder";
 /// What to do about several dropped folders.
@@ -191,6 +194,7 @@ fn message(error: &Error) -> String {
         Error::NotAWorld(_) => NOT_A_WORLD.to_string(),
         Error::Changed(_) => CHANGED.to_string(),
         Error::Damaged(_) => DAMAGED.to_string(),
+        Error::InUse(_) => IN_USE.to_string(),
         other => format!("This world cannot be opened. {other}"),
     }
 }
@@ -270,6 +274,7 @@ mod tests {
     fn errors_say_what_to_do() {
         assert_eq!(message(&Error::Changed("x".into())), CHANGED);
         assert_eq!(message(&Error::Damaged("x".into())), DAMAGED);
+        assert_eq!(message(&Error::InUse("x".into())), IN_USE);
         assert_eq!(message(&Error::NotAWorld("x".into())), NOT_A_WORLD);
         assert_eq!(
             message(&Error::Other("boom".into())),

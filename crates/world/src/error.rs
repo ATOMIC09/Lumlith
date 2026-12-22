@@ -11,6 +11,8 @@ pub enum WorldError {
     Unsupported(String),
     /// The world changed while it was copied.
     Changed,
+    /// An old copy of the world could not be replaced, as another program holds it.
+    InUse(String),
 }
 
 impl fmt::Display for WorldError {
@@ -19,6 +21,7 @@ impl fmt::Display for WorldError {
             WorldError::Io(e) => write!(f, "I/O error: {e}"),
             WorldError::Corrupt(m) => write!(f, "corrupt world data: {m}"),
             WorldError::Unsupported(m) => write!(f, "unsupported: {m}"),
+            WorldError::InUse(m) => write!(f, "I/O error: could not replace the old snapshot: {m}"),
             WorldError::Changed => f.write_str(
                 "I/O error: the world changed while it was copied; close the game and try again",
             ),

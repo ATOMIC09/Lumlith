@@ -56,6 +56,8 @@ pub enum Error {
     Changed(String),
     /// Files of the world are missing or damaged, as its text.
     Damaged(String),
+    /// Another program holds the old copy of the world, as its text.
+    InUse(String),
     /// Any other failure, as its text.
     Other(String),
 }
@@ -73,7 +75,10 @@ impl fmt::Display for Error {
                 f,
                 "the image would have {pixels} pixels; the limit is {limit}"
             ),
-            Error::Changed(text) | Error::Damaged(text) | Error::Other(text) => f.write_str(text),
+            Error::Changed(text)
+            | Error::Damaged(text)
+            | Error::InUse(text)
+            | Error::Other(text) => f.write_str(text),
         }
     }
 }
@@ -91,6 +96,7 @@ fn world_error(e: WorldError) -> Error {
     let text = e.to_string();
     match e {
         WorldError::Changed => Error::Changed(text),
+        WorldError::InUse(_) => Error::InUse(text),
         WorldError::Corrupt(_) => Error::Damaged(text),
         WorldError::Io(io) if matches!(io.kind(), NotFound | UnexpectedEof) => Error::Damaged(text),
         _ => Error::Other(text),
@@ -371,6 +377,7 @@ mod tests {
             || WorldError::Corrupt("bad".into()),
             || WorldError::Io(Io::new(ErrorKind::UnexpectedEof, "short")),
             || WorldError::Io(Io::other("boom")),
+            || WorldError::InUse("held".into()),
         ];
         for e in make {
             assert_eq!(world_error(e()).to_string(), e().to_string());
@@ -379,6 +386,7 @@ mod tests {
         assert!(matches!(world_error(make[1]()), Error::Damaged(_)));
         assert!(matches!(world_error(make[2]()), Error::Damaged(_)));
         assert!(matches!(world_error(make[3]()), Error::Other(_)));
+        assert!(matches!(world_error(make[4]()), Error::InUse(_)));
     }
 
     #[test]
@@ -425,6 +433,7 @@ mod tests {
             },
             Error::Changed("moved".to_string()),
             Error::Damaged("bad".to_string()),
+            Error::InUse("held".to_string()),
             Error::Other("boom".to_string()),
         ] {
             let text = e.to_string();
