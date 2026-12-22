@@ -181,6 +181,44 @@ impl SceneFile {
             .map_err(|e| at(path, e))
     }
 
+    /// A scene of the whole box with the program's usual settings, seen from the south-east and
+    /// above, as near as the box allows.
+    pub fn for_box(world: String, dimension: Dimension, bounds: SceneBox) -> SceneFile {
+        let mut scene = SceneFile {
+            version: VERSION,
+            world,
+            dimension,
+            bounds,
+            camera: SceneCamera {
+                eye: [0.0; 3],
+                yaw: 135.0,
+                pitch: 35.0,
+                lens: Lens::Perspective {
+                    fov: 50.0,
+                    axis: Axis::Vertical,
+                },
+            },
+            image: SceneImage {
+                width: 1920,
+                height: 1080,
+                bits: 8,
+            },
+            render: SceneRender {
+                mode: SceneMode::Path,
+                samples: 256,
+                seed: 0,
+                depth: 5,
+                sun: Sun::Time(9000.0),
+                exposure: 0.0,
+                tone: Tone::Shoulder,
+                aimed_rays: true,
+            },
+            biome: None,
+        };
+        scene.camera.eye = framing_eye(&scene.camera(), bounds);
+        scene
+    }
+
     /// Checks the scene and writes it, creating the folder; a failure leaves no half file.
     pub fn save(&self, path: &Path) -> Result<(), Error> {
         let text = self.to_text().map_err(|e| at(path, e.to_string()))?;
@@ -309,6 +347,34 @@ impl SceneFile {
             PngDepth::Eight
         }
     }
+}
+
+/// The part of the image left free on each side of a framed box.
+const MARGIN: f64 = 0.05;
+
+/// The eye nearest to the middle of `bounds`, looking at it as `camera` does, from which all
+/// corners are inside the image with [`MARGIN`] to spare.
+fn framing_eye(camera: &Camera, bounds: SceneBox) -> [f64; 3] {
+    let (min, max) = (bounds.min.map(f64::from), bounds.max.map(f64::from));
+    let middle = [0, 1, 2].map(|k| (min[k] + max[k]) / 2.0);
+    let (forward, right, up) = (camera.forward(), camera.right(), camera.up());
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    // How far sideways and up a point may be for each block of depth; the field is vertical.
+    let tan_y = (camera.fov.to_radians() / 2.0).tan();
+    let tan_x = tan_y * f64::from(camera.width) / f64::from(camera.height);
+    let inside = 1.0 - 2.0 * MARGIN;
+    let mut distance = 0.0_f64;
+    for corner in 0..8 {
+        let from_middle = [0, 1, 2].map(|k| {
+            let end = if corner >> k & 1 == 0 { min } else { max };
+            end[k] - middle[k]
+        });
+        // The corner's depth is `distance + dot(from_middle, forward)`.
+        let depth = (dot(from_middle, right).abs() / (inside * tan_x))
+            .max(dot(from_middle, up).abs() / (inside * tan_y));
+        distance = distance.max(depth - dot(from_middle, forward));
+    }
+    [0, 1, 2].map(|k| middle[k] - forward[k] * distance)
 }
 
 /// An error about the file at `path`.
@@ -683,6 +749,45 @@ mod tests {
                 load_error(&tmp, &format!("\u{feff}{text}")),
                 load_error(&tmp, &text)
             );
+        }
+    }
+
+    #[test]
+    fn a_box_is_framed_whole() {
+        for (min, max) in [
+            ([0, 0, 0], [16, 16, 16]),
+            ([-1024, 63, -1024], [1024, 64, 1024]),
+            ([0, -64, 0], [16, 320, 16]),
+            ([29_000_000, 0, -29_000_000], [29_000_064, 128, -28_999_968]),
+        ] {
+            let bounds = SceneBox { min, max };
+            let scene = SceneFile::for_box("w".to_string(), Dimension::Nether, bounds);
+            scene.validate().unwrap();
+            let text = scene.to_text().unwrap();
+            assert_eq!(SceneFile::from_text(&text).unwrap(), scene);
+
+            let camera = scene.camera();
+            let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            let tan_y = 25.0_f64.to_radians().tan();
+            let tan_x = tan_y * 1920.0 / 1080.0;
+            // The farthest from the middle of the image, 1 being its edge.
+            let mut reach = 0.0_f64;
+            for corner in 0..8 {
+                let p = [0, 1, 2]
+                    .map(|k| f64::from(if corner >> k & 1 == 0 { min[k] } else { max[k] }));
+                let to = [0, 1, 2].map(|k| p[k] - camera.eye[k]);
+                let depth = dot(to, camera.forward());
+                assert!(depth > 0.0);
+                let x = dot(to, camera.right()) / (depth * tan_x);
+                let y = dot(to, camera.up()) / (depth * tan_y);
+                reach = reach.max(x.abs()).max(y.abs());
+                // The camera's ray through that pixel goes to the corner.
+                let ray = camera.ray((x + 1.0) * 960.0, (1.0 - y) * 540.0);
+                let length = dot(to, to).sqrt();
+                assert!((0..3).all(|k| (ray[k] - to[k] / length).abs() < 1e-6));
+            }
+            // A margin of 5% on each side leaves 90% of the image.
+            assert!((reach - 0.9).abs() < 1e-6, "{min:?} {max:?}: {reach}");
         }
     }
 

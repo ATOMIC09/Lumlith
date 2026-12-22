@@ -127,6 +127,16 @@ impl<'a> RegionStore<'a> {
         }))
     }
 
+    /// Like [`RegionStore::tops`], the y of the last layer of each column: its floor, unless the
+    /// column is bottomless.
+    pub fn bottoms(&self, region: RegionPos) -> Option<impl Iterator<Item = Option<i32>> + '_> {
+        let columns = &self.held.get(&region)?.columns;
+        Some((0..REGION_BLOCKS * REGION_BLOCKS).map(move |i| {
+            let column = columns.column(i % REGION_BLOCKS, i / REGION_BLOCKS);
+            column.last().map(|layer| layer.y)
+        }))
+    }
+
     /// The regions `region` needs in memory to be drawn: itself first, then, with shading or
     /// tints, the existing ones around it.
     fn needs(&self, region: RegionPos) -> impl Iterator<Item = RegionPos> + '_ {

@@ -22,6 +22,7 @@ mod map_tiles;
 mod picture;
 mod render;
 mod scene_file;
+mod scene_path;
 
 pub use column_tints::column_tints;
 pub use job::{JobState, Stage};
@@ -37,6 +38,7 @@ pub use render::{Device, GpuStats, Mode, Outputs, PngDepth, RenderJob, RenderRes
 pub use scene_file::{
     Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneImage, SceneMode, SceneRender, Sun,
 };
+pub use scene_path::{scene_file_name, scenes_dir};
 
 /// Why finding or opening something failed.
 #[derive(Clone, Debug, PartialEq, Eq)]

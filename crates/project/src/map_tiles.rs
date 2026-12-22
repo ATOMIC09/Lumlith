@@ -21,8 +21,12 @@ pub const TILE_CACHE: usize = 256;
 /// The uploaded regions kept on the GPU.
 const UPLOADED: usize = 4;
 
-/// The height [`MapTiles::tops`] gives for a column without layers.
+/// The height [`MapTiles::tops`] and [`MapTiles::floors`] give where there are no layers.
 pub const NO_TOP: i16 = i16::MIN;
+
+/// Columns along one side of a region, and along one side of a cell of [`MapTiles::floors`].
+const REGION_SIDE: usize = 512;
+const CELL_SIDE: usize = 8;
 
 /// What map tiles are drawn with; the fields mean what they do in [`crate::MapJob`].
 #[derive(Clone, Debug)]
@@ -277,6 +281,13 @@ impl MapTiles<'_> {
         Some(tops.map(|y| y.map_or(NO_TOP, |y| y as i16)).collect())
     }
 
+    /// For a held region the lowest of the columns' last layers in each cell of 8 x 8 columns
+    /// (64 x 64 cells, x fastest, then z), [`NO_TOP`] for a cell without layers; `None` when the
+    /// region is not held.
+    pub fn floors(&self, region: RegionPos) -> Option<Arc<[i16]>> {
+        Some(cell_floors(self.store.bottoms(region)?))
+    }
+
     /// How far the tile `key` is.
     pub fn tile(&self, key: TileKey) -> Tile {
         match self.tiles.get(&key) {
@@ -396,6 +407,19 @@ impl MapTiles<'_> {
     }
 }
 
+/// The lowest height in each cell of the columns of a region, given x fastest, then z.
+fn cell_floors(bottoms: impl Iterator<Item = Option<i32>>) -> Arc<[i16]> {
+    let cells = REGION_SIDE / CELL_SIDE;
+    let mut floors = vec![None::<i16>; cells * cells];
+    for (i, y) in bottoms.enumerate() {
+        let Some(y) = y else { continue };
+        let cell = (i / REGION_SIDE / CELL_SIDE) * cells + (i % REGION_SIDE) / CELL_SIDE;
+        let floor = &mut floors[cell];
+        *floor = Some(floor.map_or(y as i16, |f| f.min(y as i16)));
+    }
+    floors.into_iter().map(|f| f.unwrap_or(NO_TOP)).collect()
+}
+
 /// Paints a region, uploaded for a texel size, into the wanted tiles of that size that lack it;
 /// they go on lacking it after a draft. True when there was such a tile.
 fn paint_into(
@@ -469,6 +493,17 @@ mod tests {
         }
         made.sort_unstable();
         assert_eq!(made, [1, 2]);
+    }
+
+    #[test]
+    fn a_floor_is_the_lowest_of_its_cell() {
+        // Columns (8, 0), (15, 7) and (7, 8), in cells 1, 1 and 64; -70 is below zero.
+        let columns = [(8, 40), (7 * 512 + 15, -70), (8 * 512 + 7, 5)];
+        let floors =
+            cell_floors((0..512 * 512).map(|i| columns.iter().find(|c| c.0 == i).map(|c| c.1)));
+        assert_eq!(floors.len(), 64 * 64);
+        assert_eq!((floors[0], floors[1], floors[64]), (NO_TOP, -70, 5));
+        assert_eq!(floors.iter().filter(|&&f| f != NO_TOP).count(), 2);
     }
 
     #[test]

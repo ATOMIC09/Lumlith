@@ -299,6 +299,15 @@ fn a_step_paints_one_region_without_paint_time_and_a_tile_is_taken_once() {
             assert_eq!(tops[100], NO_TOP);
             assert!(tiles.tops(RegionPos { x: 5, z: 5 }).is_none());
 
+            // Column (0, 0) has a fence and water at 63 over its grass at 62, the lowest surface
+            // there is; the other columns of its cell are at 62 or higher.
+            let floors = tiles.floors(RegionPos { x: 0, z: 0 }).unwrap();
+            assert_eq!(floors.len(), 64 * 64);
+            assert_eq!((floors[0], floors[3 * 64 + 3]), (62, 62));
+            // The chunks end at block 32, so cell 4 has none.
+            assert_eq!((floors[4], floors[4 * 64]), (NO_TOP, NO_TOP));
+            assert!(tiles.floors(RegionPos { x: 5, z: 5 }).is_none());
+
             assert!(matches!(tiles.take(view[0]), Tile::Finished(Some(_))));
             assert!(matches!(tiles.take(view[0]), Tile::Waiting));
         },
