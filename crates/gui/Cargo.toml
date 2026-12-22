@@ -10,9 +10,9 @@ name = "chunkray-app"
 path = "src/main.rs"
 
 [dependencies]
-chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "wayland", "x11", "system_fonts"] }
 fontique = { version = "0.13.0", default-features = false, features = ["system", "fontconfig-dlopen"] }
 gpu = { path = "../gpu" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+jiff = "1.1.1"
 project = { path = "../project" }
