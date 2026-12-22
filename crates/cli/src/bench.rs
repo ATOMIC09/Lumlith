@@ -4,7 +4,8 @@ use std::fmt::Write;
 use std::path::PathBuf;
 
 use gpu::bench::{CaseTime, Counts, FIELD_COUNT, FIELDS, Pipeline, TimeCase, VariantTime};
-use trace::{Camera, PathSettings, Settings, Tracer};
+use project::LoadedScene;
+use trace::{Camera, PathSettings, Settings};
 
 use crate::{Options, write_file};
 
@@ -14,12 +15,16 @@ const COUNT_SAMPLES: u32 = 2;
 /// Runs `--bench <what>`, writes the table to the output file and returns it.
 pub(crate) fn bench_command(
     what: &str,
-    tracer: &Tracer<'_>,
+    loaded: &LoadedScene,
     camera: &Camera,
     settings: &Settings,
     path: &PathSettings,
     opts: &Options,
 ) -> Result<String, String> {
+    let mut tracer = loaded.tracer();
+    if opts.no_aim {
+        tracer.set_aimed_rays(false);
+    }
     let words = tracer.pack()?;
     let device = gpu::Gpu::open(opts.adapter.as_deref())?;
     let mut scene = gpu::GpuScene::new(&device, &words)?;

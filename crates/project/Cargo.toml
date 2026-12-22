@@ -8,3 +8,7 @@ publish.workspace = true
 [dependencies]
 bedrock = { path = "../bedrock" }
 world = { path = "../world" }
+blocks = { path = "../blocks" }
+gpu = { path = "../gpu" }
+scene = { path = "../scene" }
+trace = { path = "../trace" }

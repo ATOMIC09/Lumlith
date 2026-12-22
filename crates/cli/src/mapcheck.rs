@@ -286,8 +286,7 @@ fn check_area(
     let started = Instant::now();
     let mut tracer = Tracer::new(&scene, &registry, &packed.atlas, &tints);
     if let Some(c) = &column {
-        let (grid, _) =
-            crate::column_tints::column_tints(c.world, scene.bbox(), stack, c.biome_tints, &tints)?;
+        let (grid, _) = project::column_tints(c.world, scene.bbox(), stack, c.biome_tints, &tints)?;
         tracer = tracer.with_column_tints(grid);
     }
     let camera = Camera {

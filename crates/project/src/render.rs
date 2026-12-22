@@ -1,0 +1,329 @@
+//! Rendering a loaded scene to files.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use trace::{Camera, Image, PathSettings, Settings, Tracer, Watch};
+
+use crate::{Error, JobState, LoadedScene, Stage, other};
+
+/// What is rendered.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mode {
+    /// The texture colour of the first surface, no lighting.
+    Albedo,
+    /// Path traced light.
+    Path(PathSettings),
+}
+
+/// What renders.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Device {
+    /// The CPU tracer.
+    Cpu,
+    /// A GPU.
+    Gpu {
+        /// Text the adapter's name contains; `None` takes the best one.
+        adapter: Option<String>,
+    },
+}
+
+/// The bits per channel of the PNG.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PngDepth {
+    /// 8 bits.
+    Eight,
+    /// 16 bits.
+    Sixteen,
+}
+
+/// The files a render writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outputs {
+    /// The PNG.
+    pub png: PathBuf,
+    /// The PNG's depth.
+    pub depth: PngDepth,
+    /// Where to write the linear light as an EXR, if at all.
+    pub exr: Option<PathBuf>,
+}
+
+/// One render of a loaded scene.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderJob {
+    /// The view.
+    pub camera: Camera,
+    /// Samples, seed and threads.
+    pub settings: Settings,
+    /// Albedo or path.
+    pub mode: Mode,
+    /// CPU or GPU.
+    pub device: Device,
+    /// Aimed emitter rays.
+    pub aimed: bool,
+    /// The files to write.
+    pub outputs: Outputs,
+}
+
+/// Timings and names of a GPU render, in milliseconds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GpuStats {
+    /// The adapter's name.
+    pub adapter: String,
+    /// Packing the tracer's tables.
+    pub pack_ms: f64,
+    /// Uploading them.
+    pub upload_ms: f64,
+    /// Building the pipeline.
+    pub pipeline_ms: f64,
+    /// Rendering.
+    pub render_ms: f64,
+    /// How many dispatches the render took.
+    pub batches: u32,
+}
+
+/// What a finished render gave.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderResult {
+    /// The 8-bit picture.
+    pub image: Image,
+    /// The 16-bit sRGB values; `None` for GPU albedo.
+    pub rgb16: Option<Vec<u16>>,
+    /// The linear light before exposure and tone; `None` for GPU albedo.
+    pub linear: Option<Vec<f32>>,
+    /// FNV-1a 64 over the 8-bit values.
+    pub checksum: u64,
+    /// Samples per pixel.
+    pub samples: u32,
+    /// Cells of the scene that give light.
+    pub emitter_cells: u64,
+    /// Pixels that met a face with no image; `None` for GPU albedo.
+    pub magenta_pixels: Option<u64>,
+    /// Pixels clipped before the tone curve.
+    pub clipped_pixels: u64,
+    /// Pixels that saw through a surface.
+    pub see_through_pixels: u64,
+    /// Which pixels saw through; only from the GPU.
+    pub see_through: Option<Vec<bool>>,
+    /// Time spent rendering.
+    pub render_time: Duration,
+    /// Pixels times samples, over the render time.
+    pub samples_per_second: f64,
+    /// Set for a GPU render.
+    pub gpu: Option<GpuStats>,
+}
+
+impl RenderJob {
+    /// Renders and writes the files; `None` when cancelled, and then no file was written.
+    pub fn run(
+        &self,
+        loaded: &LoadedScene,
+        state: &JobState,
+    ) -> Result<Option<RenderResult>, Error> {
+        self.check_device()?;
+        if state.cancelled() {
+            return Ok(None);
+        }
+        state.set_stage(Stage::Rendering);
+        let mut tracer = loaded.tracer();
+        if !self.aimed {
+            tracer.set_aimed_rays(false);
+        }
+        let result = match &self.device {
+            Device::Cpu => self.cpu(&tracer, state)?,
+            Device::Gpu { adapter } => match self.mode {
+                Mode::Albedo => self.gpu_albedo(&tracer, adapter.as_deref(), state)?,
+                Mode::Path(path) => self.gpu_path(&tracer, &path, adapter.as_deref(), state)?,
+            },
+        };
+        let Some(result) = result else {
+            return Ok(None);
+        };
+        state.set_stage(Stage::Writing);
+        // The last chance to cancel: from here on files are written.
+        if state.cancelled() {
+            return Ok(None);
+        }
+        self.write(&result)?;
+        Ok(Some(result))
+    }
+
+    /// Refuses what the device cannot do.
+    fn check_device(&self) -> Result<(), Error> {
+        if !matches!(self.device, Device::Gpu { .. }) || self.mode != Mode::Albedo {
+            return Ok(());
+        }
+        if self.settings.samples != 1 {
+            return Err(Error::Other(
+                "the GPU draws albedo with one sample only".to_string(),
+            ));
+        }
+        if self.outputs.depth != PngDepth::Eight || self.outputs.exr.is_some() {
+            return Err(Error::Other(
+                "the GPU writes albedo as an 8-bit PNG only".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn cpu(&self, tracer: &Tracer<'_>, state: &JobState) -> Result<Option<RenderResult>, Error> {
+        let drawn = match &self.mode {
+            Mode::Albedo => trace::render_watched(tracer, &self.camera, &self.settings, state),
+            Mode::Path(path) => {
+                trace::render_path_watched(tracer, &self.camera, &self.settings, path, state)
+            }
+        }
+        .map_err(Error::Other)?;
+        Ok(drawn.map(|r| RenderResult {
+            checksum: r.stats.checksum,
+            samples: r.stats.samples,
+            emitter_cells: tracer.emitter_cells(),
+            magenta_pixels: Some(r.stats.magenta_pixels),
+            clipped_pixels: r.stats.clipped_pixels,
+            see_through_pixels: r.stats.see_through_pixels,
+            see_through: None,
+            render_time: r.stats.render_time,
+            samples_per_second: r.stats.samples_per_second,
+            gpu: None,
+            image: r.image,
+            rgb16: Some(r.rgb16),
+            linear: Some(r.linear),
+        }))
+    }
+
+    fn gpu_albedo(
+        &self,
+        tracer: &Tracer<'_>,
+        adapter: Option<&str>,
+        state: &JobState,
+    ) -> Result<Option<RenderResult>, Error> {
+        let start = Instant::now();
+        let words = tracer.pack().map_err(Error::Other)?;
+        let pack_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let device = gpu::Gpu::open(adapter).map_err(Error::Other)?;
+        let name = device.adapter.get_info().name;
+        let start = Instant::now();
+        let on_gpu = gpu::GpuScene::new(&device, &words).map_err(Error::Other)?;
+        let upload_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let params = gpu::CameraParams::new(&self.camera, on_gpu.box_min());
+        if state.cancelled() {
+            return Ok(None);
+        }
+        let start = Instant::now();
+        let drawn = gpu::render_albedo(&on_gpu, &params).map_err(Error::Other)?;
+        let render_time = start.elapsed();
+        let pixels = u64::from(drawn.width) * u64::from(drawn.height);
+        let see_through_pixels = drawn.see_through.iter().filter(|s| **s).count() as u64;
+        Ok(Some(RenderResult {
+            checksum: fnv1a(&drawn.rgb),
+            samples: 1,
+            emitter_cells: tracer.emitter_cells(),
+            magenta_pixels: None,
+            clipped_pixels: 0,
+            see_through_pixels,
+            see_through: Some(drawn.see_through),
+            render_time,
+            samples_per_second: pixels as f64 / render_time.as_secs_f64().max(1e-9),
+            gpu: Some(GpuStats {
+                adapter: name,
+                pack_ms,
+                upload_ms,
+                pipeline_ms: on_gpu.pipeline_ms,
+                render_ms: render_time.as_secs_f64() * 1000.0,
+                batches: 1,
+            }),
+            image: Image {
+                width: drawn.width,
+                height: drawn.height,
+                rgb: drawn.rgb,
+            },
+            rgb16: None,
+            linear: None,
+        }))
+    }
+
+    fn gpu_path(
+        &self,
+        tracer: &Tracer<'_>,
+        path: &PathSettings,
+        adapter: Option<&str>,
+        state: &JobState,
+    ) -> Result<Option<RenderResult>, Error> {
+        let start = Instant::now();
+        let words = tracer.pack().map_err(Error::Other)?;
+        let pack_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let device = gpu::Gpu::open(adapter).map_err(Error::Other)?;
+        let name = device.adapter.get_info().name;
+        let start = Instant::now();
+        let mut on_gpu = gpu::GpuScene::new(&device, &words).map_err(Error::Other)?;
+        on_gpu.set_aimed_rays(self.aimed);
+        let upload_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let pipeline_ms = on_gpu.prepare_path().map_err(other)?;
+        let params = gpu::CameraParams::new(&self.camera, on_gpu.box_min());
+        let start = Instant::now();
+        let drawn = gpu::render_path_watched(&on_gpu, &params, &self.settings, path, None, state)
+            .map_err(Error::Other)?;
+        let Some(drawn) = drawn else {
+            return Ok(None);
+        };
+        let render_time = start.elapsed();
+        let render_secs = render_time.as_secs_f64();
+        let (width, height) = (drawn.width, drawn.height);
+        let finished = trace::finish_path(width, height, &drawn.sums, drawn.samples, path)
+            .map_err(Error::Other)?;
+        let pixels = width as usize * height as usize;
+        let magenta = drawn.fallback.iter().filter(|f| **f).count() as u64;
+        let see_through_pixels = drawn.see_through.iter().filter(|s| **s).count() as u64;
+        Ok(Some(RenderResult {
+            checksum: fnv1a(&finished.image.rgb),
+            samples: drawn.samples,
+            emitter_cells: tracer.emitter_cells(),
+            magenta_pixels: Some(magenta),
+            clipped_pixels: finished.clipped,
+            see_through_pixels,
+            see_through: Some(drawn.see_through),
+            render_time,
+            samples_per_second: pixels as f64 * f64::from(drawn.samples) / render_secs.max(1e-9),
+            gpu: Some(GpuStats {
+                adapter: name,
+                pack_ms,
+                upload_ms,
+                pipeline_ms,
+                render_ms: render_secs * 1000.0,
+                batches: drawn.batches,
+            }),
+            image: finished.image,
+            rgb16: Some(finished.rgb16),
+            linear: Some(finished.linear),
+        }))
+    }
+
+    /// Writes the PNG and then the EXR.
+    fn write(&self, result: &RenderResult) -> Result<(), Error> {
+        let (width, height) = (result.image.width, result.image.height);
+        let missing = || Error::Other("the render has no such output".to_string());
+        match self.outputs.depth {
+            PngDepth::Eight => trace::write_png(&self.outputs.png, &result.image),
+            PngDepth::Sixteen => {
+                let rgb16 = result.rgb16.as_deref().ok_or_else(missing)?;
+                trace::write_png16(&self.outputs.png, width, height, rgb16)
+            }
+        }
+        .map_err(Error::Other)?;
+        if let Some(exr) = &self.outputs.exr {
+            let linear = result.linear.as_deref().ok_or_else(missing)?;
+            trace::write_exr(exr, width, height, linear).map_err(Error::Other)?;
+        }
+        Ok(())
+    }
+}
+
+/// FNV-1a 64 over `bytes`, the checksum the CPU renders report.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}

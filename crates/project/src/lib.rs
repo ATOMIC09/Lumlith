@@ -11,6 +11,16 @@ use bedrock::snapshot::{default_snapshot_dir, snapshot_world};
 use bedrock::tints::BiomeTints;
 use world::{Dimension, SyntheticWorld, WorldSource};
 
+mod column_tints;
+mod job;
+mod loaded;
+mod render;
+
+pub use column_tints::column_tints;
+pub use job::{JobState, Stage};
+pub use loaded::LoadedScene;
+pub use render::{Device, GpuStats, Mode, Outputs, PngDepth, RenderJob, RenderResult};
+
 /// Why finding or opening something failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
