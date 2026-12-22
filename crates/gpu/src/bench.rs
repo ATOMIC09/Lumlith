@@ -176,7 +176,8 @@ pub fn variant_pipeline(
     label: &str,
     changes: &[(&str, &str)],
 ) -> Result<wgpu::ComputePipeline, String> {
-    build_pipeline(&scene.device, label, &variant_source(changes)?)
+    let source = variant_source(changes)?;
+    build_pipeline(&scene.device, label, &source, scene.page_shift)
 }
 
 /// The unchanged pipeline of the path render, built if it is not yet.
