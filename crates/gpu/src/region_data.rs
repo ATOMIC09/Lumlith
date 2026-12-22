@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use crate::region_lamps::{Lamp, inner_block};
 use crate::region_table::REGION_BLOCKS;
 
 /// Bricks along x, and along z, of a region.
@@ -9,7 +10,7 @@ pub(crate) const REGION_BRICKS: usize = REGION_BLOCKS as usize / 8;
 /// Words of a brick of the pool: 512 cells of two bytes.
 pub(crate) const BRICK_WORDS: usize = 256;
 /// The words before the top grid in a region's block.
-pub(crate) const BLOCK_HEAD: usize = 2;
+pub(crate) const BLOCK_HEAD: usize = 3;
 const COLUMNS: usize = REGION_BLOCKS as usize * REGION_BLOCKS as usize;
 const UNIFORM: u32 = 1 << 31;
 
@@ -27,6 +28,8 @@ pub struct PreparedRegion {
     pub(crate) block: Vec<u32>,
     /// The cells of the stored bricks, [`BRICK_WORDS`] words each.
     pub(crate) bricks: Vec<u32>,
+    /// The cells that give light, in cell order (y, then z, then x).
+    pub(crate) lamps: Vec<Lamp>,
 }
 
 impl PreparedRegion {
@@ -97,6 +100,51 @@ impl PreparedRegion {
             top,
             block,
             bricks,
+            lamps: Vec::new(),
+        }
+    }
+
+    /// Notes the cells whose scene id `emits` gives light, for the aimed rays, and makes the lists
+    /// of those inside the region; without this call the region has no lamps.
+    pub fn find_lamps(&mut self, emits: impl Fn(u16) -> bool) {
+        self.lamps.clear();
+        let cells = REGION_BRICKS * REGION_BRICKS * self.bricks_y;
+        let top = &self.block[BLOCK_HEAD..BLOCK_HEAD + cells];
+        for (at, &entry) in top.iter().enumerate() {
+            let uniform = entry & UNIFORM != 0;
+            if entry == 0 || (uniform && !emits(entry as u16)) {
+                continue;
+            }
+            let brick = [
+                at % REGION_BRICKS,
+                at / (REGION_BRICKS * REGION_BRICKS),
+                at / REGION_BRICKS % REGION_BRICKS,
+            ];
+            for i in 0..512 {
+                let id = if uniform {
+                    entry as u16
+                } else {
+                    let word = self.bricks[(entry as usize - 1) * BRICK_WORDS + i / 2];
+                    (word >> (16 * (i % 2))) as u16
+                };
+                if id != 0 && (uniform || emits(id)) {
+                    let local = [i % 8, i / 64, i / 8 % 8];
+                    self.lamps.push(Lamp {
+                        cell: std::array::from_fn(|a| (brick[a] * 8 + local[a]) as u16),
+                        model: id - 1,
+                    });
+                }
+            }
+        }
+        self.lamps
+            .sort_unstable_by_key(|l| (l.cell[1], l.cell[2], l.cell[0]));
+        if self.block[2] != 0 {
+            self.block.truncate(self.block[2] as usize);
+            self.block[2] = 0;
+        }
+        if let Some(lists) = inner_block(self.bricks_y, &self.lamps) {
+            self.block[2] = self.block.len() as u32;
+            self.block.extend(lists);
         }
     }
 

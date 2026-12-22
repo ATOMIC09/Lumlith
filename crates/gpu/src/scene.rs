@@ -1,15 +1,15 @@
 //! What a scene must give the pipelines to be drawn: one box ([`crate::GpuScene`]) or many regions
 //! ([`crate::RegionScene`]).
 
-/// The source of one shader: the walk, the questions of one kind of scene and the shader's own part.
+/// The source of one shader: the walk, the questions of one kind of scene and the shader's own
+/// parts.
 macro_rules! shader_source {
-    ($scene:literal, $part:literal) => {
+    ($scene:literal, $($part:literal),+) => {
         concat!(
             include_str!("shaders/walk.wgsl"),
             "\n",
-            include_str!(concat!("shaders/", $scene)),
-            "\n",
-            include_str!(concat!("shaders/", $part))
+            include_str!(concat!("shaders/", $scene))
+            $(, "\n", include_str!(concat!("shaders/", $part)))+
         )
     };
 }
@@ -40,5 +40,7 @@ pub(crate) mod private {
         fn bound(&self) -> Bound<'_>;
         /// The path pipeline, built on first use.
         fn path_pipeline(&self) -> Result<&wgpu::ComputePipeline, String>;
+        /// The quick light pipeline, built on first use.
+        fn quick_pipeline(&self) -> Result<&wgpu::ComputePipeline, String>;
     }
 }

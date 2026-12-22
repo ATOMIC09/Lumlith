@@ -39,6 +39,8 @@ pub struct IsoLibrary<'a> {
     ids: HashMap<ModelId, u16>,
     /// How many of `models` were handed out.
     sent: usize,
+    /// Per scene id from 1 on of the models handed out: it gives light.
+    emits: Vec<bool>,
     images: HashMap<String, u32>,
     colours: HashMap<u16, Option<TintColours>>,
 }
@@ -60,6 +62,7 @@ impl<'a> IsoLibrary<'a> {
             models: vec![cover],
             ids: HashMap::from([(cover, 1)]),
             sent: 0,
+            emits: Vec::new(),
             images: HashMap::new(),
             colours: HashMap::new(),
         })
@@ -73,7 +76,7 @@ impl<'a> IsoLibrary<'a> {
         let bbox = region.bbox();
         let tints = self.column_tints(region);
         let [_, bricks_y, _] = region.grid();
-        let prepared = gpu::PreparedRegion::new(
+        let mut prepared = gpu::PreparedRegion::new(
             [region.pos().x, region.pos().z],
             bricks_y,
             top_of(region),
@@ -90,6 +93,8 @@ impl<'a> IsoLibrary<'a> {
             },
             |x, z| trace::column_words(&tints.columns[z * bbox.size()[0] + x]),
         );
+        let emits = &self.emits;
+        prepared.find_lamps(|id| emits[usize::from(id) - 1]);
         Ok(IsoPrepared {
             models,
             images,
@@ -129,6 +134,7 @@ impl<'a> IsoLibrary<'a> {
         let keys: BTreeSet<String> = models_image_keys(&self.registry, ids);
         let atlas = build_atlas(self.stack, &keys).atlas;
         let mut words = trace::model_words(&self.registry, ids, &atlas, &self.default);
+        self.emits.extend((0..ids.len()).map(|i| words.emits(i)));
         let mut images = Vec::new();
         let mut numbers: HashMap<[u32; 2], u32> = HashMap::new();
         for (key, &id) in &atlas.ids {

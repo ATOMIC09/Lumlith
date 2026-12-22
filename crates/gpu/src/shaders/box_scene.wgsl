@@ -80,7 +80,21 @@ fn candidate_range(region: vec3<i32>) -> vec2<u32> {
     return vec2<u32>(words[r], words[r + 1u]);
 }
 
-// The emitter index of list entry `k`, and the words of that emitter (cell x, y, z, model).
+// The word of the emitter of list entry `k`: 4 words, its cell x, y, z and its model.
 fn list_emitter(k: u32) -> u32 {
     return o_emit + 5u + 4u * words[o_list + k];
+}
+
+// The cell of the emitter at word `e`, counted from the box minimum.
+fn emitter_cell(e: u32) -> vec3<i32> {
+    return vec3<i32>(i32(words[e]), i32(words[e + 1u]), i32(words[e + 2u]));
+}
+
+// The 4 words of the emit data of model `m`, and the 3 words of emit face `i`.
+fn emit_record(m: u32) -> u32 {
+    return o_edata + 1u + 4u * m;
+}
+
+fn emit_face(i: u32) -> u32 {
+    return o_edata + 1u + 4u * n_models + 3u * i;
 }

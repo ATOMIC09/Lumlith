@@ -7,8 +7,10 @@ mod camera;
 mod map_draw;
 mod map_tiles;
 mod path;
+mod quick;
 mod region_atlas;
 mod region_data;
+mod region_lamps;
 mod region_store;
 mod region_table;
 mod regions;
@@ -23,6 +25,7 @@ pub use map_tiles::{MapPainter, MapRegion, MapTile};
 pub use path::{
     PathSums, render_path, render_path_batched, render_path_paced, render_path_watched,
 };
+pub use quick::render_quick;
 pub use region_atlas::Image;
 pub use region_data::PreparedRegion;
 pub use regions::{RegionScene, RegionStats};

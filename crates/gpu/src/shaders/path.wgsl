@@ -2,53 +2,14 @@
 // (`pixel`, `radiance`, `first_stop`) with the sky of `sky.rs`, `day_factor` of `emitter.rs` and
 // `transmittance` of `walk.rs`; every function names its CPU original. The walk is in `walk.wgsl`,
 // which is placed before this file with a scene file. The aimed emitter rays are a port of `aim.rs`
-// (`aim`, `aim_density`, `candidate_weight`); the scene file says where the emitters are.
+// (`aim`, `aim_density`, `candidate_weight`); the scene file says where the emitters are. The camera,
+// the light of the render and the seen sky are in `light.wgsl`, placed before this file.
 // All maths is f32.
 
-struct CameraU {
-    eye: vec4<f32>,
-    forward: vec4<f32>,
-    right: vec4<f32>,
-    up: vec4<f32>,
-    // The step of the image plane per pixel, see `albedo.wgsl`.
-    step: vec2<f32>,
-    size: vec2<u32>,
-    ortho: u32,
-}
-
-// What a path render adds, fixed for the render (`Light` in path.rs), and the batch.
-struct LightU {
-    // The unit vector towards the sun.
-    sun: vec4<f32>,
-    // The sky colour at the horizon and at the zenith, linear.
-    sky_h: vec4<f32>,
-    sky_z: vec4<f32>,
-    // x: cosine of the sun's angular radius, y: 1 minus it (from f64), z: `k`, w: `day`.
-    consts: vec4<f32>,
-    // The seed (low and high word), and the samples `s0` to `s1` of this batch.
-    seed_lo: u32,
-    seed_hi: u32,
-    s0: u32,
-    s1: u32,
-    // The bounces after the first hit, and 1 when the sun is above the horizon.
-    depth: u32,
-    sun_up: u32,
-    // 1 when aimed emitter rays are on and the scene has emitters (`Tracer::aims`).
-    aim: u32,
-    // The first image row of the batch.
-    row0: u32,
-}
-
-@group(0) @binding(0) var<uniform> cam: CameraU;
 @group(0) @binding(7) var<storage, read_write> sums: array<f32>;
 @group(0) @binding(8) var<storage, read_write> flags: array<u32>;
-@group(0) @binding(9) var<uniform> light: LightU;
 
-// How far (in blocks) a ray starts from the surface it leaves, along the surface normal (`OFFSET`).
-const OFFSET: f32 = 1e-3;
 const TAU: f32 = 6.283185307179586;
-// `SUN_IRRADIANCE / PI`.
-const SUN_OVER_PI: f32 = 0.75;
 
 // ---- Random numbers: a counter-based 32-bit hash, in place of `random` and `mix` of the CPU.
 
@@ -80,14 +41,6 @@ fn random(key: u32, bounce: u32, usage: u32) -> vec2<f32> {
 }
 
 // ---- Light: sky.rs, emitter.rs
-
-// `sky_radiance`: the seen radiance of the sky in the direction with vertical component `y`.
-fn sky_radiance(y: f32) -> vec3<f32> {
-    let elevation = degrees(asin(clamp(y, -1.0, 1.0)));
-    let t = clamp(elevation / 70.0, 0.0, 1.0);
-    let s = t * t * (3.0 - 2.0 * t);
-    return light.sky_h.xyz + (light.sky_z.xyz - light.sky_h.xyz) * s;
-}
 
 // `sky_luminance`: the grey sky light, before `k`.
 fn sky_luminance(y: f32) -> f32 {
@@ -173,13 +126,13 @@ const PI: f32 = 3.141592653589793;
 // `Tracer::candidate_weight`: the power of the emitter record at word `e` over the squared distance
 // to its cell centre (at least 1) from `rel`.
 fn candidate_weight(e: u32, rel: vec3<f32>) -> f32 {
-    let c = vec3<f32>(f32(words[e]), f32(words[e + 1u]), f32(words[e + 2u])) + vec3<f32>(0.5);
+    let c = vec3<f32>(emitter_cell(e)) + vec3<f32>(0.5);
     let d = c - rel;
-    return pf(o_edata, 1u + 4u * words[e + 3u] + 3u) / max(dot(d, d), 1.0);
+    return pf(emit_record(words[e + 3u]), 3u) / max(dot(d, d), 1.0);
 }
 
 // `a` before `b` in cell order: y, then z, then x.
-fn cell_before(a: vec3<u32>, b: vec3<u32>) -> bool {
+fn cell_before(a: vec3<i32>, b: vec3<i32>) -> bool {
     if a.y != b.y { return a.y < b.y; }
     if a.z != b.z { return a.z < b.z; }
     return a.x < b.x;
@@ -190,7 +143,7 @@ fn cell_before(a: vec3<u32>, b: vec3<u32>) -> bool {
 // `dist` on a face with cosine `cos_e`; 0 when the emitter is not a candidate.
 fn aim_density(point: vec3<f32>, region: vec3<i32>, cell: vec3<i32>, dist: f32, cos_e: f32) -> f32 {
     let range = candidate_range(region);
-    let want = vec3<u32>(cell);
+    let want = cell;
     var lo = range.x;
     var hi = range.y;
     var at = 0u;
@@ -199,7 +152,7 @@ fn aim_density(point: vec3<f32>, region: vec3<i32>, cell: vec3<i32>, dist: f32, 
     while lo < hi {
         let mid = (lo + hi) / 2u;
         let e = list_emitter(mid);
-        let c = vec3<u32>(words[e], words[e + 1u], words[e + 2u]);
+        let c = emitter_cell(e);
         if cell_before(c, want) {
             lo = mid + 1u;
         } else if cell_before(want, c) {
@@ -222,7 +175,7 @@ fn aim_density(point: vec3<f32>, region: vec3<i32>, cell: vec3<i32>, dist: f32, 
         return 0.0;
     }
     let e = list_emitter(at);
-    let area = pf(o_edata, 1u + 4u * words[e + 3u] + 2u);
+    let area = pf(emit_record(words[e + 3u]), 2u);
     return candidate_weight(e, point) / total * dist * dist / (area * cos_e);
 }
 
@@ -259,9 +212,9 @@ fn aim(point: vec3<f32>, region: vec3<i32>, shade: vec3<f32>, skip_on: bool, ski
         }
     }
     let p_j = chosen_w / total;
-    let cell = vec3<i32>(i32(words[chosen]), i32(words[chosen + 1u]), i32(words[chosen + 2u]));
+    let cell = emitter_cell(chosen);
     let model = words[chosen + 3u];
-    let rec = o_edata + 1u + 4u * model;
+    let rec = emit_record(model);
     let first_face = words[rec];
     let face_count = words[rec + 1u];
     let emit_area = pf(rec, 2u);
@@ -270,10 +223,10 @@ fn aim(point: vec3<f32>, region: vec3<i32>, shade: vec3<f32>, skip_on: bool, ski
     }
     // A face in proportion to its area, then a uniform point on it.
     var left = u.y * emit_area;
-    var ef = o_edata + 1u + 4u * n_models + 3u * (first_face + face_count - 1u);
+    var ef = emit_face(first_face + face_count - 1u);
     // Ends: `i` counts up to `face_count`, the emitter's face count from our tables.
     for (var i = 0u; i < face_count; i++) {
-        let f = o_edata + 1u + 4u * n_models + 3u * (first_face + i);
+        let f = emit_face(first_face + i);
         let area = pf(f, 2u);
         if left < area {
             ef = f;
@@ -460,23 +413,6 @@ struct Radiance {
     sum: vec3<f32>,
     fallback: bool,
     see: bool,
-}
-
-// `Camera::ray_from` at (`px`, `py`): the eye and the unit direction.
-fn camera_ray(px: f32, py: f32) -> array<vec3<f32>, 2> {
-    let w = f32(cam.size.x);
-    let h = f32(cam.size.y);
-    // (px / w * 2 - 1) * extent, with the scale computed on the CPU so that nice numbers stay exact.
-    let x = (px - 0.5 * w) * cam.step.x;
-    let y = (0.5 * h - py) * cam.step.y;
-    var o = cam.eye.xyz;
-    var d = cam.forward.xyz;
-    if cam.ortho == 0u {
-        d = normalize(cam.forward.xyz + cam.right.xyz * x + cam.up.xyz * y);
-    } else {
-        o = o + cam.right.xyz * x + cam.up.xyz * y;
-    }
-    return array<vec3<f32>, 2>(o, d);
 }
 
 // `radiance`: light arriving along one camera ray, in linear RGB, whether its first hit was a

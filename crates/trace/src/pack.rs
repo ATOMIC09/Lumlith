@@ -118,8 +118,8 @@ const SEC_COLUMNS: usize = 5;
 const SEC_EMITTERS: usize = 6;
 const SEC_EMIT_DATA: usize = 7;
 
-/// The models, parts and faces sections of some models, as [`Tracer::pack`] writes them; the
-/// part and face numbers count from the first of these models.
+/// The models, parts, faces and emit data sections of some models, as [`Tracer::pack`] writes
+/// them; the part and face numbers count from the first of these models.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelWords {
     /// 2 words per model: first part, part count.
@@ -128,6 +128,22 @@ pub struct ModelWords {
     pub parts: Vec<u32>,
     /// [`FACE_WORDS`] words per face; words 0 and 1 are the image's place in `atlas`.
     pub faces: Vec<u32>,
+    /// 4 words per model: first emit face, emit face count, emit area (f32), emit power (f32).
+    pub emit: Vec<u32>,
+    /// 3 words per emit face: part within the model, face, area (f32).
+    pub emit_faces: Vec<u32>,
+}
+
+impl ModelWords {
+    /// True when the cells of model `i` of these (in order) give light that rays can be aimed at.
+    pub fn emits(&self, i: usize) -> bool {
+        let positive = |w: usize| {
+            self.emit
+                .get(i * 4 + w)
+                .is_some_and(|&v| f32::from_bits(v) > 0.0)
+        };
+        positive(2) && positive(3)
+    }
 }
 
 /// The words of the models `ids`, with texture places from `atlas` and the plain colours of `tints`.
@@ -149,6 +165,20 @@ fn push_model(m: &CModel, out: &mut ModelWords) {
     out.models.push(m.parts.len() as u32);
     for p in &m.parts {
         pack_part(p, &mut out.parts, &mut out.faces);
+    }
+    push_emit(m, &mut out.emit, &mut out.emit_faces);
+}
+
+/// Appends the emit data of one model: its 4 words to `emit`, its emit faces to `faces`.
+fn push_emit(m: &CModel, emit: &mut Vec<u32>, faces: &mut Vec<u32>) {
+    emit.extend([
+        (faces.len() / 3) as u32,
+        m.emit_faces.len() as u32,
+        (m.emit_area as f32).to_bits(),
+        (m.emit_power as f32).to_bits(),
+    ]);
+    for f in &m.emit_faces {
+        faces.extend([f.part, face_code(f.face), (f.area as f32).to_bits()]);
     }
 }
 
@@ -432,6 +462,8 @@ impl Tracer<'_> {
             models,
             parts,
             faces,
+            emit,
+            emit_faces,
         } = tables;
 
         let mut columns = vec![0u32; 5];
@@ -465,21 +497,9 @@ impl Tracer<'_> {
             emitters.extend(ix.near.iter().flatten());
         }
 
-        let mut emit_data = vec![0u32];
-        let mut efaces = Vec::new();
-        for m in &self.models {
-            emit_data.extend([
-                (efaces.len() / 3) as u32,
-                m.emit_faces.len() as u32,
-                (m.emit_area as f32).to_bits(),
-                (m.emit_power as f32).to_bits(),
-            ]);
-            for f in &m.emit_faces {
-                efaces.extend([f.part, face_code(f.face), (f.area as f32).to_bits()]);
-            }
-        }
-        emit_data[0] = (efaces.len() / 3) as u32;
-        emit_data.extend(efaces);
+        let mut emit_data = vec![(emit_faces.len() / 3) as u32];
+        emit_data.extend(emit);
+        emit_data.extend(emit_faces);
 
         let sections: [Vec<u32>; SECTIONS] = [
             head,

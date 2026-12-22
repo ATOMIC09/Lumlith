@@ -9,35 +9,44 @@
 //! 2       models                           3, 4    the parts and the faces table
 //! 5..8    lowest cell of the scene (x, y, z), counted from the table's corner
 //! 8..11   the cell just past the highest   11      places along one side of the table
+//! 12, 13  the emit data and the emit faces table
+//! 14      the block of the lamp place table
 //! ```
 //!
 //! The place table has one word per region place (x fastest): the block of the region there, or 0.
-//! Models, parts and faces are the sections of `trace`'s packing, all regions' together; they only
-//! get longer. A region's block:
+//! Models, parts, faces and the emit data are the sections of `trace`'s packing, all regions'
+//! together; they only get longer. The lamp place table is like the place table, with the block of
+//! the emitter lists of the place's border (`region_lamps.rs`), which a place without a region may
+//! have too. A region's block:
 //!
 //! ```text
 //! 0       bit 0: column numbers are one word each, not 16 bits; the rest: bricks along y
 //! 1       where the tint sets start, counted from the block
-//! 2..     the top grid, 64 x bricks high x 64 (x fastest, then z, then y), entries as in a box;
+//! 2       where the emitter lists of the inner columns start, counted from the block; 0: none
+//! 3..     the top grid, 64 x bricks high x 64 (x fastest, then z, then y), entries as in a box;
 //!         a stored entry is one more than the brick's number in the pool
 //! then    per column of the region (x fastest) the number of its tint set
 //! then    the tint sets, 5 words each: grass, foliage, dry foliage, water, water coverage
+//! then    the emitter lists of the inner columns (`region_lamps.rs`)
 //! ```
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use crate::Gpu;
 use crate::albedo::build_pipeline;
 use crate::region_atlas::{Image, ImageAtlas};
 use crate::region_data::{BLOCK_HEAD, BRICK_WORDS, PreparedRegion, REGION_BRICKS};
+use crate::region_lamps::{Lamp, border_block, neighbours, reaches};
 use crate::region_store::{Pool, SharedTable, Words};
 use crate::region_table::{REGION_BLOCKS, TABLE_SIDE, table};
 use crate::scene::{private, shader_source};
 
 const ALBEDO_WGSL: &str = shader_source!("region_scene.wgsl", "albedo.wgsl");
-const PATH_WGSL: &str = shader_source!("region_scene.wgsl", "path.wgsl");
+const PATH_WGSL: &str = shader_source!("region_scene.wgsl", "light.wgsl", "path.wgsl");
+const QUICK_WGSL: &str = shader_source!("region_scene.wgsl", "light.wgsl", "quick.wgsl");
 
-const HEADER_WORDS: u32 = 12;
+const HEADER_WORDS: u32 = 15;
 const UNIFORM: u32 = 1 << 31;
 
 /// A region in the scene.
@@ -46,6 +55,7 @@ struct Held {
     len: u32,
     runs: Vec<(u32, u32)>,
     top: i32,
+    lamps: Vec<Lamp>,
 }
 
 /// What a region scene holds.
@@ -73,6 +83,12 @@ pub struct RegionStats {
     pub table_moves: u32,
     /// Times the atlas was made larger.
     pub atlas_grows: u32,
+    /// Emitter cells of the regions held.
+    pub lamps: usize,
+    /// Bytes of the emitter lists of the places' borders; the inner lists are in the regions' blocks.
+    pub lamp_bytes: u64,
+    /// The longest the emitter lists took to build again at an add or a remove.
+    pub lamps_longest: Duration,
 }
 
 /// Regions on the GPU, drawn like a box.
@@ -84,13 +100,21 @@ pub struct RegionScene {
     queue: wgpu::Queue,
     albedo: wgpu::ComputePipeline,
     path_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
+    quick_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
     /// The pipelines of [`crate::ViewImage`], built on first use.
     view_pipelines: std::sync::OnceLock<crate::view_image::ViewPipelines>,
     words: Words,
-    /// Models, parts, faces.
-    tables: [SharedTable; 3],
+    /// Models, parts, faces, emit data, emit faces.
+    tables: [SharedTable; 5],
     /// The block of the place table.
     places: u32,
+    /// The block of the lamp place table.
+    lamp_places: u32,
+    /// Per place with emitter lists, its block and length.
+    lamp_blocks: BTreeMap<[i32; 2], (u32, u32)>,
+    lamps_longest: Duration,
+    /// Aimed emitter rays on (the default).
+    aimed: bool,
     pool: Pool,
     atlas: ImageAtlas,
     held: BTreeMap<[i32; 2], Held>,
@@ -119,11 +143,14 @@ impl RegionScene {
         // The header comes first, so that it is at word 0.
         words.alloc(HEADER_WORDS)?;
         let places = words.alloc((TABLE_SIDE * TABLE_SIDE) as u32)?;
+        let lamp_places = words.alloc((TABLE_SIDE * TABLE_SIDE) as u32)?;
         // Small first sizes: the tables move as regions bring models.
         let tables = [
             SharedTable::new(&mut words, 64)?,
             SharedTable::new(&mut words, 256)?,
             SharedTable::new(&mut words, 256)?,
+            SharedTable::new(&mut words, 256)?,
+            SharedTable::new(&mut words, 64)?,
         ];
         let albedo = build_pipeline(&device, "region albedo", ALBEDO_WGSL, pool.page_shift)?;
         let atlas = ImageAtlas::new(&device);
@@ -132,10 +159,15 @@ impl RegionScene {
             queue,
             albedo,
             path_pipeline: std::sync::OnceLock::new(),
+            quick_pipeline: std::sync::OnceLock::new(),
             view_pipelines: std::sync::OnceLock::new(),
             words,
             tables,
             places,
+            lamp_places,
+            lamp_blocks: BTreeMap::new(),
+            lamps_longest: Duration::ZERO,
+            aimed: true,
             pool,
             atlas,
             held: BTreeMap::new(),
@@ -180,7 +212,13 @@ impl RegionScene {
                 f[..2].copy_from_slice(place);
             }
         }
-        for (table, more) in self.tables.iter_mut().zip([models, parts, faces]) {
+        let first_emit_face = (self.tables[4].data.len() / 3) as u32;
+        let mut emit = words.emit.clone();
+        for e in emit.chunks_mut(4) {
+            e[0] += first_emit_face;
+        }
+        let more = [models, parts, faces, emit, words.emit_faces.clone()];
+        for (table, more) in self.tables.iter_mut().zip(more) {
             table.append(&mut self.words, &more)?;
         }
         self.commit();
@@ -233,8 +271,13 @@ impl RegionScene {
             len,
             runs,
             top: region.top,
+            lamps: region.lamps.clone(),
         };
         self.held.insert(pos, held);
+        if let Err(e) = self.relight(pos, &region.lamps) {
+            self.remove(pos);
+            return Err(e);
+        }
         self.commit();
         Ok(())
     }
@@ -246,8 +289,49 @@ impl RegionScene {
         };
         self.words.free(held.block, held.len);
         self.pool.free(&held.runs);
+        // Without room for new lists the places around keep none: only the noise is higher there.
+        let _ = self.relight(pos, &held.lamps);
         self.commit();
         true
+    }
+
+    /// Turns the aimed emitter rays of the path render on or off (on by default).
+    pub fn set_aimed_rays(&mut self, on: bool) {
+        self.aimed = on;
+    }
+
+    /// Builds again the border lists that the region at `pos` with `lamps` changes by coming or
+    /// going: its own place, and the places around that its emitters reach.
+    fn relight(&mut self, pos: [i32; 2], lamps: &[Lamp]) -> Result<(), String> {
+        let started = Instant::now();
+        let bricks_y = self.bricks_y;
+        let mut result = Ok(());
+        for d in neighbours() {
+            let at = [pos[0] + d[0], pos[1] + d[1]];
+            if d != [0, 0] && !lamps.iter().any(|l| reaches(l, [-d[0], -d[1]])) {
+                continue;
+            }
+            if let Some((block, len)) = self.lamp_blocks.remove(&at) {
+                self.words.free(block, len);
+            }
+            let around = neighbours().filter_map(|d| {
+                let held = self.held.get(&[at[0] + d[0], at[1] + d[1]])?;
+                Some((d, held.lamps.as_slice()))
+            });
+            let Some(words) = border_block(bricks_y, around) else {
+                continue;
+            };
+            let len = words.len() as u32;
+            match self.words.alloc(len) {
+                Ok(block) => {
+                    self.words.write(block, &words);
+                    self.lamp_blocks.insert(at, (block, len));
+                }
+                Err(e) => result = Err(e),
+            }
+        }
+        self.lamps_longest = self.lamps_longest.max(started.elapsed());
+        result
     }
 
     /// Moves the table's corner to the region `origin` (x, z). The 32 x 32 regions from there are
@@ -300,6 +384,9 @@ impl RegionScene {
             buffer_grows: self.words.grown,
             table_moves: self.tables.iter().map(|t| t.moved).sum(),
             atlas_grows: self.atlas.grown,
+            lamps: self.held.values().map(|h| h.lamps.len()).sum(),
+            lamp_bytes: self.lamp_blocks.values().map(|b| u64::from(b.1) * 4).sum(),
+            lamps_longest: self.lamps_longest,
         }
     }
 
@@ -308,7 +395,14 @@ impl RegionScene {
         let blocks = self.held.iter().map(|(&pos, h)| (pos, h.block)).collect();
         let t = table(self.origin, &blocks);
         self.words.write(self.places, &t.places);
-        let [models, parts, faces] = &self.tables;
+        let lamps = self
+            .lamp_blocks
+            .iter()
+            .map(|(&pos, b)| (pos, b.0))
+            .collect();
+        self.words
+            .write(self.lamp_places, &table(self.origin, &lamps).places);
+        let [models, parts, faces, emit, emit_faces] = &self.tables;
         let height = self.bricks_y as u32 * 8;
         let header: [u32; HEADER_WORDS as usize] = [
             self.places,
@@ -323,6 +417,9 @@ impl RegionScene {
             height,
             t.hi[1],
             TABLE_SIDE as u32,
+            emit.at,
+            emit_faces.at,
+            self.lamp_places,
         ];
         self.words.write(0, &header);
     }
@@ -337,7 +434,7 @@ impl private::Sealed for RegionScene {
             words: &self.words.buffer,
             pages: &self.pool.pages,
             atlas: &self.atlas.view,
-            aims: false,
+            aims: self.aimed && self.held.values().any(|h| !h.lamps.is_empty()),
             view: &self.view_pipelines,
         }
     }
@@ -349,5 +446,14 @@ impl private::Sealed for RegionScene {
         let shift = self.pool.page_shift;
         let pipeline = build_pipeline(&self.device, "region path", PATH_WGSL, shift)?;
         Ok(self.path_pipeline.get_or_init(|| pipeline))
+    }
+
+    fn quick_pipeline(&self) -> Result<&wgpu::ComputePipeline, String> {
+        if let Some(pipeline) = self.quick_pipeline.get() {
+            return Ok(pipeline);
+        }
+        let shift = self.pool.page_shift;
+        let pipeline = build_pipeline(&self.device, "region quick", QUICK_WGSL, shift)?;
+        Ok(self.quick_pipeline.get_or_init(|| pipeline))
     }
 }

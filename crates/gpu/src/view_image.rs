@@ -1,10 +1,11 @@
-//! The picture a window shows, kept on the GPU: albedo or the present state of a path session,
-//! drawn into an `Rgba8Unorm` texture without a read-back (`shaders/view.wgsl`).
+//! The picture a window shows, kept on the GPU: albedo, quick light or the present state of a path
+//! session, drawn into an `Rgba8Unorm` texture without a read-back (`shaders/view.wgsl`).
 
 use std::time::Instant;
 
 use crate::albedo::{bind_group, limit_error};
 use crate::camera::CameraParams;
+use crate::quick::QuickBuffers;
 use crate::scene::{Traceable, private};
 use crate::session::PathSession;
 
@@ -75,6 +76,8 @@ pub struct ViewImage {
     steps: wgpu::Buffer,
     /// The tone curve `steps` holds.
     tone: Option<trace::Tone>,
+    /// The light and the linear picture of quick light, made at its first draw.
+    quick: Option<QuickBuffers>,
 }
 
 fn entry(binding: u32, resource: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> {
@@ -182,6 +185,7 @@ impl ViewImage {
             pixels,
             steps,
             tone: None,
+            quick: None,
             device,
         };
         // The new pixel words are zero, so this draws opaque black.
@@ -272,12 +276,7 @@ impl ViewImage {
         if rows == 0 {
             return Ok(0.0);
         }
-        if self.tone != Some(path.tone) {
-            let steps = trace::byte_steps(path.tone);
-            self.queue
-                .write_buffer(&self.steps, 0, bytemuck::cast_slice(&steps));
-            self.tone = Some(path.tone);
-        }
+        self.write_steps(path.tone);
         let gain = path.exposure.exp2();
         let above = if split == 0 {
             done
@@ -287,19 +286,63 @@ impl ViewImage {
         // A factor for no samples is infinite, and no row uses it.
         let factors = [above, done].map(|n| trace::sample_scale(gain, n));
         self.write_params(rows, split, factors);
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        self.finish_sums(&mut encoder, session.sums_buffer(), rows);
+        submit_and_wait(&self.device, &self.queue, encoder)
+    }
+
+    /// Draws quick light (see [`crate::render_quick`]) into the texture and waits for it; returns
+    /// the seconds taken. `path` gives the sun, the exposure and the tone curve.
+    pub fn draw_quick(
+        &mut self,
+        scene: &impl Traceable,
+        camera: &CameraParams,
+        path: &trace::PathSettings,
+    ) -> Result<f64, String> {
+        self.check_size("camera", camera.size)?;
+        let quick = match self.quick.take() {
+            Some(quick) => quick,
+            None => QuickBuffers::new(&self.device, self.size)?,
+        };
+        let bound = scene.bound();
+        let pipeline = scene.quick_pipeline()?;
+        quick.write_light(&self.queue, path)?;
+        self.queue
+            .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
+        self.write_steps(path.tone);
+        let factor = trace::sample_scale(path.exposure.exp2(), 1);
+        self.write_params(self.size[1], 0, [factor; 2]);
+        let group = quick.bind_group(&bound, pipeline, &self.camera);
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        dispatch(&mut encoder, pipeline, &group, self.size);
+        self.finish_sums(&mut encoder, &quick.linear, self.size[1]);
+        self.quick = Some(quick);
+        submit_and_wait(&self.device, &self.queue, encoder)
+    }
+
+    /// Puts the byte steps of `tone` on the card, if they are not there.
+    fn write_steps(&mut self, tone: trace::Tone) {
+        if self.tone != Some(tone) {
+            let steps = trace::byte_steps(tone);
+            self.queue
+                .write_buffer(&self.steps, 0, bytemuck::cast_slice(&steps));
+            self.tone = Some(tone);
+        }
+    }
+
+    /// Adds the pass that finishes `sums` into the top `rows` rows of the texture.
+    fn finish_sums(&self, encoder: &mut wgpu::CommandEncoder, sums: &wgpu::Buffer, rows: u32) {
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("view path"),
             layout: &self.path.get_bind_group_layout(0),
             entries: &[
                 entry(0, self.params.as_entire_binding()),
-                entry(2, session.sums_buffer().as_entire_binding()),
+                entry(2, sums.as_entire_binding()),
                 entry(3, self.steps.as_entire_binding()),
                 entry(4, wgpu::BindingResource::TextureView(&self.view)),
             ],
         });
-        let mut encoder = self.device.create_command_encoder(&Default::default());
-        dispatch(&mut encoder, &self.path, &group, [self.size[0], rows]);
-        submit_and_wait(&self.device, &self.queue, encoder)
+        dispatch(encoder, &self.path, &group, [self.size[0], rows]);
     }
 
     /// The RGBA bytes of the image, row by row, for checks.

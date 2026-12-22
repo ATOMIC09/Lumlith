@@ -14,6 +14,8 @@ use crate::scene::{Traceable, private, shader_source};
 
 /// The albedo shader of one box.
 const ALBEDO_WGSL: &str = shader_source!("box_scene.wgsl", "albedo.wgsl");
+/// The quick light shader of one box.
+const QUICK_WGSL: &str = shader_source!("box_scene.wgsl", "light.wgsl", "quick.wgsl");
 
 /// The tables of a tracer on the GPU, and the pipeline that draws them.
 pub struct GpuScene {
@@ -24,6 +26,7 @@ pub struct GpuScene {
     pub(crate) view_pipelines: std::sync::OnceLock<crate::view_image::ViewPipelines>,
     /// The path pipeline, built on first use (see `GpuScene::prepare_path`).
     pub(crate) path_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
+    quick_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
     pub(crate) words: wgpu::Buffer,
     pub(crate) pages: [wgpu::Buffer; 4],
     /// The page size of the pool, which every pipeline of the walk is built for.
@@ -251,6 +254,7 @@ impl GpuScene {
             pipeline,
             view_pipelines: std::sync::OnceLock::new(),
             path_pipeline: std::sync::OnceLock::new(),
+            quick_pipeline: std::sync::OnceLock::new(),
             words,
             pages,
             page_shift,
@@ -447,6 +451,14 @@ impl private::Sealed for GpuScene {
             .get()
             .ok_or_else(|| "the path pipeline is missing".to_string())
     }
+
+    fn quick_pipeline(&self) -> Result<&wgpu::ComputePipeline, String> {
+        if let Some(pipeline) = self.quick_pipeline.get() {
+            return Ok(pipeline);
+        }
+        let pipeline = build_pipeline(&self.device, "quick", QUICK_WGSL, self.page_shift)?;
+        Ok(self.quick_pipeline.get_or_init(|| pipeline))
+    }
 }
 
 #[cfg(test)]
@@ -461,6 +473,8 @@ mod tests {
                 include_str!("shaders/region_scene.wgsl"),
             ),
             ("path.wgsl", include_str!("shaders/path.wgsl")),
+            ("light.wgsl", include_str!("shaders/light.wgsl")),
+            ("quick.wgsl", include_str!("shaders/quick.wgsl")),
             ("albedo.wgsl", include_str!("shaders/albedo.wgsl")),
             ("view.wgsl", include_str!("shaders/view.wgsl")),
         ];
@@ -485,7 +499,7 @@ mod tests {
                 above = line;
             }
             assert!(
-                loops > 0 || name.ends_with("_scene.wgsl"),
+                loops > 0 || name.ends_with("_scene.wgsl") || name == "light.wgsl",
                 "{name}: no loop found"
             );
         }
