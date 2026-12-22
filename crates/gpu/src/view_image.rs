@@ -306,7 +306,7 @@ impl ViewImage {
         };
         let bound = scene.bound();
         let pipeline = scene.quick_pipeline()?;
-        quick.write_light(&self.queue, path)?;
+        quick.write_light(&self.queue, path, bound.aims)?;
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
         self.write_steps(path.tone);

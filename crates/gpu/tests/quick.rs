@@ -184,7 +184,7 @@ fn light_at(one: &gpu::GpuScene, eye: [f64; 3], point: [f64; 3], path: &PathSett
 }
 
 #[test]
-fn quick_light_has_lit_and_shadowed_faces_and_a_dark_night() {
+fn quick_light_has_lit_and_shadowed_faces_and_a_moonlit_night() {
     let _guard = gpu::test_lock();
     let Some(device) = open_gpu() else {
         return;
@@ -198,13 +198,9 @@ fn quick_light_has_lit_and_shadowed_faces_and_a_dark_night() {
     let lit = light_at(&one, eye, open, &noon);
     let shadowed = light_at(&one, eye, under, &noon);
     assert!(shadowed > 0.0 && lit > 2.5 * shadowed, "{lit} {shadowed}");
-    let night = at_time(18000.0);
-    let dark = light_at(&one, eye, open, &night);
-    let dark_under = light_at(&one, eye, under, &night);
-    assert!(
-        dark == dark_under && dark < 0.1 * shadowed,
-        "{dark} {dark_under}"
-    );
+    // At night the floor is dim and can still be seen.
+    let dark = light_at(&one, eye, open, &at_time(18000.0));
+    assert!(dark > 0.0 && dark < 0.5 * shadowed, "{dark} {shadowed}");
 }
 
 #[test]
@@ -224,6 +220,12 @@ fn lamps_of_regions_are_aimed_at_as_those_of_a_box() {
         aimed != sums(&many, &view(many.corner()), &night),
         "no lamps aimed at"
     );
+    // Quick light has no light of the lamps then either, so its picture is darker.
+    let dark = gpu::render_quick(&many, &view(many.corner()), &night).unwrap();
+    many.set_aimed_rays(true);
+    let lit = gpu::render_quick(&many, &view(many.corner()), &night).unwrap();
+    let total = |rgb: &[u8]| rgb.iter().map(|&v| u64::from(v)).sum::<u64>();
+    assert!(total(&lit) > total(&dark), "lamps light nothing");
 
     // Lamps across the border of a region: they count, and leave no trace when they go.
     let (mut many, west) = regions(&device, 4);

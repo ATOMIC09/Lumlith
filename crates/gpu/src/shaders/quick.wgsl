@@ -1,7 +1,9 @@
 // Quick light: one ray per pixel centre, followed through see-through surfaces as `shoot` in
 // `albedo.wgsl` does, each surface lit without chance: the sun by one shadow ray to its centre, the
-// sky as an ambient that depends on the way the face looks, and lamps showing their own glow. The
-// walk is in `walk.wgsl` and the camera and light in `light.wgsl`, placed before this file.
+// sky as an ambient that depends on the way the face looks, and lamps showing their own glow. Where
+// the sky is dark, the ambient stays at a moonlight and the lamps near a surface light it, without
+// shadows. The walk is in `walk.wgsl` and the camera and light in `light.wgsl`, placed before this
+// file with a scene file, which also says where the lamps are.
 
 @group(0) @binding(7) var<storage, read_write> linear: array<f32>;
 
@@ -17,6 +19,22 @@
 const AMBIENT_UP: f32 = 0.24;
 const AMBIENT_SIDE: f32 = 0.23;
 const AMBIENT_DOWN: f32 = 0.12;
+// The least day factor the ambient has, per colour: moonlight, a little blue. The path tracer's
+// 0.005 at night is too dark to find a way by. The value is what quick light has at time 12500 made
+// about 1.5 times brighter; it is below the day's 1, so the day is not changed.
+const MOON: vec3<f32> = vec3<f32>(0.17, 0.20, 0.28);
+// Lamps light surfaces only below this day factor, more the lower it is.
+const LAMP_DAY: f32 = 0.5;
+// The light of a lamp of level 15 on a face turned to it at distance 1: 1.5 (a cube's area seen
+// from afar) times `EMITTER_C` of the path tracer over pi.
+const LAMP: f32 = 2.5;
+// A lamp's light fades to nothing here. Every lamp this near is in the list of the point's cube of
+// 16, so no step shows between cubes.
+const LAMP_REACH: f32 = 16.0;
+// The most that lamps together add (a white face at noon is about 1), for lava and lamp clusters.
+const LAMP_MOST: f32 = 1.0;
+// The most candidates looked at per surface; a longer list is thinned evenly to bound the time.
+const LAMP_LOOKS: u32 = 1024u;
 // The see-through surfaces a shadow ray passes; the next one blocks it.
 const SHADOW_CROSSINGS: u32 = 4u;
 
@@ -52,6 +70,29 @@ fn shadow(point: vec3<f32>, skip: bool, cell: vec3<i32>, part: u32) -> f32 {
     return through;
 }
 
+// The light of the lamps around `point` on a face with normal `shade`, as if nothing were between.
+fn lamp_light(point: vec3<f32>, shade: vec3<f32>) -> f32 {
+    let range = candidate_range(region_of(point));
+    let step = max((range.y - range.x + LAMP_LOOKS - 1u) / LAMP_LOOKS, 1u);
+    var sum = 0.0;
+    // Ends: `k` grows by `step`, at least 1, up to `range.y`, a list end from our tables.
+    for (var k = range.x; k < range.y; k += step) {
+        let e = list_emitter(k);
+        let v = vec3<f32>(emitter_cell(e)) + vec3<f32>(0.5) - point;
+        let d2 = dot(v, v);
+        let q = d2 / (LAMP_REACH * LAMP_REACH);
+        let facing = dot(shade, v);
+        if q >= 1.0 || facing <= 0.0 {
+            continue;
+        }
+        let fade = 1.0 - q * q;
+        // The emit power of a model is its light level over 15.
+        let power = pf(emit_record(words[e + 3u]), 3u);
+        sum += power * facing / sqrt(max(d2, 1e-6)) * fade * fade / max(d2, 1.0);
+    }
+    return min(sum * f32(step) * LAMP, LAMP_MOST);
+}
+
 // The light a surface met from `origin` along `dir` sends back.
 fn surface_light(hit: Hit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     let flags = words[hit.pword + 3u];
@@ -67,10 +108,14 @@ fn surface_light(hit: Hit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     if shade.y < 0.0 {
         sky = mix(AMBIENT_SIDE, AMBIENT_DOWN, -shade.y);
     }
-    var lit = sky * light.consts.w;
+    var lit = sky * max(vec3<f32>(light.consts.w), MOON);
+    let point = origin + dir * hit.t + hit.normal * OFFSET;
+    let dusk = 1.0 - light.consts.w / LAMP_DAY;
+    if light.aim == 1u && dusk > 0.0 {
+        lit += vec3<f32>(dusk * lamp_light(point, shade));
+    }
     let cos_sun = dot(shade, light.sun.xyz);
     if light.sun_up != 0u && cos_sun > 0.0 {
-        let point = origin + dir * hit.t + hit.normal * OFFSET;
         lit += SUN_OVER_PI * cos_sun * shadow(point, any(shade != hit.normal), hit.cell, hit.part);
     }
     return hit.albedo * lit;
@@ -119,6 +164,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     init_tables();
+    if light.aim == 1u {
+        init_aim();
+    }
     g_want_linear = true;
     let ray = camera_ray(f32(gid.x) + 0.5, f32(gid.y) + 0.5);
     let c = quick_light(ray[0], ray[1]);

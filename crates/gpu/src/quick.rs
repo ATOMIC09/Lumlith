@@ -1,5 +1,5 @@
-//! Quick light: one ray per pixel centre lit by the sun, an ambient sky and the glow of lamps,
-//! without noise (`shaders/quick.wgsl`).
+//! Quick light: one ray per pixel centre lit by the sun, an ambient sky (moonlight at night) and
+//! lamps, without noise (`shaders/quick.wgsl`).
 
 use wgpu::util::DeviceExt;
 
@@ -48,16 +48,17 @@ impl QuickBuffers {
         })
     }
 
-    /// Puts the sun of `path` on the card.
+    /// Puts the sun of `path` on the card; with `lamps`, lamps light the surfaces near them.
     pub fn write_light(
         &self,
         queue: &wgpu::Queue,
         path: &trace::PathSettings,
+        lamps: bool,
     ) -> Result<(), String> {
         if !path.exposure.is_finite() {
             return Err("the exposure must be finite".to_string());
         }
-        let light = light_params(path, 0, (0, 1), false)?;
+        let light = light_params(path, 0, (0, 1), lamps)?;
         queue.write_buffer(&self.light, 0, bytemuck::bytes_of(&light));
         Ok(())
     }
@@ -106,7 +107,7 @@ pub fn render_quick(
     let device = bound.device;
     let pipeline = scene.quick_pipeline()?;
     let quick = QuickBuffers::new(device, camera.size)?;
-    quick.write_light(bound.queue, path)?;
+    quick.write_light(bound.queue, path, bound.aims)?;
     let cam = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("camera"),
         contents: bytemuck::bytes_of(camera),
