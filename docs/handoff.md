@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-17, end of M5)
+## State (2026-12-22, M6 planned)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -89,37 +89,21 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M5 T8 done (decision 113): GPU map shading, byte-identical; one region loader for CPU and GPU.
 - M5 T9 done (decision 114): GPU map tint per column, byte-identical.
 - **M5 is complete, awaiting the user's acceptance (decision 115)**: GPU path mean within 0.007% of the CPU on seven views, 80 M samples/s on view b (CPU 10.7 M); whole overworld map on the GPU 0 pixels off, draw 0.13 s. The run of decision 103 (no stops) ends here.
+- M6 research done (decisions 116 to 119): `docs/research/m6-app.md`; tasks M6 T1 to T13 proposed in `docs/plan.md`, **awaiting the user's go**. Speed correction: in big-town the GPU is only 1.3 to 1.6 times the CPU (decision 117); the cause is not proven.
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**The user reviews M5 (decision 115).** Then M6 research, started in a new session with this prompt:
+**The user answers the M6 plan (decision 119).** Open for the user: accept M5 with the big-town speed of decision 117; the font (system font recommended, decision 118). After the go: M6 T1 (mockups, main session, no code), then T2 (`wgpu` 30) and T3 (why the town is slow). A new session continues with this prompt:
 
 ```text
-Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M5 section and M6 starting points),
-docs/decisions.md (newest: 101 to 115), docs/method.md, docs/architecture.md,
-docs/brief.md and docs/research/m5-gpu.md.
+Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M6 tasks), docs/research/m6-app.md,
+docs/decisions.md (newest: 101 to 119), docs/method.md, docs/architecture.md and
+docs/brief.md.
 
-State: M5 (GPU) is complete (decision 115): crate `gpu` on wgpu 31 with default limits;
-albedo and path tracing as twins of the CPU tracer (path mean within 0.007% at 256
-samples, 80 M samples/s on view b against the CPU's 10.7 M, aimed emitter rays);
-the map (flat, textured, shaded, tinted per column) byte-identical to the CPU map;
-icon cache on disk. Open: driver-dependent anti-fusing and division helpers; the
-RGBA PNG writer and EXR reader in `cli`; magenta fallback shapes wait for my screenshots.
-
-Next: M6 (the app: world picker, map view with pan, zoom and a dragged render box,
-scene files, render queue, progressive preview, own theme). I give my go for the
-research only:
-- Research the app the way M2 to M5 were researched: facts from the trial (read only:
-  its docs/lessons.md, its map-view and preview-window decisions), the current code
-  (gpu::path batches, gpu::map_draw, map::load_regions, the CLI commands), egui and
-  winit on wgpu (versions, licences), and measurements where they help.
-- The theme needs mockups shown to me before it is built (decision 15); include the
-  mockup step as its own task.
-- Write docs/research/m6-app.md and propose M6 tasks in plan.md, small enough for one
-  Sonnet coder each, each with an acceptance check I can see (an image, a number or a
-  window I try).
-- Log decisions, update docs/handoff.md, commit, then stop and wait for my go on the plan.
+State: M0 to M5 are built; M6 (the app) is researched and planned, no M6 code exists.
+Next: ask me for my go on the M6 plan if the handoff does not record it, then do the
+first open M6 task only, report and wait.
 
 For every coder task later:
 - Spawn the coder agent without showing me the prompt (decision 26).
