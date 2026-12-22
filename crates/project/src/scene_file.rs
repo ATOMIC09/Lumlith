@@ -1,0 +1,682 @@
+//! Scene files: a view saved as JSON, so that it can be drawn again.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use scene::RenderBox;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use trace::{Camera, PathSettings, Settings, Tone};
+use world::Dimension;
+
+use crate::{Error, Mode, PngDepth};
+
+/// The version of the scene files written and read here.
+const VERSION: u32 = 1;
+
+// The fields are written in the order they are declared in.
+
+/// A saved view: the world, the box, the camera, the image and how it is rendered.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneFile {
+    /// The version of the file form; 1.
+    #[serde(rename = "chunkray_scene")]
+    pub version: u32,
+    /// The world, as the user named it.
+    pub world: String,
+    /// The dimension of the box.
+    #[serde(with = "DimensionForm")]
+    pub dimension: Dimension,
+    /// The render box.
+    #[serde(rename = "box")]
+    pub bounds: SceneBox,
+    /// The camera.
+    pub camera: SceneCamera,
+    /// The image.
+    pub image: SceneImage,
+    /// How the view is rendered.
+    pub render: SceneRender,
+    /// One biome to tint everything with; `None` takes the world's own biomes.
+    // Without this attribute a missing field would be read as `None`.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub biome: Option<String>,
+}
+
+/// The corners of the render box.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneBox {
+    /// The lowest block, inclusive.
+    pub min: [i32; 3],
+    /// The block just past the highest one, exclusive.
+    pub max: [i32; 3],
+}
+
+/// Where the camera is and where it looks.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneCamera {
+    /// The eye, in block coordinates.
+    pub eye: [f64; 3],
+    /// Yaw in degrees.
+    pub yaw: f64,
+    /// Pitch in degrees; positive looks down.
+    pub pitch: f64,
+    /// The kind of rays.
+    pub lens: Lens,
+}
+
+/// The kind of rays a camera casts.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+pub enum Lens {
+    /// Rays from the eye.
+    Perspective {
+        /// The field of view in degrees.
+        fov: f64,
+        /// The direction the field of view is measured in.
+        axis: Axis,
+    },
+    /// Parallel rays.
+    Orthographic {
+        /// How many blocks the image height spans.
+        height: f64,
+    },
+}
+
+/// The direction of a field of view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Axis {
+    /// Across the image height.
+    Vertical,
+    /// Across the image width.
+    Horizontal,
+}
+
+/// The size and depth of the image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneImage {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Bits per channel of the PNG: 8 or 16.
+    pub bits: u32,
+}
+
+/// The settings of the renderer.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneRender {
+    /// Albedo or path.
+    pub mode: SceneMode,
+    /// Samples per pixel.
+    pub samples: u32,
+    /// Seed of the jitter.
+    pub seed: u64,
+    /// Bounces after the first hit.
+    pub depth: u32,
+    /// The sun's place.
+    pub sun: Sun,
+    /// Exposure in stops.
+    pub exposure: f32,
+    /// The tone curve.
+    #[serde(with = "ToneForm")]
+    pub tone: Tone,
+    /// Aimed emitter rays.
+    pub aimed_rays: bool,
+}
+
+/// What is rendered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SceneMode {
+    /// The texture colour of the first surface.
+    Albedo,
+    /// Path traced light.
+    Path,
+}
+
+/// The sun's place, by game time or by angles.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+pub enum Sun {
+    /// The game time in ticks.
+    Time(f64),
+    /// Compass degrees and height above the horizon.
+    Angles {
+        /// 0 is north, 90 east.
+        azimuth: f64,
+        /// Degrees above the horizon.
+        altitude: f64,
+    },
+}
+
+/// The file form of [`Dimension`].
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Dimension", rename_all = "lowercase")]
+enum DimensionForm {
+    Overworld,
+    Nether,
+    End,
+}
+
+/// The file form of [`Tone`].
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Tone", rename_all = "lowercase")]
+enum ToneForm {
+    None,
+    Shoulder,
+}
+
+impl SceneFile {
+    /// Reads and checks a scene file.
+    pub fn load(path: &Path) -> Result<SceneFile, Error> {
+        fs::read(path)
+            .map_err(|e| format!("cannot read the file: {e}"))
+            .and_then(|bytes| parse(&bytes))
+            .map_err(|e| at(path, e))
+    }
+
+    /// Checks the scene and writes it, creating the folder; a failure leaves no half file.
+    pub fn save(&self, path: &Path) -> Result<(), Error> {
+        let text = self.to_text().map_err(|e| at(path, e.to_string()))?;
+        let failed = |e: std::io::Error| at(path, format!("cannot write the file: {e}"));
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            fs::create_dir_all(dir).map_err(failed)?;
+        }
+        let mut part = path.as_os_str().to_owned();
+        part.push(".part");
+        let part = PathBuf::from(part);
+        let written = fs::write(&part, text).and_then(|()| fs::rename(&part, path));
+        if written.is_err() {
+            // Best effort; the first failure is the one to report.
+            let _ = fs::remove_file(&part);
+        }
+        written.map_err(failed)
+    }
+
+    /// Reads and checks the text of a scene file.
+    pub fn from_text(text: &str) -> Result<SceneFile, Error> {
+        parse(text.as_bytes()).map_err(Error::Other)
+    }
+
+    /// Checks the scene and gives the text of its file.
+    pub fn to_text(&self) -> Result<String, Error> {
+        self.validate()?;
+        let mut text = serde_json::to_string_pretty(self).map_err(crate::other)?;
+        text.push('\n');
+        Ok(text)
+    }
+
+    /// Refuses values that cannot be.
+    pub fn validate(&self) -> Result<(), Error> {
+        let fail = |text: String| Err(Error::Other(text));
+        if self.version != VERSION {
+            return fail(format!("chunkray_scene must be {VERSION}"));
+        }
+        if let Err(e) = self.render_box() {
+            return fail(format!("box: {e}"));
+        }
+        if let Err(e) = self.camera().validate() {
+            return fail(format!("camera: {e}"));
+        }
+        if self.render.samples == 0 {
+            return fail("render.samples must be at least 1".to_string());
+        }
+        if self.image.bits != 8 && self.image.bits != 16 {
+            return fail(format!(
+                "image.bits must be 8 or 16, not {}",
+                self.image.bits
+            ));
+        }
+        let sun_finite = match self.render.sun {
+            Sun::Time(ticks) => ticks.is_finite(),
+            Sun::Angles { azimuth, altitude } => azimuth.is_finite() && altitude.is_finite(),
+        };
+        if !sun_finite {
+            return fail("render.sun must be a finite number".to_string());
+        }
+        if !self.render.exposure.is_finite() {
+            return fail("render.exposure must be a finite number".to_string());
+        }
+        Ok(())
+    }
+
+    /// The render box.
+    pub fn render_box(&self) -> Result<RenderBox, Error> {
+        RenderBox::new(self.dimension, self.bounds.min, self.bounds.max).map_err(crate::other)
+    }
+
+    /// The camera.
+    pub fn camera(&self) -> Camera {
+        let (fov, horizontal_fov, ortho) = match self.camera.lens {
+            Lens::Perspective { fov, axis } => (fov, axis == Axis::Horizontal, None),
+            // Parallel rays have no field of view; any valid one will do.
+            Lens::Orthographic { height } => (60.0, false, Some(height)),
+        };
+        Camera {
+            eye: self.camera.eye,
+            yaw: self.camera.yaw,
+            pitch: self.camera.pitch,
+            fov,
+            horizontal_fov,
+            width: self.image.width,
+            height: self.image.height,
+            ortho,
+        }
+    }
+
+    /// Samples and seed, with the caller's number of threads.
+    pub fn settings(&self, threads: Option<usize>) -> Settings {
+        Settings {
+            samples: self.render.samples,
+            seed: self.render.seed,
+            threads,
+        }
+    }
+
+    /// The path tracer's settings, used in path mode.
+    pub fn path_settings(&self) -> PathSettings {
+        let sun = match self.render.sun {
+            Sun::Time(ticks) => trace::sun_at_time(ticks),
+            Sun::Angles { azimuth, altitude } => trace::sun_at_angles(azimuth, altitude),
+        };
+        PathSettings {
+            depth: self.render.depth,
+            sun,
+            exposure: self.render.exposure,
+            tone: self.render.tone,
+        }
+    }
+
+    /// What is rendered.
+    pub fn mode(&self) -> Mode {
+        match self.render.mode {
+            SceneMode::Albedo => Mode::Albedo,
+            SceneMode::Path => Mode::Path(self.path_settings()),
+        }
+    }
+
+    /// The PNG's depth.
+    pub fn png_depth(&self) -> PngDepth {
+        if self.image.bits == 16 {
+            PngDepth::Sixteen
+        } else {
+            PngDepth::Eight
+        }
+    }
+}
+
+/// An error about the file at `path`.
+fn at(path: &Path, text: String) -> Error {
+    Error::Other(format!("{}: {text}", path.display()))
+}
+
+/// Reads and checks the bytes of a scene file; the error does not name the file.
+fn parse(bytes: &[u8]) -> Result<SceneFile, String> {
+    // The version comes first: a newer file must say so, not that a field of it is unknown.
+    let value: Value =
+        serde_json::from_slice(bytes).map_err(|e| format!("cannot read the JSON: {e}"))?;
+    let Some(version) = value.get("chunkray_scene") else {
+        return Err("not a ChunkRay scene file (it has no chunkray_scene)".to_string());
+    };
+    match version.as_u64() {
+        Some(v) if v == u64::from(VERSION) => {}
+        Some(v) if v > u64::from(VERSION) => {
+            return Err(format!(
+                "scene file version {v} is newer than version {VERSION}, the newest this program reads"
+            ));
+        }
+        _ => return Err(format!("chunkray_scene must be {VERSION}, not {version}")),
+    }
+    // Read again from the bytes, not from `value`, so that errors have a line and a column.
+    let scene: SceneFile = serde_json::from_slice(bytes).map_err(|e| describe(bytes, &e))?;
+    scene.validate().map_err(|e| e.to_string())?;
+    Ok(scene)
+}
+
+/// The text of a reading error, on one line and naming the field.
+fn describe(bytes: &[u8], e: &serde_json::Error) -> String {
+    let text: String = e
+        .to_string()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    // These already name their field.
+    let named = ["missing field", "unknown field", "duplicate field"]
+        .iter()
+        .any(|start| text.starts_with(start));
+    match field_before(bytes, e.line(), e.column()) {
+        Some(field) if !named => format!("field \"{field}\": {text}"),
+        _ => text,
+    }
+}
+
+/// The last object key that starts before the given place (line and column count from 1).
+fn field_before(bytes: &[u8], line: usize, column: usize) -> Option<String> {
+    let before: usize = bytes
+        .split_inclusive(|b| *b == b'\n')
+        .take(line.saturating_sub(1))
+        .map(<[u8]>::len)
+        .sum();
+    let end = (before + column).min(bytes.len());
+    let mut key = None;
+    let mut i = 0;
+    while i < end {
+        if bytes[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        let start = i + 1;
+        i = start;
+        while i < bytes.len() && bytes[i] != b'"' {
+            i += if bytes[i] == b'\\' { 2 } else { 1 };
+        }
+        let close = i.min(bytes.len());
+        i += 1;
+        // A string is a key when a colon follows it.
+        let next = bytes.iter().skip(i).find(|b| !b.is_ascii_whitespace());
+        if next == Some(&b':') {
+            key = Some(String::from_utf8_lossy(&bytes[start..close]).into_owned());
+        }
+    }
+    key
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A temporary folder, removed when dropped.
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new(tag: &str) -> Temp {
+            let dir =
+                std::env::temp_dir().join(format!("chunkray-scene-{tag}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Temp(dir)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn sample() -> SceneFile {
+        SceneFile {
+            version: 1,
+            world: "big-town".to_string(),
+            dimension: Dimension::Overworld,
+            bounds: SceneBox {
+                min: [-128, -64, -128],
+                max: [240, -16, 352],
+            },
+            camera: SceneCamera {
+                eye: [33.6, -55.98, 208.5],
+                yaw: 179.5,
+                pitch: 60.75,
+                lens: Lens::Perspective {
+                    fov: 104.0,
+                    axis: Axis::Vertical,
+                },
+            },
+            image: SceneImage {
+                width: 1280,
+                height: 618,
+                bits: 8,
+            },
+            render: SceneRender {
+                mode: SceneMode::Path,
+                samples: 64,
+                seed: 0,
+                depth: 5,
+                sun: Sun::Time(6000.0),
+                exposure: 0.0,
+                tone: Tone::Shoulder,
+                aimed_rays: true,
+            },
+            biome: None,
+        }
+    }
+
+    const SAMPLE_TEXT: &str = r#"{
+  "chunkray_scene": 1,
+  "world": "big-town",
+  "dimension": "overworld",
+  "box": {
+    "min": [
+      -128,
+      -64,
+      -128
+    ],
+    "max": [
+      240,
+      -16,
+      352
+    ]
+  },
+  "camera": {
+    "eye": [
+      33.6,
+      -55.98,
+      208.5
+    ],
+    "yaw": 179.5,
+    "pitch": 60.75,
+    "lens": {
+      "perspective": {
+        "fov": 104.0,
+        "axis": "vertical"
+      }
+    }
+  },
+  "image": {
+    "width": 1280,
+    "height": 618,
+    "bits": 8
+  },
+  "render": {
+    "mode": "path",
+    "samples": 64,
+    "seed": 0,
+    "depth": 5,
+    "sun": {
+      "time": 6000.0
+    },
+    "exposure": 0.0,
+    "tone": "shoulder",
+    "aimed_rays": true
+  },
+  "biome": null
+}
+"#;
+
+    #[test]
+    fn text_of_a_file() {
+        assert_eq!(sample().to_text().unwrap(), SAMPLE_TEXT);
+        assert_eq!(SceneFile::from_text(SAMPLE_TEXT).unwrap(), sample());
+    }
+
+    #[test]
+    fn save_then_load_gives_an_equal_value() {
+        let tmp = Temp::new("round");
+        let mut awkward = sample();
+        awkward.camera.eye = [0.1, 1.0 / 3.0, -55.980_000_000_000_03];
+        awkward.camera.yaw = 179.500_000_000_000_03;
+        awkward.camera.pitch = -0.0;
+        awkward.render.seed = u64::MAX;
+        awkward.render.sun = Sun::Time(5_999.999_999_999_999);
+        awkward.render.exposure = 0.333_333_3;
+        let mut other = sample();
+        other.dimension = Dimension::Nether;
+        other.camera.lens = Lens::Orthographic { height: 120.0 };
+        other.image.bits = 16;
+        other.render.mode = SceneMode::Albedo;
+        other.render.sun = Sun::Angles {
+            azimuth: 315.0,
+            altitude: 55.0,
+        };
+        other.render.tone = Tone::None;
+        other.render.aimed_rays = false;
+        other.biome = Some("swampland".to_string());
+        let mut wide = sample();
+        wide.dimension = Dimension::End;
+        wide.camera.lens = Lens::Perspective {
+            fov: 120.0,
+            axis: Axis::Horizontal,
+        };
+        for (i, scene) in [sample(), awkward, other, wide].iter().enumerate() {
+            let path = tmp.0.join("new").join(format!("{i}.json"));
+            scene.save(&path).unwrap();
+            assert_eq!(&SceneFile::load(&path).unwrap(), scene);
+        }
+    }
+
+    /// The error of loading `text`, without the file path it must start with.
+    fn load_error(tmp: &Temp, text: &str) -> String {
+        let path = tmp.0.join("s.json");
+        fs::write(&path, text).unwrap();
+        let error = SceneFile::load(&path).unwrap_err().to_string();
+        assert!(!error.contains('\n') && !error.contains("--"), "{error}");
+        let start = format!("{}: ", path.display());
+        error.strip_prefix(&start).expect(&error).to_string()
+    }
+
+    fn edited(from: &str, to: &str) -> String {
+        assert!(SAMPLE_TEXT.contains(from), "{from}");
+        SAMPLE_TEXT.replacen(from, to, 1)
+    }
+
+    #[test]
+    fn file_that_cannot_be_read() {
+        let path = Temp::new("nofile").0.join("no.json");
+        let error = SceneFile::load(&path).unwrap_err().to_string();
+        let start = format!("{}: cannot read the file: ", path.display());
+        assert!(error.starts_with(&start), "{error}");
+    }
+
+    #[test]
+    fn broken_json() {
+        let tmp = Temp::new("cut");
+        let error = load_error(&tmp, "{\n  \"chunkray_scene\": 1,\n");
+        assert!(error.starts_with("cannot read the JSON: "), "{error}");
+        assert!(error.contains("line 3"), "{error}");
+    }
+
+    #[test]
+    fn no_version() {
+        let tmp = Temp::new("nover");
+        for text in [edited("  \"chunkray_scene\": 1,\n", ""), "[1]".to_string()] {
+            assert_eq!(
+                load_error(&tmp, &text),
+                "not a ChunkRay scene file (it has no chunkray_scene)"
+            );
+        }
+    }
+
+    #[test]
+    fn newer_or_odd_version() {
+        let tmp = Temp::new("newer");
+        let text = edited("\"chunkray_scene\": 1", "\"chunkray_scene\": 2, \"new\": 0");
+        assert_eq!(
+            load_error(&tmp, &text),
+            "scene file version 2 is newer than version 1, the newest this program reads"
+        );
+        let text = edited("\"chunkray_scene\": 1", "\"chunkray_scene\": \"1\"");
+        assert_eq!(
+            load_error(&tmp, &text),
+            "chunkray_scene must be 1, not \"1\""
+        );
+    }
+
+    #[test]
+    fn wrong_or_missing_field() {
+        let tmp = Temp::new("field");
+        for (from, to, start) in [
+            (
+                "\"samples\": 64",
+                "\"samples\": \"8\"",
+                "field \"samples\": invalid type: string \"8\", expected u32 at line 39 column ",
+            ),
+            (
+                "-55.98,",
+                "\"a\",",
+                "field \"eye\": invalid type: string \"a\", expected f64 at line 20 column ",
+            ),
+            (
+                "\"path\"",
+                "\"pathh\"",
+                "field \"mode\": unknown variant `pathh`",
+            ),
+            (
+                "\"overworld\"",
+                "\"moon\"",
+                "field \"dimension\": unknown variant `moon`",
+            ),
+            ("    \"seed\": 0,\n", "", "missing field `seed` at line "),
+            (",\n  \"biome\": null", "", "missing field `biome` at line "),
+            (
+                "\"yaw\"",
+                "\"yawn\"",
+                "unknown field `yawn`, expected one of ",
+            ),
+        ] {
+            let error = load_error(&tmp, &edited(from, to));
+            assert!(error.starts_with(start), "{error}");
+            assert!(error.contains(" column "), "{error}");
+        }
+    }
+
+    #[test]
+    fn value_that_cannot_be() {
+        let tmp = Temp::new("value");
+        for (from, to, expected) in [
+            (
+                "\"samples\": 64",
+                "\"samples\": 0",
+                "render.samples must be at least 1",
+            ),
+            (
+                "\"bits\": 8",
+                "\"bits\": 12",
+                "image.bits must be 8 or 16, not 12",
+            ),
+            (
+                "\"fov\": 104.0",
+                "\"fov\": 190.0",
+                "camera: the field of view must be between 0 and 180 degrees",
+            ),
+            (
+                "\"exposure\": 0.0",
+                "\"exposure\": 1e39",
+                "field \"exposure\": number out of range at line 45 column 20",
+            ),
+        ] {
+            assert_eq!(load_error(&tmp, &edited(from, to)), expected);
+        }
+        let error = load_error(&tmp, &edited("240,", "-200,"));
+        assert!(error.starts_with("box: "), "{error}");
+    }
+
+    #[test]
+    fn invalid_value_writes_no_file() {
+        let tmp = Temp::new("nowrite");
+        let path = tmp.0.join("s.json");
+        let mut scene = sample();
+        scene.render.sun = Sun::Time(f64::NAN);
+        let error = scene.save(&path).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            format!("{}: render.sun must be a finite number", path.display())
+        );
+        assert_eq!(fs::read_dir(&tmp.0).unwrap().count(), 0);
+    }
+}

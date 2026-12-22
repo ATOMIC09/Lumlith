@@ -867,6 +867,8 @@ dependencies = [
  "gpu",
  "map",
  "scene",
+ "serde",
+ "serde_json",
  "trace",
  "world",
 ]

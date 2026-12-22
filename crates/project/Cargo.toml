@@ -13,3 +13,5 @@ gpu = { path = "../gpu" }
 map = { path = "../map" }
 scene = { path = "../scene" }
 trace = { path = "../trace" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }

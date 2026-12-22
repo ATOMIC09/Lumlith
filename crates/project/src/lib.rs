@@ -18,6 +18,7 @@ mod map_job;
 mod map_models;
 mod map_png;
 mod render;
+mod scene_file;
 
 pub use column_tints::column_tints;
 pub use job::{JobState, Stage};
@@ -25,6 +26,9 @@ pub use loaded::LoadedScene;
 pub use map_job::{MapDrawing, MapGpuStats, MapJob, MapShade, scan_start};
 pub use map_models::{BedrockMap, WorldBiomes};
 pub use render::{Device, GpuStats, Mode, Outputs, PngDepth, RenderJob, RenderResult};
+pub use scene_file::{
+    Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneImage, SceneMode, SceneRender, Sun,
+};
 
 /// Why finding or opening something failed.
 #[derive(Clone, Debug, PartialEq, Eq)]

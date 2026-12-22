@@ -18,11 +18,12 @@ use bedrock::tints;
 use blocks::{Context, Registry};
 use map::BiomeSource;
 use project::{
-    Device, Folders, GpuStats, JobState, LoadedScene, MapJob, MapShade, Mode, OpenWorld, Outputs,
-    Packs, PngDepth, RenderJob, RenderResult, dimension_name, folder_name, scan_start,
+    Axis, Device, Folders, GpuStats, JobState, Lens, LoadedScene, MapJob, MapShade, OpenWorld,
+    Outputs, Packs, RenderJob, RenderResult, SceneBox, SceneCamera, SceneFile, SceneImage,
+    SceneMode, SceneRender, Sun, dimension_name, folder_name, scan_start,
 };
 use scene::{CellModels, RenderBox, Scene};
-use trace::{Camera, PathSettings, Settings, Tracer};
+use trace::{Camera, Settings, Tracer};
 use world::{BlockState, Chunk, ChunkPos, Dimension, WorldSource};
 
 mod bench;
@@ -41,7 +42,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--no-aim] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants]] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--no-aim] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants]] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -98,6 +100,9 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --tone <curve>        render, path: shoulder (default; highlights above 0.8 roll off towards 1) or none (clamp)
   --bits <8|16>         render: PNG depth (default 8)
   --exr <file>          render: also write the linear light (before exposure and tone) as a 32-bit float EXR
+  --save-scene <file>   render: also write the world and the view to a scene file
+  --scene <file>        render: draw the world and the view of a scene file; it takes the place of <world>
+                        and of the options that set the view, so only those of its form can be added
   --samples <n>         render: samples per pixel (default 1, the pixel centre; more are jittered)
   --seed <n>            render: the seed of the jitter (default 0)
   --threads <n>         render, columns: the number of threads (default: all cores)
@@ -217,6 +222,12 @@ struct Options {
     no_aim: bool,
     /// `--reference` for `render`: a linear EXR to compare the render with.
     reference: Option<PathBuf>,
+    /// `--scene` for `render`: the scene file to draw.
+    scene: Option<PathBuf>,
+    /// `--save-scene` for `render`: the scene file to write.
+    save_scene: Option<PathBuf>,
+    /// The first option of `render` that a scene file sets itself.
+    set_by_scene: Option<String>,
     /// `--verify` for `icons`.
     verify: bool,
     /// `--words` for `scene`.
@@ -292,7 +303,35 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
     };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
+        // The options that say how and where to draw may go with `--scene`; all others may not.
+        let with_scene = [
+            "--scene",
+            "--out",
+            "--exr",
+            "--threads",
+            "--gpu",
+            "--adapter",
+            "--compare",
+            "--reference",
+            "--bench",
+            "--packs-dir",
+            "--worlds-dir",
+            "--snapshot-dir",
+        ];
+        if command == Command::Render
+            && opts.set_by_scene.is_none()
+            && arg.starts_with("--")
+            && !with_scene.contains(arg)
+        {
+            opts.set_by_scene = Some(arg.to_string());
+        }
         match *arg {
+            "--scene" if command == Command::Render => {
+                opts.scene = Some(PathBuf::from(iter.next()?));
+            }
+            "--save-scene" if command == Command::Render => {
+                opts.save_scene = Some(PathBuf::from(iter.next()?));
+            }
             "--worlds-dir" if !matches!(command, Command::Packs | Command::Tints) => {
                 opts.worlds_dir = Some(PathBuf::from(iter.next()?));
             }
@@ -587,6 +626,13 @@ fn main() -> ExitCode {
             _ => return usage_error(),
         },
         ["render", rest @ ..] => match parse_options(rest, Command::Render) {
+            Some(o) if o.scene.is_some() => match (o.positional.is_empty(), &o.set_by_scene) {
+                (false, _) => Err("give a world or --scene, not both".to_string()),
+                (true, Some(option)) => Err(format!(
+                    "{option} cannot be used with --scene: the scene file sets it"
+                )),
+                (true, None) => render_command(None, &o),
+            },
             Some(o)
                 if o.positional.len() == 1
                     && o.bbox.is_some()
@@ -597,7 +643,7 @@ fn main() -> ExitCode {
                     && o.size.is_some()
                     && o.mode.is_some() =>
             {
-                render_command(&o.positional[0], &o)
+                render_command(Some(&o.positional[0]), &o)
             }
             _ => return usage_error(),
         },
@@ -1231,9 +1277,9 @@ fn neighbours_command(spec: &str, opts: &Options) -> Result<String, String> {
     Ok(neighbours::table_text(&result))
 }
 
-/// Builds the text printed by `chunkray render` and writes the image.
-fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
-    let (dim, min, max) = opts.bbox.ok_or("render needs --box")?;
+/// The view the options of `render` describe.
+fn scene_from_options(spec: &str, opts: &Options) -> Result<SceneFile, String> {
+    let (dimension, min, max) = opts.bbox.ok_or("render needs --box")?;
     let (width, height) = opts.size.ok_or("render needs --size")?;
     // With --ortho the field of view is ignored, so it may be left out.
     let fov = opts.fov.or(opts.ortho.map(|_| 60.0));
@@ -1244,14 +1290,14 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
         .zip(fov)
         .map(|(((eye, yaw), pitch), fov)| (eye, yaw, pitch, fov))
         .ok_or("render needs --camera, --yaw, --pitch and --fov (or --ortho)")?;
-    let path_mode = match opts.mode.as_deref() {
-        Some("albedo") => false,
-        Some("path") => true,
+    let mode = match opts.mode.as_deref() {
+        Some("albedo") => SceneMode::Albedo,
+        Some("path") => SceneMode::Path,
         _ => return Err("--mode must be albedo or path".to_string()),
     };
     let sun = match (opts.sun_azimuth, opts.sun_altitude) {
-        (Some(az), Some(alt)) => trace::sun_at_angles(az, alt),
-        (None, None) => trace::sun_at_time(opts.time.unwrap_or(6000.0)),
+        (Some(azimuth), Some(altitude)) => Sun::Angles { azimuth, altitude },
+        (None, None) => Sun::Time(opts.time.unwrap_or(6000.0)),
         _ => return Err("--sun-azimuth and --sun-altitude go together".to_string()),
     };
     let tone = match opts.tone.as_deref() {
@@ -1263,28 +1309,63 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
     if bits != 8 && bits != 16 {
         return Err("--bits must be 8 or 16".to_string());
     }
-    let path = PathSettings {
-        tone,
-        depth: opts.depth.unwrap_or(5),
-        sun,
-        exposure: opts.exposure.unwrap_or(0.0),
+    let lens = match opts.ortho {
+        Some(height) => Lens::Orthographic { height },
+        None => Lens::Perspective {
+            fov,
+            axis: if opts.hfov {
+                Axis::Horizontal
+            } else {
+                Axis::Vertical
+            },
+        },
     };
-    let camera = Camera {
-        eye,
-        yaw,
-        pitch,
-        fov,
-        horizontal_fov: opts.hfov,
-        width,
-        height,
-        ortho: opts.ortho,
+    Ok(SceneFile {
+        version: 1,
+        world: spec.to_string(),
+        dimension,
+        bounds: SceneBox { min, max },
+        camera: SceneCamera {
+            eye,
+            yaw,
+            pitch,
+            lens,
+        },
+        image: SceneImage {
+            width,
+            height,
+            bits,
+        },
+        render: SceneRender {
+            mode,
+            samples: opts.samples.unwrap_or(1),
+            seed: opts.seed.unwrap_or(0),
+            depth: opts.depth.unwrap_or(5),
+            sun,
+            exposure: opts.exposure.unwrap_or(0.0),
+            tone,
+            aimed_rays: !opts.no_aim,
+        },
+        biome: opts.biome.clone(),
+    })
+}
+
+/// Builds the text printed by `chunkray render` and writes the image.
+///
+/// Without a world, the view comes from the `--scene` file.
+fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> {
+    let view = match (spec, &opts.scene) {
+        (Some(spec), _) => scene_from_options(spec, opts)?,
+        (None, Some(file)) => SceneFile::load(file).map_err(error_text)?,
+        (None, None) => return Err("render needs a world or --scene".to_string()),
     };
+    let camera = view.camera();
     camera.validate()?;
-    let settings = Settings {
-        samples: opts.samples.unwrap_or(1),
-        seed: opts.seed.unwrap_or(0),
-        threads: opts.threads,
-    };
+    let settings = view.settings(opts.threads);
+    let path = view.path_settings();
+    let path_mode = view.render.mode == SceneMode::Path;
+    let aimed = view.render.aimed_rays;
+    let bits = view.image.bits;
     if settings.samples == 0 || settings.threads == Some(0) {
         return Err("--samples and --threads must be at least 1".to_string());
     }
@@ -1316,37 +1397,36 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
             return Err("--bench needs --mode path and --gpu".to_string());
         }
     }
-    let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
+    let bbox = view.render_box().map_err(error_text)?;
     let packs = folders(opts).open_packs().map_err(error_text)?;
-    let biome = opts.biome.as_deref().unwrap_or("plains");
+    let biome = view.biome.as_deref().unwrap_or("plains");
     let biome_tints = packs.load_tints().map_err(error_text)?;
     let tint_colours = biome_tints.colours(biome)?;
-    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let opened = folders(opts).open_world(&view.world).map_err(error_text)?;
+    if let Some(file) = &opts.save_scene {
+        view.save(file).map_err(error_text)?;
+    }
 
     let state = JobState::default();
-    // Without --biome each column takes its tint from the world's own biomes.
+    // Without a biome each column takes its tint from the world's own biomes.
     let loaded = LoadedScene::load(
         &opened,
         &packs,
         &biome_tints,
         tint_colours,
-        opts.biome.is_none(),
+        view.biome.is_none(),
         bbox,
         &state,
     )
     .map_err(error_text)?
     .ok_or("the render was cancelled")?;
     if let Some(what) = opts.bench.as_deref() {
-        return bench::bench_command(what, &loaded, &camera, &settings, &path, opts);
+        return bench::bench_command(what, &loaded, &view, opts);
     }
     let job = RenderJob {
         camera,
         settings,
-        mode: if path_mode {
-            Mode::Path(path)
-        } else {
-            Mode::Albedo
-        },
+        mode: view.mode(),
         device: if opts.gpu {
             Device::Gpu {
                 adapter: opts.adapter.clone(),
@@ -1354,17 +1434,13 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
         } else {
             Device::Cpu
         },
-        aimed: !opts.no_aim,
+        aimed,
         outputs: Outputs {
             png: opts
                 .out
                 .clone()
                 .unwrap_or_else(|| PathBuf::from("out/render.png")),
-            depth: if bits == 16 {
-                PngDepth::Sixteen
-            } else {
-                PngDepth::Eight
-            },
+            depth: view.png_depth(),
             exr: opts.exr.clone(),
         },
     };
@@ -1381,16 +1457,22 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
         let rms = compare::rms_vs_reference(file, camera.width, camera.height, linear)?;
         reference_line = format!("rms_vs_reference {rms:.6}\n");
     }
+    // The lines that go directly before the `out` line.
+    let scene_line = opts
+        .save_scene
+        .as_ref()
+        .map_or(String::new(), |f| format!("scene_file  {}\n", f.display()));
+    let before_out = format!("{reference_line}{scene_line}");
     let body = match &result.gpu {
-        None => cpu_lines(&result, &reference_line, out_path),
-        Some(gpu) if path_mode => gpu_path_lines(&result, gpu, &reference_line, out_path),
-        Some(gpu) => gpu_albedo_lines(&result, gpu, out_path),
+        None => cpu_lines(&result, &before_out, out_path),
+        Some(gpu) if path_mode => gpu_path_lines(&result, gpu, &before_out, out_path),
+        Some(gpu) => gpu_albedo_lines(&result, gpu, &before_out, out_path),
     };
     let mut text = format!("{head}{body}");
     if opts.compare {
         // The CPU side has the same aimed rays setting as the job.
         let mut tracer = loaded.tracer();
-        if opts.no_aim {
+        if !aimed {
             tracer.set_aimed_rays(false);
         }
         text.push_str(&if path_mode {
@@ -1434,7 +1516,7 @@ column_biomes  {n}"
 }
 
 /// The `render` lines of a CPU render.
-fn cpu_lines(r: &RenderResult, reference_line: &str, path: &Path) -> String {
+fn cpu_lines(r: &RenderResult, before_out: &str, path: &Path) -> String {
     format!(
         "size  {}x{}
 samples  {}
@@ -1444,7 +1526,7 @@ magenta_pixels  {}
 see_through_pixels {}
 clipped_pixels  {}
 checksum {:016x}
-{reference_line}out  {}
+{before_out}out  {}
 ",
         r.image.width,
         r.image.height,
@@ -1460,7 +1542,7 @@ checksum {:016x}
 }
 
 /// The `render` lines of a GPU albedo render.
-fn gpu_albedo_lines(r: &RenderResult, gpu: &GpuStats, path: &Path) -> String {
+fn gpu_albedo_lines(r: &RenderResult, gpu: &GpuStats, before_out: &str, path: &Path) -> String {
     format!(
         "gpu_adapter  {}
 size  {}x{}
@@ -1470,7 +1552,7 @@ gpu_pipeline_ms  {:.1}
 gpu_render_ms  {:.1}
 gpu_see_through_pixels  {}
 checksum {:016x}
-out  {}
+{before_out}out  {}
 ",
         gpu.adapter,
         r.image.width,
@@ -1486,7 +1568,7 @@ out  {}
 }
 
 /// The `render` lines of a GPU path render.
-fn gpu_path_lines(r: &RenderResult, gpu: &GpuStats, reference_line: &str, path: &Path) -> String {
+fn gpu_path_lines(r: &RenderResult, gpu: &GpuStats, before_out: &str, path: &Path) -> String {
     format!(
         "gpu_adapter  {}
 size  {}x{}
@@ -1501,7 +1583,7 @@ magenta_pixels  {}
 see_through_pixels  {}
 clipped_pixels  {}
 checksum {:016x}
-{reference_line}out  {}
+{before_out}out  {}
 ",
         gpu.adapter,
         r.image.width,

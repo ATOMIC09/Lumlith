@@ -12,7 +12,8 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--no-aim] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants]] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--no-aim] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants]] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -69,6 +70,9 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
   --tone <curve>        render, path: shoulder (default; highlights above 0.8 roll off towards 1) or none (clamp)
   --bits <8|16>         render: PNG depth (default 8)
   --exr <file>          render: also write the linear light (before exposure and tone) as a 32-bit float EXR
+  --save-scene <file>   render: also write the world and the view to a scene file
+  --scene <file>        render: draw the world and the view of a scene file; it takes the place of <world>
+                        and of the options that set the view, so only those of its form can be added
   --samples <n>         render: samples per pixel (default 1, the pixel centre; more are jittered)
   --seed <n>            render: the seed of the jitter (default 0)
   --threads <n>         render, columns: the number of threads (default: all cores)
@@ -608,4 +612,110 @@ fn render_compares_with_a_reference_exr() {
     let off = render(&["--no-aim", "--reference", exr.to_str().unwrap()]);
     assert!(rms(&off) > 0.0, "{off}");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The options of a small render of the demo world.
+const DEMO_VIEW: [&str; 28] = [
+    "synthetic:demo",
+    "--box",
+    "overworld",
+    "-32",
+    "0",
+    "-32",
+    "32",
+    "128",
+    "32",
+    "--camera",
+    "0",
+    "90",
+    "60",
+    "--yaw",
+    "180",
+    "--pitch",
+    "30",
+    "--fov",
+    "70",
+    "--size",
+    "64x36",
+    "--mode",
+    "path",
+    "--samples",
+    "2",
+    "--exposure",
+    "0.3333333",
+    "--no-aim",
+];
+
+#[test]
+fn scene_takes_no_world_and_no_view_options() {
+    let error = |extra: &[&str]| {
+        let mut args = vec!["render", "--scene", "no-such.json"];
+        args.extend_from_slice(extra);
+        let out = run(&args);
+        assert_eq!(out.status.code(), Some(1), "{extra:?}");
+        assert!(out.stdout.is_empty(), "{extra:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    assert_eq!(
+        error(&["synthetic:demo"]),
+        "error: give a world or --scene, not both\n"
+    );
+    assert_eq!(
+        error(&["--samples", "4"]),
+        "error: --samples cannot be used with --scene: the scene file sets it\n"
+    );
+    assert_eq!(
+        error(&["--save-scene", "other.json"]),
+        "error: --save-scene cannot be used with --scene: the scene file sets it\n"
+    );
+    assert!(error(&[]).starts_with("error: no-such.json: cannot read the file: "));
+}
+
+#[test]
+fn saved_scene_renders_the_same_image() {
+    let Some(packs) = std::env::var_os("CHUNKRAY_PACKS") else {
+        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+        return;
+    };
+    let tmp = Temp::new("scene");
+    let text = |p: PathBuf| p.to_str().unwrap().to_string();
+    let file = text(tmp.0.join("view.json"));
+    let first = text(tmp.0.join("first.png"));
+    let second = text(tmp.0.join("second.png"));
+    let packs = text(PathBuf::from(packs));
+    let mut args = vec!["render"];
+    args.extend(DEMO_VIEW);
+    args.extend([
+        "--save-scene",
+        &file,
+        "--out",
+        &first,
+        "--packs-dir",
+        &packs,
+    ]);
+    let out = run(&args);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let printed = String::from_utf8(out.stdout).unwrap();
+    let lines = format!("\nscene_file  {file}\nout  {first}\n");
+    assert!(printed.ends_with(&lines), "{printed}");
+    let args = [
+        "render",
+        "--scene",
+        &file,
+        "--out",
+        &second,
+        "--packs-dir",
+        &packs,
+    ];
+    let out = run(&args);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        !String::from_utf8(out.stdout)
+            .unwrap()
+            .contains("scene_file")
+    );
+    assert_eq!(
+        std::fs::read(&first).unwrap(),
+        std::fs::read(&second).unwrap()
+    );
 }

@@ -4,8 +4,8 @@ use std::fmt::Write;
 use std::path::PathBuf;
 
 use gpu::bench::{CaseTime, Counts, FIELD_COUNT, FIELDS, Pipeline, TimeCase, VariantTime};
-use project::LoadedScene;
-use trace::{Camera, PathSettings, Settings};
+use project::{LoadedScene, SceneFile};
+use trace::{PathSettings, Settings};
 
 use crate::{Options, write_file};
 
@@ -16,20 +16,20 @@ const COUNT_SAMPLES: u32 = 2;
 pub(crate) fn bench_command(
     what: &str,
     loaded: &LoadedScene,
-    camera: &Camera,
-    settings: &Settings,
-    path: &PathSettings,
+    view: &SceneFile,
     opts: &Options,
 ) -> Result<String, String> {
+    let (camera, path) = (view.camera(), view.path_settings());
+    let (settings, aimed) = (view.settings(opts.threads), view.render.aimed_rays);
     let mut tracer = loaded.tracer();
-    if opts.no_aim {
+    if !aimed {
         tracer.set_aimed_rays(false);
     }
     let words = tracer.pack()?;
     let device = gpu::Gpu::open(opts.adapter.as_deref())?;
     let mut scene = gpu::GpuScene::new(&device, &words)?;
-    scene.set_aimed_rays(!opts.no_aim);
-    let params = gpu::CameraParams::new(camera, scene.box_min());
+    scene.set_aimed_rays(aimed);
+    let params = gpu::CameraParams::new(&camera, scene.box_min());
     let mut text = format!(
         "gpu_adapter\t{}\nsize\t{}x{}\n",
         device.adapter.get_info().name,
@@ -37,20 +37,26 @@ pub(crate) fn bench_command(
         camera.height
     );
     if what == "counts" {
-        let settings = Settings {
-            samples: opts.samples.unwrap_or(COUNT_SAMPLES),
-            ..*settings
+        // A scene file sets the samples; without one the bench has its own default.
+        let samples = if opts.scene.is_some() {
+            settings.samples
+        } else {
+            opts.samples.unwrap_or(COUNT_SAMPLES)
         };
-        let counts = gpu::bench::count(&scene, &params, &settings, path)?;
+        let settings = Settings {
+            samples,
+            ..settings
+        };
+        let counts = gpu::bench::count(&scene, &params, &settings, &path)?;
         let _ = writeln!(text, "samples\t{}", settings.samples);
         counts_table(&mut text, &counts);
     } else if what == "variants" {
-        let rows = gpu::bench::run_variants(&mut scene, &params, settings.seed, path)?;
+        let rows = gpu::bench::run_variants(&mut scene, &params, settings.seed, &path)?;
         variants_table(&mut text, &rows);
     } else {
         let production = gpu::bench::production_pipeline(&scene)?;
         let times =
-            gpu::bench::time_cases(&scene, &params, settings.seed, &cases(production, path))?;
+            gpu::bench::time_cases(&scene, &params, settings.seed, &cases(production, &path))?;
         times_table(&mut text, &times);
     }
     let out = opts
