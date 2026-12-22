@@ -3,15 +3,16 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use std::time::Duration;
+
 use eframe::egui;
 use project::{
-    RenderId, RenderOrder, RenderQueue, RenderRow, RenderState, SceneFile, scene_file_name,
+    Handover, RenderId, RenderOrder, RenderQueue, RenderRow, RenderState, SceneFile,
+    scene_file_name,
 };
 
 use crate::dates::file_time_now;
-use crate::map_worker::SharedPacks;
 use crate::open_file::open_file;
-use crate::opening::Opener;
 use crate::queue_host::Host;
 use crate::queue_view::{Action, QueueView};
 
@@ -24,20 +25,29 @@ pub struct Renders {
 }
 
 impl Renders {
-    /// Starts the queue, which sleeps until a render is added.
+    /// Starts the queue with the rows of the one before, if there was one; it sleeps while
+    /// nothing waits.
     pub fn new(
-        opener: Arc<Opener>,
-        packs: SharedPacks,
+        host: Host,
         gpu: gpu::Gpu,
-        ctx: egui::Context,
+        rows: Handover,
+        view: QueueView,
         scripted: bool,
     ) -> Renders {
-        let host = Host { opener, packs, ctx };
         Renders {
-            queue: Arc::new(RenderQueue::start(host, gpu)),
-            view: QueueView::default(),
+            queue: Arc::new(RenderQueue::resume(host, gpu, rows)),
+            view,
             scripted,
         }
+    }
+
+    /// Ends the queue, whose thread is waited for no longer than `wait`, and gives its rows and
+    /// how they were shown.
+    pub fn hand_over(&mut self, wait: Duration) -> (Handover, QueueView) {
+        let mut view = std::mem::take(&mut self.view);
+        // They belong to the old window.
+        view.forget_textures();
+        (self.queue.hand_over(wait), view)
     }
 
     /// Says whether the window is in use.

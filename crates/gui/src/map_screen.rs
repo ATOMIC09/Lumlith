@@ -183,6 +183,16 @@ impl MapScreen {
         screen
     }
 
+    /// The tab on screen.
+    pub fn tab(&self) -> Tab {
+        self.tab
+    }
+
+    /// Puts a tab on screen, as when a window is made anew.
+    pub fn show_tab(&mut self, tab: Tab) {
+        self.tab = tab;
+    }
+
     /// The same for every way of opening the world.
     pub fn key(&self) -> &Path {
         &self.world.key

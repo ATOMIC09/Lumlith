@@ -94,6 +94,17 @@ pub enum Step {
     Visible,
     /// Fails unless a drawn text contains this.
     Expect(String),
+    /// Makes trouble with the graphics card.
+    Fault(Fault),
+}
+
+/// Trouble a script makes with the window's graphics device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// The device is destroyed.
+    Lose,
+    /// One invalid call.
+    Error,
 }
 
 /// Reads a script; each step keeps its line number.
@@ -165,6 +176,8 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "drop" => paths(rest).map(Step::Drop),
         "focus" if rest.is_empty() => Some(Step::Focus),
         "visible" if rest.is_empty() => Some(Step::Visible),
+        "lose" if rest.is_empty() => Some(Step::Fault(Fault::Lose)),
+        "gpuerror" if rest.is_empty() => Some(Step::Fault(Fault::Error)),
         "expect" if !rest.is_empty() => Some(Step::Expect(rest.to_string())),
         _ => None,
     }
@@ -363,6 +376,7 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         | Step::Expect(_)
         | Step::Mark(_)
         | Step::Samples(_)
+        | Step::Fault(_)
         // Needs the place of the press, which the runner holds.
         | Step::Release
         | Step::Visible => VecDeque::new(),
@@ -390,6 +404,8 @@ pub struct Script {
     marked: Instant,
     /// The preview's finished pictures since the last mark, once it has been on screen.
     pictures: Option<u32>,
+    /// What a step asks to be done to the device.
+    fault: Option<Fault>,
 }
 
 impl Script {
@@ -423,7 +439,25 @@ impl Script {
             times: Vec::new(),
             marked: Instant::now(),
             pictures: None,
+            fault: None,
         }
+    }
+
+    /// The trouble a step has asked for since the last call.
+    pub fn take_fault(&mut self) -> Option<Fault> {
+        self.fault.take()
+    }
+
+    /// Makes ready to go on in a new window; the step in hand starts again.
+    pub fn restart(&mut self) {
+        self.input.clear();
+        self.held.clear();
+        self.begun = None;
+        self.calm = 0;
+        self.shot = None;
+        self.times.clear();
+        self.marked = Instant::now();
+        self.pictures = None;
     }
 
     /// How many samples the preview goes to, if a step has said.
@@ -576,6 +610,10 @@ impl Script {
             }
             Step::Samples(n) => {
                 self.samples = Some(*n);
+                Ok(true)
+            }
+            Step::Fault(fault) => {
+                self.fault = Some(*fault);
                 Ok(true)
             }
             Step::Release => {
@@ -768,6 +806,9 @@ mod tests {
 
     #[test]
     fn preview_steps() {
+        let faults = parse("lose\ngpuerror").unwrap();
+        let faults: Vec<Step> = faults.into_iter().map(|s| s.1).collect();
+        assert_eq!(faults, [Fault::Lose, Fault::Error].map(Step::Fault));
         let text = "hold W 3\nhold Shift 2\nsamples 64";
         let steps: Vec<Step> = parse(text).unwrap().into_iter().map(|s| s.1).collect();
         let held = |key, frames| Step::Hold { key, frames };

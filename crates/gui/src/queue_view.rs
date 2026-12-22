@@ -87,6 +87,11 @@ impl QueueView {
         self.errors.insert(id, error);
     }
 
+    /// Drops the pictures' textures, which belong to one window.
+    pub fn forget_textures(&mut self) {
+        self.textures.clear();
+    }
+
     /// Drops what belongs to a row that was taken away.
     pub fn forget(&mut self, id: RenderId) {
         self.errors.remove(&id);

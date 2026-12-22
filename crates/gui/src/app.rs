@@ -1,5 +1,8 @@
 //! The program behind the window.
 
+mod carry;
+mod drive;
+
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -10,6 +13,10 @@ use eframe::egui::{self, Event, FontDefinitions, Key, ViewportCommand};
 use eframe::egui_wgpu::RenderState;
 use project::Folders;
 
+use carry::Old;
+pub use carry::{Carried, Geometry, Slot};
+
+use crate::card::Card;
 use crate::close_ask::CloseAsk;
 use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
@@ -17,9 +24,10 @@ use crate::opened::{held_folders, world_name, world_screen};
 use crate::opening::{self, ONE_AT_A_TIME, Opener, Screen, Tile, World};
 use crate::pictures::Pictures;
 use crate::preview_worker::PreviewWorker;
+use crate::queue_host::Host;
 use crate::renders::Renders;
 use crate::scan::{Found, Item, Scanner};
-use crate::script::{Script, Step};
+use crate::script::Script;
 use crate::theme;
 use crate::wall::{Mark, WallView};
 
@@ -38,8 +46,8 @@ pub struct Begin {
     pub world: Option<String>,
     /// The interface fonts.
     pub fonts: FontDefinitions,
-    /// The steps of a script run.
-    pub script: Option<Vec<(usize, Step)>>,
+    /// A script run.
+    pub script: Option<Script>,
     /// Where a script run's end is put.
     pub outcome: Outcome,
     /// When the program was started.
@@ -102,22 +110,37 @@ pub struct App {
     outcome: Outcome,
     times: Times,
     first_frame: bool,
+    /// What is known of the window's graphics device.
+    card: Arc<Card>,
+    /// Where what outlives a lost window goes.
+    slot: Slot,
+    lasting: carry::Lasting,
+    back: carry::Back,
+    window: Option<Geometry>,
+    flown: bool,
 }
 
 impl App {
     /// Sets up fonts and the device, and starts reading the pictures.
-    pub fn new(cc: &eframe::CreationContext<'_>, begin: Begin) -> Result<App, String> {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        slot: Slot,
+        card: Arc<Card>,
+    ) -> Result<App, String> {
         let render = cc
             .wgpu_render_state
             .clone()
             .ok_or("the window has no GPU device")?;
+        card.watch(&render.device, &cc.egui_ctx);
+        // Only now, so that a window that fails to start leaves it for the next.
+        let Carried { begin, old } = carry::take(&slot).ok_or("nothing to start with")?;
         // Kept for the jobs that read pictures.
         let gpu = gpu::Gpu {
             adapter: render.adapter.clone(),
             device: render.device.clone(),
             queue: render.queue.clone(),
         };
-        cc.egui_ctx.set_fonts(begin.fonts);
+        cc.egui_ctx.set_fonts(begin.fonts.clone());
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         if begin.script.is_some() {
             // Points equal pixels.
@@ -125,15 +148,28 @@ impl App {
         }
         let mut scanner = Scanner::new(begin.folders.clone(), cc.egui_ctx.clone());
         scanner.check(&begin.items);
-        let packs = load_packs(begin.folders.clone(), cc.egui_ctx.clone());
-        let opener = Arc::new(Opener::new(begin.folders));
-        let renders = Renders::new(
-            Arc::clone(&opener),
-            Arc::clone(&packs),
-            gpu.clone(),
-            cc.egui_ctx.clone(),
-            begin.script.is_some(),
+        let mut old = old;
+        // What was read and opened before stays.
+        let (opener, packs) = old.as_ref().map_or_else(
+            || {
+                let packs = load_packs(begin.folders.clone(), cc.egui_ctx.clone());
+                (Arc::new(Opener::new(begin.folders.clone())), packs)
+            },
+            |old| old.shared(),
         );
+        let (queue, view) = old.as_mut().map(Old::take_renders).unwrap_or_default();
+        let host = Host {
+            opener: Arc::clone(&opener),
+            packs: Arc::clone(&packs),
+            ctx: cc.egui_ctx.clone(),
+            card: Arc::clone(&card),
+        };
+        let renders = Renders::new(host, gpu.clone(), queue, view, begin.script.is_some());
+        let lasting = carry::Lasting {
+            folders: begin.folders,
+            fonts: begin.fonts,
+            outcome: Arc::clone(&begin.outcome),
+        };
         let mut app = App {
             render,
             gpu,
@@ -156,7 +192,7 @@ impl App {
             drawn: Vec::new(),
             frames: None,
             last_frame: None,
-            script: begin.script.map(Script::new),
+            script: begin.script,
             outcome: begin.outcome,
             times: Times {
                 start: begin.start,
@@ -164,7 +200,18 @@ impl App {
                 printed: false,
             },
             first_frame: true,
+            card,
+            slot,
+            lasting,
+            back: carry::Back::default(),
+            window: None,
+            flown: false,
         };
+        if let Some(old) = old {
+            // The window was made where the old one was.
+            app.first_frame = app.script.is_some();
+            app.take_on(&cc.egui_ctx, old);
+        }
         app.want_pictures(&cc.egui_ctx);
         if let Some(world) = begin.world {
             app.open(&cc.egui_ctx, Tile::Drop, world);
@@ -258,6 +305,9 @@ impl App {
                 map.set_samples(samples);
             }
             map.take_over(&self.render, &mut self.freed);
+            if let Some(tab) = self.back.tab.take() {
+                map.show_tab(tab);
+            }
         }
         for id in self.freed.drain(..) {
             self.render.renderer.write().free_texture(&id);
@@ -390,22 +440,6 @@ impl App {
         changing
     }
 
-    /// Prints, once, how long the names and the pictures took to be on screen.
-    fn report_times(&mut self, changing: bool) {
-        let spent = self.times.start.elapsed();
-        let names = *self.times.names.get_or_insert(spent);
-        if self.times.printed || self.pictures.pending() > 0 || changing {
-            return;
-        }
-        self.times.printed = true;
-        let _ = writeln!(
-            std::io::stdout(),
-            "first frame with all names: {} ms\nall pictures: {} ms",
-            names.as_millis(),
-            spent.as_millis()
-        );
-    }
-
     /// Tells the queue whether the window is in use, so that it keeps its GPU steps short.
     fn tell_in_use(&mut self, ctx: &egui::Context) {
         let since = self.last_input.map(|at| at.elapsed());
@@ -419,42 +453,16 @@ impl App {
         let loading = self.map.as_ref().is_some_and(MapScreen::loading);
         self.renders.set_in_use(left.is_some() || held || loading);
     }
-
-    /// Hides the window, goes on with the script and closes when it has ended.
-    fn drive(&mut self, ctx: &egui::Context, changing: bool) {
-        if self.script.is_none() {
-            return;
-        }
-        self.report_times(changing);
-        if std::mem::take(&mut self.first_frame) {
-            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-        }
-        let Some(script) = &mut self.script else {
-            return;
-        };
-        if let Some(path) = self.map.as_mut().and_then(MapScreen::take_saved) {
-            let _ = writeln!(std::io::stdout(), "saved {}", path.display());
-        }
-        if let Some(pictures) = self.map.as_mut().and_then(MapScreen::take_pictures) {
-            script.pictured(pictures);
-        }
-        let map = self.map.as_ref().and_then(|m| m.line(&self.renders));
-        // A script waits for the queue too.
-        let changing = changing || self.renders.unfinished();
-        if let Some(ended) = script.advance(ctx, changing, &self.drawn, map.as_deref()) {
-            if let Ok(mut outcome) = self.outcome.lock() {
-                *outcome = Some(ended);
-            }
-            self.script = None;
-            // A script's own end asks nothing.
-            self.close.close(ctx);
-        }
-    }
 }
 
 impl Drop for App {
     /// The program waits for its preview workers, and for its map workers, which save their icon cache as they end.
+    /// A window whose device is lost, or ends in a panic, leaves the rest to the next one.
     fn drop(&mut self) {
+        if self.card.lost() || std::thread::panicking() {
+            self.carry_out();
+            return;
+        }
         if let Some(map) = self.map.take() {
             let (worker, preview, ..) = map.close();
             self.leaving.push(worker);
@@ -477,6 +485,10 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
         }
         // Here and not in `ui`, which a minimized window skips.
+        if self.card.lost() {
+            self.close.close(ctx);
+            return;
+        }
         self.close.check(ctx, self.renders.unfinished());
     }
 
@@ -503,6 +515,12 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let begun = Instant::now();
         let ctx = ui.ctx().clone();
+        // Nothing more is done with a lost device; the window closes.
+        if self.card.lost() {
+            self.hold_back(&ctx);
+            return;
+        }
+        self.remember_window(&ctx);
         // A screen too small for the first size gets the window over all of it.
         if self.script.is_none() && std::mem::take(&mut self.first_frame) {
             let monitor = ctx.input(|i| i.viewport().monitor_size);
@@ -520,6 +538,7 @@ impl eframe::App for App {
             || self.scanner.busy()
             || self.screen.is_opening();
         self.close.show(&ctx, &mut self.drawn);
+        self.say_reset(&ctx);
         self.tell_in_use(&ctx);
         if let Some(frames) = &mut self.frames {
             frames.work = frames.work.max(begun.elapsed());
@@ -528,6 +547,9 @@ impl eframe::App for App {
             script.timed(begun - last, begun.elapsed());
         }
         self.drive(&ctx, changing);
+        if self.card.lost() || !self.card.can_draw(&self.render.queue) {
+            self.hold_back(&ctx);
+        }
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

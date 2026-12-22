@@ -6,6 +6,7 @@ use bedrock::tints::BiomeTints;
 use eframe::egui;
 use project::{Error, OpenWorld, Packs, QueueHost};
 
+use crate::card::Card;
 use crate::map_worker::SharedPacks;
 use crate::opening::Opener;
 
@@ -17,6 +18,8 @@ pub struct Host {
     pub packs: SharedPacks,
     /// Woken when the rows change.
     pub ctx: egui::Context,
+    /// The window's graphics device.
+    pub card: Arc<Card>,
 }
 
 impl QueueHost for Host {
@@ -32,5 +35,9 @@ impl QueueHost for Host {
 
     fn changed(&self) {
         self.ctx.request_repaint();
+    }
+
+    fn device_lost(&self) -> bool {
+        self.card.check()
     }
 }
