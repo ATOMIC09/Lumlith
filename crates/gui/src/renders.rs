@@ -41,8 +41,8 @@ impl Renders {
     }
 
     /// Says whether the window is in use.
-    pub fn set_in_use(&self, _in_use: bool) {
-        // The queue has no use for it yet.
+    pub fn set_in_use(&self, in_use: bool) {
+        self.queue.set_in_use(in_use);
     }
 
     /// Whether a render is running or waiting.

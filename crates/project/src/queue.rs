@@ -279,11 +279,11 @@ impl Drop for RenderQueue {
 fn running_state(running: &Running) -> RenderState {
     let (done, total) = running.state.progress();
     match running.state.stage() {
-        Stage::World => RenderState::Loading(0.1),
-        Stage::Textures => RenderState::Loading(0.5),
-        Stage::Tints => RenderState::Loading(0.65),
+        Stage::World | Stage::Textures | Stage::Tints => {
+            RenderState::Loading(running.state.share())
+        }
         // The tables are packed and uploaded before the first report.
-        Stage::Rendering if total == 0 => RenderState::Loading(0.85),
+        Stage::Rendering if total == 0 => RenderState::Loading(running.state.share()),
         Stage::Rendering => RenderState::Rendering {
             done: whole_samples(done, total, running.row.samples),
             seconds: running
