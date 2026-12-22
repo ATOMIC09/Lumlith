@@ -1,0 +1,285 @@
+//! The preview of a scene against the render jobs of the same scene (needs `CHUNKRAY_PACKS`, and
+//! `CHUNKRAY_DATA` for the test world).
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use bedrock::tints::BiomeTints;
+use project::{
+    Device, Folders, JobState, LoadedScene, Mode, OpenWorld, Outputs, Packs, PngDepth, Preview,
+    RenderJob, SceneBox, SceneFile, Sun,
+};
+use world::Dimension;
+
+const SIZE: [u32; 2] = [320, 180];
+
+/// The packs, tints and device; `None` when the packs or a GPU are missing.
+fn setup() -> Option<(Folders, Packs, BiomeTints, gpu::Gpu)> {
+    let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
+        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+        return None;
+    };
+    let device = match gpu::Gpu::open(None) {
+        Ok(g) => g,
+        Err(e) if e.contains("no GPU adapter") => {
+            eprintln!("no GPU adapter; skipping");
+            return None;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let folders = Folders {
+        packs_dir: Some(PathBuf::from(dir)),
+        ..Folders::default()
+    };
+    let packs = folders.open_packs().unwrap();
+    let tints = packs.load_tints().unwrap();
+    Some((folders, packs, tints, device))
+}
+
+/// The bytes the image must have after `samples` samples of `scene` at `size`, by a render job on
+/// the same device; albedo when `samples` is `None`.
+fn job_bytes(
+    loaded: &LoadedScene,
+    scene: &SceneFile,
+    size: [u32; 2],
+    samples: Option<u32>,
+    device: &gpu::Gpu,
+) -> Vec<u8> {
+    let mut camera = scene.camera();
+    (camera.width, camera.height) = (size[0], size[1]);
+    let mut settings = scene.settings(None);
+    settings.samples = samples.unwrap_or(1);
+    let name = format!("chunkray-preview-{}.png", std::process::id());
+    let png = std::env::temp_dir().join(name);
+    let job = RenderJob {
+        camera,
+        settings,
+        mode: match samples {
+            Some(_) => Mode::Path(scene.path_settings()),
+            None => Mode::Albedo,
+        },
+        device: Device::Open(device.clone()),
+        aimed: scene.render.aimed_rays,
+        outputs: Outputs {
+            png: png.clone(),
+            depth: PngDepth::Eight,
+            exr: None,
+        },
+    };
+    let result = job.run(loaded, &JobState::default()).unwrap().unwrap();
+    let _ = std::fs::remove_file(png);
+    result
+        .image
+        .rgb
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|p| [p[0], p[1], p[2], 255])
+        .collect()
+}
+
+/// Adds samples up to `samples`, draws them and reads the image.
+fn path_bytes(preview: &mut Preview, samples: u32) -> Vec<u8> {
+    while preview.add(0.05, samples).unwrap() {}
+    assert_eq!(preview.samples(), samples);
+    preview.draw_path().unwrap();
+    preview.image().read().unwrap()
+}
+
+fn assert_bytes(got: &[u8], want: &[u8], what: &str) {
+    assert_eq!(got.len(), want.len(), "{what}");
+    let off = got.iter().zip(want).filter(|(a, b)| a != b).count();
+    assert_eq!(off, 0, "{what}: {off} bytes differ");
+}
+
+/// The preview of `scene` against render jobs, through the changes of a view.
+fn check(
+    opened: &OpenWorld,
+    packs: &Packs,
+    tints: &BiomeTints,
+    device: &gpu::Gpu,
+    scene: &SceneFile,
+) {
+    let state = JobState::default();
+    let load = || {
+        Preview::load(opened, packs, tints, scene, device, &state)
+            .unwrap()
+            .unwrap()
+    };
+    let loaded = LoadedScene::load(
+        opened,
+        packs,
+        tints,
+        tints.colours("plains").unwrap(),
+        true,
+        scene.render_box().unwrap(),
+        &state,
+    )
+    .unwrap()
+    .unwrap();
+    let mut preview = load();
+    assert_eq!(preview.image().size(), [1, 1]);
+    assert!(preview.fits(scene));
+    preview.set_view(scene, SIZE).unwrap();
+
+    preview.draw_albedo().unwrap();
+    let albedo = preview.image().read().unwrap();
+    let want = job_bytes(&loaded, scene, SIZE, None, device);
+    assert_bytes(&albedo, &want, "albedo");
+    // More than one colour: the camera sees the box.
+    assert!(albedo.as_chunks::<4>().0.iter().any(|p| *p != albedo[..4]));
+
+    let got = path_bytes(&mut preview, 64);
+    let want = job_bytes(&loaded, scene, SIZE, Some(64), device);
+    assert_bytes(&got, &want, "64 samples");
+    preview.set_view(scene, SIZE).unwrap();
+    assert_eq!(preview.samples(), 64, "the same view again");
+
+    // Exposure and tone change the picture and keep the samples.
+    let mut view = scene.clone();
+    view.render.exposure = 1.5;
+    view.render.tone = trace::Tone::None;
+    preview.set_view(&view, SIZE).unwrap();
+    assert_eq!(preview.samples(), 64);
+    preview.draw_path().unwrap();
+    let want = job_bytes(&loaded, &view, SIZE, Some(64), device);
+    assert_bytes(&preview.image().read().unwrap(), &want, "exposure and tone");
+
+    // Each of these differs from the one before and starts the samples again.
+    let mut changes: Vec<(&str, SceneFile, [u32; 2])> = Vec::new();
+    view.camera.yaw += 7.0;
+    changes.push(("another camera", view.clone(), SIZE));
+    view.render.sun = Sun::Time(1000.0);
+    changes.push(("another time of day", view.clone(), SIZE));
+    changes.push(("another size", view.clone(), [203, 117]));
+    view.render.depth = 2;
+    changes.push(("another depth", view.clone(), [203, 117]));
+    view.render.seed = 9;
+    changes.push(("another seed", view.clone(), [203, 117]));
+    for (what, view, size) in changes {
+        preview.set_view(&view, size).unwrap();
+        assert_eq!(preview.samples(), 0, "{what}");
+        let got = path_bytes(&mut preview, 8);
+        let mut fresh = load();
+        fresh.set_view(&view, size).unwrap();
+        assert_bytes(&got, &path_bytes(&mut fresh, 8), what);
+        let want = job_bytes(&loaded, &view, size, Some(8), device);
+        assert_bytes(&got, &want, what);
+    }
+
+    let mut other = scene.clone();
+    other.bounds.max[1] -= 1;
+    assert!(!preview.fits(&other));
+    assert!(preview.set_view(&other, SIZE).is_err());
+    let mut other = scene.clone();
+    other.render.aimed_rays = false;
+    assert!(!preview.fits(&other));
+    let mut other = scene.clone();
+    other.biome = Some("desert".to_string());
+    assert!(!preview.fits(&other));
+}
+
+#[test]
+fn a_preview_of_the_synthetic_world_matches_the_jobs() {
+    let _guard = gpu::test_lock();
+    let Some((folders, packs, tints, device)) = setup() else {
+        return;
+    };
+    let opened = folders.open_world("synthetic:demo").unwrap();
+    let bounds = SceneBox {
+        min: [-16, 0, -16],
+        max: [16, 128, 16],
+    };
+    let scene = SceneFile::for_box("synthetic:demo".into(), Dimension::Overworld, bounds);
+    check(&opened, &packs, &tints, &device, &scene);
+
+    let cancelled = JobState::default();
+    cancelled.cancel();
+    let preview = Preview::load(&opened, &packs, &tints, &scene, &device, &cancelled);
+    assert!(preview.unwrap().is_none());
+}
+
+#[test]
+fn a_preview_of_a_test_world_matches_the_jobs() {
+    let _guard = gpu::test_lock();
+    let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
+        eprintln!("CHUNKRAY_DATA is not set; skipping");
+        return;
+    };
+    let Some((folders, packs, tints, device)) = setup() else {
+        return;
+    };
+    let world = PathBuf::from(data).join("4-chunks");
+    let opened = folders.open_world(world.to_str().unwrap()).unwrap();
+    let all = opened
+        .source()
+        .bounds(Dimension::Overworld)
+        .unwrap()
+        .unwrap();
+    let bounds = SceneBox {
+        min: [all.min.x * 16, all.min_y, all.min.z * 16],
+        max: [(all.max.x + 1) * 16, all.max_y, (all.max.z + 1) * 16],
+    };
+    let scene = SceneFile::for_box("4-chunks".into(), Dimension::Overworld, bounds);
+    check(&opened, &packs, &tints, &device, &scene);
+}
+
+/// Prints the load time and the preview's speed for the scene file `CHUNKRAY_SCENE` names:
+/// `cargo test --release -p project --test preview -- --ignored --nocapture`.
+#[test]
+#[ignore = "timing only"]
+fn print_the_preview_times() {
+    let _guard = gpu::test_lock();
+    let Some(file) = std::env::var_os("CHUNKRAY_SCENE") else {
+        eprintln!("CHUNKRAY_SCENE is not set; skipping");
+        return;
+    };
+    let Some((folders, packs, tints, device)) = setup() else {
+        return;
+    };
+    let scene = SceneFile::load(&PathBuf::from(file)).unwrap();
+    let size = [1280, 720];
+    let started = Instant::now();
+    let opened = folders.open_world(&scene.world).unwrap();
+    let state = JobState::default();
+    let mut preview = Preview::load(&opened, &packs, &tints, &scene, &device, &state)
+        .unwrap()
+        .unwrap();
+    println!("load {:.2} s", started.elapsed().as_secs_f64());
+
+    // 60 views that turn around the box by 2 degrees each, keeping it in sight.
+    let (eye, forward) = (scene.camera.eye, scene.camera().forward());
+    let middle: [f64; 3] =
+        std::array::from_fn(|k| f64::from(scene.bounds.min[k] + scene.bounds.max[k]) / 2.0);
+    let distance: f64 = (0..3).map(|k| (middle[k] - eye[k]) * forward[k]).sum();
+    let target: [f64; 3] = std::array::from_fn(|k| eye[k] + distance * forward[k]);
+    let mut view = scene.clone();
+    let mut times = Vec::new();
+    for i in 0..60 {
+        view.camera.yaw = scene.camera.yaw + f64::from(2 * i);
+        let forward = view.camera().forward();
+        view.camera.eye = std::array::from_fn(|k| target[k] - distance * forward[k]);
+        preview.set_view(&view, size).unwrap();
+        times.push(preview.draw_albedo().unwrap());
+    }
+    times.sort_by(f64::total_cmp);
+    let median = (times[29] + times[30]) / 2.0;
+    println!("draw_albedo 1280x720: median {:.2} ms", median * 1000.0);
+
+    preview.set_view(&scene, size).unwrap();
+    let started = Instant::now();
+    let mut batches = 0;
+    while started.elapsed().as_secs_f64() < 8.0 {
+        preview.add(0.010, u32::MAX).unwrap();
+        preview.draw_path().unwrap();
+        batches += 1;
+    }
+    let seconds = started.elapsed().as_secs_f64();
+    let samples = preview.samples();
+    let per_second = f64::from(samples) * 1280.0 * 720.0 / seconds;
+    println!(
+        "add(0.010) + draw_path: {samples} samples per pixel in {seconds:.2} s, {batches} \
+         batches: {:.1} million samples per second",
+        per_second / 1e6
+    );
+}

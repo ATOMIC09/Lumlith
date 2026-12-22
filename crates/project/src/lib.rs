@@ -20,6 +20,7 @@ mod map_models;
 mod map_png;
 mod map_tiles;
 mod picture;
+mod preview;
 mod render;
 mod scene_file;
 mod scene_path;
@@ -34,6 +35,7 @@ pub use map_tiles::{
     MapTiles, NO_TOP, Step, TILE_CACHE, Tile, TileSettings, TileStats, with_map_tiles,
 };
 pub use picture::{Picture, load_picture};
+pub use preview::Preview;
 pub use render::{Device, GpuStats, Mode, Outputs, PngDepth, RenderJob, RenderResult};
 pub use scene_file::{
     Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneImage, SceneMode, SceneRender, Sun,

@@ -415,6 +415,17 @@ impl PathSession {
         })
     }
 
+    /// Changes the exposure and tone curve the sums are shown with; the samples stay, as they do
+    /// not depend on these.
+    pub fn set_display(&mut self, exposure: f32, tone: trace::Tone) -> Result<(), String> {
+        if !exposure.is_finite() {
+            return Err("the exposure must be finite".to_string());
+        }
+        self.path.exposure = exposure;
+        self.path.tone = tone;
+        Ok(())
+    }
+
     /// Starts again at sample 0 with another camera of the same size, light or seed; allowed at
     /// any time.
     pub fn reset(
