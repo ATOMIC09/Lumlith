@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-22, M6 T5 done)
+## State (2026-12-22, M6 T6 done)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -95,24 +95,25 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M6 T2 done (decision 125): `gpu` on `wgpu` 30.0.2, five images byte-identical, 503 tests pass. The check script `out/m6t2/images.sh <exe> <out dir>` makes the five images in about 20 s; `out/m6t2/base.sums` holds the sums (not committed).
 - M6 T3 done (decision 126): the town is slow mainly because of the loop counter `wgpu` adds to every shader loop; `render --bench counts|times|variants` measures it.
 - M6 T3b done (decision 128): the tracing shaders run without it; town renders 1.9 to 2.0 times faster (11.4 to 11.8 M samples/s, CPU 5.7 M), images byte-identical on both GPUs. A new loop in `walk.wgsl`, `path.wgsl` or `albedo.wgsl` needs a `// Ends:` note above it that is true, or the card can hang.
+- M6 T6 done (decision 137): `gpu::PathSession` adds samples in batches of some rows, so the window can stay smooth; sums bit-identical however the batches are cut, longest timed batch 16.8 ms in the town. A shader change must keep the first lines of `main` in `path.wgsl` (`row0`), which the bench variants match.
 - Open for the user, decided on the real app: the zoom text beside minus and plus, and the zoom and place a world opens at (proposed: 1 pixel per block at the spawn point).
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M6 T6 path session** (`plan.md`), after the user's go. The task list T6 to T13 is approved as a plan (decision 129), but each task needs its own go. T4 and T5 are done (decisions 131 to 136): `project` opens worlds and packs, renders and draws maps as jobs with progress and cancel, and saves and loads scene files.
+**M6 T7 map tiles** (`plan.md`), after the user's go. The task list T7 to T13 is approved as a plan (decision 129), but each task needs its own go. T4 to T6 are done (decisions 131 to 137): `project` opens worlds and packs, renders and draws maps as jobs with progress and cancel, and saves and loads scene files; `gpu::PathSession` renders in short batches.
 
-Check scripts, git-ignored, on the machine they were made on: `out/m6t5/scene.sh <exe> <name>` (seven views from options and from the saved file, and wrong files; under a minute); in `out/m6t4` `review.sh <commit> <name>` builds a commit in `../cr-base`, compares 86 commands with the baseline (`regress.sh`, `same.sh`), runs the full suite in parallel groups, clippy, fmt, deny and the manifests (8 to 11 minutes).
+Check scripts, git-ignored, on the machine they were made on: `out/m6t6/check.sh <exe> <name> [speed]` (view b and the town at 64 samples against `out/m6t5/final.exe`, the session bench, and three alternating speed runs; about a minute) and `out/m6t6/speed.sh` (longer speed runs); `out/m6t5/scene.sh <exe> <name>` (seven views from options and from the saved file, and wrong files; under a minute); in `out/m6t4` `review.sh <commit> <name>` builds a commit in `../cr-base`, compares 86 commands with the baseline (`regress.sh`, `same.sh`), runs the full suite in parallel groups, clippy, fmt, deny and the manifests (8 to 11 minutes).
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M6 tasks), docs/design.md,
-docs/research/m6-app.md, docs/research/m6-town-speed.md, docs/decisions.md (newest: 115 to 136), docs/method.md,
+docs/research/m6-app.md, docs/research/m6-town-speed.md, docs/decisions.md (newest: 115 to 137), docs/method.md,
 docs/architecture.md and docs/brief.md.
 
 State: M0 to M5 are built and accepted. The M6 plan (T1 to T13) is approved. T1 (the
 look, docs/design.md), T2 (wgpu 30), T3 and T3b (the town renders twice as fast), T4
-(crate project: worlds, render jobs, map jobs) and T5 (scene files) are done. Next is T6
-(path session).
+(crate project: worlds, render jobs, map jobs), T5 (scene files) and T6 (path session)
+are done. Next is T7 (map tiles).
 
 Wait for my go before each task.
 
@@ -291,3 +292,5 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M6 T5 serde update | `282b167` | `cargo deny` no longer warns; no output changed |
 | M6 T5 scene files | `c5f5aee`, `13c763b` | seven views byte-identical from options and from the saved file; 545 tests, 0 failed |
 | M6 T5 review | see `git log` | Decisions 135 and 136 |
+| M6 T6 path session | `d43d198` | 64 samples of view b and the town byte-identical; five ways of cutting batches bit-identical; longest timed batch 16.8 ms (bar 20); 553 tests, 0 failed |
+| M6 T6 review | see `git log` | Decision 137 |
