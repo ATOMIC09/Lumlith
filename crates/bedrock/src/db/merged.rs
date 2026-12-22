@@ -8,9 +8,10 @@ use rayon::prelude::*;
 use world::WorldError;
 
 use super::batch::read_batch;
+use super::block_cache::BlockCache;
 use super::logfile::read_records;
 use super::manifest::{Manifest, find_files};
-use super::table::{BlockHandle, Kind, Table, read_entry};
+use super::table::{BlockHandle, Kind, Table};
 
 /// Where a record is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +81,7 @@ pub struct Db {
     tables: Vec<PathBuf>,
     logs: Vec<Vec<LogOp>>,
     bad_batches: u64,
+    blocks: BlockCache,
 }
 
 /// What scanning one table gives.
@@ -135,6 +137,7 @@ impl Db {
             tables,
             logs,
             bad_batches,
+            blocks: BlockCache::default(),
         })
     }
 
@@ -218,18 +221,29 @@ impl Db {
     /// Reads the value stored at `entry`. The record found there must have
     /// the given key, and the entry's sequence and kind.
     pub fn value(&self, key: &[u8], entry: &Entry) -> Result<Vec<u8>, WorldError> {
+        self.with_value(key, entry, <[u8]>::to_vec)
+    }
+
+    /// Like [`Db::value`], but hands the value to `f` without copying it.
+    pub fn with_value<R>(
+        &self,
+        key: &[u8],
+        entry: &Entry,
+        f: impl FnOnce(&[u8]) -> R,
+    ) -> Result<R, WorldError> {
+        let block;
         let (user_key, sequence, kind, value) = match entry.loc {
             Location::Table {
                 file,
-                block,
+                block: handle,
                 entry: n,
             } => {
                 let path = self
                     .tables
                     .get(file as usize)
                     .ok_or_else(|| WorldError::Corrupt("entry names an unknown table".into()))?;
-                let r = read_entry(path, block, n)?;
-                (r.user_key, r.sequence, r.kind, r.value)
+                block = self.blocks.get(file, path, handle)?;
+                block.record(n)?
             }
             Location::Log { file, op } => {
                 let o = self
@@ -237,7 +251,7 @@ impl Db {
                     .get(file as usize)
                     .and_then(|l| l.get(op as usize))
                     .ok_or_else(|| WorldError::Corrupt("entry names an unknown log op".into()))?;
-                (o.key.clone(), o.sequence, o.kind, o.value.clone())
+                (&o.key[..], o.sequence, o.kind, &o.value[..])
             }
         };
         if user_key != key || sequence != entry.sequence || kind != entry.kind {
@@ -245,7 +259,7 @@ impl Db {
                 "record at the entry's location is not the one expected".into(),
             ));
         }
-        Ok(value)
+        Ok(f(value))
     }
 }
 

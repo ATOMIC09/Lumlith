@@ -16,12 +16,12 @@ const TRAILER_SIZE: usize = 5;
 /// A block that inflates to more than this is treated as damaged.
 const MAX_BLOCK_SIZE: u64 = 1 << 28;
 
-// Chunks are read one record at a time from many threads, and each read handles a whole block.
-// Allocating the block buffers and the inflater anew each time makes the process heap slower and
-// slower over the maps of one session, so each thread keeps its own.
+// Data blocks are read from many threads, and allocating the stored and inflated buffers and the
+// inflater anew each time makes the process heap slower and slower over the maps of one session,
+// so each thread keeps its own.
 thread_local! {
     static INFLATER: RefCell<Decompress> = RefCell::new(Decompress::new(true));
-    /// The stored and the inflated bytes of the block `read_entry` reads.
+    /// The stored and the inflated bytes of the block `read_block` reads.
     static SCRATCH: RefCell<(Vec<u8>, Vec<u8>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
@@ -273,9 +273,74 @@ fn decode_records(
     Ok(entry)
 }
 
-/// Reads one record again from its table file, given the block and entry
-/// number reported by `Table::scan`. Only that block is read from disk.
-pub fn read_entry(path: &Path, block: BlockHandle, entry: u32) -> Result<OwnedRecord, WorldError> {
+/// Where one record of a [`DataBlock`] lies.
+struct Slice {
+    /// The user key, in `DataBlock::keys`.
+    key: (u32, u32),
+    /// The value, in `DataBlock::data`.
+    value: (u32, u32),
+    sequence: u64,
+    kind: Kind,
+}
+
+/// One data block, decoded and checked, so that any of its records is found at once.
+pub struct DataBlock {
+    data: Vec<u8>,
+    /// The user keys of all records, one after another (stored keys share their starts).
+    keys: Vec<u8>,
+    records: Vec<Slice>,
+}
+
+impl DataBlock {
+    /// Checks a decoded data block and notes where its records are.
+    fn new(data: &[u8]) -> Result<DataBlock, WorldError> {
+        let mut keys = Vec::new();
+        let mut records = Vec::new();
+        // Offsets fit in u32: a block is below `MAX_BLOCK_SIZE`.
+        parse_block(data, |key, value| {
+            let (user_key, sequence, kind) = split_key(key)?;
+            let at = keys.len() as u32;
+            keys.extend_from_slice(user_key);
+            let from = (value.as_ptr() as usize - data.as_ptr() as usize) as u32;
+            records.push(Slice {
+                key: (at, keys.len() as u32),
+                value: (from, from + value.len() as u32),
+                sequence,
+                kind,
+            });
+            Ok(())
+        })?;
+        keys.shrink_to_fit();
+        records.shrink_to_fit();
+        Ok(DataBlock {
+            data: data.to_vec(),
+            keys,
+            records,
+        })
+    }
+
+    /// The record with number `entry`, as (user key, sequence, kind, value).
+    pub fn record(&self, entry: u32) -> Result<(&[u8], u64, Kind, &[u8]), WorldError> {
+        let r = self
+            .records
+            .get(entry as usize)
+            .ok_or_else(|| corrupt("entry number is past the end of the block"))?;
+        Ok((
+            &self.keys[r.key.0 as usize..r.key.1 as usize],
+            r.sequence,
+            r.kind,
+            &self.data[r.value.0 as usize..r.value.1 as usize],
+        ))
+    }
+
+    /// The bytes the block takes in memory.
+    pub fn size(&self) -> usize {
+        self.data.len() + self.keys.len() + self.records.len() * size_of::<Slice>()
+    }
+}
+
+/// Reads one data block of a table file, given the handle reported by `Table::scan`.
+pub fn read_block(path: &Path, block: BlockHandle) -> Result<DataBlock, WorldError> {
     let mut file = File::open(path)?;
     let file_len = file.metadata()?.len();
     let len = block
@@ -293,19 +358,20 @@ pub fn read_entry(path: &Path, block: BlockHandle, entry: u32) -> Result<OwnedRe
         // The length is inside the file, so it fits in memory and in usize.
         stored.resize(len as usize, 0);
         file.read_exact(stored)?;
-        let data = decode_block(stored, buf)?;
-        let mut found = None;
-        decode_records(data, |i, user_key, sequence, kind, value| {
-            if i == entry {
-                found = Some(OwnedRecord {
-                    user_key: user_key.to_vec(),
-                    sequence,
-                    kind,
-                    value: value.to_vec(),
-                });
-            }
-        })?;
-        found.ok_or_else(|| corrupt("entry number is past the end of the block"))
+        DataBlock::new(decode_block(stored, buf)?)
+    })
+}
+
+/// Reads one record again from its table file, given the block and entry
+/// number reported by `Table::scan`. Only that block is read from disk.
+pub fn read_entry(path: &Path, block: BlockHandle, entry: u32) -> Result<OwnedRecord, WorldError> {
+    let block = read_block(path, block)?;
+    let (user_key, sequence, kind, value) = block.record(entry)?;
+    Ok(OwnedRecord {
+        user_key: user_key.to_vec(),
+        sequence,
+        kind,
+        value: value.to_vec(),
     })
 }
 
