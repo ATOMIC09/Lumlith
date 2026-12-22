@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-22, M6 T4b done)
+## State (2026-12-22, M6 T4 done)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -100,19 +100,20 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 
 ## Next task
 
-**M6 T4c** (`plan.md`; crate `project`; T4a and T4b are done): `chunkray map` becomes a job in `project` with progress and cancel. The user gave the go for all three without stops between them (decision 129). After T4c: report and stop; T5 needs a new go. If a session ends in the middle, the task log below and `git log` show which of the three are done: go on with the next one.
+**M6 T5 scene files** (`plan.md`), after the user's go. The task list T5 to T13 is approved as a plan (decision 129), but the go so far covered T4 only. T4a, T4b and T4c are done (decisions 131 to 134): `project` opens worlds and packs, and renders and draws maps as jobs with progress and cancel.
+
+Check scripts of T4, in the git-ignored `out/m6t4` of the machine they were made on: `review.sh <commit> <name>` builds a commit in `../cr-base`, compares 86 commands with the baseline (`regress.sh`, `same.sh`), runs the full suite in parallel groups, clippy, fmt, deny and the manifests (8 to 11 minutes).
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M6 tasks), docs/design.md,
-docs/research/m6-app.md, docs/research/m6-town-speed.md, docs/decisions.md (newest: 115 to 132), docs/method.md,
+docs/research/m6-app.md, docs/research/m6-town-speed.md, docs/decisions.md (newest: 115 to 134), docs/method.md,
 docs/architecture.md and docs/brief.md.
 
 State: M0 to M5 are built and accepted. The M6 plan (T1 to T13) is approved. T1 (the
-look, docs/design.md), T2 (wgpu 30), T3 and T3b (the town renders twice as fast) are
-done. My go covers T4a, T4b and T4c (decision 129): continue with the first that is not
-in the task log, and stop after T4c.
+look, docs/design.md), T2 (wgpu 30), T3 and T3b (the town renders twice as fast) and T4
+(crate project: worlds, render jobs, map jobs) are done. Next is T5 (scene files).
 
-Wait for my go before each later task.
+Wait for my go before each task.
 
 For every coder task later:
 - Spawn the coder agent without showing me the prompt (decision 26).
@@ -283,3 +284,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M6 T4b part 1 progress and cancel | `5289800` | images identical, speed the same in alternating runs |
 | M6 T4b part 2 render jobs | `8d47233` | 86 commands byte-identical (times masked); 524 tests passed, 0 failed; a cancelled job leaves no file |
 | M6 T4b review | see `git log` | Decision 132 |
+| M6 T4c map jobs | `54bbaae` | 86 commands byte-identical (times masked); map times the same; 531 tests passed, 0 failed |
+| M6 T4b fix cancel test | `a11e61b` | the late return is the driver closing the device; 60 runs under full load, 0 failures |
+| M6 T4c review | see `git log` | Decisions 133 and 134 |
