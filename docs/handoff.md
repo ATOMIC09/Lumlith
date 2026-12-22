@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-22, M6 T7 done)
+## State (2026-12-22, M6 T8 done, paused by the user)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -97,24 +97,26 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M6 T3b done (decision 128): the tracing shaders run without it; town renders 1.9 to 2.0 times faster (11.4 to 11.8 M samples/s, CPU 5.7 M), images byte-identical on both GPUs. A new loop in `walk.wgsl`, `path.wgsl` or `albedo.wgsl` needs a `// Ends:` note above it that is true, or the card can hang.
 - M6 T6 done (decision 137): `gpu::PathSession` adds samples in batches of some rows, so the window can stay smooth; sums bit-identical however the batches are cut, longest timed batch 16.8 ms in the town. A shader change must keep the first lines of `main` in `path.wgsl` (`row0`), which the bench variants match.
 - M6 T7 done (decisions 138 and 139): map tiles of 512 x 512 pixels that line up with the regions, painted one region at a time (`gpu::MapPainter`), loaded in short steps and kept in a cache of 256 (`project::MapTiles`). `map --gpu --tiles` writes the same bytes as `map --gpu`. For T9: a step takes up to 0.3 s warm, and the first look at a part of a world is slow (about 0.3 s per region scanned).
+- M6 T8 done (decisions 140 to 144): `chunkray-app`, the window. A wall of the worlds' own pictures (the user found the mockup's list too plain); a world opens by click, Enter, a dropped folder or the command line; errors stand on the picture. An opened world shows only its top bar until T9. Start it with `cargo run --release -p gui`; `--script <file>` drives it (steps in `--help`).
+- Open: a graphics card kept busy by another program for many seconds can end the window (decision 144, for T11). Not proven: real drag and drop from the desktop, a world really open in the game, Linux and macOS.
 - Open for the user, decided on the real app: the zoom text beside minus and plus, and the zoom and place a world opens at (proposed: 1 pixel per block at the spawn point).
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M6 T8 window and world picker** (`plan.md`), after the user's go. The task list T8 to T13 is approved as a plan (decision 129), but each task needs its own go. T4 to T7 are done (decisions 131 to 139): `project` opens worlds and packs, renders and draws maps as jobs with progress and cancel, and saves and loads scene files; `gpu::PathSession` renders in short batches; `project::MapTiles` makes the tiles of a map view.
+**M6 T9 map view** (`plan.md`), after the user's go; the user paused the work after T8. The task list T9 to T13 is approved as a plan (decision 129), but each task needs its own go. T4 to T8 are done (decisions 131 to 144). The map goes into the opened world's screen (`crates/gui/src/opened.rs`), on the window's device, with the tiles as native textures (`Rgba8Unorm`, which the window library takes as they are). `project` opens worlds and packs, renders and draws maps as jobs with progress and cancel, and saves and loads scene files; `gpu::PathSession` renders in short batches; `project::MapTiles` makes the tiles of a map view.
 
 Check scripts, git-ignored, on the machine they were made on: `out/m6t7/check.sh <exe> <name>` (16 maps through tiles against `out/m6t6/t6.exe`, with times; under a minute) and `out/m6t7/extra.sh <exe>` (cold, warm and no cache, one thread, wrong options); `out/m6t6/check.sh <exe> <name> [speed]` (view b and the town at 64 samples against `out/m6t5/final.exe`, the session bench, and three alternating speed runs; about a minute) and `out/m6t6/speed.sh` (longer speed runs); `out/m6t5/scene.sh <exe> <name>` (seven views from options and from the saved file, and wrong files; under a minute); in `out/m6t4` `review.sh <commit> <name>` builds a commit in `../cr-base`, compares 86 commands with the baseline (`regress.sh`, `same.sh`), runs the full suite in parallel groups, clippy, fmt, deny and the manifests (8 to 11 minutes).
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M6 tasks), docs/design.md,
-docs/research/m6-app.md, docs/research/m6-town-speed.md, docs/decisions.md (newest: 115 to 139), docs/method.md,
+docs/research/m6-app.md, docs/research/m6-town-speed.md, docs/decisions.md (newest: 115 to 144), docs/method.md,
 docs/architecture.md and docs/brief.md.
 
 State: M0 to M5 are built and accepted. The M6 plan (T1 to T13) is approved. T1 (the
 look, docs/design.md), T2 (wgpu 30), T3 and T3b (the town renders twice as fast), T4
-(crate project: worlds, render jobs, map jobs), T5 (scene files), T6 (path session)
-and T7 (map tiles) are done. Next is T8 (window and world picker).
+(crate project: worlds, render jobs, map jobs), T5 (scene files), T6 (path session),
+T7 (map tiles) and T8 (window with the wall of worlds) are done. Next is T9 (map view).
 
 Wait for my go before each task.
 
@@ -298,3 +300,7 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M6 T7a tiles on the GPU | `c2b7e0b`, `414057d` | tiles joined equal `draw_map`, 0 bytes off at nine levels; longest paint 30 ms to 3 ms; 561 tests, 0 failed |
 | M6 T7b region store and tile cache | `d101f85` | 16 maps through tiles byte-identical; longest paint 1.5 ms; 568 tests, 0 failed |
 | M6 T7 review | see `git log` | Decisions 138 and 139 |
+| M6 T8a groundwork | `4e7c8cb` | jobs on an open device give the same bytes; 578 tests, 0 failed |
+| M6 T8b window and wall | `b244f10`, `0bedfe3` | 1 to 60 worlds without holes; names on screen after 0.7 s; 596 tests, 0 failed |
+| M6 T8c opening a world | `81456c9`, `cdf1f36`, `ed75e75` | big-town opens in 1.1 to 1.5 s with the window still drawing; 610 tests, 0 failed |
+| M6 T8 review | see `git log` | Decisions 140 to 144 |

@@ -292,8 +292,8 @@ Research: [research/m6-app.md](research/m6-app.md). New crates `project` (shared
    - Acceptance: sums after 64 samples equal today's bytes for view b and town view A, for two batch sizes; longest batch printed, bar 20 ms.
 9. **M6 T7 map tiles. Done (decisions 138 and 139).** 512 x 512 tiles drawn into textures, with the cache of 256.
    - Acceptance: tiles read back and joined equal `chunkray map` with 0 pixels off at 16 pixels per block, 1 pixel per block and 4 blocks per pixel, shaded and tinted; time per tile at all nine levels.
-10. **M6 T8 window and world picker.** Crate `gui`, one device shared by the window and its jobs (decision 134: `RenderJob` and `MapJob` take an open device), system font, scripted mode, the list of worlds (picture, name, date; decision 124), a dropped folder. Layout of `design.md`.
-    - Acceptance: a screenshot from the scripted mode; the user opens a world.
+10. **M6 T8 window and world picker. Done (decisions 140 to 144).** Crate `gui`, one device shared by the window and its jobs (decision 134: `RenderJob` and `MapJob` take an open device), system font, scripted mode, the wall of worlds (picture, name, date), a dropped folder. Layout of `design.md`.
+    - Acceptance: a screenshot from the scripted mode; the user opens a world (still to do by the user).
 11. **M6 T9 map view.** Pan, wheel zoom, dimension, height cut, block position under the pointer; worker loading.
     - Acceptance: a scripted pan and zoom over big-town with frame times (bar 16 ms, 95th percentile) and time to a full view, cold and warm; the final screenshot's map area equals `chunkray map`.
 12. **M6 T10 render box.** Drag, move and resize on the map, bottom and top height, size shown.
