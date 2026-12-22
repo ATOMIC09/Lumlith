@@ -106,6 +106,12 @@ impl<S, T: Copy> Shelf<S, T> {
         drawable.map(|(&place, _)| place)
     }
 
+    /// The places of the finished tiles, with a texture or without.
+    pub fn finished_places(&self) -> impl Iterator<Item = Place> + '_ {
+        let finished = self.tiles.iter().filter(|(_, h)| h.finished);
+        finished.map(|(&place, _)| place)
+    }
+
     /// Notes that a tile has been drawn.
     pub fn drawn(&mut self, place: Place) {
         self.clock += 1;
@@ -227,6 +233,9 @@ mod tests {
         shelf.put(place(1), None, true, |_| 3);
         assert!(shelf.finished(place(1)) && shelf.texture(place(1)).is_none());
         assert_eq!(shelf.places().collect::<Vec<_>>(), [place(0)]);
+        let mut finished: Vec<Place> = shelf.finished_places().collect();
+        finished.sort_unstable_by_key(|p| p.1);
+        assert_eq!(finished, [place(0), place(1)]);
     }
 
     #[test]

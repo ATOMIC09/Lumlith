@@ -344,12 +344,30 @@ impl MapScreen {
             painter.image(texture.id(), rect, uv, Color32::WHITE);
         }
         let previous = self.shelf.previous();
-        let order = draw_order(self.shelf.places(), self.of, previous, view, !complete, now);
-        for at in order {
-            if let Some(texture) = self.shelf.texture(at) {
-                let rect = place(view.tile_rect(at.1, now));
-                painter.image(texture, rect, uv, Color32::WHITE);
-                self.shelf.drawn(at);
+        let order = draw_order(
+            self.shelf.places(),
+            self.shelf.finished_places(),
+            self.of,
+            previous,
+            view,
+            !complete,
+            now,
+        );
+        for draw in order {
+            match draw {
+                Draw::Black(key) => {
+                    // A mesh has the same edges as the tile's picture.
+                    let mut black = egui::Mesh::default();
+                    black.add_colored_rect(place(view.tile_rect(key, now)), Color32::BLACK);
+                    painter.add(black);
+                }
+                Draw::Tile(at) => {
+                    if let Some(texture) = self.shelf.texture(at) {
+                        let rect = place(view.tile_rect(at.1, now));
+                        painter.image(texture, rect, uv, Color32::WHITE);
+                        self.shelf.drawn(at);
+                    }
+                }
             }
         }
 
@@ -623,40 +641,56 @@ fn shape_texture(
     Some((texture, shape.blocks))
 }
 
-/// The held tiles to draw, the bottom one first. While the view is unfinished they are led by
-/// those of the map before; while it is unfinished or gliding, then by those of other levels;
-/// each the farthest level first.
+/// One thing to draw of the tiles.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Draw {
+    /// Black where a finished tile lies, so that its empty pixels hide what is below.
+    Black(TileKey),
+    /// A held tile's picture.
+    Tile(Place),
+}
+
+/// What to draw of the held tiles, the bottom first. While the view is unfinished they are led
+/// by those of the map before; while it is unfinished or gliding, then by those of other
+/// levels; each the farthest level first. Then comes the black under each finished tile of the
+/// map at the view's level, and last the tiles of that level.
 fn draw_order(
     held: impl Iterator<Item = Place>,
+    finished: impl Iterator<Item = Place>,
     of: MapOf,
     previous: Option<MapOf>,
     view: &MapView,
     unfinished: bool,
     now: f64,
-) -> Vec<Place> {
+) -> Vec<Draw> {
     let index = |level| MapLevel::ALL.iter().position(|&l| l == level).unwrap_or(0);
     let [width, height] = view.size().map(f64::from);
     let previous = previous.filter(|p| p.dim == of.dim && *p != of);
-    let mut order: Vec<((u8, usize, TileKey), Place)> = held
-        .filter_map(|place| {
-            let (map, key) = place;
-            let [l, t, r, b] = view.tile_rect(key, now);
-            if r <= 0.0 || b <= 0.0 || l >= width || t >= height {
-                return None;
-            }
-            let far = index(key.level).abs_diff(index(view.level()));
-            let group = if map == of && far == 0 {
-                2
-            } else if (unfinished || view.moving(now)) && map == of {
-                1
-            } else if unfinished && Some(map) == previous {
-                0
-            } else {
-                return None;
-            };
-            Some(((group, usize::MAX - far, key), place))
-        })
-        .collect();
+    let seen = |key: TileKey| {
+        let [l, t, r, b] = view.tile_rect(key, now);
+        r > 0.0 && b > 0.0 && l < width && t < height
+    };
+    let black = finished
+        .filter(|&(map, key)| map == of && key.level == view.level() && seen(key))
+        .map(|(_, key)| ((2, 0, key), Draw::Black(key)));
+    let tiles = held.filter_map(|place| {
+        let (map, key) = place;
+        if !seen(key) {
+            return None;
+        }
+        let far = index(key.level).abs_diff(index(view.level()));
+        let group = if map == of && far == 0 {
+            3
+        } else if (unfinished || view.moving(now)) && map == of {
+            1
+        } else if unfinished && Some(map) == previous {
+            0
+        } else {
+            return None;
+        };
+        Some(((group, usize::MAX - far, key), Draw::Tile(place)))
+    });
+    let mut order: Vec<((u8, usize, TileKey), Draw)> = black.chain(tiles).collect();
     order.sort_unstable_by_key(|o| o.0);
     order.into_iter().map(|o| o.1).collect()
 }
@@ -757,22 +791,81 @@ mod tests {
             (before, key(4, 0)),
             (nether, key(4, 0)),
         ];
+        let tile = |i: usize| Draw::Tile(held[i]);
         let order = |previous, unfinished| {
-            draw_order(held.into_iter(), of, previous, &view, unfinished, 0.0)
+            let none = std::iter::empty();
+            draw_order(held.into_iter(), none, of, previous, &view, unfinished, 0.0)
         };
         assert_eq!(
             order(Some(before), true),
-            [held[4], held[2], held[1], held[0]]
+            [tile(4), tile(2), tile(1), tile(0)]
         );
-        assert_eq!(order(Some(nether), true), [held[2], held[1], held[0]]);
-        assert_eq!(order(Some(before), false), [held[0]]);
+        assert_eq!(order(Some(nether), true), [tile(2), tile(1), tile(0)]);
+        assert_eq!(order(Some(before), false), [tile(0)]);
 
         // While a zoom glides, the other levels lie underneath even when all is finished.
         let mut gliding = view.clone();
         gliding.zoom(-1, [50.0, 50.0], 0.0);
-        let glide = |now| draw_order(held.into_iter(), of, Some(before), &gliding, false, now);
-        assert_eq!(glide(0.06), [held[2], held[0], held[1]]);
-        assert_eq!(glide(1.0), [held[1]]);
+        let glide = |now| {
+            let none = std::iter::empty();
+            draw_order(
+                held.into_iter(),
+                none,
+                of,
+                Some(before),
+                &gliding,
+                false,
+                now,
+            )
+        };
+        assert_eq!(glide(0.06), [tile(2), tile(0), tile(1)]);
+        assert_eq!(glide(1.0), [tile(1)]);
+    }
+
+    #[test]
+    fn black_lies_under_the_finished_tiles_of_the_view_level() {
+        let view = MapView::new(MapLevel::ALL[4], [0, 0], [100, 100]);
+        let of = MapOf {
+            dim: Dimension::Overworld,
+            cut: None,
+        };
+        let before = MapOf { cut: Some(1), ..of };
+        let key = |level: usize, x| TileKey {
+            level: MapLevel::ALL[level],
+            x,
+            z: 0,
+        };
+        // A finished tile with a picture, an unfinished one and another level.
+        let held = [(of, key(4, -1)), (of, key(4, 0)), (of, key(5, 0))];
+        // Finished too: one without a picture, one off screen, one of the map before.
+        let finished = [
+            held[0],
+            held[2],
+            (of, TileKey { z: -1, ..key(4, 0) }),
+            (of, key(4, 50)),
+            (before, key(4, 0)),
+        ];
+        let order = draw_order(
+            held.into_iter(),
+            finished.into_iter(),
+            of,
+            None,
+            &view,
+            true,
+            0.0,
+        );
+        let mut black = [key(4, -1), TileKey { z: -1, ..key(4, 0) }];
+        black.sort_unstable();
+        assert_eq!(
+            order,
+            [
+                Draw::Tile(held[2]),
+                Draw::Black(black[0]),
+                Draw::Black(black[1]),
+                Draw::Tile(held[0]),
+                Draw::Tile(held[1]),
+            ]
+        );
     }
 
     #[test]

@@ -21,6 +21,8 @@ const WAIT_LIMIT: Duration = Duration::from_secs(60);
 const REPLY_LIMIT: Duration = Duration::from_secs(20);
 /// Frames in a row without change after which all is drawn.
 const CALM_FRAMES: u32 = 3;
+/// Frames the window is shown before the script goes on after `visible`.
+const SHOWN_FRAMES: u32 = 10;
 /// How long no step may finish before the program is stopped from outside its window.
 const STUCK_LIMIT: Duration = Duration::from_secs(90);
 
@@ -66,6 +68,8 @@ pub enum Step {
     Drop(Vec<PathBuf>),
     /// Gives the window the focus back.
     Focus,
+    /// Shows the window on the screen, so that its frame times are real.
+    Visible,
     /// Fails unless a drawn text contains this.
     Expect(String),
 }
@@ -134,6 +138,7 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "unhover" if rest.is_empty() => Some(Step::Unhover),
         "drop" => paths(rest).map(Step::Drop),
         "focus" if rest.is_empty() => Some(Step::Focus),
+        "visible" if rest.is_empty() => Some(Step::Visible),
         "expect" if !rest.is_empty() => Some(Step::Expect(rest.to_string())),
         _ => None,
     }
@@ -273,9 +278,12 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         }]
         .into(),
         Step::Focus => [events(vec![Event::WindowFocused(true)])].into(),
-        Step::Size(..) | Step::Wait | Step::Shot(_) | Step::Expect(_) | Step::Mark(_) => {
-            VecDeque::new()
-        }
+        Step::Size(..)
+        | Step::Wait
+        | Step::Shot(_)
+        | Step::Expect(_)
+        | Step::Mark(_)
+        | Step::Visible => VecDeque::new(),
     }
 }
 
@@ -287,6 +295,8 @@ pub struct Script {
     /// When the step in hand was begun.
     begun: Option<Instant>,
     calm: u32,
+    /// Frames since `visible` showed the window.
+    shown: u32,
     shot: Option<Receiver<Arc<egui::ColorImage>>>,
     done: Arc<AtomicUsize>,
     /// The frame and work times since the last mark.
@@ -317,6 +327,7 @@ impl Script {
             held: Vec::new(),
             begun: None,
             calm: 0,
+            shown: 0,
             shot: None,
             done,
             times: Vec::new(),
@@ -404,6 +415,17 @@ impl Script {
                     return Err(format!("the window stayed at {}x{}", size.x, size.y));
                 }
                 Ok(false)
+            }
+            Step::Visible => {
+                if first {
+                    self.shown = 0;
+                    // The window was made inactive, so showing it does not take the focus.
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos2(40.0, 40.0)));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                } else {
+                    self.shown += 1;
+                }
+                Ok(self.shown >= SHOWN_FRAMES)
             }
             Step::Wait if self.calm >= CALM_FRAMES => Ok(true),
             Step::Wait if spent > WAIT_LIMIT => {
@@ -510,7 +532,7 @@ mod tests {
 
     #[test]
     fn folder_steps() {
-        let text = "hover a b\nunhover\ndrop a | b\nfocus\nexpect Open in";
+        let text = "hover a b\nunhover\ndrop a | b\nfocus\nexpect Open in\nvisible";
         let steps: Vec<Step> = parse(text).unwrap().into_iter().map(|s| s.1).collect();
         let path = |p: &str| PathBuf::from(p);
         assert_eq!(
@@ -521,6 +543,7 @@ mod tests {
                 Step::Drop(vec![path("a"), path("b")]),
                 Step::Focus,
                 Step::Expect("Open in".to_string()),
+                Step::Visible,
             ]
         );
     }
@@ -616,6 +639,7 @@ mod tests {
             "drop a |",
             "unhover x",
             "focus x",
+            "visible x",
             "expect",
             "drag 1 2 3 4",
             "drag 1 2 3 4 0",

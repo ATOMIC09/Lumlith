@@ -11,6 +11,40 @@ const LENGTH: f32 = 128.0;
 /// Width of one of the position's slots.
 const SLOT: f32 = 100.0;
 
+/// Room left of the zoom group: the position's margin, its three slots and a gap.
+const POSITION: f32 = 16.0 + 3.0 * SLOT + 8.0;
+
+/// Where the zoom group goes, in points from the bar's left edge.
+#[derive(Debug, PartialEq)]
+struct Zoom {
+    /// The right edge of the minus button.
+    minus: f32,
+    /// The left end of the length line; `None` where the bar is too narrow for it and its text.
+    line: Option<f32>,
+    /// The left edge of the plus button.
+    plus: f32,
+}
+
+/// Places the zoom group in a bar `width` wide, with `room` for the length text.
+fn zoom_places(width: f32, ppp: f32, room: f32) -> Zoom {
+    let plus = width - 12.0 - 24.0;
+    let line = ((plus - 8.0) * ppp - LENGTH).floor() / ppp;
+    let minus = line - 8.0 - room - 8.0;
+    if minus - 24.0 < POSITION {
+        Zoom {
+            minus: plus - 8.0,
+            line: None,
+            plus,
+        }
+    } else {
+        Zoom {
+            minus,
+            line: Some(line),
+            plus,
+        }
+    }
+}
+
 /// The block under the pointer.
 pub struct Under {
     /// East.
@@ -67,39 +101,42 @@ pub fn status(
     let button =
         |right: f32| Rect::from_min_size(pos2(right - size.x, middle - size.y / 2.0), size);
     let last = MapLevel::ALL.len() - 1;
-    let plus = button(rect.right() - 12.0);
-    let closer = zoom_button(ui, plus, "plus", level != MapLevel::ALL[0]);
-
-    let start = ((plus.left() - 8.0) * ppp - LENGTH).floor() / ppp;
-    let length = LENGTH / ppp;
-    let thick = (1.6 * ppp).round().max(1.0) / ppp;
-    let y = (middle * ppp).round() / ppp;
-    let painter = ui.painter();
-    let bar = |min: Pos2, size| Rect::from_min_size(min, size);
-    painter.rect_filled(bar(pos2(start, y), vec2(length, thick)), 0.0, theme::TEXT);
-    for x in [start, start + length - thick] {
-        let tick = bar(pos2(x, y - 4.0), vec2(thick, 8.0 + thick));
-        painter.rect_filled(tick, 0.0, theme::TEXT);
-    }
-
     // The room of the longest text, so that the minus button stays where it is.
     let longest = length_text(MapLevel::ALL[last]);
-    let room = painter
+    let room = ui
+        .painter()
         .layout_no_wrap(longest, regular(14.0), theme::TEXT)
         .size()
         .x
         .ceil();
-    let text = length_text(level);
-    painter.text(
-        pos2(start - 8.0, middle),
-        Align2::RIGHT_CENTER,
-        &text,
-        regular(14.0),
-        theme::TEXT,
-    );
-    drawn.push(text);
+    let places = zoom_places(rect.width(), ppp, room);
+    let plus = button(rect.left() + places.plus + size.x);
+    let closer = zoom_button(ui, plus, "plus", level != MapLevel::ALL[0]);
 
-    let minus = button(start - 8.0 - room - 8.0);
+    if let Some(start) = places.line {
+        let start = rect.left() + start;
+        let length = LENGTH / ppp;
+        let thick = (1.6 * ppp).round().max(1.0) / ppp;
+        let y = (middle * ppp).round() / ppp;
+        let painter = ui.painter();
+        let bar = |min: Pos2, size| Rect::from_min_size(min, size);
+        painter.rect_filled(bar(pos2(start, y), vec2(length, thick)), 0.0, theme::TEXT);
+        for x in [start, start + length - thick] {
+            let tick = bar(pos2(x, y - 4.0), vec2(thick, 8.0 + thick));
+            painter.rect_filled(tick, 0.0, theme::TEXT);
+        }
+        let text = length_text(level);
+        painter.text(
+            pos2(start - 8.0, middle),
+            Align2::RIGHT_CENTER,
+            &text,
+            regular(14.0),
+            theme::TEXT,
+        );
+        drawn.push(text);
+    }
+
+    let minus = button(rect.left() + places.minus);
     let farther = zoom_button(ui, minus, "minus", level != MapLevel::ALL[last]);
     i32::from(closer) - i32::from(farther)
 }
@@ -148,6 +185,23 @@ fn stroke(painter: &egui::Painter, from: Pos2, to: Pos2, colour: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_narrow_bar_leaves_out_the_length() {
+        // About the width of the longest length text.
+        let room = 75.0;
+        for width in [479.0, 600.0] {
+            let narrow = zoom_places(width, 1.0, room);
+            assert_eq!(narrow.line, None);
+            assert_eq!(narrow.plus, width - 36.0);
+            assert_eq!(narrow.minus, narrow.plus - 8.0);
+            assert!(narrow.minus - 24.0 >= POSITION);
+        }
+        let wide = zoom_places(1279.0, 1.0, room);
+        assert_eq!(wide.plus, 1243.0);
+        assert_eq!(wide.line, Some(1107.0));
+        assert_eq!(wide.minus, 1016.0);
+    }
 
     #[test]
     fn says_the_length_at_every_level() {
