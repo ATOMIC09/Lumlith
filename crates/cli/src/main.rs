@@ -96,7 +96,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --fov <deg>           render: the vertical field of view, or the horizontal one with --hfov
   --ortho <blocks>      render: parallel rays; the image height spans this many blocks (--fov is ignored)
   --size <W>x<H>        render: the image size in pixels
-  --mode albedo|path    render: albedo is the texture colour of the first surface, no lighting; path is
+  --mode <mode>         render: albedo, path or quick; albedo is the texture colour of the first surface, no lighting; path is
                         sunlit diffuse surfaces with sky light, shadows and bounced light; quick (GPU only,
                         also with --scene) is one ray per pixel lit by the sun, sky and glow, without noise
   --depth <n>           render, path: bounces after the first hit (default 5)

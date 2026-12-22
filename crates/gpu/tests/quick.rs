@@ -1,0 +1,238 @@
+//! Quick light and the lamps of a region scene, against a box of the same cells.
+
+mod common;
+
+use std::collections::HashMap;
+
+use blocks::surface::{ColumnTint, TintColours};
+use common::{atlas, camera, scene_and_registry};
+use scene::Brick;
+use trace::{PathSettings, Tracer};
+
+const SIZE: [u32; 2] = [200, 150];
+
+/// Gives the bricks of a region, as `PreparedRegion::new` asks for them.
+type Bricks<'a> = &'a dyn Fn(usize, usize, usize, &mut [u16; 512]) -> Option<u16>;
+
+fn open_gpu() -> Option<gpu::Gpu> {
+    match gpu::Gpu::open(None) {
+        Ok(g) => Some(g),
+        Err(e) if e.contains("no GPU adapter") => {
+            eprintln!("skipped: {e}");
+            None
+        }
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// The test scene as one box of 16 cells a side, without column tints.
+fn boxed(device: &gpu::Gpu) -> gpu::GpuScene {
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    gpu::GpuScene::new(device, &tracer.pack().unwrap()).unwrap()
+}
+
+/// The same cells as regions: the test scene at the corner of the region (0, 0), and the region to
+/// the west with `west` cells of the lamp (the model of the scene's cell 7 1 1) at its east border.
+fn regions(device: &gpu::Gpu, west: usize) -> (gpu::RegionScene, gpu::PreparedRegion) {
+    let (scene, registry) = scene_and_registry();
+    let tints = TintColours::default();
+    let atlas = atlas();
+    let mut words = trace::model_words(&registry, scene.models(), &atlas, &tints);
+    // In a region scene a face names its image by number.
+    let mut images = Vec::new();
+    let mut numbers = HashMap::new();
+    for face in words.faces.chunks_mut(trace::FACE_WORDS) {
+        if face[0] == trace::NO_TEXTURE {
+            continue;
+        }
+        let [x, y, w, h] = [face[0], face[1], face[2], face[3]];
+        face[0] = *numbers.entry([x, y]).or_insert_with(|| {
+            let rows = (y..y + h).flat_map(|row| {
+                let at = ((row * atlas.width + x) * 4) as usize;
+                atlas.levels[0][at..at + w as usize * 4].iter().copied()
+            });
+            images.push(gpu::Image {
+                width: w,
+                height: h,
+                rgba: rows.collect(),
+            });
+            images.len() as u32 - 1
+        });
+        face[1] = 0;
+    }
+    let column = trace::column_words(&ColumnTint::of(&tints));
+    let lamp_at_7_1_1 = scene.cell(7, 1, 1);
+    let prepare = |pos, brick: Bricks<'_>| {
+        let mut region = gpu::PreparedRegion::new(pos, 2, 16, brick, |_, _| column);
+        region.find_lamps(|id| words.emits(usize::from(id) - 1));
+        region
+    };
+    let own = prepare([0, 0], &|bx, by, bz, ids| {
+        if bx >= 2 || bz >= 2 {
+            return Some(0);
+        }
+        match scene.brick(bx, by, bz) {
+            Brick::Empty => Some(0),
+            Brick::Uniform(id) => Some(id),
+            Brick::Stored(cells) => {
+                ids.copy_from_slice(cells);
+                None
+            }
+        }
+    });
+    let other = prepare([-1, 0], &|bx, by, bz, ids| {
+        if west == 0 || (bx, by, bz) != (63, 0, 0) {
+            return Some(0);
+        }
+        ids.fill(0);
+        // Cells x = 7 of the brick: the region's east border, a row above the floor.
+        for z in 0..west {
+            ids[(1 << 6) | (z << 3) | 7] = lamp_at_7_1_1;
+        }
+        None
+    });
+    let mut many = gpu::RegionScene::new(device, 0, 16, 1 << 20).unwrap();
+    // With the western region, the corner is at its corner. Without, it is the box's, so that
+    // both count in the same numbers and agree to the last bit.
+    many.set_origin([if west > 0 { -1 } else { 0 }, 0]);
+    many.add_models(&words, &images).unwrap();
+    many.add(&own).unwrap();
+    if west > 0 {
+        many.add(&other).unwrap();
+    }
+    (many, other)
+}
+
+/// A view from the south-west and above, with the whole box in front.
+fn view(corner: [i32; 3]) -> gpu::CameraParams {
+    let mut cam = camera([-9.0, 13.0, -9.0], -45.0, 30.0, None);
+    (cam.width, cam.height) = (SIZE[0], SIZE[1]);
+    gpu::CameraParams::new(&cam, corner)
+}
+
+fn at_time(ticks: f64) -> PathSettings {
+    PathSettings {
+        sun: trace::sun_at_time(ticks),
+        ..PathSettings::default()
+    }
+}
+
+fn sums(scene: &impl gpu::Traceable, cam: &gpu::CameraParams, path: &PathSettings) -> Vec<u32> {
+    let settings = trace::Settings {
+        samples: 8,
+        ..trace::Settings::default()
+    };
+    let out = gpu::render_path(scene, cam, &settings, path).unwrap();
+    out.sums.iter().map(|v| v.to_bits()).collect()
+}
+
+#[test]
+fn quick_light_is_the_same_twice_and_in_box_and_regions() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let one = boxed(&device);
+    let (many, _) = regions(&device, 0);
+    for time in [6000.0, 9000.0, 18000.0] {
+        let path = at_time(time);
+        let a = gpu::render_quick(&one, &view(one.box_min()), &path).unwrap();
+        let again = gpu::render_quick(&one, &view(one.box_min()), &path).unwrap();
+        assert!(a == again, "{time}: not the same twice");
+        let b = gpu::render_quick(&many, &view(many.corner()), &path).unwrap();
+        assert!(a == b, "{time}: box and regions differ");
+    }
+    // The texture of a window holds the same bytes.
+    let cam = view(one.box_min());
+    let mut image = gpu::ViewImage::new(&one, SIZE).unwrap();
+    image.draw_quick(&one, &cam, &at_time(9000.0)).unwrap();
+    image.draw_quick(&one, &cam, &at_time(9000.0)).unwrap();
+    let want = gpu::render_quick(&one, &cam, &at_time(9000.0)).unwrap();
+    let got = image.read().unwrap();
+    let rgb: Vec<u8> = got
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect();
+    assert!(rgb == want, "the texture differs");
+}
+
+/// sRGB byte to linear light.
+fn linear(v: u8) -> f64 {
+    let c = f64::from(v) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// The light quick light shows at a point of the box, seen from `eye`: the middle pixel of a view
+/// that looks at it, all channels added.
+fn light_at(one: &gpu::GpuScene, eye: [f64; 3], point: [f64; 3], path: &PathSettings) -> f64 {
+    let d: [f64; 3] = std::array::from_fn(|a| point[a] - eye[a]);
+    let yaw = (-d[0]).atan2(d[2]).to_degrees();
+    let pitch = (-d[1]).atan2(d[0].hypot(d[2])).to_degrees();
+    let mut cam = camera(eye, yaw, pitch, None);
+    (cam.width, cam.height) = (1, 1);
+    let cam = gpu::CameraParams::new(&cam, one.box_min());
+    let rgb = gpu::render_quick(one, &cam, path).unwrap();
+    rgb.iter().map(|&v| linear(v)).sum()
+}
+
+#[test]
+fn quick_light_has_lit_and_shadowed_faces_and_a_dark_night() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let one = boxed(&device);
+    let eye = [-6.0, 5.0, 10.5];
+    // Two points of the floor at the same place of their texture: one open, one under the block
+    // that floats above the cells 8 to 16.
+    let (open, under) = ([3.3, 1.0, 10.4], [10.3, 1.0, 10.4]);
+    let noon = at_time(6000.0);
+    let lit = light_at(&one, eye, open, &noon);
+    let shadowed = light_at(&one, eye, under, &noon);
+    assert!(shadowed > 0.0 && lit > 2.5 * shadowed, "{lit} {shadowed}");
+    let night = at_time(18000.0);
+    let dark = light_at(&one, eye, open, &night);
+    let dark_under = light_at(&one, eye, under, &night);
+    assert!(
+        dark == dark_under && dark < 0.1 * shadowed,
+        "{dark} {dark_under}"
+    );
+}
+
+#[test]
+fn lamps_of_regions_are_aimed_at_as_those_of_a_box() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let night = at_time(18000.0);
+    let one = boxed(&device);
+    let (mut many, _) = regions(&device, 0);
+    let cam = view(one.box_min());
+    let aimed = sums(&one, &cam, &night);
+    assert!(aimed == sums(&many, &view(many.corner()), &night), "aimed");
+    many.set_aimed_rays(false);
+    assert!(
+        aimed != sums(&many, &view(many.corner()), &night),
+        "no lamps aimed at"
+    );
+
+    // Lamps across the border of a region: they count, and leave no trace when they go.
+    let (mut many, west) = regions(&device, 4);
+    let cam = view(many.corner());
+    let with = sums(&many, &cam, &night);
+    assert!(many.remove(west.pos()));
+    let without = sums(&many, &cam, &night);
+    assert!(with != without);
+    many.add(&west).unwrap();
+    assert!(with == sums(&many, &cam, &night), "added back");
+    assert_eq!(many.stats().lamps, regions(&device, 4).0.stats().lamps);
+}
