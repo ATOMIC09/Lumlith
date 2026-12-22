@@ -9,7 +9,7 @@ use wgpu::util::DeviceExt;
 
 mod variants;
 pub use variants::{
-    VARIANTS, Variant, VariantTime, build_variant, run_variants, source_of, variant_sums,
+    Checks, VARIANTS, Variant, VariantTime, build_variant, run_variants, source_of, variant_sums,
 };
 
 use crate::albedo::{CameraParams, GpuScene, build_pipeline, limit_error};
@@ -506,7 +506,7 @@ impl Schedule {
         aim: 0.22,
         least: 0.15,
         most: 0.3,
-        rounds: 9,
+        rounds: 7,
     };
 }
 

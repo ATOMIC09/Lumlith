@@ -117,13 +117,14 @@ fn counts_table(text: &mut String, counts: &Counts) {
 
 fn variants_table(text: &mut String, rows: &[VariantTime]) {
     text.push_str(
-        "case\tsame_paths\tsums_equal\tsamples_per_batch\tmedian_ms\tmin_ms\tmax_ms\tratio\tratio_min\tratio_max\n",
+        "case\tbase\tsame_paths\tsums_equal\tsamples_per_batch\tmedian_ms\tmin_ms\tmax_ms\tratio\tratio_min\tratio_max\n",
     );
     for r in rows {
         let _ = writeln!(
             text,
-            "{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{:.3}",
+            "{}\t{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{:.3}",
             r.name,
+            r.base,
             r.same_paths,
             r.sums_equal,
             r.batch,

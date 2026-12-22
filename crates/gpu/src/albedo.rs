@@ -116,28 +116,26 @@ pub(crate) fn build_pipeline(
     label: &str,
     source: &str,
 ) -> Result<wgpu::ComputePipeline, String> {
-    build_pipeline_with(device, label, source, false)
+    build_pipeline_with(device, label, source, None)
 }
 
-/// Like [`build_pipeline`]; `unchecked` leaves out the shader's run-time checks (bench only).
+/// Like [`build_pipeline`]; `checks` sets the shader's run-time checks in place of the full set
+/// (bench only).
 pub(crate) fn build_pipeline_with(
     device: &wgpu::Device,
     label: &str,
     source: &str,
-    unchecked: bool,
+    checks: Option<wgpu::ShaderRuntimeChecks>,
 ) -> Result<wgpu::ComputePipeline, String> {
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let descriptor = wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     };
-    let module = if unchecked {
+    let module = match checks {
+        None => device.create_shader_module(descriptor),
         // SAFETY: the shader's indices come from our own tables and all its loops are bounded.
-        unsafe {
-            device.create_shader_module_trusted(descriptor, wgpu::ShaderRuntimeChecks::unchecked())
-        }
-    } else {
-        device.create_shader_module(descriptor)
+        Some(checks) => unsafe { device.create_shader_module_trusted(descriptor, checks) },
     };
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some(label),

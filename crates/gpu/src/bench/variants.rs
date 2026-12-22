@@ -16,14 +16,43 @@ use crate::path::{LightParams, light_params, render_path_batched};
 /// One set of `(find, replace)` pairs of [`variant_source`].
 type Changes = &'static [(&'static str, &'static str)];
 
+/// Which run-time checks a shader is built with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Checks {
+    /// All of them, as the production shader.
+    All,
+    /// All but the index bounds checks.
+    NoIndex,
+    /// All but the forced bounding of loops.
+    NoLoopBounds,
+    /// None.
+    Off,
+}
+
+impl Checks {
+    /// The checks to build with; `None` for all of them.
+    fn runtime(self) -> Option<wgpu::ShaderRuntimeChecks> {
+        let mut checks = wgpu::ShaderRuntimeChecks::checked();
+        match self {
+            Checks::All => return None,
+            Checks::NoIndex => checks.bounds_checks = false,
+            Checks::NoLoopBounds => checks.force_loop_bounding = false,
+            Checks::Off => checks = wgpu::ShaderRuntimeChecks::unchecked(),
+        }
+        Some(checks)
+    }
+}
+
 /// One shader variant.
 pub struct Variant {
     /// The name in the table.
     pub name: &'static str,
     /// The variant traces the same paths as the production shader, so it must give the same sums.
     pub same_paths: bool,
-    /// Built without the shader's run-time checks.
-    pub unchecked: bool,
+    /// The shader's run-time checks it is built with.
+    pub checks: Checks,
+    /// The case its time is divided by.
+    pub base: &'static str,
     /// The change sets, applied one after the other.
     pub changes: &'static [Changes],
 }
@@ -110,19 +139,6 @@ fn b_walk_once(o: vec3<f32>, d: vec3<f32>) -> Hit {
 ",
 )];
 
-const TWICE_CELL_READ: Changes = &[(
-    "        let id = brick_cell(entry, c - lo);\n",
-    "        let id = brick_cell(entry, c - lo);
-        // A uniform brick has no pool word.
-        if (entry & 0x80000000u) == 0u {
-            let local = c - lo;
-            let brick = entry - 1u;
-            let cell = u32((local.y << 6u) | (local.z << 3u) | local.x);
-            b_sink ^= pool_word(brick >> 17u, (brick & 0x1ffffu) * 256u + (cell >> 1u) + light.zero);
-        }
-",
-)];
-
 const FAR_CELL_READ: Changes = &[(
     "        let id = brick_cell(entry, c - lo);\n",
     "        let id = brick_cell(entry, c - lo);
@@ -149,48 +165,6 @@ const TWICE_NEIGHBOUR: Changes = &[(
                 if same {
 ",
 )];
-
-const TWICE_TEXEL: Changes = &[(
-    "        let s = colour(cand.face, part, cand.position, cell);\n",
-    "        let s = colour(cand.face, part, cand.position, cell);
-        let again = colour(cand.face + light.zero, part + light.zero, cand.position + vec2<f32>(f32(light.zero)), cell + vec3<i32>(i32(light.zero)));
-        b_sink ^= u32(again.ok) ^ again.rgb ^ bitcast<u32>(again.coverage) ^ bitcast<u32>(again.lum) ^ u32(again.fallback);
-        let aa = bitcast<vec3<u32>>(again.albedo);
-        b_sink ^= aa.x ^ aa.y ^ aa.z;
-",
-)];
-
-const TWICE_CANDIDATES: Changes = &[
-    (
-        "    if total <= 0.0 {\n        return 0.0;\n    }\n    // The emitter:",
-        "    b_sum_again(range, point);
-    if total <= 0.0 {
-        return 0.0;
-    }
-    // The emitter:",
-    ),
-    (
-        "    if total <= 0.0 {\n        return 0.0;\n    }\n    let e = list_emitter(at);",
-        "    b_sum_again(range, point);
-    if total <= 0.0 {
-        return 0.0;
-    }
-    let e = list_emitter(at);",
-    ),
-    (
-        "// `Tracer::aim_density`:",
-        "// The summing loop over the candidates once more.
-fn b_sum_again(range: vec2<u32>, point: vec3<f32>) {
-    var total = 0.0;
-    for (var k = range.x + light.zero; k < range.y + light.zero; k++) {
-        total += candidate_weight(list_emitter(k), point + vec3<f32>(f32(light.zero)));
-    }
-    b_sink ^= bitcast<u32>(total);
-}
-
-// `Tracer::aim_density`:",
-    ),
-];
 
 // ---- Group B: the same work done differently.
 
@@ -348,37 +322,66 @@ const fn variant(name: &'static str, same_paths: bool, changes: &'static [Change
     Variant {
         name,
         same_paths,
-        unchecked: false,
+        checks: Checks::All,
+        base: "base",
         changes,
     }
 }
 
-/// The variants: repeated work, then the same work done differently, then one cause removed.
+const fn checked_as(name: &'static str, checks: Checks) -> Variant {
+    Variant {
+        name,
+        same_paths: true,
+        checks,
+        base: "base",
+        changes: &[],
+    }
+}
+
+/// A variant without any check, timed against `no_checks`.
+const fn unchecked(name: &'static str, same_paths: bool, changes: &'static [Changes]) -> Variant {
+    Variant {
+        name,
+        same_paths,
+        checks: Checks::Off,
+        base: "no_checks",
+        changes,
+    }
+}
+
+/// The variants: repeated work, the same work done differently, one cause removed, checks left
+/// out, then changes on top of no checks.
 pub const VARIANTS: &[Variant] = &[
     variant("twice_all", true, &[HELPERS, TWICE_ALL]),
     variant("twice_bricks", true, &[HELPERS, TWICE_BRICKS]),
-    variant("twice_cell_read", true, &[HELPERS, TWICE_CELL_READ]),
     variant("far_cell_read", true, &[HELPERS, FAR_CELL_READ]),
     variant("twice_parts", true, &[HELPERS, TWICE_PARTS]),
     variant("twice_neighbour", true, &[HELPERS, TWICE_NEIGHBOUR]),
-    variant("twice_texel", true, &[HELPERS, TWICE_TEXEL]),
-    variant("twice_candidates", true, &[HELPERS, TWICE_CANDIDATES]),
-    Variant {
-        name: "no_checks",
-        same_paths: true,
-        unchecked: true,
-        changes: &[],
-    },
     variant("plain_dda", true, &[PLAIN_DDA]),
     variant("shuffled", true, &[SHUFFLED]),
     variant("tile_same_ray", false, &[TILE_SAME_RAY]),
     variant("tile_same_random", false, &[TILE_SAME_RANDOM]),
     variant("short_bounces", false, &[SHORT_BOUNCES]),
     variant("solid_cubes", false, &[SOLID_CUBES]),
+    checked_as("no_index_checks", Checks::NoIndex),
+    checked_as("no_loop_bounds", Checks::NoLoopBounds),
+    checked_as("no_checks", Checks::Off),
+    unchecked("no_checks_twice_parts", true, &[HELPERS, TWICE_PARTS]),
+    unchecked("no_checks_twice_bricks", true, &[HELPERS, TWICE_BRICKS]),
+    unchecked("no_checks_far_cell_read", true, &[HELPERS, FAR_CELL_READ]),
+    unchecked(
+        "no_checks_twice_neighbour",
+        true,
+        &[HELPERS, TWICE_NEIGHBOUR],
+    ),
+    unchecked("no_checks_plain_dda", true, &[PLAIN_DDA]),
+    unchecked("no_checks_shuffled", true, &[SHUFFLED]),
+    unchecked("no_checks_tile_same_ray", false, &[TILE_SAME_RAY]),
+    unchecked("no_checks_solid_cubes", false, &[SOLID_CUBES]),
 ];
 
-/// The variants timed again with depth 0 and no aimed rays.
-const DEPTH0: [&str; 4] = ["shuffled", "twice_parts", "twice_bricks", "solid_cubes"];
+/// The variants timed again with depth 0 and no aimed rays, against `base_d0`.
+const DEPTH0: [&str; 3] = ["shuffled", "no_checks", "solid_cubes"];
 
 /// The shader source of `variant`.
 pub fn source_of(variant: &Variant) -> Result<String, String> {
@@ -396,7 +399,7 @@ pub fn build_variant(scene: &GpuScene, variant: &Variant) -> Result<wgpu::Comput
         &scene.device,
         variant.name,
         &source_of(variant)?,
-        variant.unchecked,
+        variant.checks.runtime(),
     )
 }
 
@@ -447,6 +450,8 @@ pub fn variant_sums(
 pub struct VariantTime {
     /// The name of the case.
     pub name: String,
+    /// The case `ratio` is relative to.
+    pub base: String,
     /// The case traces the same paths as its base.
     pub same_paths: bool,
     /// Its sums equal those of the production render at the same depth and aim setting.
@@ -469,6 +474,7 @@ pub struct VariantTime {
 
 struct Case {
     name: String,
+    base: &'static str,
     same_paths: bool,
     /// Index into the pipelines; 0 is the production one.
     pipeline: usize,
@@ -516,18 +522,19 @@ pub fn run_variants(
     for v in VARIANTS {
         pipelines.push(build_variant(scene, v)?);
     }
-    let case = |name: &str, same_paths, pipeline, depth0| Case {
+    let case = |name: &str, base, same_paths, pipeline, depth0| Case {
         name: name.to_string(),
+        base,
         same_paths,
         pipeline,
         depth0,
     };
-    let mut cases = vec![case("base", true, 0, false)];
+    let mut cases = vec![case("base", "base", true, 0, false)];
     for (i, v) in VARIANTS.iter().enumerate() {
-        cases.push(case(v.name, v.same_paths, i + 1, false));
+        cases.push(case(v.name, v.base, v.same_paths, i + 1, false));
     }
-    cases.push(case("base_again", true, 0, false));
-    cases.push(case("base_d0", true, 0, true));
+    cases.push(case("base_again", "base", true, 0, false));
+    cases.push(case("base_d0", "base_d0", true, 0, true));
     for name in DEPTH0 {
         let i = VARIANTS
             .iter()
@@ -535,6 +542,7 @@ pub fn run_variants(
             .ok_or_else(|| format!("no variant {name}"))?;
         cases.push(case(
             &format!("{name}_d0"),
+            "base_d0",
             VARIANTS[i].same_paths,
             i + 1,
             true,
@@ -564,19 +572,15 @@ pub fn run_variants(
         .collect();
     let times = time_cases_with(scene, camera, seed, &timed, &Schedule::VARIANTS)?;
 
-    let base = |name: &str| {
-        times
-            .iter()
-            .find(|t| t.name == name)
-            .ok_or_else(|| format!("no case {name}"))
-    };
-    let (base_deep, base_flat) = (base("base")?, base("base_d0")?);
-    Ok(cases
+    cases
         .iter()
         .zip(&times)
         .zip(equal)
         .map(|((c, t), sums_equal)| {
-            let of = if c.depth0 { base_flat } else { base_deep };
+            let of = times
+                .iter()
+                .find(|b| b.name == c.base)
+                .ok_or_else(|| format!("no case {}", c.base))?;
             let mut ratios: Vec<f64> = t
                 .rounds
                 .iter()
@@ -584,8 +588,9 @@ pub fn run_variants(
                 .map(|(a, b)| a / b)
                 .collect();
             ratios.sort_by(f64::total_cmp);
-            VariantTime {
+            Ok(VariantTime {
                 name: c.name.clone(),
+                base: c.base.to_string(),
                 same_paths: c.same_paths,
                 sums_equal,
                 batch: t.batch,
@@ -595,7 +600,7 @@ pub fn run_variants(
                 ratio: median(&ratios),
                 ratio_min: ratios[0],
                 ratio_max: ratios[ratios.len() - 1],
-            }
+            })
         })
-        .collect())
+        .collect()
 }
