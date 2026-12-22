@@ -118,7 +118,8 @@ pub(crate) fn light_params(
 }
 
 /// Adds `settings.samples` samples of every pixel on the GPU, in batches whose size grows so that
-/// a dispatch takes about 0.15 s (never over 2 s). The sums do not depend on the batch size.
+/// a dispatch takes about 0.15 s (never over 2 s). The batch size changes neither the samples nor
+/// their order (see [`PathSession`] for when the sums are the same to the last bit).
 pub fn render_path(
     scene: &GpuScene,
     camera: &CameraParams,
@@ -191,8 +192,9 @@ pub fn render_path_watched(
 
 /// Like [`render_path_watched`] for a device that a window draws with too: a batch takes about
 /// [`WINDOW_TARGET_SECONDS`] when `in_use` says before it that the window is in use, else about
-/// 0.05 s, and the result is read in small pieces. The sums do not depend on either. Also gives
-/// the longest submission and wait of the batches made in use and of the pieces, in seconds.
+/// 0.05 s, and the result is read in small pieces. Neither changes the samples (see
+/// [`PathSession`]). Also gives the longest submission and wait of the batches made in use and of
+/// the pieces, in seconds.
 pub fn render_path_paced(
     scene: &GpuScene,
     camera: &CameraParams,

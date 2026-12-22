@@ -104,7 +104,13 @@ pub struct PathBatch {
 /// A path render on the GPU whose sums stay there between batches.
 ///
 /// It works in passes: a pass adds the same number of samples to every row, from the top down, in
-/// one or more batches. The sums do not depend on how the batches are cut.
+/// one or more batches. How the batches are cut does not change which samples a pixel gets, or
+/// their order.
+///
+/// The sums are the same to the last bit only while the GPU runs the same compiled code. Beside a
+/// window, a driver was seen to give two results for the same dispatch of the same pipeline on the
+/// same sums: most of the pixels that differ do so in the last places of the `f32` sum, and a few
+/// paths then take another turn.
 pub struct PathSession {
     device: wgpu::Device,
     queue: wgpu::Queue,
