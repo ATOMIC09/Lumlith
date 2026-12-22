@@ -10,6 +10,7 @@ use bedrock::tints::BiomeTints;
 use blocks::surface::TintColours;
 use blocks::{Context, ModelId, Registry};
 use map::{BiomeGrid, BiomeSource, Cached, IconCache, IconKind, MapModels, icon_key};
+use rayon::prelude::*;
 use scene::{CellModel, CellModels, CellRules};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -135,9 +136,10 @@ impl MapModels for BedrockMap<'_> {
             // An atlas of only the images these models use.
             let keys = atlas::models_image_keys(registry, models);
             let packed = atlas::build_atlas(self.stack, &keys);
+            let tints = &self.tints;
             return models
-                .iter()
-                .map(|&m| trace::make_icon(registry, &packed.atlas, &self.tints, m))
+                .par_iter()
+                .map(|&m| trace::make_icon(registry, &packed.atlas, tints, m))
                 .collect();
         };
         let (stack, hashes) = (self.stack, &mut self.image_hashes);
@@ -159,9 +161,16 @@ impl MapModels for BedrockMap<'_> {
         if !missing.is_empty() {
             // An atlas of only the images the models to make use.
             let packed = atlas::build_atlas(stack, &atlas::models_image_keys(registry, &missing));
-            for ((&m, &k), slot) in models.iter().zip(&keys).zip(&mut icons) {
+            // Made on all threads, then stored in the order of the models, so that the cache file
+            // does not depend on the threads.
+            let made: Vec<trace::Icon> = missing
+                .par_iter()
+                .map(|&m| trace::make_icon(registry, &packed.atlas, &self.tints, m))
+                .collect();
+            let mut made = made.into_iter();
+            for (&k, slot) in keys.iter().zip(&mut icons) {
                 if slot.is_none() {
-                    let icon = trace::make_icon(registry, &packed.atlas, &self.tints, m);
+                    let icon = made.next().expect("one per missing model");
                     cache.put(k, Cached::Plain(icon.clone()));
                     *slot = Some(icon);
                 }
@@ -185,11 +194,10 @@ impl MapModels for BedrockMap<'_> {
         let Some(cache) = self.icon_cache.as_mut() else {
             let keys = atlas::models_image_keys(registry, models);
             let packed = atlas::build_atlas(self.stack, &keys);
+            let tints = &self.tints;
             return models
-                .iter()
-                .map(|&m| {
-                    trace::make_split_icons(registry, &packed.atlas, &self.tints, m, &coverages)
-                })
+                .par_iter()
+                .map(|&m| trace::make_split_icons(registry, &packed.atlas, tints, m, &coverages))
                 .collect();
         };
         let (stack, hashes) = (self.stack, &mut self.image_hashes);
@@ -215,17 +223,17 @@ impl MapModels for BedrockMap<'_> {
             .collect();
         if !missing.is_empty() {
             let packed = atlas::build_atlas(stack, &atlas::models_image_keys(registry, &missing));
-            for ((&m, &k), slot) in models.iter().zip(&keys).zip(&mut icons) {
+            let tints = &self.tints;
+            let made: Vec<Vec<trace::SplitIcon>> = missing
+                .par_iter()
+                .map(|&m| trace::make_split_icons(registry, &packed.atlas, tints, m, &coverages))
+                .collect();
+            let mut made = made.into_iter();
+            for (&k, slot) in keys.iter().zip(&mut icons) {
                 if slot.is_none() {
-                    let made = trace::make_split_icons(
-                        registry,
-                        &packed.atlas,
-                        &self.tints,
-                        m,
-                        &coverages,
-                    );
-                    cache.put(k, Cached::Split(made.clone()));
-                    *slot = Some(made);
+                    let icon = made.next().expect("one per missing model");
+                    cache.put(k, Cached::Split(icon.clone()));
+                    *slot = Some(icon);
                 }
             }
         }
