@@ -75,8 +75,8 @@ The system's interface font (decision 120), regular and semibold.
 | Map, black where the world has nothing | The place to look around in |
 | Grey shape of the world, until its map is drawn over it | Tells land still being read from land that does not exist |
 | Accent line under the top bar, while parts in view are missing | Shows whether to wait: a cut that has not reached a roof yet looks like a finished map |
-| Back arrow; Map and Preview tabs (T11) | The only way between the screens |
-| Save scene (top bar, once there is a box) and where it was saved | Writes the scene file; the text helps to find it |
+| Back arrow; Map and Preview tabs, once there is a box | The only way between the screens |
+| Save scene (top bar, once there is a box; also on the preview) and where it was saved | Writes the scene file; the text helps to find it |
 | Draw box; "Drag on the map" while it waits | Starts a box; any other drag moves the map |
 | Box with eight handles and a grip | Resize and move; the map outside is darkened only while the box changes |
 | Two size labels on its edges | The size of what will be rendered, and where the largest is reached |
@@ -86,14 +86,21 @@ The system's interface font (decision 120), regular and semibold.
 | X, Y and Z under the pointer | Finds a place by its coordinates; Y tells the height to cut at |
 | Minus, length bar, plus | For those without a wheel; the bar shows how long 8 to 2048 blocks are on the screen, which gives the size of things. In a narrow window the bar is left out, the buttons stay |
 
-**Preview.** The image keeps the output's shape; the queue sits in the side column.
+**Preview.** The picture keeps the output's shape, as large as it fits; the controls of the render sit in the side column.
 
 | Part | Reason |
 | --- | --- |
+| "Loading the box" and the accent line under the top bar | Shows that and how long to wait |
+| "Drag to look, W A S D to move, Space and Shift for up and down", until a movement key was used once | The keys cannot be guessed |
+| "Speed: 40 blocks per second", for a moment after the wheel | Shows what the wheel did |
 | Time of day strip and clock | Sets the sun; the colours show where night starts |
-| Image size, samples per pixel | What the render needs |
+| Size, Samples | What the render needs |
+| "About 8 s to render" | The user lowers size or samples when it is too long |
 | Add to queue | Starts or queues the render |
-| Queue row: picture (112 x 63), state | Tells the renders apart |
+| Queue row: picture (112 x 63), state, size and samples | Tells the renders apart |
 | Progress bar with samples, on the running row only | Shows whether to wait |
 | Open; cancel; up and down | The actions of a done, a running or a waiting render |
-| Samples so far, "Paused while a render runs" | Says how settled the preview is and why it stopped |
+| "Samples 64 of 256", or "Paused while a render runs" | Says how settled the preview is and why it stopped |
+| Show whole box, once the camera was moved | The way back when lost |
+
+**On every screen.** "The graphics card was reset. A running render starts again.", for 8 seconds: the window has just opened again by itself. "Renders are not finished. Close anyway?": hours of work would be lost by a click.
