@@ -106,9 +106,9 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - Open for the user, decided on the real app: the length bar in place of the zoom text, and the zoom and place a world opens at (now 1 pixel per block at the spawn point).
 - The remote `origin` is set; the user pushes.
 
-## Night run (planned 2026-12-23, starts when the user says to go on)
+## Night run (approved by the user 2026-12-23, starts after the compaction)
 
-The user wants more than one milestone done in one night, in two usage windows of 5 hours. Order: M6 T11, T12, T13, M6 proof, S1, then M7 from T1 on (`plan.md`). The user's word to go on after reading this plan is the go for the whole list, without stops between tasks and with M7 before M6 is accepted.
+The user wants more than one milestone done in one night, in two usage windows of 5 hours. Order: M6 T11, T12, T13, M6 proof, S1, then M7 from T1 on (`plan.md`). **The user approved this plan** ("I approved this plan", 2026-12-23) after reading it in full: that is the go for the whole list, without stops between tasks and with M7 before M6 is accepted. Do not ask for a go again. First step after the compaction: set the timer, then M6 T11a.
 
 - Every task as before: small coder tasks, own review, checks repeated by the main session, screenshots looked at, full test suite, manifests, decisions, handoff, commit; `main` moves only to finished, tested work. Never push.
 - A bar missed after two follow-ups: write down the evidence, go on with the next task that does not depend on it.
