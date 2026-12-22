@@ -1,0 +1,417 @@
+//! Drawing a 2D map as a job.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use bedrock::tints::BiomeTints;
+use blocks::Registry;
+use blocks::surface::TintColours;
+use map::{FlatMap, FlatRequest, MapModels, RegionCache, ScanStart};
+use trace::{Image, Watch};
+use world::{Dimension, WorldSource};
+
+use crate::map_png::write_png_rgba;
+use crate::{BedrockMap, Device, Error, JobState, OpenWorld, Packs, Stage, other};
+
+/// The largest image drawn, in pixels.
+const MAX_PIXELS: u64 = 400_000_000;
+
+/// Where each column scan starts: at `top` when given, else under the roof in the nether and at
+/// the top of the column elsewhere.
+pub fn scan_start(dim: Dimension, top: Option<i32>) -> ScanStart {
+    match (top, dim) {
+        (Some(y), _) => ScanStart::Cut(y),
+        (None, Dimension::Nether) => ScanStart::UnderRoof,
+        (None, _) => ScanStart::Top,
+    }
+}
+
+/// The sun and water of a shaded map.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MapShade {
+    /// Compass degrees: 0 north, 90 east.
+    pub azimuth: f64,
+    /// Degrees above the horizon, above 0 and at most 90.
+    pub altitude: f64,
+    /// Darken water by its depth.
+    pub water_depth: bool,
+}
+
+/// One map of a world.
+#[derive(Clone, Debug)]
+pub struct MapJob {
+    /// The dimension.
+    pub dim: Dimension,
+    /// Where each column scan starts.
+    pub start: ScanStart,
+    /// The block area `[x0, z0, x1, z1]`, max exclusive; `None` for the whole dimension.
+    pub area: Option<[i32; 4]>,
+    /// Blocks per pixel along each side: 1, 2, 4, 8 or 16.
+    pub blocks_per_pixel: usize,
+    /// Pixels per block along each side: 1, 2, 4, 8 or 16; above 1 only with one block per pixel.
+    pub pixels_per_block: usize,
+    /// `None` for the plain map.
+    pub shade: Option<MapShade>,
+    /// One flat colour per biome id; not with shading, textures or the GPU.
+    pub biome_colours: bool,
+    /// What empty columns are drawn as.
+    pub empty: map::Empty,
+    /// Tint each column from the world's biomes, where it has any; otherwise every column takes
+    /// `tint_colours`.
+    pub column_tints: bool,
+    /// The tint colours used where no column tint applies.
+    pub tint_colours: TintColours,
+    /// Where the cache files go; `None` for no cache.
+    pub cache_dir: Option<PathBuf>,
+    /// The CPU threads; `None` for all cores.
+    pub threads: Option<usize>,
+    /// CPU or GPU.
+    pub device: Device,
+}
+
+/// What a GPU draw of a map used and took.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapGpuStats {
+    /// The adapter's name.
+    pub adapter: String,
+    /// Regions uploaded.
+    pub regions: usize,
+    /// Distinct looks of the regions.
+    pub looks: usize,
+    /// Bytes of the look buffer.
+    pub look_bytes: u64,
+    /// Bytes of tint data per region; `None` without column tints.
+    pub tint_bytes_per_region: Option<u64>,
+    /// Time to make and fill the GPU buffers.
+    pub upload: Duration,
+    /// Time to draw and read the image back.
+    pub draw: Duration,
+}
+
+/// A drawn map and what it took.
+#[derive(Clone, Debug)]
+pub struct MapDrawing {
+    /// Width, height and colours.
+    pub image: Image,
+    /// One alpha byte per pixel when empty columns are transparent; empty otherwise.
+    pub alpha: Vec<u8>,
+    /// The block area drawn.
+    pub area: [i32; 4],
+    /// Regions drawn.
+    pub regions: usize,
+    /// Of them, scanned.
+    pub scanned: usize,
+    /// Of them, loaded from the cache.
+    pub loaded: usize,
+    /// Region cache files read.
+    pub reads: u64,
+    /// Icons found in the icon cache (0 without a cache).
+    pub icons_cached: usize,
+    /// Icons made and put in the icon cache (0 without a cache).
+    pub icons_made: usize,
+    /// Chunks the drawn regions have.
+    pub chunks: u64,
+    /// Bytes of the cache files of the drawn regions.
+    pub cache_bytes: u64,
+    /// Non-missing columns of the drawn regions.
+    pub columns: u64,
+    /// Columns of the area that are empty.
+    pub empty_columns: u64,
+    /// Columns of the area with a layer whose icon has a fallback face.
+    pub fallback_columns: u64,
+    /// Columns of the area with a tilted layer.
+    pub tilted_columns: u64,
+    /// The checksums of the regions' columns, folded in region order.
+    pub columns_checksum: u64,
+    /// With biome colours: the columns of the area per biome id, most first; empty otherwise.
+    pub biome_columns: Vec<(u16, u64)>,
+    /// Time of the scans.
+    pub scan: Duration,
+    /// Time of cache reads.
+    pub load: Duration,
+    /// Time to resolve cached palettes and make their icons.
+    pub resolve: Duration,
+    /// Time to draw; on the GPU, upload and draw.
+    pub draw: Duration,
+    /// Time to get the heights for shading.
+    pub shade: Duration,
+    /// Set for a GPU draw.
+    pub gpu: Option<MapGpuStats>,
+}
+
+impl MapDrawing {
+    /// Writes the image as a PNG, RGBA when it has alpha; the file is complete or not written.
+    pub fn write_png(&self, path: &Path) -> Result<(), Error> {
+        if self.alpha.is_empty() {
+            trace::write_png(path, &self.image)
+        } else {
+            write_png_rgba(path, &self.image, &self.alpha)
+        }
+        .map_err(Error::Other)
+    }
+}
+
+/// The colours of a biome as the GPU scene takes them.
+fn biome_colours(t: &TintColours) -> gpu::BiomeColours {
+    gpu::BiomeColours {
+        grass: t.grass,
+        foliage: t.foliage,
+        dry_foliage: t.dry_foliage,
+        water: t.water,
+        water_coverage: t.water_coverage,
+    }
+}
+
+/// Adds a loaded region to the GPU scene.
+fn add_region(
+    scene: &mut gpu::MapScene,
+    tinted: bool,
+    loaded: &map::LoadedRegion<'_>,
+    models: &dyn MapModels,
+) -> Result<(), String> {
+    if tinted {
+        // The GPU blends the tints from the biome ids and their colours.
+        scene.set_default_colours(biome_colours(&models.default_colours()));
+        let ids = map::region_biome_ids(loaded.columns.region, loaded.biome_ids);
+        let colours = |id: u16| models.biome_colours(id).map(|c| biome_colours(&c));
+        return scene.add_tinted_region(
+            loaded.columns,
+            loaded.looks,
+            loaded.grid,
+            &gpu::TintInput {
+                ids: &ids,
+                colours: &colours,
+            },
+        );
+    }
+    match loaded.grid {
+        Some(grid) => scene.add_shaded_region(loaded.columns, loaded.looks, grid),
+        None => scene.add_region(loaded.columns, loaded.looks),
+    }
+}
+
+impl MapJob {
+    /// Draws the map; `None` when cancelled. Region cache files and icons made before a cancel
+    /// are kept.
+    ///
+    /// `biome_tints` has the colours of the world's biomes, used with `column_tints`.
+    pub fn draw(
+        &self,
+        opened: &OpenWorld,
+        packs: &Packs,
+        biome_tints: &BiomeTints,
+        state: &JobState,
+    ) -> Result<Option<MapDrawing>, Error> {
+        self.check_scale()?;
+        if state.cancelled() {
+            return Ok(None);
+        }
+        state.set_stage(Stage::Regions);
+        let source = opened.source();
+        let area = self.resolve_area(source)?;
+        self.check_size(area)?;
+        // A source without a stamp cannot say when its data changed: no cache.
+        let cache = match (&self.cache_dir, source.stamp()) {
+            (Some(dir), Some(stamp)) => Some(RegionCache::new(dir.clone(), stamp, self.start)),
+            _ => None,
+        };
+        let biomes = opened.biomes();
+        let biomes = biomes.as_ref().map(|b| b as &dyn map::BiomeSource);
+        let request = FlatRequest {
+            dim: self.dim,
+            start: self.start,
+            area,
+            blocks_per_pixel: self.blocks_per_pixel,
+            pixels_per_block: self.pixels_per_block,
+            shade: self.shade.map(|s| map::ShadeOptions {
+                sun: trace::sun_at_angles(s.azimuth, s.altitude),
+                water_depth: s.water_depth,
+            }),
+            biome_colours: self.biome_colours,
+            column_tints: self.column_tints && biomes.is_some(),
+            empty: self.empty,
+        };
+        let on_gpu = matches!(self.device, Device::Gpu { .. });
+        let stack = packs.stack();
+        let (drawn, (scene, scene_error), saved, (icons_cached, icons_made)) =
+            map::with_threads(self.threads, || {
+                let mut registry = Registry::new();
+                let mut models = BedrockMap::new(stack, &mut registry, self.tint_colours, biomes);
+                if self.column_tints {
+                    models = models.with_biome_tints(biome_tints);
+                }
+                // The icons are kept beside the region cache, when there is one.
+                if let (Some(dir), Some(_)) = (&self.cache_dir, &cache) {
+                    models = models.with_icon_cache(dir.join("icons.bin"));
+                }
+                let mut scene = gpu::MapScene::new();
+                let mut scene_error = None;
+                let drawn = if on_gpu {
+                    // The regions are loaded in the CPU's order and handed to the GPU scene.
+                    map::load_flat_regions_watched(
+                        source,
+                        &request,
+                        &mut models,
+                        cache.as_ref(),
+                        &mut |loaded, models| {
+                            if scene_error.is_none() {
+                                scene_error =
+                                    add_region(&mut scene, request.column_tints, loaded, models)
+                                        .err();
+                            }
+                        },
+                        state,
+                    )
+                } else {
+                    map::draw_flat_watched(source, &request, &mut models, cache.as_ref(), state)
+                };
+                let saved = models.save_icons();
+                (drawn, (scene, scene_error), saved, models.icon_counts())
+            })
+            .map_err(Error::Other)?;
+        saved.map_err(|e| Error::Other(format!("icon cache: {e}")))?;
+        let Some(mut map) = drawn.map_err(other)? else {
+            return Ok(None);
+        };
+        if state.cancelled() {
+            return Ok(None);
+        }
+        let mut gpu_stats = None;
+        if let Device::Gpu { adapter } = &self.device {
+            if let Some(e) = scene_error {
+                return Err(Error::Other(e));
+            }
+            state.set_stage(Stage::Drawing);
+            let device = gpu::Gpu::open(adapter.as_deref()).map_err(Error::Other)?;
+            if state.cancelled() {
+                return Ok(None);
+            }
+            let image = gpu::draw_map(
+                &device,
+                &gpu::MapRequest {
+                    area,
+                    blocks_per_pixel: self.blocks_per_pixel,
+                    pixels_per_block: self.pixels_per_block,
+                    empty: self.empty,
+                    shade: request.shade,
+                },
+                &scene,
+            )
+            .map_err(Error::Other)?;
+            gpu_stats = Some(MapGpuStats {
+                adapter: device.adapter.get_info().name,
+                regions: scene.regions(),
+                looks: scene.looks(),
+                look_bytes: image.look_bytes,
+                tint_bytes_per_region: request
+                    .column_tints
+                    .then(|| image.tint_bytes / scene.regions().max(1) as u64),
+                upload: image.upload,
+                draw: image.draw,
+            });
+            map.draw = image.upload + image.draw;
+            map.width = image.width;
+            map.height = image.height;
+            map.rgb = image.rgb;
+            map.alpha = image.alpha;
+        }
+        Ok(Some(drawing(
+            map,
+            area,
+            (icons_cached, icons_made),
+            gpu_stats,
+        )))
+    }
+
+    /// Refuses a scale that cannot be drawn.
+    fn check_scale(&self) -> Result<(), Error> {
+        let (n, p) = (self.blocks_per_pixel, self.pixels_per_block);
+        if ![1, 2, 4, 8, 16].contains(&n) || ![1, 2, 4, 8, 16].contains(&p) || (n > 1 && p > 1) {
+            return Err(Error::Other(
+                "blocks per pixel and pixels per block must be 1, 2, 4, 8 or 16, and not both above 1"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The area asked for, or the one of the whole dimension.
+    fn resolve_area(&self, source: &dyn WorldSource) -> Result<[i32; 4], Error> {
+        let area = match self.area {
+            Some(a) => a,
+            None => {
+                let b = source
+                    .bounds(self.dim)
+                    .map_err(other)?
+                    .ok_or_else(|| Error::Other("the dimension has no chunks".to_string()))?;
+                [
+                    b.min.x * 16,
+                    b.min.z * 16,
+                    (b.max.x + 1) * 16,
+                    (b.max.z + 1) * 16,
+                ]
+            }
+        };
+        if area[2] <= area[0] || area[3] <= area[1] {
+            return Err(Error::Other(
+                "the area must have x1 > x0 and z1 > z0".to_string(),
+            ));
+        }
+        Ok(area)
+    }
+
+    /// Refuses an image above the pixel limit.
+    fn check_size(&self, area: [i32; 4]) -> Result<(), Error> {
+        let (w, h) = (
+            (area[2] - area[0]) as u64 * self.pixels_per_block as u64,
+            (area[3] - area[1]) as u64 * self.pixels_per_block as u64,
+        );
+        let n = self.blocks_per_pixel as u64;
+        let pixels = w.div_ceil(n) * h.div_ceil(n);
+        if pixels > MAX_PIXELS {
+            return Err(Error::ImageTooLarge {
+                pixels,
+                limit: MAX_PIXELS,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// The drawing of a finished map.
+fn drawing(
+    map: FlatMap,
+    area: [i32; 4],
+    (icons_cached, icons_made): (usize, usize),
+    gpu: Option<MapGpuStats>,
+) -> MapDrawing {
+    MapDrawing {
+        image: Image {
+            width: map.width as u32,
+            height: map.height as u32,
+            rgb: map.rgb,
+        },
+        alpha: map.alpha,
+        area,
+        regions: map.regions,
+        scanned: map.scanned,
+        loaded: map.loaded,
+        reads: map.reads,
+        icons_cached,
+        icons_made,
+        chunks: map.chunks,
+        cache_bytes: map.cache_bytes,
+        columns: map.columns,
+        empty_columns: map.empty_columns,
+        fallback_columns: map.fallback_columns,
+        tilted_columns: map.tilted_columns,
+        columns_checksum: map.columns_checksum,
+        biome_columns: map.biome_columns,
+        scan: map.scan,
+        load: map.load,
+        resolve: map.resolve,
+        draw: map.draw,
+        shade: map.shade,
+        gpu,
+    }
+}

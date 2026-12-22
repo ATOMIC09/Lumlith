@@ -7,9 +7,8 @@ use bedrock::packs::PackStack;
 use blocks::Registry;
 use blocks::surface::TintColours;
 use map::{BiomeSource, ClassTable, REGION_BLOCKS, RegionColumns, ScanStats};
+use project::BedrockMap;
 use world::{Dimension, RegionPos, WorldSource};
-
-use crate::map_models::BedrockMap;
 
 /// What to scan.
 pub struct Request {

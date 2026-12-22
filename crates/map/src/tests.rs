@@ -896,3 +896,101 @@ fn a_zoomed_out_pixel_leaves_empty_columns_out_of_the_mean() {
     assert_eq!(grey[(w + 6) * 3..(w + 6) * 3 + 3], [64, 64, 64]);
     assert_eq!(grey[(w + 12) * 3..(w + 12) * 3 + 3], [64, 64, 64]);
 }
+
+/// A stone floor in each of the listed chunks of the overworld.
+struct Floors(Vec<ChunkPos>);
+
+impl WorldSource for Floors {
+    fn dimensions(&self) -> Vec<Dimension> {
+        vec![Dimension::Overworld]
+    }
+
+    fn chunks(&self, _: Dimension) -> Result<Vec<ChunkPos>, WorldError> {
+        Ok(self.0.clone())
+    }
+
+    fn read_chunk(&self, dim: Dimension, pos: ChunkPos) -> Result<Option<Chunk>, WorldError> {
+        if !self.0.contains(&pos) {
+            return Ok(None);
+        }
+        let mut floor = Blocks::default();
+        for z in 0..16 {
+            for x in 0..16 {
+                floor.put(x, 5, z, "stone");
+            }
+        }
+        let chunk = floor.read_chunk(dim, ChunkPos { x: 0, z: 0 })?;
+        Ok(chunk.map(|c| Chunk { pos, ..c }))
+    }
+
+    fn bounds(&self, _: Dimension) -> Result<Option<Bounds>, WorldError> {
+        Ok(None)
+    }
+}
+
+/// Records the progress; with `cancel`, cancels once there was a progress call.
+#[derive(Default)]
+struct Recorder {
+    calls: std::sync::Mutex<Vec<(u64, u64)>>,
+    cancel: bool,
+}
+
+impl trace::Watch for Recorder {
+    fn progress(&self, done: u64, total: u64) {
+        self.calls.lock().unwrap().push((done, total));
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel && !self.calls.lock().unwrap().is_empty()
+    }
+}
+
+#[test]
+fn a_watched_map_is_the_same_map_and_can_be_cancelled() {
+    // Chunks in two regions of the area and one region east of it.
+    let w = Floors([0, 32, 64].map(|x| ChunkPos { x, z: 0 }).to_vec());
+    let shade = crate::ShadeOptions {
+        sun: sun(270.0, 45.0),
+        water_depth: true,
+    };
+    for (shade, column_tints, biome_colours) in [
+        (None, false, false),
+        (Some(shade), false, false),
+        (None, true, false),
+        (Some(shade), true, false),
+        (None, false, true),
+    ] {
+        let request = crate::FlatRequest {
+            dim: Dimension::Overworld,
+            area: [0, 0, 1024, 16],
+            blocks_per_pixel: 1,
+            pixels_per_block: 1,
+            shade,
+            biome_colours,
+            column_tints,
+            start: crate::ScanStart::Top,
+            empty: crate::Empty::Sky,
+        };
+        let plain = crate::draw_flat(&w, &request, &mut TestModels::new(), None).unwrap();
+        let watch = Recorder::default();
+        let watched = crate::draw_flat_watched(&w, &request, &mut TestModels::new(), None, &watch)
+            .unwrap()
+            .unwrap();
+        assert_eq!(watched.rgb, plain.rgb);
+        assert_eq!(watched.columns_checksum, plain.columns_checksum);
+        let calls = watch.calls.into_inner().unwrap();
+        let total = calls[0].1;
+        assert!(total >= 2);
+        assert!(calls.windows(2).all(|c| c[0].0 <= c[1].0), "{calls:?}");
+        assert!(calls.iter().all(|c| c.1 == total), "{calls:?}");
+        assert_eq!(calls.last(), Some(&(total, total)));
+
+        let watch = Recorder {
+            cancel: true,
+            ..Recorder::default()
+        };
+        let drawn =
+            crate::draw_flat_watched(&w, &request, &mut TestModels::new(), None, &watch).unwrap();
+        assert!(drawn.is_none());
+    }
+}

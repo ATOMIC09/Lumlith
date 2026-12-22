@@ -865,6 +865,7 @@ dependencies = [
  "bedrock",
  "blocks",
  "gpu",
+ "map",
  "scene",
  "trace",
  "world",

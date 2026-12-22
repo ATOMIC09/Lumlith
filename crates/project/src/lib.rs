@@ -14,11 +14,16 @@ use world::{Dimension, SyntheticWorld, WorldSource};
 mod column_tints;
 mod job;
 mod loaded;
+mod map_job;
+mod map_models;
+mod map_png;
 mod render;
 
 pub use column_tints::column_tints;
 pub use job::{JobState, Stage};
 pub use loaded::LoadedScene;
+pub use map_job::{MapDrawing, MapGpuStats, MapJob, MapShade, scan_start};
+pub use map_models::{BedrockMap, WorldBiomes};
 pub use render::{Device, GpuStats, Mode, Outputs, PngDepth, RenderJob, RenderResult};
 
 /// Why finding or opening something failed.
@@ -32,6 +37,13 @@ pub enum Error {
     NoSnapshotFolder,
     /// The text names no world folder.
     NotAWorld(String),
+    /// A map image would have more pixels than a map job draws.
+    ImageTooLarge {
+        /// The pixels of the image asked for.
+        pixels: u64,
+        /// The most pixels drawn.
+        limit: u64,
+    },
     /// Any other failure, as its text.
     Other(String),
 }
@@ -45,6 +57,10 @@ impl fmt::Display for Error {
             Error::NotAWorld(spec) => {
                 write!(f, "'{spec}' is not a world folder (no level.dat and db/)")
             }
+            Error::ImageTooLarge { pixels, limit } => write!(
+                f,
+                "the image would have {pixels} pixels; the limit is {limit}"
+            ),
             Error::Other(text) => f.write_str(text),
         }
     }
@@ -306,6 +322,10 @@ mod tests {
             Error::NoPacksFolder,
             Error::NoSnapshotFolder,
             Error::NotAWorld("x".to_string()),
+            Error::ImageTooLarge {
+                pixels: 2,
+                limit: 1,
+            },
             Error::Other("boom".to_string()),
         ] {
             let text = e.to_string();

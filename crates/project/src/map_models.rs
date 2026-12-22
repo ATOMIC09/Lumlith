@@ -15,6 +15,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use world::{BlockState, ChunkPos, Dimension, WorldError};
 
+use crate::OpenWorld;
+
 /// Bedrock cell models that also make icons.
 pub struct BedrockMap<'a> {
     cells: BedrockCells<'a>,
@@ -76,6 +78,13 @@ impl<'a> BedrockMap<'a> {
 
 /// The biomes of a Bedrock world.
 pub struct WorldBiomes<'a>(pub &'a BedrockWorld);
+
+impl OpenWorld {
+    /// The biomes of the world, if it has any.
+    pub fn biomes(&self) -> Option<WorldBiomes<'_>> {
+        self.bedrock().map(WorldBiomes)
+    }
+}
 
 /// The biome ids of one Bedrock chunk.
 struct Grid(ChunkBiomes);

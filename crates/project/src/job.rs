@@ -15,14 +15,20 @@ pub enum Stage {
     Rendering,
     /// Writing the output files.
     Writing,
+    /// Loading the regions of a map; on the CPU they are drawn as they are loaded.
+    Regions,
+    /// Drawing the loaded map.
+    Drawing,
 }
 
-const STAGES: [Stage; 5] = [
+const STAGES: [Stage; 7] = [
     Stage::World,
     Stage::Textures,
     Stage::Tints,
     Stage::Rendering,
     Stage::Writing,
+    Stage::Regions,
+    Stage::Drawing,
 ];
 
 /// The state of one job: the job sets it, any thread reads it and may cancel.

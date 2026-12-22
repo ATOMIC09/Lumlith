@@ -18,8 +18,8 @@ use bedrock::tints;
 use blocks::{Context, Registry};
 use map::BiomeSource;
 use project::{
-    Device, Folders, GpuStats, JobState, LoadedScene, Mode, OpenWorld, Outputs, Packs, PngDepth,
-    RenderJob, RenderResult, dimension_name, folder_name,
+    Device, Folders, GpuStats, JobState, LoadedScene, MapJob, MapShade, Mode, OpenWorld, Outputs,
+    Packs, PngDepth, RenderJob, RenderResult, dimension_name, folder_name, scan_start,
 };
 use scene::{CellModels, RenderBox, Scene};
 use trace::{Camera, PathSettings, Settings, Tracer};
@@ -29,7 +29,6 @@ mod bench;
 mod columns;
 mod compare;
 mod flatmap;
-mod map_models;
 mod mapcheck;
 
 const USAGE: &str = "\
@@ -681,7 +680,9 @@ fn error_text(e: project::Error) -> String {
         project::Error::NoWorldsFolder => "--worlds-dir",
         project::Error::NoPacksFolder => "--packs-dir",
         project::Error::NoSnapshotFolder => "--snapshot-dir",
-        project::Error::NotAWorld(_) | project::Error::Other(_) => return e.to_string(),
+        project::Error::NotAWorld(_)
+        | project::Error::ImageTooLarge { .. }
+        | project::Error::Other(_) => return e.to_string(),
     };
     format!("{e}; use {option} <dir>")
 }
@@ -1689,21 +1690,6 @@ checksum  {checksum:016x}
     Ok(text)
 }
 
-/// The biomes of an opened world, if it has any.
-fn biome_source(opened: &OpenWorld) -> Option<map_models::WorldBiomes<'_>> {
-    opened.bedrock().map(map_models::WorldBiomes)
-}
-
-/// Where the column scan starts: at `top` when given, else under the roof in the nether and at
-/// the top of the column elsewhere.
-fn scan_start(dim: Dimension, top: Option<i32>) -> map::ScanStart {
-    match (top, dim) {
-        (Some(y), _) => map::ScanStart::Cut(y),
-        (None, Dimension::Nether) => map::ScanStart::UnderRoof,
-        (None, _) => map::ScanStart::Top,
-    }
-}
-
 /// Builds the text printed by `chunkray columns`.
 fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
     let packs = folders(opts).open_packs().map_err(error_text)?;
@@ -1722,7 +1708,7 @@ fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
         start: scan_start(dim, opts.top),
         threads: opts.threads,
     };
-    let biomes = biome_source(&opened);
+    let biomes = opened.biomes();
     columns::run(
         source,
         stack,
@@ -1735,12 +1721,10 @@ fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
 /// Builds the text printed by `chunkray map`.
 fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
     let packs = folders(opts).open_packs().map_err(error_text)?;
-    let stack = packs.stack();
     let biome_tints = packs.load_tints().map_err(error_text)?;
     // Without --biome each column takes its tint from the world's own biomes.
     let tint_colours = biome_tints.colours(opts.biome.as_deref().unwrap_or("plains"))?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
-    let source = opened.source();
     if opts.threads == Some(0) {
         return Err("--threads must be at least 1".to_string());
     }
@@ -1763,7 +1747,7 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
         if !(alt > 0.0 && alt <= 90.0) {
             return Err("--sun-altitude must be above 0 and at most 90".to_string());
         }
-        Some(flatmap::Shade {
+        Some(MapShade {
             azimuth: az,
             altitude: alt,
             water_depth: !opts.no_water_depth,
@@ -1776,22 +1760,21 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
     if opts.biome_colours && (opts.shade || opts.pixels_per_block.is_some_and(|p| p > 1)) {
         return Err("--biome-colours goes with neither --shade nor --pixels-per-block".to_string());
     }
-    let gpu = if opts.gpu {
+    let device = if opts.gpu {
         if opts.biome_colours {
             return Err("map --gpu does not draw --biome-colours".to_string());
         }
-        Some(flatmap::GpuOptions {
+        Device::Gpu {
             adapter: opts.adapter.clone(),
-            compare: opts.compare,
-        })
+        }
     } else if opts.compare || opts.adapter.is_some() {
         return Err("--compare and --adapter need --gpu for map".to_string());
     } else {
-        None
+        Device::Cpu
     };
-    let request = flatmap::Request {
+    let job = MapJob {
         dim,
-        gpu,
+        device,
         start: scan_start(dim, opts.top),
         area: opts.area,
         shade,
@@ -1799,21 +1782,16 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
         empty: opts.empty.unwrap_or_default(),
         blocks_per_pixel: opts.blocks_per_pixel.unwrap_or(1),
         pixels_per_block: opts.pixels_per_block.unwrap_or(1),
+        column_tints: opts.biome.is_none(),
+        tint_colours,
         cache_dir,
         threads: opts.threads,
-        out: opts.out.clone().unwrap_or_else(|| {
-            PathBuf::from(format!("out/map-{name}-{}.png", dimension_name(dim)))
-        }),
     };
-    let biomes = biome_source(&opened);
-    let per_column = opts.biome.is_none().then_some(&biome_tints);
-    flatmap::run(
-        source,
-        stack,
-        tint_colours,
-        (biomes.as_ref().map(|b| b as &dyn BiomeSource), per_column),
-        &request,
-    )
+    let out = opts
+        .out
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(format!("out/map-{name}-{}.png", dimension_name(dim))));
+    flatmap::run(&opened, &packs, &biome_tints, &job, opts.compare, &out)
 }
 
 /// Builds the text printed by `chunkray map-check`.
@@ -1845,7 +1823,7 @@ fn map_check_command(spec: &str, opts: &Options) -> Result<String, String> {
         out_dir: opts.out_dir.clone(),
         cache_dir: PathBuf::from("out/mapcache").join(folder_name(spec)),
     };
-    let biomes = biome_source(&opened);
+    let biomes = opened.biomes();
     let column = match opened.bedrock() {
         Some(world) if opts.biome.is_none() => Some(mapcheck::ColumnTintSource {
             world,

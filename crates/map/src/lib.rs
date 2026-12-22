@@ -21,7 +21,10 @@ pub use draw::{
     flag_columns, from_linear, palette_looks, palette_tops, region_shaded_colours,
     region_tinted_colours, to_linear,
 };
-pub use flat::{FlatMap, FlatRequest, LoadedRegion, draw_flat, draw_flat_visit, load_flat_regions};
+pub use flat::{
+    FlatMap, FlatRequest, LoadedRegion, draw_flat, draw_flat_visit, draw_flat_watched,
+    load_flat_regions, load_flat_regions_watched,
+};
 pub use icon_cache::{Cached, Hasher, ICON_MAKER_VERSION, IconCache, IconKind, icon_key};
 pub use scan::{
     BiomeGrid, BiomeSource, Layer, MapModels, NO_BIOME, PaletteEntry, RegionColumns, ScanStart,

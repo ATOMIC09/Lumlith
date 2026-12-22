@@ -14,11 +14,10 @@ use bedrock::tints::BiomeTints;
 use blocks::Registry;
 use blocks::surface::TintColours;
 use map::{BiomeSource, Class, FlatRequest, REGION_BLOCKS, RegionCache, RegionColumns};
+use project::BedrockMap;
 use scene::RenderBox;
 use trace::{Camera, Image, Settings, Tracer};
 use world::{Dimension, WorldSource};
-
-use crate::map_models::BedrockMap;
 
 /// Pixels per block of both images.
 const PPB: usize = 16;

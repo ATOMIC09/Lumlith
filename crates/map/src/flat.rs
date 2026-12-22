@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use rayon::prelude::*;
+use trace::{Unwatched, Watch};
 use world::{Dimension, RegionPos, WorldError, WorldSource};
 
 use crate::REGION_BLOCKS;
@@ -135,6 +136,34 @@ fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
     h
 }
 
+/// Region visits done of all to make; tells the watch and asks it.
+struct Steps<'a> {
+    watch: &'a dyn Watch,
+    done: u64,
+    total: u64,
+}
+
+impl<'a> Steps<'a> {
+    fn new(watch: &'a dyn Watch, total: usize) -> Steps<'a> {
+        let total = total as u64;
+        watch.progress(0, total);
+        Steps {
+            watch,
+            done: 0,
+            total,
+        }
+    }
+
+    fn step(&mut self) {
+        self.done += 1;
+        self.watch.progress(self.done, self.total);
+    }
+
+    fn cancelled(&self) -> bool {
+        self.watch.cancelled()
+    }
+}
+
 /// The biome map: the regions are loaded or scanned as for the blocks, then drawn in biome colours.
 fn draw_biomes(
     source: &dyn WorldSource,
@@ -143,11 +172,16 @@ fn draw_biomes(
     cache: Option<&RegionCache>,
     regions: &[RegionPos],
     mut out: FlatMap,
-) -> Result<FlatMap, WorldError> {
+    watch: &dyn Watch,
+) -> Result<Option<FlatMap>, WorldError> {
     let dim = request.dim;
     let mut classes = ClassTable::new();
     let mut canvas = BiomeCanvas::new(request.area, request.blocks_per_pixel);
+    let mut steps = Steps::new(watch, regions.len());
     for batch in regions.chunks(BATCH) {
+        if steps.cancelled() {
+            return Ok(None);
+        }
         let started = Instant::now();
         let loaded: Vec<Option<(RegionColumns, u64)>> = batch
             .par_iter()
@@ -156,6 +190,9 @@ fn draw_biomes(
         out.reads += loaded.iter().flatten().count() as u64;
         out.load += started.elapsed();
         for (&r, hit) in batch.iter().zip(loaded) {
+            if steps.cancelled() {
+                return Ok(None);
+            }
             let columns = match hit {
                 Some((columns, bytes)) => {
                     out.loaded += 1;
@@ -182,13 +219,14 @@ fn draw_biomes(
             out.chunks += columns.stats.chunks;
             out.columns += columns.stats.columns;
             out.columns_checksum = fnv(out.columns_checksum, &columns.checksum().to_le_bytes());
+            steps.step();
         }
     }
     (out.width, out.height) = canvas.size();
     let started = Instant::now();
     (out.rgb, out.biome_columns) = canvas.finish();
     out.draw += started.elapsed();
-    Ok(out)
+    Ok(Some(out))
 }
 
 /// Draws the area of `request`. With a `cache`, a region is read from it when it can be and is
@@ -200,6 +238,19 @@ pub fn draw_flat(
     cache: Option<&RegionCache>,
 ) -> Result<FlatMap, WorldError> {
     draw_flat_visit(source, request, models, cache, &mut |_| {})
+}
+
+/// Like [`draw_flat`], with `watch` told the regions done of all regions to visit (the regions
+/// around the area first, then those of the area) and asked before each region is scanned,
+/// resolved or drawn; `None` when it cancels. Cache files of finished regions stay.
+pub fn draw_flat_watched(
+    source: &dyn WorldSource,
+    request: &FlatRequest,
+    models: &mut dyn MapModels,
+    cache: Option<&RegionCache>,
+    watch: &dyn Watch,
+) -> Result<Option<FlatMap>, WorldError> {
+    draw_visit(source, request, models, cache, &mut |_| {}, watch)
 }
 
 /// A region the loader has ready to be drawn.
@@ -263,6 +314,23 @@ pub fn draw_flat_visit(
     cache: Option<&RegionCache>,
     visit: &mut dyn FnMut(&RegionColumns),
 ) -> Result<FlatMap, WorldError> {
+    draw_visit(source, request, models, cache, visit, &Unwatched).map(uncancelled)
+}
+
+/// The map of a load that cannot be cancelled.
+fn uncancelled(map: Option<FlatMap>) -> FlatMap {
+    map.expect("never cancelled")
+}
+
+/// The drawer behind [`draw_flat_visit`] and [`draw_flat_watched`].
+fn draw_visit(
+    source: &dyn WorldSource,
+    request: &FlatRequest,
+    models: &mut dyn MapModels,
+    cache: Option<&RegionCache>,
+    visit: &mut dyn FnMut(&RegionColumns),
+    watch: &dyn Watch,
+) -> Result<Option<FlatMap>, WorldError> {
     let dim = request.dim;
     let tinted = request.column_tints && !request.biome_colours;
     let textured = request.pixels_per_block > 1;
@@ -279,7 +347,7 @@ pub fn draw_flat_visit(
             ));
         }
         let out = blank_map(regions.len(), (0, 0));
-        return draw_biomes(source, request, models, cache, &regions, out);
+        return draw_biomes(source, request, models, cache, &regions, out, watch);
     }
     let canvas = if textured {
         Canvas::textured(request.area, request.pixels_per_block)
@@ -289,7 +357,7 @@ pub fn draw_flat_visit(
     let mut canvas = canvas.with_empty(request.empty);
     let mut known: HashMap<u16, Option<blocks::surface::TintColours>> = HashMap::new();
     let mut drawn = Duration::ZERO;
-    let mut out = load_regions(source, request, models, cache, &mut |loaded, models| {
+    let mut paint = |loaded: &LoadedRegion<'_>, models: &dyn MapModels| {
         let started = Instant::now();
         let (columns, looks) = (loaded.columns, loaded.looks);
         let tints =
@@ -318,13 +386,16 @@ pub fn draw_flat_visit(
         }
         drawn += started.elapsed();
         visit(columns);
-    })?;
+    };
+    let Some(mut out) = load_regions(source, request, models, cache, &mut paint, watch)? else {
+        return Ok(None);
+    };
     out.draw += drawn;
     (out.width, out.height) = canvas.size();
     let started = Instant::now();
     (out.rgb, out.alpha) = canvas.finish_alpha();
     out.draw += started.elapsed();
-    Ok(out)
+    Ok(Some(out))
 }
 
 /// Loads or scans the regions of `request` exactly as [`draw_flat_visit`] does (it is the same
@@ -340,12 +411,25 @@ pub fn load_flat_regions(
     cache: Option<&RegionCache>,
     visit: &mut dyn FnMut(&LoadedRegion<'_>, &dyn MapModels),
 ) -> Result<FlatMap, WorldError> {
+    load_flat_regions_watched(source, request, models, cache, visit, &Unwatched).map(uncancelled)
+}
+
+/// Like [`load_flat_regions`], watched as [`draw_flat_watched`] is: `None` when `watch` cancels,
+/// which it can do before each region is scanned, resolved or handed to `visit`.
+pub fn load_flat_regions_watched(
+    source: &dyn WorldSource,
+    request: &FlatRequest,
+    models: &mut dyn MapModels,
+    cache: Option<&RegionCache>,
+    visit: &mut dyn FnMut(&LoadedRegion<'_>, &dyn MapModels),
+    watch: &dyn Watch,
+) -> Result<Option<FlatMap>, WorldError> {
     if request.biome_colours {
         return Err(WorldError::Unsupported(
             "biome colours cannot be loaded for another drawer".to_string(),
         ));
     }
-    load_regions(source, request, models, cache, visit)
+    load_regions(source, request, models, cache, visit, watch)
 }
 
 /// The one region loader of the flat map: with shading or tints, the regions around the area are
@@ -357,7 +441,8 @@ fn load_regions(
     models: &mut dyn MapModels,
     cache: Option<&RegionCache>,
     visit: &mut dyn FnMut(&LoadedRegion<'_>, &dyn MapModels),
-) -> Result<FlatMap, WorldError> {
+    watch: &dyn Watch,
+) -> Result<Option<FlatMap>, WorldError> {
     let dim = request.dim;
     let regions = regions_in(source, dim, request.area)?;
     let tinted = request.column_tints && !request.biome_colours;
@@ -381,14 +466,24 @@ fn load_regions(
     let mut biome_ids: BTreeMap<RegionPos, Vec<u16>> = BTreeMap::new();
     // A loaded region is kept, so that it is not read or scanned twice.
     let mut kept: BTreeMap<RegionPos, (RegionColumns, Vec<Arc<Look>>)> = BTreeMap::new();
-    if request.shade.is_some() || tinted {
-        let started = Instant::now();
+    // The regions of the first pass: those around the area, for the heights and the biomes.
+    let around = if request.shade.is_some() || tinted {
         let halo =
             if request.shade.is_some() { HALO } else { 0 }.max(if tinted { TINT_HALO } else { 0 })
                 as i32;
         let [a, b, c, d] = request.area;
-        let wanted = regions_in(source, dim, [a - halo, b - halo, c + halo, d + halo])?;
+        let wider = [a - halo, b - halo, c + halo, d + halo];
+        Some(regions_in(source, dim, wider)?)
+    } else {
+        None
+    };
+    let mut steps = Steps::new(watch, around.as_ref().map_or(0, Vec::len) + regions.len());
+    if let Some(wanted) = around {
+        let started = Instant::now();
         for batch in wanted.chunks(BATCH) {
+            if steps.cancelled() {
+                return Ok(None);
+            }
             let t = Instant::now();
             let loaded: Vec<Option<(RegionColumns, u64)>> = batch
                 .par_iter()
@@ -397,6 +492,9 @@ fn load_regions(
             out.reads += loaded.iter().flatten().count() as u64;
             out.load += t.elapsed();
             for (&r, hit) in batch.iter().zip(loaded) {
+                if steps.cancelled() {
+                    return Ok(None);
+                }
                 let keep = regions.contains(&r);
                 let columns = match hit {
                     Some((columns, bytes)) => {
@@ -437,7 +535,11 @@ fn load_regions(
                 }
                 // A neighbour that is only a halo for the tints needs no icons.
                 if request.shade.is_none() && !keep {
+                    steps.step();
                     continue;
+                }
+                if steps.cancelled() {
+                    return Ok(None);
                 }
                 let t = Instant::now();
                 let looks = palette_looks(
@@ -453,11 +555,15 @@ fn load_regions(
                 if keep {
                     kept.insert(r, (columns, looks));
                 }
+                steps.step();
             }
         }
         out.shade += started.elapsed();
     }
     for batch in regions.chunks(BATCH) {
+        if steps.cancelled() {
+            return Ok(None);
+        }
         let started = Instant::now();
         let loaded: Vec<Option<(RegionColumns, u64)>> = batch
             .par_iter()
@@ -473,6 +579,9 @@ fn load_regions(
         out.reads += loaded.iter().flatten().count() as u64;
         out.load += started.elapsed();
         for (&r, hit) in batch.iter().zip(loaded) {
+            if steps.cancelled() {
+                return Ok(None);
+            }
             let (columns, looks) = if let Some(k) = kept.remove(&r) {
                 // Got, and counted, when the heights were made.
                 k
@@ -504,6 +613,9 @@ fn load_regions(
                         columns
                     }
                 };
+                if steps.cancelled() {
+                    return Ok(None);
+                }
                 let started = Instant::now();
                 let looks = palette_looks(
                     &mut classes,
@@ -520,6 +632,9 @@ fn load_regions(
                 .as_ref()
                 .map(|_| HeightGrid::around(r, &heights));
             out.shade += started.elapsed();
+            if steps.cancelled() {
+                return Ok(None);
+            }
             visit(
                 &LoadedRegion {
                     columns: &columns,
@@ -536,9 +651,10 @@ fn load_regions(
             out.fallback_columns += f;
             out.tilted_columns += t;
             out.columns_checksum = fnv(out.columns_checksum, &columns.checksum().to_le_bytes());
+            steps.step();
         }
     }
     let [a, b, c, d] = request.area;
     out.empty_columns = (c - a) as u64 * (d - b) as u64 - filled_columns;
-    Ok(out)
+    Ok(Some(out))
 }
