@@ -628,6 +628,10 @@ fn main() -> ExitCode {
         ["render", rest @ ..] => match parse_options(rest, Command::Render) {
             Some(o) if o.scene.is_some() => match (o.positional.is_empty(), &o.set_by_scene) {
                 (false, _) => Err("give a world or --scene, not both".to_string()),
+                (true, Some(option)) if option == "--save-scene" => Err(
+                    "--save-scene cannot be used with --scene: copy the scene file instead"
+                        .to_string(),
+                ),
                 (true, Some(option)) => Err(format!(
                     "{option} cannot be used with --scene: the scene file sets it"
                 )),
@@ -1366,8 +1370,15 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
     let path_mode = view.render.mode == SceneMode::Path;
     let aimed = view.render.aimed_rays;
     let bits = view.image.bits;
+    // With a scene file, a failing value of the file is named by its field, not by an option.
+    let from_file = opts.scene.is_some();
     if settings.samples == 0 || settings.threads == Some(0) {
-        return Err("--samples and --threads must be at least 1".to_string());
+        return Err(if from_file {
+            // A loaded file has at least one sample.
+            "--threads must be at least 1".to_string()
+        } else {
+            "--samples and --threads must be at least 1".to_string()
+        });
     }
     if opts.compare && !opts.gpu {
         return Err("--compare needs --gpu".to_string());
@@ -1376,17 +1387,33 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
         return Err("--adapter needs --gpu for render".to_string());
     }
     if (opts.no_aim || opts.reference.is_some()) && !path_mode {
-        return Err("--no-aim and --reference need --mode path".to_string());
+        return Err(if from_file {
+            "--reference needs a path render: the scene file has render.mode albedo".to_string()
+        } else {
+            "--no-aim and --reference need --mode path".to_string()
+        });
     }
     if opts.gpu && !path_mode {
         if settings.samples != 1 {
-            return Err("--gpu draws only --samples 1 in --mode albedo".to_string());
+            return Err(if from_file {
+                format!(
+                    "--gpu draws albedo with one sample: the scene file has render.samples {}",
+                    settings.samples
+                )
+            } else {
+                "--gpu draws only --samples 1 in --mode albedo".to_string()
+            });
         }
         if bits != 8 || opts.exr.is_some() {
-            return Err(
+            return Err(if !from_file {
                 "--gpu writes an 8-bit PNG only in --mode albedo (no --bits 16 or --exr)"
-                    .to_string(),
-            );
+                    .to_string()
+            } else if bits != 8 {
+                format!("--gpu writes albedo as an 8-bit PNG: the scene file has image.bits {bits}")
+            } else {
+                "--exr with --gpu needs a path render: the scene file has render.mode albedo"
+                    .to_string()
+            });
         }
     }
     if let Some(what) = opts.bench.as_deref() {
@@ -1394,15 +1421,35 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
             return Err("--bench must be counts, times or variants".to_string());
         }
         if !path_mode || !opts.gpu {
-            return Err("--bench needs --mode path and --gpu".to_string());
+            return Err(if !from_file {
+                "--bench needs --mode path and --gpu".to_string()
+            } else if !path_mode {
+                "--bench needs a path render: the scene file has render.mode albedo".to_string()
+            } else {
+                "--bench needs --gpu".to_string()
+            });
         }
     }
     let bbox = view.render_box().map_err(error_text)?;
     let packs = folders(opts).open_packs().map_err(error_text)?;
     let biome = view.biome.as_deref().unwrap_or("plains");
     let biome_tints = packs.load_tints().map_err(error_text)?;
-    let tint_colours = biome_tints.colours(biome)?;
-    let opened = folders(opts).open_world(&view.world).map_err(error_text)?;
+    let tint_colours = biome_tints.colours(biome).map_err(|e| {
+        if from_file {
+            format!("the scene file's biome: {e}")
+        } else {
+            e
+        }
+    })?;
+    let opened = folders(opts).open_world(&view.world).map_err(|e| {
+        let of_file = from_file && matches!(e, project::Error::NotAWorld(_));
+        let text = error_text(e);
+        if of_file {
+            format!("the scene file's world: {text}")
+        } else {
+            text
+        }
+    })?;
     if let Some(file) = &opts.save_scene {
         view.save(file).map_err(error_text)?;
     }

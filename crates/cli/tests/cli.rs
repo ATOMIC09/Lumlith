@@ -666,7 +666,7 @@ fn scene_takes_no_world_and_no_view_options() {
     );
     assert_eq!(
         error(&["--save-scene", "other.json"]),
-        "error: --save-scene cannot be used with --scene: the scene file sets it\n"
+        "error: --save-scene cannot be used with --scene: copy the scene file instead\n"
     );
     assert!(error(&[]).starts_with("error: no-such.json: cannot read the file: "));
 }
@@ -717,5 +717,108 @@ fn saved_scene_renders_the_same_image() {
     assert_eq!(
         std::fs::read(&first).unwrap(),
         std::fs::read(&second).unwrap()
+    );
+}
+
+/// Writes a small albedo scene of `world` and gives its path.
+fn albedo_scene(tmp: &Temp, world: &str, samples: u32, bits: u32, biome: &str) -> String {
+    let path = tmp.0.join(format!("{samples}-{bits}.json"));
+    let text = format!(
+        r#"{{
+  "chunkray_scene": 1,
+  "world": "{world}",
+  "dimension": "overworld",
+  "box": {{ "min": [-32, 0, -32], "max": [32, 128, 32] }},
+  "camera": {{ "eye": [0, 90, 60], "yaw": 180, "pitch": 30,
+              "lens": {{ "perspective": {{ "fov": 70, "axis": "vertical" }} }} }},
+  "image": {{ "width": 64, "height": 36, "bits": {bits} }},
+  "render": {{ "mode": "albedo", "samples": {samples}, "seed": 0, "depth": 5,
+              "sun": {{ "time": 6000 }}, "exposure": 0, "tone": "shoulder", "aimed_rays": false }},
+  "biome": {biome}
+}}
+"#
+    );
+    std::fs::write(&path, text).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+/// The error text of `render --scene <file>` with `extra`; no packs are found.
+fn scene_error(file: &str, packs: &str, extra: &[&str]) -> String {
+    let mut args = vec!["render", "--scene", file, "--packs-dir", packs];
+    args.extend_from_slice(extra);
+    let out = run(&args);
+    assert_eq!(out.status.code(), Some(1), "{extra:?}");
+    String::from_utf8(out.stderr).unwrap()
+}
+
+#[test]
+fn scene_errors_name_the_field_of_the_file() {
+    let tmp = Temp::new("scenefield");
+    let one = albedo_scene(&tmp, "synthetic:demo", 1, 8, "null");
+    let many = albedo_scene(&tmp, "synthetic:demo", 8, 8, "null");
+    let deep = albedo_scene(&tmp, "synthetic:demo", 1, 16, "null");
+    for (file, extra, expected) in [
+        (
+            &many,
+            &["--gpu"][..],
+            "--gpu draws albedo with one sample: the scene file has render.samples 8",
+        ),
+        (
+            &deep,
+            &["--gpu"][..],
+            "--gpu writes albedo as an 8-bit PNG: the scene file has image.bits 16",
+        ),
+        (
+            &one,
+            &["--gpu", "--exr", "x.exr"][..],
+            "--exr with --gpu needs a path render: the scene file has render.mode albedo",
+        ),
+        (
+            &one,
+            &["--reference", "x.exr"][..],
+            "--reference needs a path render: the scene file has render.mode albedo",
+        ),
+        (
+            &one,
+            &["--gpu", "--bench", "counts"][..],
+            "--bench needs a path render: the scene file has render.mode albedo",
+        ),
+        (
+            &one,
+            &["--threads", "0"][..],
+            "--threads must be at least 1",
+        ),
+    ] {
+        assert_eq!(
+            scene_error(file, "no-such-dir", extra),
+            format!("error: {expected}\n")
+        );
+    }
+    // Albedo without aimed rays passes every check: it fails only at the missing packs.
+    let error = scene_error(&one, "no-such-dir", &[]);
+    assert!(
+        error.starts_with("error: cannot read the packs folder"),
+        "{error}"
+    );
+}
+
+#[test]
+fn scene_biome_and_world_errors_name_the_field() {
+    let Some(packs) = std::env::var_os("CHUNKRAY_PACKS") else {
+        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+        return;
+    };
+    let packs = packs.to_str().unwrap();
+    let tmp = Temp::new("scenenames");
+    let biome = albedo_scene(&tmp, "synthetic:demo", 1, 8, "\"nowhere\"");
+    let error = scene_error(&biome, packs, &[]);
+    assert!(
+        error.starts_with("error: the scene file's biome: no biome named nowhere"),
+        "{error}"
+    );
+    let world = albedo_scene(&tmp, "no-such-world", 2, 8, "null");
+    assert_eq!(
+        scene_error(&world, packs, &[]),
+        "error: the scene file's world: 'no-such-world' is not a world folder (no level.dat and db/)\n"
     );
 }

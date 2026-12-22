@@ -318,6 +318,8 @@ fn at(path: &Path, text: String) -> Error {
 
 /// Reads and checks the bytes of a scene file; the error does not name the file.
 fn parse(bytes: &[u8]) -> Result<SceneFile, String> {
+    // Some editors start a UTF-8 file with a byte order mark; it is not part of the JSON.
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     // The version comes first: a newer file must say so, not that a field of it is unknown.
     let value: Value =
         serde_json::from_slice(bytes).map_err(|e| format!("cannot read the JSON: {e}"))?;
@@ -664,6 +666,24 @@ mod tests {
         }
         let error = load_error(&tmp, &edited("240,", "-200,"));
         assert!(error.starts_with("box: "), "{error}");
+    }
+
+    #[test]
+    fn byte_order_mark_is_skipped() {
+        let tmp = Temp::new("mark");
+        let path = tmp.0.join("s.json");
+        fs::write(&path, format!("\u{feff}{SAMPLE_TEXT}")).unwrap();
+        assert_eq!(SceneFile::load(&path).unwrap(), sample());
+        // Lines and columns are those of the text without the mark, as an editor shows them.
+        for text in [
+            "{\"chunkray_scene\": 1, \"x\": 0}".to_string(),
+            edited("\"samples\": 64", "\"samples\": \"8\""),
+        ] {
+            assert_eq!(
+                load_error(&tmp, &format!("\u{feff}{text}")),
+                load_error(&tmp, &text)
+            );
+        }
     }
 
     #[test]
