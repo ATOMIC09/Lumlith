@@ -1,0 +1,395 @@
+//! The isometric view as tiles for a view that moves: regions are loaded by threads of their own,
+//! and the tiles are drawn in short steps, first a quick picture, then path samples.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use bedrock::tints::BiomeTints;
+use map::{BiomeSource, TILE_PIXELS, TileKey};
+use world::{Dimension, RegionPos};
+
+mod draw;
+mod plan;
+
+use crate::iso_loader::{LoadJob, Loader};
+use crate::iso_plane::IsoPlane;
+use crate::iso_scene::IsoScene;
+use crate::{Error, OpenWorld, Packs, other};
+
+/// The graphics memory used when nothing else is asked for.
+pub const ISO_BUDGET: u64 = 3 << 29;
+/// The samples of a finished tile when nothing else is asked for.
+pub const ISO_SAMPLES: u32 = 64;
+/// The longest a step waits for a region in one go.
+const LONGEST_WAIT: Duration = Duration::from_millis(10);
+/// About what it takes to draw the sums of one tile into its image.
+const SHOWING: Duration = Duration::from_millis(5);
+/// The samples all wanted tiles get before any gets more.
+const FIRST_SAMPLES: u32 = 4;
+/// Finished tiles kept that nobody took or wants.
+const KEPT: usize = 64;
+/// The bytes of a tile's image (its texture and pixel words), and of its sums and flags.
+const IMAGE_BYTES: u64 = (TILE_PIXELS * TILE_PIXELS * 8) as u64;
+const SUM_BYTES: u64 = (TILE_PIXELS * TILE_PIXELS * 16) as u64;
+
+/// What isometric tiles are made of.
+#[derive(Clone, Debug)]
+pub struct IsoSettings {
+    /// The dimension.
+    pub dim: Dimension,
+    /// The highest block that is there; `None` for all of them.
+    pub cut: Option<i32>,
+    /// The side the view looks from: 45, 135, 225 or 315 degrees.
+    pub yaw: f64,
+    /// The light, which holds the time of day.
+    pub light: trace::PathSettings,
+    /// The samples of a finished tile; 0 draws the quick picture only.
+    pub samples: u32,
+    /// Where region files are kept; `None` for no cache.
+    pub cache_dir: Option<PathBuf>,
+    /// The graphics memory to stay below, in bytes.
+    pub budget: u64,
+    /// The CPU threads that load regions; `None` for all cores.
+    pub threads: Option<usize>,
+}
+
+/// How far one tile is.
+#[derive(Clone, Debug)]
+pub enum IsoTile {
+    /// Nothing is drawn, or the tile was never wanted or was dropped.
+    Waiting,
+    /// The quick picture.
+    Quick(gpu::SharedImage),
+    /// Path samples so far; in the middle of a pass some rows have more.
+    Sampled(gpu::SharedImage, u32),
+    /// All samples are in; no image when no region shows in the tile.
+    Finished(Option<gpu::SharedImage>),
+    /// The regions of the tile do not fit in the graphics memory.
+    TooLarge,
+}
+
+/// What one [`IsoTiles::step`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IsoStep {
+    /// The regions the wanted tiles still lack on the card.
+    pub missing: usize,
+    /// The wanted tiles that are not finished (too large ones do not count).
+    pub unfinished: usize,
+    /// The wanted tiles whose picture or state changed.
+    pub changed: Vec<TileKey>,
+}
+
+/// What [`IsoTiles`] has done so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IsoStats {
+    /// Region files read.
+    pub read: u64,
+    /// Regions scanned.
+    pub scanned: u64,
+    /// Regions put on the card, and taken off it.
+    pub added: u64,
+    pub removed: u64,
+    /// Tiles drawn with the quick picture.
+    pub quick: u64,
+    /// Batches of path samples.
+    pub batches: u64,
+    /// The graphics memory now, and the most it was.
+    pub bytes: u64,
+    pub peak_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum State {
+    #[default]
+    Waiting,
+    Shown,
+    Finished,
+    /// Finished with nothing to show.
+    Empty,
+    TooLarge,
+}
+
+impl State {
+    /// 0 without a picture, 1 with one, 2 when it is final.
+    fn level(self) -> u8 {
+        match self {
+            State::Waiting | State::TooLarge => 0,
+            State::Shown => 1,
+            State::Finished | State::Empty => 2,
+        }
+    }
+
+    fn is_open(self) -> bool {
+        matches!(self, State::Waiting | State::Shown)
+    }
+}
+
+/// A tile that is wanted or kept.
+#[derive(Default)]
+struct Entry {
+    state: State,
+    image: Option<gpu::ViewImage>,
+    /// The sums of a tile being sampled, and the scene's generation they are bound to.
+    session: Option<(gpu::PathSession, u64)>,
+    samples: u32,
+    /// For a far tile: how far each of its four parts is in `rgba`, and their samples.
+    seen: [u8; 4],
+    part_samples: [u32; 4],
+    part_empty: [bool; 4],
+    rgba: Vec<u8>,
+    changed: bool,
+    /// The step that last wanted it.
+    used: u64,
+}
+
+/// The regions of one tile.
+struct Need {
+    key: TileKey,
+    phase: u8,
+    /// The regions whose blocks can show in it.
+    view: Vec<RegionPos>,
+    /// Those and the ones that light or shade them, nearest first.
+    all: Vec<RegionPos>,
+}
+
+/// The tiles of the isometric view of one world, made step by step; see [`with_iso_tiles`].
+pub struct IsoTiles {
+    loader: Loader,
+    scene: IsoScene,
+    plane: IsoPlane,
+    light: trace::PathSettings,
+    samples: u32,
+    budget: u64,
+    heights: (i32, i32),
+    /// The regions the world has.
+    existing: Vec<RegionPos>,
+    entries: HashMap<TileKey, Entry>,
+    clock: u64,
+    stats: IsoStats,
+}
+
+/// Starts the threads that load regions, calls `work` with the tiles on the device `gpu`, and ends
+/// the threads.
+pub fn with_iso_tiles<R>(
+    opened: &OpenWorld,
+    packs: &Packs,
+    biome_tints: &BiomeTints,
+    gpu: &gpu::Gpu,
+    settings: &IsoSettings,
+    work: impl FnOnce(&mut IsoTiles) -> R,
+) -> Result<R, Error> {
+    let heights = iso::heights(settings.dim, settings.cut).map_err(Error::Other)?;
+    let source = opened.source();
+    let cache = match (&settings.cache_dir, source.stamp()) {
+        (Some(dir), Some(stamp)) => Some(iso::IsoCache::new(dir, stamp, settings.cut, iso::MARGIN)),
+        _ => None,
+    };
+    let chunks = source.chunks(settings.dim).map_err(other)?;
+    let mut existing: Vec<RegionPos> = chunks.iter().map(|c| c.region()).collect();
+    existing.sort_unstable();
+    existing.dedup();
+
+    let scene = IsoScene::new(gpu, heights, settings.budget).map_err(Error::Other)?;
+    // Both pipelines take a moment to build; no step should wait for that.
+    scene.scene.prepare_path().map_err(Error::Other)?;
+    gpu::ViewImage::new(&scene.scene, [1, 1]).map_err(Error::Other)?;
+
+    let biomes = opened.biomes();
+    let job = LoadJob {
+        source,
+        stack: packs.stack(),
+        biome_tints,
+        biomes: biomes.as_ref().map(|b| b as &dyn BiomeSource),
+        dim: settings.dim,
+        cut: settings.cut,
+        cache: cache.as_ref(),
+        threads: settings.threads,
+    };
+    Ok(std::thread::scope(|scope| {
+        let mut tiles = IsoTiles {
+            loader: Loader::start(scope, job),
+            scene,
+            plane: IsoPlane::new(settings.yaw),
+            light: settings.light,
+            samples: settings.samples,
+            budget: settings.budget,
+            heights,
+            existing,
+            entries: HashMap::new(),
+            clock: 0,
+            stats: IsoStats::default(),
+        };
+        work(&mut tiles)
+    }))
+}
+
+/// The seed of a tile's samples, so that the noise does not repeat from tile to tile.
+pub fn iso_tile_seed(key: TileKey) -> u64 {
+    let parts = [
+        key.level.pixels_per_block() as u64,
+        key.level.blocks_per_pixel() as u64,
+        key.x as u64,
+        key.z as u64,
+    ];
+    parts.iter().fold(0x1234_5678_9abc_def0, |h, &v| {
+        let mut z = (h ^ v).wrapping_add(0x9e37_79b9_7f4a_7c15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    })
+}
+
+impl IsoTiles {
+    /// Looks from another side; the tiles are dropped, the regions stay.
+    pub fn set_side(&mut self, yaw: f64) {
+        self.plane = IsoPlane::new(yaw);
+        self.entries.clear();
+    }
+
+    /// Changes the light, such as the time of day; the tiles are dropped, the regions stay.
+    pub fn set_light(&mut self, light: trace::PathSettings) {
+        self.light = light;
+        self.entries.clear();
+    }
+
+    /// The plane the tiles lie in.
+    pub fn plane(&self) -> IsoPlane {
+        self.plane
+    }
+
+    /// How far the tile `key` is.
+    pub fn tile(&self, key: TileKey) -> IsoTile {
+        let Some(e) = self.entries.get(&key) else {
+            return IsoTile::Waiting;
+        };
+        let image = e.image.as_ref().map(gpu::ViewImage::shared);
+        match (e.state, image) {
+            (State::Shown, Some(image)) if e.samples == 0 => IsoTile::Quick(image),
+            (State::Shown, Some(image)) => IsoTile::Sampled(image, e.samples),
+            (State::Finished, image) => IsoTile::Finished(image),
+            (State::Empty, _) => IsoTile::Finished(None),
+            (State::TooLarge, _) => IsoTile::TooLarge,
+            _ => IsoTile::Waiting,
+        }
+    }
+
+    /// [`IsoTiles::tile`] of `key`; a finished tile is dropped, as the caller now has it.
+    pub fn take(&mut self, key: TileKey) -> IsoTile {
+        let tile = self.tile(key);
+        if matches!(tile, IsoTile::Finished(_)) {
+            self.entries.remove(&key);
+        }
+        tile
+    }
+
+    /// The RGBA bytes of a tile's picture, row by row; `None` when it has none.
+    pub fn read_tile(&self, key: TileKey) -> Result<Option<Vec<u8>>, Error> {
+        let image = self.entries.get(&key).filter(|e| e.state.level() > 0);
+        let image = image.and_then(|e| e.image.as_ref());
+        image.map(|i| i.read().map_err(Error::Other)).transpose()
+    }
+
+    /// The counts and the memory so far.
+    pub fn stats(&self) -> IsoStats {
+        let (read, scanned) = self.loader.counts();
+        IsoStats {
+            read,
+            scanned,
+            added: self.scene.added,
+            removed: self.scene.removed,
+            bytes: self.scene.card_bytes() + self.tile_bytes(),
+            ..self.stats
+        }
+    }
+
+    /// One short round of about `for_how_long` towards the tiles `wanted`, most urgent first.
+    /// Another list may be given each time.
+    pub fn step(&mut self, wanted: &[TileKey], for_how_long: Duration) -> Result<IsoStep, Error> {
+        let deadline = Instant::now() + for_how_long;
+        let (leaves, fars) = self.want(wanted);
+        let mut needs = self.plan(&leaves);
+        let mut ranks = self.ranks(&needs);
+
+        // What the threads have ready.
+        let mut received = false;
+        while Instant::now() < deadline {
+            if !self.receive(Duration::ZERO, &needs, &ranks)? {
+                break;
+            }
+            received = true;
+        }
+        if received {
+            needs = self.plan(&leaves);
+            ranks = self.ranks(&needs);
+        }
+
+        let mut worked = false;
+        let mut stale = HashSet::new();
+        // Another one only when there is time for one as long as the last, and for showing
+        // what is sampled.
+        let mut last = Duration::ZERO;
+        while !worked || Instant::now() + last + SHOWING * (stale.len() as u32) < deadline {
+            let Some(at) = self.pick(&needs) else {
+                break;
+            };
+            let started = Instant::now();
+            self.draw(&needs[at], &mut stale)?;
+            last = started.elapsed();
+            worked = true;
+        }
+        for key in stale {
+            self.show_samples(key)?;
+        }
+        for key in fars {
+            self.compose(key, wanted)?;
+        }
+        self.account();
+
+        self.loader.want(self.requests(&needs));
+        let missing: HashSet<RegionPos> = needs
+            .iter()
+            .filter(|n| self.is_open(n.key))
+            .flat_map(|n| n.all.iter().copied())
+            .filter(|&r| !self.scene.holds(r))
+            .collect();
+        // With nothing to draw, the step waits for a region instead of being called in a loop.
+        if !worked && !received && !missing.is_empty() {
+            // Not the whole time left: a wait may end late, and adding takes some more.
+            let left = deadline.saturating_duration_since(Instant::now());
+            self.receive(left.min(LONGEST_WAIT), &needs, &ranks)?;
+        }
+
+        let mut changed = Vec::new();
+        let mut unfinished = 0;
+        for &key in wanted {
+            if let Some(e) = self.entries.get_mut(&key) {
+                if std::mem::take(&mut e.changed) {
+                    changed.push(key);
+                }
+                unfinished += usize::from(e.state.is_open());
+            }
+        }
+        Ok(IsoStep {
+            missing: missing.len(),
+            unfinished,
+            changed,
+        })
+    }
+
+    /// The bytes of the tiles' images and sums on the card.
+    fn tile_bytes(&self) -> u64 {
+        self.entries
+            .values()
+            .map(|e| {
+                IMAGE_BYTES * u64::from(e.image.is_some())
+                    + SUM_BYTES * u64::from(e.session.is_some())
+            })
+            .sum()
+    }
+
+    fn account(&mut self) {
+        let bytes = self.scene.card_bytes() + self.tile_bytes();
+        self.stats.peak_bytes = self.stats.peak_bytes.max(bytes);
+    }
+}

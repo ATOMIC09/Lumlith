@@ -12,7 +12,12 @@ use bedrock::tints::BiomeTints;
 use world::{Dimension, SyntheticWorld, WorldError, WorldSource};
 
 mod column_tints;
+mod iso_far;
+mod iso_loader;
+mod iso_plane;
 mod iso_regions;
+mod iso_scene;
+mod iso_tiles;
 mod job;
 mod loaded;
 mod map_cache;
@@ -29,7 +34,12 @@ mod scene_file;
 mod scene_path;
 
 pub use column_tints::column_tints;
+pub use iso_plane::{ISO_PITCH, IsoPlane};
 pub use iso_regions::{IsoLibrary, IsoPrepared};
+pub use iso_tiles::{
+    ISO_BUDGET, ISO_SAMPLES, IsoSettings, IsoStats, IsoStep, IsoTile, IsoTiles, iso_tile_seed,
+    with_iso_tiles,
+};
 pub use job::{JobState, Stage};
 pub use loaded::LoadedScene;
 pub use map_cache::prune_cut_caches;
