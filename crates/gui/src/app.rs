@@ -70,6 +70,8 @@ pub struct App {
     /// The texts of the last frame, for scripts.
     drawn: Vec<String>,
     frames: Option<Frames>,
+    /// When the frame before was begun, for a script's frame times.
+    last_frame: Option<Instant>,
     script: Option<Script>,
     outcome: Outcome,
     times: Times,
@@ -109,6 +111,7 @@ impl App {
             turn: Arc::default(),
             drawn: Vec::new(),
             frames: None,
+            last_frame: None,
             script: begin.script.map(Script::new),
             outcome: begin.outcome,
             times: Times {
@@ -370,6 +373,9 @@ impl eframe::App for App {
             || self.screen.is_opening();
         if let Some(frames) = &mut self.frames {
             frames.work = frames.work.max(begun.elapsed());
+        }
+        if let (Some(script), Some(last)) = (&mut self.script, self.last_frame.replace(begun)) {
+            script.timed(begun - last, begun.elapsed());
         }
         self.drive(&ctx, changing);
     }

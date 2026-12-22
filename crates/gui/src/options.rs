@@ -16,8 +16,10 @@ usage: chunkray-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--pac
   --adapter <text>      the GPU whose name contains the text (default: the best real GPU)
   --script <file>       drives the window, one step per line, and ends:
                         size <w> <h>, wait, move <x> <y>, click <x> <y>, scroll <points>,
-                        key <name>, shot <file.png>, hover <path>, unhover, drop <path>,
-                        focus, expect <text>; several paths are split by |; # starts a comment";
+                        drag <x0> <y0> <x1> <y1> <frames> [left|right|middle], notch <n>,
+                        key <name>, type <text>, shot <file.png>, hover <path>, unhover,
+                        drop <path>, focus, expect <text>, mark <label>;
+                        several paths are split by |; # starts a comment";
 
 /// What the command line asks for.
 #[derive(Debug)]
@@ -25,7 +27,7 @@ pub enum Command {
     /// Print the usage text.
     Help,
     /// Open the window.
-    Run(Options),
+    Run(Box<Options>),
 }
 
 /// The settings of a run.
@@ -62,7 +64,7 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
             _ => options.world = Some(name.into_owned()),
         }
     }
-    Ok(Command::Run(options))
+    Ok(Command::Run(Box::new(options)))
 }
 
 #[cfg(test)]

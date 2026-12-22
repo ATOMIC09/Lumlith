@@ -1004,6 +1004,7 @@ dependencies = [
  "gpu",
  "image",
  "jiff",
+ "map",
  "project",
 ]
 

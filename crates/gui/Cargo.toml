@@ -15,4 +15,5 @@ fontique = { version = "0.13.0", default-features = false, features = ["system",
 gpu = { path = "../gpu" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 jiff = "1.1.1"
+map = { path = "../map" }
 project = { path = "../project" }

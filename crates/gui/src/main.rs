@@ -14,6 +14,8 @@ mod pictures;
 mod scan;
 mod script;
 mod theme;
+#[allow(dead_code)] // Not drawn yet.
+mod view;
 mod wall;
 
 use std::io::Write as _;
