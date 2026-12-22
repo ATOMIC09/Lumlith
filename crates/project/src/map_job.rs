@@ -288,7 +288,7 @@ impl MapJob {
             column_tints: self.column_tints && opened.biomes().is_some(),
             empty: self.empty,
         };
-        let on_gpu = matches!(self.device, Device::Gpu { .. });
+        let on_gpu = self.device.is_gpu();
         let setup = Setup {
             start: self.start,
             column_tints: self.column_tints,
@@ -328,12 +328,12 @@ impl MapJob {
             return Ok(None);
         }
         let mut gpu_stats = None;
-        if let Device::Gpu { adapter } = &self.device {
+        if on_gpu {
             if let Some(e) = scene_error {
                 return Err(Error::Other(e));
             }
             state.set_stage(Stage::Drawing);
-            let device = gpu::Gpu::open(adapter.as_deref()).map_err(Error::Other)?;
+            let device = self.device.gpu()?;
             if state.cancelled() {
                 return Ok(None);
             }

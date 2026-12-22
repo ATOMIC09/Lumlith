@@ -103,6 +103,41 @@ fn a_cpu_path_job_writes_the_tracers_image() {
 }
 
 #[test]
+fn an_open_device_renders_the_same_bytes_job_after_job() {
+    let _guard = gpu::test_lock();
+    let open = match gpu::Gpu::open(None) {
+        Ok(open) => open,
+        Err(e) if e.contains("no GPU adapter") => {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let Some(loaded) = load(&JobState::default()) else {
+        return;
+    };
+    let loaded = loaded.unwrap();
+    let dir = Temp::new("open");
+    let run = |device: Device, mode: Option<Mode>| {
+        let mut job = job(&dir, device, (64, 48), 2);
+        if let Some(mode) = mode {
+            job.mode = mode;
+            job.settings.samples = 1;
+            job.outputs.exr = None;
+        }
+        let result = job.run(&loaded, &JobState::default()).unwrap().unwrap();
+        assert!(result.gpu.is_some());
+        let exr = job.outputs.exr.map(|p| std::fs::read(p).unwrap());
+        (result.image, std::fs::read(&job.outputs.png).unwrap(), exr)
+    };
+    for mode in [None, Some(Mode::Albedo)] {
+        let own = run(Device::Gpu { adapter: None }, mode);
+        assert_eq!(run(Device::Open(open.clone()), mode), own);
+        assert_eq!(run(Device::Open(open.clone()), mode), own);
+    }
+}
+
+#[test]
 fn a_cancelled_state_loads_nothing() {
     let state = JobState::default();
     state.cancel();

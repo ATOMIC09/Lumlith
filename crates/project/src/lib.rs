@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use bedrock::BedrockWorld;
-pub use bedrock::discover::WorldEntry;
+pub use bedrock::discover::{WorldEntry, open_in_game};
 use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
 use bedrock::packs::{PackStack, default_packs_dir};
 use bedrock::snapshot::{default_snapshot_dir, snapshot_world};
@@ -18,6 +18,7 @@ mod map_job;
 mod map_models;
 mod map_png;
 mod map_tiles;
+mod picture;
 mod render;
 mod scene_file;
 
@@ -27,6 +28,7 @@ pub use loaded::LoadedScene;
 pub use map_job::{MapDrawing, MapGpuStats, MapJob, MapShade, scan_start, write_map_png};
 pub use map_models::{BedrockMap, WorldBiomes};
 pub use map_tiles::{MapTiles, TILE_CACHE, Tile, TileSettings, TileStats, with_map_tiles};
+pub use picture::{Picture, load_picture};
 pub use render::{Device, GpuStats, Mode, Outputs, PngDepth, RenderJob, RenderResult};
 pub use scene_file::{
     Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneImage, SceneMode, SceneRender, Sun,
@@ -112,6 +114,13 @@ impl Folders {
         Ok(out)
     }
 
+    /// All worlds, the last changed first; those without a date go last.
+    pub fn worlds_newest_first(&self) -> Result<Vec<WorldEntry>, Error> {
+        let mut worlds = self.list_worlds()?;
+        sort_newest_first(&mut worlds);
+        Ok(worlds)
+    }
+
     /// Opens the world named by `spec`: `synthetic:...` or a Bedrock world.
     ///
     /// A world inside a worlds folder is copied to the snapshot folder first.
@@ -147,6 +156,14 @@ impl Folders {
         let stack = PackStack::open(&dir).map_err(other)?;
         Ok(Packs { dir, stack })
     }
+}
+
+/// Sorts by date, newest first and none last; ties by name, then folder.
+fn sort_newest_first(worlds: &mut [WorldEntry]) {
+    // `None` is below every date, so the reversed order puts it last.
+    worlds.sort_by(|a, b| {
+        (b.changed.cmp(&a.changed)).then_with(|| (&a.name, &a.folder).cmp(&(&b.name, &b.folder)))
+    });
 }
 
 /// A world opened by [`Folders::open_world`].
@@ -319,6 +336,29 @@ mod tests {
         assert!(opened.bedrock().is_none());
         assert!(!opened.from_snapshot());
         assert!(!opened.source().dimensions().is_empty());
+    }
+
+    #[test]
+    fn newest_first_with_ties_and_missing_dates() {
+        use std::time::{Duration, SystemTime};
+        let entry = |folder: &str, name: &str, day: Option<u64>| WorldEntry {
+            folder: folder.to_string(),
+            name: Some(name.to_string()),
+            path: PathBuf::from(folder),
+            changed: day.map(|d| SystemTime::UNIX_EPOCH + Duration::from_secs(d * 86_400)),
+            picture: None,
+        };
+        let mut worlds = [
+            entry("a", "Alpha", None),
+            entry("b", "Old", Some(1)),
+            entry("d", "Same", Some(2)),
+            entry("c", "Same", Some(2)),
+            entry("e", "Earlier name", Some(2)),
+            entry("f", "New", Some(3)),
+        ];
+        sort_newest_first(&mut worlds);
+        let order: Vec<&str> = worlds.iter().map(|w| w.folder.as_str()).collect();
+        assert_eq!(order, ["f", "e", "c", "d", "b", "a"]);
     }
 
     #[test]

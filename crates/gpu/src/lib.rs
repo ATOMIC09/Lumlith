@@ -87,18 +87,46 @@ pub fn list_adapters() -> Vec<wgpu::Adapter> {
 
 /// Chooses an adapter by the rule of [`pick`], with a clear error when none fits.
 pub fn choose_adapter(name: Option<&str>) -> Result<wgpu::Adapter, String> {
-    let mut adapters = list_adapters();
+    choose_from(&list_adapters(), name, None)
+}
+
+/// Like [`choose_adapter`] on the given adapters; with a surface, only one that can present to it.
+pub fn choose_from(
+    adapters: &[wgpu::Adapter],
+    name: Option<&str>,
+    surface: Option<&wgpu::Surface<'_>>,
+) -> Result<wgpu::Adapter, String> {
     let candidates: Vec<Candidate> = adapters.iter().map(candidate).collect();
-    match pick(&candidates, name) {
-        Some(i) => Ok(adapters.swap_remove(i)),
-        None => Err(match name {
-            Some(n) => format!("no GPU adapter has a name containing \"{n}\""),
-            None => "no GPU adapter found (software adapters are not used)".to_string(),
-        }),
+    let shows: Vec<bool> = adapters
+        .iter()
+        .map(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
+        .collect();
+    choose_index(&candidates, &shows, name).map(|i| adapters[i].clone())
+}
+
+/// [`pick`] among the candidates that `shows` marks, as an index into all of them.
+fn choose_index(
+    candidates: &[Candidate],
+    shows: &[bool],
+    name: Option<&str>,
+) -> Result<usize, String> {
+    let able: Vec<usize> = (0..candidates.len()).filter(|&i| shows[i]).collect();
+    let list: Vec<Candidate> = able.iter().map(|&i| candidates[i].clone()).collect();
+    if let Some(i) = pick(&list, name) {
+        return Ok(able[i]);
     }
+    // A card fits the rule, so only the window ruled it out.
+    Err(match name {
+        _ if pick(candidates, name).is_some() => {
+            "no GPU adapter found that can show the window".to_string()
+        }
+        Some(n) => format!("no GPU adapter has a name containing \"{n}\""),
+        None => "no GPU adapter found (software adapters are not used)".to_string(),
+    })
 }
 
 /// A device and its queue, opened with the default limits and no optional features.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Gpu {
     /// The adapter the device came from.
     pub adapter: wgpu::Adapter,
@@ -109,15 +137,19 @@ pub struct Gpu {
 }
 
 impl Gpu {
-    /// Opens a device on `adapter`.
-    pub fn new(adapter: wgpu::Adapter) -> Result<Gpu, String> {
-        let desc = wgpu::DeviceDescriptor {
+    /// What [`Gpu::new`] asks of a device.
+    pub fn descriptor() -> wgpu::DeviceDescriptor<'static> {
+        wgpu::DeviceDescriptor {
             label: Some("chunkray"),
             required_features: wgpu::Features::empty(),
             required_limits: wgpu::Limits::default(),
             ..Default::default()
-        };
-        let (device, queue) = pollster::block_on(adapter.request_device(&desc))
+        }
+    }
+
+    /// Opens a device on `adapter`.
+    pub fn new(adapter: wgpu::Adapter) -> Result<Gpu, String> {
+        let (device, queue) = pollster::block_on(adapter.request_device(&Gpu::descriptor()))
             .map_err(|e| format!("cannot open the GPU device: {e}"))?;
         Ok(Gpu {
             adapter,
@@ -379,6 +411,29 @@ mod tests {
         use wgpu::DeviceType::*;
         let list = [c("a", Other, Vulkan), c("b", VirtualGpu, Gl)];
         assert_eq!(pick(&list, None), Some(1));
+    }
+
+    #[test]
+    fn a_window_limits_the_choice() {
+        use wgpu::Backend::*;
+        use wgpu::DeviceType::*;
+        let list = [
+            c("NVIDIA RTX", DiscreteGpu, Vulkan),
+            c("Intel UHD", IntegratedGpu, Vulkan),
+        ];
+        assert_eq!(choose_index(&list, &[true, true], None), Ok(0));
+        assert_eq!(choose_index(&list, &[false, true], None), Ok(1));
+        let window = Err("no GPU adapter found that can show the window".to_string());
+        assert_eq!(choose_index(&list, &[false, false], None), window);
+        assert_eq!(choose_index(&list, &[false, true], Some("rtx")), window);
+        assert_eq!(
+            choose_index(&list, &[true, true], Some("amd")),
+            Err("no GPU adapter has a name containing \"amd\"".to_string())
+        );
+        assert_eq!(
+            choose_index(&[], &[], None),
+            Err("no GPU adapter found (software adapters are not used)".to_string())
+        );
     }
 
     fn check(width: u32, height: u32) {

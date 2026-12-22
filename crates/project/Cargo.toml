@@ -10,6 +10,7 @@ bedrock = { path = "../bedrock" }
 world = { path = "../world" }
 blocks = { path = "../blocks" }
 gpu = { path = "../gpu" }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 map = { path = "../map" }
 scene = { path = "../scene" }
 trace = { path = "../trace" }

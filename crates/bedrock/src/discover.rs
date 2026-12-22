@@ -1,6 +1,7 @@
 //! Finding the game's worlds folders and listing the worlds in them.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use world::WorldError;
 
@@ -13,6 +14,10 @@ pub struct WorldEntry {
     pub name: Option<String>,
     /// The world folder.
     pub path: PathBuf,
+    /// When `level.dat` was last changed, if the system says.
+    pub changed: Option<SystemTime>,
+    /// The world's picture, `world_icon.jpeg`, if there is one.
+    pub picture: Option<PathBuf>,
 }
 
 /// The game's worlds folders that exist on this machine.
@@ -76,10 +81,46 @@ pub fn list_worlds(worlds_dir: &Path) -> Result<Vec<WorldEntry>, WorldError> {
             .ok()
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty());
-        worlds.push(WorldEntry { folder, name, path });
+        let changed = path
+            .join("level.dat")
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok();
+        let picture = Some(path.join("world_icon.jpeg")).filter(|p| p.is_file());
+        worlds.push(WorldEntry {
+            folder,
+            name,
+            path,
+            changed,
+            picture,
+        });
     }
     worlds.sort_by(|a, b| (&a.name, &a.folder).cmp(&(&b.name, &b.folder)));
     Ok(worlds)
+}
+
+/// True when the game has the world in `world_dir` open; always false outside Windows.
+///
+/// Opens `db/LOCK` for reading only and closes it at once; nothing is written.
+pub fn open_in_game(world_dir: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_SHARE_READ: u32 = 1;
+        const ERROR_SHARING_VIOLATION: i32 = 32;
+        // Not sharing write access makes the open fail while another program writes the file.
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(world_dir.join("db").join("LOCK"))
+            .is_err_and(|e| e.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = world_dir;
+        false
+    }
 }
 
 /// True when `path` is `dir` or lies inside it, comparing canonical paths.

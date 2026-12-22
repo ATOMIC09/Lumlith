@@ -284,3 +284,27 @@ fn a_gpu_job_has_the_cpu_size_and_can_be_cancelled() {
     };
     cancel_during_the_regions(&setup, &long);
 }
+
+#[test]
+fn an_open_device_draws_the_same_bytes_job_after_job() {
+    let _guard = gpu::test_lock();
+    if !has_gpu() {
+        return;
+    }
+    let Some(setup) = Setup::new() else {
+        return;
+    };
+    let open = gpu::Gpu::open(None).unwrap();
+    let draw = |device: Device| {
+        let job = MapJob {
+            device,
+            ..setup.job()
+        };
+        let drawing = setup.draw(&job, &JobState::default()).unwrap().unwrap();
+        assert!(drawing.gpu.is_some());
+        (drawing.image, drawing.alpha)
+    };
+    let own = draw(Device::Gpu { adapter: None });
+    assert_eq!(draw(Device::Open(open.clone())), own);
+    assert_eq!(draw(Device::Open(open)), own);
+}

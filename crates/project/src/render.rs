@@ -26,6 +26,24 @@ pub enum Device {
         /// Text the adapter's name contains; `None` takes the best one.
         adapter: Option<String>,
     },
+    /// A GPU device that is already open.
+    Open(gpu::Gpu),
+}
+
+impl Device {
+    /// True when a GPU does the work.
+    pub(crate) fn is_gpu(&self) -> bool {
+        !matches!(self, Device::Cpu)
+    }
+
+    /// The open device, or one opened now by the adapter name.
+    pub(crate) fn gpu(&self) -> Result<gpu::Gpu, Error> {
+        match self {
+            Device::Cpu => Err(Error::Other("the CPU is not a GPU".to_string())),
+            Device::Gpu { adapter } => gpu::Gpu::open(adapter.as_deref()).map_err(Error::Other),
+            Device::Open(open) => Ok(open.clone()),
+        }
+    }
 }
 
 /// The bits per channel of the PNG.
@@ -129,12 +147,13 @@ impl RenderJob {
         if !self.aimed {
             tracer.set_aimed_rays(false);
         }
-        let result = match &self.device {
-            Device::Cpu => self.cpu(&tracer, state)?,
-            Device::Gpu { adapter } => match self.mode {
-                Mode::Albedo => self.gpu_albedo(&tracer, adapter.as_deref(), state)?,
-                Mode::Path(path) => self.gpu_path(&tracer, &path, adapter.as_deref(), state)?,
-            },
+        let result = if self.device.is_gpu() {
+            match self.mode {
+                Mode::Albedo => self.gpu_albedo(&tracer, state)?,
+                Mode::Path(path) => self.gpu_path(&tracer, &path, state)?,
+            }
+        } else {
+            self.cpu(&tracer, state)?
         };
         let Some(result) = result else {
             return Ok(None);
@@ -150,7 +169,7 @@ impl RenderJob {
 
     /// Refuses what the device cannot do.
     fn check_device(&self) -> Result<(), Error> {
-        if !matches!(self.device, Device::Gpu { .. }) || self.mode != Mode::Albedo {
+        if !self.device.is_gpu() || self.mode != Mode::Albedo {
             return Ok(());
         }
         if self.settings.samples != 1 {
@@ -194,13 +213,12 @@ impl RenderJob {
     fn gpu_albedo(
         &self,
         tracer: &Tracer<'_>,
-        adapter: Option<&str>,
         state: &JobState,
     ) -> Result<Option<RenderResult>, Error> {
         let start = Instant::now();
         let words = tracer.pack().map_err(Error::Other)?;
         let pack_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let device = gpu::Gpu::open(adapter).map_err(Error::Other)?;
+        let device = self.device.gpu()?;
         let name = device.adapter.get_info().name;
         let start = Instant::now();
         let on_gpu = gpu::GpuScene::new(&device, &words).map_err(Error::Other)?;
@@ -246,13 +264,12 @@ impl RenderJob {
         &self,
         tracer: &Tracer<'_>,
         path: &PathSettings,
-        adapter: Option<&str>,
         state: &JobState,
     ) -> Result<Option<RenderResult>, Error> {
         let start = Instant::now();
         let words = tracer.pack().map_err(Error::Other)?;
         let pack_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let device = gpu::Gpu::open(adapter).map_err(Error::Other)?;
+        let device = self.device.gpu()?;
         let name = device.adapter.get_info().name;
         let start = Instant::now();
         let mut on_gpu = gpu::GpuScene::new(&device, &words).map_err(Error::Other)?;
