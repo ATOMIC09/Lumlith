@@ -106,7 +106,13 @@ pub struct PathBatch {
 /// A path render on the GPU whose sums stay there between batches.
 ///
 /// It works in passes: a pass adds the same number of samples to every row, from the top down, in
-/// one or more batches. The sums do not depend on how the batches are cut.
+/// one or more batches. How the batches are cut does not change which samples a pixel gets, or
+/// their order.
+///
+/// The sums are the same to the last bit only while the GPU runs the same compiled code. Beside a
+/// window, a driver was seen to give two results for the same dispatch of the same pipeline on the
+/// same sums: most of the pixels that differ do so in the last places of the `f32` sum, and a few
+/// paths then take another turn.
 pub struct PathSession {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -228,6 +234,25 @@ impl PathSession {
         self.next_row
     }
 
+    pub(crate) fn size(&self) -> [u32; 2] {
+        self.size
+    }
+
+    /// The light, exposure and tone curve of the session.
+    pub(crate) fn settings(&self) -> &trace::PathSettings {
+        &self.path
+    }
+
+    /// The samples of the pass in progress; without meaning between passes.
+    pub(crate) fn pass_samples(&self) -> u32 {
+        self.pass_samples
+    }
+
+    /// The sums on the GPU, three `f32` per pixel, rows from the top.
+    pub(crate) fn sums_buffer(&self) -> &wgpu::Buffer {
+        &self.sums
+    }
+
     /// Adds the next batch and waits for it: `rows` rows (rounded up to a multiple of 8, cut at
     /// the bottom) from the next row of the pass. A new pass takes `samples` samples; in the middle
     /// of a pass `samples` must be the pass's.
@@ -331,59 +356,22 @@ impl PathSession {
 
     /// Reads the sums and flags; an error in the middle of a pass.
     pub fn read(&self) -> Result<PathSums, String> {
+        self.read_in_pieces(u64::MAX).map(|(sums, _)| sums)
+    }
+
+    /// Like [`PathSession::read`], copying at most `piece` bytes per submission, so that others
+    /// can use the device in between; also gives the longest of these waits in seconds.
+    pub(crate) fn read_in_pieces(&self, piece: u64) -> Result<(PathSums, f64), String> {
         if self.next_row != 0 {
             return Err("the sums cannot be read in the middle of a pass".to_string());
         }
         let [width, height] = self.size;
         let pixels = u64::from(width) * u64::from(height);
-        let device = &self.device;
-        let read = |size: u64| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("readback"),
-                size,
-                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        let (sums_back, flags_back) = (read(pixels * 12), read(pixels * 4));
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("path readback"),
-        });
-        encoder.copy_buffer_to_buffer(&self.sums, 0, &sums_back, 0, pixels * 12);
-        encoder.copy_buffer_to_buffer(&self.flags, 0, &flags_back, 0, pixels * 4);
-        self.queue.submit([encoder.finish()]);
-        let (tx, rx) = std::sync::mpsc::channel();
-        for buffer in [&sums_back, &flags_back] {
-            let tx = tx.clone();
-            buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-                let _ = tx.send(r);
-            });
-        }
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| format!("GPU wait failed: {e}"))?;
-        for _ in 0..2 {
-            rx.recv()
-                .map_err(|_| "the read-back callback never ran".to_string())?
-                .map_err(|e| format!("cannot map the read-back buffer: {e}"))?;
-        }
-        let sums_out: Vec<f32> = {
-            let view = sums_back
-                .slice(..)
-                .get_mapped_range()
-                .map_err(|e| e.to_string())?;
-            bytemuck::pod_collect_to_vec(&view)
-        };
-        let flag_words: Vec<u32> = {
-            let view = flags_back
-                .slice(..)
-                .get_mapped_range()
-                .map_err(|e| e.to_string())?;
-            bytemuck::pod_collect_to_vec(&view)
-        };
-        sums_back.unmap();
-        flags_back.unmap();
-        Ok(PathSums {
+        let mut longest = 0.0;
+        let sums_out: Vec<f32> = self.read_buffer(&self.sums, pixels * 12, piece, &mut longest)?;
+        let flag_words: Vec<u32> =
+            self.read_buffer(&self.flags, pixels * 4, piece, &mut longest)?;
+        let sums = PathSums {
             width,
             height,
             samples: self.done,
@@ -391,7 +379,74 @@ impl PathSession {
             fallback: flag_words.iter().map(|f| f & 1 != 0).collect(),
             see_through: flag_words.iter().map(|f| f & 2 != 0).collect(),
             batches: self.batches,
-        })
+        };
+        Ok((sums, longest))
+    }
+
+    /// The `size` bytes of a buffer of the session, read `piece` bytes at a time; raises
+    /// `longest` to the longest submission and wait, in seconds.
+    fn read_buffer<T: bytemuck::Pod>(
+        &self,
+        buffer: &wgpu::Buffer,
+        size: u64,
+        piece: u64,
+        longest: &mut f64,
+    ) -> Result<Vec<T>, String> {
+        let device = &self.device;
+        // Copies need offsets and sizes in whole words.
+        let piece = piece.min(size).max(4) & !3;
+        let back = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size: piece,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut out = Vec::with_capacity(size as usize / std::mem::size_of::<T>());
+        let mut at = 0;
+        while at < size {
+            let length = piece.min(size - at);
+            let started = Instant::now();
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("path readback"),
+            });
+            encoder.copy_buffer_to_buffer(buffer, at, &back, 0, length);
+            let submission = self.queue.submit([encoder.finish()]);
+            let (tx, rx) = std::sync::mpsc::channel();
+            back.slice(..length)
+                .map_async(wgpu::MapMode::Read, move |r| {
+                    let _ = tx.send(r);
+                });
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(submission),
+                    timeout: None,
+                })
+                .map_err(|e| format!("GPU wait failed: {e}"))?;
+            rx.recv()
+                .map_err(|_| "the read-back callback never ran".to_string())?
+                .map_err(|e| format!("cannot map the read-back buffer: {e}"))?;
+            *longest = longest.max(started.elapsed().as_secs_f64());
+            let view = back
+                .slice(..length)
+                .get_mapped_range()
+                .map_err(|e| e.to_string())?;
+            out.extend_from_slice(bytemuck::cast_slice(&view));
+            drop(view);
+            back.unmap();
+            at += length;
+        }
+        Ok(out)
+    }
+
+    /// Changes the exposure and tone curve the sums are shown with; the samples stay, as they do
+    /// not depend on these.
+    pub fn set_display(&mut self, exposure: f32, tone: trace::Tone) -> Result<(), String> {
+        if !exposure.is_finite() {
+            return Err("the exposure must be finite".to_string());
+        }
+        self.path.exposure = exposure;
+        self.path.tone = tone;
+        Ok(())
     }
 
     /// Starts again at sample 0 with another camera of the same size, light or seed; allowed at

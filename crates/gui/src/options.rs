@@ -20,7 +20,8 @@ usage: chunkray-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--pac
                         size <w> <h>, wait, move <x> <y>, click <x> <y>, scroll <points>,
                         drag <x0> <y0> <x1> <y1> <frames> [left|right|middle], notch <n>,
                         key <name>, type <text>, shot <file.png>, hover <path>, unhover,
-                        drop <path>, focus, expect <text>, mark <label>, visible;
+                        drop <path>, focus, expect <text>, mark <label>, visible,
+                        hold <key>|Shift <frames>, samples <n> (of the preview);
                         several paths are split by |; # starts a comment";
 
 /// What the command line asks for.

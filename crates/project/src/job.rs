@@ -1,5 +1,6 @@
 //! The stage, progress and cancel flag of a running job, shared between threads.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 /// What a job is doing.
@@ -38,6 +39,19 @@ const TEXTURES_END: u32 = 760_000;
 const LOADED: u32 = 870_000;
 const WHOLE: u32 = 1_000_000;
 
+/// Called after the state changed, on the thread that changed it.
+type Listener = Box<dyn Fn(&JobState) + Send + Sync>;
+
+/// The listener of a state, if it has one.
+#[derive(Default)]
+struct OnChange(Option<Listener>);
+
+impl std::fmt::Debug for OnChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "listened" } else { "none" })
+    }
+}
+
 /// The state of one job: the job sets it, any thread reads it and may cancel.
 #[derive(Debug, Default)]
 pub struct JobState {
@@ -46,9 +60,36 @@ pub struct JobState {
     total: AtomicU64,
     share: AtomicU32,
     cancel: AtomicBool,
+    on_change: OnChange,
+    /// Set from outside while a window on the same device is in use.
+    in_use: Arc<AtomicBool>,
 }
 
 impl JobState {
+    /// A state that calls `listener` after each new stage and progress report, and reads from
+    /// `in_use` whether a window is in use.
+    pub(crate) fn listened(
+        in_use: Arc<AtomicBool>,
+        listener: impl Fn(&JobState) + Send + Sync + 'static,
+    ) -> JobState {
+        JobState {
+            on_change: OnChange(Some(Box::new(listener))),
+            in_use,
+            ..JobState::default()
+        }
+    }
+
+    /// Whether a window on the same device is in use.
+    pub(crate) fn in_use(&self) -> &AtomicBool {
+        &self.in_use
+    }
+
+    fn changed(&self) {
+        if let Some(listener) = &self.on_change.0 {
+            listener(self);
+        }
+    }
+
     /// The current stage.
     pub fn stage(&self) -> Stage {
         STAGES[usize::from(self.stage.load(Ordering::Relaxed))]
@@ -85,6 +126,7 @@ impl JobState {
             Stage::Tints => self.raise(TEXTURES_END),
             _ => {}
         }
+        self.changed();
     }
 
     /// Says that the box is loaded.
@@ -112,6 +154,7 @@ impl trace::Watch for JobState {
             Stage::Rendering if done > 0 => self.raise(WHOLE),
             _ => {}
         }
+        self.changed();
     }
 
     fn cancelled(&self) -> bool {

@@ -14,17 +14,21 @@ mod region_table;
 mod regions;
 mod scene;
 mod session;
+mod view_image;
 
 pub use albedo::{AlbedoImage, GpuScene, render_albedo, time_albedo};
 pub use camera::CameraParams;
 pub use map_draw::{BiomeColours, MapImage, MapRequest, MapScene, TintInput, draw_map};
 pub use map_tiles::{MapPainter, MapRegion, MapTile};
-pub use path::{PathSums, render_path, render_path_batched, render_path_watched};
+pub use path::{
+    PathSums, render_path, render_path_batched, render_path_paced, render_path_watched,
+};
 pub use region_atlas::Image;
 pub use region_data::PreparedRegion;
 pub use regions::{RegionScene, RegionStats};
 pub use scene::Traceable;
 pub use session::{PathBatch, PathSession, WINDOW_TARGET_SECONDS};
+pub use view_image::ViewImage;
 
 use std::sync::{Mutex, MutexGuard};
 

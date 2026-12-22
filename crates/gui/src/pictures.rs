@@ -143,6 +143,14 @@ impl Pictures {
         self.held.get(path)?.shown
     }
 
+    /// Forgets the pictures still to be read and does not wait for the ones in hand.
+    pub fn abandon(&mut self) {
+        if let Ok(mut jobs) = self.jobs.lock() {
+            jobs.clear();
+        }
+        self.workers.clear();
+    }
+
     /// How many pictures are still being read.
     pub fn pending(&self) -> usize {
         self.pending

@@ -13,8 +13,12 @@ use eframe::egui::{
     MouseWheelUnit, PointerButton, Pos2, TouchPhase, pos2, vec2,
 };
 
+/// The display scales a script can set.
+const SCALES: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
 /// The most frames a `drag` or `notch` may take.
 const MOST_FRAMES: u32 = 1000;
+/// The most frames a `hold` may take: the frames of a hidden window can be very short.
+const MOST_HELD: u32 = 100_000;
 /// How long `wait` may take.
 const WAIT_LIMIT: Duration = Duration::from_secs(60);
 /// How long a new size or a screenshot may take.
@@ -31,6 +35,8 @@ const STUCK_LIMIT: Duration = Duration::from_secs(90);
 pub enum Step {
     /// Sets the window's size.
     Size(f32, f32),
+    /// Sets the pixels per point.
+    Scale(f32),
     /// Waits until everything is drawn.
     Wait,
     /// Moves the pointer.
@@ -67,8 +73,17 @@ pub enum Step {
     Type(String),
     /// Prints the frame times since the last mark.
     Mark(String),
-    /// Presses a key.
-    Key(Key),
+    /// Presses a key, `true` for with Shift.
+    Key(Key, bool),
+    /// Holds a physical key, or else Shift, for this many frames.
+    Hold {
+        /// The key; `None` for Shift.
+        key: Option<Key>,
+        /// The frames it is held.
+        frames: u32,
+    },
+    /// Sets how many samples the preview goes to in this run.
+    Samples(u32),
     /// Saves a screenshot.
     Shot(PathBuf),
     /// Holds folders over the window.
@@ -79,10 +94,23 @@ pub enum Step {
     Drop(Vec<PathBuf>),
     /// Gives the window the focus back.
     Focus,
+    /// Asks the window to close, as its close button does.
+    Close,
     /// Shows the window on the screen, so that its frame times are real.
     Visible,
     /// Fails unless a drawn text contains this.
     Expect(String),
+    /// Makes trouble with the graphics card.
+    Fault(Fault),
+}
+
+/// Trouble a script makes with the window's graphics device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// The device is destroyed.
+    Lose,
+    /// One invalid call.
+    Error,
 }
 
 /// Reads a script; each step keeps its line number.
@@ -128,6 +156,11 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "size" => pair()
             .filter(|&(w, h)| w >= 1.0 && h >= 1.0)
             .map(|(w, h)| Step::Size(w, h)),
+        "scale" => rest
+            .parse()
+            .ok()
+            .filter(|f| SCALES.contains(f))
+            .map(Step::Scale),
         "wait" if rest.is_empty() => Some(Step::Wait),
         "move" => pair().map(|(x, y)| Step::Move(pos2(x, y))),
         "click" => pair().map(|(x, y)| Step::Click(pos2(x, y))),
@@ -145,16 +178,42 @@ fn step(word: &str, rest: &str) -> Option<Step> {
             .map(Step::Notch),
         "type" if !rest.is_empty() => Some(Step::Type(rest.to_string())),
         "mark" if !rest.is_empty() => Some(Step::Mark(rest.to_string())),
-        "key" => Key::from_name(rest).map(Step::Key),
+        "key" => key(rest),
+        "hold" => hold(rest),
+        "samples" => rest.parse().ok().filter(|&n| n > 0).map(Step::Samples),
         "shot" if !rest.is_empty() => Some(Step::Shot(PathBuf::from(rest))),
         "hover" => paths(rest).map(Step::Hover),
         "unhover" if rest.is_empty() => Some(Step::Unhover),
         "drop" => paths(rest).map(Step::Drop),
         "focus" if rest.is_empty() => Some(Step::Focus),
+        "close" if rest.is_empty() => Some(Step::Close),
         "visible" if rest.is_empty() => Some(Step::Visible),
+        "lose" if rest.is_empty() => Some(Step::Fault(Fault::Lose)),
+        "gpuerror" if rest.is_empty() => Some(Step::Fault(Fault::Error)),
         "expect" if !rest.is_empty() => Some(Step::Expect(rest.to_string())),
         _ => None,
     }
+}
+
+/// The step `key [Shift+]<name>`.
+fn key(rest: &str) -> Option<Step> {
+    let (name, shift) = match rest.strip_prefix("Shift+") {
+        Some(name) => (name, true),
+        None => (rest, false),
+    };
+    Key::from_name(name).map(|key| Step::Key(key, shift))
+}
+
+/// The step `hold <key> <frames>`.
+fn hold(rest: &str) -> Option<Step> {
+    let (name, frames) = rest.split_once(char::is_whitespace)?;
+    let key = match name {
+        "Shift" => None,
+        _ => Some(Key::from_name(name)?),
+    };
+    let frames = frames.trim().parse().ok();
+    let frames = frames.filter(|n| (1..=MOST_HELD).contains(n))?;
+    Some(Step::Hold { key, frames })
 }
 
 /// The step `drag <x0> <y0> <x1> <y1> <frames> [left|right|middle]`.
@@ -260,12 +319,12 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         source: MouseWheelSource::Wheel,
         modifiers,
     };
-    let key = |key, pressed| Event::Key {
+    let key = |key, pressed, shift: bool| Event::Key {
         key,
         physical_key: None,
         pressed,
         repeat: false,
-        modifiers,
+        modifiers: if shift { Modifiers::SHIFT } else { modifiers },
     };
     let events = |events| Input {
         events,
@@ -297,7 +356,28 @@ fn inputs(step: &Step) -> VecDeque<Input> {
             .map(|_| events(vec![wheel(MouseWheelUnit::Line, n.signum() as f32)]))
             .collect(),
         Step::Type(text) => [events(vec![Event::Text(text.clone())])].into(),
-        Step::Key(k) => [events(vec![key(*k, true)]), events(vec![key(*k, false)])].into(),
+        Step::Key(k, shift) => [
+            events(vec![key(*k, true, *shift)]),
+            events(vec![key(*k, false, *shift)]),
+        ]
+        .into(),
+        Step::Hold { key, frames } => {
+            let event = |pressed| match *key {
+                Some(key) => Event::Key {
+                    key,
+                    physical_key: Some(key),
+                    pressed,
+                    repeat: false,
+                    modifiers,
+                },
+                None if pressed => Event::ModifiersChanged(Modifiers::SHIFT),
+                None => Event::ModifiersChanged(modifiers),
+            };
+            let mut all: VecDeque<Input> = [events(vec![event(true)])].into();
+            all.extend((1..*frames).map(|_| Input::default()));
+            all.push_back(events(vec![event(false)]));
+            all
+        }
         Step::Hover(paths) => [Input {
             held: Some(paths.clone()),
             ..Input::default()
@@ -316,10 +396,14 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         .into(),
         Step::Focus => [events(vec![Event::WindowFocused(true)])].into(),
         Step::Size(..)
+        | Step::Scale(_)
         | Step::Wait
         | Step::Shot(_)
         | Step::Expect(_)
         | Step::Mark(_)
+        | Step::Samples(_)
+        | Step::Fault(_)
+        | Step::Close
         // Needs the place of the press, which the runner holds.
         | Step::Release
         | Step::Visible => VecDeque::new(),
@@ -336,6 +420,10 @@ pub struct Script {
     /// When the step in hand was begun.
     begun: Option<Instant>,
     calm: u32,
+    /// The preview's samples, once a step has set them.
+    samples: Option<u32>,
+    /// The pixels per point of the run.
+    scale: f32,
     /// Frames since `visible` showed the window.
     shown: u32,
     shot: Option<Receiver<Arc<egui::ColorImage>>>,
@@ -343,6 +431,10 @@ pub struct Script {
     /// The frame and work times since the last mark.
     times: Vec<(Duration, Duration)>,
     marked: Instant,
+    /// The preview's finished pictures since the last mark, once it has been on screen.
+    pictures: Option<u32>,
+    /// What a step asks to be done to the device.
+    fault: Option<Fault>,
 }
 
 impl Script {
@@ -369,17 +461,53 @@ impl Script {
             held: Vec::new(),
             begun: None,
             calm: 0,
+            samples: None,
+            scale: 1.0,
             shown: 0,
             shot: None,
             done,
             times: Vec::new(),
             marked: Instant::now(),
+            pictures: None,
+            fault: None,
         }
+    }
+
+    /// The trouble a step has asked for since the last call.
+    pub fn take_fault(&mut self) -> Option<Fault> {
+        self.fault.take()
+    }
+
+    /// Makes ready to go on in a new window; the step in hand starts again.
+    pub fn restart(&mut self) {
+        self.input.clear();
+        self.held.clear();
+        self.begun = None;
+        self.calm = 0;
+        self.shot = None;
+        self.times.clear();
+        self.marked = Instant::now();
+        self.pictures = None;
+    }
+
+    /// The pixels per point a window of this run has.
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    /// How many samples the preview goes to, if a step has said.
+    pub fn samples(&self) -> Option<u32> {
+        self.samples
     }
 
     /// Takes a frame's time since the one before, and the time the window's thread spent on it.
     pub fn timed(&mut self, frame: Duration, work: Duration) {
         self.times.push((frame, work));
+    }
+
+    /// Takes the pictures the preview finished since the frame before.
+    pub fn pictured(&mut self, pictures: u32) {
+        *self.pictures.get_or_insert(0) += pictures;
     }
 
     /// Replaces the window's input by that of the script.
@@ -406,7 +534,7 @@ impl Script {
     }
 
     /// Goes on after a frame; `changing` is true while the frame was not the last word,
-    /// `drawn` holds its texts and `map` the line a screenshot of a map prints.
+    /// `drawn` holds its texts and `map` the lines a screenshot of an opened world prints.
     /// Returns how the run ended, once it has.
     pub fn advance(
         &mut self,
@@ -458,6 +586,17 @@ impl Script {
                 }
                 Ok(false)
             }
+            Step::Scale(scale) => {
+                if first {
+                    self.scale = *scale;
+                    ctx.set_pixels_per_point(*scale);
+                } else if (ctx.pixels_per_point() - scale).abs() < 0.001 {
+                    return Ok(true);
+                } else if spent > REPLY_LIMIT {
+                    return Err(format!("the scale stayed at {}", ctx.pixels_per_point()));
+                }
+                Ok(false)
+            }
             Step::Visible => {
                 if first {
                     self.shown = 0;
@@ -477,8 +616,16 @@ impl Script {
             Step::Expect(text) if drawn.iter().any(|d| d.contains(text)) => Ok(true),
             Step::Expect(text) => Err(format!("no drawn text contains '{text}'")),
             Step::Mark(label) => {
-                let line = mark_line(label, self.marked.elapsed(), &self.times);
+                let since = self.marked.elapsed();
+                let line = mark_line(label, since, &self.times);
                 let _ = writeln!(std::io::stdout(), "{line}");
+                if let Some(pictures) = self.pictures.take() {
+                    let rate = f64::from(pictures) / since.as_secs_f64().max(0.001);
+                    let _ = writeln!(
+                        std::io::stdout(),
+                        "mark {label}: {rate:.1} pictures per second"
+                    );
+                }
                 self.times.clear();
                 self.marked = Instant::now();
                 Ok(true)
@@ -506,6 +653,18 @@ impl Script {
                     return Err("no screenshot arrived".to_string());
                 }
                 Ok(false)
+            }
+            Step::Samples(n) => {
+                self.samples = Some(*n);
+                Ok(true)
+            }
+            Step::Fault(fault) => {
+                self.fault = Some(*fault);
+                Ok(true)
+            }
+            Step::Close => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                Ok(true)
             }
             Step::Release => {
                 let released = button_event(self.pressed, PointerButton::Primary, false);
@@ -563,177 +722,4 @@ fn save(path: &Path, image: &egui::ColorImage) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_step() {
-        let text = "# a run\nsize 800 500\nwait # settle\n\nmove 1 2\nclick 3 4\nscroll -40\nkey Tab\nshot out/a.png\n";
-        let steps = parse(text).unwrap();
-        assert_eq!(
-            steps,
-            [
-                (2, Step::Size(800.0, 500.0)),
-                (3, Step::Wait),
-                (5, Step::Move(pos2(1.0, 2.0))),
-                (6, Step::Click(pos2(3.0, 4.0))),
-                (7, Step::Scroll(-40.0)),
-                (8, Step::Key(Key::Tab)),
-                (9, Step::Shot(PathBuf::from("out/a.png"))),
-            ]
-        );
-    }
-
-    #[test]
-    fn folder_steps() {
-        let text = "hover a b\nunhover\ndrop a | b\nfocus\nexpect Open in\nvisible";
-        let steps: Vec<Step> = parse(text).unwrap().into_iter().map(|s| s.1).collect();
-        let path = |p: &str| PathBuf::from(p);
-        assert_eq!(
-            steps,
-            [
-                Step::Hover(vec![path("a b")]),
-                Step::Unhover,
-                Step::Drop(vec![path("a"), path("b")]),
-                Step::Focus,
-                Step::Expect("Open in".to_string()),
-                Step::Visible,
-            ]
-        );
-    }
-
-    #[test]
-    fn map_steps() {
-        let text = "drag 1 2 3 4 5\ndrag 1 2 3 4 5 right\ndrag 1 2 3 4 1 middle\n\
-                    drag 1 2 3 4 1000 left\nnotch -3\ntype 12 -40\nmark after zoom";
-        let steps: Vec<Step> = parse(text).unwrap().into_iter().map(|s| s.1).collect();
-        let drag = |frames, button| Step::Drag {
-            from: pos2(1.0, 2.0),
-            to: pos2(3.0, 4.0),
-            frames,
-            button,
-        };
-        assert_eq!(
-            steps,
-            [
-                drag(5, PointerButton::Primary),
-                drag(5, PointerButton::Secondary),
-                drag(1, PointerButton::Middle),
-                drag(1000, PointerButton::Primary),
-                Step::Notch(-3),
-                Step::Type("12 -40".to_string()),
-                Step::Mark("after zoom".to_string()),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_drag_presses_moves_and_releases() {
-        let step = parse("drag 0 0 30 60 3 right").unwrap().remove(0).1;
-        let events: Vec<Vec<Event>> = inputs(&step).into_iter().map(|i| i.events).collect();
-        assert_eq!(events.len(), 5);
-        let press = |pos, pressed| Event::PointerButton {
-            pos,
-            button: PointerButton::Secondary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-        let moved = |x, y| vec![Event::PointerMoved(pos2(x, y))];
-        let start = pos2(0.0, 0.0);
-        assert_eq!(events[0], [Event::PointerMoved(start), press(start, true)]);
-        assert_eq!(
-            events[1..4],
-            [moved(10.0, 20.0), moved(20.0, 40.0), moved(30.0, 60.0)]
-        );
-        assert_eq!(events[4], [press(pos2(30.0, 60.0), false)]);
-    }
-
-    #[test]
-    fn a_press_stays_down_until_release() {
-        let steps = parse("press 0 0 30 60 3\nrelease").unwrap();
-        let (from, to) = (pos2(0.0, 0.0), pos2(30.0, 60.0));
-        let press = Step::Press {
-            from,
-            to,
-            frames: 3,
-        };
-        assert_eq!(steps, [(1, press.clone()), (2, Step::Release)]);
-        let events: Vec<Vec<Event>> = inputs(&press).into_iter().map(|i| i.events).collect();
-        assert_eq!(events.len(), 4);
-        let down = button_event(from, PointerButton::Primary, true);
-        assert_eq!(events[0], [Event::PointerMoved(from), down]);
-        assert_eq!(events[3], [Event::PointerMoved(to)]);
-    }
-
-    #[test]
-    fn a_notch_a_frame() {
-        let frames = inputs(&Step::Notch(-2));
-        assert_eq!(frames.len(), 2);
-        for frame in frames {
-            assert!(matches!(
-                frame.events[..],
-                [Event::MouseWheel {
-                    unit: MouseWheelUnit::Line,
-                    delta,
-                    ..
-                }] if delta == vec2(0.0, -1.0)
-            ));
-        }
-    }
-
-    #[test]
-    fn a_mark_sums_up_its_frames() {
-        let ms = Duration::from_millis;
-        let times: Vec<_> = (1..=20).rev().map(|i| (ms(i), ms(i / 2))).collect();
-        assert_eq!(
-            mark_line("a", ms(250), &times),
-            "mark a: 250 ms, 20 frames, 95% within 19.0 ms, longest 20.0 ms, longest work 10.0 ms"
-        );
-        assert_eq!(
-            mark_line("b", ms(0), &[]),
-            "mark b: 0 ms, 0 frames, 95% within 0.0 ms, longest 0.0 ms, longest work 0.0 ms"
-        );
-    }
-
-    #[test]
-    fn mistakes_name_their_line() {
-        for bad in [
-            "jump",
-            "size 800",
-            "size 0 5",
-            "wait 3",
-            "move a b",
-            "scroll",
-            "key Nope",
-            "shot",
-            "hover",
-            "drop a |",
-            "unhover x",
-            "focus x",
-            "visible x",
-            "expect",
-            "drag 1 2 3 4",
-            "drag 1 2 3 4 0",
-            "drag 1 2 3 4 1001",
-            "drag 1 2 3 4 5 up",
-            "drag 1 2 3 x 5",
-            "press 1 2 3 4",
-            "press 1 2 3 4 5 left",
-            "release now",
-            "notch",
-            "notch 0",
-            "notch 1.5",
-            "type",
-            "mark",
-        ] {
-            let error = parse(&format!("wait\n{bad}")).unwrap_err();
-            assert!(error.starts_with("script line 2:"), "{bad}: {error}");
-        }
-    }
-
-    #[test]
-    fn a_click_releases_in_the_next_frame() {
-        assert_eq!(inputs(&Step::Click(pos2(1.0, 1.0))).len(), 2);
-        assert!(inputs(&Step::Wait).is_empty());
-    }
-}
+mod tests;

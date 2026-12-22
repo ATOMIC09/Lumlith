@@ -451,7 +451,7 @@ fn finish_pixel(sum: [f32; 3], samples: u32, gain: f32, tone: Tone) -> Finished 
     let n = samples as f32;
     let linear = sum.map(|v| v / n);
     // Scaled as before the tone curve existed, so `Tone::None` keeps its bytes.
-    let scale = gain / n;
+    let scale = sample_scale(gain, samples);
     let v = sum.map(|s| s * scale);
     // Rounded values: the 8-bit and the 16-bit output come from the same tone-mapped number.
     let encoded = v.map(|v| srgb_encode(tone_map(v, tone)));
@@ -461,6 +461,33 @@ fn finish_pixel(sum: [f32; 3], samples: u32, gain: f32, tone: Tone) -> Finished 
         linear,
         v.iter().any(|&c| c >= 1.0),
     )
+}
+
+/// The factor that brings the sum of `samples` samples to the value the tone curve takes, with the
+/// exposure `gain` (a factor).
+pub fn sample_scale(gain: f32, samples: u32) -> f32 {
+    gain / samples as f32
+}
+
+/// The 8-bit value of a channel as steps: entry `i` is the smallest `sum * sample_scale(..)` that
+/// finishes to at least the byte `i + 1`, so the byte of a value is the number of entries at or
+/// below it. Infinity where no finite value reaches the byte.
+pub fn byte_steps(tone: Tone) -> [f32; 255] {
+    // With one sample and no gain the scaled value is the sum itself.
+    let byte = |bits: u32| finish_pixel([f32::from_bits(bits); 3], 1, 1.0, tone).0[0];
+    std::array::from_fn(|i| {
+        // Bisection over the bit patterns, which are in the order of the values from 0 up.
+        let (mut low, mut high) = (0, f32::INFINITY.to_bits());
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if usize::from(byte(mid)) > i {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+        f32::from_bits(low)
+    })
 }
 
 /// The outputs of a path render finished from per-pixel sums, see [`finish_path`].
@@ -560,6 +587,40 @@ mod tests {
             }
         }
         assert!(finish_path(2, 1, &sums, samples, &PathSettings::default()).is_err());
+    }
+
+    #[test]
+    fn the_byte_steps_give_the_bytes_of_finish_path() {
+        // The 8-bit values of the sums `v` of one sample each.
+        let bytes = |v: &[f32], tone| {
+            let path = PathSettings {
+                tone,
+                ..PathSettings::default()
+            };
+            let sums: Vec<f32> = v.iter().flat_map(|&v| [v; 3]).collect();
+            let out = finish_path(v.len() as u32, 1, &sums, 1, &path).unwrap();
+            out.image.rgb.into_iter().step_by(3).collect::<Vec<u8>>()
+        };
+        for tone in [Tone::Shoulder, Tone::None] {
+            let steps = byte_steps(tone);
+            for (i, &step) in steps.iter().enumerate() {
+                assert!(step > 0.0 && step.is_finite(), "{tone:?} {i}: {step}");
+                let below = f32::from_bits(step.to_bits() - 1);
+                let got = bytes(&[below, step], tone);
+                assert_eq!(usize::from(got[0]), i, "{tone:?} below step {i}");
+                assert_eq!(usize::from(got[1]), i + 1, "{tone:?} at step {i}");
+            }
+            // Spread evenly over 0 to 4, and over the bit patterns up to infinity.
+            let top = u64::from(f32::INFINITY.to_bits());
+            let values: Vec<f32> = (0..200_000u32)
+                .map(|i| i as f32 * 2e-5)
+                .chain((0..=200_000u64).map(|i| f32::from_bits((top * i / 200_000) as u32)))
+                .collect();
+            for (&v, byte) in values.iter().zip(bytes(&values, tone)) {
+                let count = steps.iter().filter(|&&s| s <= v).count();
+                assert_eq!(count, usize::from(byte), "{tone:?} {v}");
+            }
+        }
     }
 
     #[test]

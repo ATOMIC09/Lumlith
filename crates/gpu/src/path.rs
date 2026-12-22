@@ -4,12 +4,13 @@
 //! (see `GpuScene::set_aimed_rays`).
 //! The GPU only adds up linear light; the image is finished on the CPU by [`trace::finish_path`].
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use crate::albedo::{GpuScene, build_pipeline};
 use crate::camera::CameraParams;
 use crate::scene::{Traceable, shader_source};
-use crate::session::PathSession;
+use crate::session::{PathSession, WINDOW_TARGET_SECONDS};
 
 /// The path shader of one box.
 pub(crate) const PATH_WGSL: &str = shader_source!("box_scene.wgsl", "path.wgsl");
@@ -19,6 +20,12 @@ const TARGET_SECONDS: f64 = 0.15;
 
 /// No dispatch should run longer than this, in seconds (a driver may reset the device).
 const MAX_SECONDS: f64 = 2.0;
+
+/// How long one dispatch should take beside a window that is not in use, in seconds.
+const IDLE_TARGET_SECONDS: f64 = 0.050;
+
+/// The most bytes of the result copied in one submission beside a window.
+const PIECE_BYTES: u64 = 4 << 20;
 
 /// The light and the batch of a dispatch; matches `LightU` in `path.wgsl`.
 #[repr(C)]
@@ -109,7 +116,8 @@ pub(crate) fn light_params(
 }
 
 /// Adds `settings.samples` samples of every pixel on the GPU, in batches whose size grows so that
-/// a dispatch takes about 0.15 s (never over 2 s). The sums do not depend on the batch size.
+/// a dispatch takes about 0.15 s (never over 2 s). The batch size changes neither the samples nor
+/// their order (see [`PathSession`] for when the sums are the same to the last bit).
 pub fn render_path(
     scene: &impl Traceable,
     camera: &CameraParams,
@@ -178,4 +186,49 @@ pub fn render_path_watched(
         }
     }
     session.read().map(Some)
+}
+
+/// Like [`render_path_watched`] for a device that a window draws with too: a batch takes about
+/// [`WINDOW_TARGET_SECONDS`] when `in_use` says before it that the window is in use, else about
+/// 0.05 s, and the result is read in small pieces. Neither changes the samples (see
+/// [`PathSession`]). Also gives the longest submission and wait of the batches made in use and of
+/// the pieces, in seconds.
+pub fn render_path_paced(
+    scene: &impl Traceable,
+    camera: &CameraParams,
+    settings: &trace::Settings,
+    path: &trace::PathSettings,
+    in_use: &AtomicBool,
+    watch: &dyn trace::Watch,
+) -> Result<Option<(PathSums, f64)>, String> {
+    let [width, height] = camera.size;
+    if settings.samples == 0 {
+        return Err("samples must be at least 1".to_string());
+    }
+    let mut session = PathSession::new(scene, camera, path, settings.seed)?;
+    let pixels = u64::from(width) * u64::from(height);
+    let total = pixels * u64::from(settings.samples);
+    let mut longest: f64 = 0.0;
+    watch.progress(0, total);
+    loop {
+        if watch.cancelled() {
+            return Ok(None);
+        }
+        let short = in_use.load(Ordering::Relaxed);
+        let target = if short {
+            WINDOW_TARGET_SECONDS
+        } else {
+            IDLE_TARGET_SECONDS
+        };
+        let Some(batch) = session.add_timed(target, settings.samples)? else {
+            break;
+        };
+        if short {
+            longest = longest.max(batch.seconds);
+        }
+        // Whole samples only: a pass in progress does not count.
+        watch.progress(pixels * u64::from(session.samples()), total);
+    }
+    let (sums, read) = session.read_in_pieces(PIECE_BYTES)?;
+    Ok(Some((sums, longest.max(read))))
 }

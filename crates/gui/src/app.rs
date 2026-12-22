@@ -1,5 +1,8 @@
 //! The program behind the window.
 
+mod carry;
+mod drive;
+
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -10,13 +13,22 @@ use eframe::egui::{self, Event, FontDefinitions, Key, ViewportCommand};
 use eframe::egui_wgpu::RenderState;
 use project::Folders;
 
+use carry::Old;
+pub use carry::{Carried, Geometry, Slot};
+
+use crate::card::Card;
+use crate::close_ask::CloseAsk;
+use crate::focus::Keys;
 use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
 use crate::opened::{held_folders, world_name, world_screen};
-use crate::opening::{self, ONE_AT_A_TIME, Screen, Tile, World};
+use crate::opening::{self, ONE_AT_A_TIME, Opener, Screen, Tile, World};
 use crate::pictures::Pictures;
+use crate::preview_worker::PreviewWorker;
+use crate::queue_host::Host;
+use crate::renders::Renders;
 use crate::scan::{Found, Item, Scanner};
-use crate::script::{Script, Step};
+use crate::script::Script;
 use crate::theme;
 use crate::wall::{Mark, WallView};
 
@@ -35,8 +47,8 @@ pub struct Begin {
     pub world: Option<String>,
     /// The interface fonts.
     pub fonts: FontDefinitions,
-    /// The steps of a script run.
-    pub script: Option<Vec<(usize, Step)>>,
+    /// A script run.
+    pub script: Option<Script>,
     /// Where a script run's end is put.
     pub outcome: Outcome,
     /// When the program was started.
@@ -60,11 +72,13 @@ struct Frames {
     count: u32,
 }
 
+/// How long after the last input the window still counts as in use.
+const IN_USE: Duration = Duration::from_secs(1);
+
 /// The window's state.
 pub struct App {
     render: RenderState,
     gpu: gpu::Gpu,
-    folders: Folders,
     scenes_dir: Option<PathBuf>,
     /// How the worlds closed in this run were left.
     kept: HashMap<PathBuf, Kept>,
@@ -77,11 +91,20 @@ pub struct App {
     map: Option<MapScreen>,
     /// Workers of closed maps that may still be saving.
     leaving: Vec<MapWorker>,
+    /// Workers of closed previews that may still be ending.
+    leaving_previews: Vec<PreviewWorker>,
     packs: SharedPacks,
     /// Textures to free before the next frame is drawn.
     freed: Vec<egui::TextureId>,
-    /// Held by the worker that copies a world.
-    turn: Arc<Mutex<()>>,
+    /// Opens all worlds, the wall's and the queue's.
+    opener: Arc<Opener>,
+    renders: Renders,
+    close: CloseAsk,
+    keys: Keys,
+    /// A control had the focus before this frame's input.
+    had_focus: bool,
+    /// When the last pointer, key or wheel event came.
+    last_input: Option<Instant>,
     /// The texts of the last frame, for scripts.
     drawn: Vec<String>,
     frames: Option<Frames>,
@@ -91,34 +114,69 @@ pub struct App {
     outcome: Outcome,
     times: Times,
     first_frame: bool,
+    /// What is known of the window's graphics device.
+    card: Arc<Card>,
+    /// Where what outlives a lost window goes.
+    slot: Slot,
+    lasting: carry::Lasting,
+    back: carry::Back,
+    window: Option<Geometry>,
+    flown: bool,
 }
 
 impl App {
     /// Sets up fonts and the device, and starts reading the pictures.
-    pub fn new(cc: &eframe::CreationContext<'_>, begin: Begin) -> Result<App, String> {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        slot: Slot,
+        card: Arc<Card>,
+    ) -> Result<App, String> {
         let render = cc
             .wgpu_render_state
             .clone()
             .ok_or("the window has no GPU device")?;
+        card.watch(&render.device, &cc.egui_ctx);
+        // Only now, so that a window that fails to start leaves it for the next.
+        let Carried { begin, old } = carry::take(&slot).ok_or("nothing to start with")?;
         // Kept for the jobs that read pictures.
         let gpu = gpu::Gpu {
             adapter: render.adapter.clone(),
             device: render.device.clone(),
             queue: render.queue.clone(),
         };
-        cc.egui_ctx.set_fonts(begin.fonts);
+        cc.egui_ctx.set_fonts(begin.fonts.clone());
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-        if begin.script.is_some() {
-            // Points equal pixels.
-            cc.egui_ctx.set_pixels_per_point(1.0);
+        if let Some(script) = &begin.script {
+            // Whatever the screen's scale: the script's, or points equal pixels.
+            cc.egui_ctx.set_pixels_per_point(script.scale());
         }
         let mut scanner = Scanner::new(begin.folders.clone(), cc.egui_ctx.clone());
         scanner.check(&begin.items);
-        let packs = load_packs(begin.folders.clone(), cc.egui_ctx.clone());
+        let mut old = old;
+        // What was read and opened before stays.
+        let (opener, packs) = old.as_ref().map_or_else(
+            || {
+                let packs = load_packs(begin.folders.clone(), cc.egui_ctx.clone());
+                (Arc::new(Opener::new(begin.folders.clone())), packs)
+            },
+            |old| old.shared(),
+        );
+        let (queue, view) = old.as_mut().map(Old::take_renders).unwrap_or_default();
+        let host = Host {
+            opener: Arc::clone(&opener),
+            packs: Arc::clone(&packs),
+            ctx: cc.egui_ctx.clone(),
+            card: Arc::clone(&card),
+        };
+        let renders = Renders::new(host, gpu.clone(), queue, view, begin.script.is_some());
+        let lasting = carry::Lasting {
+            folders: begin.folders,
+            fonts: begin.fonts,
+            outcome: Arc::clone(&begin.outcome),
+        };
         let mut app = App {
             render,
             gpu,
-            folders: begin.folders,
             scenes_dir: begin.scenes_dir,
             kept: HashMap::new(),
             items: begin.items,
@@ -128,13 +186,19 @@ impl App {
             screen: Screen::Wall,
             map: None,
             leaving: Vec::new(),
+            leaving_previews: Vec::new(),
             packs,
             freed: Vec::new(),
-            turn: Arc::default(),
+            opener,
+            renders,
+            close: CloseAsk::default(),
+            keys: Keys::default(),
+            had_focus: false,
+            last_input: None,
             drawn: Vec::new(),
             frames: None,
             last_frame: None,
-            script: begin.script.map(Script::new),
+            script: begin.script,
             outcome: begin.outcome,
             times: Times {
                 start: begin.start,
@@ -142,7 +206,18 @@ impl App {
                 printed: false,
             },
             first_frame: true,
+            card,
+            slot,
+            lasting,
+            back: carry::Back::default(),
+            window: None,
+            flown: false,
         };
+        if let Some(old) = old {
+            // The window was made where the old one was.
+            app.first_frame = app.script.is_some();
+            app.take_on(&cc.egui_ctx, old);
+        }
         app.want_pictures(&cc.egui_ctx);
         if let Some(world) = begin.world {
             app.open(&cc.egui_ctx, Tile::Drop, world);
@@ -164,13 +239,7 @@ impl App {
         let Some(job) = self.screen.begin(tile) else {
             return;
         };
-        opening::start(
-            self.folders.clone(),
-            spec,
-            Arc::clone(&self.turn),
-            job,
-            ctx.clone(),
-        );
+        opening::start(Arc::clone(&self.opener), spec, job, ctx.clone());
         let now = Instant::now();
         self.frames = Some(Frames {
             start: now,
@@ -238,7 +307,13 @@ impl App {
             ));
         }
         if let Some(map) = &mut self.map {
+            if let Some(samples) = self.script.as_ref().and_then(Script::samples) {
+                map.set_samples(samples);
+            }
             map.take_over(&self.render, &mut self.freed);
+            if let Some(tab) = self.back.tab.take() {
+                map.show_tab(tab);
+            }
         }
         for id in self.freed.drain(..) {
             self.render.renderer.write().free_texture(&id);
@@ -271,8 +346,11 @@ impl App {
             self.scanner.read_list();
         }
         if matches!(self.screen, Screen::Opened { .. }) {
-            // The map may have a use of its own for Escape.
-            if escape && !self.map.as_mut().is_some_and(MapScreen::escape) {
+            // Escape first takes the focus away, which egui has done; a field has its own use
+            // for it. Then the map may have one.
+            let editing = self.map.as_ref().is_some_and(MapScreen::editing);
+            let taken = self.had_focus && !editing;
+            if escape && !taken && !self.map.as_mut().is_some_and(MapScreen::escape) {
                 self.go_back();
             }
             return;
@@ -310,12 +388,14 @@ impl App {
         self.screen.back();
         if let Some(map) = self.map.take() {
             let key = map.key().to_path_buf();
-            let (worker, textures, kept) = map.close();
+            let (worker, preview, textures, kept) = map.close();
             if let Some(kept) = kept {
                 self.kept.insert(key, kept);
             }
             self.leaving.retain(|w| !w.ended());
             self.leaving.push(worker);
+            self.leaving_previews.retain(|w| !w.ended());
+            self.leaving_previews.extend(preview);
             self.freed.extend(textures);
         }
         self.scanner.check(&self.items);
@@ -333,7 +413,14 @@ impl App {
                 return true;
             }
             let changing = self.map.as_mut().is_some_and(|map| {
-                map.ui(ui, screen.below, screen.bar, &self.packs, &mut self.drawn)
+                map.ui(
+                    ui,
+                    screen.below,
+                    screen.bar,
+                    &self.packs,
+                    &mut self.renders,
+                    &mut self.drawn,
+                )
             });
             // After the map, which says how much of the bar is left for the name.
             let end = self.map.as_ref().and_then(MapScreen::name_end);
@@ -362,55 +449,39 @@ impl App {
         changing
     }
 
-    /// Prints, once, how long the names and the pictures took to be on screen.
-    fn report_times(&mut self, changing: bool) {
-        let spent = self.times.start.elapsed();
-        let names = *self.times.names.get_or_insert(spent);
-        if self.times.printed || self.pictures.pending() > 0 || changing {
-            return;
+    /// Tells the queue whether the window is in use, so that it keeps its GPU steps short.
+    fn tell_in_use(&mut self, ctx: &egui::Context) {
+        let since = self.last_input.map(|at| at.elapsed());
+        let left = since.and_then(|since| IN_USE.checked_sub(since));
+        if let Some(left) = left {
+            // To tell when it is over.
+            ctx.request_repaint_after(left);
         }
-        self.times.printed = true;
-        let _ = writeln!(
-            std::io::stdout(),
-            "first frame with all names: {} ms\nall pictures: {} ms",
-            names.as_millis(),
-            spent.as_millis()
-        );
-    }
-
-    /// Hides the window, goes on with the script and closes when it has ended.
-    fn drive(&mut self, ctx: &egui::Context, changing: bool) {
-        if self.script.is_none() {
-            return;
-        }
-        self.report_times(changing);
-        if std::mem::take(&mut self.first_frame) {
-            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-        }
-        let Some(script) = &mut self.script else {
-            return;
-        };
-        if let Some(path) = self.map.as_mut().and_then(MapScreen::take_saved) {
-            let _ = writeln!(std::io::stdout(), "saved {}", path.display());
-        }
-        let map = self.map.as_ref().and_then(MapScreen::line);
-        if let Some(ended) = script.advance(ctx, changing, &self.drawn, map.as_deref()) {
-            if let Ok(mut outcome) = self.outcome.lock() {
-                *outcome = Some(ended);
-            }
-            self.script = None;
-            ctx.send_viewport_cmd(ViewportCommand::Close);
-        }
+        // A held key or button sends nothing more, but still counts: the camera may be flying.
+        let held = ctx.input(|i| !i.keys_down.is_empty() || i.pointer.any_down());
+        let loading = self.map.as_ref().is_some_and(MapScreen::loading);
+        self.renders.set_in_use(left.is_some() || held || loading);
     }
 }
 
 impl Drop for App {
-    /// The program waits for its map workers, which save their icon cache as they end.
+    /// The program waits for its preview workers, and for its map workers, which save their icon cache as they end.
+    /// A window whose device is lost, or ends in a panic, leaves the rest to the next one.
     fn drop(&mut self) {
+        if self.card.lost() || std::thread::panicking() {
+            self.carry_out();
+            return;
+        }
         if let Some(map) = self.map.take() {
-            self.leaving.push(map.close().0);
+            let (worker, preview, ..) = map.close();
+            self.leaving.push(worker);
+            self.leaving_previews.extend(preview);
         }
         for worker in self.leaving.drain(..) {
+            worker.stop();
+            worker.join();
+        }
+        for worker in self.leaving_previews.drain(..) {
             worker.stop();
             worker.join();
         }
@@ -422,17 +493,48 @@ impl eframe::App for App {
         if self.script.is_some() {
             ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
         }
+        // Here and not in `ui`, which a minimized window skips.
+        if self.card.lost() {
+            self.close.close(ctx);
+            return;
+        }
+        self.close.check(ctx, self.renders.unfinished());
     }
 
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         if let Some(script) = &mut self.script {
             script.feed(raw);
         }
+        self.had_focus = ctx.memory(|m| m.focused()).is_some();
+        let used = raw.events.iter().any(|e| {
+            matches!(
+                e,
+                Event::PointerMoved(_)
+                    | Event::PointerButton { .. }
+                    | Event::MouseWheel { .. }
+                    | Event::Key { .. }
+                    | Event::Text(_)
+            )
+        });
+        if used {
+            self.last_input = Some(Instant::now());
+        }
+        // The wall walks its tiles with Tab itself.
+        let ours = matches!(self.screen, Screen::Opened { .. }) || self.close.asking();
+        self.keys.take(ctx, raw, ours);
+        // After Tab is taken: the question's filter would drop it.
+        self.close.filter(raw);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let begun = Instant::now();
         let ctx = ui.ctx().clone();
+        // Nothing more is done with a lost device; the window closes.
+        if self.card.lost() {
+            self.hold_back(&ctx);
+            return;
+        }
+        self.remember_window(&ctx);
         // A screen too small for the first size gets the window over all of it.
         if self.script.is_none() && std::mem::take(&mut self.first_frame) {
             let monitor = ctx.input(|i| i.viewport().monitor_size);
@@ -442,11 +544,17 @@ impl eframe::App for App {
         }
         self.time_frame();
         self.take_over(&ctx);
-        self.input(ui);
+        if !self.close.asking() {
+            self.input(ui);
+        }
         let changing = self.draw(ui)
             || self.pictures.pending() > 0
             || self.scanner.busy()
             || self.screen.is_opening();
+        self.close.show(&ctx, &mut self.drawn);
+        self.say_reset(&ctx);
+        self.keys.finish(&ctx, self.close.asking());
+        self.tell_in_use(&ctx);
         if let Some(frames) = &mut self.frames {
             frames.work = frames.work.max(begun.elapsed());
         }
@@ -454,6 +562,9 @@ impl eframe::App for App {
             script.timed(begun - last, begun.elapsed());
         }
         self.drive(&ctx, changing);
+        if self.card.lost() || !self.card.can_draw(&self.render.queue) {
+            self.hold_back(&ctx);
+        }
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

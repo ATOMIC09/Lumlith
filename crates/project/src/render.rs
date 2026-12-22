@@ -46,6 +46,16 @@ impl Device {
     }
 }
 
+/// How long the GPU submissions of a path render are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pace {
+    /// Long ones, the fastest.
+    #[default]
+    Full,
+    /// Shorter ones, for a device that a window draws with too; shortest while it is in use.
+    Window,
+}
+
 /// The bits per channel of the PNG.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PngDepth {
@@ -81,6 +91,8 @@ pub struct RenderJob {
     pub aimed: bool,
     /// The files to write.
     pub outputs: Outputs,
+    /// The length of the GPU submissions of a path render.
+    pub pace: Pace,
 }
 
 /// Timings and names of a GPU render, in milliseconds.
@@ -98,6 +110,9 @@ pub struct GpuStats {
     pub render_ms: f64,
     /// How many dispatches the render took.
     pub batches: u32,
+    /// The longest batch made while the window was in use, or read-back piece, of a
+    /// [`Pace::Window`] path render.
+    pub longest_ms: Option<f64>,
 }
 
 /// What a finished render gave.
@@ -228,6 +243,8 @@ impl RenderJob {
             return Ok(None);
         }
         let start = Instant::now();
+        let pixels = u64::from(self.camera.width) * u64::from(self.camera.height);
+        Watch::progress(state, 0, pixels);
         let drawn = gpu::render_albedo(&on_gpu, &params).map_err(Error::Other)?;
         let render_time = start.elapsed();
         let pixels = u64::from(drawn.width) * u64::from(drawn.height);
@@ -249,6 +266,7 @@ impl RenderJob {
                 pipeline_ms: on_gpu.pipeline_ms,
                 render_ms: render_time.as_secs_f64() * 1000.0,
                 batches: 1,
+                longest_ms: None,
             }),
             image: Image {
                 width: drawn.width,
@@ -278,9 +296,19 @@ impl RenderJob {
         let pipeline_ms = on_gpu.prepare_path().map_err(other)?;
         let params = gpu::CameraParams::new(&self.camera, on_gpu.box_min());
         let start = Instant::now();
-        let drawn = gpu::render_path_watched(&on_gpu, &params, &self.settings, path, None, state)
-            .map_err(Error::Other)?;
-        let Some(drawn) = drawn else {
+        let drawn = match self.pace {
+            Pace::Full => {
+                gpu::render_path_watched(&on_gpu, &params, &self.settings, path, None, state)
+                    .map(|sums| sums.map(|sums| (sums, None)))
+            }
+            Pace::Window => {
+                let in_use = state.in_use();
+                gpu::render_path_paced(&on_gpu, &params, &self.settings, path, in_use, state)
+                    .map(|sums| sums.map(|(sums, longest)| (sums, Some(longest * 1000.0))))
+            }
+        }
+        .map_err(Error::Other)?;
+        let Some((drawn, longest_ms)) = drawn else {
             return Ok(None);
         };
         let render_time = start.elapsed();
@@ -308,6 +336,7 @@ impl RenderJob {
                 pipeline_ms,
                 render_ms: render_secs * 1000.0,
                 batches: drawn.batches,
+                longest_ms,
             }),
             image: finished.image,
             rgb16: Some(finished.rgb16),

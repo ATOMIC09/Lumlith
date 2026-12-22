@@ -76,6 +76,7 @@ fn job(dir: &Temp, device: Device, size: (u32, u32), samples: u32) -> RenderJob 
             depth: PngDepth::Eight,
             exr: Some(dir.0.join("img.exr")),
         },
+        pace: Default::default(),
     }
 }
 

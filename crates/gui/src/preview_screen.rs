@@ -1,0 +1,553 @@
+//! The preview tab: the render box in 3D, flown through with keys and pointer.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+use eframe::egui::{self, Color32, CursorIcon, Event, Key, Rect, Sense, TextureId, pos2, vec2};
+use eframe::egui_wgpu::RenderState;
+use eframe::wgpu;
+use project::{JobState, SceneBox, SceneCamera, Sun};
+use world::Dimension;
+
+use crate::areas::{Areas, message};
+use crate::box_settings::BoxSettings;
+use crate::fly;
+use crate::map_screen::wheel_levels;
+use crate::map_worker::SharedPacks;
+use crate::opening::World;
+use crate::output_fields::OutputFields;
+use crate::preview_column::{self, Aside};
+use crate::preview_parts::{Plate, flown, status};
+use crate::preview_worker::{Message, Mode, PreviewWorker, Want};
+use crate::time_strip;
+use crate::{pixels, theme};
+
+/// The most samples the preview itself goes to.
+const MOST_SAMPLES: u32 = 1024;
+/// Seconds after a drag movement in which the camera still counts as moving.
+const DRAG_REST: f64 = 0.15;
+/// Seconds the speed is shown after the wheel was turned.
+const SPEED_SHOWN: f64 = 1.5;
+/// Said when the worker ends without a word.
+const STOPPED: &str = "The preview stopped.";
+/// Said while the box loads.
+const LOADING: &str = "Loading the box";
+
+/// The box a preview was asked for.
+type BoxOf = (Dimension, SceneBox);
+
+/// The picture the window holds.
+struct Shown {
+    texture: TextureId,
+    /// Its size in pixels.
+    size: [u32; 2],
+}
+
+/// The preview of the box of the world on screen.
+pub struct PreviewScreen {
+    world: Arc<World>,
+    packs: SharedPacks,
+    gpu: gpu::Gpu,
+    /// Started when the tab is first opened.
+    worker: Option<(PreviewWorker, Receiver<Message>)>,
+    of: Option<BoxOf>,
+    /// The job of the box asked for; cancelled to stop its loading.
+    job: Arc<JobState>,
+    shown: Option<Shown>,
+    /// The last request sent and its number.
+    sent: Option<Want>,
+    serial: u64,
+    /// The number of the request the last picture was for.
+    seen: u64,
+    /// The number of the last request that changed the sun.
+    light: Option<u64>,
+    /// The pictures the worker finished since they were last asked for.
+    pictures: u32,
+    /// The samples of the last picture.
+    samples: u32,
+    /// The request the last picture finished.
+    finished: Option<u64>,
+    error: Option<String>,
+    freed: Vec<TextureId>,
+    /// The samples a script asked for in place of the scene's.
+    goal: Option<u32>,
+    /// The movement keys held down, by their place on the keyboard.
+    held: HashSet<Key>,
+    /// Blocks per second.
+    speed: Option<f64>,
+    speed_until: f64,
+    dragged_at: f64,
+    wheel: f64,
+    /// The picture's left, top, width and height in physical pixels.
+    rect: [u32; 4],
+    camera: Option<SceneCamera>,
+    /// The time of day drawn, in game ticks.
+    time: Option<f64>,
+    /// The size and samples fields.
+    fields: OutputFields,
+    /// Samples of a pixel per second the resting preview reached.
+    rate: Option<f64>,
+}
+
+impl PreviewScreen {
+    /// A preview of `world` that has not been opened yet.
+    pub fn new(world: Arc<World>, packs: SharedPacks, gpu: gpu::Gpu) -> PreviewScreen {
+        PreviewScreen {
+            world,
+            packs,
+            gpu,
+            worker: None,
+            of: None,
+            job: Arc::default(),
+            shown: None,
+            sent: None,
+            serial: 0,
+            seen: 0,
+            light: None,
+            pictures: 0,
+            samples: 0,
+            finished: None,
+            error: None,
+            freed: Vec::new(),
+            goal: None,
+            held: HashSet::new(),
+            speed: None,
+            speed_until: 0.0,
+            dragged_at: f64::NEG_INFINITY,
+            wheel: 0.0,
+            rect: [0; 4],
+            camera: None,
+            time: None,
+            fields: OutputFields::default(),
+            rate: None,
+        }
+    }
+
+    /// Sets how many samples the preview goes to.
+    pub fn set_samples(&mut self, samples: u32) {
+        self.goal = Some(samples);
+    }
+
+    /// Whether a field of the column is being edited.
+    pub fn editing(&self) -> bool {
+        self.fields.editing()
+    }
+
+    /// Ends the editing of a field and keeps what was typed.
+    pub fn finish_fields(&mut self, settings: &mut BoxSettings) {
+        self.fields.finish(settings);
+    }
+
+    /// Leaves the screen: a box still loading is given up, a loaded one stays.
+    pub fn rest(&mut self) {
+        // Without a picture the box has not finished loading.
+        if self.shown.is_none() {
+            self.job.cancel();
+            self.of = None;
+        }
+        self.error = None;
+        self.sent = None;
+        self.light = None;
+        self.held.clear();
+        self.speed_until = 0.0;
+        self.dragged_at = f64::NEG_INFINITY;
+        if let Some((worker, _)) = &self.worker {
+            worker.rest();
+        }
+    }
+
+    /// Ends the preview; returns the worker, which goes on for a moment, and the textures.
+    pub fn close(mut self) -> (Option<PreviewWorker>, Vec<TextureId>) {
+        self.job.cancel();
+        self.drop_picture();
+        let worker = self.worker.map(|(worker, _)| {
+            worker.stop();
+            worker
+        });
+        (worker, self.freed)
+    }
+
+    /// The pictures the worker finished since the last call.
+    pub fn take_pictures(&mut self) -> u32 {
+        std::mem::take(&mut self.pictures)
+    }
+
+    fn drop_picture(&mut self) {
+        if let Some(shown) = self.shown.take() {
+            self.freed.push(shown.texture);
+        }
+    }
+
+    /// Takes over what the worker has made. Called before anything is drawn.
+    pub fn take_over(&mut self, render: &RenderState, freed: &mut Vec<TextureId>) {
+        while let Some((_, messages)) = &self.worker {
+            let message = messages.try_recv();
+            if matches!(message, Ok(Message::Picture { .. })) {
+                self.pictures += 1;
+            }
+            match message {
+                Ok(Message::Picture {
+                    job,
+                    serial,
+                    new,
+                    samples,
+                    done,
+                    rate,
+                }) if Arc::ptr_eq(&job, &self.job) && self.of.is_some() => {
+                    self.rate = rate.or(self.rate);
+                    if let Some((view, size)) = new {
+                        self.drop_picture();
+                        let texture = render.renderer.write().register_native_texture(
+                            &render.device,
+                            &view,
+                            wgpu::FilterMode::Nearest,
+                        );
+                        self.shown = Some(Shown { texture, size });
+                    }
+                    self.samples = samples;
+                    self.seen = serial;
+                    self.finished = done.then_some(serial);
+                }
+                Ok(Message::Failed { job, error }) if Arc::ptr_eq(&job, &self.job) => {
+                    self.drop_picture();
+                    self.error = Some(error);
+                }
+                // Of a box that is no longer wanted.
+                Ok(_) => {}
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.drop_picture();
+                    self.error = Some(STOPPED.to_string());
+                    // The next box gets a new worker.
+                    self.worker = None;
+                }
+            }
+        }
+        freed.append(&mut self.freed);
+    }
+
+    /// Moves the camera and draws the preview of the box `of` in `areas`, under the top bar
+    /// `bar`; true while something is still changing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        areas: &Areas,
+        bar: Rect,
+        of: BoxOf,
+        settings: &mut BoxSettings,
+        aside: Aside<'_>,
+        drawn: &mut Vec<String>,
+    ) -> bool {
+        let ctx = ui.ctx().clone();
+        let ppp = ctx.pixels_per_point();
+        let now = ctx.input(|i| i.time);
+        let area = areas.main;
+        let mut scene = settings.scene(&self.world.named, of.0, of.1);
+
+        if self.of != Some(of) {
+            self.job.cancel();
+            self.job = Arc::default();
+            self.drop_picture();
+            self.of = Some(of);
+            self.sent = None;
+            self.light = None;
+            self.samples = 0;
+            self.finished = None;
+            self.error = None;
+            self.speed = None;
+            self.rate = None;
+        }
+        let speed = *self.speed.get_or_insert_with(|| fly::first_speed(of.1));
+
+        // First, so that this frame's picture is asked for with the time under the pointer.
+        let strip = time_strip::ui(ui, areas.side, &scene, drawn);
+        if let Some(ticks) = strip.picked {
+            settings.time = Some(ticks);
+            scene.render.sun = Sun::Time(ticks);
+        }
+
+        let column = preview_column::upper(
+            ui,
+            areas.side,
+            strip.bottom + 20.0,
+            &mut self.fields,
+            settings,
+            &scene,
+            self.rate,
+            drawn,
+        );
+        scene = settings.scene(&self.world.named, of.0, of.1);
+
+        // Whole physical pixels, one for each pixel of the image.
+        let corner = [(area.left() * ppp).ceil(), (area.top() * ppp).ceil()];
+        let room = [
+            (area.right() * ppp - corner[0]).floor().max(0.0) as u32,
+            (area.bottom() * ppp - corner[1]).floor().max(0.0) as u32,
+        ];
+        let size = fit(room, [scene.image.width, scene.image.height]);
+        if size.contains(&0) {
+            preview_column::lower(ui, areas.side, column.list_top, aside, drawn);
+            return false;
+        }
+        let place = |size: [u32; 2]| {
+            let at = [0, 1].map(|i| corner[i] + (room[i].saturating_sub(size[i]) / 2) as f32);
+            let min = pos2(at[0] / ppp, at[1] / ppp);
+            Rect::from_min_size(min, vec2(size[0] as f32, size[1] as f32) / ppp)
+        };
+        let picture = place(size);
+        self.rect = [
+            (picture.left() * ppp).round() as u32,
+            (picture.top() * ppp).round() as u32,
+            size[0],
+            size[1],
+        ];
+
+        let moving = self.input(ui, area, size, speed, &mut scene.camera, settings, now);
+        // The status bar first: its button moves the camera.
+        let samples = self
+            .goal
+            .unwrap_or_else(|| scene.render.samples.min(MOST_SAMPLES));
+        let paused = aside.renders.unfinished();
+        let moved = settings.camera.is_some();
+        if status(
+            ui,
+            areas.status,
+            [self.samples, samples],
+            paused,
+            moved,
+            drawn,
+        ) {
+            settings.camera = None;
+            scene = settings.scene(&self.world.named, of.0, of.1);
+            ctx.request_repaint();
+        }
+        self.camera = Some(scene.camera);
+        self.time = match scene.render.sun {
+            Sun::Time(ticks) => Some(ticks),
+            Sun::Angles { .. } => None,
+        };
+
+        let sun_changed = self
+            .sent
+            .as_ref()
+            .is_some_and(|sent| sent.scene.render.sun != scene.render.sun);
+        // Until the picture of a new sun has arrived, a released strip must not ask for a
+        // resting picture: the worker may not have taken the new sun yet and would show albedo.
+        let awaited = self.light.is_some_and(|serial| self.seen < serial);
+        let mode = if moving {
+            Mode::CameraMoves
+        } else if strip.held || sun_changed || awaited {
+            Mode::LightChanges
+        } else {
+            Mode::Rests
+        };
+        if column.add
+            && let Some((id, queue)) = preview_column::add(&scene, &aside)
+        {
+            // The row's picture follows once the worker has read the present one.
+            if let (Some(_), Some((worker, _))) = (&self.shown, &self.worker) {
+                worker.snapshot(Box::new(move |picture| queue.set_picture(id, picture)));
+            }
+            ctx.request_repaint();
+        }
+        let want = Want {
+            scene,
+            size,
+            mode,
+            samples,
+            paused,
+        };
+        if self.error.is_none() && self.sent.as_ref() != Some(&want) {
+            self.serial += 1;
+            let (worker, _) = self.worker.get_or_insert_with(|| {
+                let world = Arc::clone(&self.world);
+                let packs = Arc::clone(&self.packs);
+                PreviewWorker::start(world, packs, self.gpu.clone(), ctx.clone())
+            });
+            worker.want(want.clone(), self.serial, Arc::clone(&self.job));
+            self.sent = Some(want);
+            if sun_changed {
+                self.light = Some(self.serial);
+            }
+        }
+
+        preview_column::lower(ui, areas.side, column.list_top, aside, drawn);
+
+        if let Some(error) = &self.error {
+            message(ui, area, error, theme::TEXT);
+            drawn.push(error.clone());
+            return false;
+        }
+        if let Some(shown) = &self.shown {
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            let rect = place(shown.size);
+            ui.painter()
+                .with_clip_rect(area)
+                .image(shown.texture, rect, uv, Color32::WHITE);
+            let plate = Plate {
+                speed: self.speed.unwrap_or(speed),
+                until: self.speed_until,
+                now,
+            };
+            plate.paint(ui, picture, drawn);
+        } else {
+            message(ui, area, LOADING, theme::QUIET);
+            drawn.push(LOADING.to_string());
+            let share = self.job.share();
+            if share > 0.0 {
+                let high = pixels::width(ppp, theme::PROGRESS_HEIGHT);
+                let line = Rect::from_min_size(
+                    bar.left_bottom() - vec2(0.0, high),
+                    vec2(bar.width() * share, high),
+                );
+                ui.painter().rect_filled(line, 0.0, theme::ACCENT);
+            }
+            ctx.request_repaint_after_secs(0.05);
+        }
+        moving || self.shown.is_none() || self.finished != Some(self.serial)
+    }
+
+    /// Takes the keys, drags and the wheel; returns whether the camera counts as moving.
+    #[allow(clippy::too_many_arguments)]
+    fn input(
+        &mut self,
+        ui: &mut egui::Ui,
+        area: Rect,
+        size: [u32; 2],
+        speed: f64,
+        camera: &mut SceneCamera,
+        settings: &mut BoxSettings,
+        now: f64,
+    ) -> bool {
+        let ctx = ui.ctx().clone();
+        let ppp = ctx.pixels_per_point();
+        // Not in the order of Tab.
+        let response = ui.interact(area, egui::Id::unique("preview"), Sense::DRAG);
+        let before = *camera;
+        // A press on the picture takes the focus off a control; fields end as they always did.
+        if response.is_pointer_button_down_on()
+            && ctx.input(|i| i.pointer.any_pressed())
+            && !self.fields.editing()
+            && let Some(held) = ctx.memory(|m| m.focused())
+        {
+            ctx.memory_mut(|m| m.surrender_focus(held));
+        }
+
+        // The press frame's movement is from wherever the pointer was before.
+        if (response.dragged() || response.drag_stopped()) && !response.drag_started() {
+            let delta = ctx.input(|i| i.pointer.delta()) * ppp;
+            if delta != egui::Vec2::ZERO {
+                let degrees = fly::pixel_degrees(camera.lens, size);
+                fly::look(camera, [delta.x, delta.y], degrees);
+                self.dragged_at = now;
+            }
+        }
+        if response.dragged() {
+            ctx.set_cursor_icon(CursorIcon::Grabbing);
+        }
+
+        // While a field is edited the keys belong to it.
+        let typing = self.fields.editing();
+        // Space and Shift belong to a focused control; W A S D still move.
+        let focused = ctx.memory(|m| m.focused()).is_some();
+        if focused {
+            self.held.remove(&Key::Space);
+        }
+        let (shift, seconds) = ctx.input(|i| {
+            for event in &i.events {
+                match event {
+                    Event::Key {
+                        key,
+                        physical_key,
+                        pressed,
+                        ..
+                    } => {
+                        let key = physical_key.unwrap_or(*key);
+                        if !pressed {
+                            self.held.remove(&key);
+                        } else if fly::KEYS.contains(&key)
+                            && !typing
+                            && !(focused && key == Key::Space)
+                        {
+                            self.held.insert(key);
+                        }
+                    }
+                    Event::WindowFocused(false) => self.held.clear(),
+                    _ => {}
+                }
+            }
+            if typing {
+                self.held.clear();
+            }
+            (
+                i.focused && i.modifiers.shift && !typing && !focused,
+                f64::from(i.stable_dt),
+            )
+        });
+        let keys = shift || !self.held.is_empty();
+        if keys {
+            ctx.data_mut(|d| d.insert_temp(flown(), true));
+            let step = fly::travel(&self.held, shift, camera.yaw, speed, seconds);
+            camera.eye = [0, 1, 2].map(|k| camera.eye[k] + step[k]);
+            ctx.request_repaint();
+        }
+
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        if pointer.is_some_and(|p| area.contains(p)) {
+            let notches = ctx.input(|i| wheel_levels(&mut self.wheel, &i.events));
+            if notches != 0 {
+                self.speed = Some(fly::turn_speed(speed, notches));
+                self.speed_until = now + SPEED_SHOWN;
+                ctx.request_repaint();
+            }
+        }
+
+        if *camera != before {
+            settings.camera = Some(*camera);
+        }
+        let since = now - self.dragged_at;
+        if since < DRAG_REST {
+            ctx.request_repaint_after_secs((DRAG_REST - since) as f32 + 0.01);
+        }
+        keys || since < DRAG_REST
+    }
+
+    /// The lines a script prints for a screenshot.
+    pub fn line(&self) -> Option<String> {
+        let camera = self.camera?;
+        let [left, top, width, height] = self.rect;
+        let [x, y, z] = camera.eye;
+        let time = self
+            .time
+            .map_or(String::new(), |ticks| format!("\ntime {ticks}"));
+        Some(format!(
+            "preview {left} {top} {width} {height} samples {}\ncamera {x} {y} {z} yaw {} pitch {}{time}",
+            self.samples, camera.yaw, camera.pitch
+        ))
+    }
+}
+
+/// The largest size with the shape of `shape` that goes into `room`.
+fn fit(room: [u32; 2], shape: [u32; 2]) -> [u32; 2] {
+    let [width, height] = room.map(u64::from);
+    let [across, up] = shape.map(|n| u64::from(n.max(1)));
+    let wide = width.min(height * across / up);
+    let high = ((wide * up + across / 2) / across).min(height);
+    [wide as u32, high as u32]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_picture_keeps_its_shape() {
+        let shape = [1920, 1080];
+        assert_eq!(fit([1279, 914], shape), [1279, 719]);
+        assert_eq!(fit([1920, 600], shape), [1066, 600]);
+        assert_eq!(fit([479, 414], shape), [479, 269]);
+        assert_eq!(fit([0, 100], shape), [0, 0]);
+    }
+}

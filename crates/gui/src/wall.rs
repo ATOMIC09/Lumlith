@@ -4,8 +4,8 @@ use std::time::SystemTime;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    self, Color32, CursorIcon, FontFamily, FontId, Galley, Id, Key, Mesh, Painter, Pos2, Rect,
-    Shape, Stroke, StrokeKind, TextFormat, pos2, vec2,
+    self, Align, Color32, CursorIcon, FontFamily, FontId, Galley, Id, Key, Mesh, Painter, Pos2,
+    Rect, Shape, Stroke, StrokeKind, TextFormat, pos2, vec2,
 };
 use project::WorldEntry;
 
@@ -15,7 +15,7 @@ use crate::layout::{Wall, layout};
 use crate::opening::Tile;
 use crate::pictures::Pictures;
 use crate::scan::Item;
-use crate::theme;
+use crate::{pixels, text, theme};
 
 /// What is going on with one tile.
 #[derive(Clone, Copy)]
@@ -149,6 +149,7 @@ impl WallView {
         self.revealed = marked.map(|(tile, _)| tile.clone());
         self.clamp(&wall, screen.height());
 
+        let ppp = ctx.pixels_per_point();
         let painter = ui.painter();
         painter.rect_filled(screen, 0.0, theme::BACKGROUND);
         let offset = screen.min.to_vec2() - vec2(0.0, self.scroll);
@@ -164,7 +165,8 @@ impl WallView {
         let chosen = marked.map(|(_, index)| index);
 
         for (index, item) in items.iter().enumerate() {
-            let rect = wall.tiles[index].translate(offset);
+            // On pixels, so that picture, shade and line share their edges.
+            let rect = pixels::rect(ppp, wall.tiles[index].translate(offset));
             if !rect.intersects(screen) {
                 continue;
             }
@@ -218,7 +220,10 @@ impl WallView {
                 painter.rect_stroke(
                     rect,
                     theme::CORNER,
-                    Stroke::new(theme::FOCUS_LINE, theme::ACCENT.gamma_multiply(light)),
+                    Stroke::new(
+                        pixels::width(ppp, theme::FOCUS_LINE),
+                        theme::ACCENT.gamma_multiply(light),
+                    ),
                     StrokeKind::Inside,
                 );
             }
@@ -229,7 +234,7 @@ impl WallView {
             }
         }
 
-        let drop = wall.tiles[items.len()].translate(offset);
+        let drop = pixels::rect(ppp, wall.tiles[items.len()].translate(offset));
         if drop.intersects(screen) {
             let here = chosen == Some(items.len());
             match mark {
@@ -267,8 +272,9 @@ fn progress(painter: &Painter, rect: Rect, now: f64) {
     let length = rect.width() * 0.3;
     let along = (now * 0.8).fract() as f32;
     let left = rect.left() - length + along * (rect.width() + length);
+    let high = pixels::width(painter.ctx().pixels_per_point(), theme::PROGRESS_HEIGHT);
     let part = Rect::from_min_max(
-        pos2(left, rect.bottom() - theme::PROGRESS_HEIGHT),
+        pos2(left, rect.bottom() - high),
         pos2(left + length, rect.bottom()),
     );
     painter.rect_filled(part.intersect(rect), 0.0, theme::ACCENT);
@@ -442,9 +448,11 @@ fn texts(
 
 /// A dashed line inside the edge and the text in the middle.
 fn drop_tile(painter: &Painter, rect: Rect, text: &str, colour: Color32) {
-    // Half a point in, so that the line covers whole pixels.
-    let inner = rect.shrink(8.5);
-    dashed(painter, inner, Stroke::new(1.0, theme::DASHED));
+    // Half the line in, so that it covers whole pixels.
+    let ppp = painter.ctx().pixels_per_point();
+    let line = pixels::width(ppp, 1.0);
+    let inner = pixels::rect(ppp, rect.shrink(8.0)).shrink(line / 2.0);
+    dashed(painter, inner, Stroke::new(line, theme::DASHED));
     let galley = wrapped(
         painter,
         text,
@@ -453,8 +461,9 @@ fn drop_tile(painter: &Painter, rect: Rect, text: &str, colour: Color32) {
         inner.height(),
         egui::Align::Center,
     );
-    let at = pos2(rect.center().x, rect.center().y - galley.size().y / 2.0);
-    painter.galley(at.round(), galley, colour);
+    // A centred job is laid out around its own middle.
+    let middle = pos2(rect.center().x, rect.center().y);
+    text::galley(painter, middle, Align::Center, galley, colour);
 }
 
 /// A dashed line around `rect`.
