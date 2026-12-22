@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
+const USAGE: &str = "\
+usage: chunkray worlds [--worlds-dir <dir>]
        chunkray info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -17,8 +18,8 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--margin <n>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--margin <n>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -90,7 +91,7 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
                         grey, or transparent (the PNG gets an alpha channel)
   --no-water-depth      map, with --shade: leave the water as it is
                         map, with --shade: --sun-azimuth (default 315) and --sun-altitude (default 55) set the sun
-  --top <y>             columns, map, map-check: draw as if every block above y were air (the nether
+  --top <y>             columns, map, map-check, iso-scan, iso-check: draw as if every block above y were air (the nether
                         is otherwise drawn from under its roof); map-check on the nether needs it
   --cache-dir <dir>     map: the region cache folder (default: out/mapcache/<world folder name>)
   --no-cache            map: neither read nor write the cache
@@ -105,6 +106,10 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
                         iso-check: draws --area (albedo, parallel rays, the four yaws) with all bricks and with
                         the hidden ones black, and counts the pixels that differ; a ray that meets a block
                         of the margin before the area is left out and listed apart
+  --cache-dir <dir>     iso-scan: load the regions the folder has and store the others there;
+                        iso-check: the folder for --from-cache
+  --from-cache          iso-check: draw from region files (made when missing), which may lie side by side,
+                        with the biomes' tints; the area must lie on multiples of 8
   --margin <n>          iso-scan, iso-check: blocks read around a region or the area, for what rays meet before
                         they get there (default 32, rounded up to a multiple of 8)
                         iso-check: --pixels-per-block is 1, 2, 4, 8 or 16 (default 1), --out a folder for
