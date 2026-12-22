@@ -402,6 +402,9 @@ impl App {
         if let Some(path) = self.map.as_mut().and_then(MapScreen::take_saved) {
             let _ = writeln!(std::io::stdout(), "saved {}", path.display());
         }
+        if let Some(pictures) = self.map.as_mut().and_then(MapScreen::take_pictures) {
+            script.pictured(pictures);
+        }
         let map = self.map.as_ref().and_then(MapScreen::line);
         if let Some(ended) = script.advance(ctx, changing, &self.drawn, map.as_deref()) {
             if let Ok(mut outcome) = self.outcome.lock() {

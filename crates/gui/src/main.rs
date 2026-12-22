@@ -19,6 +19,7 @@ mod opened;
 mod opening;
 mod options;
 mod pictures;
+mod preview_parts;
 mod preview_screen;
 mod preview_worker;
 mod render_box;
@@ -28,6 +29,7 @@ mod script;
 mod shelf;
 mod status;
 mod theme;
+mod time_strip;
 mod view;
 mod wall;
 

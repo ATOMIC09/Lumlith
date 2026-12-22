@@ -4,23 +4,22 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use eframe::egui::{
-    self, Align2, Color32, CursorIcon, Event, Key, Rect, Sense, TextureId, pos2, vec2,
-};
+use eframe::egui::{self, Color32, CursorIcon, Event, Key, Rect, Sense, TextureId, pos2, vec2};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
-use project::{JobState, SceneBox, SceneCamera};
+use project::{JobState, SceneBox, SceneCamera, Sun};
 use world::Dimension;
 
 use crate::areas::{Areas, message};
 use crate::box_settings::BoxSettings;
 use crate::fly;
-use crate::fonts::{regular, semibold};
 use crate::map_screen::wheel_levels;
 use crate::map_worker::SharedPacks;
 use crate::opening::World;
-use crate::preview_worker::{Message, PreviewWorker, Want};
+use crate::preview_parts::{Plate, flown, status};
+use crate::preview_worker::{Message, Mode, PreviewWorker, Want};
 use crate::theme;
+use crate::time_strip;
 
 /// Seconds after a drag movement in which the camera still counts as moving.
 const DRAG_REST: f64 = 0.15;
@@ -30,8 +29,6 @@ const SPEED_SHOWN: f64 = 1.5;
 const STOPPED: &str = "The preview stopped.";
 /// Said while the box loads.
 const LOADING: &str = "Loading the box";
-/// How to move, until a movement key was pressed once.
-const HINT: &str = "Drag to look, W A S D to move, Space and Shift for up and down";
 
 /// The box a preview was asked for.
 type BoxOf = (Dimension, SceneBox);
@@ -57,6 +54,12 @@ pub struct PreviewScreen {
     /// The last request sent and its number.
     sent: Option<Want>,
     serial: u64,
+    /// The number of the request the last picture was for.
+    seen: u64,
+    /// The number of the last request that changed the sun.
+    light: Option<u64>,
+    /// The pictures the worker finished since they were last asked for.
+    pictures: u32,
     /// The samples of the last picture.
     samples: u32,
     /// The request the last picture finished.
@@ -90,6 +93,9 @@ impl PreviewScreen {
             shown: None,
             sent: None,
             serial: 0,
+            seen: 0,
+            light: None,
+            pictures: 0,
             samples: 0,
             finished: None,
             error: None,
@@ -119,6 +125,7 @@ impl PreviewScreen {
         }
         self.error = None;
         self.sent = None;
+        self.light = None;
         self.held.clear();
         self.speed_until = 0.0;
         self.dragged_at = f64::NEG_INFINITY;
@@ -138,6 +145,11 @@ impl PreviewScreen {
         (worker, self.freed)
     }
 
+    /// The pictures the worker finished since the last call.
+    pub fn take_pictures(&mut self) -> u32 {
+        std::mem::take(&mut self.pictures)
+    }
+
     fn drop_picture(&mut self) {
         if let Some(shown) = self.shown.take() {
             self.freed.push(shown.texture);
@@ -147,7 +159,11 @@ impl PreviewScreen {
     /// Takes over what the worker has made. Called before anything is drawn.
     pub fn take_over(&mut self, render: &RenderState, freed: &mut Vec<TextureId>) {
         while let Some((_, messages)) = &self.worker {
-            match messages.try_recv() {
+            let message = messages.try_recv();
+            if matches!(message, Ok(Message::Picture { .. })) {
+                self.pictures += 1;
+            }
+            match message {
                 Ok(Message::Picture {
                     job,
                     serial,
@@ -165,6 +181,7 @@ impl PreviewScreen {
                         self.shown = Some(Shown { texture, size });
                     }
                     self.samples = samples;
+                    self.seen = serial;
                     self.finished = done.then_some(serial);
                 }
                 Ok(Message::Failed { job, error }) if Arc::ptr_eq(&job, &self.job) => {
@@ -208,12 +225,20 @@ impl PreviewScreen {
             self.drop_picture();
             self.of = Some(of);
             self.sent = None;
+            self.light = None;
             self.samples = 0;
             self.finished = None;
             self.error = None;
             self.speed = None;
         }
         let speed = *self.speed.get_or_insert_with(|| fly::first_speed(of.1));
+
+        // First, so that this frame's picture is asked for with the time under the pointer.
+        let strip = time_strip::ui(ui, areas.side, &scene, drawn);
+        if let Some(ticks) = strip.picked {
+            settings.time = Some(ticks);
+            scene.render.sun = Sun::Time(ticks);
+        }
 
         // Whole physical pixels, one for each pixel of the image.
         let corner = [(area.left() * ppp).ceil(), (area.top() * ppp).ceil()];
@@ -240,7 +265,9 @@ impl PreviewScreen {
 
         let moving = self.input(ui, area, size, speed, &mut scene.camera, settings, now);
         // The status bar first: its button moves the camera.
-        if self.status_ui(ui, areas.status, settings.camera.is_some(), &scene, drawn) {
+        let goal = self.goal.unwrap_or(scene.render.samples);
+        let moved = settings.camera.is_some();
+        if status(ui, areas.status, [self.samples, goal], moved, drawn) {
             settings.camera = None;
             scene = settings.scene(&self.world.named, of.0, of.1);
             ctx.request_repaint();
@@ -248,10 +275,24 @@ impl PreviewScreen {
         self.camera = Some(scene.camera);
 
         let samples = self.goal.unwrap_or(scene.render.samples);
+        let sun_changed = self
+            .sent
+            .as_ref()
+            .is_some_and(|sent| sent.scene.render.sun != scene.render.sun);
+        // Until the picture of a new sun has arrived, a released strip must not ask for a
+        // resting picture: the worker may not have taken the new sun yet and would show albedo.
+        let awaited = self.light.is_some_and(|serial| self.seen < serial);
+        let mode = if moving {
+            Mode::CameraMoves
+        } else if strip.held || sun_changed || awaited {
+            Mode::LightChanges
+        } else {
+            Mode::Rests
+        };
         let want = Want {
             scene,
             size,
-            moving,
+            mode,
             samples,
         };
         if self.error.is_none() && self.sent.as_ref() != Some(&want) {
@@ -263,6 +304,9 @@ impl PreviewScreen {
             });
             worker.want(want.clone(), self.serial, Arc::clone(&self.job));
             self.sent = Some(want);
+            if sun_changed {
+                self.light = Some(self.serial);
+            }
         }
 
         if let Some(error) = &self.error {
@@ -276,7 +320,12 @@ impl PreviewScreen {
             ui.painter()
                 .with_clip_rect(area)
                 .image(shown.texture, rect, uv, Color32::WHITE);
-            self.plate(ui, picture, speed, now, drawn);
+            let plate = Plate {
+                speed: self.speed.unwrap_or(speed),
+                until: self.speed_until,
+                now,
+            };
+            plate.paint(ui, picture, drawn);
         } else {
             message(ui, area, LOADING, theme::QUIET);
             drawn.push(LOADING.to_string());
@@ -374,79 +423,6 @@ impl PreviewScreen {
         keys || since < DRAG_REST
     }
 
-    /// The speed after the wheel, or else how to move, at the bottom middle of the picture.
-    fn plate(&self, ui: &egui::Ui, picture: Rect, speed: f64, now: f64, drawn: &mut Vec<String>) {
-        let speed = self.speed.unwrap_or(speed);
-        let text = if now < self.speed_until {
-            ui.ctx()
-                .request_repaint_after_secs((self.speed_until - now) as f32 + 0.01);
-            speed_text(speed)
-        } else if ui.ctx().data(|d| d.get_temp::<bool>(flown())).is_none() {
-            HINT.to_string()
-        } else {
-            return;
-        };
-        let painter = ui.painter().with_clip_rect(picture);
-        let galley = painter.layout_no_wrap(text.clone(), regular(14.0), theme::TEXT);
-        let size = galley.size() + vec2(20.0, 12.0);
-        let min = pos2(
-            picture.center().x - size.x / 2.0,
-            picture.bottom() - 12.0 - size.y,
-        );
-        let plate = Rect::from_min_size(min.round(), size);
-        painter.rect_filled(plate, 3.0, Color32::from_black_alpha(160));
-        painter.galley(plate.min + vec2(10.0, 6.0), galley, theme::TEXT);
-        drawn.push(text);
-    }
-
-    /// The samples, and the button that puts the first camera back; true when clicked.
-    fn status_ui(
-        &self,
-        ui: &mut egui::Ui,
-        bar: Rect,
-        moved: bool,
-        scene: &project::SceneFile,
-        drawn: &mut Vec<String>,
-    ) -> bool {
-        let middle = bar.center().y;
-        let painter = ui.painter();
-        let goal = self.goal.unwrap_or(scene.render.samples);
-        let value = format!("{} of {goal}", self.samples);
-        let name = painter.text(
-            pos2(bar.left() + 16.0, middle),
-            Align2::LEFT_CENTER,
-            "Samples",
-            regular(14.0),
-            theme::QUIET,
-        );
-        painter.text(
-            pos2(name.right() + 8.0, middle),
-            Align2::LEFT_CENTER,
-            &value,
-            semibold(14.0),
-            theme::TEXT,
-        );
-        drawn.push(format!("Samples {value}"));
-        if !moved {
-            return false;
-        }
-        let text = "Show whole box";
-        let galley = painter.layout_no_wrap(text.to_string(), regular(14.0), theme::TEXT);
-        let size = vec2(galley.size().x.ceil() + 16.0, 28.0);
-        let min = pos2(bar.right() - 8.0 - size.x, middle - size.y / 2.0);
-        let rect = Rect::from_min_size(min.round(), size);
-        let response = ui.interact(rect, egui::Id::unique("whole box"), Sense::click());
-        let painter = ui.painter();
-        if response.hovered() {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            painter.rect_filled(rect, 3.0, theme::BUTTON);
-        }
-        let at = (rect.center() - galley.size() / 2.0).round();
-        painter.galley(at, galley, theme::TEXT);
-        drawn.push(text.to_string());
-        response.clicked()
-    }
-
     /// The lines a script prints for a screenshot.
     pub fn line(&self) -> Option<String> {
         let camera = self.camera?;
@@ -459,11 +435,6 @@ impl PreviewScreen {
     }
 }
 
-/// Where it is kept, for this run of the program, that a movement key was pressed.
-fn flown() -> egui::Id {
-    egui::Id::unique("flown")
-}
-
 /// The largest size with the shape of `shape` that goes into `room`.
 fn fit(room: [u32; 2], shape: [u32; 2]) -> [u32; 2] {
     let [width, height] = room.map(u64::from);
@@ -471,13 +442,6 @@ fn fit(room: [u32; 2], shape: [u32; 2]) -> [u32; 2] {
     let wide = width.min(height * across / up);
     let high = ((wide * up + across / 2) / across).min(height);
     [wide as u32, high as u32]
-}
-
-/// What the picture says after the wheel changed the speed.
-fn speed_text(speed: f64) -> String {
-    let speed = speed.round();
-    let blocks = if speed == 1.0 { "block" } else { "blocks" };
-    format!("Speed: {speed} {blocks} per second")
 }
 
 #[cfg(test)]
@@ -491,11 +455,5 @@ mod tests {
         assert_eq!(fit([1920, 600], shape), [1066, 600]);
         assert_eq!(fit([479, 414], shape), [479, 269]);
         assert_eq!(fit([0, 100], shape), [0, 0]);
-    }
-
-    #[test]
-    fn says_the_speed() {
-        assert_eq!(speed_text(40.0), "Speed: 40 blocks per second");
-        assert_eq!(speed_text(1.2), "Speed: 1 block per second");
     }
 }

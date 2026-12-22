@@ -3,6 +3,7 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use eframe::egui;
 use eframe::wgpu;
@@ -14,6 +15,20 @@ use crate::opening::World;
 /// The samples every pixel has before the path traced picture takes the albedo's place.
 const SAMPLES_TO_SHOW: u32 = 4;
 
+/// The least time the passes after a change of light take before the picture is shown.
+const LIGHT_SECONDS: f64 = 0.025;
+
+/// What the picture is being asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Only the albedo is drawn.
+    CameraMoves,
+    /// The samples start again and whole passes are added before the picture is shown.
+    LightChanges,
+    /// The samples go on up to the full number.
+    Rests,
+}
+
 /// What the window wants to see.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Want {
@@ -21,8 +36,8 @@ pub struct Want {
     pub scene: SceneFile,
     /// The picture's size in physical pixels.
     pub size: [u32; 2],
-    /// While the camera moves only the albedo is drawn.
-    pub moving: bool,
+    /// What the picture is for.
+    pub mode: Mode,
     /// The samples a resting picture goes to.
     pub samples: u32,
 }
@@ -184,6 +199,8 @@ struct Drawer {
     preview: Option<Preview>,
     /// The job and image size whose texture the window has.
     sent: Option<(Arc<JobState>, [u32; 2])>,
+    /// The image was last drawn from samples, not from the albedo.
+    path_shown: bool,
 }
 
 impl Drawer {
@@ -226,17 +243,27 @@ impl Drawer {
         };
         let want = &order.want;
         let enough = SAMPLES_TO_SHOW.min(want.samples);
-        let done = if want.moving || (new && preview.samples() < enough) {
+        // The picture already shows the samples of this view: it is not taken back to albedo.
+        let lit = self.path_shown && preview.samples() > 0;
+        let rested = new && want.mode == Mode::Rests && preview.samples() < enough && !lit;
+        let done = if want.mode == Mode::CameraMoves || rested {
             preview.draw_albedo().map_err(|e| e.to_string())?;
+            self.path_shown = false;
             false
+        } else if new && want.mode == Mode::LightChanges {
+            add_passes(preview, want.samples)?;
+            preview.draw_path().map_err(|e| e.to_string())?;
+            self.path_shown = true;
+            preview.samples() >= want.samples
         } else {
             let added = preview.samples() < want.samples
                 && preview
                     .add(gpu::WINDOW_TARGET_SECONDS, want.samples)
                     .map_err(|e| e.to_string())?;
             let samples = preview.samples();
-            if samples >= enough {
+            if samples >= enough || lit {
                 preview.draw_path().map_err(|e| e.to_string())?;
+                self.path_shown = true;
             }
             samples >= want.samples || !added
         };
@@ -255,7 +282,23 @@ impl Drawer {
             done,
         };
         // A moving camera gets one picture for each request.
-        Ok(Some((message, !want.moving && !done)))
+        Ok(Some((message, want.mode != Mode::CameraMoves && !done)))
+    }
+}
+
+/// Adds whole passes for [`LIGHT_SECONDS`], at least one, and never past `until` samples.
+fn add_passes(preview: &mut Preview, until: u32) -> Result<(), String> {
+    let began = Instant::now();
+    loop {
+        let before = preview.samples();
+        let added = preview
+            .add(gpu::WINDOW_TARGET_SECONDS, until)
+            .map_err(|e| e.to_string())?;
+        // The count grows only when a pass has covered the whole picture.
+        let whole = preview.samples() > before;
+        if !added || (whole && began.elapsed().as_secs_f64() >= LIGHT_SECONDS) {
+            return Ok(());
+        }
     }
 }
 

@@ -196,6 +196,12 @@ impl MapScreen {
         self.printed.take()
     }
 
+    /// The pictures the preview finished since the last call, while it is on screen.
+    pub fn take_pictures(&mut self) -> Option<u32> {
+        let pictures = self.preview.take_pictures();
+        (self.tab == Tab::Preview).then_some(pictures)
+    }
+
     /// Reads where the chunks of the dimension on screen are.
     fn load(&mut self) {
         let source = self.world.open.source();

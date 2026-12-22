@@ -33,6 +33,13 @@ pub const DARK: Color32 = Color32::from_rgb(0x1F, 0x1A, 0x08);
 /// The plate of the render box's grip: the dark colour at 80%.
 pub const GRIP_PLATE: Color32 = Color32::from_rgba_unmultiplied_const(0x1F, 0x1A, 0x08, 204);
 
+/// The time strip where the sun is at the horizon.
+pub const SUNRISE: Color32 = Color32::from_rgb(0xF2, 0xA6, 0x5A);
+/// The time strip where the sun is high.
+pub const DAY: Color32 = Color32::from_rgb(0x8E, 0xC5, 0xF2);
+/// The time strip where the sun is well below the horizon.
+pub const NIGHT: Color32 = Color32::from_rgb(0x1B, 0x24, 0x40);
+
 /// Width of the side column.
 pub const SIDE_WIDTH: f32 = 320.0;
 /// Space inside the side column's edges.

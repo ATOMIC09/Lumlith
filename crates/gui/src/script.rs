@@ -388,6 +388,8 @@ pub struct Script {
     /// The frame and work times since the last mark.
     times: Vec<(Duration, Duration)>,
     marked: Instant,
+    /// The preview's finished pictures since the last mark, once it has been on screen.
+    pictures: Option<u32>,
 }
 
 impl Script {
@@ -420,6 +422,7 @@ impl Script {
             done,
             times: Vec::new(),
             marked: Instant::now(),
+            pictures: None,
         }
     }
 
@@ -431,6 +434,11 @@ impl Script {
     /// Takes a frame's time since the one before, and the time the window's thread spent on it.
     pub fn timed(&mut self, frame: Duration, work: Duration) {
         self.times.push((frame, work));
+    }
+
+    /// Takes the pictures the preview finished since the frame before.
+    pub fn pictured(&mut self, pictures: u32) {
+        *self.pictures.get_or_insert(0) += pictures;
     }
 
     /// Replaces the window's input by that of the script.
@@ -528,8 +536,16 @@ impl Script {
             Step::Expect(text) if drawn.iter().any(|d| d.contains(text)) => Ok(true),
             Step::Expect(text) => Err(format!("no drawn text contains '{text}'")),
             Step::Mark(label) => {
-                let line = mark_line(label, self.marked.elapsed(), &self.times);
+                let since = self.marked.elapsed();
+                let line = mark_line(label, since, &self.times);
                 let _ = writeln!(std::io::stdout(), "{line}");
+                if let Some(pictures) = self.pictures.take() {
+                    let rate = f64::from(pictures) / since.as_secs_f64().max(0.001);
+                    let _ = writeln!(
+                        std::io::stdout(),
+                        "mark {label}: {rate:.1} pictures per second"
+                    );
+                }
                 self.times.clear();
                 self.marked = Instant::now();
                 Ok(true)
