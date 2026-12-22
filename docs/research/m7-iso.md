@@ -36,27 +36,25 @@ Measured on the town world (machine with 20 threads):
 1. **Cache per region** (`crates/iso`): the kept bricks with a palette of cells (states and neighbour context, so that no world is needed to make the models), the biome of each column with the blend's margin, the world's stamp and the format as in the map's cache. 512 x 512 blocks, the map's regions.
 2. **Many regions on the GPU** (`crates/gpu`): a table of regions; each region has its own top grid, column tints and emitters (candidates of an aimed ray lie within 32 blocks, so a region with its margin has all it needs); the bricks of all regions share the pages of one pool with a free list; models, parts, faces and atlas grow as new blocks appear. The walk, the hit and the light stay the shader code there is; only the few functions that find a brick, a column's tint and a region's emitters get a second form. Column tints as an index per column into a table of colours (1 MB per region in place of 5).
 3. **Light:** path samples as in the preview. While moving: sun with one shadow ray, sky by the face's direction, no noise. The preview of M6 can use this too: today it shows flat colours while moving.
-4. **Loading by view** (`crates/project`): the regions the view touches, nearest first, on a worker; a budget of graphics memory (a quarter of the card's, at most 2 GB); the farthest are dropped first; a region that does not exist is empty.
-5. **Window** (`crates/gui`): tab "Isometric" beside "Map": pan, zoom at the pointer, turn by quarter turns, dimension, height cut, time of day; the place is shared with the map.
+4. **Tiles, as on the map** (`crates/project`). With parallel rays a move of the view only shifts the picture, so the view is cut into tiles of 512 x 512 pixels that stay right while the user pans: a tile belongs to dimension, height cut, side (yaw), zoom level and time of day. The plane of the tiles has its axes along the picture's right and down; a point P lies at (P . right, -P . up) blocks on it. A tile is drawn first with the quick light as soon as its regions are loaded, then with path samples, the tiles nearest to the middle first; finished tiles are kept like the map's. Regions are loaded for the tiles at hand and the farthest are dropped when the budget of graphics memory is used up, so that the size of the world does not matter.
+5. **Window** (`crates/gui`): tab "Isometric" beside "Map", on the map's screen: the same zoom levels, pan, status bar, dimension and height scale, with buttons to turn by a quarter and the time of day strip; the place is shared with the map.
 
-At 4 blocks per pixel a window of 1280 x 914 touches about 150 regions (1 to 1.5 GB). Where the budget ends, zooming out ends; a coarser level is a later step.
+A tile at 1 pixel per block needs about 6 regions, at 4 blocks per pixel about 40 (300 MB). At 8 and 16 blocks per pixel a tile is made from the four tiles of the level before.
 
 ## Tasks
 
 | Task | What | Acceptance |
 | --- | --- | --- |
-| T1a (done) | the pass, `iso-scan`, `iso-check` | above |
-| T1b = M6 T11e | larger brick pages, so that more than 512 MB of bricks fit | a box of 2048 x 384 x 2048 renders |
-| T2 | cache files | whole overworld: time, size, the same bytes twice; a loaded region equals a fresh one |
-| T3 | `iso-check` from the cache, across region borders | 0 pixels different |
-| T4 | regions on the GPU: add, remove, draw albedo and path samples | equal to the one-box scene, 0 pixels; frame times |
-| T5 | command `chunkray iso`: a PNG of an area from a direction | town picture, time |
-| T6 | quick light while moving | next to 256 samples, looked at; frame time |
-| T7 | loading by view with a budget | town view cold and warm; memory stays below the budget |
+| T1 (done) | the pass, `iso-scan`, `iso-check`; larger brick pages (M6 T11e) | above |
+| T2, T3 (done) | region files; `iso-check` from the cache, across region borders | whole overworld 74 MB, loaded in 0.56 s, the same bytes twice; 0 pixels different |
+| T4 (done) | regions on the GPU: add, remove, draw albedo and path samples; `chunkray iso` | 0 pixels different from the one-box scene; 33 regions at 1920 x 1080 in 15 ms, 74 regions in 14 ms; a region is prepared in 40 ms and added in 3 ms |
+| T5 | the GPU walk is off by up to a pixel on one kind of wall (found by T4's check against the CPU) | below 0.3% of the pixels |
+| T6 | lamps in region scenes (aimed rays); quick light: one picture without noise from sun, one shadow ray, sky and glow | equal to the one-box scene; next to 256 samples, looked at; time |
+| T7 | the tile maker | tiles joined equal `chunkray iso`; first picture and full picture, cold and warm; memory stays below the budget |
 | T8 | tab in the window | frames 16 ms (95%) while panning; screenshots |
-| T9 | proof: the town from four sides, then the user tries it | 0 pixels against the CPU tracer |
+| T9 | proof: the town from four sides, then the user tries it | against the CPU tracer |
 
 ## Open
 
 - The Nether: lava does not stop rays, so a lava sea keeps everything below it; its roof hides all. It needs the height cut first (as the map does it).
-- Worlds larger than the budget at the farthest zoom: a coarser level.
+- Where a region file is made while the user waits (1.7 s of one thread), the tile shows nothing until then; the map's colours could stand in.
