@@ -68,18 +68,22 @@ The system's interface font (decision 120), regular and semibold.
 | Drop tile, always the last | Opens a world outside the game's folder |
 | Error text, on the picture or the drop tile it belongs to | Says what to do next |
 
-**Map.** Map on the left, side column on the right.
+**Map.** Map on the left, side column on the right, status bar under the map.
 
 | Part | Reason |
 | --- | --- |
-| Back arrow, Map and Preview tabs | The only way between the screens |
-| Save scene (top bar, both screens) | Writes the scene file |
-| Box with eight handles | Drag, move, resize |
-| Two size labels on its edges | The size while dragging |
-| Overworld, Nether, End | Chooses the dimension |
-| Upright height scale with three handles and fields | Box top, box bottom, and the height above which the map hides blocks; the fields take exact numbers |
-| X and Z under the pointer | Finds a place by its coordinates |
-| Zoom, minus and plus | For those without a wheel, and shows the level |
+| Map, black where the world has nothing | The place to look around in |
+| Grey shape of the world, until its map is drawn over it | Tells land still being read from land that does not exist |
+| Accent line under the top bar, while parts in view are missing | Shows whether to wait: a cut that has not reached a roof yet looks like a finished map |
+| Back arrow; Map and Preview tabs (T11) | The only way between the screens |
+| Save scene (top bar, both screens; T10) | Writes the scene file |
+| Box with eight handles (T10) | Drag, move, resize |
+| Two size labels on its edges (T10) | The size while dragging |
+| Overworld, Nether, End; only those the world has, and none when it has one | Chooses the dimension |
+| Height scale: for each height, how much of the view has its top there | Shows where roofs, ground and water lie, so where to cut |
+| "Hide above" line and field on the scale (box top and bottom: T10) | The height above which the map hides blocks; the field takes exact numbers |
+| X, Y and Z under the pointer | Finds a place by its coordinates; Y tells the height to cut at |
+| Minus, length bar, plus | For those without a wheel; the bar shows how long 8 to 2048 blocks are on the screen, which gives the size of things. In a narrow window the bar is left out, the buttons stay |
 
 **Preview.** The image keeps the output's shape; the queue sits in the side column.
 
