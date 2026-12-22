@@ -7,15 +7,17 @@ use project::Folders;
 
 /// The text of `--help`.
 pub const USAGE: &str = "\
-usage: chunkray-app [--worlds-dir <dir>] [--snapshot-dir <dir>] [--packs-dir <dir>] [--adapter <text>] [--script <file>]
+usage: chunkray-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--packs-dir <dir>] [--adapter <text>] [--script <file>]
 
+  <world>               a world to open at once: a world folder or its name
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
   --packs-dir <dir>     the game's resource packs folder (default: the game's own folder)
   --adapter <text>      the GPU whose name contains the text (default: the best real GPU)
   --script <file>       drives the window, one step per line, and ends:
                         size <w> <h>, wait, move <x> <y>, click <x> <y>, scroll <points>,
-                        key <name>, shot <file.png>; # starts a comment";
+                        key <name>, shot <file.png>, hover <path>, unhover, drop <path>,
+                        focus, expect <text>; several paths are split by |; # starts a comment";
 
 /// What the command line asks for.
 #[derive(Debug)]
@@ -35,6 +37,8 @@ pub struct Options {
     pub adapter: Option<String>,
     /// The script to run.
     pub script: Option<PathBuf>,
+    /// A world to open at once.
+    pub world: Option<String>,
 }
 
 /// Reads the arguments after the program's name.
@@ -53,7 +57,9 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
             "--packs-dir" => options.folders.packs_dir = Some(value()?.into()),
             "--adapter" => options.adapter = Some(value()?.to_string_lossy().into_owned()),
             "--script" => options.script = Some(value()?.into()),
-            _ => return Err(format!("unknown option '{name}'")),
+            _ if name.starts_with('-') => return Err(format!("unknown option '{name}'")),
+            _ if options.world.is_some() => return Err("only one world can be given".to_string()),
+            _ => options.world = Some(name.into_owned()),
         }
     }
     Ok(Command::Run(options))
@@ -96,5 +102,7 @@ mod tests {
         assert!(matches!(read(&[]), Ok(Command::Run(_))));
         assert!(read(&["--worlds-dir"]).is_err());
         assert!(read(&["--nothing"]).is_err());
+        assert!(matches!(read(&["w"]), Ok(Command::Run(o)) if o.world.as_deref() == Some("w")));
+        assert!(read(&["a", "b"]).is_err());
     }
 }

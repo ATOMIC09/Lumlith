@@ -12,88 +12,44 @@ use project::WorldEntry;
 use crate::dates::local_date_text;
 use crate::fonts::SEMIBOLD;
 use crate::layout::{Wall, layout};
+use crate::opening::Tile;
 use crate::pictures::Pictures;
+use crate::scan::Item;
 use crate::theme;
+
+/// What is going on with one tile.
+#[derive(Clone, Copy)]
+pub enum Mark<'a> {
+    /// Nothing: all tiles react.
+    Free,
+    /// The world of this tile is opening.
+    Opening(&'a Tile),
+    /// This tile shows why its world did not open.
+    Failed(&'a Tile, &'a str),
+}
 
 /// What the wall keeps between frames.
 #[derive(Default)]
 pub struct WallView {
     scroll: f32,
     focus: Option<usize>,
+    /// The marked tile that has been scrolled into view.
+    revealed: Option<Tile>,
 }
 
 impl WallView {
-    /// Draws the wall over the whole of `ui`; true while something is still changing.
-    pub fn show(&mut self, ui: &mut egui::Ui, worlds: &[WorldEntry], pictures: &Pictures) -> bool {
-        let screen = ui.max_rect();
-        let wall = layout(worlds.len(), screen.width(), screen.height());
-        let ctx = ui.ctx().clone();
-        self.input(&ctx, &wall, worlds.len(), screen.height());
-
-        let painter = ui.painter();
-        painter.rect_filled(screen, 0.0, theme::BACKGROUND);
-        let offset = screen.min.to_vec2() - vec2(0.0, self.scroll);
-        let pointer = ctx.input(|i| i.pointer.hover_pos());
-        let now = ctx.input(|i| i.time);
-        let mut changing =
-            ctx.input(|i| i.is_scrolling() || i.smooth_scroll_delta() != egui::Vec2::ZERO);
-
-        for (index, world) in worlds.iter().enumerate() {
-            let rect = wall.tiles[index].translate(offset);
-            if !rect.intersects(screen) {
-                continue;
-            }
-            let hovered = pointer.is_some_and(|p| rect.contains(p));
-            if hovered {
-                ctx.set_cursor_icon(CursorIcon::PointingHand);
-            }
-            let lit = hovered || self.focus == Some(index);
-            let light =
-                ctx.animate_bool_with_time(Id::unique(("tile", index)), lit, theme::HOVER_SECONDS);
-            changing |= light != f32::from(u8::from(lit));
-
-            painter.rect_filled(rect, theme::CORNER, theme::TILE);
-            if let Some(picture) = pictures.get(index) {
-                let alpha = (((now - picture.since) as f32) / theme::FADE_SECONDS).clamp(0.0, 1.0);
-                if alpha < 1.0 {
-                    changing = true;
-                    ctx.request_repaint();
-                }
-                let shape = egui::epaint::RectShape::filled(
-                    rect,
-                    theme::CORNER,
-                    Color32::WHITE.gamma_multiply(alpha),
-                )
-                .with_texture(picture.id, cover(picture.aspect, rect));
-                painter.add(shape);
-            }
-            painter.add(gradient(rect, egui::lerp(0.78..=0.62, light)));
-            texts(painter, rect, world, index == 0);
-            if light > 0.0 {
-                painter.rect_stroke(
-                    rect,
-                    theme::CORNER,
-                    Stroke::new(theme::FOCUS_LINE, theme::ACCENT.gamma_multiply(light)),
-                    StrokeKind::Inside,
-                );
-            }
-        }
-
-        let drop = wall.tiles[worlds.len()].translate(offset);
-        if drop.intersects(screen) {
-            let text = if worlds.is_empty() {
-                "No worlds found. Drop a world folder here"
-            } else {
-                "Drop a world folder here"
-            };
-            drop_tile(painter, drop, text);
-        }
-        changing
-    }
-
-    /// Moves the focus by keys and the page by the wheel.
-    fn input(&mut self, ctx: &egui::Context, wall: &Wall, worlds: usize, height: f32) {
-        let (presses, wheel) = ctx.input(|i| {
+    /// Moves the focus by keys and the page by the wheel; returns the world to open.
+    /// While `busy`, only the page moves.
+    pub fn input(
+        &mut self,
+        ctx: &egui::Context,
+        screen: Rect,
+        items: &[Item],
+        busy: bool,
+    ) -> Option<usize> {
+        let wall = layout(items.len(), screen.width(), screen.height());
+        let tiles = &wall.tiles[..items.len()];
+        let (presses, wheel, click) = ctx.input(|i| {
             let presses: Vec<(Key, bool)> = i
                 .events
                 .iter()
@@ -107,22 +63,256 @@ impl WallView {
                     _ => None,
                 })
                 .collect();
-            (presses, i.smooth_scroll_delta().y)
+            let click = i
+                .pointer
+                .primary_clicked()
+                .then(|| i.pointer.interact_pos())
+                .flatten();
+            (presses, i.smooth_scroll_delta().y, click)
         });
         self.scroll -= wheel;
+        let mut open = None;
         for (key, shift) in presses {
-            let Some(next) = next_focus(&wall.tiles[..worlds], self.focus, key, shift) else {
+            if busy {
+                break;
+            }
+            if matches!(key, Key::Enter | Key::Space) {
+                open = open.or(self.focus.filter(|&f| f < items.len()));
+                continue;
+            }
+            let Some(next) = next_focus(tiles, self.focus, key, shift) else {
                 continue;
             };
             self.focus = Some(next);
-            let tile = wall.tiles[next];
-            self.scroll = self.scroll.min(tile.min.y).max(tile.max.y - height);
+            self.show_tile(tiles[next], screen.height());
         }
+        self.clamp(&wall, screen.height());
+        if let (false, Some(at)) = (busy, click) {
+            let offset = screen.min.to_vec2() - vec2(0.0, self.scroll);
+            open = tiles
+                .iter()
+                .position(|t| t.translate(offset).contains(at))
+                .or(open);
+        }
+        open
+    }
+
+    /// Keeps the focus on its world when the list changes.
+    pub fn relist(&mut self, old: &[Item], new: &[Item]) {
+        self.focus = self
+            .focus
+            .and_then(|f| old.get(f))
+            .and_then(|o| new.iter().position(|n| n.world.path == o.world.path));
+    }
+
+    fn show_tile(&mut self, tile: Rect, height: f32) {
+        self.scroll = self.scroll.min(tile.min.y).max(tile.max.y - height);
+    }
+
+    fn clamp(&mut self, wall: &Wall, height: f32) {
         self.scroll = self
             .scroll
             .clamp(0.0, (wall.height - height).max(0.0))
             .round();
     }
+
+    /// Draws the wall over the whole of `ui` and notes its texts in `drawn`;
+    /// true while something is still changing.
+    pub fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        items: &[Item],
+        pictures: &Pictures,
+        mark: Mark<'_>,
+        drawn: &mut Vec<String>,
+    ) -> bool {
+        let screen = ui.max_rect();
+        let wall = layout(items.len(), screen.width(), screen.height());
+        let ctx = ui.ctx().clone();
+
+        let marked = match mark {
+            Mark::Free => None,
+            Mark::Opening(tile) | Mark::Failed(tile, _) => {
+                // A world that left the list has only the drop tile left.
+                let index = match tile {
+                    Tile::World(path) => items.iter().position(|i| i.world.path == *path),
+                    Tile::Drop => None,
+                };
+                Some((tile, index.unwrap_or(items.len())))
+            }
+        };
+        if let Some((tile, index)) = marked
+            && self.revealed.as_ref() != Some(tile)
+        {
+            self.show_tile(wall.tiles[index], screen.height());
+        }
+        self.revealed = marked.map(|(tile, _)| tile.clone());
+        self.clamp(&wall, screen.height());
+
+        let painter = ui.painter();
+        painter.rect_filled(screen, 0.0, theme::BACKGROUND);
+        let offset = screen.min.to_vec2() - vec2(0.0, self.scroll);
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        let now = ctx.input(|i| i.time);
+        let mut changing =
+            ctx.input(|i| i.is_scrolling() || i.smooth_scroll_delta() != egui::Vec2::ZERO);
+        let opening = matches!(mark, Mark::Opening(_));
+        let fade = ctx.animate_bool_with_time(Id::unique("fade"), opening, theme::HOVER_SECONDS);
+        changing |= fade != f32::from(u8::from(opening));
+        // The chosen tile is not faded, also while the others fade back in.
+        let shade = theme::BACKGROUND.gamma_multiply(fade * (1.0 - theme::FADED));
+        let chosen = marked.map(|(_, index)| index);
+
+        for (index, item) in items.iter().enumerate() {
+            let rect = wall.tiles[index].translate(offset);
+            if !rect.intersects(screen) {
+                continue;
+            }
+            let hovered = !opening && pointer.is_some_and(|p| rect.contains(p));
+            if hovered {
+                ctx.set_cursor_icon(CursorIcon::PointingHand);
+            }
+            let lit = !opening && (hovered || self.focus == Some(index));
+            let light =
+                ctx.animate_bool_with_time(Id::unique(("tile", index)), lit, theme::HOVER_SECONDS);
+            changing |= light != f32::from(u8::from(lit));
+
+            painter.rect_filled(rect, theme::CORNER, theme::TILE);
+            let picture = item.world.picture.as_deref().and_then(|p| pictures.get(p));
+            if let Some(picture) = picture {
+                let alpha = (((now - picture.since) as f32) / theme::FADE_SECONDS).clamp(0.0, 1.0);
+                if alpha < 1.0 {
+                    changing = true;
+                    ctx.request_repaint();
+                }
+                let shape = egui::epaint::RectShape::filled(
+                    rect,
+                    theme::CORNER,
+                    Color32::WHITE.gamma_multiply(alpha),
+                )
+                .with_texture(picture.id, cover(picture.aspect, rect));
+                painter.add(shape);
+            }
+            let failed = match mark {
+                Mark::Failed(_, message) if chosen == Some(index) => Some(message),
+                _ => None,
+            };
+            if let Some(message) = failed {
+                error(painter, rect, message);
+                drawn.push(message.to_string());
+            } else {
+                painter.add(gradient(rect, egui::lerp(0.78..=0.62, light)));
+                let under = if opening && chosen == Some(index) {
+                    Some(("Opening".to_string(), theme::QUIET))
+                } else if item.in_game {
+                    Some(("Open in Minecraft".to_string(), theme::ACCENT))
+                } else {
+                    item.world.changed.map(|changed| {
+                        let date = local_date_text(changed, SystemTime::now());
+                        (date, theme::QUIET)
+                    })
+                };
+                texts(painter, rect, &item.world, index == 0, under, drawn);
+            }
+            if light > 0.0 {
+                painter.rect_stroke(
+                    rect,
+                    theme::CORNER,
+                    Stroke::new(theme::FOCUS_LINE, theme::ACCENT.gamma_multiply(light)),
+                    StrokeKind::Inside,
+                );
+            }
+            if chosen != Some(index) {
+                painter.rect_filled(rect, theme::CORNER, shade);
+            } else if opening {
+                progress(painter, rect, now);
+            }
+        }
+
+        let drop = wall.tiles[items.len()].translate(offset);
+        if drop.intersects(screen) {
+            let here = chosen == Some(items.len());
+            match mark {
+                Mark::Failed(_, message) if here => {
+                    drop_tile(painter, drop, message, theme::TEXT);
+                    drawn.push(message.to_string());
+                }
+                _ => {
+                    let text = if here {
+                        "Opening"
+                    } else if items.is_empty() {
+                        "No worlds found. Drop a world folder here"
+                    } else {
+                        "Drop a world folder here"
+                    };
+                    drop_tile(painter, drop, text, theme::QUIET);
+                    drawn.push(text.to_string());
+                }
+            }
+            if !here {
+                painter.rect_filled(drop, theme::CORNER, shade);
+            } else if opening {
+                progress(painter, drop, now);
+            }
+        }
+        if opening {
+            ctx.request_repaint();
+        }
+        changing
+    }
+}
+
+/// An accent part that runs along the lower edge of a tile; the length of the wait is unknown.
+fn progress(painter: &Painter, rect: Rect, now: f64) {
+    let length = rect.width() * 0.3;
+    let along = (now * 0.8).fract() as f32;
+    let left = rect.left() - length + along * (rect.width() + length);
+    let part = Rect::from_min_max(
+        pos2(left, rect.bottom() - theme::PROGRESS_HEIGHT),
+        pos2(left + length, rect.bottom()),
+    );
+    painter.rect_filled(part.intersect(rect), 0.0, theme::ACCENT);
+}
+
+/// The error of a world's tile, in place of its name and date.
+fn error(painter: &Painter, rect: Rect, message: &str) {
+    painter.rect_filled(
+        rect,
+        theme::CORNER,
+        Color32::from_black_alpha((theme::ERROR_SHADE * 255.0).round() as u8),
+    );
+    let width = rect.width() - 2.0 * theme::TEXT_LEFT;
+    let height = rect.height() - 2.0 * theme::TEXT_BOTTOM;
+    let galley = wrapped(
+        painter,
+        message,
+        theme::TEXT,
+        width,
+        height,
+        egui::Align::LEFT,
+    );
+    let at = pos2(
+        rect.left() + theme::TEXT_LEFT,
+        (rect.bottom() - theme::TEXT_BOTTOM - galley.size().y).round(),
+    );
+    painter.galley(at, galley, theme::TEXT);
+}
+
+/// Text of size 15 wrapped to `width`, cut with `…` where `height` ends.
+fn wrapped(
+    painter: &Painter,
+    text: &str,
+    colour: Color32,
+    width: f32,
+    height: f32,
+    align: egui::Align,
+) -> std::sync::Arc<Galley> {
+    let font = FontId::proportional(15.0);
+    let mut job = LayoutJob::simple(text.to_string(), font.clone(), colour, width.max(0.0));
+    let line = painter.ctx().fonts_mut(|f| f.row_height(&font));
+    job.wrap.max_rows = ((height / line) as usize).max(1);
+    job.halign = align;
+    painter.layout_job(job)
 }
 
 /// The tile a key moves the focus to; `None` if the key does not move it.
@@ -209,8 +399,15 @@ fn line(
     painter.layout_job(job)
 }
 
-/// The name and the date at the foot of a tile.
-fn texts(painter: &Painter, rect: Rect, world: &WorldEntry, newest: bool) {
+/// The name, and the line under it, at the foot of a tile.
+fn texts(
+    painter: &Painter,
+    rect: Rect,
+    world: &WorldEntry,
+    newest: bool,
+    under: Option<(String, Color32)>,
+    drawn: &mut Vec<String>,
+) {
     let (name_size, date_size) = if newest { (28.0, 15.0) } else { (17.0, 13.0) };
     let width = rect.width() - 2.0 * theme::TEXT_LEFT;
     let left = rect.left() + theme::TEXT_LEFT;
@@ -220,16 +417,16 @@ fn texts(painter: &Painter, rect: Rect, world: &WorldEntry, newest: bool) {
         let at: Pos2 = pos2(left, bottom.round());
         painter.galley(at, galley, theme::TEXT);
     };
-    if let Some(changed) = world.changed {
-        let date = local_date_text(changed, SystemTime::now());
+    if let Some((text, colour)) = under {
         put(line(
             painter,
-            &date,
+            &text,
             date_size,
             FontFamily::Proportional,
-            theme::QUIET,
+            colour,
             width,
         ));
+        drawn.push(text);
     }
     let name = world.name.as_deref().unwrap_or(&world.folder);
     put(line(
@@ -240,35 +437,36 @@ fn texts(painter: &Painter, rect: Rect, world: &WorldEntry, newest: bool) {
         theme::TEXT,
         width,
     ));
+    drawn.push(name.to_string());
 }
 
 /// A dashed line inside the edge and the text in the middle.
-fn drop_tile(painter: &Painter, rect: Rect, text: &str) {
+fn drop_tile(painter: &Painter, rect: Rect, text: &str, colour: Color32) {
     // Half a point in, so that the line covers whole pixels.
     let inner = rect.shrink(8.5);
-    let path = [
-        inner.left_top(),
-        inner.right_top(),
-        inner.right_bottom(),
-        inner.left_bottom(),
-        inner.left_top(),
-    ];
-    painter.extend(Shape::dashed_line(
-        &path,
-        Stroke::new(1.0, theme::DASHED),
-        6.0,
-        4.0,
-    ));
-    let mut job = LayoutJob::simple(
-        text.to_string(),
-        FontId::proportional(15.0),
-        theme::QUIET,
-        (inner.width() - 16.0).max(0.0),
+    dashed(painter, inner, Stroke::new(1.0, theme::DASHED));
+    let galley = wrapped(
+        painter,
+        text,
+        colour,
+        inner.width() - 16.0,
+        inner.height(),
+        egui::Align::Center,
     );
-    job.halign = egui::Align::Center;
-    let galley = painter.layout_job(job);
     let at = pos2(rect.center().x, rect.center().y - galley.size().y / 2.0);
-    painter.galley(at.round(), galley, theme::QUIET);
+    painter.galley(at.round(), galley, colour);
+}
+
+/// A dashed line around `rect`.
+pub fn dashed(painter: &Painter, rect: Rect, stroke: Stroke) {
+    let path = [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+        rect.left_top(),
+    ];
+    painter.extend(Shape::dashed_line(&path, stroke, 6.0, 4.0));
 }
 
 #[cfg(test)]

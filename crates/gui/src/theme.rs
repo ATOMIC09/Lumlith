@@ -15,6 +15,15 @@ pub const QUIET: Color32 = Color32::from_rgb(0xAA, 0xB1, 0xBA);
 /// Accent.
 pub const ACCENT: Color32 = Color32::from_rgb(0xF5, 0xC5, 0x42);
 
+/// The top bar.
+pub const BAR: Color32 = Color32::from_rgb(0x23, 0x26, 0x29);
+/// The line between areas.
+pub const LINE: Color32 = Color32::from_rgb(0x45, 0x4A, 0x52);
+/// A button under the pointer.
+pub const BUTTON: Color32 = Color32::from_rgb(0x3A, 0x3E, 0x45);
+
+/// Height of the top bar.
+pub const BAR_HEIGHT: f32 = 48.0;
 /// Gap between tiles.
 pub const GAP: f32 = 4.0;
 /// Corner radius of a tile.
@@ -29,3 +38,11 @@ pub const FOCUS_LINE: f32 = 3.0;
 pub const HOVER_SECONDS: f32 = 0.1;
 /// Seconds a picture takes to fade in.
 pub const FADE_SECONDS: f32 = 0.15;
+/// How far the other tiles stay visible while a world opens.
+pub const FADED: f32 = 0.35;
+/// Height of the bar on the tile of an opening world.
+pub const PROGRESS_HEIGHT: f32 = 3.0;
+/// Darkness over a tile that holds an error.
+pub const ERROR_SHADE: f32 = 0.78;
+/// Darkness over the window while a folder is held over it.
+pub const DROP_SHADE: f32 = 0.6;

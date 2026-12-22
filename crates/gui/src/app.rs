@@ -1,20 +1,42 @@
 //! The program behind the window.
 
 use std::io::Write as _;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, FontDefinitions, ViewportCommand};
+use eframe::egui::{self, Event, FontDefinitions, Key, ViewportCommand};
 use eframe::egui_wgpu::RenderState;
-use project::WorldEntry;
+use project::{Folders, OpenWorld};
 
+use crate::opened::{held_folders, world_screen};
+use crate::opening::{self, ONE_AT_A_TIME, Screen, Tile};
 use crate::pictures::Pictures;
+use crate::scan::{Found, Item, Scanner};
 use crate::script::{Script, Step};
 use crate::theme;
-use crate::wall::WallView;
+use crate::wall::{Mark, WallView};
 
 /// How a script run ended.
 pub type Outcome = Arc<Mutex<Option<Result<(), String>>>>;
+
+/// What the window starts with.
+pub struct Begin {
+    /// Where worlds are.
+    pub folders: Folders,
+    /// The worlds read before the window opened.
+    pub items: Vec<Item>,
+    /// A world to open at once.
+    pub world: Option<String>,
+    /// The interface fonts.
+    pub fonts: FontDefinitions,
+    /// The steps of a script run.
+    pub script: Option<Vec<(usize, Step)>>,
+    /// Where a script run's end is put.
+    pub outcome: Outcome,
+    /// When the program was started.
+    pub start: Instant,
+}
 
 /// The times a script run prints.
 struct Times {
@@ -23,12 +45,31 @@ struct Times {
     printed: bool,
 }
 
+/// The frames drawn while a world opens.
+struct Frames {
+    start: Instant,
+    last: Instant,
+    longest: Duration,
+    /// The longest the window's thread spent on one of them.
+    work: Duration,
+    count: u32,
+}
+
 /// The window's state.
 pub struct App {
     render: RenderState,
-    worlds: Vec<WorldEntry>,
+    gpu: gpu::Gpu,
+    folders: Folders,
+    items: Vec<Item>,
     pictures: Pictures,
+    scanner: Scanner,
     wall: WallView,
+    screen: Screen<OpenWorld>,
+    /// Held by the worker that copies a world.
+    turn: Arc<Mutex<()>>,
+    /// The texts of the last frame, for scripts.
+    drawn: Vec<String>,
+    frames: Option<Frames>,
     script: Option<Script>,
     outcome: Outcome,
     times: Times,
@@ -37,45 +78,226 @@ pub struct App {
 
 impl App {
     /// Sets up fonts and the device, and starts reading the pictures.
-    pub fn new(
-        cc: &eframe::CreationContext<'_>,
-        worlds: Vec<WorldEntry>,
-        fonts: FontDefinitions,
-        script: Option<Vec<(usize, Step)>>,
-        outcome: Outcome,
-        start: Instant,
-    ) -> Result<App, String> {
+    pub fn new(cc: &eframe::CreationContext<'_>, begin: Begin) -> Result<App, String> {
         let render = cc
             .wgpu_render_state
             .clone()
             .ok_or("the window has no GPU device")?;
-        // Kept for the jobs that open worlds.
+        // Kept for the jobs that read pictures.
         let gpu = gpu::Gpu {
             adapter: render.adapter.clone(),
             device: render.device.clone(),
             queue: render.queue.clone(),
         };
-        cc.egui_ctx.set_fonts(fonts);
+        cc.egui_ctx.set_fonts(begin.fonts);
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-        if script.is_some() {
+        if begin.script.is_some() {
             // Points equal pixels.
             cc.egui_ctx.set_pixels_per_point(1.0);
         }
-        let paths = worlds.iter().map(|w| w.picture.clone()).collect();
-        Ok(App {
-            pictures: Pictures::start(paths, &gpu, &cc.egui_ctx),
+        let mut scanner = Scanner::new(begin.folders.clone(), cc.egui_ctx.clone());
+        scanner.check(&begin.items);
+        let mut app = App {
             render,
-            worlds,
+            gpu,
+            folders: begin.folders,
+            items: begin.items,
+            pictures: Pictures::default(),
+            scanner,
             wall: WallView::default(),
-            script: script.map(Script::new),
-            outcome,
+            screen: Screen::Wall,
+            turn: Arc::default(),
+            drawn: Vec::new(),
+            frames: None,
+            script: begin.script.map(Script::new),
+            outcome: begin.outcome,
             times: Times {
-                start,
+                start: begin.start,
                 names: None,
                 printed: false,
             },
             first_frame: true,
-        })
+        };
+        app.want_pictures(&cc.egui_ctx);
+        if let Some(world) = begin.world {
+            app.open(&cc.egui_ctx, Tile::Drop, world);
+        }
+        Ok(app)
+    }
+
+    fn want_pictures(&mut self, ctx: &egui::Context) {
+        let wanted: Vec<_> = self
+            .items
+            .iter()
+            .filter_map(|i| Some((i.world.picture.as_deref()?, i.picture_date)))
+            .collect();
+        self.pictures.want(&wanted, &self.render, &self.gpu, ctx);
+    }
+
+    /// Starts opening a world, unless one is opening already.
+    fn open(&mut self, ctx: &egui::Context, tile: Tile, spec: String) {
+        let Some(job) = self.screen.begin(tile) else {
+            return;
+        };
+        opening::start(
+            self.folders.clone(),
+            spec,
+            Arc::clone(&self.turn),
+            job,
+            ctx.clone(),
+        );
+        let now = Instant::now();
+        self.frames = Some(Frames {
+            start: now,
+            last: now,
+            longest: Duration::ZERO,
+            work: Duration::ZERO,
+            count: 0,
+        });
+    }
+
+    /// Times the frames of an opening; a script run prints the longest.
+    fn time_frame(&mut self) {
+        let Some(frames) = &mut self.frames else {
+            return;
+        };
+        let now = Instant::now();
+        frames.longest = frames.longest.max(now - frames.last);
+        frames.last = now;
+        frames.count += 1;
+        if self.screen.is_opening() {
+            return;
+        }
+        if self.script.is_some() {
+            let _ = writeln!(
+                std::io::stdout(),
+                "opening: longest frame {} ms, longest work in a frame {} ms, {} frames in {} ms",
+                frames.longest.as_millis(),
+                frames.work.as_millis(),
+                frames.count,
+                (now - frames.start).as_millis()
+            );
+        }
+        self.frames = None;
+    }
+
+    /// Takes over what the workers have read.
+    fn take_over(&mut self, ctx: &egui::Context) {
+        while let Some(found) = self.scanner.take() {
+            match found {
+                Found::List(items) if items != self.items => {
+                    self.wall.relist(&self.items, &items);
+                    self.items = items;
+                    self.want_pictures(ctx);
+                }
+                Found::List(_) => {}
+                Found::InGame(states) => {
+                    for (path, open) in states {
+                        if let Some(item) = self.items.iter_mut().find(|i| i.world.path == path) {
+                            item.in_game = open;
+                        }
+                    }
+                }
+            }
+        }
+        self.screen.poll();
+        self.pictures.take_over(&self.render, ctx.input(|i| i.time));
+    }
+
+    /// Acts on keys, clicks, held and dropped folders and the focus.
+    fn input(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let (escape, click, focused, dropped) = ctx.input(|i| {
+            let focused = i
+                .events
+                .iter()
+                .any(|e| matches!(e, Event::WindowFocused(true)));
+            let dropped: Vec<PathBuf> = i
+                .raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect();
+            (
+                i.key_pressed(Key::Escape),
+                i.pointer.primary_clicked(),
+                focused,
+                dropped,
+            )
+        });
+        if focused {
+            self.scanner.read_list();
+        }
+        if matches!(self.screen, Screen::Opened { .. }) {
+            if escape {
+                self.go_back();
+            }
+            return;
+        }
+        if escape {
+            self.screen.back();
+        }
+        if click {
+            self.screen.dismiss();
+        }
+        let busy = self.screen.is_opening();
+        if let Some(index) = self.wall.input(&ctx, ui.max_rect(), &self.items, busy) {
+            let path = self.items[index].world.path.clone();
+            let spec = path.to_string_lossy().into_owned();
+            self.open(&ctx, Tile::World(path), spec);
+        }
+        match dropped.as_slice() {
+            [] => {}
+            _ if busy => {}
+            [one] => {
+                let spec = one.to_string_lossy().into_owned();
+                self.open(&ctx, Tile::Drop, spec);
+            }
+            _ => {
+                self.screen = Screen::Failed {
+                    tile: Tile::Drop,
+                    message: ONE_AT_A_TIME.to_string(),
+                };
+            }
+        }
+    }
+
+    /// Back to the wall; what the game has open may have changed meanwhile.
+    fn go_back(&mut self) {
+        self.screen.back();
+        self.scanner.check(&self.items);
+    }
+
+    /// Draws the screen in hand; true while something is still changing.
+    fn draw(&mut self, ui: &mut egui::Ui) -> bool {
+        self.drawn.clear();
+        if let Screen::Opened { name, .. } = &self.screen {
+            if world_screen(ui, name, &mut self.drawn) {
+                self.go_back();
+                ui.ctx().request_repaint();
+                return true;
+            }
+            return false;
+        }
+        let mark = match &self.screen {
+            Screen::Opening { tile, .. } => Mark::Opening(tile),
+            Screen::Failed { tile, message } => Mark::Failed(tile, message),
+            Screen::Wall | Screen::Opened { .. } => Mark::Free,
+        };
+        let changing = self
+            .wall
+            .draw(ui, &self.items, &self.pictures, mark, &mut self.drawn);
+        let held: Vec<PathBuf> = ui.input(|i| {
+            i.raw
+                .hovered_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        if !held.is_empty() && !self.screen.is_opening() {
+            held_folders(ui, &held, &mut self.drawn);
+        }
+        changing
     }
 
     /// Prints, once, how long the names and the pictures took to be on screen.
@@ -106,7 +328,7 @@ impl App {
         let Some(script) = &mut self.script else {
             return;
         };
-        if let Some(ended) = script.advance(ctx, changing) {
+        if let Some(ended) = script.advance(ctx, changing, &self.drawn) {
             if let Ok(mut outcome) = self.outcome.lock() {
                 *outcome = Some(ended);
             }
@@ -130,6 +352,7 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let begun = Instant::now();
         let ctx = ui.ctx().clone();
         // A screen too small for the first size gets the window over all of it.
         if self.script.is_none() && std::mem::take(&mut self.first_frame) {
@@ -138,9 +361,16 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
             }
         }
-        self.pictures.take_over(&self.render, ctx.input(|i| i.time));
-        let changing = self.wall.show(ui, &self.worlds, &self.pictures);
-        let changing = changing || self.pictures.pending() > 0;
+        self.time_frame();
+        self.take_over(&ctx);
+        self.input(ui);
+        let changing = self.draw(ui)
+            || self.pictures.pending() > 0
+            || self.scanner.busy()
+            || self.screen.is_opening();
+        if let Some(frames) = &mut self.frames {
+            frames.work = frames.work.max(begun.elapsed());
+        }
         self.drive(&ctx, changing);
     }
 

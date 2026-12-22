@@ -1,0 +1,274 @@
+//! Opening a world: the states of the window and the work done off its thread.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+use eframe::egui;
+use project::{Error, Folders, OpenWorld};
+
+/// What to do about a world the game has open.
+pub const OPEN_IN_GAME: &str = "This world is open in Minecraft. Close it there, then click again.";
+/// What to do about a world that changed during the copy.
+pub const CHANGED: &str =
+    "The world changed while it was copied. Close Minecraft, then click again.";
+/// What a folder without a world is called.
+pub const NOT_A_WORLD: &str = "This is not a world folder";
+/// What to do about several dropped folders.
+pub const ONE_AT_A_TIME: &str = "Drop one world folder at a time";
+/// Said when the worker ends without an answer.
+const NO_ANSWER: &str = "The world could not be opened.";
+
+/// The tile of the wall a world is opened from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tile {
+    /// The tile of the world at this path.
+    World(PathBuf),
+    /// The drop tile: dropped folders and the command line.
+    Drop,
+}
+
+/// What a worker answers: the world's name and the world, or what to tell.
+pub type Answer<W> = Result<(String, W), String>;
+
+/// What the window shows. `W` is the opened world.
+pub enum Screen<W> {
+    /// The wall.
+    Wall,
+    /// The wall while a world opens.
+    Opening {
+        /// The chosen tile.
+        tile: Tile,
+        /// Where the answer arrives.
+        answer: Receiver<Answer<W>>,
+        /// Dropped with this state, which tells the worker it is cancelled.
+        _alive: Arc<()>,
+    },
+    /// The wall with an error on a tile.
+    Failed {
+        /// The tile it belongs to.
+        tile: Tile,
+        /// What to tell.
+        message: String,
+    },
+    /// An opened world.
+    Opened {
+        /// The world's name.
+        name: String,
+        /// The world, held for as long as it is on screen.
+        _world: W,
+    },
+}
+
+/// The worker's end of an opening.
+pub struct Job<W> {
+    answer: Sender<Answer<W>>,
+    alive: Weak<()>,
+}
+
+impl<W> Job<W> {
+    /// True once nobody waits for the answer.
+    pub fn cancelled(&self) -> bool {
+        self.alive.strong_count() == 0
+    }
+
+    /// Hands the answer over; a cancelled one is thrown away.
+    pub fn done(self, answer: Answer<W>) {
+        let _ = self.answer.send(answer);
+    }
+}
+
+impl<W> Screen<W> {
+    /// Starts opening from a tile of the wall; `None` while another world is opening or open.
+    pub fn begin(&mut self, tile: Tile) -> Option<Job<W>> {
+        if !matches!(self, Screen::Wall | Screen::Failed { .. }) {
+            return None;
+        }
+        let (send, answer) = channel();
+        let alive = Arc::new(());
+        let job = Job {
+            answer: send,
+            alive: Arc::downgrade(&alive),
+        };
+        *self = Screen::Opening {
+            tile,
+            answer,
+            _alive: alive,
+        };
+        Some(job)
+    }
+
+    /// Takes over an answer that has arrived.
+    pub fn poll(&mut self) {
+        let Screen::Opening { tile, answer, .. } = self else {
+            return;
+        };
+        let arrived = match answer.try_recv() {
+            Ok(arrived) => arrived,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err(NO_ANSWER.to_string()),
+        };
+        *self = match arrived {
+            Ok((name, world)) => Screen::Opened {
+                name,
+                _world: world,
+            },
+            Err(message) => Screen::Failed {
+                tile: tile.clone(),
+                message,
+            },
+        };
+    }
+
+    /// Escape and the back arrow: cancels, takes the error away or closes the world.
+    pub fn back(&mut self) {
+        *self = Screen::Wall;
+    }
+
+    /// Takes an error away; anything else stays.
+    pub fn dismiss(&mut self) {
+        if matches!(self, Screen::Failed { .. }) {
+            *self = Screen::Wall;
+        }
+    }
+
+    /// True while a world is opening.
+    pub fn is_opening(&self) -> bool {
+        matches!(self, Screen::Opening { .. })
+    }
+}
+
+/// Opens the world named by `spec` on a worker. `turn` lets one copy run at a time,
+/// also after a cancel, as two copies of one world would get in each other's way.
+pub fn start(
+    folders: Folders,
+    spec: String,
+    turn: Arc<Mutex<()>>,
+    job: Job<OpenWorld>,
+    ctx: egui::Context,
+) {
+    std::thread::spawn(move || {
+        let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
+        if !job.cancelled() {
+            job.done(open(&folders, &spec));
+            ctx.request_repaint();
+        }
+    });
+}
+
+/// Checks that the game does not have the world, then opens it.
+fn open(folders: &Folders, spec: &str) -> Answer<OpenWorld> {
+    let dir = world_dir(folders, spec);
+    if dir.as_deref().is_some_and(project::open_in_game) {
+        return Err(OPEN_IN_GAME.to_string());
+    }
+    let world = folders.open_world(spec).map_err(|e| message(&e))?;
+    let name = dir
+        .and_then(|d| std::fs::read_to_string(d.join("levelname.txt")).ok())
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| project::folder_name(spec));
+    Ok((name, world))
+}
+
+/// The folder `spec` stands for: a path, or a name in a worlds folder.
+fn world_dir(folders: &Folders, spec: &str) -> Option<PathBuf> {
+    std::iter::once(PathBuf::from(spec))
+        .chain(folders.worlds_dirs().iter().map(|d| d.join(spec)))
+        .find(|d| is_world(d))
+}
+
+/// True when the folder has what a world has.
+pub fn is_world(dir: &Path) -> bool {
+    dir.join("level.dat").is_file() && dir.join("db").is_dir()
+}
+
+/// The text of a failure, saying what to do where we know it.
+fn message(error: &Error) -> String {
+    match error {
+        Error::NotAWorld(_) => NOT_A_WORLD.to_string(),
+        // The copy reports this as text only.
+        Error::Other(text) if text.contains("changed while it was copied") => CHANGED.to_string(),
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tile() -> Tile {
+        Tile::World(PathBuf::from("w"))
+    }
+
+    #[test]
+    fn opening_ends_in_the_world() {
+        let mut screen = Screen::<u8>::Wall;
+        let job = screen.begin(tile()).unwrap();
+        assert!(screen.is_opening() && !job.cancelled());
+        screen.poll();
+        assert!(screen.is_opening());
+        job.done(Ok(("Name".to_string(), 1)));
+        screen.poll();
+        assert!(matches!(&screen, Screen::Opened { name, .. } if name == "Name"));
+        assert!(screen.begin(tile()).is_none());
+        screen.back();
+        assert!(matches!(screen, Screen::Wall));
+    }
+
+    #[test]
+    fn one_world_at_a_time() {
+        let mut screen = Screen::<u8>::Wall;
+        let _job = screen.begin(tile()).unwrap();
+        assert!(screen.begin(Tile::Drop).is_none());
+        screen.dismiss();
+        assert!(screen.is_opening());
+    }
+
+    #[test]
+    fn a_cancelled_answer_is_thrown_away() {
+        let mut screen = Screen::<u8>::Wall;
+        let job = screen.begin(tile()).unwrap();
+        screen.back();
+        assert!(matches!(screen, Screen::Wall) && job.cancelled());
+        let next = screen.begin(Tile::Drop).unwrap();
+        // The late answer of the first opening does not reach the second.
+        job.done(Ok(("Late".to_string(), 1)));
+        screen.poll();
+        assert!(screen.is_opening() && !next.cancelled());
+    }
+
+    #[test]
+    fn a_failure_stays_on_its_tile_until_dismissed() {
+        let mut screen = Screen::<u8>::Wall;
+        screen
+            .begin(tile())
+            .unwrap()
+            .done(Err("broken".to_string()));
+        screen.poll();
+        assert!(matches!(&screen, Screen::Failed { tile: t, message }
+            if *t == tile() && message == "broken"));
+        assert!(screen.begin(tile()).is_some());
+        screen.back();
+        screen.begin(tile()).unwrap().done(Err("again".to_string()));
+        screen.poll();
+        screen.dismiss();
+        assert!(matches!(screen, Screen::Wall));
+    }
+
+    #[test]
+    fn a_worker_that_ends_silently_is_a_failure() {
+        let mut screen = Screen::<u8>::Wall;
+        drop(screen.begin(tile()).unwrap());
+        screen.poll();
+        assert!(matches!(screen, Screen::Failed { .. }));
+    }
+
+    #[test]
+    fn errors_say_what_to_do() {
+        let changed = Error::Other("I/O error: the world changed while it was copied".into());
+        assert_eq!(message(&changed), CHANGED);
+        assert_eq!(message(&Error::NotAWorld("x".into())), NOT_A_WORLD);
+        assert_eq!(message(&Error::Other("boom".into())), "boom");
+    }
+}

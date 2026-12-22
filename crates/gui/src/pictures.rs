@@ -1,10 +1,11 @@
 //! Reading the worlds' pictures on worker threads, into textures with mipmaps.
 
-use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::SystemTime;
 
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
@@ -21,51 +22,98 @@ pub struct Shown {
     pub since: f64,
 }
 
-type Jobs = Arc<Mutex<VecDeque<(usize, PathBuf)>>>;
-type Loaded = (usize, Option<(wgpu::TextureView, f32)>);
+type Job = (PathBuf, Option<SystemTime>);
+type Jobs = Arc<Mutex<VecDeque<Job>>>;
+type Loaded = (Job, Option<(wgpu::TextureView, f32)>);
 
-/// The pictures of all worlds, by the world's index.
+/// What is known of one picture file.
+struct Held {
+    /// The date last asked for.
+    date: Option<SystemTime>,
+    /// What is on screen; the older one while a newer is read.
+    shown: Option<Shown>,
+}
+
+/// The pictures of all worlds, by the picture's path and date.
 pub struct Pictures {
-    shown: Vec<Option<Shown>>,
+    held: HashMap<PathBuf, Held>,
     pending: usize,
     jobs: Jobs,
+    send: Sender<Loaded>,
     results: Receiver<Loaded>,
     workers: Vec<JoinHandle<()>>,
 }
 
-impl Pictures {
-    /// Starts reading the pictures; `ctx` is woken as they arrive.
-    pub fn start(paths: Vec<Option<PathBuf>>, gpu: &gpu::Gpu, ctx: &egui::Context) -> Pictures {
-        let count = paths.len();
-        let queue: VecDeque<(usize, PathBuf)> = paths
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, path)| Some((i, path?)))
-            .collect();
-        let pending = queue.len();
-        let jobs: Jobs = Arc::new(Mutex::new(queue));
+impl Default for Pictures {
+    fn default() -> Pictures {
         let (send, results) = channel();
-        let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(4));
-        let workers = (0..threads.min(pending))
-            .map(|_| {
-                let (jobs, send, gpu, ctx) =
-                    (Arc::clone(&jobs), send.clone(), gpu.clone(), ctx.clone());
-                std::thread::spawn(move || work(&jobs, &send, &gpu, &ctx))
-            })
-            .collect();
         Pictures {
-            shown: vec![None; count],
-            pending,
-            jobs,
+            held: HashMap::new(),
+            pending: 0,
+            jobs: Jobs::default(),
+            send,
             results,
-            workers,
+            workers: Vec::new(),
+        }
+    }
+}
+
+impl Pictures {
+    /// Reads those of these pictures that are new or changed, and forgets the others;
+    /// `ctx` is woken as they arrive.
+    pub fn want(
+        &mut self,
+        wanted: &[(&Path, Option<SystemTime>)],
+        render: &RenderState,
+        gpu: &gpu::Gpu,
+        ctx: &egui::Context,
+    ) {
+        self.held.retain(|path, held| {
+            let kept = wanted.iter().any(|(p, _)| p == path);
+            if let (false, Some(shown)) = (kept, held.shown) {
+                render.renderer.write().free_texture(&shown.id);
+            }
+            kept
+        });
+        let mut new = VecDeque::new();
+        for &(path, date) in wanted {
+            let known = self.held.get(path);
+            if known.is_some_and(|h| h.date == date) {
+                continue;
+            }
+            let shown = known.and_then(|h| h.shown);
+            self.held.insert(path.to_path_buf(), Held { date, shown });
+            new.push_back((path.to_path_buf(), date));
+        }
+        if new.is_empty() {
+            return;
+        }
+        self.pending += new.len();
+        let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(4));
+        let threads = threads.min(new.len());
+        if let Ok(mut jobs) = self.jobs.lock() {
+            jobs.append(&mut new);
+        }
+        self.workers.retain(|w| !w.is_finished());
+        for _ in 0..threads {
+            let (jobs, send, gpu, ctx) = (
+                Arc::clone(&self.jobs),
+                self.send.clone(),
+                gpu.clone(),
+                ctx.clone(),
+            );
+            self.workers
+                .push(std::thread::spawn(move || work(&jobs, &send, &gpu, &ctx)));
         }
     }
 
     /// Takes over the pictures that have arrived.
     pub fn take_over(&mut self, render: &RenderState, now: f64) {
-        while let Ok((index, loaded)) = self.results.try_recv() {
+        while let Ok(((path, date), loaded)) = self.results.try_recv() {
             self.pending -= 1;
+            let Some(held) = self.held.get_mut(&path).filter(|h| h.date == date) else {
+                continue;
+            };
             let Some((view, aspect)) = loaded else {
                 continue;
             };
@@ -75,21 +123,24 @@ impl Pictures {
                 mipmap_filter: wgpu::MipmapFilterMode::Linear,
                 ..Default::default()
             };
-            let id = render
-                .renderer
-                .write()
-                .register_native_texture_with_sampler_options(&render.device, &view, sampler);
-            self.shown[index] = Some(Shown {
-                id,
-                aspect,
-                since: now,
-            });
+            let mut renderer = render.renderer.write();
+            let id = renderer.register_native_texture_with_sampler_options(
+                &render.device,
+                &view,
+                sampler,
+            );
+            // A picture that replaces another does not fade in again.
+            let since = held.shown.map_or(now, |old| old.since);
+            if let Some(old) = held.shown {
+                renderer.free_texture(&old.id);
+            }
+            held.shown = Some(Shown { id, aspect, since });
         }
     }
 
-    /// The picture of a world, if it has arrived.
-    pub fn get(&self, index: usize) -> Option<Shown> {
-        self.shown.get(index).copied().flatten()
+    /// The picture of a file, if it has arrived.
+    pub fn get(&self, path: &Path) -> Option<Shown> {
+        self.held.get(path)?.shown
     }
 
     /// How many pictures are still being read.
@@ -114,7 +165,7 @@ impl Drop for Pictures {
 fn work(jobs: &Jobs, send: &Sender<Loaded>, gpu: &gpu::Gpu, ctx: &egui::Context) {
     loop {
         let job = jobs.lock().ok().and_then(|mut jobs| jobs.pop_front());
-        let Some((index, path)) = job else {
+        let Some((path, date)) = job else {
             return;
         };
         let loaded = project::load_picture(&path)
@@ -124,7 +175,7 @@ fn work(jobs: &Jobs, send: &Sender<Loaded>, gpu: &gpu::Gpu, ctx: &egui::Context)
                 let aspect = p.width as f32 / p.height as f32;
                 (upload(gpu, p), aspect)
             });
-        if send.send((index, loaded)).is_err() {
+        if send.send(((path, date), loaded)).is_err() {
             return;
         }
         ctx.request_repaint();

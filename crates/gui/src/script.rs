@@ -1,15 +1,15 @@
 //! Driving the window from a file, without a person.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, TouchPhase,
-    pos2, vec2,
+    self, DroppedFile, DroppedFileHandle, Event, HoveredFile, Key, Modifiers, MouseWheelSource,
+    MouseWheelUnit, PointerButton, Pos2, TouchPhase, pos2, vec2,
 };
 
 /// How long `wait` may take.
@@ -38,6 +38,16 @@ pub enum Step {
     Key(Key),
     /// Saves a screenshot.
     Shot(PathBuf),
+    /// Holds folders over the window.
+    Hover(Vec<PathBuf>),
+    /// Takes held folders away again.
+    Unhover,
+    /// Drops folders on the window.
+    Drop(Vec<PathBuf>),
+    /// Gives the window the focus back.
+    Focus,
+    /// Fails unless a drawn text contains this.
+    Expect(String),
 }
 
 /// Reads a script; each step keeps its line number.
@@ -92,12 +102,47 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         },
         "key" => Key::from_name(rest).map(Step::Key),
         "shot" if !rest.is_empty() => Some(Step::Shot(PathBuf::from(rest))),
+        "hover" => paths(rest).map(Step::Hover),
+        "unhover" if rest.is_empty() => Some(Step::Unhover),
+        "drop" => paths(rest).map(Step::Drop),
+        "focus" if rest.is_empty() => Some(Step::Focus),
+        "expect" if !rest.is_empty() => Some(Step::Expect(rest.to_string())),
         _ => None,
     }
 }
 
-/// The input events of a step, one list for each frame.
-fn events(step: &Step) -> VecDeque<Vec<Event>> {
+/// The paths of a step; several are separated by `|`, which no Windows path has.
+fn paths(rest: &str) -> Option<Vec<PathBuf>> {
+    rest.split('|')
+        .map(|p| Some(p.trim()).filter(|p| !p.is_empty()).map(PathBuf::from))
+        .collect()
+}
+
+/// A file as the script drops it.
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
+/// The input of one frame.
+#[derive(Default)]
+struct Input {
+    events: Vec<Event>,
+    /// What is held over the window from this frame on; `None` leaves it.
+    held: Option<Vec<PathBuf>>,
+    dropped: Vec<PathBuf>,
+}
+
+/// The input of a step, one for each frame.
+fn inputs(step: &Step) -> VecDeque<Input> {
     let modifiers = Modifiers::NONE;
     let button = |pos, pressed| Event::PointerButton {
         pos,
@@ -112,30 +157,52 @@ fn events(step: &Step) -> VecDeque<Vec<Event>> {
         repeat: false,
         modifiers,
     };
-    match *step {
-        Step::Move(pos) => [vec![Event::PointerMoved(pos)]].into(),
+    let events = |events| Input {
+        events,
+        ..Input::default()
+    };
+    match step {
+        Step::Move(pos) => [events(vec![Event::PointerMoved(*pos)])].into(),
         Step::Click(pos) => [
-            vec![Event::PointerMoved(pos), button(pos, true)],
-            vec![button(pos, false)],
+            events(vec![Event::PointerMoved(*pos), button(*pos, true)]),
+            events(vec![button(*pos, false)]),
         ]
         .into(),
-        Step::Scroll(points) => [vec![Event::MouseWheel {
+        Step::Scroll(points) => [events(vec![Event::MouseWheel {
             unit: MouseWheelUnit::Point,
             delta: vec2(0.0, -points),
             phase: TouchPhase::Move,
             source: MouseWheelSource::Wheel,
             modifiers,
-        }]]
+        }])]
         .into(),
-        Step::Key(k) => [vec![key(k, true)], vec![key(k, false)]].into(),
-        Step::Size(..) | Step::Wait | Step::Shot(_) => VecDeque::new(),
+        Step::Key(k) => [events(vec![key(*k, true)]), events(vec![key(*k, false)])].into(),
+        Step::Hover(paths) => [Input {
+            held: Some(paths.clone()),
+            ..Input::default()
+        }]
+        .into(),
+        Step::Unhover => [Input {
+            held: Some(Vec::new()),
+            ..Input::default()
+        }]
+        .into(),
+        Step::Drop(paths) => [Input {
+            held: Some(Vec::new()),
+            dropped: paths.clone(),
+            ..Input::default()
+        }]
+        .into(),
+        Step::Focus => [events(vec![Event::WindowFocused(true)])].into(),
+        Step::Size(..) | Step::Wait | Step::Shot(_) | Step::Expect(_) => VecDeque::new(),
     }
 }
 
 /// A script being run.
 pub struct Script {
     steps: VecDeque<(usize, Step)>,
-    input: VecDeque<Vec<Event>>,
+    input: VecDeque<Input>,
+    held: Vec<PathBuf>,
     /// When the step in hand was begun.
     begun: Option<Instant>,
     calm: u32,
@@ -163,6 +230,7 @@ impl Script {
         Script {
             steps: steps.into(),
             input: VecDeque::new(),
+            held: Vec::new(),
             begun: None,
             calm: 0,
             shot: None,
@@ -172,13 +240,35 @@ impl Script {
 
     /// Replaces the window's input by that of the script.
     pub fn feed(&mut self, raw: &mut egui::RawInput) {
-        raw.events = self.input.pop_front().unwrap_or_default();
+        let input = self.input.pop_front().unwrap_or_default();
+        raw.events = input.events;
         raw.focused = true;
+        if let Some(held) = input.held {
+            self.held = held;
+        }
+        raw.hovered_files = self
+            .held
+            .iter()
+            .map(|p| HoveredFile {
+                path: Some(p.clone()),
+                ..Default::default()
+            })
+            .collect();
+        raw.dropped_files = input
+            .dropped
+            .into_iter()
+            .map(|p| Arc::new(Dropped(p)) as DroppedFileHandle)
+            .collect();
     }
 
-    /// Goes on after a frame; `changing` is true while the frame was not the last word.
-    /// Returns how the run ended, once it has.
-    pub fn advance(&mut self, ctx: &egui::Context, changing: bool) -> Option<Result<(), String>> {
+    /// Goes on after a frame; `changing` is true while the frame was not the last word,
+    /// and `drawn` holds its texts. Returns how the run ended, once it has.
+    pub fn advance(
+        &mut self,
+        ctx: &egui::Context,
+        changing: bool,
+        drawn: &[String],
+    ) -> Option<Result<(), String>> {
         ctx.request_repaint();
         self.calm = if changing { 0 } else { self.calm + 1 };
         if !self.input.is_empty() {
@@ -187,7 +277,7 @@ impl Script {
         let Some((number, step)) = self.steps.front().cloned() else {
             return Some(Ok(()));
         };
-        match self.run(ctx, &step) {
+        match self.run(ctx, &step, drawn) {
             Ok(false) => None,
             Ok(true) => {
                 self.steps.pop_front();
@@ -200,7 +290,7 @@ impl Script {
     }
 
     /// Does what one frame can of a step; true when the step is done.
-    fn run(&mut self, ctx: &egui::Context, step: &Step) -> Result<bool, String> {
+    fn run(&mut self, ctx: &egui::Context, step: &Step, drawn: &[String]) -> Result<bool, String> {
         let first = self.begun.is_none();
         let spent = self.begun.get_or_insert_with(Instant::now).elapsed();
         match step {
@@ -221,6 +311,8 @@ impl Script {
                 Err("the window was still busy after 60 s".to_string())
             }
             Step::Wait => Ok(false),
+            Step::Expect(text) if drawn.iter().any(|d| d.contains(text)) => Ok(true),
+            Step::Expect(text) => Err(format!("no drawn text contains '{text}'")),
             Step::Shot(path) => {
                 let Some(receiver) = &self.shot else {
                     let (send, receive) = channel();
@@ -243,7 +335,7 @@ impl Script {
                 Ok(false)
             }
             _ => {
-                self.input = events(step);
+                self.input = inputs(step);
                 Ok(true)
             }
         }
@@ -251,7 +343,7 @@ impl Script {
 }
 
 /// Writes a screenshot as an opaque PNG.
-fn save(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), String> {
+fn save(path: &Path, image: &egui::ColorImage) -> Result<(), String> {
     let [width, height] = image.resolution();
     let rgb: Vec<u8> = image
         .pixels()
@@ -290,9 +382,38 @@ mod tests {
     }
 
     #[test]
+    fn folder_steps() {
+        let text = "hover a b\nunhover\ndrop a | b\nfocus\nexpect Open in";
+        let steps: Vec<Step> = parse(text).unwrap().into_iter().map(|s| s.1).collect();
+        let path = |p: &str| PathBuf::from(p);
+        assert_eq!(
+            steps,
+            [
+                Step::Hover(vec![path("a b")]),
+                Step::Unhover,
+                Step::Drop(vec![path("a"), path("b")]),
+                Step::Focus,
+                Step::Expect("Open in".to_string()),
+            ]
+        );
+    }
+
+    #[test]
     fn mistakes_name_their_line() {
         for bad in [
-            "jump", "size 800", "size 0 5", "wait 3", "move a b", "scroll", "key Nope", "shot",
+            "jump",
+            "size 800",
+            "size 0 5",
+            "wait 3",
+            "move a b",
+            "scroll",
+            "key Nope",
+            "shot",
+            "hover",
+            "drop a |",
+            "unhover x",
+            "focus x",
+            "expect",
         ] {
             let error = parse(&format!("wait\n{bad}")).unwrap_err();
             assert!(error.starts_with("script line 2:"), "{bad}: {error}");
@@ -301,7 +422,7 @@ mod tests {
 
     #[test]
     fn a_click_releases_in_the_next_frame() {
-        assert_eq!(events(&Step::Click(pos2(1.0, 1.0))).len(), 2);
-        assert!(events(&Step::Wait).is_empty());
+        assert_eq!(inputs(&Step::Click(pos2(1.0, 1.0))).len(), 2);
+        assert!(inputs(&Step::Wait).is_empty());
     }
 }

@@ -7,8 +7,11 @@ mod app;
 mod dates;
 mod fonts;
 mod layout;
+mod opened;
+mod opening;
 mod options;
 mod pictures;
+mod scan;
 mod script;
 mod theme;
 mod wall;
@@ -60,12 +63,7 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
         }
         None => None,
     };
-    let worlds = match options.folders.worlds_newest_first() {
-        Ok(worlds) => worlds,
-        // A machine without the game has no worlds.
-        Err(project::Error::NoWorldsFolder) => Vec::new(),
-        Err(e) => return Err(format!("cannot list the worlds: {e}")),
-    };
+    let items = scan::list(&options.folders).map_err(|e| format!("cannot list the worlds: {e}"))?;
     let fonts = fonts::system_fonts()?;
 
     let scripted = script.is_some();
@@ -87,6 +85,8 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
     }
 
     let adapter = options.adapter.clone();
+    let folders = options.folders.clone();
+    let world = options.world.clone();
     let mut setup = WgpuSetupCreateNew::without_display_handle();
     setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
         gpu::choose_from(adapters, adapter.as_deref(), surface)
@@ -104,7 +104,16 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
         "ChunkRay",
         native,
         Box::new(move |cc| {
-            let app = app::App::new(cc, worlds, fonts, script, app_outcome, start)?;
+            let begin = app::Begin {
+                folders,
+                items,
+                world,
+                fonts,
+                script,
+                outcome: app_outcome,
+                start,
+            };
+            let app = app::App::new(cc, begin)?;
             Ok(Box::new(app))
         }),
     )
