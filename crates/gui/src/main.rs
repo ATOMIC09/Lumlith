@@ -52,7 +52,7 @@ use eframe::egui;
 use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
 
 use app::{Carried, Geometry, Slot};
-use card::{Card, Losses};
+use card::{Card, Losses, Waiting};
 
 /// The first size of the window, in points.
 const FIRST_SIZE: [f32; 2] = [1600.0, 1000.0];
@@ -128,6 +128,7 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
 /// Runs the window, and a new one after each loss of the graphics device.
 fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(), String> {
     let mut losses = Losses::default();
+    let mut waiting = Waiting::default();
     let mut lost_before = false;
     loop {
         let window = slot.lock().ok().and_then(|carried| {
@@ -150,9 +151,15 @@ fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(),
             Ok(Ok(())) if !left => return Ok(()),
             Ok(Ok(())) => {}
             Ok(Err(e)) if !lost_before => return Err(e.to_string()),
+            // The driver may take long to come back: waiting for it is not a loss.
             Ok(Err(e)) => {
                 let _ = writeln!(std::io::stderr(), "no window yet: {e}");
+                card.release();
+                if !waiting.go_on(Instant::now()) {
+                    return Err(TOO_OFTEN.to_string());
+                }
                 std::thread::sleep(NEXT_TRY);
+                continue;
             }
             // After a loss, a window that fails before it has started is the card's trouble too.
             Err(panic) => {
@@ -162,6 +169,7 @@ fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(),
                 }
             }
         }
+        waiting.over();
         card.release();
         lost_before = true;
         if !losses.open_again(Instant::now()) {

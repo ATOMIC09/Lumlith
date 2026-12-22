@@ -191,6 +191,25 @@ impl Losses {
     }
 }
 
+/// How long after a loss a window is tried for, while none can be made.
+const LONGEST_WAIT: Duration = Duration::from_secs(120);
+
+/// The tries after a loss that find no device or make no window; they are not losses.
+#[derive(Default)]
+pub struct Waiting(Option<Instant>);
+
+impl Waiting {
+    /// Takes a failed try at `now`; false to give up.
+    pub fn go_on(&mut self, now: Instant) -> bool {
+        now.duration_since(*self.0.get_or_insert(now)) < LONGEST_WAIT
+    }
+
+    /// A window was made again.
+    pub fn over(&mut self) {
+        self.0 = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,6 +223,20 @@ mod tests {
         assert!(!losses.open_again(at(30)));
         let mut spread = Losses::default();
         assert!((0..10).all(|i| spread.open_again(at(i * 31))));
+    }
+
+    #[test]
+    fn waits_two_minutes_for_a_device() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut waiting = Waiting::default();
+        assert!((0..120).all(|s| waiting.go_on(at(s))));
+        assert!(!waiting.go_on(at(120)));
+        // The next loss has its own two minutes.
+        waiting.over();
+        assert!(waiting.go_on(at(500)));
+        assert!(waiting.go_on(at(619)));
+        assert!(!waiting.go_on(at(620)));
     }
 
     #[test]

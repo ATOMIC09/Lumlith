@@ -142,9 +142,9 @@ impl App {
         };
         cc.egui_ctx.set_fonts(begin.fonts.clone());
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-        if begin.script.is_some() {
-            // Points equal pixels.
-            cc.egui_ctx.set_pixels_per_point(1.0);
+        if let Some(script) = &begin.script {
+            // Whatever the screen's scale: the script's, or points equal pixels.
+            cc.egui_ctx.set_pixels_per_point(script.scale());
         }
         let mut scanner = Scanner::new(begin.folders.clone(), cc.egui_ctx.clone());
         scanner.check(&begin.items);
