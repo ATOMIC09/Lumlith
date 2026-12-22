@@ -237,12 +237,18 @@ pub fn read_chunk_biomes(
         subchunk: None,
     };
     if let Some(entry) = &rec.data_3d {
-        let bytes = world.db().value(&key(TAG_DATA_3D).to_bytes(), entry)?;
-        return decode_data_3d(&bytes, min_section(dim)).map(Some);
+        let decode = |bytes: &[u8]| decode_data_3d(bytes, min_section(dim));
+        let biomes = world
+            .db()
+            .with_value(&key(TAG_DATA_3D).to_bytes(), entry, decode)??;
+        return Ok(Some(biomes));
     }
     if let Some(entry) = &rec.data_2d {
-        let bytes = world.db().value(&key(TAG_DATA_2D).to_bytes(), entry)?;
-        return decode_data_2d(&bytes).map(Some);
+        let biomes =
+            world
+                .db()
+                .with_value(&key(TAG_DATA_2D).to_bytes(), entry, decode_data_2d)??;
+        return Ok(Some(biomes));
     }
     Ok(None)
 }

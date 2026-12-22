@@ -233,8 +233,8 @@ impl BedrockWorld {
             .to_bytes();
             let decoded = self
                 .db
-                .value(&key, entry)
-                .and_then(|bytes| decode_subchunk(&bytes, *index));
+                .with_value(&key, entry, |bytes| decode_subchunk(bytes, *index))
+                .flatten();
             match decoded {
                 Ok(section) => sections.push(section),
                 Err(e) => errors.push((*index, e)),

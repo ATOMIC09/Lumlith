@@ -1,6 +1,7 @@
 //! Reader for the world database: a log-structured key-value store in the `db/` folder.
 
 pub mod batch;
+mod block_cache;
 pub mod logfile;
 pub mod manifest;
 mod merged;
