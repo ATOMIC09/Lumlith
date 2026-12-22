@@ -3,7 +3,7 @@
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use gpu::bench::{CaseTime, Counts, FIELD_COUNT, FIELDS, Pipeline, TimeCase};
+use gpu::bench::{CaseTime, Counts, FIELD_COUNT, FIELDS, Pipeline, TimeCase, VariantTime};
 use trace::{Camera, PathSettings, Settings, Tracer};
 
 use crate::{Options, write_file};
@@ -39,6 +39,9 @@ pub(crate) fn bench_command(
         let counts = gpu::bench::count(&scene, &params, &settings, path)?;
         let _ = writeln!(text, "samples\t{}", settings.samples);
         counts_table(&mut text, &counts);
+    } else if what == "variants" {
+        let rows = gpu::bench::run_variants(&mut scene, &params, settings.seed, path)?;
+        variants_table(&mut text, &rows);
     } else {
         let production = gpu::bench::production_pipeline(&scene)?;
         let times =
@@ -109,6 +112,28 @@ fn counts_table(text: &mut String, counts: &Counts) {
             }
             None => text.push_str("\t-\n"),
         }
+    }
+}
+
+fn variants_table(text: &mut String, rows: &[VariantTime]) {
+    text.push_str(
+        "case\tsame_paths\tsums_equal\tsamples_per_batch\tmedian_ms\tmin_ms\tmax_ms\tratio\tratio_min\tratio_max\n",
+    );
+    for r in rows {
+        let _ = writeln!(
+            text,
+            "{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{:.3}",
+            r.name,
+            r.same_paths,
+            r.sums_equal,
+            r.batch,
+            r.median_ms,
+            r.min_ms,
+            r.max_ms,
+            r.ratio,
+            r.ratio_min,
+            r.ratio_max
+        );
     }
 }
 

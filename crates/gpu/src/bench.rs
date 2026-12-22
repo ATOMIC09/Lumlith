@@ -7,6 +7,11 @@ use std::time::Instant;
 
 use wgpu::util::DeviceExt;
 
+mod variants;
+pub use variants::{
+    VARIANTS, Variant, VariantTime, build_variant, run_variants, source_of, variant_sums,
+};
+
 use crate::albedo::{CameraParams, GpuScene, build_pipeline, limit_error};
 use crate::path::{LightParams, PATH_WGSL, light_params, render_path_batched};
 
@@ -478,13 +483,32 @@ pub fn count(
     Ok(Counts { rows, sums_equal })
 }
 
-/// How long one timed dispatch aims to take, the least and the most, in seconds.
-const AIM_SECONDS: f64 = 0.3;
-const LEAST_SECONDS: f64 = 0.2;
-const MOST_SECONDS: f64 = 0.4;
+/// How [`time_cases_with`] times: the length of one dispatch and the number of rounds.
+struct Schedule {
+    /// What one timed dispatch aims to take, the least and the most, in seconds.
+    aim: f64,
+    least: f64,
+    most: f64,
+    /// Rounds over all cases; the first is a warm-up.
+    rounds: usize,
+}
 
-/// Rounds over all cases; the first is a warm-up.
-const ROUNDS: usize = 5;
+impl Schedule {
+    /// Of `--bench times`.
+    const TIMES: Schedule = Schedule {
+        aim: 0.3,
+        least: 0.2,
+        most: 0.4,
+        rounds: 5,
+    };
+    /// Of the variants: more cases, so shorter dispatches, and more rounds.
+    const VARIANTS: Schedule = Schedule {
+        aim: 0.22,
+        least: 0.15,
+        most: 0.3,
+        rounds: 9,
+    };
+}
 
 /// One case to time: a pipeline and the light it runs with.
 pub struct TimeCase<'a> {
@@ -515,6 +539,8 @@ pub struct CaseTime {
     pub max_ms: f64,
     /// Million samples per second, from the median.
     pub msamples_per_second: f64,
+    /// Milliseconds per sample of the counted rounds, in the order of the rounds.
+    pub rounds: Vec<f64>,
 }
 
 struct Prepared<'a> {
@@ -533,6 +559,16 @@ pub fn time_cases(
     camera: &CameraParams,
     seed: u64,
     cases: &[TimeCase<'_>],
+) -> Result<Vec<CaseTime>, String> {
+    time_cases_with(scene, camera, seed, cases, &Schedule::TIMES)
+}
+
+fn time_cases_with(
+    scene: &GpuScene,
+    camera: &CameraParams,
+    seed: u64,
+    cases: &[TimeCase<'_>],
+    schedule: &Schedule,
 ) -> Result<Vec<CaseTime>, String> {
     let pixels = check_size(camera)?;
     let sum_bytes = (pixels * 12) as u64;
@@ -587,10 +623,10 @@ pub fn time_cases(
         // Grow the batch (at most fourfold a step) until a dispatch is long enough.
         for _ in 0..12 {
             let seconds = dispatch(&p, p.batch)?;
-            let wanted = (AIM_SECONDS / (seconds / f64::from(p.batch)).max(1e-7)) as u32;
-            let next = if seconds < LEAST_SECONDS {
+            let wanted = (schedule.aim / (seconds / f64::from(p.batch)).max(1e-7)) as u32;
+            let next = if seconds < schedule.least {
                 wanted.min(p.batch.saturating_mul(4))
-            } else if seconds > MOST_SECONDS {
+            } else if seconds > schedule.most {
                 wanted.min(p.batch)
             } else {
                 p.batch
@@ -603,7 +639,7 @@ pub fn time_cases(
         }
         prepared.push(p);
     }
-    for round in 0..ROUNDS {
+    for round in 0..schedule.rounds {
         for p in &mut prepared {
             let seconds = dispatch(p, p.batch)?;
             if round > 0 {
@@ -614,6 +650,7 @@ pub fn time_cases(
     Ok(prepared
         .into_iter()
         .map(|mut p| {
+            let rounds = p.times.clone();
             p.times.sort_by(f64::total_cmp);
             let n = p.times.len();
             let median = (p.times[(n - 1) / 2] + p.times[n / 2]) / 2.0;
@@ -624,6 +661,7 @@ pub fn time_cases(
                 min_ms: p.times[0],
                 max_ms: p.times[n - 1],
                 msamples_per_second: pixels as f64 / (median / 1000.0) / 1e6,
+                rounds,
             }
         })
         .collect())

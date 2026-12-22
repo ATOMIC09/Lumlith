@@ -32,7 +32,7 @@ pub struct GpuScene {
     /// Emitter cells in the scene.
     pub(crate) emitters: usize,
     /// Aimed emitter rays on (the default); see [`GpuScene::set_aimed_rays`].
-    aimed: bool,
+    pub(crate) aimed: bool,
     /// Milliseconds spent building the shader and pipeline.
     pub pipeline_ms: f64,
 }
@@ -116,11 +116,29 @@ pub(crate) fn build_pipeline(
     label: &str,
     source: &str,
 ) -> Result<wgpu::ComputePipeline, String> {
+    build_pipeline_with(device, label, source, false)
+}
+
+/// Like [`build_pipeline`]; `unchecked` leaves out the shader's run-time checks (bench only).
+pub(crate) fn build_pipeline_with(
+    device: &wgpu::Device,
+    label: &str,
+    source: &str,
+    unchecked: bool,
+) -> Result<wgpu::ComputePipeline, String> {
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let descriptor = wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(source.into()),
-    });
+    };
+    let module = if unchecked {
+        // SAFETY: the shader's indices come from our own tables and all its loops are bounded.
+        unsafe {
+            device.create_shader_module_trusted(descriptor, wgpu::ShaderRuntimeChecks::unchecked())
+        }
+    } else {
+        device.create_shader_module(descriptor)
+    };
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some(label),
         layout: None,

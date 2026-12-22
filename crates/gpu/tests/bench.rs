@@ -6,7 +6,10 @@ mod common;
 use blocks::surface::TintColours;
 use blocks::{Context, Face, Family, Material, Model, ModelFace, Opacity, Registry};
 use common::{atlas, camera, column_tints, scene_and_registry};
-use gpu::bench::{COUNT_CHANGES, variant_source};
+use gpu::bench::{
+    COUNT_CHANGES, VARIANTS, build_variant, production_pipeline, source_of, variant_source,
+    variant_sums,
+};
 use scene::{Cell, CellModel, CellModels, CellRules, RenderBox};
 use trace::{PathSettings, Settings, Tracer};
 use world::{
@@ -76,6 +79,39 @@ fn counting_keeps_the_sums_and_repeats() {
         assert!(total.totals[0] > 0, "kind {} has no walk", total.kind);
     }
     assert!(first.rows[14].totals[8] > 0, "no emitter candidates");
+}
+
+#[test]
+fn variants_build_and_those_with_the_same_paths_keep_the_sums() {
+    for v in VARIANTS {
+        source_of(v).unwrap();
+    }
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default())
+        .with_column_tints(column_tints());
+    let on_gpu = gpu::GpuScene::new(&device, &tracer.pack().unwrap()).unwrap();
+    let path = PathSettings {
+        sun: trace::sun_at_angles(120.0, 50.0),
+        depth: 3,
+        ..PathSettings::default()
+    };
+    let cam = camera([-5.0, 9.0, -5.0], -45.0, 35.0, None);
+    let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+    let sums = |pipeline: &gpu::bench::Pipeline| {
+        variant_sums(&on_gpu, &params, 7, &path, true, pipeline).unwrap()
+    };
+    let base = sums(production_pipeline(&on_gpu).unwrap());
+    for v in VARIANTS {
+        let pipeline = build_variant(&on_gpu, v).unwrap();
+        if v.same_paths {
+            assert_eq!(sums(&pipeline), base, "{}", v.name);
+        }
+    }
 }
 
 /// One chunk with a single stone-like cube at (8, 8, 8).
