@@ -7,7 +7,9 @@ use std::time::Instant;
 
 use wgpu::util::DeviceExt;
 
+mod session;
 mod variants;
+pub use session::{SessionCase, session_cases};
 pub use variants::{
     Checks, VARIANTS, Variant, VariantTime, build_variant, run_variants, source_of, variant_sums,
 };

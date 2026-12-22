@@ -3,7 +3,9 @@
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use gpu::bench::{CaseTime, Counts, FIELD_COUNT, FIELDS, Pipeline, TimeCase, VariantTime};
+use gpu::bench::{
+    CaseTime, Counts, FIELD_COUNT, FIELDS, Pipeline, SessionCase, TimeCase, VariantTime,
+};
 use project::{LoadedScene, SceneFile};
 use trace::{PathSettings, Settings};
 
@@ -11,6 +13,9 @@ use crate::{Options, write_file};
 
 /// Samples per pixel of `--bench counts` without `--samples`.
 const COUNT_SAMPLES: u32 = 2;
+
+/// Samples per pixel of `--bench session` without `--samples`.
+const SESSION_SAMPLES: u32 = 64;
 
 /// Runs `--bench <what>`, writes the table to the output file and returns it.
 pub(crate) fn bench_command(
@@ -36,20 +41,25 @@ pub(crate) fn bench_command(
         camera.width,
         camera.height
     );
-    if what == "counts" {
-        // A scene file sets the samples; without one the bench has its own default.
-        let samples = if opts.scene.is_some() {
+    // A scene file sets the samples; without one a bench has its own default.
+    let with_samples = |default: u32| Settings {
+        samples: if opts.scene.is_some() {
             settings.samples
         } else {
-            opts.samples.unwrap_or(COUNT_SAMPLES)
-        };
-        let settings = Settings {
-            samples,
-            ..settings
-        };
+            opts.samples.unwrap_or(default)
+        },
+        ..settings
+    };
+    if what == "counts" {
+        let settings = with_samples(COUNT_SAMPLES);
         let counts = gpu::bench::count(&scene, &params, &settings, &path)?;
         let _ = writeln!(text, "samples\t{}", settings.samples);
         counts_table(&mut text, &counts);
+    } else if what == "session" {
+        let settings = with_samples(SESSION_SAMPLES);
+        let cases = gpu::bench::session_cases(&scene, &params, &settings, &path)?;
+        let _ = writeln!(text, "samples\t{}", settings.samples);
+        session_table(&mut text, &cases);
     } else if what == "variants" {
         let rows = gpu::bench::run_variants(&mut scene, &params, settings.seed, &path)?;
         variants_table(&mut text, &rows);
@@ -145,6 +155,27 @@ fn variants_table(text: &mut String, rows: &[VariantTime]) {
             r.ratio,
             r.ratio_min,
             r.ratio_max
+        );
+    }
+}
+
+fn session_table(text: &mut String, cases: &[SessionCase]) {
+    text.push_str(
+        "case\tbatches\tlongest_ms\tlongest_rows\tlongest_samples\tfirst_pass_ms\tmsamples_per_s\tsums_fnv\tequal\n",
+    );
+    for c in cases {
+        let _ = writeln!(
+            text,
+            "{}\t{}\t{:.3}\t{}\t{}\t{:.3}\t{:.2}\t{:016x}\t{}",
+            c.name,
+            c.batches,
+            c.longest_ms,
+            c.longest_rows,
+            c.longest_samples,
+            c.first_pass_ms,
+            c.msamples_per_second,
+            c.sums_fnv,
+            if c.equal { "yes" } else { "no" }
         );
     }
 }

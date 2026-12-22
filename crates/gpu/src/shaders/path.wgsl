@@ -35,6 +35,8 @@ struct LightU {
     sun_up: u32,
     // 1 when aimed emitter rays are on and the scene has emitters (`Tracer::aims`).
     aim: u32,
+    // The first image row of the batch.
+    row0: u32,
 }
 
 @group(0) @binding(0) var<uniform> cam: CameraU;
@@ -668,7 +670,8 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
 // `pixel` (and `render_path`'s loop): samples `s0` to `s1` of one pixel are added to its sum in
 // order; sample 0 goes through the pixel centre and sets the flags, the others are jittered.
 @compute @workgroup_size(8, 8)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let gid = vec2<u32>(id.x, id.y + light.row0);
     if gid.x >= cam.size.x || gid.y >= cam.size.y {
         return;
     }

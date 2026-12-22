@@ -270,3 +270,148 @@ fn a_watched_gpu_render_reports_progress_and_can_be_cancelled() {
     assert!(call(&at_first).is_none());
     assert_eq!(at_first.calls.load(Ordering::SeqCst), 1);
 }
+
+/// Adds batches of `rows` rows until every pixel has `samples` samples, `per_pass` per pass.
+fn fill(session: &mut gpu::PathSession, rows: u32, per_pass: u32, samples: u32) {
+    while session.samples() < samples {
+        session.add(rows, per_pass).unwrap();
+    }
+}
+
+/// The sums and flags of `a` and `b` are the same, bit for bit.
+fn assert_same(a: &gpu::PathSums, b: &gpu::PathSums) {
+    assert_eq!(a.samples, b.samples);
+    let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
+    assert!(bits(&a.sums) == bits(&b.sums), "the sums differ");
+    assert!(a.fallback == b.fallback, "the fallback flags differ");
+    assert!(
+        a.see_through == b.see_through,
+        "the see-through flags differ"
+    );
+}
+
+#[test]
+fn a_session_gives_the_same_sums_however_its_batches_are_cut() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default())
+        .with_column_tints(column_tints());
+    let packed = tracer.pack().unwrap();
+    let on_gpu = gpu::GpuScene::new(&device, &packed).unwrap();
+    let path = PathSettings::default();
+    let mut cam = camera([5.013, 6.0, 0.507], 1.0, 35.0, None);
+    cam.width = 80;
+    cam.height = 60;
+    let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+    let reference = |samples| {
+        let settings = Settings {
+            samples,
+            seed: 9,
+            threads: None,
+        };
+        gpu::render_path_batched(&on_gpu, &params, &settings, &path, Some(1)).unwrap()
+    };
+    let new = || gpu::PathSession::new(&on_gpu, &params, &path, 9).unwrap();
+
+    let ten = reference(10);
+    for rows in [8, 24, 1000] {
+        for per_pass in [1, 5] {
+            let mut session = new();
+            fill(&mut session, rows, per_pass, 10);
+            assert_eq!(session.next_row(), 0);
+            let out = session.read().unwrap();
+            assert_same(&out, &ten);
+            assert_eq!(out.batches, 10 / per_pass * 60u32.div_ceil(rows.min(60)));
+        }
+    }
+
+    // Mixed calls: a pass of 3, then one of 7, with other row counts in each batch.
+    let mut session = new();
+    let first = session.add(5, 3).unwrap();
+    assert_eq!((first.rows, first.samples), (0..8, 0..3));
+    assert_eq!((session.next_row(), session.samples()), (8, 0));
+    session.add(30, 3).unwrap();
+    assert_eq!(session.next_row(), 40);
+    let last = session.add(u32::MAX, 3).unwrap();
+    assert_eq!(last.rows, 40..60);
+    assert_eq!((session.next_row(), session.samples()), (0, 3));
+    session.add(48, 7).unwrap();
+    session.add(8, 7).unwrap();
+    session.add(1, 7).unwrap();
+    assert_same(&session.read().unwrap(), &ten);
+
+    // Timed batches: one strip each with a tiny target, many samples with a large one; `until` is
+    // never passed.
+    let four = reference(4);
+    for target in [1e-9, 100.0] {
+        let mut session = new();
+        let mut most = 0;
+        while let Some(batch) = session.add_timed(target, 4).unwrap() {
+            assert!(batch.samples.end <= 4);
+            most = most.max(batch.samples.end - batch.samples.start);
+            if target < 1.0 {
+                assert!(batch.rows.end - batch.rows.start <= 8);
+            }
+        }
+        assert_eq!(most > 1, target > 1.0);
+        assert!(session.add_timed(target, 3).unwrap().is_none());
+        assert_same(&session.read().unwrap(), &four);
+    }
+}
+
+#[test]
+fn a_session_resets_and_refuses_wrong_calls() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default())
+        .with_column_tints(column_tints());
+    let packed = tracer.pack().unwrap();
+    let on_gpu = gpu::GpuScene::new(&device, &packed).unwrap();
+    let path = PathSettings::default();
+    let mut cam = camera([5.013, 6.0, 0.507], 1.0, 35.0, None);
+    cam.width = 80;
+    cam.height = 60;
+    let mut other = camera([-5.0, 9.0, -5.0], -45.0, 35.0, None);
+    other.width = 80;
+    other.height = 60;
+    let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+    let other = gpu::CameraParams::new(&other, on_gpu.box_min());
+
+    let mut session = gpu::PathSession::new(&on_gpu, &params, &path, 9).unwrap();
+    assert!(session.add(0, 1).is_err());
+    assert!(session.add(8, 0).is_err());
+    assert_eq!((session.next_row(), session.samples()), (0, 0));
+    session.add(8, 2).unwrap();
+    let e = session.add(8, 3).unwrap_err();
+    assert!(e.contains("2 samples"), "{e}");
+    assert!(session.read().is_err());
+    // The pass in progress would pass `until`.
+    assert!(session.add_timed(1.0, 1).is_err());
+    assert_eq!((session.next_row(), session.samples()), (8, 0));
+
+    // Reset in the middle of a pass, to another camera and seed.
+    let night = PathSettings {
+        sun: trace::sun_at_angles(120.0, -40.0),
+        ..PathSettings::default()
+    };
+    let mut small = other;
+    small.size = [40, 60];
+    assert!(session.reset(&small, &night, 4).is_err());
+    session.reset(&other, &night, 4).unwrap();
+    assert_eq!((session.next_row(), session.samples()), (0, 0));
+    let mut fresh = gpu::PathSession::new(&on_gpu, &other, &night, 4).unwrap();
+    fill(&mut session, 24, 2, 4);
+    fill(&mut fresh, 1000, 4, 4);
+    let (a, b) = (session.read().unwrap(), fresh.read().unwrap());
+    assert_same(&a, &b);
+    assert!(a.sums.iter().any(|v| *v > 0.0));
+    assert_eq!(a.batches, 6);
+}

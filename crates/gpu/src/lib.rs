@@ -4,10 +4,12 @@ mod albedo;
 pub mod bench;
 mod map_draw;
 mod path;
+mod session;
 
 pub use albedo::{AlbedoImage, CameraParams, GpuScene, render_albedo};
 pub use map_draw::{BiomeColours, MapImage, MapRequest, MapScene, TintInput, draw_map};
 pub use path::{PathSums, render_path, render_path_batched, render_path_watched};
+pub use session::{PathBatch, PathSession, WINDOW_TARGET_SECONDS};
 
 use std::sync::{Mutex, MutexGuard};
 

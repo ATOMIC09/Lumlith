@@ -59,14 +59,12 @@ const SHUFFLE_FACTOR: u64 = 4651;
 
 // ---- Helpers of the variants that repeat work.
 
-/// `zero`, the unused uniform word (always 0, which the compiler cannot know), and `b_sink`,
-/// which repeated work is mixed into so that it cannot be dropped.
+/// `b_sink`, which repeated work is mixed into so that it cannot be dropped. The work is offset by
+/// `light.row0`: always 0 in these whole-image dispatches, which the compiler cannot know.
 const HELPERS: Changes = &[
     (
-        "    aim: u32,\n}\n",
-        "    aim: u32,
-    // Always 0.
-    zero: u32,
+        "    row0: u32,\n}\n",
+        "    row0: u32,
 }
 
 var<private> b_sink: u32 = 0u;
@@ -96,7 +94,7 @@ const TWICE_ALL: Changes = &[(
     "fn trace_counting(o: vec3<f32>, d: vec3<f32>) -> Hit {
     let h = b_walk_once(o, d);
     let keep = skipped;
-    b_mix_hit(b_walk_once(o + vec3<f32>(f32(light.zero)), d));
+    b_mix_hit(b_walk_once(o + vec3<f32>(f32(light.row0)), d));
     skipped = keep;
     return h;
 }
@@ -109,7 +107,7 @@ const TWICE_BRICKS: Changes = &[(
     "fn trace_counting(o: vec3<f32>, d: vec3<f32>) -> Hit {\n",
     "fn trace_counting(o: vec3<f32>, d: vec3<f32>) -> Hit {
     let h = b_walk_once(o, d);
-    b_bricks_again(o + vec3<f32>(f32(light.zero)), d, h.found, h.t);
+    b_bricks_again(o + vec3<f32>(f32(light.row0)), d, h.found, h.t);
     return h;
 }
 
@@ -124,7 +122,7 @@ fn b_bricks_again(o: vec3<f32>, d: vec3<f32>, found: bool, t_hit: f32) {
     for (var iter = 0u; iter < MAX_BRICK_STEPS; iter++) {
         let c = bricks.cell;
         let t_out = max(min(dda_t_exit(&bricks), cl.t1), t_in);
-        b_sink ^= words[o_top + u32((c.y * g_grid.z + c.z) * g_grid.x + c.x) + light.zero];
+        b_sink ^= words[o_top + u32((c.y * g_grid.z + c.z) * g_grid.x + c.x) + light.row0];
         if t_out >= cl.t1 || (found && t_out >= t_hit) || !dda_advance(&bricks) {
             break;
         }
@@ -139,7 +137,7 @@ fn b_walk_once(o: vec3<f32>, d: vec3<f32>) -> Hit {
 const FAR_CELL_READ: Changes = &[(
     "        let id = brick_cell(entry, c - lo);\n",
     "        let id = brick_cell(entry, c - lo);
-        let mixed = (u32(c.x) * 0x8da6b343u) ^ (u32(c.y) * 0xd8163841u) ^ (u32(c.z) * 0xcb1ab31fu) ^ entry ^ light.zero;
+        let mixed = (u32(c.x) * 0x8da6b343u) ^ (u32(c.y) * 0xd8163841u) ^ (u32(c.z) * 0xcb1ab31fu) ^ entry ^ light.row0;
         b_sink ^= pool0[hash32(mixed) % arrayLength(&pool0)];
 ",
 )];
@@ -147,7 +145,7 @@ const FAR_CELL_READ: Changes = &[(
 const TWICE_PARTS: Changes = &[(
     "        let cand = nearest(first, count, local_o, d, length, after_t, after_i, skip_part);\n",
     "        let cand = nearest(first, count, local_o, d, length, after_t, after_i, skip_part);
-        let again = nearest(first + light.zero, count, local_o + vec3<f32>(f32(light.zero)), d, length, after_t, after_i, skip_part);
+        let again = nearest(first + light.row0, count, local_o + vec3<f32>(f32(light.row0)), d, length, after_t, after_i, skip_part);
         b_sink ^= u32(again.found) ^ bitcast<u32>(again.t) ^ again.index ^ again.face ^ again.part ^ u32(again.box_face);
         let an = bitcast<vec3<u32>>(again.normal);
         let ap = bitcast<vec2<u32>>(again.position);
@@ -158,7 +156,7 @@ const TWICE_PARTS: Changes = &[(
 const TWICE_NEIGHBOUR: Changes = &[(
     "                if same_across(id, part, u32(cand.box_face), pmin, pmax, cell, point) {\n",
     "                let same = same_across(id, part, u32(cand.box_face), pmin, pmax, cell, point);
-                b_sink ^= u32(same_across(id + light.zero, part + light.zero, u32(cand.box_face) + light.zero, pmin, pmax, cell + vec3<i32>(i32(light.zero)), point + vec3<f32>(f32(light.zero))));
+                b_sink ^= u32(same_across(id + light.row0, part + light.row0, u32(cand.box_face) + light.row0, pmin, pmax, cell + vec3<i32>(i32(light.row0)), point + vec3<f32>(f32(light.row0))));
                 if same {
 ",
 )];
