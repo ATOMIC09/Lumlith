@@ -16,6 +16,7 @@ mod opening;
 mod options;
 mod pictures;
 mod render_box;
+mod save;
 mod scan;
 mod script;
 mod shelf;
@@ -95,6 +96,7 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
     let adapter = options.adapter.clone();
     let folders = options.folders.clone();
     let world = options.world.clone();
+    let scenes_dir = options.scenes_dir.clone().or_else(project::scenes_dir);
     let mut setup = WgpuSetupCreateNew::without_display_handle();
     setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
         gpu::choose_from(adapters, adapter.as_deref(), surface)
@@ -120,6 +122,7 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
         Box::new(move |cc| {
             let begin = app::Begin {
                 folders,
+                scenes_dir,
                 items,
                 world,
                 fonts,

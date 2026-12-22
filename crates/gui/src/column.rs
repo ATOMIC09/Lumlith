@@ -13,14 +13,19 @@ use project::NO_TOP;
 use world::{Dimension, RegionPos};
 
 use crate::fonts::{regular, semibold};
+use crate::render_box::{Height, RenderBox};
 use crate::theme;
 
 /// Seconds a height has to rest before the map changes.
 const REST: f64 = 0.25;
 /// Width of the scale.
 const SCALE_WIDTH: f32 = 120.0;
-/// Room around the scale that also moves the line.
+/// Room beside the scale that also takes hold of a line.
 const GRAB: f32 = 8.0;
+/// Points from a line that still take hold of it.
+const REACH: f32 = 10.0;
+/// The least points between the middles of two fields.
+const APART: f32 = 38.0;
 /// Room above and below the scale for the numbers at its ends.
 const END_ROOM: f32 = 22.0;
 /// Size of the number field.
@@ -188,26 +193,139 @@ fn due(pending: &mut Option<Pending>, released: bool, now: f64) -> Option<i32> {
     }
 }
 
+/// A line of the scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Line {
+    /// The height cut.
+    Cut,
+    /// The top of the render box.
+    Top,
+    /// The bottom of the render box.
+    Bottom,
+}
+
+impl Line {
+    fn label(self) -> &'static str {
+        match self {
+            Line::Cut => "Hide above",
+            Line::Top => "Box top",
+            Line::Bottom => "Box bottom",
+        }
+    }
+}
+
+/// The line a press at `at` takes hold of, the lines being at `cut` and, with a box, at `boxed`
+/// (top and bottom); all are places down the scale.
+fn held_line(at: f32, cut: f32, boxed: Option<[f32; 2]>) -> Option<Line> {
+    let distance = |y: f32| (at - y).abs();
+    let nearest = boxed
+        .into_iter()
+        .flatten()
+        .fold(distance(cut), |least, y| least.min(distance(y)));
+    if nearest > REACH {
+        return None;
+    }
+    let near = |y: f32| distance(y) <= nearest;
+    if near(cut) && at <= cut {
+        return Some(Line::Cut);
+    }
+    Some(
+        match boxed.map(|[t, b]| (near(t), near(b), (t + b) / 2.0)) {
+            Some((true, true, middle)) if at <= middle => Line::Top,
+            Some((_, true, _)) => Line::Bottom,
+            Some((true, false, _)) => Line::Top,
+            _ => Line::Cut,
+        },
+    )
+}
+
+/// The heights a box line may have: top and bottom do not cross.
+fn allowed(line: Line, held: &RenderBox, (min, max): (i32, i32)) -> (i32, i32) {
+    match line {
+        Line::Cut => (min, max),
+        Line::Top => (held.bottom.y.max(min), max),
+        Line::Bottom => (min, held.top.y.min(max)),
+    }
+}
+
+/// The height of a box line.
+fn slot(line: Line, held: &mut RenderBox) -> Option<&mut Height> {
+    match line {
+        Line::Cut => None,
+        Line::Top => Some(&mut held.top),
+        Line::Bottom => Some(&mut held.bottom),
+    }
+}
+
+/// Sets a box line to `y` or as near as is allowed, as the user's choice.
+fn set_line(line: Line, held: &mut RenderBox, y: i32, range: (i32, i32)) {
+    let (min, max) = allowed(line, held, range);
+    if let Some(slot) = slot(line, held) {
+        *slot = Height {
+            y: y.clamp(min, max),
+            set: true,
+        };
+    }
+}
+
+/// The middles for fields that want to be at `wanted`: as near as they can be, at least
+/// [`APART`] from each other and within `lo` to `hi`. Equal wishes keep their order.
+fn apart(wanted: &[f32], lo: f32, hi: f32) -> Vec<f32> {
+    let mut order: Vec<usize> = (0..wanted.len()).collect();
+    order.sort_by(|&a, &b| wanted[a].total_cmp(&wanted[b]));
+    // With the gaps taken off, the places only may not decrease: neighbours that would are
+    // merged into a run at their mean, which moves them the least.
+    let mut runs: Vec<(f32, usize)> = Vec::new();
+    for (i, &at) in order.iter().enumerate() {
+        let mut run = (wanted[at] - i as f32 * APART, 1);
+        while let Some(&(sum, n)) = runs.last()
+            && sum / n as f32 >= run.0 / run.1 as f32
+        {
+            runs.pop();
+            run = (run.0 + sum, run.1 + n);
+        }
+        runs.push(run);
+    }
+    let most = hi - APART * wanted.len().saturating_sub(1) as f32;
+    let means = runs
+        .into_iter()
+        .flat_map(|(sum, n)| std::iter::repeat_n(sum / n as f32, n));
+    let mut places = vec![0.0; wanted.len()];
+    for (i, (&at, mean)) in order.iter().zip(means).enumerate() {
+        places[at] = mean.min(most).max(lo) + i as f32 * APART;
+    }
+    places
+}
+
 /// The number field while it is edited.
 struct Edit {
+    line: Line,
     text: String,
-    /// The height when editing began.
-    old: i32,
+    /// The height when editing began, and whether the user had set it.
+    old: Height,
     /// Not yet shown.
     fresh: bool,
 }
 
-/// The state of the height scale and its field.
+/// The pointer's button held on the scale.
+struct Press {
+    /// The line taken hold of; `None` for a press away from all.
+    line: Option<Line>,
+    at: Pos2,
+    /// The pointer has left the place of the press.
+    stirred: bool,
+}
+
+/// The state of the height scale and its fields.
 #[derive(Default)]
 pub struct Cut {
     pending: Option<Pending>,
-    /// The pointer's button is held on the scale.
-    held: bool,
+    press: Option<Press>,
     edit: Option<Edit>,
 }
 
 impl Cut {
-    /// Whether the field is being edited.
+    /// Whether a field is being edited.
     pub fn editing(&self) -> bool {
         self.edit.is_some()
     }
@@ -217,18 +335,43 @@ impl Cut {
         self.pending.is_some()
     }
 
-    /// Ends editing and waiting; returns the height that was still to be shown.
-    pub fn finish(&mut self, range: (i32, i32)) -> Option<i32> {
-        self.held = false;
+    /// Ends editing and waiting. A box height goes into `held`; returns the cut's height that
+    /// was still to be shown.
+    pub fn finish(&mut self, range: (i32, i32), held: Option<&mut RenderBox>) -> Option<i32> {
+        self.press = None;
         let pending = self.pending.take().map(|p| p.y);
-        match self.edit.take() {
-            Some(edit) => Some(entry(&edit.text, range).unwrap_or(edit.old)),
-            None => pending,
-        }
+        self.commit(range, held, false).or(pending)
     }
 
-    /// The scale in `region`, for a map that shows the height `applied`; returns the height the
-    /// map is to show from now on.
+    /// Ends editing, `escaped` or not; returns a height for the cut.
+    fn commit(
+        &mut self,
+        range: (i32, i32),
+        held: Option<&mut RenderBox>,
+        escaped: bool,
+    ) -> Option<i32> {
+        let edit = self.edit.take()?;
+        let typed = |range| entry(&edit.text, range).filter(|_| !escaped);
+        if edit.line == Line::Cut {
+            return Some(typed(range).unwrap_or(edit.old.y));
+        }
+        let held = held?;
+        let limits = allowed(edit.line, held, range);
+        match typed(limits).filter(|&y| y != edit.old.y) {
+            Some(y) => set_line(edit.line, held, y, range),
+            // Unchanged, so it goes on following the map if it did.
+            None => {
+                if let Some(slot) = slot(edit.line, held) {
+                    *slot = edit.old;
+                }
+            }
+        }
+        None
+    }
+
+    /// The scale in `region`, for a map that shows the height `applied` and with the box `held`,
+    /// whose heights it changes; returns the height the map is to show from now on.
+    #[allow(clippy::too_many_arguments)]
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -236,6 +379,7 @@ impl Cut {
         range: (i32, i32),
         mut applied: i32,
         counts: &[u32],
+        mut held: Option<&mut RenderBox>,
         drawn: &mut Vec<String>,
     ) -> Option<i32> {
         let ctx = ui.ctx().clone();
@@ -252,28 +396,68 @@ impl Cut {
         if scale.height() <= 0.0 {
             return None;
         }
+        // Without a box its field has no place.
+        if held.is_none() && self.edit.as_ref().is_some_and(|e| e.line != Line::Cut) {
+            self.edit = None;
+        }
         let mut apply = None;
+        let line_at = |y: i32| scale.top() + place(y, range, scale.height());
 
         let grab = ui.interact(
-            scale.expand(GRAB),
+            scale.expand2(vec2(GRAB, REACH)),
             egui::Id::unique("cut scale"),
             Sense::click_and_drag(),
         );
         let down = grab.is_pointer_button_down_on();
-        if down || grab.hovered() {
+        let shown = self.pending.map_or(applied, |p| p.y);
+        let boxed = held
+            .as_deref()
+            .map(|b| [line_at(b.top.y), line_at(b.bottom.y)]);
+        let line_under = |at: Pos2| held_line(at.y, line_at(shown), boxed);
+        if down
+            && self.press.is_none()
+            && let Some(at) = ctx.input(|i| i.pointer.press_origin())
+        {
+            let line = line_under(at);
+            if line.is_some() && self.edit.is_some() {
+                apply = self.commit(range, held.as_deref_mut(), false);
+                applied = apply.unwrap_or(applied);
+                self.pending = None;
+            }
+            self.press = Some(Press {
+                line,
+                at,
+                stirred: false,
+            });
+        }
+        let holding = self.press.as_ref().map(|p| p.line);
+        let can_hold = match holding {
+            Some(line) => line.is_some(),
+            None => grab.hover_pos().and_then(line_under).is_some(),
+        };
+        if can_hold {
             ctx.set_cursor_icon(CursorIcon::ResizeVertical);
         }
-        let over = down || grab.clicked() || grab.drag_stopped();
-        if let Some(at) = grab.interact_pointer_pos().filter(|_| over) {
-            if self.edit.is_some() {
-                apply = self.finish(range);
-                applied = apply.unwrap_or(applied);
+        let pointer = grab
+            .interact_pointer_pos()
+            .filter(|_| down || grab.drag_stopped());
+        if let (Some(press), Some(at)) = (&mut self.press, pointer)
+            && let Some(line) = press.line
+        {
+            press.stirred |= at != press.at;
+            if press.stirred {
+                let y = height_at(at.y - scale.top(), range, scale.height());
+                match held.as_deref_mut() {
+                    _ if line == Line::Cut => choose(&mut self.pending, y, applied, now),
+                    Some(held) => {
+                        set_line(line, held, y, range);
+                        ctx.request_repaint();
+                    }
+                    None => {}
+                }
             }
-            let y = height_at(at.y - scale.top(), range, scale.height());
-            choose(&mut self.pending, y, applied, now);
         }
-        let released = !down && (self.held || grab.clicked() || grab.drag_stopped());
-        self.held = down;
+        let released = !down && self.press.take().is_some_and(|p| p.line == Some(Line::Cut));
 
         let shown = self.pending.map_or(applied, |p| p.y);
         let painter = ui.painter();
@@ -310,35 +494,60 @@ impl Cut {
             drawn.push(y.to_string());
         }
 
-        let y = scale.top() + place(shown, range, scale.height());
-        let line = Rect::from_min_max(
-            pos2(scale.left() - 4.0, y - 1.5),
-            pos2(scale.right() + 4.0, y + 1.5),
-        );
-        painter.rect_filled(line.expand(1.0), 0.0, theme::DARK);
-        painter.rect_filled(line, 0.0, theme::TEXT);
+        // Each line with its height, colour and thickness.
+        let mut lines = vec![(Line::Cut, shown, theme::TEXT, 3.0)];
+        if let Some(held) = held.as_deref() {
+            lines.push((Line::Top, held.top.y, theme::ACCENT, 2.0));
+            lines.push((Line::Bottom, held.bottom.y, theme::ACCENT, 2.0));
+        }
+        for &(_, y, colour, thick) in &lines {
+            let line = Rect::from_min_max(
+                pos2(scale.left() - 4.0, line_at(y) - thick / 2.0),
+                pos2(scale.right() + 4.0, line_at(y) + thick / 2.0),
+            );
+            painter.rect_filled(line.expand(1.0), 0.0, theme::DARK);
+            painter.rect_filled(line, 0.0, colour);
+        }
 
         let half = FIELD.y / 2.0;
-        let middle = y.min(scale.bottom() - half).max(scale.top() + half);
-        let field = Rect::from_center_size(pos2(region.right() - FIELD.x / 2.0, middle), FIELD);
-        let label: Pos2 = field.left_center() - vec2(8.0, 0.0);
-        painter.text(
-            label,
-            Align2::RIGHT_CENTER,
-            "Hide above",
-            regular(14.0),
-            theme::TEXT,
-        );
-        drawn.push("Hide above".to_string());
-        painter.rect(
-            field,
-            3.0,
-            theme::BACKGROUND,
-            Stroke::new(1.0, theme::BORDER),
-            StrokeKind::Inside,
-        );
-        if let Some(value) = self.field(ui, field, range, shown, drawn) {
-            apply = Some(value);
+        let wanted: Vec<f32> = lines.iter().map(|l| line_at(l.1)).collect();
+        let middles = apart(&wanted, scale.top() + half, scale.bottom() - half);
+        let mut fields = Vec::new();
+        for (&(line, y, colour, _), middle) in lines.iter().zip(middles) {
+            let field = Rect::from_center_size(pos2(region.right() - FIELD.x / 2.0, middle), FIELD);
+            let label: Pos2 = field.left_center() - vec2(8.0, 0.0);
+            let painter = ui.painter();
+            let text = painter.text(
+                label,
+                Align2::RIGHT_CENTER,
+                line.label(),
+                regular(14.0),
+                theme::TEXT,
+            );
+            drawn.push(line.label().to_string());
+            painter.line_segment(
+                [
+                    pos2(scale.right() + 4.0, line_at(y)),
+                    pos2(text.left() - 4.0, middle),
+                ],
+                Stroke::new(1.0, colour),
+            );
+            painter.rect(
+                field,
+                3.0,
+                theme::BACKGROUND,
+                Stroke::new(1.0, theme::BORDER),
+                StrokeKind::Inside,
+            );
+            fields.push((line, y, field));
+        }
+        // The edited one first, so that it is done with before a click opens another.
+        let edited = self.edit.as_ref().map(|e| e.line);
+        fields.sort_by_key(|f| Some(f.0) != edited);
+        for (line, y, field) in fields {
+            if let Some(value) = self.field(ui, line, field, range, y, held.as_deref_mut(), drawn) {
+                apply = Some(value);
+            }
         }
 
         if let Some(value) = due(&mut self.pending, released, now) {
@@ -349,17 +558,21 @@ impl Cut {
         apply
     }
 
-    /// The number in its field, edited after a click; returns a height to show at once.
+    /// The number of a line in its field, edited after a click; returns a height for the cut to
+    /// show at once.
+    #[allow(clippy::too_many_arguments)]
     fn field(
         &mut self,
         ui: &mut egui::Ui,
+        line: Line,
         field: Rect,
         range: (i32, i32),
         shown: i32,
+        mut held: Option<&mut RenderBox>,
         drawn: &mut Vec<String>,
     ) -> Option<i32> {
         let ctx = ui.ctx().clone();
-        let Some(edit) = &mut self.edit else {
+        let Some(edit) = self.edit.as_mut().filter(|e| e.line == line) else {
             ui.painter().text(
                 field.center(),
                 Align2::CENTER_CENTER,
@@ -368,22 +581,33 @@ impl Cut {
                 theme::TEXT,
             );
             drawn.push(shown.to_string());
-            let click = ui.interact(field, egui::Id::unique("cut field"), Sense::click());
+            let id = egui::Id::unique(("cut field", line.label()));
+            let click = ui.interact(field, id, Sense::click());
             if click.hovered() {
                 ctx.set_cursor_icon(CursorIcon::Text);
             }
-            if click.clicked() {
-                self.edit = Some(Edit {
-                    text: shown.to_string(),
-                    old: shown,
-                    fresh: true,
-                });
-                ctx.request_repaint();
+            if !click.clicked() {
+                return None;
             }
-            return None;
+            // A field still being edited is done with first.
+            let other = self.commit(range, held.as_deref_mut(), false);
+            if other.is_some() {
+                self.pending = None;
+            }
+            let set = held
+                .and_then(|held| slot(line, held).map(|s| s.set))
+                .unwrap_or(false);
+            self.edit = Some(Edit {
+                line,
+                text: shown.to_string(),
+                old: Height { y: shown, set },
+                fresh: true,
+            });
+            ctx.request_repaint();
+            return other;
         };
 
-        let id = egui::Id::unique("cut edit");
+        let id = egui::Id::unique(("cut edit", line.label()));
         let now = ctx.input(|i| i.time);
         let step = ui.input_mut(|i| {
             let up = i.consume_key(Modifiers::NONE, Key::ArrowUp);
@@ -391,11 +615,22 @@ impl Cut {
             i32::from(up) - i32::from(down)
         });
         if step != 0 {
-            let from = entry(&edit.text, range).unwrap_or(shown);
-            let y = (from + step).clamp(range.0, range.1);
+            let limits = held
+                .as_deref()
+                .map_or(range, |held| allowed(line, held, range));
+            let from = entry(&edit.text, limits).unwrap_or(shown);
+            let y = (from + step).clamp(limits.0, limits.1);
             edit.text = y.to_string();
-            // While editing, the map's height is not at hand; an unchanged one is applied anew.
-            self.pending = Some(Pending { y, since: now });
+            match held.as_deref_mut() {
+                // While editing, the map's height is not at hand; an unchanged one is applied
+                // anew.
+                _ if line == Line::Cut => self.pending = Some(Pending { y, since: now }),
+                Some(held) => {
+                    set_line(line, held, y, range);
+                    ctx.request_repaint();
+                }
+                None => {}
+            }
         }
         let fresh = std::mem::take(&mut edit.fresh);
         if fresh {
@@ -420,15 +655,12 @@ impl Cut {
             return None;
         }
         let escaped = ctx.input(|i| i.key_pressed(Key::Escape));
-        let value = if escaped {
-            edit.old
-        } else {
-            entry(&edit.text, range).unwrap_or(edit.old)
-        };
-        self.edit = None;
-        self.pending = None;
+        let value = self.commit(range, held, escaped);
+        if line == Line::Cut {
+            self.pending = None;
+        }
         ctx.request_repaint();
-        Some(value)
+        value
     }
 }
 
@@ -617,6 +849,108 @@ mod tests {
         for bad in ["", "-", "1.5", "12a", "+-1", "--1"] {
             assert_eq!(entry(bad, OVERWORLD), None, "{bad}");
         }
+    }
+
+    fn boxed(top: i32, bottom: i32) -> RenderBox {
+        let mut held = RenderBox::new(crate::render_box::drawn([0, 0], [9, 9]));
+        held.top.y = top;
+        held.bottom.y = bottom;
+        held
+    }
+
+    #[test]
+    fn a_line_is_held_only_near_it() {
+        let lines = Some([100.0, 200.0]);
+        let at = |y| held_line(y, 50.0, lines);
+        assert_eq!(at(40.0), Some(Line::Cut));
+        assert_eq!(at(60.0), Some(Line::Cut));
+        assert_eq!(at(61.0), None);
+        assert_eq!(at(150.0), None);
+        assert_eq!(at(91.0), Some(Line::Top));
+        assert_eq!(at(209.0), Some(Line::Bottom));
+        assert_eq!(held_line(61.0, 50.0, None), None);
+        assert_eq!(held_line(55.0, 50.0, None), Some(Line::Cut));
+        // The nearest wins.
+        assert_eq!(held_line(56.0, 50.0, Some([60.0, 200.0])), Some(Line::Top));
+        // Hide above and a box line at one place.
+        let same = |y| held_line(y, 100.0, lines);
+        assert_eq!(same(97.0), Some(Line::Cut));
+        assert_eq!(same(103.0), Some(Line::Top));
+        let low = |y| held_line(y, 200.0, lines);
+        assert_eq!(low(197.0), Some(Line::Cut));
+        assert_eq!(low(203.0), Some(Line::Bottom));
+        // Top and bottom at one place.
+        let flat = |y| held_line(y, 0.0, Some([80.0, 80.0]));
+        assert_eq!(flat(77.0), Some(Line::Top));
+        assert_eq!(flat(83.0), Some(Line::Bottom));
+        // All three.
+        let all = |y| held_line(y, 80.0, Some([80.0, 80.0]));
+        assert_eq!(all(77.0), Some(Line::Cut));
+        assert_eq!(all(83.0), Some(Line::Bottom));
+    }
+
+    #[test]
+    fn box_heights_stop_at_each_other_and_at_the_range() {
+        let mut held = boxed(100, 20);
+        set_line(Line::Top, &mut held, -5, OVERWORLD);
+        assert_eq!(held.top, Height { y: 20, set: true });
+        assert!(!held.bottom.set);
+        set_line(Line::Top, &mut held, 999, OVERWORLD);
+        assert_eq!(held.top.y, 319);
+        set_line(Line::Bottom, &mut held, 999, OVERWORLD);
+        assert_eq!(held.bottom, Height { y: 319, set: true });
+        set_line(Line::Bottom, &mut held, -999, OVERWORLD);
+        assert_eq!(held.bottom.y, -64);
+    }
+
+    #[test]
+    fn a_typed_box_height_goes_to_the_nearest_allowed() {
+        let edit = |line, text: &str, old| Cut {
+            edit: Some(Edit {
+                line,
+                text: text.to_string(),
+                old: Height { y: old, set: false },
+                fresh: false,
+            }),
+            ..Cut::default()
+        };
+        let mut held = boxed(100, 20);
+        assert_eq!(
+            edit(Line::Top, "5", 100).finish(OVERWORLD, Some(&mut held)),
+            None
+        );
+        assert_eq!(held.top, Height { y: 20, set: true });
+        // Unchanged or not a number: not the user's choice.
+        for text in ["20", "x"] {
+            let mut held = boxed(100, 20);
+            edit(Line::Bottom, text, 20).finish(OVERWORLD, Some(&mut held));
+            assert_eq!(held, boxed(100, 20), "{text}");
+        }
+        // Escape takes back what the arrows did.
+        let mut held = boxed(101, 20);
+        held.top.set = true;
+        edit(Line::Top, "101", 100).commit(OVERWORLD, Some(&mut held), true);
+        assert_eq!(held, boxed(100, 20));
+        assert_eq!(
+            edit(Line::Cut, "999", 70).finish(OVERWORLD, None),
+            Some(319)
+        );
+    }
+
+    #[test]
+    fn fields_are_pushed_apart_the_least() {
+        let got = |wanted: &[f32]| apart(wanted, 20.0, 400.0);
+        assert_eq!(got(&[100.0]), [100.0]);
+        assert_eq!(got(&[100.0, 200.0, 300.0]), [100.0, 200.0, 300.0]);
+        assert_eq!(got(&[100.0, 100.0]), [81.0, 119.0]);
+        // Equal places keep the order given.
+        assert_eq!(got(&[100.0, 100.0, 100.0]), [62.0, 100.0, 138.0]);
+        assert_eq!(got(&[200.0, 100.0, 110.0]), [200.0, 86.0, 124.0]);
+        assert_eq!(got(&[20.0, 20.0, 25.0]), [20.0, 58.0, 96.0]);
+        assert_eq!(got(&[400.0, 400.0, 390.0]), [362.0, 400.0, 324.0]);
+        // One alone is held inside.
+        assert_eq!(got(&[5.0]), [20.0]);
+        assert_eq!(got(&[500.0]), [400.0]);
     }
 
     #[test]

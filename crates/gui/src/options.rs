@@ -7,13 +7,14 @@ use project::Folders;
 
 /// The text of `--help`.
 pub const USAGE: &str = "\
-usage: chunkray-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--packs-dir <dir>] [--cache-dir <dir>] [--adapter <text>] [--script <file>]
+usage: chunkray-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--packs-dir <dir>] [--cache-dir <dir>] [--scenes-dir <dir>] [--adapter <text>] [--script <file>]
 
   <world>               a world to open at once: a world folder or its name
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
   --packs-dir <dir>     the game's resource packs folder (default: the game's own folder)
   --cache-dir <dir>     where map caches are kept (default: a cache folder)
+  --scenes-dir <dir>    where scenes are saved (default: ChunkRay in the documents folder)
   --adapter <text>      the GPU whose name contains the text (default: the best real GPU)
   --script <file>       drives the window, one step per line, and ends:
                         size <w> <h>, wait, move <x> <y>, click <x> <y>, scroll <points>,
@@ -36,6 +37,8 @@ pub enum Command {
 pub struct Options {
     /// Where to look for worlds and packs.
     pub folders: Folders,
+    /// Where scenes are saved; `None` for the default folder.
+    pub scenes_dir: Option<PathBuf>,
     /// Part of the name of the GPU to use.
     pub adapter: Option<String>,
     /// The script to run.
@@ -59,6 +62,7 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
             "--snapshot-dir" => options.folders.snapshot_dir = Some(value()?.into()),
             "--packs-dir" => options.folders.packs_dir = Some(value()?.into()),
             "--cache-dir" => options.folders.cache_dir = Some(value()?.into()),
+            "--scenes-dir" => options.scenes_dir = Some(value()?.into()),
             "--adapter" => options.adapter = Some(value()?.to_string_lossy().into_owned()),
             "--script" => options.script = Some(value()?.into()),
             _ if name.starts_with('-') => return Err(format!("unknown option '{name}'")),
@@ -88,6 +92,8 @@ mod tests {
             "p",
             "--cache-dir",
             "c",
+            "--scenes-dir",
+            "n",
             "--adapter",
             "intel",
             "--script",
@@ -99,6 +105,7 @@ mod tests {
         assert_eq!(o.folders.snapshot_dir, Some(PathBuf::from("s")));
         assert_eq!(o.folders.packs_dir, Some(PathBuf::from("p")));
         assert_eq!(o.folders.cache_dir, Some(PathBuf::from("c")));
+        assert_eq!(o.scenes_dir, Some(PathBuf::from("n")));
         assert_eq!(o.adapter.as_deref(), Some("intel"));
         assert_eq!(o.script, Some(PathBuf::from("f.txt")));
     }

@@ -12,6 +12,7 @@ use project::{Folders, MapShade, Packs, Tile, TileSettings};
 use world::{Dimension, RegionPos};
 
 use crate::opening::World;
+use crate::shelf::RegionHeights;
 
 /// Said when the game's packs cannot be opened.
 pub const NO_PACKS: &str = "Minecraft's resource packs were not found, so the map cannot be \
@@ -67,7 +68,7 @@ pub enum Message {
         /// Each wanted tile; a finished one now belongs to the window.
         tiles: Vec<(TileKey, Tile)>,
         /// The heights of the painted regions.
-        tops: Vec<(RegionPos, Arc<[i16]>)>,
+        tops: Vec<(RegionPos, RegionHeights)>,
         /// The regions the wanted tiles still lack.
         missing: usize,
     },
@@ -258,7 +259,10 @@ fn work(
                         tops: step
                             .painted
                             .iter()
-                            .filter_map(|&r| Some((r, tiles.tops(r)?)))
+                            .filter_map(|&r| {
+                                let (tops, floors) = (tiles.tops(r)?, tiles.floors(r)?);
+                                Some((r, RegionHeights { tops, floors }))
+                            })
                             .collect(),
                         missing: step.missing,
                     };

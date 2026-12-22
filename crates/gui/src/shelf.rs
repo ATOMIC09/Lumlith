@@ -156,22 +156,31 @@ impl<S, T: Copy> Shelf<S, T> {
 /// A region of one map.
 type RegionOf = (MapOf, RegionPos);
 
-/// The heights of the top blocks of painted regions, the one used longest ago first.
+/// The heights of a painted region, as [`project::MapTiles`] gives them.
+#[derive(Clone, Debug)]
+pub struct RegionHeights {
+    /// The top block of each column.
+    pub tops: Arc<[i16]>,
+    /// The lowest floor of each cell of 8 x 8 columns.
+    pub floors: Arc<[i16]>,
+}
+
+/// The heights of painted regions, the one used longest ago first.
 #[derive(Default)]
 pub struct Tops {
-    held: Vec<(RegionOf, Arc<[i16]>)>,
+    held: Vec<(RegionOf, RegionHeights)>,
     /// How often heights have been put.
     version: u64,
 }
 
 impl Tops {
     /// Takes the heights of a region.
-    pub fn put(&mut self, of: MapOf, region: RegionPos, tops: Arc<[i16]>) {
+    pub fn put(&mut self, of: MapOf, region: RegionPos, heights: RegionHeights) {
         self.held.retain(|(key, _)| *key != (of, region));
         if self.held.len() == TOPS {
             self.held.remove(0);
         }
-        self.held.push(((of, region), tops));
+        self.held.push(((of, region), heights));
         self.version += 1;
     }
 
@@ -181,12 +190,12 @@ impl Tops {
     }
 
     /// The heights of a region, if held.
-    pub fn get(&mut self, of: MapOf, region: RegionPos) -> Option<Arc<[i16]>> {
+    pub fn get(&mut self, of: MapOf, region: RegionPos) -> Option<RegionHeights> {
         let at = self.held.iter().position(|(key, _)| *key == (of, region))?;
         let entry = self.held.remove(at);
-        let tops = Arc::clone(&entry.1);
+        let heights = entry.1.clone();
         self.held.push(entry);
-        Some(tops)
+        Some(heights)
     }
 }
 
@@ -272,11 +281,15 @@ mod tests {
     fn heights_are_limited() {
         let mut tops = Tops::default();
         let region = |x| RegionPos { x, z: 0 };
+        let heights = || RegionHeights {
+            tops: Arc::from([0_i16]),
+            floors: Arc::from([0_i16]),
+        };
         for x in 0..TOPS as i32 {
-            tops.put(of(None), region(x), Arc::from([0_i16]));
+            tops.put(of(None), region(x), heights());
         }
         assert!(tops.get(of(None), region(0)).is_some());
-        tops.put(of(None), region(-1), Arc::from([0_i16]));
+        tops.put(of(None), region(-1), heights());
         assert!(tops.get(of(None), region(0)).is_some());
         assert!(tops.get(of(None), region(1)).is_none());
     }

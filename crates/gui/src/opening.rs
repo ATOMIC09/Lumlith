@@ -28,6 +28,10 @@ const NO_ANSWER: &str = "The world could not be opened.";
 pub struct World {
     /// The world.
     pub open: OpenWorld,
+    /// The path or name the user opened it by.
+    pub spec: String,
+    /// The same for every way of opening this world.
+    pub key: PathBuf,
     /// The folder of its map cache; `None` for no cache.
     pub cache: Option<PathBuf>,
 }
@@ -173,13 +177,26 @@ fn open(folders: &Folders, spec: &str) -> Answer<Arc<World>> {
         return Err(OPEN_IN_GAME.to_string());
     }
     let world = folders.open_world(spec).map_err(|e| message(&e))?;
+    let key = world_key(dir.as_deref(), spec);
     let name = dir
         .and_then(|d| std::fs::read_to_string(d.join("levelname.txt")).ok())
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| project::folder_name(spec));
     let cache = folders.map_cache(spec);
-    Ok((name, Arc::new(World { open: world, cache })))
+    let world = World {
+        open: world,
+        spec: spec.to_string(),
+        key,
+        cache,
+    };
+    Ok((name, Arc::new(world)))
+}
+
+/// What tells a world from others: its folder however it was named, else `spec`.
+fn world_key(dir: Option<&Path>, spec: &str) -> PathBuf {
+    dir.and_then(|d| d.canonicalize().ok())
+        .unwrap_or_else(|| PathBuf::from(spec))
 }
 
 /// The folder `spec` stands for: a path, or a name in a worlds folder.
@@ -274,6 +291,17 @@ mod tests {
         drop(screen.begin(tile()).unwrap());
         screen.poll();
         assert!(matches!(screen, Screen::Failed { .. }));
+    }
+
+    #[test]
+    fn one_folder_is_one_world_however_named() {
+        let dir = std::env::temp_dir().join(format!("chunkray-gui-key-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("w")).unwrap();
+        let key = |path: PathBuf| world_key(Some(&path), "spec");
+        assert_eq!(key(dir.join("w")), key(dir.join("w").join("..").join("w")));
+        assert_ne!(key(dir.join("w")), key(dir.clone()));
+        assert_eq!(world_key(None, "synthetic:x"), PathBuf::from("synthetic:x"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

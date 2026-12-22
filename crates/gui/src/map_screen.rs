@@ -1,6 +1,7 @@
 //! The map of an opened world: what is asked of the worker, pan, zoom and drawing.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
@@ -11,14 +12,15 @@ use eframe::egui::{
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use map::{MapLevel, TileKey};
-use project::Tile;
+use project::{SceneBox, Tile};
 use world::{ChunkPos, Dimension, RegionPos};
 
 use crate::box_view;
 use crate::column::{self, Cut, Places};
 use crate::map_worker::{MapOf, MapWorker, Message, SharedPacks};
 use crate::opening::World;
-use crate::render_box::{BlockRect, Boxes, part_at};
+use crate::render_box::{BlockRect, Boxes, RenderBox, part_at};
+use crate::save::{self, Saved};
 use crate::shelf::{Place, Shelf, Tops};
 use crate::status::{Under, status};
 use crate::theme;
@@ -36,9 +38,33 @@ const STOPPED: &str = "The map could not be drawn. Go back and open the world ag
 /// What the heights of the scale were counted from: blocks, map and the tops held.
 type HeightsOf = ([i32; 4], MapOf, u64);
 
+/// How a world was left, to be shown so again.
+pub struct Kept {
+    of: MapOf,
+    level: MapLevel,
+    centre: [f64; 2],
+    /// The height cuts of the other dimensions.
+    cuts: HashMap<Dimension, Option<i32>>,
+    places: Places,
+    boxes: Boxes,
+}
+
 /// The map of the world on screen.
 pub struct MapScreen {
     world: Arc<World>,
+    /// The world's name.
+    name: String,
+    scenes_dir: Option<PathBuf>,
+    /// The last save of a scene.
+    saved: Option<Saved>,
+    /// The path of a saved scene, for a script to print.
+    printed: Option<PathBuf>,
+    /// Where the world's name has to end in the top bar.
+    name_end: Option<f32>,
+    /// The level and place to open at.
+    resume: Option<(MapLevel, [f64; 2])>,
+    /// What the box's heights were last made to follow.
+    followed: Option<(RenderBox, MapOf, u64)>,
     of: MapOf,
     /// The dimensions the world has.
     dims: Vec<Dimension>,
@@ -80,9 +106,12 @@ struct Progress {
 }
 
 impl MapScreen {
-    /// Starts the worker of a world.
+    /// Starts the worker of the world `name`, shown as `kept` says, if it was open before.
     pub fn new(
         world: Arc<World>,
+        name: String,
+        scenes_dir: Option<PathBuf>,
+        kept: Option<Kept>,
         packs: SharedPacks,
         gpu: gpu::Gpu,
         ctx: egui::Context,
@@ -96,6 +125,13 @@ impl MapScreen {
         let (worker, messages) = MapWorker::start(Arc::clone(&world), packs, gpu, ctx);
         let mut screen = MapScreen {
             world,
+            name,
+            scenes_dir,
+            saved: None,
+            printed: None,
+            name_end: None,
+            resume: None,
+            followed: None,
             of: MapOf { dim, cut: None },
             dims,
             cuts: HashMap::new(),
@@ -119,8 +155,30 @@ impl MapScreen {
             progress: Progress::default(),
             corner: [0.0; 2],
         };
+        if let Some(kept) = kept.filter(|k| screen.dims.contains(&k.of.dim)) {
+            screen.of = kept.of;
+            screen.cuts = kept.cuts;
+            screen.places = kept.places;
+            screen.boxes = kept.boxes;
+            screen.resume = Some((kept.level, kept.centre));
+        }
         screen.load();
         screen
+    }
+
+    /// The same for every way of opening the world.
+    pub fn key(&self) -> &Path {
+        &self.world.key
+    }
+
+    /// Where the world's name has to end, where the top bar holds more than the name.
+    pub fn name_end(&self) -> Option<f32> {
+        self.name_end
+    }
+
+    /// The path of a scene saved since the last call.
+    pub fn take_saved(&mut self) -> Option<PathBuf> {
+        self.printed.take()
     }
 
     /// Reads where the chunks of the dimension on screen are.
@@ -146,9 +204,7 @@ impl MapScreen {
 
     /// Goes to another dimension, at the matching place.
     fn switch(&mut self, ctx: &egui::Context, to: Dimension) {
-        if let Some(y) = self.cut.finish(column::range(self.of.dim)) {
-            self.apply_cut(y);
-        }
+        self.finish_fields();
         let Some(view) = &self.view else {
             return;
         };
@@ -175,7 +231,19 @@ impl MapScreen {
         self.of.cut = (y < column::range(self.of.dim).1).then_some(y);
     }
 
-    /// Takes Escape if the height field or the render box has a use for it.
+    /// Ends the editing of the scale's fields, keeping what they hold.
+    fn finish_fields(&mut self) {
+        let dim = self.of.dim;
+        let mut held = self.boxes.get(dim);
+        if let Some(y) = self.cut.finish(column::range(dim), held.as_mut()) {
+            self.apply_cut(y);
+        }
+        if let Some(held) = held {
+            self.boxes.set(dim, held);
+        }
+    }
+
+    /// Takes Escape if a height field or the render box has a use for it.
     pub fn escape(&mut self) -> bool {
         self.boxes.escape(self.cut.editing())
     }
@@ -214,8 +282,8 @@ impl MapScreen {
                             )
                         });
                     }
-                    for (region, tops) in tops {
-                        self.tops.put(of, region, tops);
+                    for (region, heights) in tops {
+                        self.tops.put(of, region, heights);
                     }
                     if of == self.of {
                         self.progress.missing = Some(missing);
@@ -235,11 +303,23 @@ impl MapScreen {
         freed.append(&mut self.shelf.take_freed());
     }
 
-    /// Ends the map; returns the worker, which goes on for a moment, and the textures to free.
-    pub fn close(mut self) -> (MapWorker, Vec<TextureId>) {
+    /// Ends the map; returns the worker, which goes on for a moment, the textures to free and
+    /// how the world was left, if it was shown at all.
+    pub fn close(mut self) -> (MapWorker, Vec<TextureId>, Option<Kept>) {
+        self.finish_fields();
+        self.boxes.stop();
         self.worker.stop();
         self.shelf.clear();
-        (self.worker, self.shelf.take_freed())
+        let shown = self.view.as_ref().map(|v| (v.level(), v.centre()));
+        let kept = shown.or(self.resume).map(|(level, centre)| Kept {
+            of: self.of,
+            level,
+            centre,
+            cuts: self.cuts,
+            places: self.places,
+            boxes: self.boxes,
+        });
+        (self.worker, self.shelf.take_freed(), kept)
     }
 
     /// Moves and draws the map with its column and status bar in `below`, under the top bar
@@ -257,6 +337,7 @@ impl MapScreen {
         let areas = Areas::of(below);
         let area = areas.map;
         areas.paint(ui.painter());
+        self.name_end = None;
         let response = ui.interact(area, egui::Id::unique("map"), Sense::drag());
         ui.painter().rect_filled(area, 0.0, Color32::BLACK);
 
@@ -285,9 +366,8 @@ impl MapScreen {
         }
         let now = ctx.input(|i| i.time);
         if self.view.is_none() {
-            let level = MapLevel::ALL[4];
-            let centre = opening_centre(self.spawn, self.bounds, &self.chunks, level, size);
-            self.view = Some(MapView::new(level, centre, size));
+            let view = first_view(self.resume, self.spawn, self.bounds, &self.chunks, size);
+            self.view = Some(view);
             self.shape = shape_texture(&ctx, &self.chunks);
         }
         let Some(view) = &mut self.view else {
@@ -327,6 +407,8 @@ impl MapScreen {
 
         self.column_ui(ui, areas.side, drawn);
         self.status_ui(ui, areas.status, area, now, drawn);
+        // After the column, so that the scene has the heights just typed.
+        self.save_ui(ui, bar, drawn);
         let Some(view) = &mut self.view else {
             return false;
         };
@@ -497,16 +579,77 @@ impl MapScreen {
             let tops = &mut self.tops;
             let uncut = MapOf { cut: None, ..of };
             let counts = column::heights(key.0, range, |region| {
-                tops.get(uncut, region).or_else(|| tops.get(of, region))
+                let held = tops.get(uncut, region).or_else(|| tops.get(of, region));
+                held.map(|h| h.tops)
             });
             self.heights = Some((key, counts));
         }
         let counts = self.heights.as_ref().map_or(&[][..], |h| &h.1);
         let applied = of.cut.unwrap_or(range.1);
-        if let Some(y) = self.cut.ui(ui, region, range, applied, counts, drawn) {
+        // A box being drawn has no lines yet; one being changed keeps its heights.
+        let mut held = self.boxes.get(of.dim);
+        if self.boxes.drawing_new() {
+            held = None;
+        } else if let Some(held) = &mut held
+            && !self.boxes.changing()
+        {
+            let version = self.tops.version();
+            if self.followed != Some((*held, of, version)) {
+                let tops = &mut self.tops;
+                let uncut = MapOf { cut: None, ..of };
+                held.follow(of.cut, range, |region| {
+                    tops.get(uncut, region).or_else(|| tops.get(of, region))
+                });
+                self.boxes.set(of.dim, *held);
+                self.followed = Some((*held, of, version));
+            }
+        }
+        let before = held;
+        let cut = self
+            .cut
+            .ui(ui, region, range, applied, counts, held.as_mut(), drawn);
+        if held != before
+            && let Some(held) = held
+        {
+            self.boxes.set(of.dim, held);
+        }
+        if let Some(y) = cut {
             self.apply_cut(y);
             ui.ctx().request_repaint();
         }
+    }
+
+    /// The top bar's button that saves the box's scene, and what became of the last save.
+    fn save_ui(&mut self, ui: &mut egui::Ui, bar: Rect, drawn: &mut Vec<String>) {
+        let dim = self.of.dim;
+        let Some(held) = self.boxes.get(dim).filter(|_| !self.boxes.drawing_new()) else {
+            return;
+        };
+        let note = self
+            .saved
+            .as_ref()
+            .filter(|s| s.is_of(dim, held.scene_box()))
+            .map(Saved::note);
+        let note = note.as_ref().map(|(text, colour)| (text.as_str(), *colour));
+        let (clicked, end) = box_view::save_button(ui, bar, note, drawn);
+        self.name_end = Some(end);
+        if !clicked {
+            return;
+        }
+        self.finish_fields();
+        let Some(held) = self.boxes.get(dim) else {
+            return;
+        };
+        let saved = save::save(
+            self.scenes_dir.as_deref(),
+            &self.world.spec,
+            &self.name,
+            dim,
+            held.scene_box(),
+        );
+        self.printed = saved.path().map(Path::to_path_buf);
+        self.saved = Some(saved);
+        ui.ctx().request_repaint();
     }
 
     /// The status bar; its buttons zoom at the middle of the map.
@@ -531,7 +674,7 @@ impl MapScreen {
                 z: z.div_euclid(512),
             };
             let tops = self.tops.get(self.of, region);
-            let y = tops.and_then(|t| column::top_at(&t, [x, z]));
+            let y = tops.and_then(|t| column::top_at(&t.tops, [x, z]));
             Under { x, y, z }
         });
         let steps = status(ui, bar, view.level(), under, drawn);
@@ -549,11 +692,8 @@ impl MapScreen {
         let cut = self.of.cut.map_or("none".to_string(), |y| y.to_string());
         let [x, z] = view.origin();
         let [w, h] = view.size();
-        let held = self.boxes.get(self.of.dim).map(|b| b.area);
-        let held = held.map_or("none".to_string(), |a| {
-            let [x0, z0, x1, z1] = blocks(a);
-            format!("{x0} {z0} {x1} {z1}")
-        });
+        let held = self.boxes.get(self.of.dim);
+        let held = held.map_or("none".to_string(), |b| box_text(b.scene_box()));
         Some(format!(
             "map {} cut {cut} level {}/{} origin {x} {z} area {} {} {w} {h}\nbox {held}",
             project::dimension_name(self.of.dim),
@@ -563,6 +703,12 @@ impl MapScreen {
             self.corner[1],
         ))
     }
+}
+
+/// The corners of a box as a script's line has them.
+fn box_text(held: SceneBox) -> String {
+    let ([x0, y0, z0], [x1, y1, z1]) = (held.min, held.max);
+    format!("{x0} {y0} {z0} {x1} {y1} {z1}")
 }
 
 /// A block area as `[x0, z0, x1, z1]`.
@@ -642,6 +788,24 @@ fn wheel_levels(sum: &mut f64, events: &[Event]) -> i32 {
     let whole = sum.trunc();
     *sum -= whole;
     whole as i32
+}
+
+/// The view a world is shown with: as it was left, or else around its spawn point.
+fn first_view(
+    resume: Option<(MapLevel, [f64; 2])>,
+    spawn: Option<[i32; 2]>,
+    bounds: [i32; 4],
+    chunks: &[ChunkPos],
+    size: [u32; 2],
+) -> MapView {
+    if let Some((level, centre)) = resume {
+        let mut view = MapView::new(level, [0; 2], size);
+        view.centre_on(centre);
+        return view;
+    }
+    let level = MapLevel::ALL[4];
+    let centre = opening_centre(spawn, bounds, chunks, level, size);
+    MapView::new(level, centre, size)
 }
 
 /// The block in the middle of a world that is first shown.
@@ -957,6 +1121,24 @@ mod tests {
                 Draw::Tile(held[1]),
             ]
         );
+    }
+
+    #[test]
+    fn a_world_opened_again_is_where_it_was() {
+        let first = |resume| first_view(resume, Some([5, 6]), [0; 4], &[], [101, 80]);
+        let mut left = first(None);
+        left.drag([-333.0, 47.0]);
+        left.zoom(2, [10.0, 20.0], 0.0);
+        let again = first(Some((left.level(), left.centre())));
+        assert_eq!(again.level(), left.level());
+        assert_eq!(again.origin(), left.origin());
+    }
+
+    #[test]
+    fn a_box_reads_with_its_heights() {
+        let mut held = RenderBox::new(crate::render_box::drawn([-2, 3], [5, 9]));
+        (held.bottom.y, held.top.y) = (-8, 70);
+        assert_eq!(box_text(held.scene_box()), "-2 -8 3 6 71 10");
     }
 
     #[test]

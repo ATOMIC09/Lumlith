@@ -23,8 +23,8 @@ pub struct WorldScreen {
     pub below: Rect,
 }
 
-/// The screen of an opened world.
-pub fn world_screen(ui: &mut egui::Ui, name: &str, drawn: &mut Vec<String>) -> WorldScreen {
+/// The screen of an opened world, but for its name.
+pub fn world_screen(ui: &mut egui::Ui) -> WorldScreen {
     let screen = ui.max_rect();
     let button = Rect::from_min_size(screen.min + vec2(8.0, 8.0), vec2(32.0, 32.0));
     let back = ui.interact(button, egui::Id::unique("back"), Sense::click());
@@ -40,17 +40,22 @@ pub fn world_screen(ui: &mut egui::Ui, name: &str, drawn: &mut Vec<String>) -> W
         painter.rect_filled(button, 3.0, theme::BUTTON);
     }
     arrow(painter, button.min + vec2(8.0, 8.0));
-
-    let left = button.right() + 8.0;
-    let galley = one_line(painter, name, 15.0, bar.right() - 16.0 - left);
-    let at = pos2(left, (bar.center().y - galley.size().y / 2.0).round());
-    painter.galley(at, galley, theme::TEXT);
-    drawn.push(name.to_string());
     WorldScreen {
         back: back.clicked(),
         bar,
         below: Rect::from_min_max(below.left_bottom(), screen.max),
     }
+}
+
+/// The world's name in the top bar, beside the back arrow and cut before `end`.
+pub fn world_name(ui: &egui::Ui, bar: Rect, name: &str, end: f32, drawn: &mut Vec<String>) {
+    let painter = ui.painter();
+    // The back arrow and the room around it.
+    let left = bar.left() + 48.0;
+    let galley = one_line(painter, name, 15.0, end - left);
+    let at = pos2(left, (bar.center().y - galley.size().y / 2.0).round());
+    painter.galley(at, galley, theme::TEXT);
+    drawn.push(name.to_string());
 }
 
 /// An arrow to the left in a 16 x 16 field at `at`, with round ends.

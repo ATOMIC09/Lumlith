@@ -3,6 +3,7 @@
 use std::time::SystemTime;
 
 use jiff::Timestamp;
+use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
 /// The date of `time` in the machine's time zone, as seen at `now`.
@@ -11,6 +12,16 @@ pub fn local_date_text(time: SystemTime, now: SystemTime) -> String {
         (Ok(time), Ok(now)) => date_text(time, now, &TimeZone::system()),
         _ => String::new(),
     }
+}
+
+/// The local time now, as a scene's file name has it.
+pub fn file_time_now() -> String {
+    file_time(TimeZone::system().to_datetime(Timestamp::now()))
+}
+
+/// `2026-12-23 14.05.09`: a colon cannot be in a file name.
+fn file_time(time: DateTime) -> String {
+    time.strftime("%Y-%m-%d %H.%M.%S").to_string()
 }
 
 /// `Today`, `Yesterday`, `16 Nov` in the year of `now`, else `5 Dec 2025`, as days in `zone`.
@@ -49,6 +60,12 @@ mod tests {
         assert_eq!(text(at(2026, 11, 19, 23)), "Yesterday");
         assert_eq!(text(at(2026, 11, 16, 12)), "16 Nov");
         assert_eq!(text(at(2025, 12, 5, 12)), "5 Dec 2025");
+    }
+
+    #[test]
+    fn the_time_of_a_file_name() {
+        let time = date(2026, 1, 2).at(14, 5, 9, 0);
+        assert_eq!(file_time(time), "2026-01-02 14.05.09");
     }
 
     #[test]

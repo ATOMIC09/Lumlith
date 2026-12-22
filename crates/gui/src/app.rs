@@ -1,5 +1,6 @@
 //! The program behind the window.
 
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -9,9 +10,9 @@ use eframe::egui::{self, Event, FontDefinitions, Key, ViewportCommand};
 use eframe::egui_wgpu::RenderState;
 use project::Folders;
 
-use crate::map_screen::MapScreen;
+use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
-use crate::opened::{held_folders, world_screen};
+use crate::opened::{held_folders, world_name, world_screen};
 use crate::opening::{self, ONE_AT_A_TIME, Screen, Tile, World};
 use crate::pictures::Pictures;
 use crate::scan::{Found, Item, Scanner};
@@ -26,6 +27,8 @@ pub type Outcome = Arc<Mutex<Option<Result<(), String>>>>;
 pub struct Begin {
     /// Where worlds are.
     pub folders: Folders,
+    /// Where scenes are saved.
+    pub scenes_dir: Option<PathBuf>,
     /// The worlds read before the window opened.
     pub items: Vec<Item>,
     /// A world to open at once.
@@ -62,6 +65,9 @@ pub struct App {
     render: RenderState,
     gpu: gpu::Gpu,
     folders: Folders,
+    scenes_dir: Option<PathBuf>,
+    /// How the worlds closed in this run were left.
+    kept: HashMap<PathBuf, Kept>,
     items: Vec<Item>,
     pictures: Pictures,
     scanner: Scanner,
@@ -113,6 +119,8 @@ impl App {
             render,
             gpu,
             folders: begin.folders,
+            scenes_dir: begin.scenes_dir,
+            kept: HashMap::new(),
             items: begin.items,
             pictures: Pictures::default(),
             scanner,
@@ -218,9 +226,12 @@ impl App {
             }
         }
         self.screen.poll();
-        if let (Screen::Opened { world, .. }, None) = (&self.screen, &self.map) {
+        if let (Screen::Opened { name, world }, None) = (&self.screen, &self.map) {
             self.map = Some(MapScreen::new(
                 Arc::clone(world),
+                name.clone(),
+                self.scenes_dir.clone(),
+                self.kept.remove(&world.key),
                 Arc::clone(&self.packs),
                 self.gpu.clone(),
                 ctx.clone(),
@@ -298,7 +309,11 @@ impl App {
     fn go_back(&mut self) {
         self.screen.back();
         if let Some(map) = self.map.take() {
-            let (worker, textures) = map.close();
+            let key = map.key().to_path_buf();
+            let (worker, textures, kept) = map.close();
+            if let Some(kept) = kept {
+                self.kept.insert(key, kept);
+            }
             self.leaving.retain(|w| !w.ended());
             self.leaving.push(worker);
             self.freed.extend(textures);
@@ -310,15 +325,21 @@ impl App {
     fn draw(&mut self, ui: &mut egui::Ui) -> bool {
         self.drawn.clear();
         if let Screen::Opened { name, .. } = &self.screen {
-            let screen = world_screen(ui, name, &mut self.drawn);
+            let name = name.clone();
+            let screen = world_screen(ui);
             if screen.back {
                 self.go_back();
                 ui.ctx().request_repaint();
                 return true;
             }
-            return self.map.as_mut().is_some_and(|map| {
+            let changing = self.map.as_mut().is_some_and(|map| {
                 map.ui(ui, screen.below, screen.bar, &self.packs, &mut self.drawn)
             });
+            // After the map, which says how much of the bar is left for the name.
+            let end = self.map.as_ref().and_then(MapScreen::name_end);
+            let end = end.unwrap_or(screen.bar.right() - 16.0);
+            world_name(ui, screen.bar, &name, end, &mut self.drawn);
+            return changing;
         }
         let mark = match &self.screen {
             Screen::Opening { tile, .. } => Mark::Opening(tile),
@@ -369,6 +390,9 @@ impl App {
         let Some(script) = &mut self.script else {
             return;
         };
+        if let Some(path) = self.map.as_mut().and_then(MapScreen::take_saved) {
+            let _ = writeln!(std::io::stdout(), "saved {}", path.display());
+        }
         let map = self.map.as_ref().and_then(MapScreen::line);
         if let Some(ended) = script.advance(ctx, changing, &self.drawn, map.as_deref()) {
             if let Ok(mut outcome) = self.outcome.lock() {

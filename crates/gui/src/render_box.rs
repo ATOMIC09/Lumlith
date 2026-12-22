@@ -4,7 +4,10 @@
 use std::collections::HashMap;
 
 use eframe::egui::{CursorIcon, Pos2, Rect, Vec2, pos2, vec2};
-use world::Dimension;
+use project::{NO_TOP, SceneBox};
+use world::{Dimension, RegionPos};
+
+use crate::shelf::RegionHeights;
 
 /// The longest side of a box, in blocks.
 pub const MOST: i32 = 2048;
@@ -18,10 +21,15 @@ const LINE_REACH: f32 = 6.0;
 const SIDE_HANDLE_FROM: f32 = 60.0;
 /// The least visible side of a box that has the grip inside.
 const GRIP_INSIDE_FROM: f32 = 72.0;
-/// How far below the box a grip outside has its middle.
-const GRIP_BELOW: f32 = 22.0;
+/// How far from the box a grip outside has its middle.
+const GRIP_OUT: f32 = 22.0;
 /// The side of the grip's plate.
 pub const GRIP: f32 = 28.0;
+/// Blocks along a side of a region, and of a cell of its floors.
+const REGION: i32 = 512;
+const CELL: i32 = 8;
+/// Blocks a bottom that follows the map lies below the lowest floor.
+const UNDER_FLOOR: i32 = 4;
 /// Points between a size plate and the line.
 const LABEL_GAP: f32 = 10.0;
 
@@ -172,13 +180,14 @@ fn visible(shape: Rect, area: Rect) -> Option<Rect> {
 /// The middle of the grip of a box at `shape` on a map at `area`.
 pub fn grip_centre(shape: Rect, area: Rect) -> Option<Pos2> {
     let seen = visible(shape, area)?;
-    Some(
-        if seen.width() < GRIP_INSIDE_FROM || seen.height() < GRIP_INSIDE_FROM {
-            pos2(seen.center().x, seen.bottom() + GRIP_BELOW)
-        } else {
-            seen.center()
-        },
-    )
+    if seen.width() >= GRIP_INSIDE_FROM && seen.height() >= GRIP_INSIDE_FROM {
+        return Some(seen.center());
+    }
+    let outside = [seen.bottom() + GRIP_OUT, seen.top() - GRIP_OUT]
+        .map(|y| pos2(seen.center().x, y))
+        .into_iter()
+        .find(|&at| area.contains_rect(Rect::from_center_size(at, Vec2::splat(GRIP))));
+    Some(outside.unwrap_or(seen.center()))
 }
 
 /// The part under the point `at`: a corner before a side before the grip.
@@ -249,11 +258,108 @@ pub fn label_places(shape: Rect, area: Rect, sizes: [Vec2; 2]) -> [Option<Rect>;
     [top, left]
 }
 
+/// The top or the bottom of a box: a block inside it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Height {
+    /// The block's height.
+    pub y: i32,
+    /// Chosen by the user; else it follows the map.
+    pub set: bool,
+}
+
 /// The box of a dimension.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderBox {
     /// The blocks it covers, seen from above.
     pub area: BlockRect,
+    /// The highest block inside.
+    pub top: Height,
+    /// The lowest block inside.
+    pub bottom: Height,
+}
+
+impl RenderBox {
+    /// A new box, whose heights have yet to be worked out.
+    pub fn new(area: BlockRect) -> RenderBox {
+        RenderBox {
+            area,
+            top: Height::default(),
+            bottom: Height::default(),
+        }
+    }
+
+    /// The box as a scene file has it: y upwards, max outside.
+    pub fn scene_box(&self) -> SceneBox {
+        SceneBox {
+            min: [self.area.min[0], self.bottom.y, self.area.min[1]],
+            max: [self.area.max[0], self.top.y + 1, self.area.max[1]],
+        }
+    }
+
+    /// Lets the heights the user has not set follow the map, in a dimension with the heights
+    /// `range`, cut above `cut`. `held` is asked once for each region of the box.
+    pub fn follow(
+        &mut self,
+        cut: Option<i32>,
+        (min, max): (i32, i32),
+        held: impl FnMut(RegionPos) -> Option<RegionHeights>,
+    ) {
+        if self.top.set && self.bottom.set {
+            return;
+        }
+        let (highest, lowest) = extremes(self.area, held);
+        if !self.top.set {
+            let top = highest.map_or(max, |y| y.min(cut.unwrap_or(max)));
+            self.top.y = top.clamp(min, max);
+            if self.bottom.set {
+                self.top.y = self.top.y.max(self.bottom.y);
+            }
+        }
+        if !self.bottom.set {
+            let bottom = lowest.map_or(min, |y| y - UNDER_FLOOR);
+            self.bottom.y = bottom.clamp(min, max).min(self.top.y);
+        }
+    }
+}
+
+/// The highest top block of the columns of `area` and the lowest floor of the cells it
+/// touches, as far as their regions are held.
+fn extremes(
+    area: BlockRect,
+    mut held: impl FnMut(RegionPos) -> Option<RegionHeights>,
+) -> (Option<i32>, Option<i32>) {
+    let (mut highest, mut lowest) = (None::<i16>, None::<i16>);
+    let regions = |i: usize| area.min[i].div_euclid(REGION)..=(area.max[i] - 1).div_euclid(REGION);
+    for z in regions(1) {
+        for x in regions(0) {
+            let Some(region) = held(RegionPos { x, z }) else {
+                continue;
+            };
+            // The columns of the box within the region, first and past the last.
+            let span = |i: usize, at: i32| {
+                let start = at * REGION;
+                let from = (area.min[i] - start).max(0) as usize;
+                let to = (area.max[i] - start).min(REGION) as usize;
+                (from, to)
+            };
+            let ((x0, x1), (z0, z1)) = (span(0, x), span(1, z));
+            let side = REGION as usize;
+            for row in z0..z1 {
+                let columns = region.tops.get(row * side + x0..row * side + x1);
+                let top = columns.and_then(|c| c.iter().copied().max());
+                highest = highest.max(top.filter(|&y| y != NO_TOP));
+            }
+            let cell = CELL as usize;
+            let cells = side / cell;
+            for row in z0 / cell..z1.div_ceil(cell) {
+                let span = row * cells + x0 / cell..row * cells + x1.div_ceil(cell);
+                let floors = region.floors.get(span).into_iter().flatten();
+                let floor = floors.copied().filter(|&y| y != NO_TOP).min();
+                lowest = lowest.into_iter().chain(floor).min();
+            }
+        }
+    }
+    (highest.map(i32::from), lowest.map(i32::from))
 }
 
 /// What a held left button does to the box.
@@ -293,6 +399,17 @@ impl Boxes {
     /// The box of a dimension.
     pub fn get(&self, dim: Dimension) -> Option<RenderBox> {
         self.held.get(&dim).copied()
+    }
+
+    /// Replaces the box of a dimension, as when its heights change.
+    pub fn set(&mut self, dim: Dimension, held: RenderBox) {
+        self.held.insert(dim, held);
+    }
+
+    /// Whether a new box is being drawn.
+    pub fn drawing_new(&self) -> bool {
+        let work = self.grab.as_ref().map(|g| g.work);
+        matches!(work, Some(Work::Draw { begun: true, .. }))
     }
 
     /// Whether the next drag draws a box.
@@ -379,7 +496,15 @@ impl Boxes {
             Work::Cancelled => None,
         };
         if let Some(area) = area {
-            self.held.insert(grab.dim, RenderBox { area });
+            let new = match grab.work {
+                Work::Draw { .. } => RenderBox::new(area),
+                // Moving and resizing keep the heights.
+                _ => match self.held.get(&grab.dim) {
+                    Some(&held) => RenderBox { area, ..held },
+                    None => RenderBox::new(area),
+                },
+            };
+            self.held.insert(grab.dim, new);
         }
     }
 
@@ -564,6 +689,111 @@ mod tests {
         assert_eq!((top, left), (None, None));
     }
 
+    const OVERWORLD: (i32, i32) = (-64, 319);
+
+    /// A region whose columns and cells are all at one height, to be changed.
+    fn region(top: i16, floor: i16) -> (Vec<i16>, Vec<i16>) {
+        (vec![top; 512 * 512], vec![floor; 64 * 64])
+    }
+
+    fn heights((tops, floors): (Vec<i16>, Vec<i16>)) -> RegionHeights {
+        RegionHeights {
+            tops: tops.into(),
+            floors: floors.into(),
+        }
+    }
+
+    /// The top and bottom a new box gets over one region at the origin.
+    fn followed(area: BlockRect, cut: Option<i32>, held: &RegionHeights) -> (i32, i32) {
+        let mut made = RenderBox::new(area);
+        made.follow(cut, OVERWORLD, |at| {
+            (at == RegionPos { x: 0, z: 0 }).then(|| held.clone())
+        });
+        assert!(!made.top.set && !made.bottom.set);
+        (made.top.y, made.bottom.y)
+    }
+
+    #[test]
+    fn a_new_box_follows_a_hill_and_the_cut() {
+        let (mut tops, mut floors) = region(64, 60);
+        tops[20 * 512 + 30] = 110;
+        floors[64 + 2] = 40;
+        // Outside the box.
+        tops[20 * 512 + 40] = 200;
+        floors[64 * 5] = -30;
+        let hill = heights((tops, floors));
+        let area = rect(10, 10, 40, 30);
+        assert_eq!(followed(area, None, &hill), (110, 36));
+        assert_eq!(followed(area, Some(80), &hill), (80, 36));
+        // The bottom stays at or below the top.
+        assert_eq!(followed(area, Some(20), &hill), (20, 20));
+        // A cell that the box only touches counts.
+        assert_eq!(followed(rect(23, 15, 25, 17), None, &hill), (64, 36));
+    }
+
+    #[test]
+    fn water_takes_the_bottom_down_to_its_floor() {
+        let lake = heights(region(62, -20));
+        assert_eq!(followed(rect(0, 0, 100, 100), None, &lake), (62, -24));
+        let deep = heights(region(62, -64));
+        assert_eq!(followed(rect(0, 0, 100, 100), None, &deep), (62, -64));
+    }
+
+    #[test]
+    fn nothing_known_gives_the_whole_range() {
+        let empty = heights(region(NO_TOP, NO_TOP));
+        assert_eq!(followed(rect(0, 0, 9, 9), None, &empty), (319, -64));
+        assert_eq!(followed(rect(600, 0, 700, 9), Some(5), &empty), (319, -64));
+        // A box over two regions takes what the held one has.
+        let part = heights(region(70, 50));
+        assert_eq!(followed(rect(-5, -5, 5, 5), None, &part), (70, 46));
+    }
+
+    #[test]
+    fn set_heights_are_kept() {
+        let flat = heights(region(64, 60));
+        let mut made = RenderBox::new(rect(0, 0, 10, 10));
+        made.top = Height { y: 200, set: true };
+        made.follow(None, OVERWORLD, |_| Some(flat.clone()));
+        assert_eq!((made.top.y, made.bottom.y), (200, 56));
+        made.bottom = Height { y: 100, set: true };
+        made.follow(Some(0), OVERWORLD, |_| panic!("nothing follows"));
+        assert_eq!((made.top.y, made.bottom.y), (200, 100));
+        // A bottom set above the map's top holds the top up.
+        made.top.set = false;
+        made.follow(None, OVERWORLD, |_| Some(flat.clone()));
+        assert_eq!((made.top.y, made.bottom.y), (100, 100));
+    }
+
+    #[test]
+    fn moving_keeps_the_heights_and_drawing_anew_does_not() {
+        let mut boxes = Boxes::default();
+        let mut made = RenderBox::new(rect(0, 0, 10, 10));
+        made.top = Height { y: 90, set: true };
+        boxes.set(DIM, made);
+        boxes.press(DIM, pos2(0.0, 0.0), [5.0, 5.0], Some(Part::Grip));
+        boxes.drag(pos2(9.0, 0.0), [8.0, 5.0]);
+        assert_eq!(boxes.get(DIM).map(|b| b.top), Some(made.top));
+        boxes.release();
+        boxes.toggle();
+        boxes.press(DIM, pos2(0.0, 0.0), [50.0, 50.0], None);
+        assert!(!boxes.drawing_new());
+        boxes.drag(pos2(40.0, 40.0), [60.0, 60.0]);
+        assert!(boxes.drawing_new());
+        assert!(boxes.get(DIM).is_some_and(|b| !b.top.set && !b.bottom.set));
+    }
+
+    #[test]
+    fn a_grip_outside_goes_below_above_or_into_the_middle() {
+        let area = points(0.0, 0.0, 1000.0, 800.0);
+        let grip = |x0, y0, x1, y1| grip_centre(points(x0, y0, x1, y1), area);
+        assert_eq!(grip(100.0, 700.0, 140.0, 764.0), Some(pos2(120.0, 786.0)));
+        assert_eq!(grip(100.0, 700.0, 140.0, 765.0), Some(pos2(120.0, 678.0)));
+        assert_eq!(grip(100.0, 30.0, 140.0, 790.0), Some(pos2(120.0, 410.0)));
+        // The plate would stick out at the side.
+        assert_eq!(grip(0.0, 100.0, 10.0, 140.0), Some(pos2(5.0, 120.0)));
+    }
+
     #[test]
     fn a_drag_draws_and_a_short_press_does_not() {
         let mut boxes = Boxes::default();
@@ -586,7 +816,7 @@ mod tests {
     fn a_press_alone_changes_nothing() {
         let mut boxes = Boxes::default();
         let area = rect(0, 0, 10, 10);
-        boxes.held.insert(DIM, RenderBox { area });
+        boxes.held.insert(DIM, RenderBox::new(area));
         boxes.press(DIM, pos2(5.0, 5.0), [13.0, 5.0], Some(Part::East));
         boxes.drag(pos2(5.0, 5.0), [13.0, 5.0]);
         assert_eq!(boxes.get(DIM).map(|b| b.area), Some(area));
@@ -602,7 +832,7 @@ mod tests {
     fn escape_goes_to_field_drag_mode_and_then_on() {
         let mut boxes = Boxes::default();
         let area = rect(0, 0, 10, 10);
-        boxes.held.insert(DIM, RenderBox { area });
+        boxes.held.insert(DIM, RenderBox::new(area));
         boxes.toggle();
         boxes.press(DIM, pos2(0.0, 0.0), [50.0, 50.0], None);
         boxes.drag(pos2(40.0, 40.0), [60.0, 60.0]);

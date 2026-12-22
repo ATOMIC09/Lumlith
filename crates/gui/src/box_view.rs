@@ -1,5 +1,6 @@
 //! How the render box and its button look.
 
+use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, vec2,
 };
@@ -42,6 +43,50 @@ pub fn button(
         .text(rect.center(), Align2::CENTER_CENTER, text, font, colour);
     drawn.push(text.to_string());
     clicked
+}
+
+/// The button that saves the scene, at the right end of the top bar `bar`, and `note` left of
+/// it; returns whether it was clicked and where the world's name has to end.
+pub fn save_button(
+    ui: &mut egui::Ui,
+    bar: Rect,
+    note: Option<(&str, Color32)>,
+    drawn: &mut Vec<String>,
+) -> (bool, f32) {
+    let text = "Save scene";
+    let painter = ui.painter();
+    let galley = painter.layout_no_wrap(text.to_string(), regular(14.0), theme::TEXT);
+    let size = vec2(galley.size().x.ceil() + 2.0 * 12.0, 32.0);
+    let at = Pos2::new(bar.right() - 16.0 - size.x, bar.center().y - size.y / 2.0);
+    let rect = Rect::from_min_size(at.round(), size);
+    painter.rect_filled(rect, 3.0, theme::BUTTON);
+    painter.galley(
+        (rect.center() - galley.size() / 2.0).round(),
+        galley,
+        theme::TEXT,
+    );
+    drawn.push(text.to_string());
+    let mut end = rect.left() - 16.0;
+    if let Some((note, colour)) = note {
+        // A long reason stops short of the back arrow.
+        let right = rect.left() - 12.0;
+        let room = (right - bar.left() - 48.0).max(0.0);
+        let mut job = LayoutJob::simple_singleline(note.to_string(), regular(14.0), colour);
+        job.wrap = TextWrapping::truncate_at_width(room);
+        let galley = painter.layout_job(job);
+        let at = Pos2::new(
+            right - galley.size().x,
+            bar.center().y - galley.size().y / 2.0,
+        );
+        end = at.x - 16.0;
+        painter.galley(at.round(), galley, colour);
+        drawn.push(note.to_string());
+    }
+    let response = ui.interact(rect, egui::Id::unique("save scene"), Sense::click());
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    (response.clicked(), end)
 }
 
 /// The box at `shape`, `size` blocks large, on the map at `area`; `shade` darkens what is
