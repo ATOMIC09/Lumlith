@@ -642,7 +642,7 @@ impl MapScreen {
         };
         let saved = save::save(
             self.scenes_dir.as_deref(),
-            &self.world.spec,
+            &self.world.named,
             &self.name,
             dim,
             held.scene_box(),

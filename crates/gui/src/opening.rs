@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use eframe::egui;
 use project::{Error, Folders, OpenWorld};
+use world::SyntheticWorld;
 
 /// What to do about a world the game has open.
 pub const OPEN_IN_GAME: &str = "This world is open in Minecraft. Close it there, then click again.";
@@ -28,8 +29,8 @@ const NO_ANSWER: &str = "The world could not be opened.";
 pub struct World {
     /// The world.
     pub open: OpenWorld,
-    /// The path or name the user opened it by.
-    pub spec: String,
+    /// How a scene file names it, so that it is found from any folder.
+    pub named: String,
     /// The same for every way of opening this world.
     pub key: PathBuf,
     /// The folder of its map cache; `None` for no cache.
@@ -186,11 +187,24 @@ fn open(folders: &Folders, spec: &str) -> Answer<Arc<World>> {
     let cache = folders.map_cache(spec);
     let world = World {
         open: world,
-        spec: spec.to_string(),
+        named: scene_name(spec, is_world),
         key,
         cache,
     };
     Ok((name, Arc::new(world)))
+}
+
+/// What a scene file calls the world opened by `spec`: a path to a world is made absolute, a
+/// name in a worlds folder and a made-up world stay as they are.
+fn scene_name(spec: &str, is_world: impl Fn(&Path) -> bool) -> String {
+    let path = Path::new(spec);
+    if SyntheticWorld::from_spec(spec).is_none()
+        && is_world(path)
+        && let Ok(full) = std::path::absolute(path)
+    {
+        return full.to_string_lossy().into_owned();
+    }
+    spec.to_string()
 }
 
 /// What tells a world from others: its folder however it was named, else `spec`.
@@ -302,6 +316,19 @@ mod tests {
         assert_ne!(key(dir.join("w")), key(dir.clone()));
         assert_eq!(world_key(None, "synthetic:x"), PathBuf::from("synthetic:x"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_scene_names_a_path_in_full() {
+        let full = std::path::absolute("some/world").unwrap();
+        assert!(full.is_absolute());
+        assert_eq!(
+            scene_name("some/world", |_| true),
+            full.to_string_lossy().as_ref()
+        );
+        // Not a world from here: a name in a worlds folder.
+        assert_eq!(scene_name("My World", |_| false), "My World");
+        assert_eq!(scene_name("synthetic:demo", |_| true), "synthetic:demo");
     }
 
     #[test]

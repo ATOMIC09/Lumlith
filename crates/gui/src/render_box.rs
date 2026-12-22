@@ -267,6 +267,15 @@ pub struct Height {
     pub set: bool,
 }
 
+/// What the heights that follow the map were last worked out from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Seen {
+    area: BlockRect,
+    cut: Option<i32>,
+    /// How many of the box's regions were held.
+    regions: usize,
+}
+
 /// The box of a dimension.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderBox {
@@ -276,6 +285,7 @@ pub struct RenderBox {
     pub top: Height,
     /// The lowest block inside.
     pub bottom: Height,
+    seen: Option<Seen>,
 }
 
 impl RenderBox {
@@ -285,6 +295,7 @@ impl RenderBox {
             area,
             top: Height::default(),
             bottom: Height::default(),
+            seen: None,
         }
     }
 
@@ -298,6 +309,9 @@ impl RenderBox {
 
     /// Lets the heights the user has not set follow the map, in a dimension with the heights
     /// `range`, cut above `cut`. `held` is asked once for each region of the box.
+    ///
+    /// Regions leave memory again, so a height stays as it is while an unchanged box and cut
+    /// have fewer of them than before, and after a change while they have none.
     pub fn follow(
         &mut self,
         cut: Option<i32>,
@@ -307,7 +321,38 @@ impl RenderBox {
         if self.top.set && self.bottom.set {
             return;
         }
-        let (highest, lowest) = extremes(self.area, held);
+        let (highest, lowest, regions) = extremes(self.area, held);
+        if let Some(seen) = self.seen {
+            let same = seen.area == self.area && seen.cut == cut;
+            if same && regions < seen.regions {
+                return;
+            }
+            if regions == 0 {
+                // Only the cut can still be heeded.
+                if !self.top.set {
+                    let top = self.top.y.min(cut.unwrap_or(max));
+                    self.top.y = if self.bottom.set {
+                        top.max(self.bottom.y)
+                    } else {
+                        top
+                    };
+                }
+                if !self.bottom.set {
+                    self.bottom.y = self.bottom.y.min(self.top.y);
+                }
+                self.seen = Some(Seen {
+                    area: self.area,
+                    cut,
+                    regions,
+                });
+                return;
+            }
+        }
+        self.seen = Some(Seen {
+            area: self.area,
+            cut,
+            regions,
+        });
         if !self.top.set {
             let top = highest.map_or(max, |y| y.min(cut.unwrap_or(max)));
             self.top.y = top.clamp(min, max);
@@ -323,11 +368,12 @@ impl RenderBox {
 }
 
 /// The highest top block of the columns of `area` and the lowest floor of the cells it
-/// touches, as far as their regions are held.
+/// touches, as far as their regions are held, and how many of those are.
 fn extremes(
     area: BlockRect,
     mut held: impl FnMut(RegionPos) -> Option<RegionHeights>,
-) -> (Option<i32>, Option<i32>) {
+) -> (Option<i32>, Option<i32>, usize) {
+    let mut count = 0;
     let (mut highest, mut lowest) = (None::<i16>, None::<i16>);
     let regions = |i: usize| area.min[i].div_euclid(REGION)..=(area.max[i] - 1).div_euclid(REGION);
     for z in regions(1) {
@@ -335,6 +381,7 @@ fn extremes(
             let Some(region) = held(RegionPos { x, z }) else {
                 continue;
             };
+            count += 1;
             // The columns of the box within the region, first and past the last.
             let span = |i: usize, at: i32| {
                 let start = at * REGION;
@@ -359,7 +406,7 @@ fn extremes(
             }
         }
     }
-    (highest.map(i32::from), lowest.map(i32::from))
+    (highest.map(i32::from), lowest.map(i32::from), count)
 }
 
 /// What a held left button does to the box.
@@ -747,6 +794,29 @@ mod tests {
         // A box over two regions takes what the held one has.
         let part = heights(region(70, 50));
         assert_eq!(followed(rect(-5, -5, 5, 5), None, &part), (70, 46));
+    }
+
+    #[test]
+    fn a_height_stays_when_regions_leave_and_follows_when_more_arrive() {
+        let (low, high) = (heights(region(70, 50)), heights(region(120, 30)));
+        // Over two regions; `held` says which of them are in memory.
+        let follow = |made: &mut RenderBox, cut, held: [Option<&RegionHeights>; 2]| {
+            made.follow(cut, OVERWORLD, |at| held[usize::from(at.x == 0)].cloned());
+            (made.top.y, made.bottom.y)
+        };
+        let mut made = RenderBox::new(rect(-5, 0, 5, 5));
+        let both = [Some(&high), Some(&low)];
+        assert_eq!(follow(&mut made, None, [None, Some(&low)]), (70, 46));
+        assert_eq!(follow(&mut made, None, both), (120, 26));
+        assert_eq!(follow(&mut made, None, [None, Some(&low)]), (120, 26));
+        assert_eq!(follow(&mut made, None, [None, None]), (120, 26));
+        // A changed cut or box takes what is held, or keeps what it has.
+        assert_eq!(follow(&mut made, Some(90), [None, Some(&low)]), (70, 46));
+        assert_eq!(follow(&mut made, Some(60), [None, None]), (60, 46));
+        assert_eq!(follow(&mut made, Some(60), [None, None]), (60, 46));
+        made.area = rect(-6, 0, 5, 5);
+        assert_eq!(follow(&mut made, None, [None, None]), (60, 46));
+        assert_eq!(follow(&mut made, None, both), (120, 26));
     }
 
     #[test]

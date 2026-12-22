@@ -157,11 +157,12 @@ fn grip(painter: &Painter, at: Pos2) {
         vec2(0.0, 1.0),
         vec2(0.0, -1.0),
     ] {
-        let tip = at + out * 8.0;
+        let tip = at + out * 9.0;
         let across = vec2(out.y, out.x);
-        stroke(painter, at, tip, theme::ACCENT);
+        // A gap in the middle and short heads, so that four arrows show and not one shape.
+        stroke(painter, at + out * 2.0, tip, theme::ACCENT);
         for side in [across, -across] {
-            stroke(painter, tip, tip + (side - out) * 3.0, theme::ACCENT);
+            stroke(painter, tip, tip + (side - out) * 2.5, theme::ACCENT);
         }
     }
 }
