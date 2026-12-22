@@ -1,8 +1,9 @@
 //! Opening a world: the states of the window and the work done off its thread.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use eframe::egui;
 use project::{Error, Folders, OpenWorld};
@@ -28,13 +29,54 @@ const NO_ANSWER: &str = "The world could not be opened.";
 /// An opened world and where its map cache is.
 pub struct World {
     /// The world.
-    pub open: OpenWorld,
+    pub open: Arc<OpenWorld>,
     /// How a scene file names it, so that it is found from any folder.
     pub named: String,
     /// The same for every way of opening this world.
     pub key: PathBuf,
     /// The folder of its map cache; `None` for no cache.
     pub cache: Option<PathBuf>,
+}
+
+/// The worlds held open anywhere in the program, by their keys.
+pub type Held = HashMap<PathBuf, Weak<OpenWorld>>;
+
+/// The one place that opens worlds, one at a time: a copy that is held cannot be made again, so
+/// whoever asks for a held world gets the same one.
+pub struct Opener {
+    folders: Folders,
+    held: Mutex<Held>,
+}
+
+impl Opener {
+    /// Opens from these folders.
+    pub fn new(folders: Folders) -> Opener {
+        Opener {
+            folders,
+            held: Mutex::default(),
+        }
+    }
+
+    /// Waits for the turn to open.
+    pub fn lock(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The world named by `spec`: the held one, or else a new one if the game does not have it.
+    pub fn open(&self, held: &mut Held, spec: &str) -> Result<Arc<OpenWorld>, Error> {
+        let dir = world_dir(&self.folders, spec);
+        let key = world_key(dir.as_deref(), spec);
+        held.retain(|_, world| world.strong_count() > 0);
+        if let Some(world) = held.get(&key).and_then(Weak::upgrade) {
+            return Ok(world);
+        }
+        if dir.as_deref().is_some_and(project::open_in_game) {
+            return Err(Error::InUse("the world is open in Minecraft".to_string()));
+        }
+        let world = Arc::new(self.folders.open_world(spec)?);
+        held.insert(key, Arc::downgrade(&world));
+        Ok(world)
+    }
 }
 
 /// The tile of the wall a world is opened from.
@@ -153,31 +195,27 @@ impl<W> Screen<W> {
     }
 }
 
-/// Opens the world named by `spec` on a worker. `turn` lets one copy run at a time,
+/// Opens the world named by `spec` on a worker. The opener lets one copy run at a time,
 /// also after a cancel, as two copies of one world would get in each other's way.
-pub fn start(
-    folders: Folders,
-    spec: String,
-    turn: Arc<Mutex<()>>,
-    job: Job<Arc<World>>,
-    ctx: egui::Context,
-) {
+pub fn start(opener: Arc<Opener>, spec: String, job: Job<Arc<World>>, ctx: egui::Context) {
     std::thread::spawn(move || {
-        let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = opener.lock();
         if !job.cancelled() {
-            job.done(open(&folders, &spec));
+            job.done(open(&opener, &mut held, &spec));
             ctx.request_repaint();
         }
     });
 }
 
 /// Checks that the game does not have the world, then opens it.
-fn open(folders: &Folders, spec: &str) -> Answer<Arc<World>> {
+fn open(opener: &Opener, held: &mut Held, spec: &str) -> Answer<Arc<World>> {
+    let folders = &opener.folders;
     let dir = world_dir(folders, spec);
+    // Also for a held copy: the game may have changed the world since.
     if dir.as_deref().is_some_and(project::open_in_game) {
         return Err(OPEN_IN_GAME.to_string());
     }
-    let world = folders.open_world(spec).map_err(|e| message(&e))?;
+    let world = opener.open(held, spec).map_err(|e| message(&e))?;
     let key = world_key(dir.as_deref(), spec);
     let name = dir
         .and_then(|d| std::fs::read_to_string(d.join("levelname.txt")).ok())
@@ -329,6 +367,18 @@ mod tests {
         // Not a world from here: a name in a worlds folder.
         assert_eq!(scene_name("My World", |_| false), "My World");
         assert_eq!(scene_name("synthetic:demo", |_| true), "synthetic:demo");
+    }
+
+    #[test]
+    fn a_held_world_is_handed_out_again() {
+        let opener = Opener::new(Folders::default());
+        let open = || opener.open(&mut opener.lock(), "synthetic:demo").unwrap();
+        let first = open();
+        assert!(Arc::ptr_eq(&first, &open()));
+        let gone = Arc::downgrade(&first);
+        drop(first);
+        assert!(gone.upgrade().is_none());
+        open();
     }
 
     #[test]

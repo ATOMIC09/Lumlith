@@ -4,43 +4,72 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod areas;
+mod box_settings;
 mod box_view;
+mod card;
+mod close_ask;
 mod column;
 mod dates;
+mod fly;
+mod focus;
 mod fonts;
 mod layout;
+mod map_layers;
 mod map_screen;
 mod map_worker;
+mod number_field;
+mod open_file;
 mod opened;
 mod opening;
 mod options;
+mod output_fields;
 mod pictures;
+mod pixels;
+mod preview_column;
+mod preview_parts;
+mod preview_screen;
+mod preview_worker;
+mod queue_host;
+mod queue_view;
 mod render_box;
+mod renders;
 mod save;
 mod scan;
 mod script;
 mod shelf;
 mod status;
+mod text;
 mod theme;
+mod time_strip;
 mod view;
 mod wall;
 
 use std::io::Write as _;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
+
+use app::{Carried, Geometry, Slot};
+use card::{Card, Losses, Waiting};
 
 /// The first size of the window, in points.
 const FIRST_SIZE: [f32; 2] = [1600.0, 1000.0];
 /// The least size of the window, in points.
 const LEAST_SIZE: [f32; 2] = [800.0, 500.0];
+/// The wait before a window that could not be made after a loss is tried again.
+const NEXT_TRY: Duration = Duration::from_secs(1);
+/// Said when the program gives up.
+const TOO_OFTEN: &str = "The graphics card was reset too often, so ChunkRay has stopped.";
 
 fn main() -> ExitCode {
     let start = Instant::now();
     attach_console();
+    card::quiet_panics();
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let options = match options::parse(&args) {
         Ok(options::Command::Help) => {
@@ -68,7 +97,7 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
         Some(path) => {
             let text = std::fs::read_to_string(path)
                 .map_err(|e| format!("cannot read the script: {e}"))?;
-            Some(script::parse(&text)?)
+            Some(script::Script::new(script::parse(&text)?))
         }
         None => None,
     };
@@ -79,10 +108,98 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
     // How a script run ended; stays `None` if the window closes before the end.
     let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::default();
 
+    let begin = app::Begin {
+        folders: options.folders.clone(),
+        scenes_dir: options.scenes_dir.clone().or_else(project::scenes_dir),
+        items,
+        world: options.world.clone(),
+        fonts,
+        script,
+        outcome: Arc::clone(&outcome),
+        start,
+    };
+    let slot: Slot = Arc::new(Mutex::new(Some(Carried { begin, old: None })));
+    run_windows(&slot, options.adapter.as_deref(), scripted)?;
+
+    if !scripted {
+        return Ok(());
+    }
+    let ended = outcome.lock().ok().and_then(|mut o| o.take());
+    ended.unwrap_or_else(|| Err("the window closed before the script ended".to_string()))
+}
+
+/// Runs the window, and a new one after each loss of the graphics device.
+fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(), String> {
+    let mut losses = Losses::default();
+    let mut waiting = Waiting::default();
+    let mut lost_before = false;
+    loop {
+        let window = slot.lock().ok().and_then(|carried| {
+            let old = carried.as_ref()?.old.as_ref()?;
+            old.window
+        });
+        let card = Arc::new(Card::default());
+        let native = native_options(adapter, scripted, window, &card);
+        let (theirs, watched) = (Arc::clone(slot), Arc::clone(&card));
+        let ran = catch_unwind(AssertUnwindSafe(|| {
+            eframe::run_native(
+                "ChunkRay",
+                native,
+                Box::new(move |cc| Ok(Box::new(app::App::new(cc, theirs, watched)?))),
+            )
+        }));
+        // A window that ends for the loss of its device leaves the slot filled.
+        let left = slot.lock().is_ok_and(|carried| carried.is_some());
+        match ran {
+            Ok(Ok(())) if !left => return Ok(()),
+            Ok(Ok(())) => {}
+            Ok(Err(e)) if !lost_before => return Err(e.to_string()),
+            // The driver may take long to come back: waiting for it is not a loss.
+            Ok(Err(e)) => {
+                let _ = writeln!(std::io::stderr(), "no window yet: {e}");
+                card.release();
+                if !waiting.go_on(Instant::now()) {
+                    return Err(TOO_OFTEN.to_string());
+                }
+                std::thread::sleep(NEXT_TRY);
+                continue;
+            }
+            // After a loss, a window that fails before it has started is the card's trouble too.
+            Err(panic) => {
+                let starting = lost_before && left && card.lost();
+                if !left || !(starting || card::of_the_card(card.check(), panic.as_ref())) {
+                    resume_unwind(panic);
+                }
+            }
+        }
+        waiting.over();
+        card.release();
+        lost_before = true;
+        if !losses.open_again(Instant::now()) {
+            return Err(TOO_OFTEN.to_string());
+        }
+    }
+}
+
+/// How a window and its device are made: the same way each time.
+fn native_options(
+    adapter: Option<&str>,
+    scripted: bool,
+    window: Option<Geometry>,
+    card: &Arc<Card>,
+) -> eframe::NativeOptions {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("ChunkRay")
         .with_inner_size(FIRST_SIZE)
         .with_min_inner_size(LEAST_SIZE);
+    if let Some(window) = window {
+        viewport = viewport
+            .with_inner_size(window.size)
+            .with_maximized(window.maximized);
+        if let Some(place) = window.place.filter(|_| !window.maximized) {
+            viewport = viewport.with_position(place);
+        }
+    }
     if scripted {
         // Any size up to the script's, away from the user's screen and focus.
         viewport = viewport
@@ -93,10 +210,7 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
             .with_taskbar(false);
     }
 
-    let adapter = options.adapter.clone();
-    let folders = options.folders.clone();
-    let world = options.world.clone();
-    let scenes_dir = options.scenes_dir.clone().or_else(project::scenes_dir);
+    let adapter = adapter.map(str::to_string);
     let mut setup = WgpuSetupCreateNew::without_display_handle();
     setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
         gpu::choose_from(adapters, adapter.as_deref(), surface)
@@ -114,33 +228,9 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
         // A hidden window that waits for the screen is slowed to a few frames a second.
         native.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
     }
-
-    let app_outcome = Arc::clone(&outcome);
-    eframe::run_native(
-        "ChunkRay",
-        native,
-        Box::new(move |cc| {
-            let begin = app::Begin {
-                folders,
-                scenes_dir,
-                items,
-                world,
-                fonts,
-                script,
-                outcome: app_outcome,
-                start,
-            };
-            let app = app::App::new(cc, begin)?;
-            Ok(Box::new(app))
-        }),
-    )
-    .map_err(|e| e.to_string())?;
-
-    if !scripted {
-        return Ok(());
-    }
-    let ended = outcome.lock().ok().and_then(|mut o| o.take());
-    ended.unwrap_or_else(|| Err("the window closed before the script ended".to_string()))
+    let card = Arc::clone(card);
+    native.wgpu_options.on_surface_status = Arc::new(move |status| card.surface(status));
+    native
 }
 
 /// Joins the terminal the program was started from, so that its text shows there.

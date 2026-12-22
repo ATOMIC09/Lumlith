@@ -25,7 +25,10 @@ pub use pack::{
     ModelWords, NO_TEXTURE, PART_WORDS, Packed, Unpacked, column_words, model_words, page_shift,
     too_large, unpack,
 };
-pub use path::{PathOutput, PathSettings, finish_path, render_path, render_path_watched};
+pub use path::{
+    PathOutput, PathSettings, byte_steps, finish_path, render_path, render_path_watched,
+    sample_scale,
+};
 pub use render::{
     Image, Render, RenderStats, SKY, Settings, render, render_watched, write_exr, write_png,
     write_png16,

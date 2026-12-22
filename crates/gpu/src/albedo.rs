@@ -19,7 +19,9 @@ const ALBEDO_WGSL: &str = shader_source!("box_scene.wgsl", "albedo.wgsl");
 pub struct GpuScene {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
-    pipeline: wgpu::ComputePipeline,
+    pub(crate) pipeline: wgpu::ComputePipeline,
+    /// The pipelines of [`crate::ViewImage`], built on first use.
+    pub(crate) view_pipelines: std::sync::OnceLock<crate::view_image::ViewPipelines>,
     /// The path pipeline, built on first use (see `GpuScene::prepare_path`).
     pub(crate) path_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
     pub(crate) words: wgpu::Buffer,
@@ -247,6 +249,7 @@ impl GpuScene {
             device,
             queue,
             pipeline,
+            view_pipelines: std::sync::OnceLock::new(),
             path_pipeline: std::sync::OnceLock::new(),
             words,
             pages,
@@ -269,6 +272,16 @@ impl GpuScene {
     /// True when aimed rays are on and the scene has emitters (`Tracer::aims`).
     pub(crate) fn aims(&self) -> bool {
         self.aimed && self.emitters > 0
+    }
+
+    /// The bind group of the albedo pipeline: the camera, the scene's tables and the pixel words
+    /// it writes.
+    pub(crate) fn albedo_bind_group(
+        &self,
+        camera: &wgpu::Buffer,
+        pixels: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        bind_group(&private::Sealed::bound(self), camera, pixels)
     }
 
     /// The minimum of the scene box in blocks, for [`CameraParams::new`].
@@ -369,6 +382,32 @@ fn pixel_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     })
 }
 
+/// The bind group of the albedo pipeline: the camera, the scene's tables and the pixel words it
+/// writes.
+fn bind_group(
+    bound: &private::Bound<'_>,
+    camera: &wgpu::Buffer,
+    pixels: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    fn entry(binding: u32, resource: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> {
+        wgpu::BindGroupEntry { binding, resource }
+    }
+    bound.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("albedo"),
+        layout: &bound.albedo.get_bind_group_layout(0),
+        entries: &[
+            entry(0, camera.as_entire_binding()),
+            entry(1, bound.words.as_entire_binding()),
+            entry(2, bound.pages[0].as_entire_binding()),
+            entry(3, bound.pages[1].as_entire_binding()),
+            entry(4, bound.pages[2].as_entire_binding()),
+            entry(5, bound.pages[3].as_entire_binding()),
+            entry(6, wgpu::BindingResource::TextureView(bound.atlas)),
+            entry(7, pixels.as_entire_binding()),
+        ],
+    })
+}
+
 /// The commands that draw into `pixels`.
 fn draw(
     bound: &private::Bound<'_>,
@@ -381,23 +420,7 @@ fn draw(
         contents: bytemuck::bytes_of(camera),
         usage: wgpu::BufferUsages::UNIFORM,
     });
-    fn entry(binding: u32, resource: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> {
-        wgpu::BindGroupEntry { binding, resource }
-    }
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("albedo"),
-        layout: &bound.albedo.get_bind_group_layout(0),
-        entries: &[
-            entry(0, params.as_entire_binding()),
-            entry(1, bound.words.as_entire_binding()),
-            entry(2, bound.pages[0].as_entire_binding()),
-            entry(3, bound.pages[1].as_entire_binding()),
-            entry(4, bound.pages[2].as_entire_binding()),
-            entry(5, bound.pages[3].as_entire_binding()),
-            entry(6, wgpu::BindingResource::TextureView(bound.atlas)),
-            entry(7, pixels.as_entire_binding()),
-        ],
-    });
+    let bind_group = bind_group(bound, &params, pixels);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("albedo"),
     });
@@ -448,6 +471,7 @@ mod tests {
             ),
             ("path.wgsl", include_str!("shaders/path.wgsl")),
             ("albedo.wgsl", include_str!("shaders/albedo.wgsl")),
+            ("view.wgsl", include_str!("shaders/view.wgsl")),
         ];
         for (name, source) in files {
             // Only line comments are stripped below.

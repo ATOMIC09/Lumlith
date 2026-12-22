@@ -34,8 +34,10 @@ pub struct MapOf {
 
 /// The game's packs as the map uses them.
 pub struct MapPacks {
-    packs: Packs,
-    tints: BiomeTints,
+    /// The packs.
+    pub packs: Arc<Packs>,
+    /// Their biome colours.
+    pub tints: Arc<BiomeTints>,
 }
 
 /// The packs, once they are read; or why they cannot be.
@@ -51,7 +53,10 @@ pub fn load_packs(folders: Folders, ctx: egui::Context) -> SharedPacks {
             .map_err(|_| NO_PACKS.to_string())
             .and_then(|packs| {
                 let tints = packs.load_tints().map_err(|e| e.to_string())?;
-                Ok(MapPacks { packs, tints })
+                Ok(MapPacks {
+                    packs: Arc::new(packs),
+                    tints: Arc::new(tints),
+                })
             });
         let _ = slot.set(loaded);
         ctx.request_repaint();

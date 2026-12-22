@@ -1,0 +1,66 @@
+// The picture of a `ViewImage` (`view_image.rs`), written into its texture: either the pixel words
+// of the albedo shader, or the sums of a path session finished like `trace`'s `finish_pixel`.
+
+struct ViewU {
+    // Image width, and the number of rows from the top to write.
+    size: vec2<u32>,
+    // The rows above this one have `above` as their factor, the others `below`.
+    split: u32,
+    // `trace::sample_scale` for the two row parts, computed on the CPU.
+    above: f32,
+    below: f32,
+}
+
+@group(0) @binding(0) var<uniform> view: ViewU;
+// `albedo_image`: one word per pixel, the RGB bytes from the low end.
+@group(0) @binding(1) var<storage, read> pixels: array<u32>;
+// `path_image`: three sums per pixel.
+@group(0) @binding(2) var<storage, read> sums: array<f32>;
+// `path_image`: `trace::byte_steps`, 255 rising values.
+@group(0) @binding(3) var<storage, read> steps: array<f32>;
+@group(0) @binding(4) var image: texture_storage_2d<rgba8unorm, write>;
+
+// `albedo_image`: the colour of the word, opaque (the top byte of the word is a flag).
+@compute @workgroup_size(8, 8)
+fn albedo_image(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if gid.x >= view.size.x || gid.y >= view.size.y {
+        return;
+    }
+    let word = pixels[gid.y * view.size.x + gid.x];
+    textureStore(image, gid.xy, unpack4x8unorm(word | 0xff000000u));
+}
+
+// `path_image`: the byte of a scaled value, which is the number of steps at or below it. The
+// comparisons are exact, unlike a tone curve computed here.
+fn byte_of(v: f32) -> f32 {
+    var low = 0u;
+    var high = 255u;
+    // Ends: `i` counts to 8, and 8 halvings bring 256 possible values down to one.
+    for (var i = 0u; i < 8u; i++) {
+        if low < high {
+            let mid = (low + high) / 2u;
+            if steps[mid] <= v {
+                low = mid + 1u;
+            } else {
+                high = mid;
+            }
+        }
+    }
+    return f32(low);
+}
+
+// `path_image`: one multiplication per sum, then the byte of the result.
+@compute @workgroup_size(8, 8)
+fn path_image(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if gid.x >= view.size.x || gid.y >= view.size.y {
+        return;
+    }
+    let factor = select(view.below, view.above, gid.y < view.split);
+    let i = (gid.y * view.size.x + gid.x) * 3u;
+    let bytes = vec3<f32>(
+        byte_of(sums[i] * factor),
+        byte_of(sums[i + 1u] * factor),
+        byte_of(sums[i + 2u] * factor),
+    );
+    textureStore(image, gid.xy, vec4<f32>(bytes / 255.0, 1.0));
+}

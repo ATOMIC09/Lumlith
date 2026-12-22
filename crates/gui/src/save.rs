@@ -3,24 +3,22 @@
 use std::path::{Component, Path, PathBuf};
 
 use eframe::egui::Color32;
-use project::{SceneBox, SceneFile, scene_file_name};
-use world::Dimension;
+use project::{SceneFile, scene_file_name};
 
 use crate::dates::file_time_now;
 use crate::theme;
 
 /// What became of the last save.
 pub struct Saved {
-    dim: Dimension,
-    bounds: SceneBox,
+    scene: SceneFile,
     /// The file written, or why none was.
     file: Result<PathBuf, String>,
 }
 
 impl Saved {
-    /// Whether it was the box `bounds` of `dim` that was saved.
-    pub fn is_of(&self, dim: Dimension, bounds: SceneBox) -> bool {
-        self.dim == dim && self.bounds == bounds
+    /// Whether it was `scene` that was saved.
+    pub fn is_of(&self, scene: &SceneFile) -> bool {
+        self.scene == *scene
     }
 
     /// The file written, if one was.
@@ -40,24 +38,17 @@ impl Saved {
     }
 }
 
-/// Saves the scene of a box of the world opened as `spec`, in `dir`.
-pub fn save(
-    dir: Option<&Path>,
-    spec: &str,
-    world_name: &str,
-    dim: Dimension,
-    bounds: SceneBox,
-) -> Saved {
+/// Saves the scene of a box of the world named `world_name`, in `dir`.
+pub fn save(dir: Option<&Path>, world_name: &str, scene: SceneFile) -> Saved {
     let file_name = scene_file_name(world_name, &file_time_now());
     let file = dir
         .ok_or_else(|| "No documents folder was found.".to_string())
         .and_then(|dir| {
             let path = free_path(dir, &file_name);
-            let scene = SceneFile::for_box(spec.to_string(), dim, bounds);
             scene.save(&path).map_err(|e| e.to_string())?;
             Ok(std::path::absolute(&path).unwrap_or(path))
         });
-    Saved { dim, bounds, file }
+    Saved { scene, file }
 }
 
 /// `dir/name`, or with ` 2`, ` 3` and so on before `.json` where that exists.
@@ -86,7 +77,14 @@ fn saved_text(file: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use project::SceneBox;
+    use world::Dimension;
+
     use super::*;
+
+    fn scene(world: &str, dim: Dimension) -> SceneFile {
+        SceneFile::for_box(world.to_string(), dim, BOUNDS)
+    }
 
     /// A temporary folder, removed when dropped.
     struct Temp(PathBuf);
@@ -127,19 +125,23 @@ mod tests {
         let temp = Temp::new("save");
         let dir = temp.0.join("Documents").join("ChunkRay");
         let dim = Dimension::Nether;
-        let saved = save(Some(&dir), "some/world", "My World", dim, BOUNDS);
+        let saved = save(Some(&dir), "My World", scene("some/world", dim));
         let path = saved.path().unwrap();
         assert!(path.is_absolute() && path.parent() == Some(&dir));
         let name = path.file_name().unwrap().to_string_lossy();
         assert!(name.starts_with("My World 2") && name.ends_with(".json"));
-        let scene = SceneFile::load(path).unwrap();
-        assert_eq!((scene.world.as_str(), scene.dimension), ("some/world", dim));
-        assert_eq!(scene.bounds, BOUNDS);
+        let read = SceneFile::load(path).unwrap();
+        assert_eq!((read.world.as_str(), read.dimension), ("some/world", dim));
+        assert_eq!(read.bounds, BOUNDS);
         let folder = Path::new("Documents").join("ChunkRay");
         let text = format!("Saved in {}", folder.display());
         assert_eq!(saved.note(), (text, theme::QUIET));
-        assert!(saved.is_of(dim, BOUNDS));
-        assert!(!saved.is_of(Dimension::End, BOUNDS));
+        assert!(saved.is_of(&scene("some/world", dim)));
+        assert!(!saved.is_of(&scene("some/world", Dimension::End)));
+        // A camera that moved since is not what the file holds.
+        let mut moved = scene("some/world", dim);
+        moved.camera.yaw += 1.0;
+        assert!(!saved.is_of(&moved));
     }
 
     #[test]
@@ -148,11 +150,11 @@ mod tests {
         // A file where the folder should be.
         let dir = temp.0.join("taken");
         std::fs::write(&dir, "x").unwrap();
-        let saved = save(Some(&dir), "w", "w", Dimension::Overworld, BOUNDS);
+        let saved = save(Some(&dir), "w", scene("w", Dimension::Overworld));
         let (text, colour) = saved.note();
         assert!(text.starts_with("The scene could not be saved. "), "{text}");
         assert!(saved.path().is_none() && colour == theme::TEXT);
-        let nowhere = save(None, "w", "w", Dimension::Overworld, BOUNDS);
+        let nowhere = save(None, "w", scene("w", Dimension::Overworld));
         assert_eq!(
             nowhere.note().0,
             "The scene could not be saved. No documents folder was found."

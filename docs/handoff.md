@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-23, M6 T10 done)
+## State (2026-12-23, M6 built and proven, the user has not tried it yet; M7 under way)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -100,9 +100,12 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M6 T8 done (decisions 140 to 144): `chunkray-app`, the window. A wall of the worlds' own pictures (the user found the mockup's list too plain); a world opens by click, Enter, a dropped folder or the command line; errors stand on the picture. Start it with `cargo run --release -p gui`; `--script <file>` drives it (steps in `--help`).
 - M6 T9 done (decisions 145 to 149): the map of an opened world: drag to pan, wheel to zoom, dimension, height cut on a scale that shows where the tops of the view lie, X Y Z under the pointer, length bar. 0 pixels off against `chunkray map` in 14 views; frames 95% within 3.3 ms. Map caches: `%LOCALAPPDATA%\ChunkRay\maps`.
 - M6 T10 done (decisions 150 and 151): "Draw box" on the map, handles, grip, box top and bottom on the height scale, "Save scene". The saved scene renders with `chunkray render --scene`.
-- For T11: `SceneFile::for_box` gives the first camera; the box fills 90% of its picture, so a single tall tower makes the ground small.
-- Slow by nature so far: a first look costs about 0.35 s per region (a new cut of a town view 10 s, its first part 0.6 s). A faster region scan would be its own task.
-- Open: a graphics card kept busy by another program for many seconds can end the window (decision 144, for T11). Not proven: real drag and drop from the desktop, a world really open in the game, Linux and macOS.
+- **M6 T11 to T13 and the proof are done** (decisions 153, 156 to 159): tab Preview (fly, time of day, samples), render queue, a lost graphics card opens the window again, all display scales, keyboard. The proof: 0 of 2,073,600 pixels different between the queue's picture and `chunkray render --scene`. 759 tests, 0 failed. Waiting for the user's trial.
+- S1 done (decision 154): the first look at a town view takes 2.7 s instead of 10.5 s, a render box of 1024 x 1024 loads in 4.7 s instead of 8.1 s.
+- In a window process single pixels can differ from the command in the last digit (decision 159): compare by counting pixels, not with `cmp`, when long window renders are checked.
+- Not proven for M6: a real driver reset, a real mouse, touchpad and keyboard, real drag and drop from the desktop, a world really open in the game, saving into the real documents folder, `Open` starting the system's viewer, Linux and macOS.
+- Bright pink blocks: shapes without a model; they wait for the user's screenshots (decision 101).
+- While the camera moves the preview shows flat colours, so brightness and sky jump when it stops; M7 T6 brings a quick light for both views.
 - Open for the user, decided on the real app: the length bar in place of the zoom text, and the zoom and place a world opens at (now 1 pixel per block at the spawn point).
 - The remote `origin` is set; the user pushes.
 
@@ -122,7 +125,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**M6 T11 preview** (`plan.md`), after the user's go: a Preview tab with the box in 3D, albedo while the camera moves, then path samples (`gpu::PathSession`), time of day, the camera saved with the scene; a device error must not end the program (decision 144). Controls agreed in decision 130: drag to look, W A S D to move, Space and Shift for up and down. Then T12 and T13.
+**M7**, by the task list in `research/m7-iso.md` (branch `m7`, worktree `.claude/worktrees/agent-a1785f00e320d7b17`): T1 to T3 are done (visible bricks, region files, 0 lost pixels), T4 (many regions on the GPU) is under way. The window branch is `m6t11-gui` (worktree `.claude/worktrees/m6t11-gui`); `main` is moved to it when M6 parts are finished.
 
 Window checks: `out/m6t9/session.sh <script> <cache dir>` runs `out/m6t9/<script>.txt` in the window and compares every `shot` with `chunkray map` pixel by pixel (`town`, `column2`); `out/m6t9/onscreen.sh <script> <cache dir>` only prints the `mark` times (`speed`, `loading`; both show the window on the screen). Times count only after the script step `visible`. `out/m6t10/box3.txt` drives the render box. `out/m6t10/suite.sh` runs the whole test suite but `gui` in parallel groups (5 to 9 minutes). New worktrees for coders start at `origin/main`, which is far behind: `git merge --ff-only main` first.
 
@@ -332,3 +335,10 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M6 T9 review | see `git log` | Decisions 145 to 149 |
 | M6 T10 render box | `b77d135`, `f24f0b9`, `51205d1`, `497c698` | expected box numbers at every step; the saved scene renders that box; 696 tests, 0 failed |
 | M6 T10 review | see `git log` | Decisions 150 and 151 |
+| M6 T11 preview | `346b77a`, `40b95b1`, `8139778`, `1ed8b2b`, `9e940bf`, `d9812aa` | 0 pixels off against the command; frames 95% within 2.4 ms while flying; back after a lost card in 1 to 2 s |
+| M6 T11a2, T11a4, S1 faster loading | `2ddb8f1`, `b588d19`, `d003942` to `188872d` | first look 10.5 to 2.7 s; box of 1024 blocks 8.1 to 4.7 s; same bytes |
+| M6 T11e larger boxes | `8db6471` | 2048 x 384 x 2048 blocks render at 120 M samples/s |
+| M6 T12 render queue | `8c2a4c1`, `4a54de1`, `873acb4`, `654d83c`, `60b5296` | same picture as the command; frames 95% within 16 ms during a render |
+| M6 T13 finish | `3e0eb16`, `d07664e`, `1d442bd` | four scales, two sizes, keyboard only from the wall to a render |
+| M6 proof | see `git log` | 0 of 2,073,600 pixels different; 759 tests, 0 failed |
+| M7 T1 to T3 (branch `m7`) | `ce10fed`, `c1ca10d`, `58e3fe6`, `5beca2a` | whole overworld 74 MB, loaded in 0.56 s, 0 lost pixels on nine areas |
