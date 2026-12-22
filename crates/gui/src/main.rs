@@ -17,6 +17,7 @@ mod map_screen;
 mod map_worker;
 mod opened;
 mod opening;
+mod number_field;
 mod options;
 mod pictures;
 mod preview_parts;

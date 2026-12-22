@@ -3,16 +3,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use eframe::egui::text::CCursorRange;
-use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{
-    self, Align2, CursorIcon, Frame, Key, Margin, Modifiers, Pos2, Rect, Sense, Stroke, StrokeKind,
-    TextEdit, pos2, vec2,
+    self, Align2, CursorIcon, Key, Modifiers, Pos2, Rect, Sense, Stroke, pos2, vec2,
 };
 use project::NO_TOP;
 use world::{Dimension, RegionPos};
 
 use crate::fonts::{regular, semibold};
+use crate::number_field;
 use crate::render_box::{Height, RenderBox};
 use crate::theme;
 
@@ -532,13 +530,7 @@ impl Cut {
                 ],
                 Stroke::new(1.0, colour),
             );
-            painter.rect(
-                field,
-                3.0,
-                theme::BACKGROUND,
-                Stroke::new(1.0, theme::BORDER),
-                StrokeKind::Inside,
-            );
+            number_field::frame(painter, field);
             fields.push((line, y, field));
         }
         // The edited one first, so that it is done with before a click opens another.
@@ -573,20 +565,8 @@ impl Cut {
     ) -> Option<i32> {
         let ctx = ui.ctx().clone();
         let Some(edit) = self.edit.as_mut().filter(|e| e.line == line) else {
-            ui.painter().text(
-                field.center(),
-                Align2::CENTER_CENTER,
-                shown,
-                semibold(14.0),
-                theme::TEXT,
-            );
-            drawn.push(shown.to_string());
             let id = egui::Id::unique(("cut field", line.label()));
-            let click = ui.interact(field, id, Sense::click());
-            if click.hovered() {
-                ctx.set_cursor_icon(CursorIcon::Text);
-            }
-            if !click.clicked() {
+            if !number_field::shown(ui, id, field, shown.to_string(), drawn) {
                 return None;
             }
             // A field still being edited is done with first.
@@ -633,28 +613,7 @@ impl Cut {
             }
         }
         let fresh = std::mem::take(&mut edit.fresh);
-        if fresh {
-            let mut state = TextEditState::load(&ctx, id).unwrap_or_default();
-            let all = CCursorRange::select_all_str(&edit.text);
-            state.cursor.set_char_range(Some(all));
-            state.store(&ctx, id);
-            ctx.memory_mut(|m| m.request_focus(id));
-        }
-        let response = ui.put(
-            field.shrink(2.0),
-            TextEdit::singleline(&mut edit.text)
-                .id(id)
-                .frame(Frame::NONE)
-                .margin(Margin::ZERO)
-                .font(semibold(14.0))
-                .text_color(theme::TEXT)
-                .align(Align2::CENTER_CENTER),
-        );
-        drawn.push(edit.text.clone());
-        if fresh || (response.has_focus() && !response.lost_focus()) {
-            return None;
-        }
-        let escaped = ctx.input(|i| i.key_pressed(Key::Escape));
+        let escaped = number_field::edited(ui, id, field, &mut edit.text, fresh, drawn)?;
         let value = self.commit(range, held, escaped);
         if line == Line::Cut {
             self.pending = None;
