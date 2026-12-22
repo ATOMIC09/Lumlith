@@ -215,8 +215,14 @@ impl SceneFile {
             },
             biome: None,
         };
-        scene.camera.eye = framing_eye(&scene.camera(), bounds);
+        scene.frame_box();
         scene
+    }
+
+    /// Moves the eye to where the whole box is seen in an image of the present size, looking as
+    /// the camera does.
+    pub fn frame_box(&mut self) {
+        self.camera.eye = framing_eye(&self.camera(), self.bounds);
     }
 
     /// Checks the scene and writes it, creating the folder; a failure leaves no half file.
@@ -761,7 +767,11 @@ mod tests {
             ([29_000_000, 0, -29_000_000], [29_000_064, 128, -28_999_968]),
         ] {
             let bounds = SceneBox { min, max };
-            let scene = SceneFile::for_box("w".to_string(), Dimension::Nether, bounds);
+            let mut scene = SceneFile::for_box("w".to_string(), Dimension::Nether, bounds);
+            // The same for a tall image, framed anew.
+            let [width, height] = [600, 1600];
+            (scene.image.width, scene.image.height) = (width, height);
+            scene.frame_box();
             scene.validate().unwrap();
             let text = scene.to_text().unwrap();
             assert_eq!(SceneFile::from_text(&text).unwrap(), scene);
@@ -769,7 +779,7 @@ mod tests {
             let camera = scene.camera();
             let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
             let tan_y = 25.0_f64.to_radians().tan();
-            let tan_x = tan_y * 1920.0 / 1080.0;
+            let tan_x = tan_y * f64::from(width) / f64::from(height);
             // The farthest from the middle of the image, 1 being its edge.
             let mut reach = 0.0_f64;
             for corner in 0..8 {
@@ -782,7 +792,8 @@ mod tests {
                 let y = dot(to, camera.up()) / (depth * tan_y);
                 reach = reach.max(x.abs()).max(y.abs());
                 // The camera's ray through that pixel goes to the corner.
-                let ray = camera.ray((x + 1.0) * 960.0, (1.0 - y) * 540.0);
+                let half = [width, height].map(|n| f64::from(n) / 2.0);
+                let ray = camera.ray((x + 1.0) * half[0], (1.0 - y) * half[1]);
                 let length = dot(to, to).sqrt();
                 assert!((0..3).all(|k| (ray[k] - to[k] / length).abs() < 1e-6));
             }

@@ -1,6 +1,8 @@
 //! Renders that wait their turn: one at a time on a thread of its own, on an open GPU device.
 
-use std::any::Any;
+mod handover;
+mod one;
+
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -9,13 +11,11 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use bedrock::tints::BiomeTints;
-use trace::Watch;
 
-use crate::queue_files::{Parts, thumbnail};
-use crate::{
-    Device, Error, JobState, LoadedScene, Mode, OpenWorld, Outputs, Pace, Packs, Picture,
-    RenderJob, SceneFile, Stage,
-};
+pub use handover::Handover;
+
+use crate::{Error, JobState, OpenWorld, Packs, Picture, SceneFile, Stage};
+use one::{panic_text, render, sentence};
 
 /// What the queue needs from the program around it; called on the queue's thread only.
 pub trait QueueHost: Send + Sync + 'static {
@@ -27,6 +27,11 @@ pub trait QueueHost: Send + Sync + 'static {
 
     /// The rows changed.
     fn changed(&self);
+
+    /// Whether the GPU device is lost. A render that fails then waits for another device.
+    fn device_lost(&self) -> bool {
+        false
+    }
 }
 
 /// Names one render of a queue.
@@ -103,6 +108,8 @@ struct Waiting {
 /// The render the thread works on.
 struct Running {
     row: RenderRow,
+    /// Kept to add it again if the device is lost.
+    order: RenderOrder,
     state: Arc<JobState>,
     /// When the first samples were started.
     rendering_since: Option<Instant>,
@@ -118,6 +125,8 @@ struct Lists {
     finished: Vec<RenderRow>,
     next_id: u64,
     quit: bool,
+    /// A running render was put back to wait for another device.
+    interrupted: bool,
 }
 
 impl Lists {
@@ -154,14 +163,19 @@ impl Shared {
 /// A list of renders that run one after the other; dropping it cancels the running one.
 pub struct RenderQueue {
     shared: Arc<Shared>,
-    worker: Option<JoinHandle<()>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl RenderQueue {
     /// Starts the thread that renders on `gpu`; it sleeps while nothing waits.
     pub fn start(host: impl QueueHost, gpu: gpu::Gpu) -> RenderQueue {
+        RenderQueue::resume(host, gpu, Handover::default())
+    }
+
+    /// Starts like [`RenderQueue::start`], with the rows another queue handed over.
+    pub fn resume(host: impl QueueHost, gpu: gpu::Gpu, handover: Handover) -> RenderQueue {
         let shared = Arc::new(Shared {
-            lists: Mutex::default(),
+            lists: Mutex::new(handover.lists()),
             wake: Condvar::new(),
             in_use: Arc::default(),
         });
@@ -170,7 +184,7 @@ impl RenderQueue {
         let worker = std::thread::spawn(move || work(&theirs, &host, &gpu));
         RenderQueue {
             shared,
-            worker: Some(worker),
+            worker: Mutex::new(Some(worker)),
         }
     }
 
@@ -268,7 +282,8 @@ impl Drop for RenderQueue {
         }
         drop(lists);
         self.shared.wake.notify_all();
-        if let Some(worker) = self.worker.take() {
+        let worker = self.worker.get_mut().unwrap_or_else(|e| e.into_inner());
+        if let Some(worker) = worker.take() {
             // Panics of renders are caught, so there is nothing to report.
             let _ = worker.join();
         }
@@ -310,10 +325,10 @@ fn work(shared: &Arc<Shared>, host: &Arc<dyn QueueHost>, gpu: &gpu::Gpu) {
             return;
         }
         let Waiting { row, order } = lists.waiting.remove(0);
-        let id = row.id;
         let state = Arc::new(listened(shared, host, row.samples));
         lists.running = Some(Running {
             row,
+            order: order.clone(),
             state: Arc::clone(&state),
             rendering_since: None,
             cancelled: false,
@@ -323,14 +338,28 @@ fn work(shared: &Arc<Shared>, host: &Arc<dyn QueueHost>, gpu: &gpu::Gpu) {
 
         let started = Instant::now();
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            render(shared, host.as_ref(), gpu, id, &order, &state)
+            render(shared, host.as_ref(), gpu, &order, &state)
         }))
         .unwrap_or_else(|panic| Err(Error::Other(panic_text(panic.as_ref()))));
+
+        // Asked without the lock: it waits for the device.
+        let lost = !matches!(outcome, Ok(Some(_))) && host.device_lost();
 
         let mut lists = shared.lock();
         let Some(running) = lists.running.take() else {
             continue;
         };
+        // Stopped by a lost device or a hand-over, not by the user: it waits again.
+        let stopped = lost || matches!(outcome, Ok(None));
+        if stopped && !running.cancelled {
+            lists.put_back(running.row, running.order);
+            // The thread of a lost device has nothing more to do.
+            if lost {
+                drop(lists);
+                return;
+            }
+            continue;
+        }
         let mut row = running.row;
         match outcome {
             Ok(Some(written)) => {
@@ -342,7 +371,7 @@ fn work(shared: &Arc<Shared>, host: &Arc<dyn QueueHost>, gpu: &gpu::Gpu) {
                 };
             }
             Ok(None) => {}
-            Err(e) => row.state = RenderState::Failed(e.to_string()),
+            Err(e) => row.state = RenderState::Failed(sentence(&e.to_string())),
         }
         // A cancelled render has no row, whatever it came to.
         if !running.cancelled {
@@ -372,137 +401,6 @@ fn listened(shared: &Arc<Shared>, host: &Arc<dyn QueueHost>, samples: u32) -> Jo
             host.changed();
         }
     })
-}
-
-/// What a finished render left.
-struct Written {
-    png: PathBuf,
-    picture: Picture,
-    longest_gpu_ms: Option<f64>,
-}
-
-/// Renders one order and writes its files; `None` when it was cancelled.
-fn render(
-    shared: &Shared,
-    host: &dyn QueueHost,
-    gpu: &gpu::Gpu,
-    id: RenderId,
-    order: &RenderOrder,
-    state: &JobState,
-) -> Result<Option<Written>, Error> {
-    let scene = &order.scene;
-    scene.validate()?;
-    check_size(scene, gpu)?;
-    std::fs::create_dir_all(&order.folder).map_err(|e| {
-        Error::Other(format!(
-            "cannot make the folder {}: {e}; choose another folder",
-            order.folder.display()
-        ))
-    })?;
-    if state.cancelled() {
-        return Ok(None);
-    }
-    let Some(loaded) = load(host, scene, state)? else {
-        return Ok(None);
-    };
-    let parts = Parts::new(&order.folder, &order.stem, id.0);
-    let job = RenderJob {
-        camera: scene.camera(),
-        settings: scene.settings(None),
-        mode: scene.mode(),
-        device: Device::Open(gpu.clone()),
-        aimed: scene.render.aimed_rays,
-        outputs: Outputs {
-            png: parts.png.clone(),
-            depth: scene.png_depth(),
-            exr: None,
-        },
-        pace: Pace::Window,
-    };
-    let result = job.run(&loaded, state).map_err(|e| {
-        if state.stage() == Stage::Writing {
-            Error::Other(format!(
-                "cannot write the picture: {e}; choose another folder"
-            ))
-        } else {
-            e
-        }
-    })?;
-    let Some(result) = result else {
-        return Ok(None);
-    };
-    drop(loaded);
-    // The last chance to cancel: from here on the files get their names.
-    if shared.lock().running.as_ref().is_none_or(|r| r.cancelled) {
-        return Ok(None);
-    }
-    let image = &result.image;
-    let picture = thumbnail(image.width, image.height, &image.rgb);
-    let png = parts.place(&order.folder, &order.stem, scene)?;
-    Ok(Some(Written {
-        png,
-        picture,
-        longest_gpu_ms: result.gpu.and_then(|g| g.longest_ms),
-    }))
-}
-
-/// Refuses an image that would not fit into one buffer of the device.
-fn check_size(scene: &SceneFile, gpu: &gpu::Gpu) -> Result<(), Error> {
-    let limits = gpu.device.limits();
-    // Path mode keeps three sums per pixel, albedo one word.
-    let bytes = match scene.mode() {
-        Mode::Albedo => 4,
-        Mode::Path(_) => 12,
-    };
-    let most = limits
-        .max_storage_buffer_binding_size
-        .min(limits.max_buffer_size)
-        / bytes;
-    let (width, height) = (scene.image.width, scene.image.height);
-    if u64::from(width) * u64::from(height) > most {
-        return Err(Error::Other(format!(
-            "the picture of {width} x {height} is too large for this GPU; \
-             make it smaller, at most {most} pixels"
-        )));
-    }
-    Ok(())
-}
-
-/// Opens the world and loads the scene, holding the world only for this long.
-fn load(
-    host: &dyn QueueHost,
-    scene: &SceneFile,
-    state: &JobState,
-) -> Result<Option<LoadedScene>, Error> {
-    let bbox = scene.render_box()?;
-    let (packs, tints) = host.packs()?;
-    let colours = tints
-        .colours(scene.biome.as_deref().unwrap_or("plains"))
-        .map_err(|e| Error::Other(format!("the scene's biome: {e}")))?;
-    let opened = host.open_world(&scene.world).map_err(world_sentence)?;
-    // Without a biome each column takes its tint from the world's own biomes.
-    let world_tints = scene.biome.is_none();
-    LoadedScene::load(&opened, &packs, &tints, colours, world_tints, bbox, state)
-}
-
-/// Adds what to do to the reason why a world did not open.
-fn world_sentence(e: Error) -> Error {
-    let advice = match e {
-        Error::NotAWorld(_) => "put the world back, or open it again and add the render again",
-        Error::Changed(_) | Error::InUse(_) => "close the game and add the render again",
-        _ => return e,
-    };
-    Error::Other(format!("{e}; {advice}"))
-}
-
-/// The sentence for a render that panicked.
-fn panic_text(panic: &(dyn Any + Send)) -> String {
-    let text = panic
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("no reason given");
-    format!("the render stopped with an internal error: {text}")
 }
 
 #[cfg(test)]
