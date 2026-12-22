@@ -3,7 +3,7 @@
 mod common;
 
 use blocks::surface::TintColours;
-use common::{atlas, camera, column_tints, scene_and_registry};
+use common::{atlas, camera, column_tints, far_scene_and_registry, scene_and_registry};
 use trace::{Settings, Tracer};
 
 #[test]
@@ -54,6 +54,47 @@ fn the_gpu_albedo_matches_the_cpu() {
         assert_eq!(off, 0, "view {i}");
     }
     assert!(see_total > 500, "too few see-through pixels: {see_total}");
+}
+
+#[test]
+fn a_wall_behind_many_empty_bricks_matches_the_cpu() {
+    let _guard = gpu::test_lock();
+    let (scene, registry) = far_scene_and_registry();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let device = match gpu::Gpu::open(None) {
+        Ok(g) => g,
+        Err(e) if e.contains("no GPU adapter") => {
+            eprintln!("skipped: {e}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let on_gpu = gpu::GpuScene::new(&device, &tracer.pack().unwrap()).unwrap();
+    // Flat rays that cross about 1000 blocks of nothing before the wall: parallel and perspective.
+    // The angles are odd so that few rays run exactly along block edges.
+    let mut far = camera([0.313, 24.217, 100.119], 281.3, 1.07, None);
+    far.fov = 0.9;
+    let views = [
+        camera([0.313, 24.217, 100.119], 281.3, 1.07, Some(11.3)),
+        camera([10.171, 27.033, 420.557], 259.7, 1.21, Some(9.7)),
+        far,
+    ];
+    for (i, cam) in views.iter().enumerate() {
+        let cpu = trace::render(&tracer, cam, &Settings::default()).unwrap();
+        let params = gpu::CameraParams::new(cam, on_gpu.box_min());
+        let out = gpu::render_albedo(&on_gpu, &params).unwrap();
+        let pixels = cpu.image.rgb.as_chunks::<3>().0;
+        let wall = pixels.iter().filter(|&&p| p != trace::SKY).count();
+        let off = pixels
+            .iter()
+            .zip(out.rgb.as_chunks::<3>().0)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(wall > 10_000, "view {i} shows too little: {wall}");
+        // What is left are rays within rounding of a texel's border.
+        assert!(off * 1000 < pixels.len(), "view {i}: {off} pixels differ");
+    }
 }
 
 #[test]

@@ -554,12 +554,19 @@ fn hit_normal(cand: Candidate, d: vec3<f32>) -> vec3<f32> {
 }
 
 // `Tracer::hit_cell`: the ray's segment from `t_in` to `t_out` inside `cell` against the model
-// `m` (index into the model table).
-fn hit_cell(m: u32, id: u32, cell: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, t_out: f32) -> Hit {
+// `m` (index into the model table). `axis` is the axis of the cell border the ray enters by at
+// `t_in`, or -1 when the ray starts here.
+fn hit_cell(m: u32, id: u32, cell: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, t_out: f32, axis: i32) -> Hit {
     let first = words[o_models + 2u * m];
     let count = words[o_models + 2u * m + 1u];
     // The segment in cell coordinates; its start is the local origin.
-    let local_o = (o + d * t_in - vec3<f32>(cell)) * 16.0;
+    var local_o = (o + d * t_in - vec3<f32>(cell)) * 16.0;
+    // On the axis the ray enters by, the start lies on the border: say so exactly. Computed, it is
+    // off by the rounding of `o + d * t_in`, which far from the origin can be more than
+    // `SEGMENT_SLACK`, and then the face of a block on that border counts as behind the ray.
+    if axis >= 0 {
+        local_o[axis] = select(16.0, 0.0, d[axis] > 0.0);
+    }
     let length = (t_out - t_in) * 16.0;
     var after_t = -FAR;
     var after_i = 0u;
@@ -611,14 +618,18 @@ struct Dda {
     step: vec3<i32>,
     // The ray distance at which each axis leaves its cell.
     t_max: vec3<f32>,
-    t_delta: vec3<f32>,
+    // The coordinate of the border each axis leaves by, and the side length of a cell.
+    border: vec3<f32>,
+    size: f32,
+    // The axis of the border the walk entered its cell by; -1 in a cell it started in.
+    axis: i32,
     lo: vec3<i32>,
     hi: vec3<i32>,
 }
 
-// `Dda::new`.
-fn dda_new(o: vec3<f32>, d: vec3<f32>, t0: f32, size: f32, lo: vec3<i32>, hi: vec3<i32>) -> Dda {
-    var dda = Dda(vec3<i32>(0), vec3<i32>(0), vec3<f32>(FAR), vec3<f32>(FAR), lo, hi);
+// `Dda::new`; `axis` is that of the border at `t0`, if any.
+fn dda_new(o: vec3<f32>, d: vec3<f32>, t0: f32, size: f32, lo: vec3<i32>, hi: vec3<i32>, axis: i32) -> Dda {
+    var dda = Dda(vec3<i32>(0), vec3<i32>(0), vec3<f32>(FAR), vec3<f32>(0.0), size, axis, lo, hi);
     // Ends: `a` counts up to the fixed 3.
     for (var a = 0u; a < 3u; a++) {
         let p = o[a] + d[a] * t0;
@@ -626,12 +637,12 @@ fn dda_new(o: vec3<f32>, d: vec3<f32>, t0: f32, size: f32, lo: vec3<i32>, hi: ve
         dda.cell[a] = c;
         if d[a] > 0.0 {
             dda.step[a] = 1;
-            dda.t_max[a] = (f32(c + 1) * size - o[a]) / d[a];
-            dda.t_delta[a] = size / d[a];
+            dda.border[a] = f32(c + 1) * size;
+            dda.t_max[a] = (dda.border[a] - o[a]) / d[a];
         } else if d[a] < 0.0 {
             dda.step[a] = -1;
-            dda.t_max[a] = (f32(c) * size - o[a]) / d[a];
-            dda.t_delta[a] = -size / d[a];
+            dda.border[a] = f32(c) * size;
+            dda.t_max[a] = (dda.border[a] - o[a]) / d[a];
         }
     }
     return dda;
@@ -643,8 +654,9 @@ fn dda_t_exit(dda: ptr<function, Dda>) -> f32 {
     return min(min(t.x, t.y), t.z);
 }
 
-// `Dda::advance`.
-fn dda_advance(dda: ptr<function, Dda>) -> bool {
+// `Dda::advance`. The CPU adds the same step to `t_max` each time; in f32 that sum drifts over a
+// long way, so `t_max` is worked out from the border's coordinate, which is exact.
+fn dda_advance(dda: ptr<function, Dda>, o: vec3<f32>, d: vec3<f32>) -> bool {
     let t = (*dda).t_max;
     var axis = 2u;
     if t.x <= t.y && t.x <= t.z {
@@ -653,15 +665,18 @@ fn dda_advance(dda: ptr<function, Dda>) -> bool {
         axis = 1u;
     }
     (*dda).cell[axis] = (*dda).cell[axis] + (*dda).step[axis];
-    (*dda).t_max[axis] = (*dda).t_max[axis] + (*dda).t_delta[axis];
+    (*dda).border[axis] = (*dda).border[axis] + f32((*dda).step[axis]) * (*dda).size;
+    (*dda).t_max[axis] = ((*dda).border[axis] - o[axis]) / d[axis];
+    (*dda).axis = i32(axis);
     let c = (*dda).cell;
     return all(c >= (*dda).lo) && all(c < (*dda).hi);
 }
 
-// `Tracer::walk_brick`: cell by cell through the brick `at` (top grid entry `entry`).
-fn walk_brick(entry: u32, at: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, t_out: f32) -> Hit {
+// `Tracer::walk_brick`: cell by cell through the brick `at` (top grid entry `entry`), entered at
+// `t_in` through a border of `axis` (-1: the ray starts inside).
+fn walk_brick(entry: u32, at: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, t_out: f32, axis: i32) -> Hit {
     let lo = at * 8;
-    var cells = dda_new(o, d, t_in, 1.0, lo, lo + vec3<i32>(8));
+    var cells = dda_new(o, d, t_in, 1.0, lo, lo + vec3<i32>(8), axis);
     var c_in = t_in;
     // Ends: `iter` counts up to the fixed cap `MAX_CELL_STEPS`.
     for (var iter = 0u; iter < MAX_CELL_STEPS; iter++) {
@@ -669,10 +684,10 @@ fn walk_brick(entry: u32, at: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, 
         let id = brick_cell(entry, c - lo);
         let c_out = max(min(dda_t_exit(&cells), t_out), c_in);
         if id != 0u && id - 1u < n_models {
-            let h = hit_cell(id - 1u, id, c, o, d, c_in, c_out);
+            let h = hit_cell(id - 1u, id, c, o, d, c_in, c_out, cells.axis);
             if h.found { return h; }
         }
-        if c_out >= t_out || !dda_advance(&cells) {
+        if c_out >= t_out || !dda_advance(&cells, o, d) {
             break;
         }
         c_in = c_out;
@@ -685,17 +700,20 @@ struct Clip {
     ok: bool,
     t0: f32,
     t1: f32,
+    // The axis of the box side the ray enters by at `t0`; -1 when it starts inside.
+    axis: i32,
 }
 
 fn clip(o: vec3<f32>, d: vec3<f32>, size: vec3<f32>) -> Clip {
     var t0 = 0.0;
     var t1 = FAR;
+    var axis = -1;
     let lo = vec3<f32>(scene_lo());
     // Ends: `a` counts up to the fixed 3; `continue` still steps it.
     for (var a = 0u; a < 3u; a++) {
         if d[a] == 0.0 {
             if o[a] < lo[a] || o[a] > size[a] {
-                return Clip(false, 0.0, 0.0);
+                return Clip(false, 0.0, 0.0, -1);
             }
             continue;
         }
@@ -706,13 +724,16 @@ fn clip(o: vec3<f32>, d: vec3<f32>, size: vec3<f32>) -> Clip {
             tn = tf;
             tf = s;
         }
-        t0 = max(t0, tn);
+        if tn > t0 {
+            t0 = tn;
+            axis = i32(a);
+        }
         t1 = min(t1, tf);
         if t0 > t1 {
-            return Clip(false, 0.0, 0.0);
+            return Clip(false, 0.0, 0.0, -1);
         }
     }
-    return Clip(true, t0, t1);
+    return Clip(true, t0, t1, axis);
 }
 
 // `Tracer::trace_counting`: the first surface met by the ray (`d` is a unit vector).
@@ -721,7 +742,7 @@ fn trace_counting(o: vec3<f32>, d: vec3<f32>) -> Hit {
     if !cl.ok {
         return no_hit();
     }
-    var bricks = dda_new(o, d, cl.t0, 8.0, grid_lo(), g_grid);
+    var bricks = dda_new(o, d, cl.t0, 8.0, grid_lo(), g_grid, cl.axis);
     var t_in = cl.t0;
     // Ends: `iter` counts up to the fixed cap `MAX_BRICK_STEPS`.
     for (var iter = 0u; iter < MAX_BRICK_STEPS; iter++) {
@@ -729,10 +750,10 @@ fn trace_counting(o: vec3<f32>, d: vec3<f32>) -> Hit {
         let t_out = max(min(dda_t_exit(&bricks), cl.t1), t_in);
         let entry = brick_entry(c);
         if entry != 0u {
-            let h = walk_brick(entry, c, o, d, t_in, t_out);
+            let h = walk_brick(entry, c, o, d, t_in, t_out, bricks.axis);
             if h.found { return h; }
         }
-        if t_out >= cl.t1 || !dda_advance(&bricks) {
+        if t_out >= cl.t1 || !dda_advance(&bricks, o, d) {
             break;
         }
         t_in = t_out;

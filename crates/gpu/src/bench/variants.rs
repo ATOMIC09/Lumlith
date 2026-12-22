@@ -118,13 +118,13 @@ fn b_bricks_again(o: vec3<f32>, d: vec3<f32>, found: bool, t_hit: f32) {
     if !cl.ok {
         return;
     }
-    var bricks = dda_new(o, d, cl.t0, 8.0, vec3<i32>(0), g_grid);
+    var bricks = dda_new(o, d, cl.t0, 8.0, vec3<i32>(0), g_grid, cl.axis);
     var t_in = cl.t0;
     for (var iter = 0u; iter < MAX_BRICK_STEPS; iter++) {
         let c = bricks.cell;
         let t_out = max(min(dda_t_exit(&bricks), cl.t1), t_in);
         b_sink ^= words[o_top + u32((c.y * g_grid.z + c.z) * g_grid.x + c.x) + light.row0];
-        if t_out >= cl.t1 || (found && t_out >= t_hit) || !dda_advance(&bricks) {
+        if t_out >= cl.t1 || (found && t_out >= t_hit) || !dda_advance(&bricks, o, d) {
             break;
         }
         t_in = t_out;
@@ -167,8 +167,8 @@ const TWICE_NEIGHBOUR: Changes = &[(
 /// `dda_new` and `dda_advance` with whole-vector maths; the indexed originals stay, unused.
 const PLAIN_DDA: Changes = &[
     (
-        "fn dda_new(o: vec3<f32>, d: vec3<f32>, t0: f32, size: f32, lo: vec3<i32>, hi: vec3<i32>) -> Dda {\n",
-        "fn dda_new(o: vec3<f32>, d: vec3<f32>, t0: f32, size: f32, lo: vec3<i32>, hi: vec3<i32>) -> Dda {
+        "fn dda_new(o: vec3<f32>, d: vec3<f32>, t0: f32, size: f32, lo: vec3<i32>, hi: vec3<i32>, axis: i32) -> Dda {\n",
+        "fn dda_new(o: vec3<f32>, d: vec3<f32>, t0: f32, size: f32, lo: vec3<i32>, hi: vec3<i32>, axis: i32) -> Dda {
     let p = o + d * t0;
     let c = clamp(vec3<i32>(clamp(floor(p / size), vec3<f32>(-1e9), vec3<f32>(1e9))), lo, hi - vec3<i32>(1));
     let pos = d > vec3<f32>(0.0);
@@ -177,29 +177,31 @@ const PLAIN_DDA: Changes = &[
     let moves = pos | neg;
     let step = select(select(vec3<i32>(0), vec3<i32>(-1), neg), vec3<i32>(1), pos);
     let edge = select(vec3<f32>(c), vec3<f32>(c + vec3<i32>(1)), pos);
+    let border = select(vec3<f32>(0.0), edge * size, moves);
     let t_max = select(vec3<f32>(FAR), (edge * size - o) / d, moves);
-    let t_delta = select(vec3<f32>(FAR), select(vec3<f32>(-size) / d, vec3<f32>(size) / d, pos), moves);
-    return Dda(c, step, t_max, t_delta, lo, hi);
+    return Dda(c, step, t_max, border, size, axis, lo, hi);
 }
 
-fn b_dda_new_indexed(o: vec3<f32>, d: vec3<f32>, t0: f32, size: f32, lo: vec3<i32>, hi: vec3<i32>) -> Dda {
+fn b_dda_new_indexed(o: vec3<f32>, d: vec3<f32>, t0: f32, size: f32, lo: vec3<i32>, hi: vec3<i32>, axis: i32) -> Dda {
 ",
     ),
     (
-        "fn dda_advance(dda: ptr<function, Dda>) -> bool {\n",
-        "fn dda_advance(dda: ptr<function, Dda>) -> bool {
+        "fn dda_advance(dda: ptr<function, Dda>, o: vec3<f32>, d: vec3<f32>) -> bool {\n",
+        "fn dda_advance(dda: ptr<function, Dda>, o: vec3<f32>, d: vec3<f32>) -> bool {
     let t = (*dda).t_max;
     // The same tie order: x, then y, then z.
     let x = t.x <= t.y && t.x <= t.z;
     let y = !x && t.y <= t.z;
     let mask = vec3<bool>(x, y, !x && !y);
     (*dda).cell = (*dda).cell + select(vec3<i32>(0), (*dda).step, mask);
-    (*dda).t_max = select(t, t + (*dda).t_delta, mask);
+    (*dda).border = select((*dda).border, (*dda).border + vec3<f32>((*dda).step) * (*dda).size, mask);
+    (*dda).t_max = select(t, ((*dda).border - o) / d, mask);
+    (*dda).axis = select(select(2, 1, y), 0, x);
     let c = (*dda).cell;
     return all(c >= (*dda).lo) && all(c < (*dda).hi);
 }
 
-fn b_dda_advance_indexed(dda: ptr<function, Dda>) -> bool {
+fn b_dda_advance_indexed(dda: ptr<function, Dda>, o: vec3<f32>, d: vec3<f32>) -> bool {
 ",
     ),
 ];
@@ -289,8 +291,8 @@ const SHORT_BOUNCES: Changes = &[
 
 /// Every cell with a model is a full grey cube; the original `hit_cell` stays, unused.
 const SOLID_CUBES: Changes = &[(
-    "fn hit_cell(m: u32, id: u32, cell: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, t_out: f32) -> Hit {\n",
-    "fn hit_cell(m: u32, id: u32, cell: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, t_out: f32) -> Hit {
+    "fn hit_cell(m: u32, id: u32, cell: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, t_out: f32, axis: i32) -> Hit {\n",
+    "fn hit_cell(m: u32, id: u32, cell: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, t_out: f32, axis: i32) -> Hit {
     let first = words[o_models + 2u * m];
     if words[o_models + 2u * m + 1u] == 0u || (g_skip_on && all(g_skip_cell == cell)) {
         return no_hit();
@@ -310,7 +312,7 @@ const SOLID_CUBES: Changes = &[(
     return Hit(true, 0x00808080u, 1.0, t_in, cell, 0u, o_parts + first * PART_WORDS, n, vec3<f32>(0.5), 0.5, false);
 }
 
-fn b_hit_cell_parts(m: u32, id: u32, cell: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, t_out: f32) -> Hit {
+fn b_hit_cell_parts(m: u32, id: u32, cell: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, t_out: f32, axis: i32) -> Hit {
 ",
 )];
 
