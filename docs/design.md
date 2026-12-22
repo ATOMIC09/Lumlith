@@ -76,12 +76,13 @@ The system's interface font (decision 120), regular and semibold.
 | Grey shape of the world, until its map is drawn over it | Tells land still being read from land that does not exist |
 | Accent line under the top bar, while parts in view are missing | Shows whether to wait: a cut that has not reached a roof yet looks like a finished map |
 | Back arrow; Map and Preview tabs (T11) | The only way between the screens |
-| Save scene (top bar, both screens; T10) | Writes the scene file |
-| Box with eight handles (T10) | Drag, move, resize |
-| Two size labels on its edges (T10) | The size while dragging |
+| Save scene (top bar, once there is a box) and where it was saved | Writes the scene file; the text helps to find it |
+| Draw box; "Drag on the map" while it waits | Starts a box; any other drag moves the map |
+| Box with eight handles and a grip | Resize and move; the map outside is darkened only while the box changes |
+| Two size labels on its edges | The size of what will be rendered, and where the largest is reached |
 | Overworld, Nether, End; only those the world has, and none when it has one | Chooses the dimension |
 | Height scale: for each height, how much of the view has its top there | Shows where roofs, ground and water lie, so where to cut |
-| "Hide above" line and field on the scale (box top and bottom: T10) | The height above which the map hides blocks; the field takes exact numbers |
+| "Hide above", "Box top" and "Box bottom": lines and fields on the scale | The height above which the map hides blocks, and the heights rendered; the fields take exact numbers |
 | X, Y and Z under the pointer | Finds a place by its coordinates; Y tells the height to cut at |
 | Minus, length bar, plus | For those without a wheel; the bar shows how long 8 to 2048 blocks are on the screen, which gives the size of things. In a narrow window the bar is left out, the buttons stay |
 

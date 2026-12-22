@@ -296,7 +296,7 @@ Research: [research/m6-app.md](research/m6-app.md). New crates `project` (shared
     - Acceptance: a screenshot from the scripted mode; the user opens a world (still to do by the user).
 11. **M6 T9 map view. Done (decisions 145 to 149).** Pan, wheel zoom, dimension, height cut, block position under the pointer; worker loading.
     - Acceptance: a scripted pan and zoom over big-town with frame times (bar 16 ms, 95th percentile) and time to a full view, cold and warm; the final screenshot's map area equals `chunkray map`.
-12. **M6 T10 render box.** Drag, move and resize on the map, bottom and top height, size shown.
+12. **M6 T10 render box. Done (decisions 150 and 151).** Drag, move and resize on the map, bottom and top height, size shown.
     - Acceptance: a scripted drag gives the expected box numbers; the saved scene file renders that box.
 13. **M6 T11 preview.** Camera moves (albedo), then path samples adding up; time of day; save the camera to the scene.
     - Acceptance: after 64 samples the preview equals `chunkray render --scene`; frame times while moving, on 4-chunks and the town.

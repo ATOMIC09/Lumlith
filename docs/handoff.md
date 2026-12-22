@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-22, M6 T9 done)
+## State (2026-12-23, M6 T10 done)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -99,7 +99,8 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M6 T7 done (decisions 138 and 139): map tiles of 512 x 512 pixels that line up with the regions, painted one region at a time (`gpu::MapPainter`), loaded in short steps and kept in a cache of 256 (`project::MapTiles`). `map --gpu --tiles` writes the same bytes as `map --gpu`. For T9: a step takes up to 0.3 s warm, and the first look at a part of a world is slow (about 0.3 s per region scanned).
 - M6 T8 done (decisions 140 to 144): `chunkray-app`, the window. A wall of the worlds' own pictures (the user found the mockup's list too plain); a world opens by click, Enter, a dropped folder or the command line; errors stand on the picture. Start it with `cargo run --release -p gui`; `--script <file>` drives it (steps in `--help`).
 - M6 T9 done (decisions 145 to 149): the map of an opened world: drag to pan, wheel to zoom, dimension, height cut on a scale that shows where the tops of the view lie, X Y Z under the pointer, length bar. 0 pixels off against `chunkray map` in 14 views; frames 95% within 3.3 ms. Map caches: `%LOCALAPPDATA%\ChunkRay\maps`.
-- For T10: any mouse button pans today; decide with the user what the left button does once the render box is there. The scale (`column.rs`) is made to take the box top and bottom as two more lines.
+- M6 T10 done (decisions 150 and 151): "Draw box" on the map, handles, grip, box top and bottom on the height scale, "Save scene". The saved scene renders with `chunkray render --scene`.
+- For T11: `SceneFile::for_box` gives the first camera; the box fills 90% of its picture, so a single tall tower makes the ground small.
 - Slow by nature so far: a first look costs about 0.35 s per region (a new cut of a town view 10 s, its first part 0.6 s). A faster region scan would be its own task.
 - Open: a graphics card kept busy by another program for many seconds can end the window (decision 144, for T11). Not proven: real drag and drop from the desktop, a world really open in the game, Linux and macOS.
 - Open for the user, decided on the real app: the length bar in place of the zoom text, and the zoom and place a world opens at (now 1 pixel per block at the spawn point).
@@ -107,22 +108,22 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 
 ## Next task
 
-**M6 T10 render box** (`plan.md`), after the user's go. The task list T10 to T13 is approved as a plan (decision 129), but each task needs its own go. The box goes on the map (`crates/gui/src/map_screen.rs`) and its top and bottom on the height scale (`column.rs`); "Save scene" writes a `project::SceneFile`. Ask the user first what a drag with the left button does, pan or draw the box.
+**M6 T11 preview** (`plan.md`), after the user's go: a Preview tab with the box in 3D, albedo while the camera moves, then path samples (`gpu::PathSession`), time of day, the camera saved with the scene; a device error must not end the program (decision 144). Controls agreed in decision 130: drag to look, W A S D to move, Space and Shift for up and down. Then T12 and T13.
 
-Window checks: `out/m6t9/session.sh <script> <cache dir>` runs `out/m6t9/<script>.txt` in the window and compares every `shot` with `chunkray map` pixel by pixel (`town`, `column2`); `out/m6t9/onscreen.sh <script> <cache dir>` only prints the `mark` times (`speed`, `loading`; both show the window on the screen). Times count only after the script step `visible`. `out/m6t9/suite.sh` and `out/m6t9/bedrock.sh` run the tests in parallel groups (5 minutes each). New worktrees for coders start at `origin/main`, which is far behind: `git merge --ff-only main` first.
+Window checks: `out/m6t9/session.sh <script> <cache dir>` runs `out/m6t9/<script>.txt` in the window and compares every `shot` with `chunkray map` pixel by pixel (`town`, `column2`); `out/m6t9/onscreen.sh <script> <cache dir>` only prints the `mark` times (`speed`, `loading`; both show the window on the screen). Times count only after the script step `visible`. `out/m6t10/box3.txt` drives the render box. `out/m6t10/suite.sh` runs the whole test suite but `gui` in parallel groups (5 to 9 minutes). New worktrees for coders start at `origin/main`, which is far behind: `git merge --ff-only main` first.
 
 Check scripts, git-ignored, on the machine they were made on: `out/m6t7/check.sh <exe> <name>` (16 maps through tiles against `out/m6t6/t6.exe`, with times; under a minute) and `out/m6t7/extra.sh <exe>` (cold, warm and no cache, one thread, wrong options); `out/m6t6/check.sh <exe> <name> [speed]` (view b and the town at 64 samples against `out/m6t5/final.exe`, the session bench, and three alternating speed runs; about a minute) and `out/m6t6/speed.sh` (longer speed runs); `out/m6t5/scene.sh <exe> <name>` (seven views from options and from the saved file, and wrong files; under a minute); in `out/m6t4` `review.sh <commit> <name>` builds a commit in `../cr-base`, compares 86 commands with the baseline (`regress.sh`, `same.sh`), runs the full suite in parallel groups, clippy, fmt, deny and the manifests (8 to 11 minutes).
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M6 tasks), docs/design.md,
-docs/research/m6-app.md, docs/research/m6-town-speed.md, docs/decisions.md (newest: 115 to 149), docs/method.md,
+docs/research/m6-app.md, docs/research/m6-town-speed.md, docs/decisions.md (newest: 115 to 151), docs/method.md,
 docs/architecture.md and docs/brief.md.
 
 State: M0 to M5 are built and accepted. The M6 plan (T1 to T13) is approved. T1 (the
 look, docs/design.md), T2 (wgpu 30), T3 and T3b (the town renders twice as fast), T4
 (crate project: worlds, render jobs, map jobs), T5 (scene files), T6 (path session),
-T7 (map tiles), T8 (window with the wall of worlds) and T9 (map view) are done. Next is
-T10 (render box).
+T7 (map tiles), T8 (window with the wall of worlds) T9 (map view) and T10 (render box) are done. Next
+is T11 (preview).
 
 Wait for my go before each task.
 
@@ -315,3 +316,5 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M6 T9c to T9f map view | `6eabde9`, `177b249`, `58c4d28`, `bfc0749`, `baa7cd2` | 14 views with 0 pixels off; frames 95% within 3.3 ms (bar 16) |
 | M6 T9g later maps as fast as the first | `b9b05eb` | three cuts 13, 17, 22 s before, 9.6, 10.1, 10.0 s after; 657 tests, 0 failed |
 | M6 T9 review | see `git log` | Decisions 145 to 149 |
+| M6 T10 render box | `b77d135`, `f24f0b9`, `51205d1`, `497c698` | expected box numbers at every step; the saved scene renders that box; 696 tests, 0 failed |
+| M6 T10 review | see `git log` | Decisions 150 and 151 |
