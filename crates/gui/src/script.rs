@@ -1,0 +1,307 @@
+//! Driving the window from a file, without a person.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use eframe::egui::{
+    self, Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, TouchPhase,
+    pos2, vec2,
+};
+
+/// How long `wait` may take.
+const WAIT_LIMIT: Duration = Duration::from_secs(60);
+/// How long a new size or a screenshot may take.
+const REPLY_LIMIT: Duration = Duration::from_secs(20);
+/// Frames in a row without change after which all is drawn.
+const CALM_FRAMES: u32 = 3;
+/// How long no step may finish before the program is stopped from outside its window.
+const STUCK_LIMIT: Duration = Duration::from_secs(90);
+
+/// One line of a script.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// Sets the window's size.
+    Size(f32, f32),
+    /// Waits until everything is drawn.
+    Wait,
+    /// Moves the pointer.
+    Move(Pos2),
+    /// Clicks at a place.
+    Click(Pos2),
+    /// Turns the wheel; positive moves down the page.
+    Scroll(f32),
+    /// Presses a key.
+    Key(Key),
+    /// Saves a screenshot.
+    Shot(PathBuf),
+}
+
+/// Reads a script; each step keeps its line number.
+pub fn parse(text: &str) -> Result<Vec<(usize, Step)>, String> {
+    let mut steps = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let number = i + 1;
+        // `#` starts a comment at the start of a line or after a space.
+        let end = line
+            .char_indices()
+            .find(|&(at, c)| {
+                c == '#'
+                    && line[..at]
+                        .chars()
+                        .next_back()
+                        .is_none_or(char::is_whitespace)
+            })
+            .map_or(line.len(), |(at, _)| at);
+        let line = line[..end].trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let step = step(word, rest.trim())
+            .ok_or_else(|| format!("script line {number}: unknown step '{line}'"))?;
+        steps.push((number, step));
+    }
+    Ok(steps)
+}
+
+/// The step of a line's first word and the rest.
+fn step(word: &str, rest: &str) -> Option<Step> {
+    let numbers = || -> Option<Vec<f32>> {
+        rest.split_whitespace()
+            .map(|n| n.parse().ok().filter(|n: &f32| n.is_finite()))
+            .collect()
+    };
+    let pair = || match numbers()?[..] {
+        [a, b] => Some((a, b)),
+        _ => None,
+    };
+    match word {
+        "size" => pair()
+            .filter(|&(w, h)| w >= 1.0 && h >= 1.0)
+            .map(|(w, h)| Step::Size(w, h)),
+        "wait" if rest.is_empty() => Some(Step::Wait),
+        "move" => pair().map(|(x, y)| Step::Move(pos2(x, y))),
+        "click" => pair().map(|(x, y)| Step::Click(pos2(x, y))),
+        "scroll" => match numbers()?[..] {
+            [points] => Some(Step::Scroll(points)),
+            _ => None,
+        },
+        "key" => Key::from_name(rest).map(Step::Key),
+        "shot" if !rest.is_empty() => Some(Step::Shot(PathBuf::from(rest))),
+        _ => None,
+    }
+}
+
+/// The input events of a step, one list for each frame.
+fn events(step: &Step) -> VecDeque<Vec<Event>> {
+    let modifiers = Modifiers::NONE;
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    let key = |key, pressed| Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    match *step {
+        Step::Move(pos) => [vec![Event::PointerMoved(pos)]].into(),
+        Step::Click(pos) => [
+            vec![Event::PointerMoved(pos), button(pos, true)],
+            vec![button(pos, false)],
+        ]
+        .into(),
+        Step::Scroll(points) => [vec![Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: vec2(0.0, -points),
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Wheel,
+            modifiers,
+        }]]
+        .into(),
+        Step::Key(k) => [vec![key(k, true)], vec![key(k, false)]].into(),
+        Step::Size(..) | Step::Wait | Step::Shot(_) => VecDeque::new(),
+    }
+}
+
+/// A script being run.
+pub struct Script {
+    steps: VecDeque<(usize, Step)>,
+    input: VecDeque<Vec<Event>>,
+    /// When the step in hand was begun.
+    begun: Option<Instant>,
+    calm: u32,
+    shot: Option<Receiver<Arc<egui::ColorImage>>>,
+    done: Arc<AtomicUsize>,
+}
+
+impl Script {
+    /// Makes the runner and the thread that stops a run that hangs.
+    pub fn new(steps: Vec<(usize, Step)>) -> Script {
+        let done = Arc::new(AtomicUsize::new(0));
+        let watched = Arc::clone(&done);
+        std::thread::spawn(move || {
+            let mut seen = 0;
+            loop {
+                std::thread::sleep(STUCK_LIMIT);
+                let now = watched.load(Ordering::Relaxed);
+                if now == seen {
+                    eprintln!("error: the script made no progress");
+                    std::process::exit(1);
+                }
+                seen = now;
+            }
+        });
+        Script {
+            steps: steps.into(),
+            input: VecDeque::new(),
+            begun: None,
+            calm: 0,
+            shot: None,
+            done,
+        }
+    }
+
+    /// Replaces the window's input by that of the script.
+    pub fn feed(&mut self, raw: &mut egui::RawInput) {
+        raw.events = self.input.pop_front().unwrap_or_default();
+        raw.focused = true;
+    }
+
+    /// Goes on after a frame; `changing` is true while the frame was not the last word.
+    /// Returns how the run ended, once it has.
+    pub fn advance(&mut self, ctx: &egui::Context, changing: bool) -> Option<Result<(), String>> {
+        ctx.request_repaint();
+        self.calm = if changing { 0 } else { self.calm + 1 };
+        if !self.input.is_empty() {
+            return None;
+        }
+        let Some((number, step)) = self.steps.front().cloned() else {
+            return Some(Ok(()));
+        };
+        match self.run(ctx, &step) {
+            Ok(false) => None,
+            Ok(true) => {
+                self.steps.pop_front();
+                self.begun = None;
+                self.done.fetch_add(1, Ordering::Relaxed);
+                None
+            }
+            Err(e) => Some(Err(format!("script line {number}: {e}"))),
+        }
+    }
+
+    /// Does what one frame can of a step; true when the step is done.
+    fn run(&mut self, ctx: &egui::Context, step: &Step) -> Result<bool, String> {
+        let first = self.begun.is_none();
+        let spent = self.begun.get_or_insert_with(Instant::now).elapsed();
+        match step {
+            Step::Size(w, h) => {
+                let wanted = vec2(*w, *h).round();
+                let size = ctx.content_rect().size();
+                if first {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(wanted));
+                } else if (size - wanted).length() < 0.5 {
+                    return Ok(true);
+                } else if spent > REPLY_LIMIT {
+                    return Err(format!("the window stayed at {}x{}", size.x, size.y));
+                }
+                Ok(false)
+            }
+            Step::Wait if self.calm >= CALM_FRAMES => Ok(true),
+            Step::Wait if spent > WAIT_LIMIT => {
+                Err("the window was still busy after 60 s".to_string())
+            }
+            Step::Wait => Ok(false),
+            Step::Shot(path) => {
+                let Some(receiver) = &self.shot else {
+                    let (send, receive) = channel();
+                    let woken = ctx.clone();
+                    ctx.request_screenshot(move |image| {
+                        let _ = send.send(image);
+                        woken.request_repaint();
+                    });
+                    self.shot = Some(receive);
+                    return Ok(false);
+                };
+                if let Ok(image) = receiver.try_recv() {
+                    self.shot = None;
+                    save(path, &image)?;
+                    return Ok(true);
+                }
+                if spent > REPLY_LIMIT {
+                    return Err("no screenshot arrived".to_string());
+                }
+                Ok(false)
+            }
+            _ => {
+                self.input = events(step);
+                Ok(true)
+            }
+        }
+    }
+}
+
+/// Writes a screenshot as an opaque PNG.
+fn save(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), String> {
+    let [width, height] = image.resolution();
+    let rgb: Vec<u8> = image
+        .pixels()
+        .iter()
+        .flat_map(|p| [p.r(), p.g(), p.b()])
+        .collect();
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| format!("cannot make the folder: {e}"))?;
+    }
+    image::RgbImage::from_raw(width as u32, height as u32, rgb)
+        .ok_or("the screenshot has the wrong size")?
+        .save_with_format(path, image::ImageFormat::Png)
+        .map_err(|e| format!("cannot write the screenshot: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_step() {
+        let text = "# a run\nsize 800 500\nwait # settle\n\nmove 1 2\nclick 3 4\nscroll -40\nkey Tab\nshot out/a.png\n";
+        let steps = parse(text).unwrap();
+        assert_eq!(
+            steps,
+            [
+                (2, Step::Size(800.0, 500.0)),
+                (3, Step::Wait),
+                (5, Step::Move(pos2(1.0, 2.0))),
+                (6, Step::Click(pos2(3.0, 4.0))),
+                (7, Step::Scroll(-40.0)),
+                (8, Step::Key(Key::Tab)),
+                (9, Step::Shot(PathBuf::from("out/a.png"))),
+            ]
+        );
+    }
+
+    #[test]
+    fn mistakes_name_their_line() {
+        for bad in [
+            "jump", "size 800", "size 0 5", "wait 3", "move a b", "scroll", "key Nope", "shot",
+        ] {
+            let error = parse(&format!("wait\n{bad}")).unwrap_err();
+            assert!(error.starts_with("script line 2:"), "{bad}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_click_releases_in_the_next_frame() {
+        assert_eq!(events(&Step::Click(pos2(1.0, 1.0))).len(), 2);
+        assert!(events(&Step::Wait).is_empty());
+    }
+}

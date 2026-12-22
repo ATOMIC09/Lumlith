@@ -1,0 +1,137 @@
+//! The `chunkray-app` window.
+
+// No console window when started from the desktop.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod app;
+mod dates;
+mod fonts;
+mod layout;
+mod options;
+mod pictures;
+mod script;
+mod theme;
+mod wall;
+
+use std::io::Write as _;
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use eframe::egui;
+use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
+
+/// The first size of the window, in points.
+const FIRST_SIZE: [f32; 2] = [1600.0, 1000.0];
+/// The least size of the window, in points.
+const LEAST_SIZE: [f32; 2] = [800.0, 500.0];
+
+fn main() -> ExitCode {
+    let start = Instant::now();
+    attach_console();
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let options = match options::parse(&args) {
+        Ok(options::Command::Help) => {
+            let _ = writeln!(std::io::stdout(), "{}", options::USAGE);
+            return ExitCode::SUCCESS;
+        }
+        Ok(options::Command::Run(options)) => options,
+        Err(e) => return fail(&format!("{e}\n{}", options::USAGE)),
+    };
+    match run(&options, start) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(&e),
+    }
+}
+
+/// Prints an error and returns the failing exit code.
+fn fail(text: &str) -> ExitCode {
+    let _ = writeln!(std::io::stderr(), "error: {text}");
+    ExitCode::FAILURE
+}
+
+/// Reads all that is needed before the window, then runs it.
+fn run(options: &options::Options, start: Instant) -> Result<(), String> {
+    let script = match &options.script {
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| format!("cannot read the script: {e}"))?;
+            Some(script::parse(&text)?)
+        }
+        None => None,
+    };
+    let worlds = match options.folders.worlds_newest_first() {
+        Ok(worlds) => worlds,
+        // A machine without the game has no worlds.
+        Err(project::Error::NoWorldsFolder) => Vec::new(),
+        Err(e) => return Err(format!("cannot list the worlds: {e}")),
+    };
+    let fonts = fonts::system_fonts()?;
+
+    let scripted = script.is_some();
+    // How a script run ended; stays `None` if the window closes before the end.
+    let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::default();
+
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("ChunkRay")
+        .with_inner_size(FIRST_SIZE)
+        .with_min_inner_size(LEAST_SIZE);
+    if scripted {
+        // Any size up to the script's, away from the user's screen and focus.
+        viewport = viewport
+            .with_clamp_size_to_monitor_size(false)
+            .with_resizable(false)
+            .with_position([-20000.0, -20000.0])
+            .with_active(false)
+            .with_taskbar(false);
+    }
+
+    let adapter = options.adapter.clone();
+    let mut setup = WgpuSetupCreateNew::without_display_handle();
+    setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
+        gpu::choose_from(adapters, adapter.as_deref(), surface)
+    }));
+    setup.device_descriptor = Arc::new(|_| gpu::Gpu::descriptor());
+    let mut native = eframe::NativeOptions {
+        viewport,
+        system_font_fallback: true,
+        ..Default::default()
+    };
+    native.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(setup);
+
+    let app_outcome = Arc::clone(&outcome);
+    eframe::run_native(
+        "ChunkRay",
+        native,
+        Box::new(move |cc| {
+            let app = app::App::new(cc, worlds, fonts, script, app_outcome, start)?;
+            Ok(Box::new(app))
+        }),
+    )
+    .map_err(|e| e.to_string())?;
+
+    if !scripted {
+        return Ok(());
+    }
+    let ended = outcome.lock().ok().and_then(|mut o| o.take());
+    ended.unwrap_or_else(|| Err("the window closed before the script ended".to_string()))
+}
+
+/// Joins the terminal the program was started from, so that its text shows there.
+#[cfg(windows)]
+fn attach_console() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+    }
+    /// Stands for the process that started this one.
+    const PARENT: u32 = u32::MAX;
+    // SAFETY: the call takes no pointers; without a parent console it only fails.
+    // Redirected output keeps its target.
+    unsafe {
+        AttachConsole(PARENT);
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_console() {}

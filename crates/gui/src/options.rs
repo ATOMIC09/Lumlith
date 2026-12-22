@@ -1,0 +1,100 @@
+//! The command line options of the window.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use project::Folders;
+
+/// The text of `--help`.
+pub const USAGE: &str = "\
+usage: chunkray-app [--worlds-dir <dir>] [--snapshot-dir <dir>] [--packs-dir <dir>] [--adapter <text>] [--script <file>]
+
+  --worlds-dir <dir>    the worlds folder (default: the game's own folders)
+  --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
+  --packs-dir <dir>     the game's resource packs folder (default: the game's own folder)
+  --adapter <text>      the GPU whose name contains the text (default: the best real GPU)
+  --script <file>       drives the window, one step per line, and ends:
+                        size <w> <h>, wait, move <x> <y>, click <x> <y>, scroll <points>,
+                        key <name>, shot <file.png>; # starts a comment";
+
+/// What the command line asks for.
+#[derive(Debug)]
+pub enum Command {
+    /// Print the usage text.
+    Help,
+    /// Open the window.
+    Run(Options),
+}
+
+/// The settings of a run.
+#[derive(Debug, Default)]
+pub struct Options {
+    /// Where to look for worlds and packs.
+    pub folders: Folders,
+    /// Part of the name of the GPU to use.
+    pub adapter: Option<String>,
+    /// The script to run.
+    pub script: Option<PathBuf>,
+}
+
+/// Reads the arguments after the program's name.
+pub fn parse(args: &[OsString]) -> Result<Command, String> {
+    let mut options = Options::default();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let name = arg.to_string_lossy();
+        if name == "--help" || name == "-h" {
+            return Ok(Command::Help);
+        }
+        let mut value = || iter.next().ok_or_else(|| format!("{name} needs a value"));
+        match name.as_ref() {
+            "--worlds-dir" => options.folders.worlds_dir = Some(value()?.into()),
+            "--snapshot-dir" => options.folders.snapshot_dir = Some(value()?.into()),
+            "--packs-dir" => options.folders.packs_dir = Some(value()?.into()),
+            "--adapter" => options.adapter = Some(value()?.to_string_lossy().into_owned()),
+            "--script" => options.script = Some(value()?.into()),
+            _ => return Err(format!("unknown option '{name}'")),
+        }
+    }
+    Ok(Command::Run(options))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(args: &[&str]) -> Result<Command, String> {
+        parse(&args.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn all_options() {
+        let Ok(Command::Run(o)) = read(&[
+            "--worlds-dir",
+            "w",
+            "--snapshot-dir",
+            "s",
+            "--packs-dir",
+            "p",
+            "--adapter",
+            "intel",
+            "--script",
+            "f.txt",
+        ]) else {
+            panic!("not read");
+        };
+        assert_eq!(o.folders.worlds_dir, Some(PathBuf::from("w")));
+        assert_eq!(o.folders.snapshot_dir, Some(PathBuf::from("s")));
+        assert_eq!(o.folders.packs_dir, Some(PathBuf::from("p")));
+        assert_eq!(o.adapter.as_deref(), Some("intel"));
+        assert_eq!(o.script, Some(PathBuf::from("f.txt")));
+    }
+
+    #[test]
+    fn help_and_mistakes() {
+        assert!(matches!(read(&["--help"]), Ok(Command::Help)));
+        assert!(matches!(read(&[]), Ok(Command::Run(_))));
+        assert!(read(&["--worlds-dir"]).is_err());
+        assert!(read(&["--nothing"]).is_err());
+    }
+}
