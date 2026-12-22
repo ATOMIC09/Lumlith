@@ -1,6 +1,7 @@
 //! GPU access: adapter choice, device set-up and a compute smoke test.
 
 mod albedo;
+pub mod bench;
 mod map_draw;
 mod path;
 

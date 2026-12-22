@@ -11,7 +11,7 @@ use wgpu::util::DeviceExt;
 use crate::albedo::{CameraParams, GpuScene, build_pipeline, limit_error};
 
 /// The path shader: the walk, then the path part.
-const PATH_WGSL: &str = concat!(
+pub(crate) const PATH_WGSL: &str = concat!(
     include_str!("shaders/walk.wgsl"),
     "\n",
     include_str!("shaders/path.wgsl")
@@ -26,7 +26,7 @@ const MAX_SECONDS: f64 = 2.0;
 /// The light and the batch of a dispatch; matches `LightU` in `path.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-struct LightParams {
+pub(crate) struct LightParams {
     sun: [f32; 4],
     sky_horizon: [f32; 4],
     sky_zenith: [f32; 4],
@@ -37,7 +37,7 @@ struct LightParams {
     first: u32,
     end: u32,
     depth: u32,
-    sun_up: u32,
+    pub(crate) sun_up: u32,
     /// 1 when aimed emitter rays are on and the scene has emitters.
     aim: u32,
     pad: u32,
@@ -76,7 +76,7 @@ impl GpuScene {
     }
 }
 
-fn light_params(
+pub(crate) fn light_params(
     path: &trace::PathSettings,
     seed: u64,
     (first, end): (u32, u32),

@@ -24,6 +24,7 @@ use scene::{CellModels, RenderBox, Scene};
 use trace::{Camera, PathSettings, Settings, Tracer};
 use world::{BlockState, Chunk, ChunkPos, Dimension, SyntheticWorld, WorldSource};
 
+mod bench;
 mod column_tints;
 mod columns;
 mod flatmap;
@@ -40,7 +41,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--no-aim] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare]] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--no-aim] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times]] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -141,6 +142,10 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         surfaces as on the CPU), prints gpu_upload_ms, gpu_render_ms and the checksum;
                         --mode path with all its options (aimed emitter rays as on the CPU unless --no-aim), finished on the CPU, prints
                         also samples_per_second and batches
+  --bench <what>        render, with --mode path --gpu: measure the view instead of writing an image; prints a
+                        tab-separated table and writes it to --out (default: out/bench-<what>.tsv). counts: the
+                        work of the ray walk per bounce and ray kind (--samples, default 2); times: milliseconds
+                        per sample for several depths, with and without aimed and sun shadow rays
   --compare             map, with --gpu: also draw on the CPU; prints compared, off (pixels with a byte
                         that differs), max_diff, off_over_1 (pixels off by more than 1) and writes <out stem>-diff.png when some differ
   --compare             render, with --gpu: also render on the CPU. Albedo: print how many pixels differ (a channel
@@ -245,6 +250,8 @@ struct Options {
     gpu: bool,
     /// `--compare` for `render --gpu`.
     compare: bool,
+    /// `--bench` for `render --gpu`.
+    bench: Option<String>,
     /// `--all` for `map-check`.
     all: bool,
     /// `--worst` for `map-check`.
@@ -468,6 +475,9 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.reference = Some(PathBuf::from(iter.next()?));
             }
             "--gpu" if matches!(command, Command::Render | Command::Map) => opts.gpu = true,
+            "--bench" if command == Command::Render => {
+                opts.bench = Some(iter.next()?.to_string());
+            }
             "--compare" if matches!(command, Command::Render | Command::Map) => {
                 opts.compare = true;
             }
@@ -1366,6 +1376,14 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
             );
         }
     }
+    if let Some(what) = opts.bench.as_deref() {
+        if what != "counts" && what != "times" {
+            return Err("--bench must be counts or times".to_string());
+        }
+        if !path_mode || !opts.gpu {
+            return Err("--bench needs --mode path and --gpu".to_string());
+        }
+    }
     let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
     let dir = opts
         .packs_dir
@@ -1437,6 +1455,9 @@ column_biomes  {n}"
         .out
         .clone()
         .unwrap_or_else(|| PathBuf::from("out/render.png"));
+    if let Some(what) = opts.bench.as_deref() {
+        return bench::bench_command(what, &tracer, &camera, &settings, &path, opts);
+    }
     if opts.gpu {
         let body = if path_mode {
             gpu_render_path(&tracer, &camera, &settings, &path, opts, &out_path)?

@@ -30,7 +30,7 @@ pub struct GpuScene {
     pub(crate) atlas: wgpu::TextureView,
     box_min: [i32; 3],
     /// Emitter cells in the scene.
-    emitters: usize,
+    pub(crate) emitters: usize,
     /// Aimed emitter rays on (the default); see [`GpuScene::set_aimed_rays`].
     aimed: bool,
     /// Milliseconds spent building the shader and pipeline.
