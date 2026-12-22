@@ -9,8 +9,9 @@ use blocks::{Context, ModelId};
 use rayon::prelude::*;
 use world::{BlockState, WorldError, WorldSource};
 
-use crate::store::Store;
-use crate::{BRICK, BRICK_CELLS, RenderBox, Scene, UNIFORM_BIT};
+use crate::store::{INTERN_UNITS, READ_UNITS, Store, wanted_chunks};
+use crate::watch::{Progress, drop_aside, whole};
+use crate::{BRICK, BRICK_CELLS, RenderBox, Scene, UNIFORM_BIT, Unwatched, Watch};
 
 /// The two layers of a cell, `None` for air; see [`CellRules::context`].
 pub type Cell<'a> = [Option<&'a BlockState>; 2];
@@ -276,6 +277,15 @@ struct Column {
     fallback: u64,
 }
 
+/// The progress units of one brick column in pass A, in pass C, in the assembly and when its
+/// bricks are freed.
+const KEY_UNITS: u64 = 3;
+const BRICK_UNITS: u64 = 3;
+const ASSEMBLE_UNITS: u64 = 3;
+const FREE_UNITS: u64 = 2;
+/// Columns freed between two progress reports.
+const FREE_STEP: usize = 1024;
+
 /// Builds the scene of `bbox` from `source`.
 ///
 /// Cells outside the world, in missing chunks or outside the world's height are air. The result
@@ -285,6 +295,17 @@ pub fn build(
     bbox: RenderBox,
     cells: &mut dyn CellModels,
 ) -> Result<(Scene, BuildStats), SceneError> {
+    let built = build_watched(source, bbox, cells, &Unwatched)?;
+    Ok(built.expect("nothing cancels an unwatched build"))
+}
+
+/// [`build`] that reports its progress to `watch`; `None` when the watch cancelled it.
+pub fn build_watched(
+    source: &dyn WorldSource,
+    bbox: RenderBox,
+    cells: &mut dyn CellModels,
+    watch: &dyn Watch,
+) -> Result<Option<(Scene, BuildStats)>, SceneError> {
     bbox.validate()?;
     let size = bbox.size();
     let grid: [usize; 3] = std::array::from_fn(|a| size[a].div_ceil(BRICK));
@@ -295,7 +316,16 @@ pub fn build(
         .ok_or(SceneError::TooLarge)?;
 
     let started = Instant::now();
-    let (store, counts) = Store::read(source, &bbox)?;
+    let wanted = wanted_chunks(source, &bbox)?;
+    let columns = grid[0] * grid[2];
+    let layer_units = (columns as u64 * ASSEMBLE_UNITS).div_ceil(grid[1] as u64);
+    let units = wanted.len() as u64 * (READ_UNITS + INTERN_UNITS)
+        + columns as u64 * (KEY_UNITS + BRICK_UNITS + FREE_UNITS)
+        + grid[1] as u64 * layer_units;
+    let progress = Progress::new(watch, units);
+    let Some((store, counts)) = Store::read(source, &bbox, &wanted, &progress)? else {
+        return Ok(None);
+    };
     let read_time = started.elapsed();
 
     let started = Instant::now();
@@ -308,10 +338,9 @@ pub fn build(
             .map(|(i, s)| i != 0 && rules.needs_context(s))
             .collect()
     };
-    let columns = grid[0] * grid[2];
 
     // Pass A: the distinct keys, in parallel over brick columns.
-    let per_column: Vec<Vec<u128>> = {
+    let per_column: Vec<Option<Vec<u128>>> = {
         let view = Cells {
             store: &store,
             rules: cells.rules(),
@@ -321,11 +350,20 @@ pub fn build(
         };
         (0..columns)
             .into_par_iter()
-            .map(|c| view.column_keys(c % grid[0], c / grid[0]))
+            .map(|c| {
+                progress.go()?;
+                let keys = view.column_keys(c % grid[0], c / grid[0]);
+                progress.add(KEY_UNITS);
+                Some(keys)
+            })
             .collect()
     };
+    let Some(per_column) = whole(per_column) else {
+        drop_aside(store);
+        return Ok(None);
+    };
     let mut keys: Vec<u128> = per_column.into_iter().flatten().collect();
-    keys.sort_unstable();
+    keys.par_sort_unstable();
     keys.dedup();
 
     // Pass B: the models, serially, in key order. Scene ids follow the first key of each model.
@@ -334,6 +372,10 @@ pub fn build(
     let mut models: Vec<ModelId> = Vec::new();
     let mut fallback_of: Vec<bool> = vec![false];
     for &key in &keys {
+        if progress.go().is_none() {
+            drop_aside(store);
+            return Ok(None);
+        }
         let (l0, l1, ctx) = unpack(key);
         let model = cells.model(&store.states()[l0 as usize], store.state(l1), ctx);
         let id = match by_model.get(&model.id) {
@@ -353,7 +395,7 @@ pub fn build(
     }
 
     // Pass C: the bricks, in parallel over brick columns.
-    let built: Vec<Column> = {
+    let built: Vec<Option<Column>> = {
         let view = Cells {
             store: &store,
             rules: cells.rules(),
@@ -363,8 +405,17 @@ pub fn build(
         };
         (0..columns)
             .into_par_iter()
-            .map(|c| column_bricks(&view, c % grid[0], c / grid[0], &key_ids, &fallback_of))
+            .map(|c| {
+                progress.go()?;
+                let column = column_bricks(&view, c % grid[0], c / grid[0], &key_ids, &fallback_of);
+                progress.add(BRICK_UNITS);
+                Some(column)
+            })
             .collect()
+    };
+    let Some(mut built) = whole(built) else {
+        drop_aside(store);
+        return Ok(None);
     };
 
     // Assemble in grid order: x fastest, then z, then y.
@@ -379,6 +430,10 @@ pub fn build(
         ..BuildStats::default()
     };
     for by in 0..grid[1] {
+        if progress.go().is_none() {
+            drop_aside((store, built, pool));
+            return Ok(None);
+        }
         for bz in 0..grid[2] {
             for bx in 0..grid[0] {
                 let column = &built[bz * grid[0] + bx];
@@ -397,12 +452,23 @@ pub fn build(
                 }
             }
         }
+        progress.add(layer_units);
     }
     for column in &built {
         stats.non_air_cells += column.non_air;
         stats.fallback_cells += column.fallback;
     }
-    drop(built);
+    // Freeing the columns of a large box takes a while, so it is done in steps.
+    while !built.is_empty() {
+        if progress.go().is_none() {
+            drop_aside((store, built, pool));
+            return Ok(None);
+        }
+        let step = built.len().min(FREE_STEP);
+        // Freed here: all threads at once are not faster.
+        built.truncate(built.len() - step);
+        progress.add(step as u64 * FREE_UNITS);
+    }
 
     let scene = Scene {
         bbox,
@@ -414,7 +480,11 @@ pub fn build(
     stats.bytes = scene.bytes();
     stats.read_time = read_time;
     stats.build_time = started.elapsed();
-    Ok((scene, stats))
+    if progress.go().is_none() {
+        drop_aside((store, scene));
+        return Ok(None);
+    }
+    Ok(Some((scene, stats)))
 }
 
 /// Pass C for one brick column: scene ids for every brick, classified.

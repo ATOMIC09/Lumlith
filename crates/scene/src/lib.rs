@@ -5,8 +5,12 @@
 
 mod build;
 mod store;
+mod watch;
 
-pub use build::{BuildStats, Cell, CellModel, CellModels, CellRules, SceneError, build};
+pub use build::{
+    BuildStats, Cell, CellModel, CellModels, CellRules, SceneError, build, build_watched,
+};
+pub use watch::{Unwatched, Watch, drop_aside};
 
 use blocks::ModelId;
 use world::Dimension;

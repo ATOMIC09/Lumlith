@@ -1,9 +1,13 @@
 //! Scenes built from a hand-made world, checked cell by cell.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use blocks::{Context, ModelId};
-use scene::{Brick, Cell, CellModel, CellModels, CellRules, RenderBox, Scene, build};
+use scene::{
+    Brick, Cell, CellModel, CellModels, CellRules, RenderBox, Scene, Watch, build, build_watched,
+};
 use world::{
     Biomes, BlockState, Bounds, Chunk, ChunkPos, Dimension, Section, SectionLayer, WorldError,
     WorldSource,
@@ -397,4 +401,68 @@ fn same_bytes_for_any_thread_count() {
 #[test]
 fn an_empty_box_is_refused() {
     assert!(RenderBox::new(Dimension::Overworld, [0, 0, 0], [0, 5, 5]).is_err());
+}
+
+/// Records every report and cancels once it has been asked `after` times.
+struct Counter {
+    after: usize,
+    asked: AtomicUsize,
+    reports: Mutex<Vec<(u64, u64)>>,
+}
+
+impl Counter {
+    fn new(after: usize) -> Counter {
+        Counter {
+            after,
+            asked: AtomicUsize::new(0),
+            reports: Mutex::default(),
+        }
+    }
+}
+
+impl Watch for Counter {
+    fn progress(&self, done: u64, total: u64) {
+        self.reports.lock().unwrap().push((done, total));
+    }
+
+    fn cancelled(&self) -> bool {
+        self.asked.fetch_add(1, Ordering::Relaxed) >= self.after
+    }
+}
+
+#[test]
+fn a_watched_build_equals_the_plain_one_and_counts_to_its_total() {
+    let mut plain_models = Models::default();
+    let (plain, plain_stats) = build(&TestWorld, the_box(), &mut plain_models).unwrap();
+    let watch = Counter::new(usize::MAX);
+    let mut models = Models::default();
+    let (scene, stats) = build_watched(&TestWorld, the_box(), &mut models, &watch)
+        .unwrap()
+        .unwrap();
+    assert_eq!(scene, plain);
+    assert_eq!(models.keys, plain_models.keys);
+    assert_eq!(stats.non_air_cells, plain_stats.non_air_cells);
+    let reports = watch.reports.into_inner().unwrap();
+    let total = reports[0].1;
+    assert!(total > 0);
+    assert!(reports.iter().all(|&(done, t)| t == total && done <= total));
+    assert_eq!(reports.iter().map(|r| r.0).max(), Some(total));
+}
+
+#[test]
+fn a_cancel_at_any_question_gives_none() {
+    // Every question of a whole build: the chunk reads come first, then the store, the passes
+    // and the assembly.
+    let watch = Counter::new(usize::MAX);
+    build_watched(&TestWorld, the_box(), &mut Models::default(), &watch).unwrap();
+    let questions = watch.asked.into_inner();
+    let chunks = TestWorld.chunks(Dimension::Overworld).unwrap().len();
+    assert!(questions > 3 * chunks);
+    for after in 0..questions {
+        let watch = Counter::new(after);
+        let built = build_watched(&TestWorld, the_box(), &mut Models::default(), &watch).unwrap();
+        assert!(built.is_none(), "cancel after {after} of {questions}");
+        let reports = watch.reports.into_inner().unwrap();
+        assert!(reports.iter().all(|&(done, total)| done <= total));
+    }
 }

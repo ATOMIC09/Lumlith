@@ -11,8 +11,28 @@ use bedrock::scene_cells::BedrockCells;
 use bedrock::tints::BiomeTints;
 use blocks::Registry;
 use blocks::surface::{ColumnTints, TINT_MARGIN, TintColours, blend_columns};
-use scene::{BRICK, Brick, RenderBox, Scene};
+use scene::{BRICK, Brick, RenderBox, Scene, Unwatched, Watch, drop_aside};
 use world::ChunkPos;
+
+/// The progress of the column tints runs from 0 to this; the first half is the scene of the
+/// widened box, the second its columns (the two take about as long).
+const UNITS: u64 = 1000;
+
+/// Rows of columns blended between two cancel checks.
+const BLEND_ROWS: usize = 32;
+
+/// The watch of that scene: its build fills the first half.
+struct FirstHalf<'a>(&'a dyn Watch);
+
+impl Watch for FirstHalf<'_> {
+    fn progress(&self, done: u64, total: u64) {
+        self.0.progress(done * (UNITS / 2) / total.max(1), UNITS);
+    }
+
+    fn cancelled(&self) -> bool {
+        self.0.cancelled()
+    }
+}
 
 /// The tints of the columns of `bbox` and how many distinct biome ids they hold.
 ///
@@ -26,6 +46,19 @@ pub fn column_tints(
     biome_tints: &BiomeTints,
     default: &TintColours,
 ) -> Result<(ColumnTints, usize), String> {
+    let tints = column_tints_watched(world, bbox, stack, biome_tints, default, &Unwatched)?;
+    Ok(tints.expect("nothing cancels unwatched column tints"))
+}
+
+/// [`column_tints`] that reports its progress to `watch`; `None` when the watch cancelled it.
+pub(crate) fn column_tints_watched(
+    world: &BedrockWorld,
+    bbox: &RenderBox,
+    stack: &PackStack,
+    biome_tints: &BiomeTints,
+    default: &TintColours,
+    watch: &dyn Watch,
+) -> Result<Option<(ColumnTints, usize)>, String> {
     let m = TINT_MARGIN as i32;
     let wide = RenderBox::new(
         bbox.dim,
@@ -36,7 +69,10 @@ pub fn column_tints(
     // A registry of its own: the render's registry (and so its atlas) stays as it is.
     let mut registry = Registry::new();
     let mut cells = BedrockCells::new(stack, &mut registry);
-    let (scene, _) = scene::build(world, wide, &mut cells).map_err(|e| e.to_string())?;
+    let built = scene::build_watched(world, wide, &mut cells, &FirstHalf(watch));
+    let Some((scene, _)) = built.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
 
     let [width, _, depth] = bbox.size();
     let stride = width + 2 * TINT_MARGIN;
@@ -44,7 +80,12 @@ pub fn column_tints(
     let mut colours: HashMap<i32, Option<TintColours>> = HashMap::new();
     let mut seen = HashSet::new();
     let mut grid = Vec::with_capacity(stride * (depth + 2 * TINT_MARGIN));
-    for z in wide.min[2]..wide.max[2] {
+    let rows = (depth + 2 * TINT_MARGIN) as u64;
+    for (row, z) in (wide.min[2]..wide.max[2]).enumerate() {
+        if watch.cancelled() {
+            drop_aside((scene, grid));
+            return Ok(None);
+        }
         for x in wide.min[0]..wide.max[0] {
             let id = match top_cell(&scene, x, z) {
                 None => None,
@@ -72,9 +113,33 @@ pub fn column_tints(
                 })
             }));
         }
+        watch.progress(UNITS / 2 + (row as u64 + 1) * (UNITS / 2) / rows, UNITS);
     }
-    let tints = blend_columns(bbox.min[0], bbox.min[2], width, depth, &grid, default);
-    Ok((tints, seen.len()))
+    // Blended in strips of rows, so that a cancel does not wait for a large box.
+    let mut tints = ColumnTints {
+        origin_x: bbox.min[0],
+        origin_z: bbox.min[2],
+        width,
+        depth,
+        columns: Vec::with_capacity(width * depth),
+    };
+    for z in (0..depth).step_by(BLEND_ROWS) {
+        if watch.cancelled() {
+            drop_aside((scene, grid));
+            return Ok(None);
+        }
+        let rows = BLEND_ROWS.min(depth - z);
+        let part = &grid[z * stride..(z + rows + 2 * TINT_MARGIN) * stride];
+        let origin_z = bbox.min[2] + z as i32;
+        let strip = blend_columns(bbox.min[0], origin_z, width, rows, part, default);
+        tints.columns.extend(strip.columns);
+    }
+    // The large scene must not be freed here after a cancel.
+    if watch.cancelled() {
+        drop_aside((scene, grid));
+        return Ok(None);
+    }
+    Ok(Some((tints, seen.len())))
 }
 
 /// The y of the highest non-air cell of the column (x, z) in the scene.

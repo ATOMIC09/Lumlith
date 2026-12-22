@@ -46,7 +46,8 @@ impl JobState {
         STAGES[usize::from(self.stage.load(Ordering::Relaxed))]
     }
 
-    /// `(done, total)` of the current stage; both 0 where a stage does not count.
+    /// `(done, total)` of the current stage; both 0 where a stage does not count. The unit
+    /// differs from stage to stage.
     pub fn progress(&self) -> (u64, u64) {
         (
             self.done.load(Ordering::Relaxed),
