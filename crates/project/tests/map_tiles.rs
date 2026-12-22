@@ -1,0 +1,241 @@
+//! Map tiles on the synthetic world (needs `CHUNKRAY_PACKS`).
+
+use std::path::PathBuf;
+
+use bedrock::tints::BiomeTints;
+use map::{MapLevel, TILE_PIXELS, TileKey};
+use project::{
+    Device, Folders, JobState, MapJob, MapShade, MapTiles, OpenWorld, Packs, TILE_CACHE, Tile,
+    TileSettings, scan_start, with_map_tiles,
+};
+use world::Dimension;
+
+/// The synthetic world with the game's packs and tints.
+struct Setup {
+    opened: OpenWorld,
+    packs: Packs,
+    tints: BiomeTints,
+}
+
+impl Setup {
+    /// `None` when `CHUNKRAY_PACKS` is not set.
+    fn new() -> Option<Setup> {
+        let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
+            eprintln!("CHUNKRAY_PACKS is not set; skipping");
+            return None;
+        };
+        let folders = Folders {
+            packs_dir: Some(PathBuf::from(dir)),
+            ..Folders::default()
+        };
+        let packs = folders.open_packs().unwrap();
+        let tints = packs.load_tints().unwrap();
+        Some(Setup {
+            opened: folders.open_world("synthetic:demo").unwrap(),
+            packs,
+            tints,
+        })
+    }
+
+    fn settings(&self) -> TileSettings {
+        TileSettings {
+            dim: Dimension::Overworld,
+            start: scan_start(Dimension::Overworld, None),
+            shade: Some(MapShade {
+                azimuth: 315.0,
+                altitude: 55.0,
+                water_depth: true,
+            }),
+            empty: map::Empty::Transparent,
+            column_tints: true,
+            tint_colours: self.tints.colours("plains").unwrap(),
+            cache_dir: None,
+            threads: None,
+        }
+    }
+
+    /// The RGBA bytes a GPU map job with the same settings draws of the area of `tiles`.
+    fn job_rgba(&self, level: MapLevel, area: [i32; 4]) -> Vec<u8> {
+        let s = self.settings();
+        let job = MapJob {
+            dim: s.dim,
+            start: s.start,
+            area: Some(area),
+            blocks_per_pixel: level.blocks_per_pixel(),
+            pixels_per_block: level.pixels_per_block(),
+            shade: s.shade,
+            biome_colours: false,
+            empty: s.empty,
+            column_tints: s.column_tints,
+            tint_colours: s.tint_colours,
+            cache_dir: None,
+            threads: None,
+            device: Device::Gpu { adapter: None },
+        };
+        let drawing = job
+            .draw(&self.opened, &self.packs, &self.tints, &JobState::default())
+            .unwrap()
+            .unwrap();
+        drawing
+            .image
+            .rgb
+            .chunks(3)
+            .zip(&drawing.alpha)
+            .flat_map(|(c, &a)| [c[0], c[1], c[2], a])
+            .collect()
+    }
+}
+
+/// Four tiles of a level around block (0, 0), which hold the whole synthetic world.
+fn four(blocks_per_pixel: usize, pixels_per_block: usize) -> Vec<TileKey> {
+    let level = MapLevel::new(blocks_per_pixel, pixels_per_block).unwrap();
+    TileKey::touching(level, [-1, -1, 1, 1])
+}
+
+/// Steps until the tiles are finished.
+fn finish(tiles: &mut MapTiles<'_>, wanted: &[TileKey]) {
+    let mut steps = 0;
+    while tiles.step(wanted).unwrap() {
+        steps += 1;
+        assert!(steps < 100, "no progress");
+    }
+}
+
+/// The finished tiles of [`four`], joined row by row; a tile without regions is transparent.
+fn joined(tiles: &MapTiles<'_>, keys: &[TileKey]) -> Vec<u8> {
+    let row = TILE_PIXELS * 4;
+    let mut out = vec![0; keys.len() * TILE_PIXELS * row];
+    for (i, &key) in keys.iter().enumerate() {
+        let Tile::Finished(tile) = tiles.tile(key) else {
+            panic!("{key:?} is not finished");
+        };
+        let Some(tile) = tile else { continue };
+        let rgba = tiles.read_tile(&tile).unwrap();
+        for (y, line) in rgba.chunks(row).enumerate() {
+            let at = ((i / 2) * TILE_PIXELS + y) * 2 * row + (i % 2) * row;
+            out[at..at + row].copy_from_slice(line);
+        }
+    }
+    out
+}
+
+/// The area of the tiles of [`four`].
+fn area_of(keys: &[TileKey]) -> [i32; 4] {
+    let [x0, z0, ..] = keys[0].area();
+    let [.., x1, z1] = keys[3].area();
+    [x0, z0, x1, z1]
+}
+
+/// The device, or `None` when there is none to test with.
+fn device() -> Option<gpu::Gpu> {
+    match gpu::Gpu::open(None) {
+        Ok(gpu) => Some(gpu),
+        Err(e) if e.contains("no GPU adapter") => {
+            eprintln!("no GPU adapter; skipping");
+            None
+        }
+        Err(e) => panic!("{e}"),
+    }
+}
+
+#[test]
+fn joined_tiles_are_the_image_of_a_job() {
+    let _guard = gpu::test_lock();
+    let (Some(setup), Some(gpu)) = (Setup::new(), device()) else {
+        return;
+    };
+    let views = [four(1, 16), four(1, 1), four(4, 1)];
+    let expected: Vec<Vec<u8>> = views
+        .iter()
+        .map(|v| setup.job_rgba(v[0].level, area_of(v)))
+        .collect();
+    with_map_tiles(
+        &setup.opened,
+        &setup.packs,
+        &setup.tints,
+        &gpu,
+        &setup.settings(),
+        |tiles| {
+            for (view, expected) in views.iter().zip(&expected) {
+                assert!(expected.iter().any(|&b| b != 0));
+                finish(tiles, view);
+                assert!(joined(tiles, view) == *expected, "{:?}", view[0].level);
+            }
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_view_may_change_between_steps() {
+    let _guard = gpu::test_lock();
+    let (Some(setup), Some(gpu)) = (Setup::new(), device()) else {
+        return;
+    };
+    let (first, second) = (four(1, 1), four(2, 1));
+    let expected_first = setup.job_rgba(first[0].level, area_of(&first));
+    let expected_second = setup.job_rgba(second[0].level, area_of(&second));
+    with_map_tiles(
+        &setup.opened,
+        &setup.packs,
+        &setup.tints,
+        &gpu,
+        &setup.settings(),
+        |tiles| {
+            // One scan per step, so one step does not finish the first view.
+            assert!(tiles.step(&first).unwrap());
+            finish(tiles, &second);
+            assert!(joined(tiles, &second) == expected_second);
+            finish(tiles, &first);
+            assert!(joined(tiles, &first) == expected_first);
+
+            let done = tiles.stats();
+            assert!(!tiles.step(&first).unwrap());
+            assert!(!tiles.step(&second).unwrap());
+            let after = tiles.stats();
+            assert_eq!(
+                (after.read, after.scanned, after.uploaded, after.painted),
+                (done.read, done.scanned, done.uploaded, done.painted)
+            );
+            assert_eq!(after.steps, done.steps + 2);
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn empty_tiles_have_no_texture_and_old_tiles_are_dropped() {
+    let _guard = gpu::test_lock();
+    let (Some(setup), Some(gpu)) = (Setup::new(), device()) else {
+        return;
+    };
+    let level = MapLevel::new(1, 1).unwrap();
+    // Tiles far east of the world.
+    let far: Vec<TileKey> = (0..TILE_CACHE as i32)
+        .map(|i| TileKey {
+            level,
+            x: 100 + i,
+            z: 0,
+        })
+        .collect();
+    let near = TileKey { level, x: 0, z: 0 };
+    with_map_tiles(
+        &setup.opened,
+        &setup.packs,
+        &setup.tints,
+        &gpu,
+        &setup.settings(),
+        |tiles| {
+            assert!(matches!(tiles.tile(near), Tile::Waiting));
+            finish(tiles, &[near]);
+            assert!(matches!(tiles.tile(near), Tile::Finished(Some(_))));
+            assert!(!tiles.step(&far[1..]).unwrap());
+            assert!(matches!(tiles.tile(far[1]), Tile::Finished(None)));
+            // 256 tiles are kept: the near one is still one of them.
+            assert!(matches!(tiles.tile(near), Tile::Finished(Some(_))));
+            assert!(!tiles.step(&far[..1]).unwrap());
+            assert!(matches!(tiles.tile(near), Tile::Waiting));
+        },
+    )
+    .unwrap();
+}

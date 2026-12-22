@@ -31,6 +31,7 @@ mod columns;
 mod compare;
 mod flatmap;
 mod mapcheck;
+mod maptiles;
 
 const USAGE: &str = "\
 usage: chunkray worlds [--worlds-dir <dir>]
@@ -45,7 +46,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--no-aim] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -143,6 +144,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         written by --exr with the same view and size
   --gpu                 map: draw on the GPU (not with --biome-colours), prints
                         gpu_upload_ms, gpu_draw_ms and the image checksum
+  --tiles               map, with --gpu: draw the map through the tiles the window uses, to check and time them
   --gpu                 render: draw on the GPU; --mode albedo with --samples 1 (column tints and see-through
                         surfaces as on the CPU), prints gpu_upload_ms, gpu_render_ms and the checksum;
                         --mode path with all its options (aimed emitter rays as on the CPU unless --no-aim), finished on the CPU, prints
@@ -264,6 +266,8 @@ struct Options {
     gpu: bool,
     /// `--compare` for `render --gpu`.
     compare: bool,
+    /// `--tiles` for `map --gpu`.
+    tiles: bool,
     /// `--bench` for `render --gpu`.
     bench: Option<String>,
     /// `--all` for `map-check`.
@@ -523,6 +527,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--compare" if matches!(command, Command::Render | Command::Map) => {
                 opts.compare = true;
             }
+            "--tiles" if command == Command::Map => opts.tiles = true,
             "--verify" if command == Command::Icons => opts.verify = true,
             "--words" if command == Command::Scene => opts.words = true,
             "--region" if command == Command::Columns => {
@@ -1891,6 +1896,14 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
     if opts.biome_colours && (opts.shade || opts.pixels_per_block.is_some_and(|p| p > 1)) {
         return Err("--biome-colours goes with neither --shade nor --pixels-per-block".to_string());
     }
+    if opts.tiles {
+        if !opts.gpu {
+            return Err("--tiles needs --gpu".to_string());
+        }
+        if opts.compare || opts.biome_colours {
+            return Err("--tiles goes with neither --compare nor --biome-colours".to_string());
+        }
+    }
     let device = if opts.gpu {
         if opts.biome_colours {
             return Err("map --gpu does not draw --biome-colours".to_string());
@@ -1922,7 +1935,12 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
         .out
         .clone()
         .unwrap_or_else(|| PathBuf::from(format!("out/map-{name}-{}.png", dimension_name(dim))));
-    flatmap::run(&opened, &packs, &biome_tints, &job, opts.compare, &out)
+    if opts.tiles {
+        let adapter = opts.adapter.as_deref();
+        maptiles::run(&opened, &packs, &biome_tints, &job, adapter, &out)
+    } else {
+        flatmap::run(&opened, &packs, &biome_tints, &job, opts.compare, &out)
+    }
 }
 
 /// Builds the text printed by `chunkray map-check`.

@@ -994,3 +994,132 @@ fn a_watched_map_is_the_same_map_and_can_be_cancelled() {
         assert!(drawn.is_none());
     }
 }
+
+/// What a drawer gets of a region, to compare.
+#[derive(PartialEq, Debug)]
+struct Seen {
+    columns: RegionColumns,
+    looks: Vec<std::sync::Arc<crate::Look>>,
+    grid: Option<(Vec<f32>, f32)>,
+    biome_ids: Vec<u16>,
+}
+
+fn seen(l: &crate::LoadedRegion<'_>) -> Seen {
+    // The times and passes of a scan depend on what was done before it.
+    let mut columns = l.columns.clone();
+    let stats = &mut columns.stats;
+    let zero = std::time::Duration::ZERO;
+    (stats.read, stats.scan, stats.resolve, stats.icons) = (zero, zero, zero, zero);
+    stats.rounds = 0;
+    Seen {
+        columns,
+        looks: l.looks.to_vec(),
+        grid: l.grid.map(|g| (g.values().to_vec(), g.max_height())),
+        biome_ids: crate::region_biome_ids(l.columns.region, l.biome_ids),
+    }
+}
+
+/// Advances the store until all of `wanted` were ready, checking each visit and the limits.
+fn drain(
+    store: &mut crate::RegionStore<'_>,
+    wanted: &[world::RegionPos],
+    expected: &std::collections::BTreeMap<world::RegionPos, Seen>,
+) {
+    let mut left = wanted.to_vec();
+    let mut rounds = 0;
+    while !left.is_empty() {
+        let scanned = store.stats().scanned;
+        let ready = store.advance(&left).unwrap();
+        assert!(store.stats().scanned <= scanned + 1, "one scan per round");
+        assert!(store.held() <= 64);
+        for r in ready {
+            let visited = store.visit(r, &mut |l, _| assert!(seen(l) == expected[&r], "{r:?}"));
+            assert!(visited);
+            left.retain(|&w| w != r);
+        }
+        rounds += 1;
+        assert!(rounds < 1000, "no progress: {left:?}");
+    }
+}
+
+#[test]
+fn a_store_gives_what_the_loader_gives() {
+    // Two rows of regions, more than a store keeps, with floors at the borders.
+    const WIDE: i32 = 35;
+    let chunks = (0..2)
+        .flat_map(|z| {
+            (0..WIDE).map(move |x| ChunkPos {
+                x: x * 32,
+                z: z * 32,
+            })
+        })
+        // One more chunk at the far corner of the first region, beside three others.
+        .chain([ChunkPos { x: 31, z: 31 }])
+        .collect();
+    let w = Floors(chunks);
+    let shade = crate::ShadeOptions {
+        sun: sun(270.0, 45.0),
+        water_depth: true,
+    };
+    let tinted_models = || {
+        let mut m = TestModels::new();
+        m.biomes = Some(HeightBiomes);
+        m
+    };
+    let at = |x, z| world::RegionPos { x, z };
+    // The wide run once, the other settings on the first regions of the rows.
+    for (shaded, tinted, wide) in [
+        (true, true, WIDE),
+        (true, false, 3),
+        (false, true, 3),
+        (false, false, 3),
+    ] {
+        let request = crate::FlatRequest {
+            dim: Dimension::Overworld,
+            area: [0, 0, wide * 512, 1024],
+            blocks_per_pixel: 1,
+            pixels_per_block: 1,
+            shade: shaded.then_some(shade),
+            biome_colours: false,
+            column_tints: tinted,
+            start: crate::ScanStart::Top,
+            empty: crate::Empty::Sky,
+        };
+        let mut expected = std::collections::BTreeMap::new();
+        crate::load_flat_regions_watched(
+            &w,
+            &request,
+            &mut tinted_models(),
+            None,
+            &mut |l, _| {
+                expected.insert(l.columns.region, seen(l));
+            },
+            &trace::Unwatched,
+        )
+        .unwrap();
+        assert_eq!(expected.len(), wide as usize * 2);
+
+        let mut models = tinted_models();
+        let mut store = crate::RegionStore::new(
+            &w,
+            &mut models,
+            None,
+            Dimension::Overworld,
+            crate::ScanStart::Top,
+            shaded,
+            tinted,
+        )
+        .unwrap();
+        assert!(store.exists(at(0, 0)) && !store.exists(at(-1, 0)));
+        // Regions that do not exist are left out.
+        assert!(store.advance(&[at(-1, 0)]).unwrap().is_empty());
+        let wanted: Vec<_> = expected.keys().copied().collect();
+        drain(&mut store, &wanted, &expected);
+        // Again from the start, after regions were dropped.
+        drain(&mut store, &wanted[..6], &expected);
+        if wide == WIDE {
+            assert!(store.stats().scanned > wanted.len() as u64);
+        }
+        assert_eq!(store.stats().read, 0);
+    }
+}

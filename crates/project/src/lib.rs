@@ -17,14 +17,16 @@ mod loaded;
 mod map_job;
 mod map_models;
 mod map_png;
+mod map_tiles;
 mod render;
 mod scene_file;
 
 pub use column_tints::column_tints;
 pub use job::{JobState, Stage};
 pub use loaded::LoadedScene;
-pub use map_job::{MapDrawing, MapGpuStats, MapJob, MapShade, scan_start};
+pub use map_job::{MapDrawing, MapGpuStats, MapJob, MapShade, scan_start, write_map_png};
 pub use map_models::{BedrockMap, WorldBiomes};
+pub use map_tiles::{MapTiles, TILE_CACHE, Tile, TileSettings, TileStats, with_map_tiles};
 pub use render::{Device, GpuStats, Mode, Outputs, PngDepth, RenderJob, RenderResult};
 pub use scene_file::{
     Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneImage, SceneMode, SceneRender, Sun,

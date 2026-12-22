@@ -19,7 +19,51 @@ use crate::table::{ClassTable, Look};
 use crate::tint_grid::{TINT_HALO, region_tints};
 
 /// Regions read from the cache at once.
-const BATCH: usize = 16;
+pub(crate) const BATCH: usize = 16;
+
+/// The cache files of `regions`, read in parallel: `None` for a region with no usable file, and
+/// for one that `skip` says is not needed.
+pub(crate) fn read_cached(
+    cache: Option<&RegionCache>,
+    dim: Dimension,
+    regions: &[RegionPos],
+    skip: impl Fn(RegionPos) -> bool + Sync,
+) -> Vec<Option<(RegionColumns, u64)>> {
+    regions
+        .par_iter()
+        .map(|&r| {
+            if skip(r) {
+                None
+            } else {
+                cache.and_then(|c| c.load(dim, r))
+            }
+        })
+        .collect()
+}
+
+/// Scans a region and stores it in the cache, when there is one. Returns the columns, the bytes
+/// of the file written (0 without a cache) and the time of the scan alone.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scan_and_store(
+    source: &dyn WorldSource,
+    dim: Dimension,
+    start: ScanStart,
+    r: RegionPos,
+    models: &mut dyn MapModels,
+    classes: &mut ClassTable,
+    cache: Option<&RegionCache>,
+) -> Result<(RegionColumns, u64, Duration), WorldError> {
+    let started = Instant::now();
+    let columns = scan_region(source, dim, start, r.x, r.z, models, classes)?;
+    let scan = started.elapsed();
+    let bytes = match cache {
+        Some(c) => c
+            .store(dim, &columns)
+            .map_err(|e| WorldError::Unsupported(format!("cache: {e}")))?,
+        None => 0,
+    };
+    Ok((columns, bytes, scan))
+}
 
 /// What to draw.
 #[derive(Debug, Clone, Copy)]
@@ -183,10 +227,7 @@ fn draw_biomes(
             return Ok(None);
         }
         let started = Instant::now();
-        let loaded: Vec<Option<(RegionColumns, u64)>> = batch
-            .par_iter()
-            .map(|&r| cache.and_then(|c| c.load(dim, r)))
-            .collect();
+        let loaded = read_cached(cache, dim, batch, |_| false);
         out.reads += loaded.iter().flatten().count() as u64;
         out.load += started.elapsed();
         for (&r, hit) in batch.iter().zip(loaded) {
@@ -200,16 +241,11 @@ fn draw_biomes(
                     columns
                 }
                 None => {
-                    let started = Instant::now();
-                    let columns =
-                        scan_region(source, dim, request.start, r.x, r.z, models, &mut classes)?;
-                    out.scan += started.elapsed();
+                    let (columns, bytes, scan) =
+                        scan_and_store(source, dim, request.start, r, models, &mut classes, cache)?;
+                    out.scan += scan;
                     out.scanned += 1;
-                    if let Some(c) = cache {
-                        out.cache_bytes += c
-                            .store(dim, &columns)
-                            .map_err(|e| WorldError::Unsupported(format!("cache: {e}")))?;
-                    }
+                    out.cache_bytes += bytes;
                     columns
                 }
             };
@@ -485,10 +521,7 @@ fn load_regions(
                 return Ok(None);
             }
             let t = Instant::now();
-            let loaded: Vec<Option<(RegionColumns, u64)>> = batch
-                .par_iter()
-                .map(|&r| cache.and_then(|c| c.load(dim, r)))
-                .collect();
+            let loaded = read_cached(cache, dim, batch, |_| false);
             out.reads += loaded.iter().flatten().count() as u64;
             out.load += t.elapsed();
             for (&r, hit) in batch.iter().zip(loaded) {
@@ -505,27 +538,19 @@ fn load_regions(
                         columns
                     }
                     None => {
-                        let t = Instant::now();
-                        let columns = scan_region(
+                        let (columns, bytes, scan) = scan_and_store(
                             source,
                             dim,
                             request.start,
-                            r.x,
-                            r.z,
+                            r,
                             models,
                             &mut classes,
+                            cache,
                         )?;
-                        out.scan += t.elapsed();
+                        out.scan += scan;
                         if keep {
                             out.scanned += 1;
-                        }
-                        if let Some(c) = cache {
-                            let bytes = c
-                                .store(dim, &columns)
-                                .map_err(|e| WorldError::Unsupported(format!("cache: {e}")))?;
-                            if keep {
-                                out.cache_bytes += bytes;
-                            }
+                            out.cache_bytes += bytes;
                         }
                         columns
                     }
@@ -565,17 +590,8 @@ fn load_regions(
             return Ok(None);
         }
         let started = Instant::now();
-        let loaded: Vec<Option<(RegionColumns, u64)>> = batch
-            .par_iter()
-            .map(|&r| {
-                // A kept region needs no second read.
-                if kept.contains_key(&r) {
-                    None
-                } else {
-                    cache.and_then(|c| c.load(dim, r))
-                }
-            })
-            .collect();
+        // A kept region needs no second read.
+        let loaded = read_cached(cache, dim, batch, |r| kept.contains_key(&r));
         out.reads += loaded.iter().flatten().count() as u64;
         out.load += started.elapsed();
         for (&r, hit) in batch.iter().zip(loaded) {
@@ -593,23 +609,18 @@ fn load_regions(
                         columns
                     }
                     None => {
-                        let started = Instant::now();
-                        let columns = scan_region(
+                        let (columns, bytes, scan) = scan_and_store(
                             source,
                             dim,
                             request.start,
-                            r.x,
-                            r.z,
+                            r,
                             models,
                             &mut classes,
+                            cache,
                         )?;
-                        out.scan += started.elapsed();
+                        out.scan += scan;
                         out.scanned += 1;
-                        if let Some(c) = cache {
-                            out.cache_bytes += c
-                                .store(dim, &columns)
-                                .map_err(|e| WorldError::Unsupported(format!("cache: {e}")))?;
-                        }
+                        out.cache_bytes += bytes;
                         columns
                     }
                 };

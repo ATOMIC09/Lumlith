@@ -139,15 +139,74 @@ pub struct MapDrawing {
     pub gpu: Option<MapGpuStats>,
 }
 
+/// Writes a map as a PNG, RGBA when `alpha` is not empty; the file is complete or not written.
+pub fn write_map_png(path: &Path, image: &Image, alpha: &[u8]) -> Result<(), Error> {
+    if alpha.is_empty() {
+        trace::write_png(path, image)
+    } else {
+        write_png_rgba(path, image, alpha)
+    }
+    .map_err(Error::Other)
+}
+
+/// The shading of the map crate for the sun and water of `shade`.
+pub(crate) fn shade_options(shade: MapShade) -> map::ShadeOptions {
+    map::ShadeOptions {
+        sun: trace::sun_at_angles(shade.azimuth, shade.altitude),
+        water_depth: shade.water_depth,
+    }
+}
+
+/// What the models and the region cache of a map are set up from; the fields mean what they do
+/// in [`MapJob`].
+pub(crate) struct Setup<'a> {
+    pub(crate) start: ScanStart,
+    pub(crate) column_tints: bool,
+    pub(crate) tint_colours: TintColours,
+    pub(crate) cache_dir: Option<&'a Path>,
+    pub(crate) threads: Option<usize>,
+}
+
+/// Runs `work` on the chosen threads with the models of a map and its region cache, and saves
+/// the icon cache afterwards. Also returns the icons found in that cache and made for it.
+pub(crate) fn with_models<R: Send>(
+    opened: &OpenWorld,
+    packs: &Packs,
+    biome_tints: &BiomeTints,
+    setup: &Setup<'_>,
+    work: impl FnOnce(&mut dyn MapModels, Option<RegionCache>) -> R + Send,
+) -> Result<(R, (usize, usize)), Error> {
+    // A source without a stamp cannot say when its data changed: no cache.
+    let cache = match (setup.cache_dir, opened.source().stamp()) {
+        (Some(dir), Some(stamp)) => Some(RegionCache::new(dir, stamp, setup.start)),
+        _ => None,
+    };
+    let biomes = opened.biomes();
+    let biomes = biomes.as_ref().map(|b| b as &dyn map::BiomeSource);
+    let stack = packs.stack();
+    let (done, saved, icons) = map::with_threads(setup.threads, || {
+        let mut registry = Registry::new();
+        let mut models = BedrockMap::new(stack, &mut registry, setup.tint_colours, biomes);
+        if setup.column_tints {
+            models = models.with_biome_tints(biome_tints);
+        }
+        // The icons are kept beside the region cache, when there is one.
+        if let (Some(dir), Some(_)) = (setup.cache_dir, &cache) {
+            models = models.with_icon_cache(dir.join("icons.bin"));
+        }
+        let done = work(&mut models, cache);
+        let saved = models.save_icons();
+        (done, saved, models.icon_counts())
+    })
+    .map_err(Error::Other)?;
+    saved.map_err(|e| Error::Other(format!("icon cache: {e}")))?;
+    Ok((done, icons))
+}
+
 impl MapDrawing {
     /// Writes the image as a PNG, RGBA when it has alpha; the file is complete or not written.
     pub fn write_png(&self, path: &Path) -> Result<(), Error> {
-        if self.alpha.is_empty() {
-            trace::write_png(path, &self.image)
-        } else {
-            write_png_rgba(path, &self.image, &self.alpha)
-        }
-        .map_err(Error::Other)
+        write_map_png(path, &self.image, &self.alpha)
     }
 }
 
@@ -163,7 +222,7 @@ fn biome_colours(t: &TintColours) -> gpu::BiomeColours {
 }
 
 /// Adds a loaded region to the GPU scene.
-fn add_region(
+pub(crate) fn add_region(
     scene: &mut gpu::MapScene,
     tinted: bool,
     loaded: &map::LoadedRegion<'_>,
@@ -191,6 +250,14 @@ fn add_region(
 }
 
 impl MapJob {
+    /// The block area the job would draw, after the checks of its scale and of the image size.
+    pub fn area_of(&self, opened: &OpenWorld) -> Result<[i32; 4], Error> {
+        self.check_scale()?;
+        let area = self.resolve_area(opened.source())?;
+        self.check_size(area)?;
+        Ok(area)
+    }
+
     /// Draws the map; `None` when cancelled. Region cache files and icons made before a cancel
     /// are kept.
     ///
@@ -210,40 +277,27 @@ impl MapJob {
         let source = opened.source();
         let area = self.resolve_area(source)?;
         self.check_size(area)?;
-        // A source without a stamp cannot say when its data changed: no cache.
-        let cache = match (&self.cache_dir, source.stamp()) {
-            (Some(dir), Some(stamp)) => Some(RegionCache::new(dir.clone(), stamp, self.start)),
-            _ => None,
-        };
-        let biomes = opened.biomes();
-        let biomes = biomes.as_ref().map(|b| b as &dyn map::BiomeSource);
         let request = FlatRequest {
             dim: self.dim,
             start: self.start,
             area,
             blocks_per_pixel: self.blocks_per_pixel,
             pixels_per_block: self.pixels_per_block,
-            shade: self.shade.map(|s| map::ShadeOptions {
-                sun: trace::sun_at_angles(s.azimuth, s.altitude),
-                water_depth: s.water_depth,
-            }),
+            shade: self.shade.map(shade_options),
             biome_colours: self.biome_colours,
-            column_tints: self.column_tints && biomes.is_some(),
+            column_tints: self.column_tints && opened.biomes().is_some(),
             empty: self.empty,
         };
         let on_gpu = matches!(self.device, Device::Gpu { .. });
-        let stack = packs.stack();
-        let (drawn, (scene, scene_error), saved, (icons_cached, icons_made)) =
-            map::with_threads(self.threads, || {
-                let mut registry = Registry::new();
-                let mut models = BedrockMap::new(stack, &mut registry, self.tint_colours, biomes);
-                if self.column_tints {
-                    models = models.with_biome_tints(biome_tints);
-                }
-                // The icons are kept beside the region cache, when there is one.
-                if let (Some(dir), Some(_)) = (&self.cache_dir, &cache) {
-                    models = models.with_icon_cache(dir.join("icons.bin"));
-                }
+        let setup = Setup {
+            start: self.start,
+            column_tints: self.column_tints,
+            tint_colours: self.tint_colours,
+            cache_dir: self.cache_dir.as_deref(),
+            threads: self.threads,
+        };
+        let ((drawn, scene, scene_error), (icons_cached, icons_made)) =
+            with_models(opened, packs, biome_tints, &setup, |models, cache| {
                 let mut scene = gpu::MapScene::new();
                 let mut scene_error = None;
                 let drawn = if on_gpu {
@@ -251,7 +305,7 @@ impl MapJob {
                     map::load_flat_regions_watched(
                         source,
                         &request,
-                        &mut models,
+                        models,
                         cache.as_ref(),
                         &mut |loaded, models| {
                             if scene_error.is_none() {
@@ -263,13 +317,10 @@ impl MapJob {
                         state,
                     )
                 } else {
-                    map::draw_flat_watched(source, &request, &mut models, cache.as_ref(), state)
+                    map::draw_flat_watched(source, &request, models, cache.as_ref(), state)
                 };
-                let saved = models.save_icons();
-                (drawn, (scene, scene_error), saved, models.icon_counts())
-            })
-            .map_err(Error::Other)?;
-        saved.map_err(|e| Error::Other(format!("icon cache: {e}")))?;
+                (drawn, scene, scene_error)
+            })?;
         let Some(mut map) = drawn.map_err(other)? else {
             return Ok(None);
         };
