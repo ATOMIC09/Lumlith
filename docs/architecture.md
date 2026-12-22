@@ -25,8 +25,8 @@ world source (bedrock, synthetic)
 | `trace` | CPU reference tracer: camera, brick and cell walk, albedo mode (path mode later), PNG output, the check commands | `scene`, `blocks` |
 | `map` | Column scan (up to 8 see-through layers and a floor per column, biome id), region cache (`out/mapcache/<world>/<dim>/r.<x>.<z>.map`, zlib), CPU map (flat, textured 1 to 16 pixels per block, shaded), biome tint per column, start rules (top, under the nether roof, height cut), `map-check` | `world`, `blocks`, `scene` (cell rules), `trace` (icons) |
 | `iso` | Surface scan and mesh (M7) | `stream`, `blocks` |
-| `gpu` | `wgpu` device, path tracer (`PathSession`: samples added in short batches of rows, sums kept on the GPU), map and isometric pipelines | `scene`, `map`, `iso` |
-| `project` | What the command line and the window share: folders, opening a world (a snapshot copy when it lies in a worlds folder) and the packs, errors without option names; `LoadedScene` (a box ready for tracers), `RenderJob`, `MapJob` and `JobState` (stage, progress, cancel), the Bedrock map models, `SceneFile` (a saved view as JSON); next render queue, settings | `world`, `bedrock`, `blocks`, `scene`, `trace`, `map`, `gpu` |
+| `gpu` | `wgpu` device, path tracer (`PathSession`: samples added in short batches of rows, sums kept on the GPU), map (`MapPainter`: regions painted into tiles) and isometric pipelines | `scene`, `map`, `iso` |
+| `project` | What the command line and the window share: folders, opening a world (a snapshot copy when it lies in a worlds folder) and the packs, errors without option names; `LoadedScene` (a box ready for tracers), `RenderJob`, `MapJob` and `JobState` (stage, progress, cancel), the Bedrock map models, `MapTiles` (map tiles made step by step, cache of 256), `SceneFile` (a saved view as JSON); next render queue, settings | `world`, `bedrock`, `blocks`, `scene`, `trace`, `map`, `gpu` |
 | `cli` | The `chunkray` command, its option texts and its check commands | `project`, and the lower crates for the check commands |
 | `gui` | The window (egui on `wgpu`) | `project`, `gpu` |
 

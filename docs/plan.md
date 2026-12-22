@@ -290,7 +290,7 @@ Research: [research/m6-app.md](research/m6-app.md). New crates `project` (shared
    - Acceptance: a saved scene renders the same bytes as the options that made it; a wrong field or version gives a clear error.
 8. **M6 T6 path session. Done (decision 137).** `gpu::path` split into create, add a batch (rows and samples), read, reset; sums stay on the GPU.
    - Acceptance: sums after 64 samples equal today's bytes for view b and town view A, for two batch sizes; longest batch printed, bar 20 ms.
-9. **M6 T7 map tiles.** 512 x 512 tiles drawn into textures, with the cache of 256.
+9. **M6 T7 map tiles. Done (decisions 138 and 139).** 512 x 512 tiles drawn into textures, with the cache of 256.
    - Acceptance: tiles read back and joined equal `chunkray map` with 0 pixels off at 16 pixels per block, 1 pixel per block and 4 blocks per pixel, shaded and tinted; time per tile at all nine levels.
 10. **M6 T8 window and world picker.** Crate `gui`, one device shared by the window and its jobs (decision 134: `RenderJob` and `MapJob` take an open device), system font, scripted mode, the list of worlds (picture, name, date; decision 124), a dropped folder. Layout of `design.md`.
     - Acceptance: a screenshot from the scripted mode; the user opens a world.
