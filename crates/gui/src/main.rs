@@ -101,6 +101,8 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
     let mut native = eframe::NativeOptions {
         viewport,
         system_font_fallback: true,
+        // The map's pixels must be those of the tiles.
+        dithering: false,
         ..Default::default()
     };
     native.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(setup);
