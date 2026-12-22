@@ -12,6 +12,7 @@ use bedrock::tints::BiomeTints;
 use world::{Dimension, SyntheticWorld, WorldError, WorldSource};
 
 mod column_tints;
+mod iso_regions;
 mod job;
 mod loaded;
 mod map_cache;
@@ -25,6 +26,7 @@ mod scene_file;
 mod scene_path;
 
 pub use column_tints::column_tints;
+pub use iso_regions::{IsoLibrary, IsoPrepared};
 pub use job::{JobState, Stage};
 pub use loaded::LoadedScene;
 pub use map_cache::prune_cut_caches;

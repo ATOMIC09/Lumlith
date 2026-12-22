@@ -25,9 +25,9 @@ use world::{Dimension, RegionPos};
 use crate::isoscan::{self, Job};
 
 /// The pitch of the isometric view, in degrees.
-const PITCH: f64 = 30.0;
+pub const PITCH: f64 = 30.0;
 /// The yaws of its four sides.
-const YAWS: [f64; 4] = [45.0, 135.0, 225.0, 315.0];
+pub const YAWS: [f64; 4] = [45.0, 135.0, 225.0, 315.0];
 
 /// What to check.
 pub struct Request {
@@ -49,7 +49,7 @@ pub struct Request {
 
 /// Where the ray of a pixel meets the area.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Sight {
+pub enum Sight {
     /// Nothing outside the area is in its way: what it shows of the area is what the view shows.
     Clear,
     /// A block of the margin is in front: in the view of the world this pixel shows that block.
@@ -70,7 +70,7 @@ fn meets(origin: [f64; 3], dir: [f64; 3], min: [f64; 3], max: [f64; 3]) -> bool 
 }
 
 /// How the ray sees the box of the area, going by the blocks of the area and of its margin.
-fn sight(
+pub fn sight(
     around: &Tracer<'_>,
     origin: [f64; 3],
     dir: [f64; 3],
@@ -92,7 +92,7 @@ fn sight(
 }
 
 /// The height just above the highest brick that is not empty.
-fn content_top(scene: &Scene) -> i32 {
+pub fn content_top(scene: &Scene) -> i32 {
     let [gx, gy, gz] = scene.grid();
     let used = (0..gy)
         .rev()
@@ -103,7 +103,7 @@ fn content_top(scene: &Scene) -> i32 {
 }
 
 /// The camera with parallel rays that shows the whole box `min` to `max` from `yaw`.
-fn camera(min: [f64; 3], max: [f64; 3], yaw: f64, pixels_per_block: f64) -> Camera {
+pub fn camera(min: [f64; 3], max: [f64; 3], yaw: f64, pixels_per_block: f64) -> Camera {
     let mut camera = Camera {
         eye: [0.0; 3],
         yaw,
@@ -137,7 +137,8 @@ fn camera(min: [f64; 3], max: [f64; 3], yaw: f64, pixels_per_block: f64) -> Came
 /// Draws one scene, on the CPU or on the GPU.
 enum Painter<'a> {
     Cpu(Box<Tracer<'a>>, Settings),
-    Gpu(Box<gpu::GpuScene>),
+    /// The scene and the height its rays start at.
+    Gpu(Box<gpu::GpuScene>, i32),
 }
 
 impl Painter<'_> {
@@ -146,16 +147,16 @@ impl Painter<'_> {
             Painter::Cpu(tracer, settings) => {
                 Ok(trace::render(tracer, camera, settings)?.image.rgb)
             }
-            Painter::Gpu(scene) => {
-                let params = gpu::CameraParams::new(camera, scene.box_min());
-                Ok(gpu::render_albedo(scene, &params)?.rgb)
+            Painter::Gpu(scene, top) => {
+                let params = gpu::CameraParams::on_plane(camera, scene.box_min(), *top)?;
+                Ok(gpu::render_albedo(&**scene, &params)?.rgb)
             }
         }
     }
 }
 
 /// The regions that touch the area, loaded from the files; missing ones are scanned first.
-fn cached_regions(
+pub fn cached_regions(
     opened: &OpenWorld,
     stack: &PackStack,
     request: &Request,
@@ -316,10 +317,10 @@ pub fn run(
             tracer = tracer.with_column_tints(columns[side].clone());
         }
         match &device {
-            Some(device) => Ok(Painter::Gpu(Box::new(gpu::GpuScene::new(
-                device,
-                &tracer.pack()?,
-            )?))),
+            Some(device) => Ok(Painter::Gpu(
+                Box::new(gpu::GpuScene::new(device, &tracer.pack()?)?),
+                content_top(&full),
+            )),
             None => Ok(Painter::Cpu(Box::new(tracer), settings)),
         }
     };
