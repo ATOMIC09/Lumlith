@@ -129,7 +129,8 @@ fn choose_index(
     })
 }
 
-/// A device and its queue, opened with the default limits and no optional features.
+/// A device and its queue, opened with the default limits, larger buffers where the adapter offers
+/// them, and no optional features.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Gpu {
     /// The adapter the device came from.
@@ -142,19 +143,29 @@ pub struct Gpu {
 
 impl Gpu {
     /// What [`Gpu::new`] asks of a device.
-    pub fn descriptor() -> wgpu::DeviceDescriptor<'static> {
+    pub fn descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static> {
+        // Large scenes need large buffers; no more is asked for than the largest pool page.
+        let offered = adapter.limits();
+        let mut limits = wgpu::Limits::default();
+        let cap = trace::MAX_PAGE_BYTES as u64;
+        limits.max_storage_buffer_binding_size = offered
+            .max_storage_buffer_binding_size
+            .min(cap)
+            .max(limits.max_storage_buffer_binding_size);
+        limits.max_buffer_size = offered.max_buffer_size.min(cap).max(limits.max_buffer_size);
         wgpu::DeviceDescriptor {
             label: Some("chunkray"),
             required_features: wgpu::Features::empty(),
-            required_limits: wgpu::Limits::default(),
+            required_limits: limits,
             ..Default::default()
         }
     }
 
     /// Opens a device on `adapter`.
     pub fn new(adapter: wgpu::Adapter) -> Result<Gpu, String> {
-        let (device, queue) = pollster::block_on(adapter.request_device(&Gpu::descriptor()))
-            .map_err(|e| format!("cannot open the GPU device: {e}"))?;
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Gpu::descriptor(&adapter)))
+                .map_err(|e| format!("cannot open the GPU device: {e}"))?;
         Ok(Gpu {
             adapter,
             device,

@@ -11,6 +11,9 @@
 @group(0) @binding(5) var<storage, read> pool3: array<u32>;
 @group(0) @binding(6) var atlas: texture_2d<f32>;
 
+// A page of the pool holds `1 << PAGE_SHIFT` bricks (`Packed::page_shift`).
+override PAGE_SHIFT: u32 = 17u;
+
 // A stand-in for infinity: WGSL does not promise inf.
 const FAR: f32 = 1e30;
 const MAGENTA: u32 = 0x00ff00ffu;
@@ -83,7 +86,7 @@ fn brick_cell(entry: u32, local: vec3<i32>) -> u32 {
     }
     let brick = entry - 1u;
     let cell = u32((local.y << 6u) | (local.z << 3u) | local.x);
-    let w = pool_word(brick >> 17u, (brick & 0x1ffffu) * 256u + (cell >> 1u));
+    let w = pool_word(brick >> PAGE_SHIFT, (brick & ((1u << PAGE_SHIFT) - 1u)) * 256u + (cell >> 1u));
     return (w >> (16u * (cell & 1u))) & 0xffffu;
 }
 

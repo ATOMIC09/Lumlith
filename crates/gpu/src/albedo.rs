@@ -29,6 +29,8 @@ pub struct GpuScene {
     pub(crate) path_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
     pub(crate) words: wgpu::Buffer,
     pub(crate) pages: [wgpu::Buffer; 4],
+    /// The page size of the pool, which every pipeline of the walk is built for.
+    pub(crate) page_shift: u32,
     pub(crate) atlas: wgpu::TextureView,
     box_min: [i32; 3],
     /// Emitter cells in the scene.
@@ -111,14 +113,15 @@ pub struct AlbedoImage {
     pub see_through: Vec<bool>,
 }
 
-/// Builds the compute pipeline of `source` (entry point `main`); an error with the compiler's
-/// messages when the shader is not valid.
+/// Builds the compute pipeline of `source` (entry point `main`) for pool pages of `2^page_shift`
+/// bricks; an error with the compiler's messages when the shader is not valid.
 pub(crate) fn build_pipeline(
     device: &wgpu::Device,
     label: &str,
     source: &str,
+    page_shift: u32,
 ) -> Result<wgpu::ComputePipeline, String> {
-    build_pipeline_with(device, label, source, Some(production_checks()))
+    build_pipeline_with(device, label, source, page_shift, Some(production_checks()))
 }
 
 /// The run-time checks of the tracing shaders: all but the counter that bounds every loop.
@@ -134,6 +137,7 @@ pub(crate) fn build_pipeline_with(
     device: &wgpu::Device,
     label: &str,
     source: &str,
+    page_shift: u32,
     checks: Option<wgpu::ShaderRuntimeChecks>,
 ) -> Result<wgpu::ComputePipeline, String> {
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -153,7 +157,10 @@ pub(crate) fn build_pipeline_with(
         layout: None,
         module: &module,
         entry_point: Some("main"),
-        compilation_options: Default::default(),
+        compilation_options: wgpu::PipelineCompilationOptions {
+            constants: &[("PAGE_SHIFT", f64::from(page_shift))],
+            ..Default::default()
+        },
         cache: None,
     });
     let info = pollster::block_on(module.get_compilation_info());
@@ -199,12 +206,22 @@ impl GpuScene {
         let max_buffer = limits
             .max_storage_buffer_binding_size
             .min(limits.max_buffer_size);
-        limit_error("the word buffer", packed.words.len() as u64 * 4, max_buffer)?;
-        if packed.pool_pages.len() > 4 {
+        if packed.pool_pages.len() > trace::MAX_PAGES {
             return Err("the brick pool needs more than 4 pages".to_string());
         }
-        for page in &packed.pool_pages {
-            limit_error("a pool page", page.len() as u64 * 4, max_buffer)?;
+        let words_bytes = packed.words.len() as u64 * 4;
+        let page_bytes = packed.pool_pages.iter().map(|p| p.len() as u64 * 4);
+        let page_bytes = page_bytes.max().unwrap_or(0);
+        let pool_bytes: u64 = packed.pool_pages.iter().map(|p| p.len() as u64 * 4).sum();
+        let numbers = format!(
+            "pool {} MiB in pages of up to {} MiB, tables {} MiB, the card takes {} MiB a buffer",
+            pool_bytes >> 20,
+            page_bytes >> 20,
+            words_bytes >> 20,
+            max_buffer >> 20
+        );
+        if words_bytes.max(page_bytes) > max_buffer {
+            return Err(trace::too_large(&numbers));
         }
         let (aw, ah, bytes) = &packed.atlas;
         let max_dim = limits.max_texture_dimension_2d;
@@ -219,20 +236,35 @@ impl GpuScene {
         let words_at = packed.section(0)?;
         let box_min = [0, 1, 2].map(|k| words_at[6 + k] as i32);
 
-        let storage = |label: &str, contents: &[u32]| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        // The card may run out of memory: that is caught here instead of ending the program. A
+        // failed buffer cannot be mapped, which is why `create_buffer_init` is not used.
+        let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let storage = |label: &str, contents: &[u32]| -> Result<wgpu::Buffer, String> {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
-                contents: bytemuck::cast_slice(contents),
+                size: contents.len() as u64 * 4,
                 usage: wgpu::BufferUsages::STORAGE,
-            })
+                mapped_at_creation: true,
+            });
+            buffer
+                .get_mapped_range_mut(..)
+                .map_err(|e| format!("cannot fill the {label} buffer: {e}"))?
+                .slice(..)
+                .copy_from_slice(bytemuck::cast_slice(contents));
+            buffer.unmap();
+            Ok(buffer)
         };
-        let words = storage("words", &packed.words);
         // A small buffer stands in for each page the pool does not have.
         let page = |i: usize| match packed.pool_pages.get(i) {
             Some(p) if !p.is_empty() => storage("pool page", p),
             _ => storage("no pool page", &[0; 4]),
         };
-        let pages = [page(0), page(1), page(2), page(3)];
+        let buffers = (|| {
+            Ok::<_, String>((
+                storage("words", &packed.words)?,
+                [page(0)?, page(1)?, page(2)?, page(3)?],
+            ))
+        })();
 
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("atlas"),
@@ -264,12 +296,16 @@ impl GpuScene {
         );
         let atlas = texture.create_view(&wgpu::TextureViewDescriptor::default());
         queue.submit([]);
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| format!("GPU wait failed: {e}"))?;
+        let waited = device.poll(wgpu::PollType::wait_indefinitely());
+        if pollster::block_on(memory.pop()).is_some() {
+            return Err(trace::too_large(&format!("out of memory; {numbers}")));
+        }
+        let (words, pages) = buffers?;
+        waited.map_err(|e| format!("GPU wait failed: {e}"))?;
 
         let started = Instant::now();
-        let pipeline = build_pipeline(&device, "albedo", ALBEDO_WGSL)?;
+        let page_shift = packed.page_shift;
+        let pipeline = build_pipeline(&device, "albedo", ALBEDO_WGSL, page_shift)?;
         let pipeline_ms = started.elapsed().as_secs_f64() * 1000.0;
         Ok(GpuScene {
             device,
@@ -279,6 +315,7 @@ impl GpuScene {
             path_pipeline: std::sync::OnceLock::new(),
             words,
             pages,
+            page_shift,
             atlas,
             box_min,
             emitters: packed.emitters,

@@ -55,3 +55,43 @@ fn the_gpu_albedo_matches_the_cpu() {
     }
     assert!(see_total > 500, "too few see-through pixels: {see_total}");
 }
+
+#[test]
+fn the_page_size_does_not_change_the_image() {
+    let _guard = gpu::test_lock();
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default())
+        .with_column_tints(column_tints());
+    let device = match gpu::Gpu::open(None) {
+        Ok(g) => g,
+        Err(e) if e.contains("no GPU adapter") => {
+            eprintln!("skipped: {e}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let cam = camera([-5.0, 9.0, -5.0], -45.0, 35.0, None);
+    let settings = Settings {
+        samples: 4,
+        seed: 1,
+        threads: None,
+    };
+    let draw = |packed: &trace::Packed| {
+        let on_gpu = gpu::GpuScene::new(&device, packed).unwrap();
+        let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+        let albedo = gpu::render_albedo(&on_gpu, &params).unwrap();
+        let path = trace::PathSettings::default();
+        let path = gpu::render_path(&on_gpu, &params, &settings, &path).unwrap();
+        (albedo.rgb, path.sums)
+    };
+    let whole = draw(&tracer.pack().unwrap());
+    // Pages of one brick cut this small pool into several pages; 18 and 19 are the larger sizes.
+    assert!(tracer.pack_paged(0).unwrap().pool_pages.len() > 1);
+    for shift in [0, 18, 19] {
+        assert!(
+            draw(&tracer.pack_paged(shift).unwrap()) == whole,
+            "pages of 2^{shift}"
+        );
+    }
+}

@@ -21,7 +21,8 @@ pub use colour::{SHOULDER_START, Tone, shoulder};
 pub use emitter::{EMITTER_C, day_factor};
 pub use icon::{Icon, IconLevel, IconTerm, SplitIcon, Vary, make_icon, make_split_icons};
 pub use pack::{
-    BRICKS_PER_PAGE, MAX_BUFFER_BYTES, MAX_PAGES, Packed, Unpacked, page_count, unpack,
+    MAX_BUFFER_BYTES, MAX_PAGE_BYTES, MAX_PAGE_SHIFT, MAX_PAGES, MIN_PAGE_SHIFT, Packed, Unpacked,
+    page_shift, too_large, unpack,
 };
 pub use path::{
     PathOutput, PathSettings, byte_steps, finish_path, render_path, render_path_watched,

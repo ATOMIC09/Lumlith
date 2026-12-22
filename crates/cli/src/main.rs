@@ -30,6 +30,8 @@ mod bench;
 mod columns;
 mod compare;
 mod flatmap;
+mod isocheck;
+mod isoscan;
 mod mapcheck;
 mod maptiles;
 
@@ -48,6 +50,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--margin <n>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--margin <n>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -129,6 +133,15 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --out-dir <dir>       map-check: write a side by side PNG (map, render) of each of the 10 worst columns here
                         map-check renders the area from above (albedo, 16 pixels per block), draws the map
                         of it and prints, per block column, how far the two are apart
+                        iso-scan: per region of 512 x 512 blocks that touches --area (default: all), the
+                        stored bricks that rays looking down at pitch 30 from yaw 45, 135, 225 or 315 can see
+                        iso-check: draws --area (albedo, parallel rays, the four yaws) with all bricks and with
+                        the hidden ones black, and counts the pixels that differ; a ray that meets a block
+                        of the margin before the area is left out and listed apart
+  --margin <n>          iso-scan, iso-check: blocks read around a region or the area, for what rays meet before
+                        they get there (default 32, rounded up to a multiple of 8)
+                        iso-check: --pixels-per-block is 1, 2, 4, 8 or 16 (default 1), --out a folder for
+                        the pictures
   --region <rx> <rz>    columns: scan this region only (default: every region of the dimension); prints the layer
                         counts of the map's columns and a checksum; --probe <x> <z> prints one column's layers
                         render writes a PNG (default out/render.png) and prints its checksum
@@ -276,6 +289,8 @@ struct Options {
     worst: Option<usize>,
     /// `--out-dir` for `map-check`.
     out_dir: Option<PathBuf>,
+    /// `--margin` for `iso-scan` and `iso-check`.
+    margin: Option<u32>,
 }
 
 /// The command a command line is parsed for; it decides which options are allowed.
@@ -294,6 +309,8 @@ enum Command {
     Columns,
     Map,
     MapCheck,
+    IsoScan,
+    IsoCheck,
     Packs,
     Biomes,
     Tints,
@@ -358,6 +375,8 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                         | Command::Columns
                         | Command::Map
                         | Command::MapCheck
+                        | Command::IsoScan
+                        | Command::IsoCheck
                 ) =>
             {
                 (opts.dim, opts.dim_name) = match *iter.next()? {
@@ -370,6 +389,8 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                                 | Command::Columns
                                 | Command::Map
                                 | Command::MapCheck
+                                | Command::IsoScan
+                                | Command::IsoCheck
                         ) =>
                     {
                         (None, "all")
@@ -391,6 +412,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                         | Command::Biomes
                         | Command::Tints
                         | Command::GpuTest
+                        | Command::IsoCheck
                 ) =>
             {
                 opts.out = Some(PathBuf::from(iter.next()?));
@@ -407,6 +429,8 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                         | Command::Columns
                         | Command::Map
                         | Command::MapCheck
+                        | Command::IsoScan
+                        | Command::IsoCheck
                         | Command::Tints
                 ) =>
             {
@@ -493,7 +517,12 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--threads"
                 if matches!(
                     command,
-                    Command::Render | Command::Columns | Command::Map | Command::MapCheck
+                    Command::Render
+                        | Command::Columns
+                        | Command::Map
+                        | Command::MapCheck
+                        | Command::IsoScan
+                        | Command::IsoCheck
                 ) =>
             {
                 opts.threads = Some(iter.next()?.parse().ok()?);
@@ -520,7 +549,9 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--reference" if command == Command::Render => {
                 opts.reference = Some(PathBuf::from(iter.next()?));
             }
-            "--gpu" if matches!(command, Command::Render | Command::Map) => opts.gpu = true,
+            "--gpu" if matches!(command, Command::Render | Command::Map | Command::IsoCheck) => {
+                opts.gpu = true;
+            }
             "--bench" if command == Command::Render => {
                 opts.bench = Some(iter.next()?.to_string());
             }
@@ -543,7 +574,12 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--top" if matches!(command, Command::Columns | Command::Map | Command::MapCheck) => {
                 opts.top = Some(iter.next()?.parse().ok()?);
             }
-            "--area" if matches!(command, Command::Map | Command::MapCheck) => {
+            "--area"
+                if matches!(
+                    command,
+                    Command::Map | Command::MapCheck | Command::IsoScan | Command::IsoCheck
+                ) =>
+            {
                 let mut a = [0i32; 4];
                 for v in &mut a {
                     *v = iter.next()?.parse().ok()?;
@@ -553,7 +589,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--blocks-per-pixel" if command == Command::Map => {
                 opts.blocks_per_pixel = Some(iter.next()?.parse().ok()?);
             }
-            "--pixels-per-block" if command == Command::Map => {
+            "--pixels-per-block" if matches!(command, Command::Map | Command::IsoCheck) => {
                 opts.pixels_per_block = Some(iter.next()?.parse().ok()?);
             }
             "--cache-dir" if command == Command::Map => {
@@ -577,6 +613,9 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             }
             "--out-dir" if command == Command::MapCheck => {
                 opts.out_dir = Some(PathBuf::from(iter.next()?));
+            }
+            "--margin" if matches!(command, Command::IsoScan | Command::IsoCheck) => {
+                opts.margin = Some(iter.next()?.parse().ok()?);
             }
             "--dump" if command == Command::Packs => {
                 opts.dump = Some(iter.next()?.to_string());
@@ -675,6 +714,16 @@ fn main() -> ExitCode {
         ["map-check", rest @ ..] => match parse_options(rest, Command::MapCheck) {
             Some(o) if o.positional.len() == 1 && o.all != o.area.is_some() => {
                 map_check_command(&o.positional[0], &o)
+            }
+            _ => return usage_error(),
+        },
+        ["iso-scan", rest @ ..] => match parse_options(rest, Command::IsoScan) {
+            Some(o) if o.positional.len() == 1 => iso_scan_command(&o.positional[0], &o),
+            _ => return usage_error(),
+        },
+        ["iso-check", rest @ ..] => match parse_options(rest, Command::IsoCheck) {
+            Some(o) if o.positional.len() == 1 && o.area.is_some() => {
+                iso_check_command(&o.positional[0], &o)
             }
             _ => return usage_error(),
         },
@@ -1993,6 +2042,54 @@ fn map_check_command(spec: &str, opts: &Options) -> Result<String, String> {
         (biomes.as_ref().map(|b| b as &dyn BiomeSource), column),
         &request,
     )
+}
+
+/// `--margin` in blocks, rounded up so that bricks stay in step with the regions.
+fn iso_margin(opts: &Options) -> Result<i32, String> {
+    let margin = opts.margin.unwrap_or(32);
+    if margin > 512 {
+        return Err("--margin is at most 512".to_string());
+    }
+    Ok(margin.next_multiple_of(8) as i32)
+}
+
+fn iso_scan_command(spec: &str, opts: &Options) -> Result<String, String> {
+    if opts.threads == Some(0) {
+        return Err("--threads must be at least 1".to_string());
+    }
+    let request = isoscan::Request {
+        dim: opts.dim.unwrap_or(Dimension::Overworld),
+        area: opts.area,
+        margin: iso_margin(opts)?,
+        threads: opts.threads,
+    };
+    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    isoscan::run(opened.source(), packs.stack(), &request)
+}
+
+fn iso_check_command(spec: &str, opts: &Options) -> Result<String, String> {
+    if opts.threads == Some(0) {
+        return Err("--threads must be at least 1".to_string());
+    }
+    let pixels_per_block = opts.pixels_per_block.unwrap_or(1);
+    if ![1, 2, 4, 8, 16].contains(&pixels_per_block) {
+        return Err("--pixels-per-block must be 1, 2, 4, 8 or 16".to_string());
+    }
+    let request = isocheck::Request {
+        dim: opts.dim.unwrap_or(Dimension::Overworld),
+        area: opts.area.ok_or("iso-check needs --area")?,
+        margin: iso_margin(opts)?,
+        pixels_per_block,
+        gpu: opts.gpu,
+        out: opts.out.clone(),
+        threads: opts.threads,
+    };
+    let packs = folders(opts).open_packs().map_err(error_text)?;
+    // Both pictures take the same tints, so the biome does not matter.
+    let tint_colours = packs.load_tints().map_err(error_text)?.colours("plains")?;
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    isocheck::run(opened.source(), packs.stack(), tint_colours, &request)
 }
 
 /// Builds the text printed by `chunkray scene`.

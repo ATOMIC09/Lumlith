@@ -77,7 +77,7 @@ impl GpuScene {
             return Ok(0.0);
         }
         let started = Instant::now();
-        let pipeline = build_pipeline(&self.device, "path", PATH_WGSL)?;
+        let pipeline = build_pipeline(&self.device, "path", PATH_WGSL, self.page_shift)?;
         let _ = self.path_pipeline.set(pipeline);
         Ok(started.elapsed().as_secs_f64() * 1000.0)
     }

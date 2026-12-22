@@ -215,7 +215,7 @@ fn native_options(
     setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
         gpu::choose_from(adapters, adapter.as_deref(), surface)
     }));
-    setup.device_descriptor = Arc::new(|_| gpu::Gpu::descriptor());
+    setup.device_descriptor = Arc::new(gpu::Gpu::descriptor);
     let mut native = eframe::NativeOptions {
         viewport,
         system_font_fallback: true,

@@ -370,6 +370,7 @@ pub fn build_variant(scene: &GpuScene, variant: &Variant) -> Result<wgpu::Comput
         &scene.device,
         variant.name,
         &source_of(variant)?,
+        scene.page_shift,
         variant.checks.runtime(),
     )
 }
