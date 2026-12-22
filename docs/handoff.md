@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-22, M6 T2 done)
+## State (2026-12-22, M6 T3 done)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -93,21 +93,22 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - **M5 is accepted by the user (decision 120).** The app uses the system font.
 - M6 T1 done (decisions 121 to 124): the user picked look A; `docs/design.md` holds its colours, sizes, spacing and the reason for each part. Mockups: `out/m6-mockups/a1.png` to `a3.png` (not committed; `src/gen.py` makes them).
 - M6 T2 done (decision 125): `gpu` on `wgpu` 30.0.2, five images byte-identical, 503 tests pass. The check script `out/m6t2/images.sh <exe> <out dir>` makes the five images in about 20 s; `out/m6t2/base.sums` holds the sums (not committed).
+- M6 T3 done (decision 126): the town is slow mainly because of the loop counter `wgpu` adds to every shader loop; `render --bench counts|times|variants` measures it. Fix proposed as T3b (decision 127).
 - Open for the user, decided on the real app: the zoom text beside minus and plus, and the zoom and place a world opens at (proposed: 1 pixel per block at the spawn point).
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M6 T3, why the big town is slow, measuring only** (`plan.md`). It waits for the user's go; T1 and T2 are done.
+**M6 T3b, the shaders without the loop counter** (`plan.md`, decision 127). It waits for the user's go; T1 to T3 are done.
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M6 tasks), docs/design.md,
-docs/research/m6-app.md, docs/decisions.md (newest: 115 to 125), docs/method.md,
+docs/research/m6-app.md, docs/research/m6-town-speed.md, docs/decisions.md (newest: 115 to 127), docs/method.md,
 docs/architecture.md and docs/brief.md.
 
 State: M0 to M5 are built and accepted. The M6 plan (T1 to T13) is approved. T1 (the
-look, docs/design.md) and T2 (wgpu 30) are done. I give my go for T3 only: measure why
-the big town is slow, show me the table, no fix before I see it.
+look, docs/design.md), T2 (wgpu 30) and T3 (why the town is slow) are done. I give my go
+for T3b only: the shaders without the loop counter.
 
 Wait for my go before each later task.
 
@@ -270,3 +271,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M6 T1 mockups | see `git log` | Look A picked; `docs/design.md`; decisions 121 to 124 |
 | M6 T2 `wgpu` 30 | `e45c731` | five images byte-identical; 503 tests pass; clippy, fmt, deny ok; manifests unchanged |
 | M6 T2 review | see `git log` | Decision 125 |
+| M6 T3 part 1 counts and times | `3d92b0c` | light sums equal; counts the same twice; five images byte-identical |
+| M6 T3 part 2 variants | `d606277`, `156afb2` | no loop counter: town 0.37 to 0.42 of the time, small view 0.62 to 0.73, same sums |
+| M6 T3 review | see `git log` | Decisions 126 and 127, `research/m6-town-speed.md` |
