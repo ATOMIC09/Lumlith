@@ -1,0 +1,305 @@
+//! Work shared by the program's front ends: finding and opening worlds and the game's packs.
+
+use std::fmt;
+use std::path::{Component, Path, PathBuf};
+
+use bedrock::BedrockWorld;
+pub use bedrock::discover::WorldEntry;
+use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
+use bedrock::packs::{PackStack, default_packs_dir};
+use bedrock::snapshot::{default_snapshot_dir, snapshot_world};
+use bedrock::tints::BiomeTints;
+use world::{Dimension, SyntheticWorld, WorldSource};
+
+/// Why finding or opening something failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// No worlds folder was given and the game has none on this machine.
+    NoWorldsFolder,
+    /// No packs folder was given and the game has none on this machine.
+    NoPacksFolder,
+    /// No snapshot folder was given and there is no default one.
+    NoSnapshotFolder,
+    /// The text names no world folder.
+    NotAWorld(String),
+    /// Any other failure, as its text.
+    Other(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::NoWorldsFolder => f.write_str("no game worlds folder found"),
+            Error::NoPacksFolder => f.write_str("no game resource packs folder found"),
+            Error::NoSnapshotFolder => f.write_str("no snapshot folder available"),
+            Error::NotAWorld(spec) => {
+                write!(f, "'{spec}' is not a world folder (no level.dat and db/)")
+            }
+            Error::Other(text) => f.write_str(text),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Wraps the text of a failure from another crate.
+fn other(e: impl fmt::Display) -> Error {
+    Error::Other(e.to_string())
+}
+
+/// Where to look for worlds and packs; `None` means the default folder.
+#[derive(Clone, Debug, Default)]
+pub struct Folders {
+    /// The folder holding world folders.
+    pub worlds_dir: Option<PathBuf>,
+    /// Where snapshot copies of worlds are made.
+    pub snapshot_dir: Option<PathBuf>,
+    /// The game's resource packs folder.
+    pub packs_dir: Option<PathBuf>,
+}
+
+impl Folders {
+    /// The worlds folders to use: the given one, else the game's own.
+    pub fn worlds_dirs(&self) -> Vec<PathBuf> {
+        match &self.worlds_dir {
+            Some(dir) => vec![dir.clone()],
+            None => default_worlds_dirs(),
+        }
+    }
+
+    /// All worlds of all worlds folders, folder by folder.
+    pub fn list_worlds(&self) -> Result<Vec<WorldEntry>, Error> {
+        let dirs = self.worlds_dirs();
+        if dirs.is_empty() {
+            return Err(Error::NoWorldsFolder);
+        }
+        let mut out = Vec::new();
+        for dir in &dirs {
+            out.extend(list_worlds(dir).map_err(other)?);
+        }
+        Ok(out)
+    }
+
+    /// Opens the world named by `spec`: `synthetic:...` or a Bedrock world.
+    ///
+    /// A world inside a worlds folder is copied to the snapshot folder first.
+    pub fn open_world(&self, spec: &str) -> Result<OpenWorld, Error> {
+        if let Some(world) = SyntheticWorld::from_spec(spec) {
+            return Ok(OpenWorld(Kind::Synthetic(world)));
+        }
+        let dirs = self.worlds_dirs();
+        let Some(dir) = find_world_dir(spec, &dirs) else {
+            return Err(Error::NotAWorld(spec.to_string()));
+        };
+        let (open_dir, copied) = if dirs.iter().any(|d| is_inside(&dir, d)) {
+            let root = self
+                .snapshot_dir
+                .clone()
+                .or_else(default_snapshot_dir)
+                .ok_or(Error::NoSnapshotFolder)?;
+            (snapshot_world(&dir, &root).map_err(other)?, true)
+        } else {
+            (dir, false)
+        };
+        let world = BedrockWorld::open(&open_dir).map_err(other)?;
+        Ok(OpenWorld(Kind::Bedrock(Box::new(world), copied)))
+    }
+
+    /// Opens the resource packs.
+    pub fn open_packs(&self) -> Result<Packs, Error> {
+        let dir = self
+            .packs_dir
+            .clone()
+            .or_else(default_packs_dir)
+            .ok_or(Error::NoPacksFolder)?;
+        let stack = PackStack::open(&dir).map_err(other)?;
+        Ok(Packs { dir, stack })
+    }
+}
+
+/// A world opened by [`Folders::open_world`].
+pub struct OpenWorld(Kind);
+
+enum Kind {
+    Synthetic(SyntheticWorld),
+    /// A Bedrock world and whether it was read from a snapshot copy.
+    Bedrock(Box<BedrockWorld>, bool),
+}
+
+impl OpenWorld {
+    /// The world, whatever its kind.
+    pub fn source(&self) -> &dyn WorldSource {
+        match &self.0 {
+            Kind::Synthetic(w) => w,
+            Kind::Bedrock(w, _) => w.as_ref(),
+        }
+    }
+
+    /// The Bedrock world, if it is one.
+    pub fn bedrock(&self) -> Option<&BedrockWorld> {
+        match &self.0 {
+            Kind::Synthetic(_) => None,
+            Kind::Bedrock(w, _) => Some(w),
+        }
+    }
+
+    /// True when the world is read from a snapshot copy.
+    pub fn from_snapshot(&self) -> bool {
+        matches!(self.0, Kind::Bedrock(_, true))
+    }
+}
+
+/// The game's opened resource packs and the folder they came from.
+pub struct Packs {
+    dir: PathBuf,
+    stack: PackStack,
+}
+
+impl Packs {
+    /// The resource packs folder.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// The opened pack stack.
+    pub fn stack(&self) -> &PackStack {
+        &self.stack
+    }
+
+    /// Loads the biome tints.
+    pub fn load_tints(&self) -> Result<BiomeTints, Error> {
+        BiomeTints::load(&self.dir, &self.stack).map_err(other)
+    }
+}
+
+/// True when `dir` looks like a Bedrock world folder.
+fn is_world_dir(dir: &Path) -> bool {
+    dir.join("level.dat").is_file() && dir.join("db").is_dir()
+}
+
+/// Finds the world folder for `spec`: a path, or a folder name in a worlds folder.
+fn find_world_dir(spec: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    let path = Path::new(spec);
+    if is_world_dir(path) {
+        return Some(path.to_path_buf());
+    }
+    // A bare folder name only; never a path that could leave the worlds folder.
+    let mut parts = path.components();
+    let bare = matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none();
+    if !bare {
+        return None;
+    }
+    dirs.iter().map(|d| d.join(path)).find(|p| is_world_dir(p))
+}
+
+/// The name of the world folder, for file names.
+pub fn folder_name(spec: &str) -> String {
+    let path = Path::new(spec);
+    let full = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    full.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("world")
+        .to_string()
+}
+
+/// Lowercase name of a dimension.
+pub fn dimension_name(dim: Dimension) -> &'static str {
+    match dim {
+        Dimension::Overworld => "overworld",
+        Dimension::Nether => "nether",
+        Dimension::End => "end",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A temporary folder, removed when dropped.
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new(tag: &str) -> Temp {
+            let dir =
+                std::env::temp_dir().join(format!("chunkray-project-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Temp(dir)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fake_world(dir: &Path) {
+        std::fs::create_dir_all(dir.join("db")).unwrap();
+        std::fs::write(dir.join("level.dat"), b"x").unwrap();
+    }
+
+    #[test]
+    fn world_folder_needs_level_dat_and_db() {
+        let tmp = Temp::new("isworld");
+        let dir = tmp.0.join("w");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!is_world_dir(&dir));
+        std::fs::write(dir.join("level.dat"), b"x").unwrap();
+        assert!(!is_world_dir(&dir));
+        std::fs::create_dir_all(dir.join("db")).unwrap();
+        assert!(is_world_dir(&dir));
+        std::fs::remove_file(dir.join("level.dat")).unwrap();
+        assert!(!is_world_dir(&dir));
+    }
+
+    #[test]
+    fn bare_name_is_found_in_a_worlds_folder() {
+        let tmp = Temp::new("bare");
+        let name = format!("bare-{}", std::process::id());
+        fake_world(&tmp.0.join(&name));
+        let dirs = [tmp.0.clone()];
+        assert_eq!(find_world_dir(&name, &dirs), Some(tmp.0.join(&name)));
+    }
+
+    #[test]
+    fn relative_spec_stays_in_the_worlds_folder() {
+        let tmp = Temp::new("escape");
+        let name = format!("outside-{}", std::process::id());
+        fake_world(&tmp.0.join(&name));
+        let worlds = tmp.0.join("worlds");
+        std::fs::create_dir_all(&worlds).unwrap();
+        let spec = format!("../{name}");
+        assert_eq!(find_world_dir(&spec, std::slice::from_ref(&worlds)), None);
+        let folders = Folders {
+            worlds_dir: Some(worlds),
+            ..Folders::default()
+        };
+        assert_eq!(
+            folders.open_world(&spec).err(),
+            Some(Error::NotAWorld(spec))
+        );
+    }
+
+    #[test]
+    fn synthetic_world_opens() {
+        let opened = Folders::default().open_world("synthetic:demo").unwrap();
+        assert!(opened.bedrock().is_none());
+        assert!(!opened.from_snapshot());
+        assert!(!opened.source().dimensions().is_empty());
+    }
+
+    #[test]
+    fn errors_name_no_option() {
+        for e in [
+            Error::NoWorldsFolder,
+            Error::NoPacksFolder,
+            Error::NoSnapshotFolder,
+            Error::NotAWorld("x".to_string()),
+            Error::Other("boom".to_string()),
+        ] {
+            let text = e.to_string();
+            assert!(!text.is_empty() && !text.contains("--"), "{text}");
+        }
+    }
+}

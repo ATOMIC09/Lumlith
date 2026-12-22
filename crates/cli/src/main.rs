@@ -1,28 +1,26 @@
 //! The `chunkray` command line.
 
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use bedrock::BedrockWorld;
 use bedrock::atlas;
 use bedrock::attach;
 use bedrock::biomes;
 use bedrock::blockdata;
 use bedrock::census;
-use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
 use bedrock::models;
 use bedrock::neighbours;
-use bedrock::packs::{PackStack, default_packs_dir};
+use bedrock::packs::PackStack;
 use bedrock::scene_cells::BedrockCells;
-use bedrock::snapshot::{default_snapshot_dir, snapshot_world};
-use bedrock::tints::{self, BiomeTints};
+use bedrock::tints;
 use blocks::{Context, Registry};
 use map::BiomeSource;
+use project::{Folders, OpenWorld, Packs, dimension_name, folder_name};
 use scene::{CellModels, RenderBox, Scene};
 use trace::{Camera, PathSettings, Settings, Tracer};
-use world::{BlockState, Chunk, ChunkPos, Dimension, SyntheticWorld, WorldSource};
+use world::{BlockState, Chunk, ChunkPos, Dimension, WorldSource};
 
 mod bench;
 mod column_tints;
@@ -665,104 +663,43 @@ fn usage_error() -> ExitCode {
     ExitCode::FAILURE
 }
 
-/// The worlds folders to use: the given one, else the game's own.
-fn worlds_dirs(opts: &Options) -> Vec<PathBuf> {
-    match &opts.worlds_dir {
-        Some(dir) => vec![dir.clone()],
-        None => default_worlds_dirs(),
+/// The folders the options name.
+fn folders(opts: &Options) -> Folders {
+    Folders {
+        worlds_dir: opts.worlds_dir.clone(),
+        snapshot_dir: opts.snapshot_dir.clone(),
+        packs_dir: opts.packs_dir.clone(),
     }
+}
+
+/// The text of a `project` error, naming the option that helps.
+fn error_text(e: project::Error) -> String {
+    let option = match &e {
+        project::Error::NoWorldsFolder => "--worlds-dir",
+        project::Error::NoPacksFolder => "--packs-dir",
+        project::Error::NoSnapshotFolder => "--snapshot-dir",
+        project::Error::NotAWorld(_) | project::Error::Other(_) => return e.to_string(),
+    };
+    format!("{e}; use {option} <dir>")
 }
 
 /// Builds the text printed by `chunkray worlds`.
 fn worlds(opts: &Options) -> Result<String, String> {
-    let dirs = worlds_dirs(opts);
-    if dirs.is_empty() {
-        return Err("no game worlds folder found; use --worlds-dir <dir>".to_string());
-    }
+    let found = folders(opts).list_worlds().map_err(error_text)?;
+    let count = found.len();
     let mut out = String::new();
-    let mut count = 0;
-    for dir in &dirs {
-        let found = list_worlds(dir).map_err(|e| e.to_string())?;
-        count += found.len();
-        for w in found {
-            out.push_str(&format!(
-                "{}  {}\n",
-                w.folder,
-                w.name.as_deref().unwrap_or("(no name)")
-            ));
-        }
+    for w in found {
+        out.push_str(&format!(
+            "{}  {}\n",
+            w.folder,
+            w.name.as_deref().unwrap_or("(no name)")
+        ));
     }
     out.push_str(&format!(
         "{count} {}\n",
         if count == 1 { "world" } else { "worlds" }
     ));
     Ok(out)
-}
-
-/// True when `dir` looks like a Bedrock world folder.
-fn is_world_dir(dir: &Path) -> bool {
-    dir.join("level.dat").is_file() && dir.join("db").is_dir()
-}
-
-/// A world opened by `open_world`.
-enum OpenWorld {
-    Synthetic(SyntheticWorld),
-    /// A Bedrock world and whether it was read from a snapshot copy.
-    Bedrock(Box<BedrockWorld>, bool),
-}
-
-/// Finds the world folder for `spec`: a path, or a folder name in a worlds folder.
-fn find_world_dir(spec: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
-    let path = Path::new(spec);
-    if is_world_dir(path) {
-        return Some(path.to_path_buf());
-    }
-    // A bare folder name only; never a path that could leave the worlds folder.
-    let mut parts = path.components();
-    let bare = matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none();
-    if !bare {
-        return None;
-    }
-    dirs.iter().map(|d| d.join(path)).find(|p| is_world_dir(p))
-}
-
-/// Opens the world named by `spec`: `synthetic:...` or a Bedrock world.
-///
-/// A world inside a worlds folder is copied to the snapshot folder first.
-fn open_world(spec: &str, opts: &Options) -> Result<OpenWorld, String> {
-    if let Some(world) = SyntheticWorld::from_spec(spec) {
-        return Ok(OpenWorld::Synthetic(world));
-    }
-    let dirs = worlds_dirs(opts);
-    let Some(dir) = find_world_dir(spec, &dirs) else {
-        return Err(format!(
-            "'{spec}' is not a world folder (no level.dat and db/)"
-        ));
-    };
-    let (open_dir, copied) = if dirs.iter().any(|d| is_inside(&dir, d)) {
-        let root = opts
-            .snapshot_dir
-            .clone()
-            .or_else(default_snapshot_dir)
-            .ok_or("no snapshot folder available; use --snapshot-dir <dir>")?;
-        (
-            snapshot_world(&dir, &root).map_err(|e| e.to_string())?,
-            true,
-        )
-    } else {
-        (dir, false)
-    };
-    let world = BedrockWorld::open(&open_dir).map_err(|e| e.to_string())?;
-    Ok(OpenWorld::Bedrock(Box::new(world), copied))
-}
-
-/// Lowercase name of a dimension.
-fn dimension_name(dim: Dimension) -> &'static str {
-    match dim {
-        Dimension::Overworld => "overworld",
-        Dimension::Nether => "nether",
-        Dimension::End => "end",
-    }
 }
 
 /// "1 chunk" or "N chunks".
@@ -776,17 +713,18 @@ fn count_text(n: usize) -> String {
 
 /// Builds the text printed by `chunkray info`.
 fn info(spec: &str, opts: &Options) -> Result<String, String> {
-    let opened = open_world(spec, opts)?;
-    let (world, bedrock): (&dyn WorldSource, Option<&BedrockWorld>) = match &opened {
-        OpenWorld::Synthetic(w) => (w, None),
-        OpenWorld::Bedrock(w, _) => (w.as_ref(), Some(w.as_ref())),
-    };
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let (world, bedrock) = (opened.source(), opened.bedrock());
     let mut out = format!("world  {spec}\n");
-    if let (Some(b), OpenWorld::Bedrock(_, copied)) = (bedrock, &opened) {
+    if let Some(b) = bedrock {
         out.push_str(&format!("name   {}\n", b.level_name().unwrap_or("(none)")));
         out.push_str(&format!(
             "source  {}\n",
-            if *copied { "snapshot copy" } else { "in place" }
+            if opened.from_snapshot() {
+                "snapshot copy"
+            } else {
+                "in place"
+            }
         ));
     }
     let mut total = 0;
@@ -819,21 +757,11 @@ fn info(spec: &str, opts: &Options) -> Result<String, String> {
     Ok(out)
 }
 
-/// The name of the world folder, for file names.
-fn folder_name(spec: &str) -> String {
-    let path = Path::new(spec);
-    let full = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    full.file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("world")
-        .to_string()
-}
-
 /// Builds the text printed by `chunkray census` and writes the state count table.
 fn census_command(spec: &str, opts: &Options) -> Result<String, String> {
     let start = Instant::now();
-    let opened = open_world(spec, opts)?;
-    let OpenWorld::Bedrock(world, copied) = &opened else {
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let Some(world) = opened.bedrock() else {
         return Err("census needs a Bedrock world".to_string());
     };
     let open_time = start.elapsed().as_secs_f64();
@@ -865,7 +793,11 @@ fn census_command(spec: &str, opts: &Options) -> Result<String, String> {
     let mut out = format!("world  {spec}\n");
     out.push_str(&format!(
         "source  {}\n",
-        if *copied { "snapshot copy" } else { "in place" }
+        if opened.from_snapshot() {
+            "snapshot copy"
+        } else {
+            "in place"
+        }
     ));
     out.push_str(&format!("dimensions  {}\n", dim_names.join(", ")));
     out.push_str(&format!(
@@ -903,8 +835,8 @@ fn census_command(spec: &str, opts: &Options) -> Result<String, String> {
 
 /// Builds the text printed by `chunkray biomes` and writes the id table.
 fn biomes_command(spec: &str, opts: &Options) -> Result<String, String> {
-    let opened = open_world(spec, opts)?;
-    let OpenWorld::Bedrock(world, copied) = &opened else {
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let Some(world) = opened.bedrock() else {
         return Err("biomes needs a Bedrock world".to_string());
     };
     let dims = match opts.dim {
@@ -928,7 +860,11 @@ fn biomes_command(spec: &str, opts: &Options) -> Result<String, String> {
     let mut out = format!("world  {spec}\n");
     out.push_str(&format!(
         "source  {}\n",
-        if *copied { "snapshot copy" } else { "in place" }
+        if opened.from_snapshot() {
+            "snapshot copy"
+        } else {
+            "in place"
+        }
     ));
     out.push_str(&format!("dimensions  {}\n", dim_names.join(", ")));
     out.push_str(&format!(
@@ -971,13 +907,8 @@ fn write_file(path: &Path, text: &str) -> Result<(), String> {
 
 /// Builds the text printed by `chunkray tints` and writes the table of all biomes.
 fn tints_command(opts: &Options) -> Result<String, String> {
-    let dir = opts
-        .packs_dir
-        .clone()
-        .or_else(default_packs_dir)
-        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
-    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
-    let all = BiomeTints::load(&dir, &stack).map_err(|e| e.to_string())?;
+    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let all = packs.load_tints().map_err(error_text)?;
     let out_path = opts
         .out
         .clone()
@@ -1007,25 +938,21 @@ fn tints_command(opts: &Options) -> Result<String, String> {
 
 /// Builds the text printed by `chunkray blocks` and writes the texture table.
 fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
-    let opened = open_world(spec, opts)?;
-    let OpenWorld::Bedrock(world, copied) = &opened else {
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let Some(world) = opened.bedrock() else {
         return Err("blocks needs a Bedrock world".to_string());
     };
-    let dir = opts
-        .packs_dir
-        .clone()
-        .or_else(default_packs_dir)
-        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
-    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
+    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let stack = packs.stack();
     let dims = match opts.dim {
         Some(dim) => vec![dim],
         None => world.dimensions(),
     };
     let result = census::run(world, &dims).map_err(|e| e.to_string())?;
-    let rows = blockdata::coverage(&stack, &result);
+    let rows = blockdata::coverage(stack, &result);
     let s = blockdata::summarize(&rows);
     let (model_rows, mut registry) =
-        models::coverage_models(&|name| blockdata::block_entry(&stack, name), &result);
+        models::coverage_models(&|name| blockdata::block_entry(stack, name), &result);
     let ms = models::summarize(&model_rows);
 
     let out_path = opts.out.clone().unwrap_or_else(|| {
@@ -1050,7 +977,7 @@ fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
         .map_err(|e| format!("{}: {e}", blocks_path.display()))?;
     let pair_counts = census::pairs(world, &dims).map_err(|e| e.to_string())?;
     let pair_rows = models::pair_rows_in(
-        &|name| blockdata::block_entry(&stack, name),
+        &|name| blockdata::block_entry(stack, name),
         &pair_counts,
         &mut registry,
     );
@@ -1069,7 +996,7 @@ fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
     // The atlas of every texture the models of the world use.
     let atlas_start = Instant::now();
     let keys = atlas::model_image_keys(&registry);
-    let packed = atlas::build_atlas(&stack, &keys);
+    let packed = atlas::build_atlas(stack, &keys);
     let atlas_time = atlas_start.elapsed();
     let atlas_path =
         PathBuf::from("out").join(format!("atlas-{}-{}.png", folder_name(spec), opts.dim_name));
@@ -1080,7 +1007,11 @@ fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
     let mut out = format!("world  {spec}\n");
     out.push_str(&format!(
         "source  {}\n",
-        if *copied { "snapshot copy" } else { "in place" }
+        if opened.from_snapshot() {
+            "snapshot copy"
+        } else {
+            "in place"
+        }
     ));
     out.push_str(&format!("dimensions  {}\n", dim_names.join(", ")));
     out.push_str(&format!("names  {} non-air\n", s.names));
@@ -1236,16 +1167,12 @@ fn models_text(rows: &[models::StateRow], s: &models::Summary) -> String {
 
 /// Builds the text printed by `chunkray models` and writes the model sheet and its index table.
 fn models_command(spec: &str, opts: &Options) -> Result<String, String> {
-    let opened = open_world(spec, opts)?;
-    let OpenWorld::Bedrock(world, _) = &opened else {
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let Some(world) = opened.bedrock() else {
         return Err("models needs a Bedrock world".to_string());
     };
-    let dir = opts
-        .packs_dir
-        .clone()
-        .or_else(default_packs_dir)
-        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
-    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
+    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let stack = packs.stack();
     let dims = match opts.dim {
         Some(dim) => vec![dim],
         None => world.dimensions(),
@@ -1256,7 +1183,7 @@ fn models_command(spec: &str, opts: &Options) -> Result<String, String> {
         (None, Some(family)) => models::SheetSelection::Family(family.clone()),
         (None, None) => models::SheetSelection::Family("cube".to_string()),
     };
-    let sheet = models::model_sheet(&stack, &result, &selection, opts.limit.unwrap_or(64))?;
+    let sheet = models::model_sheet(stack, &result, &selection, opts.limit.unwrap_or(64))?;
 
     let png_name = format!("out/models-{}.png", selection.label());
     let table_name = format!("out/models-{}.tsv", selection.label());
@@ -1274,8 +1201,8 @@ table  {table_name}
 
 /// Builds the text printed by `chunkray attach`.
 fn attach_command(spec: &str, opts: &Options) -> Result<String, String> {
-    let opened = open_world(spec, opts)?;
-    let OpenWorld::Bedrock(world, _) = &opened else {
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let Some(world) = opened.bedrock() else {
         return Err("attach needs a Bedrock world".to_string());
     };
     let name = opts.name.as_deref().unwrap_or_default();
@@ -1291,8 +1218,8 @@ fn attach_command(spec: &str, opts: &Options) -> Result<String, String> {
 
 /// Builds the text printed by `chunkray neighbours`.
 fn neighbours_command(spec: &str, opts: &Options) -> Result<String, String> {
-    let opened = open_world(spec, opts)?;
-    let OpenWorld::Bedrock(world, _) = &opened else {
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let Some(world) = opened.bedrock() else {
         return Err("neighbours needs a Bedrock world".to_string());
     };
     let dim = opts.dim.unwrap_or(Dimension::Overworld);
@@ -1386,39 +1313,27 @@ fn render_command(spec: &str, opts: &Options) -> Result<String, String> {
         }
     }
     let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
-    let dir = opts
-        .packs_dir
-        .clone()
-        .or_else(default_packs_dir)
-        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
-    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
+    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let stack = packs.stack();
     let biome = opts.biome.as_deref().unwrap_or("plains");
-    let biome_tints = BiomeTints::load(&dir, &stack).map_err(|e| e.to_string())?;
+    let biome_tints = packs.load_tints().map_err(error_text)?;
     let tint_colours = biome_tints.colours(biome)?;
-    let opened = open_world(spec, opts)?;
-    let source: &dyn WorldSource = match &opened {
-        OpenWorld::Synthetic(w) => w,
-        OpenWorld::Bedrock(w, _) => w.as_ref(),
-    };
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let source = opened.source();
 
     let mut registry = Registry::new();
-    let mut cells = BedrockCells::new(&stack, &mut registry);
+    let mut cells = BedrockCells::new(stack, &mut registry);
     let (scene, stats) = scene::build(source, bbox, &mut cells).map_err(|e| e.to_string())?;
     let keys = atlas::model_image_keys(&registry);
-    let packed = atlas::build_atlas(&stack, &keys);
+    let packed = atlas::build_atlas(stack, &keys);
     let mut tracer = Tracer::new(&scene, &registry, &packed.atlas, &tint_colours);
     // Without --biome each column takes its tint from the world's own biomes.
     let mut column_biomes = None;
     if opts.biome.is_none()
-        && let OpenWorld::Bedrock(w, _) = &opened
+        && let Some(w) = opened.bedrock()
     {
-        let (grid, count) = column_tints::column_tints(
-            w.as_ref(),
-            scene.bbox(),
-            &stack,
-            &biome_tints,
-            &tint_colours,
-        )?;
+        let (grid, count) =
+            column_tints::column_tints(w, scene.bbox(), stack, &biome_tints, &tint_colours)?;
         tracer = tracer.with_column_tints(grid);
         column_biomes = Some(count);
     }
@@ -2022,26 +1937,17 @@ fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
 fn icons_command(spec: &str, opts: &Options) -> Result<String, String> {
     let (dim, min, max) = opts.bbox.ok_or("icons needs --box")?;
     let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
-    let dir = opts
-        .packs_dir
-        .clone()
-        .or_else(default_packs_dir)
-        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
-    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
+    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let stack = packs.stack();
     let biome = opts.biome.as_deref().unwrap_or("plains");
-    let tint_colours = BiomeTints::load(&dir, &stack)
-        .map_err(|e| e.to_string())?
-        .colours(biome)?;
-    let opened = open_world(spec, opts)?;
-    let source: &dyn WorldSource = match &opened {
-        OpenWorld::Synthetic(w) => w,
-        OpenWorld::Bedrock(w, _) => w.as_ref(),
-    };
+    let tint_colours = packs.load_tints().map_err(error_text)?.colours(biome)?;
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let source = opened.source();
     let mut registry = Registry::new();
-    let mut cells = BedrockCells::new(&stack, &mut registry);
+    let mut cells = BedrockCells::new(stack, &mut registry);
     let (scene, _) = scene::build(source, bbox, &mut cells).map_err(|e| e.to_string())?;
     let keys = atlas::model_image_keys(&registry);
-    let packed = atlas::build_atlas(&stack, &keys);
+    let packed = atlas::build_atlas(stack, &keys);
 
     let started = Instant::now();
     let icons: Vec<trace::Icon> = scene
@@ -2150,10 +2056,7 @@ checksum  {checksum:016x}
 
 /// The biomes of an opened world, if it has any.
 fn biome_source(opened: &OpenWorld) -> Option<map_models::WorldBiomes<'_>> {
-    match opened {
-        OpenWorld::Synthetic(_) => None,
-        OpenWorld::Bedrock(w, _) => Some(map_models::WorldBiomes(w.as_ref())),
-    }
+    opened.bedrock().map(map_models::WorldBiomes)
 }
 
 /// Where the column scan starts: at `top` when given, else under the roof in the nether and at
@@ -2168,20 +2071,11 @@ fn scan_start(dim: Dimension, top: Option<i32>) -> map::ScanStart {
 
 /// Builds the text printed by `chunkray columns`.
 fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
-    let dir = opts
-        .packs_dir
-        .clone()
-        .or_else(default_packs_dir)
-        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
-    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
-    let tint_colours = BiomeTints::load(&dir, &stack)
-        .map_err(|e| e.to_string())?
-        .colours("plains")?;
-    let opened = open_world(spec, opts)?;
-    let source: &dyn WorldSource = match &opened {
-        OpenWorld::Synthetic(w) => w,
-        OpenWorld::Bedrock(w, _) => w.as_ref(),
-    };
+    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let stack = packs.stack();
+    let tint_colours = packs.load_tints().map_err(error_text)?.colours("plains")?;
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let source = opened.source();
     if opts.threads == Some(0) {
         return Err("--threads must be at least 1".to_string());
     }
@@ -2196,7 +2090,7 @@ fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
     let biomes = biome_source(&opened);
     columns::run(
         source,
-        &stack,
+        stack,
         tint_colours,
         biomes.as_ref().map(|b| b as &dyn BiomeSource),
         &request,
@@ -2205,20 +2099,13 @@ fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
 
 /// Builds the text printed by `chunkray map`.
 fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
-    let dir = opts
-        .packs_dir
-        .clone()
-        .or_else(default_packs_dir)
-        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
-    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
-    let biome_tints = BiomeTints::load(&dir, &stack).map_err(|e| e.to_string())?;
+    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let stack = packs.stack();
+    let biome_tints = packs.load_tints().map_err(error_text)?;
     // Without --biome each column takes its tint from the world's own biomes.
     let tint_colours = biome_tints.colours(opts.biome.as_deref().unwrap_or("plains"))?;
-    let opened = open_world(spec, opts)?;
-    let source: &dyn WorldSource = match &opened {
-        OpenWorld::Synthetic(w) => w,
-        OpenWorld::Bedrock(w, _) => w.as_ref(),
-    };
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let source = opened.source();
     if opts.threads == Some(0) {
         return Err("--threads must be at least 1".to_string());
     }
@@ -2287,7 +2174,7 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
     let per_column = opts.biome.is_none().then_some(&biome_tints);
     flatmap::run(
         source,
-        &stack,
+        stack,
         tint_colours,
         (biomes.as_ref().map(|b| b as &dyn BiomeSource), per_column),
         &request,
@@ -2296,20 +2183,13 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
 
 /// Builds the text printed by `chunkray map-check`.
 fn map_check_command(spec: &str, opts: &Options) -> Result<String, String> {
-    let dir = opts
-        .packs_dir
-        .clone()
-        .or_else(default_packs_dir)
-        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
-    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
-    let biome_tints = BiomeTints::load(&dir, &stack).map_err(|e| e.to_string())?;
+    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let stack = packs.stack();
+    let biome_tints = packs.load_tints().map_err(error_text)?;
     // Without --biome each column takes its tint from the world's own biomes.
     let tint_colours = biome_tints.colours(opts.biome.as_deref().unwrap_or("plains"))?;
-    let opened = open_world(spec, opts)?;
-    let source: &dyn WorldSource = match &opened {
-        OpenWorld::Synthetic(w) => w,
-        OpenWorld::Bedrock(w, _) => w.as_ref(),
-    };
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let source = opened.source();
     if opts.threads == Some(0) {
         return Err("--threads must be at least 1".to_string());
     }
@@ -2331,16 +2211,16 @@ fn map_check_command(spec: &str, opts: &Options) -> Result<String, String> {
         cache_dir: PathBuf::from("out/mapcache").join(folder_name(spec)),
     };
     let biomes = biome_source(&opened);
-    let column = match &opened {
-        OpenWorld::Bedrock(w, _) if opts.biome.is_none() => Some(mapcheck::ColumnTintSource {
-            world: w.as_ref(),
+    let column = match opened.bedrock() {
+        Some(world) if opts.biome.is_none() => Some(mapcheck::ColumnTintSource {
+            world,
             biome_tints: &biome_tints,
         }),
         _ => None,
     };
     mapcheck::run(
         source,
-        &stack,
+        stack,
         tint_colours,
         (biomes.as_ref().map(|b| b as &dyn BiomeSource), column),
         &request,
@@ -2351,20 +2231,13 @@ fn map_check_command(spec: &str, opts: &Options) -> Result<String, String> {
 fn scene_command(spec: &str, opts: &Options) -> Result<String, String> {
     let (dim, min, max) = opts.bbox.ok_or("scene needs --box")?;
     let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
-    let dir = opts
-        .packs_dir
-        .clone()
-        .or_else(default_packs_dir)
-        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
-    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
-    let opened = open_world(spec, opts)?;
-    let source: &dyn WorldSource = match &opened {
-        OpenWorld::Synthetic(w) => w,
-        OpenWorld::Bedrock(w, _) => w.as_ref(),
-    };
+    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let stack = packs.stack();
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let source = opened.source();
 
     let mut registry = Registry::new();
-    let mut cells = BedrockCells::new(&stack, &mut registry);
+    let mut cells = BedrockCells::new(stack, &mut registry);
     let (scene, stats) = scene::build(source, bbox, &mut cells).map_err(|e| e.to_string())?;
 
     let ms = |d: std::time::Duration| format!("{:.1}", d.as_secs_f64() * 1000.0);
@@ -2425,13 +2298,7 @@ checksum {:016x}
         out.push_str(&probe_text(source, &scene, &mut cells, p)?);
     }
     if opts.words {
-        out.push_str(&words_text(
-            &scene,
-            cells.registry(),
-            &stack,
-            &dir,
-            &opened,
-        )?);
+        out.push_str(&words_text(&scene, cells.registry(), &packs, &opened)?);
     }
     Ok(out)
 }
@@ -2441,24 +2308,19 @@ checksum {:016x}
 fn words_text(
     scene: &Scene,
     registry: &Registry,
-    stack: &PackStack,
-    dir: &Path,
+    packs: &Packs,
     opened: &OpenWorld,
 ) -> Result<String, String> {
-    let biome_tints = BiomeTints::load(dir, stack).map_err(|e| e.to_string())?;
+    let stack = packs.stack();
+    let biome_tints = packs.load_tints().map_err(error_text)?;
     let tint_colours = biome_tints.colours("plains")?;
     let keys = atlas::model_image_keys(registry);
     let packed_atlas = atlas::build_atlas(stack, &keys);
     let mut tracer = Tracer::new(scene, registry, &packed_atlas.atlas, &tint_colours);
     // As in a render, each column takes its tint from the world's own biomes.
-    if let OpenWorld::Bedrock(w, _) = opened {
-        let (grid, _) = column_tints::column_tints(
-            w.as_ref(),
-            scene.bbox(),
-            stack,
-            &biome_tints,
-            &tint_colours,
-        )?;
+    if let Some(w) = opened.bedrock() {
+        let (grid, _) =
+            column_tints::column_tints(w, scene.bbox(), stack, &biome_tints, &tint_colours)?;
         tracer = tracer.with_column_tints(grid);
     }
     let started = Instant::now();
@@ -2627,12 +2489,8 @@ fn probe_text(
 
 /// Builds the text printed by `chunkray packs`.
 fn packs_command(opts: &Options) -> Result<String, String> {
-    let dir = opts
-        .packs_dir
-        .clone()
-        .or_else(default_packs_dir)
-        .ok_or("no game resource packs folder found; use --packs-dir <dir>")?;
-    let stack = PackStack::open(&dir).map_err(|e| e.to_string())?;
+    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let stack = packs.stack();
 
     let prefix = "textures/blocks/";
     let (mut png, mut tga, mut nested, mut sets) = (0usize, 0usize, 0usize, 0usize);
@@ -2687,7 +2545,7 @@ fn packs_command(opts: &Options) -> Result<String, String> {
         out.push_str(&format!("error  {key}: {message}\n"));
     }
     if let Some(texture) = &opts.dump {
-        out.push_str(&dump_texture(&stack, texture)?);
+        out.push_str(&dump_texture(stack, texture)?);
     }
     Ok(out)
 }
@@ -2714,4 +2572,30 @@ fn dump_texture(stack: &PackStack, texture: &str) -> Result<String, String> {
         image.height,
         path.display()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_errors_name_their_option() {
+        use project::Error;
+        for (e, text) in [
+            (
+                Error::NoWorldsFolder,
+                "no game worlds folder found; use --worlds-dir <dir>",
+            ),
+            (
+                Error::NoPacksFolder,
+                "no game resource packs folder found; use --packs-dir <dir>",
+            ),
+            (
+                Error::NoSnapshotFolder,
+                "no snapshot folder available; use --snapshot-dir <dir>",
+            ),
+        ] {
+            assert_eq!(error_text(e), text);
+        }
+    }
 }

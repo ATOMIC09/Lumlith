@@ -14,6 +14,7 @@ bedrock = { path = "../bedrock" }
 blocks = { path = "../blocks" }
 gpu = { path = "../gpu" }
 map = { path = "../map" }
+project = { path = "../project" }
 scene = { path = "../scene" }
 trace = { path = "../trace" }
 world = { path = "../world" }
