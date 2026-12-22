@@ -555,6 +555,35 @@ fn accumulate(@builtin(global_invocation_id) id: vec3<u32>) {
     sums[i] = s;
 }
 
+// The sums of `accumulate` for one region, made from its image at n = 1 (512 x 512 in `out`, as
+// `paint` leaves it) for the map tiles. `accumulate` has one invocation per pixel, which composites
+// up to 256 columns one after the other; `paint` spreads them over one invocation each. The bytes
+// are the same: a column's bytes are those `accumulate` adds, its alpha is 0 where `accumulate`
+// skips it, and the columns are added in the same order, row by row, then along x. size.x may
+// reach past the region; those pixels count nothing.
+@compute @workgroup_size(8, 8)
+fn reduce(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= params.size.x || id.y >= params.size.y) {
+        return;
+    }
+    let n = params.mode.x;
+    let side = u32(REGION);
+    var s = vec4<f32>(0.0);
+    for (var z = id.y * n; z < min(id.y * n + n, side); z++) {
+        for (var x = id.x * n; x < min(id.x * n + n, side); x++) {
+            let c = out[z * side + x];
+            if ((c >> 24u) == 0u) {
+                continue;
+            }
+            s.x += to_linear(c & 255u);
+            s.y += to_linear((c >> 8u) & 255u);
+            s.z += to_linear((c >> 16u) & 255u);
+            s.w += 1.0;
+        }
+    }
+    sums[id.y * params.size.x + id.x] = s;
+}
+
 // Canvas::finish_alpha with n > 1 (draw.rs): the mean of the linear sums as bytes; a pixel with no
 // column gets the empty colour and alpha 0.
 @compute @workgroup_size(8, 8)

@@ -640,12 +640,13 @@ pub(crate) fn upload_batch(gpu: &Gpu, scene: &MapScene, members: &[usize]) -> Ba
     }
 }
 
-/// The layout and the four passes of the map shader.
+/// The layout and the passes of the map shader.
 pub(crate) struct Pipelines {
     layout: wgpu::BindGroupLayout,
     pub(crate) init: wgpu::ComputePipeline,
     pub(crate) paint: wgpu::ComputePipeline,
     pub(crate) accumulate: wgpu::ComputePipeline,
+    pub(crate) reduce: wgpu::ComputePipeline,
     pub(crate) finish: wgpu::ComputePipeline,
 }
 
@@ -703,6 +704,7 @@ impl Pipelines {
             init: pipeline("init"),
             paint: pipeline("paint"),
             accumulate: pipeline("accumulate"),
+            reduce: pipeline("reduce"),
             finish: pipeline("finish"),
             layout,
         }

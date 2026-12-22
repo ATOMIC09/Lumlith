@@ -1,5 +1,6 @@
 //! The 2D map as tiles that stay on the GPU: a region is uploaded once and painted into the tile
-//! textures of its place, with the passes of `draw_map`.
+//! textures of its place, with the passes of `draw_map`. Above one block per pixel the region is
+//! drawn at one block per pixel first and then averaged (`reduce` in the shader).
 
 use std::sync::Mutex;
 use std::time::Instant;
@@ -78,6 +79,8 @@ pub struct MapPainter {
     empty: Empty,
     pipelines: Pipelines,
     params: wgpu::Buffer,
+    /// The parameters of the drawing at one block per pixel that comes before an average.
+    block_params: wgpu::Buffer,
     tables: wgpu::Buffer,
     sums: wgpu::Buffer,
     out: wgpu::Buffer,
@@ -89,17 +92,21 @@ impl MapPainter {
     /// A painter on `gpu`; `shade` and `empty` mean what they do in `MapRequest`.
     pub fn new(gpu: &Gpu, shade: Option<ShadeOptions>, empty: Empty) -> MapPainter {
         let device = &gpu.device;
+        let uniform = || {
+            buffer(
+                device,
+                std::mem::size_of::<Params>() as u64,
+                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            )
+        };
         // Sums are used above one block per pixel only, where a region is half a tile at most.
         let sums_pixels = (TILE_PIXELS / 2) * (TILE_PIXELS / 2);
         MapPainter {
             shade,
             empty,
             pipelines: Pipelines::new(device),
-            params: buffer(
-                device,
-                std::mem::size_of::<Params>() as u64,
-                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            ),
+            params: uniform(),
+            block_params: uniform(),
             tables: table_buffer(gpu),
             sums: buffer(device, sums_pixels as u64 * 16, wgpu::BufferUsages::STORAGE),
             out: buffer(
@@ -206,33 +213,53 @@ impl MapPainter {
         self.gpu
             .queue
             .write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
-        let group = self.pipelines.bind(
-            device,
-            [
-                &self.params,
-                &region.batch.regions,
-                &self.tables,
-                &region.batch.cols,
-                &region.batch.layers,
-                &region.looks,
-                &self.sums,
-                &self.out,
-                &region.batch.heights,
-                &region.slopes,
-                &region.biomes,
-            ],
-        );
+        let bind = |params: &wgpu::Buffer| {
+            self.pipelines.bind(
+                device,
+                [
+                    params,
+                    &region.batch.regions,
+                    &self.tables,
+                    &region.batch.cols,
+                    &region.batch.layers,
+                    &region.looks,
+                    &self.sums,
+                    &self.out,
+                    &region.batch.heights,
+                    &region.slopes,
+                    &region.biomes,
+                ],
+            )
+        };
+        let group = bind(&self.params);
+        // Above one block per pixel: the region's columns at one block per pixel, into `out`.
+        let blocks = (n > 1).then(|| {
+            let side = map::REGION_BLOCKS;
+            let params = Params {
+                area: [area[0], area[1], area[0] + side as i32, area[3]],
+                size: [side as u32, side as u32, 0, 1],
+                ..base_params(1, 1, self.empty, self.shade.as_ref(), region.tinted)
+            };
+            self.gpu
+                .queue
+                .write_buffer(&self.block_params, 0, bytemuck::bytes_of(&params));
+            (bind(&self.block_params), side.div_ceil(8) as u32)
+        });
         let groups = (drawn.0.div_ceil(8) as u32, drawn.1.div_ceil(8) as u32);
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_bind_group(0, &group, &[]);
             let pl = &self.pipelines;
-            let passes: &[&wgpu::ComputePipeline] = if n > 1 {
-                &[&pl.init, &pl.accumulate, &pl.finish]
+            // `paint` and `reduce` write every pixel, so only the drawing at n = 1 needs `init`.
+            let passes: &[&wgpu::ComputePipeline] = if let Some((blocks, side)) = &blocks {
+                pass.set_bind_group(0, blocks, &[]);
+                pass.set_pipeline(&pl.paint);
+                pass.dispatch_workgroups(*side, *side, 1);
+                &[&pl.reduce, &pl.finish]
             } else {
                 &[&pl.init, &pl.paint]
             };
+            pass.set_bind_group(0, &group, &[]);
             for pipeline in passes {
                 pass.set_pipeline(pipeline);
                 pass.dispatch_workgroups(groups.0, groups.1, 1);

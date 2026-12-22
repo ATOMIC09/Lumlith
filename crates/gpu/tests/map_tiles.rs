@@ -138,24 +138,34 @@ fn paint_all(
                 })
                 .collect()
         });
+        // The upload's transfer goes with the next submission; it is waited for here, so that no
+        // paint carries it.
+        device.queue.submit([]);
+        device
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
         let keys = keys(level);
         let tiles: Vec<gpu::MapTile> = keys.iter().map(|_| painter.new_tile()).collect();
-        let (mut seconds, mut paints) = (0.0, 0);
+        let (mut seconds, mut paints, mut longest) = (0.0, 0, 0f64);
         for (key, tile) in keys.iter().zip(&tiles).rev() {
             let inside = key.regions();
             for region in held.iter().rev() {
                 let (x, z) = region.position();
                 if inside.contains(&RegionPos { x, z }) {
-                    seconds += painter.paint(region, *key, tile).unwrap();
+                    let taken = painter.paint(region, *key, tile).unwrap();
+                    seconds += taken;
+                    longest = longest.max(taken);
                     paints += 1;
                 }
             }
         }
         println!(
             "{kind:?} shade {} {empty:?} n {:2} p {p:2}: paint {seconds:.4} s in {paints} calls, \
-             upload {upload:.4} s",
+             longest {:.1} ms, upload {upload:.4} s",
             shade.is_some(),
             level.blocks_per_pixel(),
+            longest * 1000.0,
         );
         check(level, &join(&painter, &tiles));
     }
