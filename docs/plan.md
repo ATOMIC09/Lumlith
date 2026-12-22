@@ -313,20 +313,9 @@ Research: [research/m6-app.md](research/m6-app.md). New crates `project` (shared
 
 The M6 proof: from the window alone, open big-town, find a place, drag a box, set the camera, queue a render, and get the same image as the command from the saved scene.
 
-## M7 tasks (proposed 2026-12-23)
+## M7 tasks
 
-The isometric view: the whole world seen at an angle with parallel rays, real blocks, live in the window. Only the visible shell of the world is kept. The trial proved the way; its numbers are the bars (whole overworld scanned in about 34 s, cache 144 MB, 0 holes). Everything is designed and written anew.
-
-0. **S1 faster first look (map).** Measure where the 0.3 s per region go, then fix the largest part. Acceptance: maps byte-identical; the time of a first look at a town view before and after (goal: half).
-1. **M7 T1 design (main session).** `research/m7-iso.md`: what counts as visible, sizes measured on the town, cache form, tasks T2 to T9 made final.
-2. **M7 T2 surface shell.** New crate `iso`: per region the blocks that can be seen from above at an angle, with their open faces; cache per region. Acceptance: whole overworld with time and size; the same bytes twice.
-3. **M7 T3 check before speed.** `chunkray iso-check`: the CPU tracer with parallel rays draws an area from the full world and from the shell, in four directions. Acceptance: 0 holes on 4-chunks and three town areas.
-4. **M7 T4 faces.** Each kept face as a few bytes that point into a table of the models' faces. Acceptance: faces and bytes of the town; expanded faces equal the models.
-5. **M7 T5 GPU drawing.** `chunkray iso`: opaque faces, then water and glass; PNG. Acceptance: 0 holes against the CPU tracer, pixels off counted.
-6. **M7 T6 light and tint.** Sun, shadows, biome tint per column as on the map.
-7. **M7 T7 loading by view.** Regions nearest first on a worker, a memory limit, a far level made from the map's heights.
-8. **M7 T8 window.** Tab Isometric: pan, zoom, turn by quarter turns, dimension, height cut. Acceptance: frame times (bar 16 ms, 95th percentile).
-9. **M7 T9 proof.** The town from four directions, 0 holes, frame times; then the user tries it.
+The isometric view: the whole world seen at an angle with parallel rays, real blocks, live in the window. Design, measurements and the final task list: [research/m7-iso.md](research/m7-iso.md) (decision 155). Only the bricks that can be seen are kept, and our own tracer draws them. S1 (faster first look at the map) is done (decision 154).
 
 ## Later, and leftovers
 
