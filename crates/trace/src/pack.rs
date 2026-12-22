@@ -1,7 +1,8 @@
 //! The tracer's tables as flat `u32` words, for the GPU tracer.
 //!
 //! The GPU reads exactly the numbers the CPU tracer uses, so they are packed once here and the
-//! GPU only uploads the words. Every buffer stays within 128 MiB (`wgpu` default limits).
+//! GPU only uploads the words. The pool is cut into at most 4 pages of `2^page_shift` bricks: 128 MiB
+//! (the default binding limit of `wgpu`) as long as that holds the scene, more for larger scenes.
 //!
 //! All numbers are little-endian `u32` words. `f32` values are stored as their bits; `f64` values
 //! as `f32` bits. A colour `[r, g, b]` is one word `r | g << 8 | b << 16`. Signed values are the
@@ -117,22 +118,28 @@ const SEC_COLUMNS: usize = 5;
 const SEC_EMITTERS: usize = 6;
 const SEC_EMIT_DATA: usize = 7;
 
-/// Bricks in a page of the pool.
-pub const BRICKS_PER_PAGE: usize = 1 << 17;
+/// The smallest page shift: a page of `2^17` bricks is 128 MiB.
+pub const MIN_PAGE_SHIFT: u32 = 17;
+/// The largest page shift: a page of `2^20` bricks is 1 GiB. A page of `2^21` bricks would be
+/// 2 GiB, one byte more than the largest storage binding `wgpu` offers (`2^31 - 1`).
+pub const MAX_PAGE_SHIFT: u32 = 20;
 /// Pages of the pool at most.
 pub const MAX_PAGES: usize = 4;
-/// The largest buffer, in bytes (the default storage buffer binding limit of `wgpu`).
+/// The default storage buffer binding limit of `wgpu`, in bytes.
 pub const MAX_BUFFER_BYTES: usize = 1 << 27;
 const WORDS_PER_BRICK: usize = BRICK_CELLS / 2;
-const PAGE_WORDS: usize = BRICKS_PER_PAGE * WORDS_PER_BRICK;
+/// Bytes of the largest page; no buffer of [`Packed`] is larger.
+pub const MAX_PAGE_BYTES: usize = (WORDS_PER_BRICK * 4) << MAX_PAGE_SHIFT;
 
 /// The tables of a tracer as words; see the module documentation for the layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packed {
     /// The header and the sections.
     pub words: Vec<u32>,
-    /// The brick pool, two cells per word, in pages of `2^17` bricks.
+    /// The brick pool, two cells per word, in pages of `2^page_shift` bricks.
     pub pool_pages: Vec<Vec<u32>>,
+    /// The base 2 logarithm of the bricks in a page.
+    pub page_shift: u32,
     /// Width, height and RGBA8 bytes of level 0 of the atlas.
     pub atlas: (u32, u32, Vec<u8>),
     /// Models packed.
@@ -153,8 +160,9 @@ impl Packed {
 
     /// The scene id of cell `cell` (`(y << 6) | (z << 3) | x`) of stored brick `brick`.
     pub fn pool_cell(&self, brick: usize, cell: usize) -> u16 {
-        let page = &self.pool_pages[brick / BRICKS_PER_PAGE];
-        let word = page[(brick % BRICKS_PER_PAGE) * WORDS_PER_BRICK + cell / 2];
+        let page = &self.pool_pages[brick >> self.page_shift];
+        let in_page = brick & ((1 << self.page_shift) - 1);
+        let word = page[in_page * WORDS_PER_BRICK + cell / 2];
         (word >> (16 * (cell & 1))) as u16
     }
 
@@ -184,25 +192,32 @@ impl Packed {
     }
 }
 
-/// How many pages hold `stored` bricks; an error naming the size when that is more than 4.
-pub fn page_count(stored: usize) -> Result<usize, String> {
-    let pages = stored.div_ceil(BRICKS_PER_PAGE);
-    if pages > MAX_PAGES {
-        let mib = stored as u64 * (BRICK_CELLS as u64 * 2) / (1 << 20);
-        return Err(format!(
-            "the brick pool has {stored} stored bricks ({mib} MiB), which needs {pages} pages of \
-             128 MiB; at most {MAX_PAGES} are allowed"
-        ));
-    }
-    Ok(pages)
+/// The sentence for a scene that is too large for the card, with the numbers behind it.
+pub fn too_large(detail: &str) -> String {
+    format!("This box holds more than the graphics card can take. Make it smaller. ({detail})")
 }
 
-fn check_size(name: &str, bytes: usize) -> Result<(), String> {
-    if bytes > MAX_BUFFER_BYTES {
-        return Err(format!(
-            "{name} is {} MiB, more than the 128 MiB limit",
-            bytes >> 20
-        ));
+/// The smallest page shift from [`MIN_PAGE_SHIFT`] up with which `stored` bricks need at most 4
+/// pages; an error when even the largest page does not do.
+pub fn page_shift(stored: usize) -> Result<u32, String> {
+    (MIN_PAGE_SHIFT..=MAX_PAGE_SHIFT)
+        .find(|&shift| stored.div_ceil(1 << shift) <= MAX_PAGES)
+        .ok_or_else(|| {
+            let mib = stored as u64 * (BRICK_CELLS as u64 * 2) / (1 << 20);
+            too_large(&format!(
+                "{stored} stored bricks, {mib} MiB; at most {MAX_PAGES} pages of {} MiB",
+                MAX_PAGE_BYTES >> 20
+            ))
+        })
+}
+
+fn check_size(name: &str, bytes: usize, limit: usize) -> Result<(), String> {
+    if bytes > limit {
+        return Err(too_large(&format!(
+            "{name} is {} MiB, more than the {} MiB limit",
+            bytes >> 20,
+            limit >> 20
+        )));
     }
     Ok(())
 }
@@ -342,12 +357,21 @@ fn face_code(f: Option<Face>) -> u32 {
 
 impl Tracer<'_> {
     /// Packs the scene, models, atlas, column tints and emitters as words; see the module
-    /// documentation. An error when a buffer would pass 128 MiB or the pool needs more than 4
-    /// pages.
+    /// documentation. The pages are as small as the scene allows (see [`page_shift`]). An error
+    /// when the scene is too large for any card.
     pub fn pack(&self) -> Result<Packed, String> {
+        self.pack_paged(page_shift(self.scene.pool().len() / BRICK_CELLS)?)
+    }
+
+    /// Like [`Tracer::pack`] with pages of `2^shift` bricks, so that tests can compare page sizes.
+    #[doc(hidden)]
+    pub fn pack_paged(&self, shift: u32) -> Result<Packed, String> {
         let scene = self.scene;
         let stored = scene.pool().len() / BRICK_CELLS;
-        let pages = page_count(stored)?;
+        let pages = stored.div_ceil(1 << shift);
+        if shift > MAX_PAGE_SHIFT || pages > MAX_PAGES {
+            return Err(format!("{stored} bricks do not fit pages of 2^{shift}"));
+        }
 
         let mut head = Vec::with_capacity(SCENE_WORDS);
         head.extend(scene.size().map(|s| s as u32));
@@ -428,7 +452,7 @@ impl Tracer<'_> {
             emit_data,
         ];
         let total = HEADER_WORDS + sections.iter().map(Vec::len).sum::<usize>();
-        check_size("the word buffer", total * 4)?;
+        check_size("the word buffer", total * 4, MAX_PAGE_BYTES)?;
         let mut words = Vec::with_capacity(total);
         words.extend([MAGIC, SECTIONS as u32]);
         let mut off = HEADER_WORDS;
@@ -442,7 +466,7 @@ impl Tracer<'_> {
 
         let pool_pages: Vec<Vec<u32>> = scene
             .pool()
-            .chunks(PAGE_WORDS * 2)
+            .chunks(BRICK_CELLS << shift)
             .map(|page| {
                 page.chunks(2)
                     .map(|c| u32::from(c[0]) | u32::from(c[1]) << 16)
@@ -452,10 +476,11 @@ impl Tracer<'_> {
         debug_assert_eq!(pool_pages.len(), pages);
 
         let a: &Atlas = self.atlas;
-        check_size("the atlas", a.levels[0].len())?;
+        check_size("the atlas", a.levels[0].len(), MAX_BUFFER_BYTES)?;
         Ok(Packed {
             words,
             pool_pages,
+            page_shift: shift,
             atlas: (a.width, a.height, a.levels[0].clone()),
             models: self.models.len(),
             parts: sections[SEC_PARTS].len() / PART_WORDS,
@@ -492,14 +517,14 @@ impl Tracer<'_> {
         if u.emitters != self.emitters {
             return Err("the emitters differ".to_string());
         }
-        let expect = page_count(u.stored)?;
+        let expect = u.stored.div_ceil(1 << packed.page_shift);
         if packed.pool_pages.len() != expect {
             return Err("the page count differs".to_string());
         }
         for (page, cells) in packed
             .pool_pages
             .iter()
-            .zip(scene.pool().chunks(PAGE_WORDS * 2))
+            .zip(scene.pool().chunks(BRICK_CELLS << packed.page_shift))
         {
             if page.len() != cells.len() / 2 {
                 return Err("a page has the wrong length".to_string());
@@ -1154,26 +1179,43 @@ mod tests {
     }
 
     #[test]
-    fn page_arithmetic() {
-        assert_eq!(page_count(0), Ok(0));
-        assert_eq!(page_count(1), Ok(1));
-        assert_eq!(page_count(BRICKS_PER_PAGE), Ok(1));
-        assert_eq!(page_count(BRICKS_PER_PAGE + 1), Ok(2));
-        assert_eq!(page_count(257_855), Ok(2));
-        assert_eq!(page_count(4 * BRICKS_PER_PAGE), Ok(4));
-        let e = page_count(4 * BRICKS_PER_PAGE + 1).unwrap_err();
+    fn the_page_size_grows_only_when_needed() {
+        assert_eq!(page_shift(0), Ok(17));
+        assert_eq!(page_shift(4 << 17), Ok(17));
+        assert_eq!(page_shift((4 << 17) + 1), Ok(18));
+        assert_eq!(page_shift(750_775), Ok(18));
+        assert_eq!(page_shift((4 << 19) + 1), Ok(20));
+        assert_eq!(page_shift(4 << 20), Ok(20));
+        let e = page_shift((4 << 20) + 1).unwrap_err();
         assert!(
-            e.contains("524289 stored bricks") && e.contains("512 MiB"),
+            e.contains("Make it smaller") && e.contains("4194305 stored bricks"),
             "{e}"
         );
-        // A page is 128 MiB.
-        assert_eq!(PAGE_WORDS * 4, MAX_BUFFER_BYTES);
+        // The smallest page is the default binding limit.
+        assert_eq!((WORDS_PER_BRICK * 4) << MIN_PAGE_SHIFT, MAX_BUFFER_BYTES);
+    }
+
+    #[test]
+    fn every_page_size_holds_the_same_cells() {
+        let (scene, registry) = scene_and_registry();
+        let atlas = atlas();
+        let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+        let whole = tracer.pack().unwrap();
+        // Pages of one and two bricks cut the pool into several pages.
+        for shift in [0, 1, 18, 19, 20] {
+            let packed = tracer.pack_paged(shift).unwrap();
+            assert_round_trip(&tracer, &packed);
+            assert_eq!(packed.words, whole.words);
+            assert_eq!(packed.pool_pages.concat(), whole.pool_pages.concat());
+            assert_eq!(packed.checksum(), whole.checksum());
+        }
+        assert!(tracer.pack_paged(0).unwrap().pool_pages.len() > 1);
     }
 
     #[test]
     fn a_big_buffer_is_an_error() {
-        assert!(check_size("x", MAX_BUFFER_BYTES).is_ok());
-        let e = check_size("the atlas", MAX_BUFFER_BYTES + 1).unwrap_err();
+        assert!(check_size("x", MAX_BUFFER_BYTES, MAX_BUFFER_BYTES).is_ok());
+        let e = check_size("the atlas", MAX_BUFFER_BYTES + 1, MAX_BUFFER_BYTES).unwrap_err();
         assert!(e.contains("the atlas") && e.contains("128 MiB"), "{e}");
     }
 }
