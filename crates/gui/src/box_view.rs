@@ -2,13 +2,13 @@
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, vec2,
+    self, Align, Color32, CursorIcon, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, vec2,
 };
 
 use crate::fonts::{regular, semibold};
 use crate::render_box::{GRIP, grip_centre, handles, label_places, size_text};
 use crate::status::stroke;
-use crate::theme;
+use crate::{pixels, text, theme};
 
 /// The side of a handle.
 const HANDLE: f32 = 12.0;
@@ -30,7 +30,7 @@ pub fn button(
     let clicked = response.clicked();
     // Shows the mode the click leads to.
     let drawing = drawing != clicked;
-    let (text, fill, font, colour) = if drawing {
+    let (words, fill, font, colour) = if drawing {
         let font = regular(14.0);
         ("Drag on the map", theme::CHOSEN, font, theme::TEXT)
     } else if has_box {
@@ -39,9 +39,15 @@ pub fn button(
         ("Draw box", theme::ACCENT, semibold(14.0), theme::DARK)
     };
     ui.painter().rect_filled(rect, 3.0, fill);
-    ui.painter()
-        .text(rect.center(), Align2::CENTER_CENTER, text, font, colour);
-    drawn.push(text.to_string());
+    text::line(
+        ui.painter(),
+        rect.center(),
+        Align::Center,
+        words,
+        font,
+        colour,
+    );
+    drawn.push(words.to_string());
     clicked
 }
 
@@ -54,19 +60,15 @@ pub fn save_button(
     note: Option<(&str, Color32)>,
     drawn: &mut Vec<String>,
 ) -> (bool, f32) {
-    let text = "Save scene";
+    let words = "Save scene";
     let painter = ui.painter();
-    let galley = painter.layout_no_wrap(text.to_string(), regular(14.0), theme::TEXT);
+    let galley = painter.layout_no_wrap(words.to_string(), regular(14.0), theme::TEXT);
     let size = vec2(galley.size().x.ceil() + 2.0 * 12.0, 32.0);
     let at = Pos2::new(bar.right() - 16.0 - size.x, bar.center().y - size.y / 2.0);
     let rect = Rect::from_min_size(at.round(), size);
     painter.rect_filled(rect, 3.0, theme::BUTTON);
-    painter.galley(
-        (rect.center() - galley.size() / 2.0).round(),
-        galley,
-        theme::TEXT,
-    );
-    drawn.push(text.to_string());
+    text::galley(painter, rect.center(), Align::Center, galley, theme::TEXT);
+    drawn.push(words.to_string());
     let mut end = rect.left() - 16.0;
     if let Some((note, colour)) = note {
         // A long reason stops short of what is left of it.
@@ -75,12 +77,9 @@ pub fn save_button(
         let mut job = LayoutJob::simple_singleline(note.to_string(), regular(14.0), colour);
         job.wrap = TextWrapping::truncate_at_width(room);
         let galley = painter.layout_job(job);
-        let at = Pos2::new(
-            right - galley.size().x,
-            bar.center().y - galley.size().y / 2.0,
-        );
-        end = at.x - 16.0;
-        painter.galley(at.round(), galley, colour);
+        end = right - galley.size().x - 16.0;
+        let at = Pos2::new(right, bar.center().y);
+        text::galley(painter, at, Align::Max, galley, colour);
         drawn.push(note.to_string());
     }
     let response = ui.interact(rect, egui::Id::unique("save scene"), Sense::click());
@@ -103,15 +102,29 @@ pub fn paint(
     if shade {
         darken(painter, area, shape);
     }
+    let ppp = painter.ctx().pixels_per_point();
     if shape.intersects(area) {
         // The dark stroke shows 1 point wide on both sides of the accent one.
-        for (width, colour) in [(4.0, theme::DARK), (2.0, theme::ACCENT)] {
-            painter.rect_stroke(shape, 0.0, Stroke::new(width, colour), StrokeKind::Middle);
-        }
+        let line = pixels::width(ppp, 2.0);
+        let edge = pixels::width(ppp, 1.0);
+        let inner = pixels::rect(ppp, shape.expand(line / 2.0));
+        let outer = inner.expand(edge);
+        painter.rect_stroke(
+            outer,
+            0.0,
+            Stroke::new(line + 2.0 * edge, theme::DARK),
+            StrokeKind::Inside,
+        );
+        painter.rect_stroke(
+            inner,
+            0.0,
+            Stroke::new(line, theme::ACCENT),
+            StrokeKind::Inside,
+        );
         for at in handles(shape) {
-            let handle = Rect::from_center_size(at, Vec2::splat(HANDLE));
+            let handle = pixels::around(ppp, at, Vec2::splat(HANDLE));
             painter.rect_filled(handle, 0.0, theme::DARK);
-            painter.rect_filled(handle.shrink(1.0), 0.0, theme::ACCENT);
+            painter.rect_filled(handle.shrink(edge), 0.0, theme::ACCENT);
         }
     }
     if let Some(at) = grip_centre(shape, area) {
@@ -124,7 +137,13 @@ pub fn paint(
         if let Some(place) = place {
             painter.rect_filled(place, 3.0, theme::DARK);
             drawn.push(galley.text().to_string());
-            painter.galley(place.min + PADDING, galley, theme::ACCENT);
+            text::galley(
+                painter,
+                place.center(),
+                Align::Center,
+                galley,
+                theme::ACCENT,
+            );
         }
     }
 }
@@ -150,7 +169,9 @@ fn darken(painter: &Painter, area: Rect, shape: Rect) {
 
 /// The plate with the four-way arrow.
 fn grip(painter: &Painter, at: Pos2) {
-    let plate = Rect::from_center_size(at, Vec2::splat(GRIP));
+    let ppp = painter.ctx().pixels_per_point();
+    let plate = pixels::around(ppp, at, Vec2::splat(GRIP));
+    let at = plate.center();
     painter.rect_filled(plate, 3.0, theme::GRIP_PLATE);
     for out in [
         vec2(1.0, 0.0),

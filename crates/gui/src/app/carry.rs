@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align2, Color32, FontDefinitions, Id, LayerId, Order, Pos2, Rect, Vec2};
+use eframe::egui::{
+    self, Align, Align2, Color32, FontDefinitions, Id, LayerId, Order, Pos2, Rect, Vec2,
+};
 use project::{Folders, Handover};
 
 use super::{App, Begin, Outcome};
@@ -261,7 +263,8 @@ impl App {
         let bottom = ctx.content_rect().center_bottom() - Vec2::new(0.0, 12.0);
         let plate: Rect = Align2::CENTER_BOTTOM.anchor_size(bottom.round(), size);
         painter.rect_filled(plate, 3.0, Color32::from_black_alpha(160));
-        painter.galley(plate.min + Vec2::new(10.0, 6.0), galley, theme::TEXT);
+        let middle = Pos2::new(plate.min.x + 10.0, plate.center().y);
+        crate::text::galley(&painter, middle, Align::Min, galley, theme::TEXT);
         self.drawn.push(text.clone());
     }
 }

@@ -5,13 +5,13 @@ use std::sync::Arc;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    self, Color32, ColorImage, CursorIcon, FontId, Painter, Pos2, Rect, Sense, Stroke, TextFormat,
-    TextureHandle, TextureOptions, pos2, vec2,
+    self, Align, Color32, ColorImage, CursorIcon, FontId, Painter, Pos2, Rect, Sense, Stroke,
+    TextFormat, TextureHandle, TextureOptions, pos2, vec2,
 };
 use project::{Picture, RenderId, RenderRow, RenderState};
 
 use crate::fonts::{regular, semibold};
-use crate::theme;
+use crate::{pixels, text, theme};
 
 /// The field of a row's picture.
 const PICTURE: egui::Vec2 = vec2(112.0, 63.0);
@@ -167,6 +167,8 @@ impl QueueView {
             let [w, h] = texture.resolution().map(|n| n as f32);
             let scale = (PICTURE.x / w).min(PICTURE.y / h);
             let shown = Rect::from_center_size(field.center(), vec2(w, h) * scale);
+            // A mesh is not put on pixels by itself.
+            let shown = pixels::rect(ui.ctx().pixels_per_point(), shown);
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             ui.painter().image(texture.id(), shown, uv, Color32::WHITE);
         }
@@ -179,8 +181,8 @@ impl QueueView {
             RenderState::Failed(_) => "Failed",
         };
         let name = galley(ui.painter(), title, semibold(14.0), theme::TEXT, room, 1);
-        let at = pos2(x, field.top() + (BUTTON - name.size().y) / 2.0);
-        ui.painter().galley(at.round(), name, theme::TEXT);
+        let at = pos2(x, field.top() + BUTTON / 2.0);
+        text::galley(ui.painter(), at, Align::Min, name, theme::TEXT);
         words.push(title.to_string());
 
         // The buttons, from the right end of the first line.
@@ -313,11 +315,17 @@ fn button(ui: &mut egui::Ui, id: egui::Id, rect: Rect, list: Rect, face: Face) -
         ui.painter().rect_filled(rect, 3.0, theme::BUTTON);
     }
     match face {
-        Face::Icon(icon) => draw_icon(ui.painter(), rect.center() - vec2(8.0, 8.0), icon),
+        Face::Icon(icon) => {
+            let ppp = ui.ctx().pixels_per_point();
+            let at = rect.center() - vec2(8.0, 8.0);
+            let at = pos2(pixels::edge(ppp, at.x), pixels::edge(ppp, at.y));
+            draw_icon(ui.painter(), at, icon);
+        }
         Face::Word(word) => {
-            ui.painter().text(
+            text::line(
+                ui.painter(),
                 rect.center(),
-                egui::Align2::CENTER_CENTER,
+                Align::Center,
                 word,
                 regular(14.0),
                 theme::TEXT,

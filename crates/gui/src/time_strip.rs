@@ -8,7 +8,7 @@ use eframe::egui::{
 use project::{SceneFile, Sun};
 
 use crate::fonts::semibold;
-use crate::theme;
+use crate::{pixels, theme};
 
 /// Height of the bar.
 const BAR: f32 = 24.0;
@@ -88,9 +88,10 @@ pub fn ui(ui: &mut egui::Ui, side: Rect, scene: &SceneFile, drawn: &mut Vec<Stri
     })));
 
     let x = bar.left() + bar.width() * now as f32 / DAY_MINUTES as f32;
-    let handle = Rect::from_center_size(pos2(x.round(), bar.center().y), HANDLE);
+    let ppp = painter.ctx().pixels_per_point();
+    let handle = pixels::around(ppp, pos2(x, bar.center().y), HANDLE);
     painter.rect_filled(handle, 0.0, theme::DARK);
-    painter.rect_filled(handle.shrink(1.0), 0.0, theme::ACCENT);
+    painter.rect_filled(handle.shrink(pixels::width(ppp, 1.0)), 0.0, theme::ACCENT);
     let bottom = around.bottom();
     Strip {
         bottom,

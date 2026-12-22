@@ -3,14 +3,14 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use eframe::egui::{self, Align2, CursorIcon, Rect, Sense, pos2, vec2};
+use eframe::egui::{self, Align, Align2, CursorIcon, Rect, Sense, pos2, vec2};
 use project::{RenderId, RenderQueue, SceneFile};
 
 use crate::box_settings::BoxSettings;
 use crate::fonts::{regular, semibold};
 use crate::output_fields::{OutputFields, estimate};
 use crate::renders::Renders;
-use crate::theme;
+use crate::{text, theme};
 
 /// Said when there is no folder for the renders.
 const NO_FOLDER: &str = "No documents folder was found.";
@@ -72,16 +72,17 @@ pub fn upper(
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    let text = "Add to queue";
+    let words = "Add to queue";
     ui.painter().rect_filled(button, 3.0, theme::ACCENT);
-    ui.painter().text(
+    text::line(
+        ui.painter(),
         button.center(),
-        Align2::CENTER_CENTER,
-        text,
+        Align::Center,
+        words,
         semibold(14.0),
         theme::DARK,
     );
-    drawn.push(text.to_string());
+    drawn.push(words.to_string());
     Upper {
         add: response.clicked(),
         list_top: button.bottom() + 20.0,

@@ -1,8 +1,7 @@
 //! The question asked when the window is closed while renders are not finished.
 
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, Event, Frame, Key, Margin, Rect, Sense, ViewportCommand,
-    vec2,
+    self, Align, Color32, CursorIcon, Event, Frame, Key, Margin, Rect, Sense, ViewportCommand, vec2,
 };
 
 use crate::fonts::{regular, semibold};
@@ -116,8 +115,14 @@ fn button(ui: &mut egui::Ui, rect: Rect, text: &str, main: bool) -> bool {
         (theme::BUTTON, regular(14.0), theme::TEXT)
     };
     ui.painter().rect_filled(rect, 3.0, fill);
-    ui.painter()
-        .text(rect.center(), Align2::CENTER_CENTER, text, font, colour);
+    crate::text::line(
+        ui.painter(),
+        rect.center(),
+        Align::Center,
+        text,
+        font,
+        colour,
+    );
     response.clicked()
 }
 

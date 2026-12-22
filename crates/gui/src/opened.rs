@@ -4,14 +4,14 @@ use std::path::PathBuf;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, FontFamily, FontId, Pos2, Rect, Sense, Stroke, TextFormat,
+    self, Align, Color32, CursorIcon, FontFamily, FontId, Pos2, Rect, Sense, Stroke, TextFormat,
     pos2, vec2,
 };
 
 use crate::fonts::{SEMIBOLD, regular, semibold};
 use crate::opening::{NOT_A_WORLD, ONE_AT_A_TIME, is_world};
-use crate::theme;
 use crate::wall::dashed;
+use crate::{pixels, text, theme};
 
 /// What the top bar of an opened world leaves and tells.
 pub struct WorldScreen {
@@ -26,20 +26,27 @@ pub struct WorldScreen {
 /// The screen of an opened world, but for its name.
 pub fn world_screen(ui: &mut egui::Ui) -> WorldScreen {
     let screen = ui.max_rect();
+    let ppp = ui.ctx().pixels_per_point();
     let button = Rect::from_min_size(screen.min + vec2(8.0, 8.0), vec2(32.0, 32.0));
     let back = ui.interact(button, egui::Id::unique("back"), Sense::click());
 
     let painter = ui.painter();
     painter.rect_filled(screen, 0.0, theme::BACKGROUND);
-    let bar = Rect::from_min_size(screen.min, vec2(screen.width(), theme::BAR_HEIGHT));
+    let height = pixels::edge(ppp, theme::BAR_HEIGHT);
+    let bar = Rect::from_min_size(screen.min, vec2(screen.width(), height));
     painter.rect_filled(bar, 0.0, theme::BAR);
-    let below = Rect::from_min_size(bar.left_bottom(), vec2(bar.width(), 1.0));
+    let line = vec2(bar.width(), pixels::width(ppp, 1.0));
+    let below = Rect::from_min_size(bar.left_bottom(), line);
     painter.rect_filled(below, 0.0, theme::LINE);
     if back.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         painter.rect_filled(button, 3.0, theme::BUTTON);
     }
-    arrow(painter, button.min + vec2(8.0, 8.0));
+    let corner = button.min + vec2(8.0, 8.0);
+    arrow(
+        painter,
+        pos2(pixels::edge(ppp, corner.x), pixels::edge(ppp, corner.y)),
+    );
     WorldScreen {
         back: back.clicked(),
         bar,
@@ -99,8 +106,14 @@ pub fn tabs(
         } else {
             (regular(14.0), theme::QUIET)
         };
-        ui.painter()
-            .text(slot.center(), Align2::CENTER_CENTER, word, font, colour);
+        text::line(
+            ui.painter(),
+            slot.center(),
+            Align::Center,
+            word,
+            font,
+            colour,
+        );
         drawn.push(word.to_string());
     }
     (clicked, room)
@@ -112,8 +125,8 @@ pub fn world_name(ui: &egui::Ui, bar: Rect, name: &str, end: f32, drawn: &mut Ve
     // The back arrow and the room around it.
     let left = bar.left() + 48.0;
     let galley = one_line(painter, name, 15.0, end - left);
-    let at = pos2(left, (bar.center().y - galley.size().y / 2.0).round());
-    painter.galley(at, galley, theme::TEXT);
+    let at = pos2(left, bar.center().y);
+    text::galley(painter, at, Align::Min, galley, theme::TEXT);
     drawn.push(name.to_string());
 }
 
@@ -166,16 +179,16 @@ pub fn held_folders(ui: &egui::Ui, held: &[PathBuf], drawn: &mut Vec<String>) {
     let painter = ui.painter();
     let shade = Color32::from_black_alpha((theme::DROP_SHADE * 255.0).round() as u8);
     painter.rect_filled(screen, 0.0, shade);
+    let line = pixels::width(ui.ctx().pixels_per_point(), 1.0);
     dashed(
         painter,
         screen.shrink(16.0),
-        Stroke::new(1.0, theme::ACCENT),
+        Stroke::new(line, theme::ACCENT),
     );
-    let text = held_text(held);
-    let galley = one_line(painter, &text, 28.0, screen.width() - 64.0);
-    let at = screen.center() - galley.size() / 2.0;
-    painter.galley(at.round(), galley, theme::TEXT);
-    drawn.push(text);
+    let words = held_text(held);
+    let galley = one_line(painter, &words, 28.0, screen.width() - 64.0);
+    text::galley(painter, screen.center(), Align::Center, galley, theme::TEXT);
+    drawn.push(words);
 }
 
 #[cfg(test)]

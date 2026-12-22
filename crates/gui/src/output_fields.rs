@@ -1,11 +1,10 @@
 //! The image size and samples in the preview's column, and how long a render will take.
 
-use eframe::egui::{self, Align2, Rect, pos2, vec2};
+use eframe::egui::{self, Align, Rect, pos2, vec2};
 
 use crate::box_settings::BoxSettings;
 use crate::fonts::regular;
-use crate::number_field;
-use crate::theme;
+use crate::{number_field, text, theme};
 
 /// The least and most pixels of a side of the picture.
 const SIDES: (u64, u64) = (16, 8192);
@@ -95,18 +94,20 @@ impl OutputFields {
         let count = field(left + LABEL, second);
         let painter = ui.painter();
         for (label, rect) in [("Size", width), ("Samples", count)] {
-            painter.text(
+            text::line(
+                painter,
                 pos2(left, rect.center().y),
-                Align2::LEFT_CENTER,
+                Align::Min,
                 label,
                 regular(14.0),
                 theme::QUIET,
             );
             drawn.push(label.to_string());
         }
-        painter.text(
+        text::line(
+            painter,
             pos2((width.right() + height.left()) / 2.0, width.center().y),
-            Align2::CENTER_CENTER,
+            Align::Center,
             "x",
             regular(14.0),
             theme::QUIET,

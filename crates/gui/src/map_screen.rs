@@ -27,8 +27,8 @@ use crate::render_box::{Boxes, RenderBox};
 use crate::renders::Renders;
 use crate::save::Saved;
 use crate::shelf::{Place, Shelf, Tops};
-use crate::theme;
 use crate::view::MapView;
+use crate::{pixels, theme};
 
 mod places;
 mod side;
@@ -375,7 +375,7 @@ impl MapScreen {
     ) -> bool {
         let ctx = ui.ctx().clone();
         let ppp = ctx.pixels_per_point();
-        let areas = Areas::of(below);
+        let areas = Areas::of(below, ppp);
         let area = areas.main;
         areas.paint(ui.painter());
         self.name_end = None;
@@ -552,10 +552,9 @@ impl MapScreen {
             self.progress.peak = self.progress.peak.max(missing.unwrap_or(0));
             if now - since > PROGRESS_AFTER {
                 let width = bar.width() * share(missing, self.progress.peak);
-                let line = Rect::from_min_size(
-                    bar.left_bottom() - vec2(0.0, theme::PROGRESS_HEIGHT),
-                    vec2(width, theme::PROGRESS_HEIGHT),
-                );
+                let high = pixels::width(ppp, theme::PROGRESS_HEIGHT);
+                let line =
+                    Rect::from_min_size(bar.left_bottom() - vec2(0.0, high), vec2(width, high));
                 ui.painter().rect_filled(line, 0.0, theme::ACCENT);
             } else {
                 ctx.request_repaint_after_secs((PROGRESS_AFTER - (now - since)) as f32 + 0.01);

@@ -20,8 +20,8 @@ use crate::output_fields::OutputFields;
 use crate::preview_column::{self, Aside};
 use crate::preview_parts::{Plate, flown, status};
 use crate::preview_worker::{Message, Mode, PreviewWorker, Want};
-use crate::theme;
 use crate::time_strip;
+use crate::{pixels, theme};
 
 /// The most samples the preview itself goes to.
 const MOST_SAMPLES: u32 = 1024;
@@ -397,9 +397,10 @@ impl PreviewScreen {
             drawn.push(LOADING.to_string());
             let share = self.job.share();
             if share > 0.0 {
+                let high = pixels::width(ppp, theme::PROGRESS_HEIGHT);
                 let line = Rect::from_min_size(
-                    bar.left_bottom() - vec2(0.0, theme::PROGRESS_HEIGHT),
-                    vec2(bar.width() * share, theme::PROGRESS_HEIGHT),
+                    bar.left_bottom() - vec2(0.0, high),
+                    vec2(bar.width() * share, high),
                 );
                 ui.painter().rect_filled(line, 0.0, theme::ACCENT);
             }

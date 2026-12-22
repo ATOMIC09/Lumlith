@@ -4,19 +4,21 @@
 use eframe::egui::text::CCursorRange;
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{
-    self, Align2, CursorIcon, Frame, Key, Margin, Rect, Sense, Stroke, StrokeKind, TextEdit,
+    self, Align, Align2, CursorIcon, Frame, Key, Margin, Rect, Sense, Stroke, StrokeKind, TextEdit,
+    vec2,
 };
 
 use crate::fonts::semibold;
-use crate::theme;
+use crate::{pixels, theme};
 
 /// The background and border of a field.
 pub fn frame(painter: &egui::Painter, rect: Rect) {
+    let ppp = painter.ctx().pixels_per_point();
     painter.rect(
-        rect,
+        pixels::rect(ppp, rect),
         3.0,
         theme::BACKGROUND,
-        Stroke::new(1.0, theme::BORDER),
+        Stroke::new(pixels::width(ppp, 1.0), theme::BORDER),
         StrokeKind::Inside,
     );
 }
@@ -29,9 +31,10 @@ pub fn shown(
     text: String,
     drawn: &mut Vec<String>,
 ) -> bool {
-    ui.painter().text(
+    crate::text::line(
+        ui.painter(),
         rect.center(),
-        Align2::CENTER_CENTER,
+        Align::Center,
         &text,
         semibold(14.0),
         theme::TEXT,
@@ -62,8 +65,9 @@ pub fn edited(
         state.store(&ctx, id);
         ctx.memory_mut(|m| m.request_focus(id));
     }
+    let down = crate::text::shift(ui.painter(), semibold(14.0));
     let response = ui.put(
-        rect.shrink(2.0),
+        rect.shrink(2.0).translate(vec2(0.0, down)),
         TextEdit::singleline(text)
             .id(id)
             .frame(Frame::NONE)

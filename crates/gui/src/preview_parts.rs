@@ -1,9 +1,9 @@
 //! What the preview writes: the plate on the picture and the status bar.
 
-use eframe::egui::{self, Align2, Color32, CursorIcon, Rect, Sense, pos2, vec2};
+use eframe::egui::{self, Align, Color32, CursorIcon, Rect, Sense, pos2, vec2};
 
 use crate::fonts::{regular, semibold};
-use crate::theme;
+use crate::{text, theme};
 
 /// How to move, until a movement key was pressed once.
 const HINT: &str = "Drag to look, W A S D to move, Space and Shift for up and down";
@@ -26,7 +26,7 @@ pub struct Plate {
 impl Plate {
     /// Paints the plate on `picture`, if there is something to say.
     pub fn paint(&self, ui: &egui::Ui, picture: Rect, drawn: &mut Vec<String>) {
-        let text = if self.now < self.until {
+        let words = if self.now < self.until {
             ui.ctx()
                 .request_repaint_after_secs((self.until - self.now) as f32 + 0.01);
             speed_text(self.speed)
@@ -36,7 +36,7 @@ impl Plate {
             return;
         };
         let painter = ui.painter().with_clip_rect(picture);
-        let galley = painter.layout_no_wrap(text.clone(), regular(14.0), theme::TEXT);
+        let galley = painter.layout_no_wrap(words.clone(), regular(14.0), theme::TEXT);
         let size = galley.size() + vec2(20.0, 12.0);
         let min = pos2(
             picture.center().x - size.x / 2.0,
@@ -44,8 +44,9 @@ impl Plate {
         );
         let plate = Rect::from_min_size(min.round(), size);
         painter.rect_filled(plate, 3.0, Color32::from_black_alpha(160));
-        painter.galley(plate.min + vec2(10.0, 6.0), galley, theme::TEXT);
-        drawn.push(text);
+        let middle = pos2(plate.min.x + 10.0, plate.center().y);
+        text::galley(&painter, middle, Align::Min, galley, theme::TEXT);
+        drawn.push(words);
     }
 }
 
@@ -63,22 +64,31 @@ pub fn status(
     let painter = ui.painter();
     let left = pos2(bar.left() + 16.0, middle);
     if paused {
-        let text = "Paused while a render runs";
-        painter.text(left, Align2::LEFT_CENTER, text, regular(14.0), theme::QUIET);
-        drawn.push(text.to_string());
+        let words = "Paused while a render runs";
+        text::line(
+            painter,
+            left,
+            Align::Min,
+            words,
+            regular(14.0),
+            theme::QUIET,
+        );
+        drawn.push(words.to_string());
     } else {
         // Fewer may be asked for than the picture has already.
         let value = format!("{} of {goal}", samples.min(goal));
-        let name = painter.text(
+        let name = text::line(
+            painter,
             left,
-            Align2::LEFT_CENTER,
+            Align::Min,
             "Samples",
             regular(14.0),
             theme::QUIET,
         );
-        painter.text(
+        text::line(
+            painter,
             pos2(name.right() + 8.0, middle),
-            Align2::LEFT_CENTER,
+            Align::Min,
             &value,
             semibold(14.0),
             theme::TEXT,
@@ -88,8 +98,8 @@ pub fn status(
     if !moved {
         return false;
     }
-    let text = "Show whole box";
-    let galley = painter.layout_no_wrap(text.to_string(), regular(14.0), theme::TEXT);
+    let words = "Show whole box";
+    let galley = painter.layout_no_wrap(words.to_string(), regular(14.0), theme::TEXT);
     let size = vec2(galley.size().x.ceil() + 16.0, 28.0);
     let min = pos2(bar.right() - 8.0 - size.x, middle - size.y / 2.0);
     let rect = Rect::from_min_size(min.round(), size);
@@ -99,9 +109,8 @@ pub fn status(
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         painter.rect_filled(rect, 3.0, theme::BUTTON);
     }
-    let at = (rect.center() - galley.size() / 2.0).round();
-    painter.galley(at, galley, theme::TEXT);
-    drawn.push(text.to_string());
+    text::galley(painter, rect.center(), Align::Center, galley, theme::TEXT);
+    drawn.push(words.to_string());
     response.clicked()
 }
 

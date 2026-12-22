@@ -1,8 +1,8 @@
 //! The parts of an opened world's screen below the top bar.
 
-use eframe::egui::{self, Pos2, Rect, pos2};
+use eframe::egui::{self, Align, Pos2, Rect, pos2};
 
-use crate::theme;
+use crate::{pixels, theme};
 
 /// The parts of the screen below the top bar.
 pub struct Areas {
@@ -15,14 +15,15 @@ pub struct Areas {
 }
 
 impl Areas {
-    /// Divides the room below the top bar.
-    pub fn of(below: Rect) -> Areas {
-        let side_left = below.right() - theme::SIDE_WIDTH;
-        let status_top = below.bottom() - theme::STATUS_HEIGHT;
+    /// Divides the room below the top bar, on whole pixels.
+    pub fn of(below: Rect, ppp: f32) -> Areas {
+        let side_left = pixels::edge(ppp, below.right() - theme::SIDE_WIDTH);
+        let status_top = pixels::edge(ppp, below.bottom() - theme::STATUS_HEIGHT);
         // A line of 1 lies between areas.
-        let left_right = side_left - 1.0;
+        let line = pixels::width(ppp, 1.0);
+        let left_right = side_left - line;
         Areas {
-            main: Rect::from_min_max(below.min, pos2(left_right, status_top - 1.0)),
+            main: Rect::from_min_max(below.min, pos2(left_right, status_top - line)),
             status: Rect::from_min_max(
                 pos2(below.left(), status_top),
                 pos2(left_right, below.bottom()),
@@ -54,6 +55,6 @@ pub fn message(ui: &egui::Ui, area: Rect, text: &str, colour: egui::Color32) {
         colour,
         (area.width() - 64.0).max(0.0),
     );
-    let at: Pos2 = area.center() - galley.size() / 2.0;
-    painter.galley(at.round(), galley, colour);
+    let at: Pos2 = pos2(area.center().x - galley.size().x / 2.0, area.center().y);
+    crate::text::galley(painter, at, Align::Min, galley, colour);
 }

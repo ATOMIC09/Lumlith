@@ -1,10 +1,10 @@
 //! The status bar under the map: the block under the pointer, the length bar and zoom.
 
-use eframe::egui::{self, Align2, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, pos2, vec2};
+use eframe::egui::{self, Align, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use map::MapLevel;
 
 use crate::fonts::{regular, semibold};
-use crate::theme;
+use crate::{pixels, text, theme};
 
 /// Physical pixels of the length bar.
 const LENGTH: f32 = 128.0;
@@ -79,16 +79,18 @@ pub fn status(
             };
             let left = rect.left() + 16.0 + SLOT * i as f32;
             let painter = ui.painter();
-            painter.text(
+            text::line(
+                painter,
                 pos2(left, middle),
-                Align2::LEFT_CENTER,
+                Align::Min,
                 name,
                 regular(14.0),
                 theme::QUIET,
             );
-            painter.text(
+            text::line(
+                painter,
                 pos2(left + 16.0, middle),
-                Align2::LEFT_CENTER,
+                Align::Min,
                 value,
                 semibold(14.0),
                 theme::TEXT,
@@ -121,19 +123,21 @@ pub fn status(
         let painter = ui.painter();
         let bar = |min: Pos2, size| Rect::from_min_size(min, size);
         painter.rect_filled(bar(pos2(start, y), vec2(length, thick)), 0.0, theme::TEXT);
+        let reach = pixels::width(ppp, 4.0);
         for x in [start, start + length - thick] {
-            let tick = bar(pos2(x, y - 4.0), vec2(thick, 8.0 + thick));
+            let tick = bar(pos2(x, y - reach), vec2(thick, 2.0 * reach + thick));
             painter.rect_filled(tick, 0.0, theme::TEXT);
         }
-        let text = length_text(level);
-        painter.text(
+        let words = length_text(level);
+        text::line(
+            painter,
             pos2(start - 8.0, middle),
-            Align2::RIGHT_CENTER,
-            &text,
+            Align::Max,
+            &words,
             regular(14.0),
             theme::TEXT,
         );
-        drawn.push(text);
+        drawn.push(words);
     }
 
     let minus = button(rect.left() + places.minus);
@@ -155,7 +159,11 @@ fn zoom_button(ui: &mut egui::Ui, rect: Rect, name: &str, enabled: bool) -> bool
         painter.rect_filled(rect, 3.0, theme::BUTTON);
     }
     let colour = if enabled { theme::QUIET } else { theme::LINE };
-    let centre = rect.center();
+    let ppp = ui.ctx().pixels_per_point();
+    let centre = pos2(
+        pixels::edge(ppp, rect.center().x),
+        pixels::edge(ppp, rect.center().y),
+    );
     stroke(
         painter,
         centre - vec2(6.0, 0.0),
