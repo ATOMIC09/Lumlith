@@ -17,6 +17,8 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--margin <n>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--margin <n>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -98,6 +100,15 @@ const USAGE: &str = "usage: chunkray worlds [--worlds-dir <dir>]
   --out-dir <dir>       map-check: write a side by side PNG (map, render) of each of the 10 worst columns here
                         map-check renders the area from above (albedo, 16 pixels per block), draws the map
                         of it and prints, per block column, how far the two are apart
+                        iso-scan: per region of 512 x 512 blocks that touches --area (default: all), the
+                        stored bricks that rays looking down at pitch 30 from yaw 45, 135, 225 or 315 can see
+                        iso-check: draws --area (albedo, parallel rays, the four yaws) with all bricks and with
+                        the hidden ones black, and counts the pixels that differ; a ray that meets a block
+                        of the margin before the area is left out and listed apart
+  --margin <n>          iso-scan, iso-check: blocks read around a region or the area, for what rays meet before
+                        they get there (default 32, rounded up to a multiple of 8)
+                        iso-check: --pixels-per-block is 1, 2, 4, 8 or 16 (default 1), --out a folder for
+                        the pictures
   --region <rx> <rz>    columns: scan this region only (default: every region of the dimension); prints the layer
                         counts of the map's columns and a checksum; --probe <x> <z> prints one column's layers
                         render writes a PNG (default out/render.png) and prints its checksum
