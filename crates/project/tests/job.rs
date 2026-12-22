@@ -126,10 +126,21 @@ fn a_job_cancelled_before_it_starts_writes_nothing() {
     assert!(dir.is_empty());
 }
 
+/// What cancelling a running job showed.
+struct Cancelled {
+    /// Progress right after the cancel.
+    at_cancel: u64,
+    /// Progress once the job had returned.
+    at_end: u64,
+    total: u64,
+    /// From the cancel to the job's return.
+    took: Duration,
+}
+
 /// Cancels `job` from this thread once it has made progress.
-fn cancel_while_rendering(loaded: &LoadedScene, job: &RenderJob) {
+fn cancel_while_rendering(loaded: &LoadedScene, job: &RenderJob) -> Cancelled {
     let state = JobState::default();
-    std::thread::scope(|s| {
+    let (at_cancel, took) = std::thread::scope(|s| {
         let running = s.spawn(|| job.run(loaded, &state));
         while !(state.stage() == Stage::Rendering && state.progress().0 > 0) {
             assert!(!running.is_finished(), "the job ended before any progress");
@@ -137,9 +148,17 @@ fn cancel_while_rendering(loaded: &LoadedScene, job: &RenderJob) {
         }
         let cancelled = Instant::now();
         state.cancel();
+        let at_cancel = state.progress().0;
         assert!(running.join().unwrap().unwrap().is_none());
-        assert!(cancelled.elapsed() < Duration::from_secs(2));
+        (at_cancel, cancelled.elapsed())
     });
+    let (at_end, total) = state.progress();
+    Cancelled {
+        at_cancel,
+        at_end,
+        total,
+        took,
+    }
 }
 
 #[test]
@@ -148,7 +167,9 @@ fn a_cpu_job_cancelled_while_rendering_writes_nothing() {
         return;
     };
     let dir = Temp::new("cpu");
-    cancel_while_rendering(&loaded.unwrap(), &job(&dir, Device::Cpu, (64, 256), 4000));
+    let c = cancel_while_rendering(&loaded.unwrap(), &job(&dir, Device::Cpu, (64, 256), 4000));
+    assert!(c.at_end < c.total);
+    assert!(c.took < Duration::from_secs(2), "took {:?}", c.took);
     assert!(dir.is_empty());
 }
 
@@ -168,6 +189,17 @@ fn a_gpu_job_cancelled_while_rendering_writes_nothing() {
     };
     let dir = Temp::new("gpu");
     let device = Device::Gpu { adapter: None };
-    cancel_while_rendering(&loaded.unwrap(), &job(&dir, device, (64, 64), 1_000_000));
+    let c = cancel_while_rendering(&loaded.unwrap(), &job(&dir, device, (64, 64), 1_000_000));
+    // At most the batch in flight still ends. A batch has at most twice the samples of the one
+    // before it, so it cannot more than triple the progress; further batches would.
+    assert!(
+        c.at_end <= 3 * c.at_cancel,
+        "{} then {}",
+        c.at_cancel,
+        c.at_end
+    );
+    // Only against a hang: closing the device is the driver's work, which takes seconds when
+    // other programs keep every processor thread busy.
+    assert!(c.took < Duration::from_secs(30), "took {:?}", c.took);
     assert!(dir.is_empty());
 }
