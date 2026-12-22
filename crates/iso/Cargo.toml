@@ -7,5 +7,6 @@ publish.workspace = true
 
 [dependencies]
 blocks = { path = "../blocks" }
+map = { path = "../map" }
 scene = { path = "../scene" }
 world = { path = "../world" }

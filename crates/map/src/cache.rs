@@ -1,5 +1,7 @@
 //! The region cache: one file per scanned region, so that a second run reads instead of scans.
 //!
+//! The container ([`seal`], [`open`], [`write_atomic`]) and [`Reader`] serve other caches too.
+//!
 //! File: the magic, the format version, the world's stamp, the length and checksum of the
 //! payload, then the payload, compressed. A file that does not fit (other magic, version or
 //! stamp or start rule, a bad checksum, anything that does not parse) is refused and the region is scanned
@@ -36,7 +38,7 @@ fn fnv(bytes: &[u8]) -> u64 {
 }
 
 /// Appends `v` as a base-128 varint.
-fn put_varint(out: &mut Vec<u8>, mut v: u64) {
+pub fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push((v as u8 & 0x7f) | 0x80);
         v >>= 7;
@@ -54,7 +56,8 @@ fn put_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(s.as_bytes());
 }
 
-fn put_state(out: &mut Vec<u8>, s: &BlockState) {
+/// Appends a block state, as [`Reader::state`] reads it.
+pub fn put_state(out: &mut Vec<u8>, s: &BlockState) {
     put_str(out, &s.name);
     out.extend_from_slice(&(s.properties.len() as u32).to_le_bytes());
     for (name, value) in &s.properties {
@@ -152,15 +155,23 @@ fn start_bytes(start: ScanStart) -> [u8; 5] {
     out
 }
 
-/// The bytes of the cache file of `r` for a world with `stamp`, scanned with `start`.
-pub fn encode(r: &RegionColumns, stamp: &[u8], start: ScanStart) -> Vec<u8> {
-    let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
-    z.write_all(&payload(r)).expect("writing to memory");
+/// A cache file: `magic`, `version`, the `tag` of the scan's rule, the world's `stamp`, then the
+/// length, checksum and compressed bytes of `payload`.
+pub fn seal(
+    magic: &[u8; 6],
+    version: u32,
+    tag: &[u8],
+    stamp: &[u8],
+    payload: &[u8],
+    level: u32,
+) -> Vec<u8> {
+    let mut z = ZlibEncoder::new(Vec::new(), Compression::new(level));
+    z.write_all(payload).expect("writing to memory");
     let packed = z.finish().expect("writing to memory");
-    let mut out = Vec::with_capacity(packed.len() + stamp.len() + 40);
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
-    out.extend_from_slice(&start_bytes(start));
+    let mut out = Vec::with_capacity(packed.len() + tag.len() + stamp.len() + 40);
+    out.extend_from_slice(magic);
+    out.extend_from_slice(&version.to_le_bytes());
+    out.extend_from_slice(tag);
     out.extend_from_slice(&(stamp.len() as u32).to_le_bytes());
     out.extend_from_slice(stamp);
     out.extend_from_slice(&(packed.len() as u64).to_le_bytes());
@@ -169,8 +180,71 @@ pub fn encode(r: &RegionColumns, stamp: &[u8], start: ScanStart) -> Vec<u8> {
     out
 }
 
+/// The payload of a file made by [`seal`]; an error says why the file was refused.
+pub fn open(
+    bytes: &[u8],
+    magic: &[u8; 6],
+    version: u32,
+    tag: &[u8],
+    stamp: &[u8],
+) -> Result<Vec<u8>, String> {
+    let mut head = Reader::new(bytes);
+    if head.take(magic.len())? != magic {
+        return Err("not a cache file".to_string());
+    }
+    if head.u32()? != version {
+        return Err("another format version".to_string());
+    }
+    if head.take(tag.len())? != tag {
+        return Err("another start rule".to_string());
+    }
+    let n = head.u32()? as usize;
+    if head.take(n)? != stamp {
+        return Err("another world stamp".to_string());
+    }
+    let len = head.u64()?;
+    let sum = head.u64()?;
+    let packed = &bytes[head.at..];
+    if packed.len() as u64 != len {
+        return Err("wrong payload length".to_string());
+    }
+    if fnv(packed) != sum {
+        return Err("bad checksum".to_string());
+    }
+    let mut data = Vec::new();
+    ZlibDecoder::new(packed)
+        .take(MAX_PAYLOAD)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    Ok(data)
+}
+
+/// Writes `bytes` to `path` through a `.tmp` file, making the folder if needed.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    let tmp = Path::new(&tmp);
+    std::fs::write(tmp, bytes)?;
+    std::fs::rename(tmp, path)
+}
+
+/// The bytes of the cache file of `r` for a world with `stamp`, scanned with `start`.
+pub fn encode(r: &RegionColumns, stamp: &[u8], start: ScanStart) -> Vec<u8> {
+    seal(
+        MAGIC,
+        FORMAT_VERSION,
+        &start_bytes(start),
+        stamp,
+        &payload(r),
+        Compression::default().level(),
+    )
+}
+
 /// A reader over bytes that fails instead of panicking.
-struct Reader<'a> {
+pub struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
 }
@@ -178,7 +252,18 @@ struct Reader<'a> {
 type Res<T> = Result<T, String>;
 
 impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Res<&'a [u8]> {
+    /// A reader at the start of `bytes`.
+    pub fn new(bytes: &'a [u8]) -> Reader<'a> {
+        Reader { bytes, at: 0 }
+    }
+
+    /// True when every byte has been read.
+    pub fn is_done(&self) -> bool {
+        self.at == self.bytes.len()
+    }
+
+    /// The next `n` bytes.
+    pub fn take(&mut self, n: usize) -> Res<&'a [u8]> {
         let end = self.at.checked_add(n).filter(|&e| e <= self.bytes.len());
         let end = end.ok_or("the file ends early")?;
         let s = &self.bytes[self.at..end];
@@ -186,23 +271,28 @@ impl<'a> Reader<'a> {
         Ok(s)
     }
 
-    fn u8(&mut self) -> Res<u8> {
+    /// The next byte.
+    pub fn u8(&mut self) -> Res<u8> {
         Ok(self.take(1)?[0])
     }
 
-    fn u32(&mut self) -> Res<u32> {
+    /// The next `u32`, little-endian.
+    pub fn u32(&mut self) -> Res<u32> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
 
-    fn i32(&mut self) -> Res<i32> {
+    /// The next `i32`, little-endian.
+    pub fn i32(&mut self) -> Res<i32> {
         Ok(self.u32()? as i32)
     }
 
-    fn u64(&mut self) -> Res<u64> {
+    /// The next `u64`, little-endian.
+    pub fn u64(&mut self) -> Res<u64> {
         Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
     }
 
-    fn varint(&mut self) -> Res<u64> {
+    /// The next base-128 varint.
+    pub fn varint(&mut self) -> Res<u64> {
         let (mut v, mut shift) = (0u64, 0u32);
         loop {
             let b = self.u8()?;
@@ -227,7 +317,8 @@ impl<'a> Reader<'a> {
         String::from_utf8(self.take(n)?.to_vec()).map_err(|_| "text is not UTF-8".to_string())
     }
 
-    fn state(&mut self) -> Res<BlockState> {
+    /// The next block state.
+    pub fn state(&mut self) -> Res<BlockState> {
         let name = self.string()?;
         let n = self.u32()?;
         let mut properties = Vec::new();
@@ -258,39 +349,8 @@ fn class_of_byte(b: u8) -> Res<Class> {
 
 /// The region in the cache file bytes `bytes`; an error says why the file was refused.
 pub fn decode(bytes: &[u8], stamp: &[u8], start: ScanStart) -> Result<RegionColumns, String> {
-    let mut head = Reader { bytes, at: 0 };
-    if head.take(MAGIC.len())? != MAGIC {
-        return Err("not a cache file".to_string());
-    }
-    if head.u32()? != FORMAT_VERSION {
-        return Err("another format version".to_string());
-    }
-    if head.take(5)? != start_bytes(start) {
-        return Err("another start rule".to_string());
-    }
-    let n = head.u32()? as usize;
-    if head.take(n)? != stamp {
-        return Err("another world stamp".to_string());
-    }
-    let len = head.u64()?;
-    let sum = head.u64()?;
-    let packed = &bytes[head.at..];
-    if packed.len() as u64 != len {
-        return Err("wrong payload length".to_string());
-    }
-    if fnv(packed) != sum {
-        return Err("bad checksum".to_string());
-    }
-    let mut data = Vec::new();
-    ZlibDecoder::new(packed)
-        .take(MAX_PAYLOAD)
-        .read_to_end(&mut data)
-        .map_err(|e| e.to_string())?;
-
-    let mut r = Reader {
-        bytes: &data,
-        at: 0,
-    };
+    let data = open(bytes, MAGIC, FORMAT_VERSION, &start_bytes(start), stamp)?;
+    let mut r = Reader::new(&data);
     let region = RegionPos {
         x: r.i32()?,
         z: r.i32()?,
@@ -365,7 +425,7 @@ pub fn decode(bytes: &[u8], stamp: &[u8], start: ScanStart) -> Result<RegionColu
             at += 1;
         }
     }
-    if r.at != data.len() {
+    if !r.is_done() {
         return Err("bytes left over".to_string());
     }
     RegionColumns::from_parts(region, palette, counts, missing, layers, biomes, stats)
@@ -418,16 +478,8 @@ impl RegionCache {
 
     /// Writes the file of `columns` through a `.tmp` file and returns its size.
     pub fn store(&self, dim: Dimension, columns: &RegionColumns) -> std::io::Result<u64> {
-        let path = self.path(dim, columns.region);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let bytes = encode(columns, &self.stamp, self.start);
-        let mut tmp = path.clone().into_os_string();
-        tmp.push(".tmp");
-        let tmp = Path::new(&tmp);
-        std::fs::write(tmp, &bytes)?;
-        std::fs::rename(tmp, &path)?;
+        write_atomic(&self.path(dim, columns.region), &bytes)?;
         Ok(bytes.len() as u64)
     }
 }

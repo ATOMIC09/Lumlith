@@ -17,7 +17,10 @@ mod tile;
 mod tint_grid;
 
 pub use biome_map::{BiomeCanvas, biome_colour};
-pub use cache::{FORMAT_VERSION, RegionCache, decode, encode};
+pub use cache::{
+    FORMAT_VERSION, Reader, RegionCache, decode, encode, open, put_state, put_varint, seal,
+    write_atomic,
+};
 pub use draw::{
     Canvas, Empty, Top, column_colour, column_is_empty, column_texels, column_texels_shaded,
     flag_columns, from_linear, palette_looks, palette_tops, region_shaded_colours,

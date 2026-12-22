@@ -12,6 +12,30 @@ impl Scene {
         models: Vec<ModelId>,
         cell: impl Fn(i32, i32, i32) -> u16,
     ) -> Result<Scene, SceneError> {
+        Scene::from_bricks(bbox, models, |bx, by, bz, ids| {
+            for (i, id) in ids.iter_mut().enumerate() {
+                let p = [
+                    bx * BRICK + (i & 7),
+                    by * BRICK + (i >> 6),
+                    bz * BRICK + ((i >> 3) & 7),
+                ];
+                let [x, y, z] = std::array::from_fn(|a| bbox.min[a] + p[a] as i32);
+                *id = if bbox.contains(x, y, z) {
+                    cell(x, y, z)
+                } else {
+                    0
+                };
+            }
+        })
+    }
+
+    /// A scene of `bbox` made brick by brick: `brick(bx, by, bz, ids)` writes the 512 scene ids of
+    /// a brick in the cell order of [`Brick::Stored`], with 0 for the cells outside the box.
+    pub fn from_bricks(
+        bbox: RenderBox,
+        models: Vec<ModelId>,
+        mut brick: impl FnMut(usize, usize, usize, &mut [u16; BRICK_CELLS]),
+    ) -> Result<Scene, SceneError> {
         bbox.validate()?;
         let size = bbox.size();
         let grid: [usize; 3] = std::array::from_fn(|a| size[a].div_ceil(BRICK));
@@ -21,19 +45,7 @@ impl Scene {
         for by in 0..grid[1] {
             for bz in 0..grid[2] {
                 for bx in 0..grid[0] {
-                    for (i, id) in ids.iter_mut().enumerate() {
-                        let p = [
-                            bx * BRICK + (i & 7),
-                            by * BRICK + (i >> 6),
-                            bz * BRICK + ((i >> 3) & 7),
-                        ];
-                        let [x, y, z] = std::array::from_fn(|a| bbox.min[a] + p[a] as i32);
-                        *id = if bbox.contains(x, y, z) {
-                            cell(x, y, z)
-                        } else {
-                            0
-                        };
-                    }
+                    brick(bx, by, bz, &mut ids);
                     if ids.iter().all(|&v| v == ids[0]) {
                         top.push(match ids[0] {
                             0 => 0,

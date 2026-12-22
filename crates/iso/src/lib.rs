@@ -1,13 +1,26 @@
 //! Which bricks of a scene can be seen by parallel rays looking down at a pitch of 30 degrees
 //! from four sides (yaw 45, 135, 225 and 315), and the scene with all other bricks covered.
+//!
+//! [`scan_region`] keeps what a region shows as a [`Region`], which [`IsoCache`] puts in a file and
+//! [`scene_of`] turns back into a scene without the world.
 
 mod bits;
+mod cache;
 mod pass;
+mod region;
+#[cfg(test)]
+mod region_tests;
+mod scan;
 #[cfg(test)]
 mod tests;
 
 pub use bits::{BrickSet, Volume};
+pub use cache::{FORMAT_VERSION, IsoCache, decode, encode};
 pub use pass::{DIRECTIONS, Direction, bricks_near, visited_cells};
+pub use region::{
+    Counts, Entry, MARGIN, REGION_SIDE, Region, RegionBrick, column_tints, heights, scene_of,
+};
+pub use scan::{ScanParams, ScanTimes, Seen, scan_region};
 
 use blocks::{
     Face, Family, Material, Model, ModelFace, ModelId, Opacity, Registry, Rgb, Shape, Tint,
