@@ -273,6 +273,9 @@ fn decode_records(
     Ok(entry)
 }
 
+/// The user key, sequence, kind and value of one record.
+pub type Parts<'a> = (&'a [u8], u64, Kind, &'a [u8]);
+
 /// Where one record of a [`DataBlock`] lies.
 struct Slice {
     /// The user key, in `DataBlock::keys`.
@@ -320,7 +323,7 @@ impl DataBlock {
     }
 
     /// The record with number `entry`, as (user key, sequence, kind, value).
-    pub fn record(&self, entry: u32) -> Result<(&[u8], u64, Kind, &[u8]), WorldError> {
+    pub fn record(&self, entry: u32) -> Result<Parts<'_>, WorldError> {
         let r = self
             .records
             .get(entry as usize)
