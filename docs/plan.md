@@ -274,7 +274,7 @@ Research: [research/m6-app.md](research/m6-app.md). New crates `project` (shared
 1. **M6 T1 mockups (main session, no code). Done: look A, [design.md](design.md) (decision 121).**
    - Two looks, each with three screens: world picker, map with a dragged box, preview with the queue. Colours, fonts, spacing.
    - Acceptance: the user picks one, or says what to change.
-2. **M6 T2 `gpu` on `wgpu` 30.**
+2. **M6 T2 `gpu` on `wgpu` 30. Done (decision 125).**
    - Acceptance: the five images of the research byte-identical to `e86fc86`; the full test suite and `cargo deny check` pass.
 3. **M6 T3 why the town is slow (measuring only).**
    - A bench command that counts, per bounce, bricks and cells walked, parts tested and rays still alive, and times variants that each remove one candidate cause.

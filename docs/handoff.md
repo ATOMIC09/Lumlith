@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-22, M6 T1 done)
+## State (2026-12-22, M6 T2 done)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -92,24 +92,24 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - M6 research done (decisions 116 to 119): `docs/research/m6-app.md`; tasks M6 T1 to T13 proposed in `docs/plan.md`, **the go comes with the start prompt below**. Speed correction: in big-town the GPU is only 1.3 to 1.6 times the CPU (decision 117); the cause is not proven.
 - **M5 is accepted by the user (decision 120).** The app uses the system font.
 - M6 T1 done (decisions 121 to 124): the user picked look A; `docs/design.md` holds its colours, sizes, spacing and the reason for each part. Mockups: `out/m6-mockups/a1.png` to `a3.png` (not committed; `src/gen.py` makes them).
+- M6 T2 done (decision 125): `gpu` on `wgpu` 30.0.2, five images byte-identical, 503 tests pass. The check script `out/m6t2/images.sh <exe> <out dir>` makes the five images in about 20 s; `out/m6t2/base.sums` holds the sums (not committed).
+- Open for the user, decided on the real app: the zoom text beside minus and plus, and the zoom and place a world opens at (proposed: 1 pixel per block at the spawn point).
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M6 T2, `gpu` on `wgpu` 30** (`plan.md`). It waits for the user's go; T1 is done.
+**M6 T3, why the big town is slow, measuring only** (`plan.md`). It waits for the user's go; T1 and T2 are done.
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M6 tasks), docs/design.md,
-docs/research/m6-app.md, docs/decisions.md (newest: 115 to 124), docs/method.md,
+docs/research/m6-app.md, docs/decisions.md (newest: 115 to 125), docs/method.md,
 docs/architecture.md and docs/brief.md.
 
-State: M0 to M5 are built and accepted. The M6 plan (T1 to T13) is approved and T1 is
-done: the look is docs/design.md. No M6 code exists. I give my go for T2 only.
+State: M0 to M5 are built and accepted. The M6 plan (T1 to T13) is approved. T1 (the
+look, docs/design.md) and T2 (wgpu 30) are done. I give my go for T3 only: measure why
+the big town is slow, show me the table, no fix before I see it.
 
-The coder runs on Sonnet 5.6: check the model in the log of its run and tell me.
-
-After T2, wait for my go before each task. T3 is next (measure why the big town is slow;
-no fix before I see the table).
+Wait for my go before each later task.
 
 For every coder task later:
 - Spawn the coder agent without showing me the prompt (decision 26).
@@ -120,7 +120,7 @@ For every coder task later:
 - Tell the coder to report as soon as its checks finish.
 - Review with the checklist in method.md:
   - re-run the acceptance checks yourself, and run the full test suite in the background
-    (it takes several minutes);
+    in parallel groups (bedrock; cli; gpu then the rest);
   - look at every image beside the matching screenshot at full size;
   - run the manifest check for every world read.
 - After each step: log decisions, update handoff.md, commit, report one proof in plain
@@ -268,3 +268,5 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M4 T9 nether roof and height cut | `08bd600` | nether shows ground; cut town 0 off; manifests unchanged |
 | M4 proof | see `git log` | Decision 100: 36 s cold, 7.6 s warm, 15.5 MB cache, map-check 1 off column |
 | M6 T1 mockups | see `git log` | Look A picked; `docs/design.md`; decisions 121 to 124 |
+| M6 T2 `wgpu` 30 | `e45c731` | five images byte-identical; 503 tests pass; clippy, fmt, deny ok; manifests unchanged |
+| M6 T2 review | see `git log` | Decision 125 |
