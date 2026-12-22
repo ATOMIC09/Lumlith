@@ -7,6 +7,8 @@ use project::{Axis, Lens, SceneBox, SceneCamera};
 
 /// The steepest the camera looks up or down, in degrees.
 const PITCH_LIMIT: f64 = 89.9;
+/// The least cosine of the pitch a sideways drag is divided by.
+const LEAST_COSINE: f64 = 0.25;
 /// Seconds the first speed takes to cross the box's longest side.
 const CROSS_SECONDS: f64 = 4.0;
 /// The least first speed, in blocks per second.
@@ -35,7 +37,10 @@ pub fn pixel_degrees(lens: Lens, size: [u32; 2]) -> f64 {
 
 /// Turns the camera so that the scene follows a pointer that moved `by` pixels.
 pub fn look(camera: &mut SceneCamera, by: [f32; 2], degrees: f64) {
-    camera.yaw = (camera.yaw - f64::from(by[0]) * degrees).rem_euclid(360.0);
+    // Away from level, a degree of yaw moves the middle of the picture by only the cosine of
+    // the pitch; the floor keeps it calm when looking straight down.
+    let level = camera.pitch.to_radians().cos().max(LEAST_COSINE);
+    camera.yaw = (camera.yaw - f64::from(by[0]) * degrees / level).rem_euclid(360.0);
     camera.pitch = (camera.pitch - f64::from(by[1]) * degrees).clamp(-PITCH_LIMIT, PITCH_LIMIT);
 }
 
@@ -100,21 +105,23 @@ mod tests {
 
     #[test]
     fn the_block_in_the_middle_follows_the_pointer() {
-        let mut scene = scene(30.0, 0.0);
-        let size = [1280, 720];
-        (scene.image.width, scene.image.height) = (size[0], size[1]);
-        let before = scene.camera();
-        // A point straight ahead.
-        let point = before.forward().map(|f| f * 100.0);
-        let degrees = pixel_degrees(scene.camera.lens, size);
-        look(&mut scene.camera, [12.0, -7.0], degrees);
-        let after = scene.camera();
-        let dot = |a: [f64; 3]| a[0] * point[0] + a[1] * point[1] + a[2] * point[2];
-        let scale = f64::from(size[1]) / 2.0 / (after.fov.to_radians() / 2.0).tan();
-        let pixels = |way| dot(way) / dot(after.forward()) * scale;
-        let at = [pixels(after.right()), -pixels(after.up())];
-        assert!((at[0] - 12.0).abs() < 0.1, "{at:?}");
-        assert!((at[1] + 7.0).abs() < 0.1, "{at:?}");
+        for pitch in [0.0, 35.0, -60.0] {
+            let mut scene = scene(30.0, pitch);
+            let size = [1280, 720];
+            (scene.image.width, scene.image.height) = (size[0], size[1]);
+            let before = scene.camera();
+            // A point straight ahead.
+            let point = before.forward().map(|f| f * 100.0);
+            let degrees = pixel_degrees(scene.camera.lens, size);
+            look(&mut scene.camera, [8.0, -5.0], degrees);
+            let after = scene.camera();
+            let dot = |a: [f64; 3]| a[0] * point[0] + a[1] * point[1] + a[2] * point[2];
+            let scale = f64::from(size[1]) / 2.0 / (after.fov.to_radians() / 2.0).tan();
+            let pixels = |way| dot(way) / dot(after.forward()) * scale;
+            let at = [pixels(after.right()), -pixels(after.up())];
+            assert!((at[0] - 8.0).abs() < 0.1, "pitch {pitch}: {at:?}");
+            assert!((at[1] + 5.0).abs() < 0.1, "pitch {pitch}: {at:?}");
+        }
     }
 
     #[test]
