@@ -13,8 +13,18 @@ use crate::opening::{NOT_A_WORLD, ONE_AT_A_TIME, is_world};
 use crate::theme;
 use crate::wall::dashed;
 
-/// The screen of an opened world; true when the back arrow is clicked.
-pub fn world_screen(ui: &mut egui::Ui, name: &str, drawn: &mut Vec<String>) -> bool {
+/// What the top bar of an opened world leaves and tells.
+pub struct WorldScreen {
+    /// The back arrow was clicked.
+    pub back: bool,
+    /// The top bar.
+    pub bar: Rect,
+    /// The room below the bar and its line.
+    pub below: Rect,
+}
+
+/// The screen of an opened world.
+pub fn world_screen(ui: &mut egui::Ui, name: &str, drawn: &mut Vec<String>) -> WorldScreen {
     let screen = ui.max_rect();
     let button = Rect::from_min_size(screen.min + vec2(8.0, 8.0), vec2(32.0, 32.0));
     let back = ui.interact(button, egui::Id::unique("back"), Sense::click());
@@ -36,7 +46,11 @@ pub fn world_screen(ui: &mut egui::Ui, name: &str, drawn: &mut Vec<String>) -> b
     let at = pos2(left, (bar.center().y - galley.size().y / 2.0).round());
     painter.galley(at, galley, theme::TEXT);
     drawn.push(name.to_string());
-    back.clicked()
+    WorldScreen {
+        back: back.clicked(),
+        bar,
+        below: Rect::from_min_max(below.left_bottom(), screen.max),
+    }
 }
 
 /// An arrow to the left in a 16 x 16 field at `at`, with round ends.

@@ -7,14 +7,16 @@ mod app;
 mod dates;
 mod fonts;
 mod layout;
+mod map_screen;
+mod map_worker;
 mod opened;
 mod opening;
 mod options;
 mod pictures;
 mod scan;
 mod script;
+mod shelf;
 mod theme;
-#[allow(dead_code)] // Not drawn yet.
 mod view;
 mod wall;
 
@@ -100,6 +102,10 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
         ..Default::default()
     };
     native.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(setup);
+    if scripted {
+        // A hidden window that waits for the screen is slowed to a few frames a second.
+        native.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
+    }
 
     let app_outcome = Arc::clone(&outcome);
     eframe::run_native(

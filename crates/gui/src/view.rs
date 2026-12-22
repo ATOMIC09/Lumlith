@@ -92,6 +92,7 @@ impl MapView {
     }
 
     /// The point in blocks in the middle of the resting view.
+    #[cfg(test)]
     pub fn centre(&self) -> [f64; 2] {
         let s = scale(self.level);
         [0, 1].map(|i| (self.origin[i] as f64 + f64::from(self.size[i]) / 2.0) / s)
@@ -165,6 +166,7 @@ impl MapView {
     }
 
     /// The block under a pixel of the shown view.
+    #[allow(dead_code)] // The next task shows it.
     pub fn block_at(&self, at: [f32; 2], now: f64) -> [i32; 2] {
         self.shown(now)
             .block(at.map(f64::from))
@@ -173,8 +175,12 @@ impl MapView {
 
     /// Left, top, right and bottom of a tile of any level in the shown view.
     pub fn tile_rect(&self, key: TileKey, now: f64) -> [f64; 4] {
+        self.rect(key.area(), now)
+    }
+
+    /// Left, top, right and bottom of a block area `[x0, z0, x1, z1]` in the shown view.
+    pub fn rect(&self, area: [i32; 4], now: f64) -> [f64; 4] {
         let shown = self.shown(now);
-        let area = key.area();
         [0, 1, 2, 3].map(|i| (f64::from(area[i]) - shown.corner[i % 2]) * shown.scale)
     }
 

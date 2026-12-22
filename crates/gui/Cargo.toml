@@ -10,6 +10,7 @@ name = "chunkray-app"
 path = "src/main.rs"
 
 [dependencies]
+bedrock = { path = "../bedrock" }
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "wayland", "x11", "system_fonts"] }
 fontique = { version = "0.13.0", default-features = false, features = ["system", "fontconfig-dlopen"] }
 gpu = { path = "../gpu" }
@@ -17,3 +18,4 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 jiff = "1.1.1"
 map = { path = "../map" }
 project = { path = "../project" }
+world = { path = "../world" }

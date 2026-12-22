@@ -37,6 +37,17 @@ pub struct MapShade {
     pub water_depth: bool,
 }
 
+impl Default for MapShade {
+    /// The sun from the north-west, with water depth.
+    fn default() -> MapShade {
+        MapShade {
+            azimuth: 315.0,
+            altitude: 55.0,
+            water_depth: true,
+        }
+    }
+}
+
 /// One map of a world.
 #[derive(Clone, Debug)]
 pub struct MapJob {

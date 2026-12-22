@@ -24,6 +24,14 @@ pub const ONE_AT_A_TIME: &str = "Drop one world folder at a time";
 /// Said when the worker ends without an answer.
 const NO_ANSWER: &str = "The world could not be opened.";
 
+/// An opened world and where its map cache is.
+pub struct World {
+    /// The world.
+    pub open: OpenWorld,
+    /// The folder of its map cache; `None` for no cache.
+    pub cache: Option<PathBuf>,
+}
+
 /// The tile of the wall a world is opened from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tile {
@@ -61,7 +69,7 @@ pub enum Screen<W> {
         /// The world's name.
         name: String,
         /// The world, held for as long as it is on screen.
-        _world: W,
+        world: W,
     },
 }
 
@@ -114,10 +122,7 @@ impl<W> Screen<W> {
             Err(TryRecvError::Disconnected) => Err(NO_ANSWER.to_string()),
         };
         *self = match arrived {
-            Ok((name, world)) => Screen::Opened {
-                name,
-                _world: world,
-            },
+            Ok((name, world)) => Screen::Opened { name, world },
             Err(message) => Screen::Failed {
                 tile: tile.clone(),
                 message,
@@ -149,7 +154,7 @@ pub fn start(
     folders: Folders,
     spec: String,
     turn: Arc<Mutex<()>>,
-    job: Job<OpenWorld>,
+    job: Job<Arc<World>>,
     ctx: egui::Context,
 ) {
     std::thread::spawn(move || {
@@ -162,7 +167,7 @@ pub fn start(
 }
 
 /// Checks that the game does not have the world, then opens it.
-fn open(folders: &Folders, spec: &str) -> Answer<OpenWorld> {
+fn open(folders: &Folders, spec: &str) -> Answer<Arc<World>> {
     let dir = world_dir(folders, spec);
     if dir.as_deref().is_some_and(project::open_in_game) {
         return Err(OPEN_IN_GAME.to_string());
@@ -173,7 +178,8 @@ fn open(folders: &Folders, spec: &str) -> Answer<OpenWorld> {
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| project::folder_name(spec));
-    Ok((name, world))
+    let cache = folders.map_cache(spec);
+    Ok((name, Arc::new(World { open: world, cache })))
 }
 
 /// The folder `spec` stands for: a path, or a name in a worlds folder.

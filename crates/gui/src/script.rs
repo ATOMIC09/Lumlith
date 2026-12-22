@@ -353,12 +353,14 @@ impl Script {
     }
 
     /// Goes on after a frame; `changing` is true while the frame was not the last word,
-    /// and `drawn` holds its texts. Returns how the run ended, once it has.
+    /// `drawn` holds its texts and `map` the line a screenshot of a map prints.
+    /// Returns how the run ended, once it has.
     pub fn advance(
         &mut self,
         ctx: &egui::Context,
         changing: bool,
         drawn: &[String],
+        map: Option<&str>,
     ) -> Option<Result<(), String>> {
         ctx.request_repaint();
         self.calm = if changing { 0 } else { self.calm + 1 };
@@ -368,7 +370,7 @@ impl Script {
         let Some((number, step)) = self.steps.front().cloned() else {
             return Some(Ok(()));
         };
-        match self.run(ctx, &step, drawn) {
+        match self.run(ctx, &step, drawn, map) {
             Ok(false) => None,
             Ok(true) => {
                 self.steps.pop_front();
@@ -381,7 +383,13 @@ impl Script {
     }
 
     /// Does what one frame can of a step; true when the step is done.
-    fn run(&mut self, ctx: &egui::Context, step: &Step, drawn: &[String]) -> Result<bool, String> {
+    fn run(
+        &mut self,
+        ctx: &egui::Context,
+        step: &Step,
+        drawn: &[String],
+        map: Option<&str>,
+    ) -> Result<bool, String> {
         let first = self.begun.is_none();
         let spent = self.begun.get_or_insert_with(Instant::now).elapsed();
         match step {
@@ -425,6 +433,9 @@ impl Script {
                 if let Ok(image) = receiver.try_recv() {
                     self.shot = None;
                     save(path, &image)?;
+                    if let Some(line) = map {
+                        let _ = writeln!(std::io::stdout(), "{line}");
+                    }
                     return Ok(true);
                 }
                 if spent > REPLY_LIMIT {

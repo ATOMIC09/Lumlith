@@ -1880,9 +1880,10 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
         )
     };
     let shade = if opts.shade {
+        let default = MapShade::default();
         let (az, alt) = (
-            opts.sun_azimuth.unwrap_or(315.0),
-            opts.sun_altitude.unwrap_or(55.0),
+            opts.sun_azimuth.unwrap_or(default.azimuth),
+            opts.sun_altitude.unwrap_or(default.altitude),
         );
         if !(alt > 0.0 && alt <= 90.0) {
             return Err("--sun-altitude must be above 0 and at most 90".to_string());
@@ -1890,7 +1891,7 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
         Some(MapShade {
             azimuth: az,
             altitude: alt,
-            water_depth: !opts.no_water_depth,
+            water_depth: default.water_depth && !opts.no_water_depth,
         })
     } else if opts.no_water_depth || opts.sun_azimuth.is_some() || opts.sun_altitude.is_some() {
         return Err("--sun-azimuth, --sun-altitude and --no-water-depth need --shade".to_string());

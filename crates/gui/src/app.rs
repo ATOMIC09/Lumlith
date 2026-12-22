@@ -7,10 +7,12 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Event, FontDefinitions, Key, ViewportCommand};
 use eframe::egui_wgpu::RenderState;
-use project::{Folders, OpenWorld};
+use project::Folders;
 
+use crate::map_screen::MapScreen;
+use crate::map_worker::{MapWorker, SharedPacks, load_packs};
 use crate::opened::{held_folders, world_screen};
-use crate::opening::{self, ONE_AT_A_TIME, Screen, Tile};
+use crate::opening::{self, ONE_AT_A_TIME, Screen, Tile, World};
 use crate::pictures::Pictures;
 use crate::scan::{Found, Item, Scanner};
 use crate::script::{Script, Step};
@@ -64,7 +66,14 @@ pub struct App {
     pictures: Pictures,
     scanner: Scanner,
     wall: WallView,
-    screen: Screen<OpenWorld>,
+    screen: Screen<Arc<World>>,
+    /// The map of the opened world.
+    map: Option<MapScreen>,
+    /// Workers of closed maps that may still be saving.
+    leaving: Vec<MapWorker>,
+    packs: SharedPacks,
+    /// Textures to free before the next frame is drawn.
+    freed: Vec<egui::TextureId>,
     /// Held by the worker that copies a world.
     turn: Arc<Mutex<()>>,
     /// The texts of the last frame, for scripts.
@@ -99,6 +108,7 @@ impl App {
         }
         let mut scanner = Scanner::new(begin.folders.clone(), cc.egui_ctx.clone());
         scanner.check(&begin.items);
+        let packs = load_packs(begin.folders.clone(), cc.egui_ctx.clone());
         let mut app = App {
             render,
             gpu,
@@ -108,6 +118,10 @@ impl App {
             scanner,
             wall: WallView::default(),
             screen: Screen::Wall,
+            map: None,
+            leaving: Vec::new(),
+            packs,
+            freed: Vec::new(),
             turn: Arc::default(),
             drawn: Vec::new(),
             frames: None,
@@ -204,6 +218,20 @@ impl App {
             }
         }
         self.screen.poll();
+        if let (Screen::Opened { world, .. }, None) = (&self.screen, &self.map) {
+            self.map = Some(MapScreen::new(
+                Arc::clone(world),
+                Arc::clone(&self.packs),
+                self.gpu.clone(),
+                ctx.clone(),
+            ));
+        }
+        if let Some(map) = &mut self.map {
+            map.take_over(&self.render, &mut self.freed);
+        }
+        for id in self.freed.drain(..) {
+            self.render.renderer.write().free_texture(&id);
+        }
         self.pictures.take_over(&self.render, ctx.input(|i| i.time));
     }
 
@@ -268,6 +296,12 @@ impl App {
     /// Back to the wall; what the game has open may have changed meanwhile.
     fn go_back(&mut self) {
         self.screen.back();
+        if let Some(map) = self.map.take() {
+            let (worker, textures) = map.close();
+            self.leaving.retain(|w| !w.ended());
+            self.leaving.push(worker);
+            self.freed.extend(textures);
+        }
         self.scanner.check(&self.items);
     }
 
@@ -275,12 +309,15 @@ impl App {
     fn draw(&mut self, ui: &mut egui::Ui) -> bool {
         self.drawn.clear();
         if let Screen::Opened { name, .. } = &self.screen {
-            if world_screen(ui, name, &mut self.drawn) {
+            let screen = world_screen(ui, name, &mut self.drawn);
+            if screen.back {
                 self.go_back();
                 ui.ctx().request_repaint();
                 return true;
             }
-            return false;
+            return self.map.as_mut().is_some_and(|map| {
+                map.ui(ui, screen.below, screen.bar, &self.packs, &mut self.drawn)
+            });
         }
         let mark = match &self.screen {
             Screen::Opening { tile, .. } => Mark::Opening(tile),
@@ -331,12 +368,26 @@ impl App {
         let Some(script) = &mut self.script else {
             return;
         };
-        if let Some(ended) = script.advance(ctx, changing, &self.drawn) {
+        let map = self.map.as_ref().and_then(MapScreen::line);
+        if let Some(ended) = script.advance(ctx, changing, &self.drawn, map.as_deref()) {
             if let Ok(mut outcome) = self.outcome.lock() {
                 *outcome = Some(ended);
             }
             self.script = None;
             ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+}
+
+impl Drop for App {
+    /// The program waits for its map workers, which save their icon cache as they end.
+    fn drop(&mut self) {
+        if let Some(map) = self.map.take() {
+            self.leaving.push(map.close().0);
+        }
+        for worker in self.leaving.drain(..) {
+            worker.stop();
+            worker.join();
         }
     }
 }
