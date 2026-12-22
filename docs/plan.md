@@ -271,7 +271,7 @@ The M5 proof: views a to f and the pool on the GPU beside the CPU at 256 samples
 
 Research: [research/m6-app.md](research/m6-app.md). New crates `project` (shared by the command and the window) and `gui` (`eframe` 0.38.1 without its default fonts). Every window task is reviewed with the scripted mode and its screenshot, then tried by the user in about 2 minutes. A window shows only what works at that point. Tasks that read a world end with the manifest check.
 
-1. **M6 T1 mockups (main session, no code).**
+1. **M6 T1 mockups (main session, no code). Done: look A, [design.md](design.md) (decision 121).**
    - Two looks, each with three screens: world picker, map with a dragged box, preview with the queue. Colours, fonts, spacing.
    - Acceptance: the user picks one, or says what to change.
 2. **M6 T2 `gpu` on `wgpu` 30.**
@@ -291,7 +291,7 @@ Research: [research/m6-app.md](research/m6-app.md). New crates `project` (shared
    - Acceptance: sums after 64 samples equal today's bytes for view b and town view A, for two batch sizes; longest batch printed, bar 20 ms.
 9. **M6 T7 map tiles.** 512 x 512 tiles drawn into textures, with the cache of 256.
    - Acceptance: tiles read back and joined equal `chunkray map` with 0 pixels off at 16 pixels per block, 1 pixel per block and 4 blocks per pixel, shaded and tinted; time per tile at all nine levels.
-10. **M6 T8 window and world picker.** Crate `gui`, shared device, system font, scripted mode, the list of worlds, a dropped folder.
+10. **M6 T8 window and world picker.** Crate `gui`, shared device, system font, scripted mode, the list of worlds (picture, name, date; decision 124), a dropped folder. Layout of `design.md`.
     - Acceptance: a screenshot from the scripted mode; the user opens a world.
 11. **M6 T9 map view.** Pan, wheel zoom, dimension, height cut, block position under the pointer; worker loading.
     - Acceptance: a scripted pan and zoom over big-town with frame times (bar 16 ms, 95th percentile) and time to a full view, cold and warm; the final screenshot's map area equals `chunkray map`.
@@ -301,7 +301,7 @@ Research: [research/m6-app.md](research/m6-app.md). New crates `project` (shared
     - Acceptance: after 64 samples the preview equals `chunkray render --scene`; frame times while moving, on 4-chunks and the town.
 14. **M6 T12 render queue.** Add, order, cancel, progress, open the result.
     - Acceptance: two queued scenes give the same bytes as the command; cancelling the first starts the second.
-15. **M6 T13 theme.** The picked mockup's colours, font sizes, spacing and widgets, split in two if large.
+15. **M6 T13 theme.** The colours, font sizes, spacing and widgets of `design.md`, split in two if large.
     - Acceptance: screenshots of the three screens beside the mockup.
 
 The M6 proof: from the window alone, open big-town, find a place, drag a box, set the camera, queue a render, and get the same image as the command from the saved scene.

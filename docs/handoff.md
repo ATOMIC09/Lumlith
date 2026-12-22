@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-22, M6 planned)
+## State (2026-12-22, M6 T1 done)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -91,35 +91,25 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - **M5 is complete, awaiting the user's acceptance (decision 115)**: GPU path mean within 0.007% of the CPU on seven views, 80 M samples/s on view b (CPU 10.7 M); whole overworld map on the GPU 0 pixels off, draw 0.13 s. The run of decision 103 (no stops) ends here.
 - M6 research done (decisions 116 to 119): `docs/research/m6-app.md`; tasks M6 T1 to T13 proposed in `docs/plan.md`, **the go comes with the start prompt below**. Speed correction: in big-town the GPU is only 1.3 to 1.6 times the CPU (decision 117); the cause is not proven.
 - **M5 is accepted by the user (decision 120).** The app uses the system font.
+- M6 T1 done (decisions 121 to 124): the user picked look A; `docs/design.md` holds its colours, sizes, spacing and the reason for each part. Mockups: `out/m6-mockups/a1.png` to `a3.png` (not committed; `src/gen.py` makes them).
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M6 T1, the mockups**, started in a new session with this prompt. The user sending it is the go for the M6 plan (decision 119) and for T1 only.
+**M6 T2, `gpu` on `wgpu` 30** (`plan.md`). It waits for the user's go; T1 is done.
 
 ```text
-Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M6 tasks), docs/research/m6-app.md,
-docs/decisions.md (newest: 115 to 120), docs/method.md, docs/architecture.md and
-docs/brief.md.
+Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M6 tasks), docs/design.md,
+docs/research/m6-app.md, docs/decisions.md (newest: 115 to 124), docs/method.md,
+docs/architecture.md and docs/brief.md.
 
-State: M0 to M5 are built and accepted. M6 (the app) is researched and planned; no M6
-code exists. I approve the M6 plan (T1 to T13) and give my go for T1 only.
+State: M0 to M5 are built and accepted. The M6 plan (T1 to T13) is approved and T1 is
+done: the look is docs/design.md. No M6 code exists. I give my go for T2 only.
 
-Next: M6 T1, the mockups. You make them yourself; no source code and no coder.
-- Two clearly different looks, each with the same three screens: world picker, map with
-  a dragged render box, 3D preview with the render queue.
-- Each look sets its colours, font sizes, spacing and controls, using the system font.
-- Show only what M6 builds (plan.md, T8 to T12).
-- It must be buildable in egui: flat fills, strokes, rounded corners, simple shadows, and
-  icons we draw ourselves.
-- Use our own renders for the map and preview areas. They show game textures, so the
-  mockups stay in out/m6-mockups/ (not committed, not published).
-- Look at every screen at full size yourself before showing me.
-- Then show me both looks, recommend one, and stop. After I pick, log the decision with
-  the exact colours, sizes and spacing for T13, update docs/handoff.md and commit.
+The coder runs on Sonnet 5.6: check the model in the log of its run and tell me.
 
-After T1, wait for my go before each task: T2 (`gpu` on wgpu 30), then T3 (measure why
-the big town is slow; no fix before I see the table).
+After T2, wait for my go before each task. T3 is next (measure why the big town is slow;
+no fix before I see the table).
 
 For every coder task later:
 - Spawn the coder agent without showing me the prompt (decision 26).
@@ -277,3 +267,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M4 T8c map tint per column | `288fa75` | 0 off on three areas; `--biome plains` unchanged; manifests unchanged |
 | M4 T9 nether roof and height cut | `08bd600` | nether shows ground; cut town 0 off; manifests unchanged |
 | M4 proof | see `git log` | Decision 100: 36 s cold, 7.6 s warm, 15.5 MB cache, map-check 1 off column |
+| M6 T1 mockups | see `git log` | Look A picked; `docs/design.md`; decisions 121 to 124 |

@@ -39,6 +39,7 @@ When a session starts, read [docs/handoff.md](docs/handoff.md) first (state and 
   - Libraries used as dependencies are fine, for example `wgpu`.
   - Record every dependency and its licence in the decisions log.
   - Ask the user before using one that is not free and open source, or not compatible with AGPLv3.
+- **Every part of the window has a reason** (decision 122): it says what the user does or decides with it, or it is left out. The design is `docs/design.md`.
 - Renders, dumps and reports go to `out/`, which git ignores. Test data stays outside the repository.
 
 ## Git
@@ -50,7 +51,7 @@ When a session starts, read [docs/handoff.md](docs/handoff.md) first (state and 
 ## Models
 
 - Main session: Opus.
-- Coder agents: Sonnet only. Split hard work into smaller Sonnet tasks instead of using a larger model.
+- Coder agents: Sonnet 5.6 only (`claude-sonnet-5-6`, set in `.claude/agents/coder.md`). Split hard work into smaller Sonnet tasks instead of using a larger model.
 
 ## Environment
 
