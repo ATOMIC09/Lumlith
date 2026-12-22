@@ -22,6 +22,21 @@ pub const LINE: Color32 = Color32::from_rgb(0x45, 0x4A, 0x52);
 /// A button under the pointer.
 pub const BUTTON: Color32 = Color32::from_rgb(0x3A, 0x3E, 0x45);
 
+/// The side column.
+pub const SIDE: Color32 = TILE;
+/// The chosen segment.
+pub const CHOSEN: Color32 = Color32::from_rgb(0x4A, 0x50, 0x5A);
+/// The border of a field.
+pub const BORDER: Color32 = Color32::from_rgb(0x54, 0x5A, 0x64);
+/// The dark edge around a handle's line.
+pub const DARK: Color32 = Color32::from_rgb(0x1F, 0x1A, 0x08);
+
+/// Width of the side column.
+pub const SIDE_WIDTH: f32 = 320.0;
+/// Space inside the side column's edges.
+pub const SIDE_PADDING: f32 = 20.0;
+/// Height of the status bar.
+pub const STATUS_HEIGHT: f32 = 36.0;
 /// Height of the top bar.
 pub const BAR_HEIGHT: f32 = 48.0;
 /// Gap between tiles.

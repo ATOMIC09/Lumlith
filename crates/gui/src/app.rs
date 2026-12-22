@@ -260,7 +260,8 @@ impl App {
             self.scanner.read_list();
         }
         if matches!(self.screen, Screen::Opened { .. }) {
-            if escape {
+            // Escape in the height field only ends the editing.
+            if escape && !self.map.as_ref().is_some_and(MapScreen::editing) {
                 self.go_back();
             }
             return;

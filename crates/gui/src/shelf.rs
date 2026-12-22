@@ -12,7 +12,7 @@ use crate::map_worker::MapOf;
 /// The most tiles held, unless the view needs more.
 const TILES: usize = 256;
 /// The most regions whose heights are held.
-const TOPS: usize = 128;
+const TOPS: usize = 256;
 
 /// A tile of one map.
 pub type Place = (MapOf, TileKey);
@@ -152,25 +152,34 @@ type RegionOf = (MapOf, RegionPos);
 
 /// The heights of the top blocks of painted regions, the one used longest ago first.
 #[derive(Default)]
-pub struct Tops(Vec<(RegionOf, Arc<[i16]>)>);
+pub struct Tops {
+    held: Vec<(RegionOf, Arc<[i16]>)>,
+    /// How often heights have been put.
+    version: u64,
+}
 
 impl Tops {
     /// Takes the heights of a region.
     pub fn put(&mut self, of: MapOf, region: RegionPos, tops: Arc<[i16]>) {
-        self.0.retain(|(key, _)| *key != (of, region));
-        if self.0.len() == TOPS {
-            self.0.remove(0);
+        self.held.retain(|(key, _)| *key != (of, region));
+        if self.held.len() == TOPS {
+            self.held.remove(0);
         }
-        self.0.push(((of, region), tops));
+        self.held.push(((of, region), tops));
+        self.version += 1;
+    }
+
+    /// Changes whenever heights arrive.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     /// The heights of a region, if held.
-    #[allow(dead_code)] // The next task shows them.
     pub fn get(&mut self, of: MapOf, region: RegionPos) -> Option<Arc<[i16]>> {
-        let at = self.0.iter().position(|(key, _)| *key == (of, region))?;
-        let entry = self.0.remove(at);
+        let at = self.held.iter().position(|(key, _)| *key == (of, region))?;
+        let entry = self.held.remove(at);
         let tops = Arc::clone(&entry.1);
-        self.0.push(entry);
+        self.held.push(entry);
         Some(tops)
     }
 }

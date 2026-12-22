@@ -4,6 +4,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod column;
 mod dates;
 mod fonts;
 mod layout;
@@ -16,6 +17,7 @@ mod pictures;
 mod scan;
 mod script;
 mod shelf;
+mod status;
 mod theme;
 mod view;
 mod wall;

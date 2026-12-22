@@ -92,7 +92,6 @@ impl MapView {
     }
 
     /// The point in blocks in the middle of the resting view.
-    #[cfg(test)]
     pub fn centre(&self) -> [f64; 2] {
         let s = scale(self.level);
         [0, 1].map(|i| (self.origin[i] as f64 + f64::from(self.size[i]) / 2.0) / s)
@@ -166,7 +165,6 @@ impl MapView {
     }
 
     /// The block under a pixel of the shown view.
-    #[allow(dead_code)] // The next task shows it.
     pub fn block_at(&self, at: [f32; 2], now: f64) -> [i32; 2] {
         self.shown(now)
             .block(at.map(f64::from))

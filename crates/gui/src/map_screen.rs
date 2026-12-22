@@ -1,7 +1,8 @@
 //! The map of an opened world: what is asked of the worker, pan, zoom and drawing.
 
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui::{
     self, Color32, CursorIcon, Event, MouseWheelUnit, Pos2, Rect, Sense, TextureId, TextureOptions,
@@ -11,11 +12,13 @@ use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use map::{MapLevel, TileKey};
 use project::Tile;
-use world::{ChunkPos, Dimension};
+use world::{ChunkPos, Dimension, RegionPos};
 
+use crate::column::{self, Cut, Places};
 use crate::map_worker::{MapOf, MapWorker, Message, SharedPacks};
 use crate::opening::World;
 use crate::shelf::{Place, Shelf, Tops};
+use crate::status::{Under, status};
 use crate::theme;
 use crate::view::MapView;
 
@@ -25,10 +28,23 @@ const POINTS_PER_LEVEL: f64 = 50.0;
 const PROGRESS_AFTER: f64 = 0.3;
 /// The most chunks along a side of the shape texture.
 const SHAPE_SIDE: i64 = 4096;
+/// Said when the worker ends without a word.
+const STOPPED: &str = "The map could not be drawn. Go back and open the world again.";
+
+/// What the heights of the scale were counted from: blocks, map and the tops held.
+type HeightsOf = ([i32; 4], MapOf, u64);
 
 /// The map of the world on screen.
 pub struct MapScreen {
+    world: Arc<World>,
     of: MapOf,
+    /// The dimensions the world has.
+    dims: Vec<Dimension>,
+    /// The height cuts of the dimensions not on screen.
+    cuts: HashMap<Dimension, Option<i32>>,
+    places: Places,
+    cut: Cut,
+    heights: Option<(HeightsOf, Vec<u32>)>,
     spawn: Option<[i32; 2]>,
     /// The chunks of the dimension and its block area.
     chunks: Vec<ChunkPos>,
@@ -68,32 +84,23 @@ impl MapScreen {
         ctx: egui::Context,
     ) -> MapScreen {
         let source = world.open.source();
-        let dims = source.dimensions();
-        let dim = dims
-            .iter()
-            .copied()
-            .find(|&d| matches!(source.bounds(d), Ok(Some(_))))
-            .unwrap_or(Dimension::Overworld);
-        let (chunks, error) = match source.chunks(dim) {
-            Ok(chunks) => (chunks, None),
-            Err(e) => (Vec::new(), Some(e.to_string())),
-        };
-        let bounds = match source.bounds(dim) {
-            Ok(Some(b)) => [
-                b.min.x * 16,
-                b.min.z * 16,
-                (b.max.x + 1) * 16,
-                (b.max.z + 1) * 16,
-            ],
-            _ => [0; 4],
-        };
+        let mut dims = source.dimensions();
+        dims.retain(|&d| matches!(source.bounds(d), Ok(Some(_))));
+        dims.sort_unstable();
+        let dim = dims.first().copied().unwrap_or(Dimension::Overworld);
         let spawn = world.open.spawn();
-        let (worker, messages) = MapWorker::start(world, packs, gpu, ctx);
-        MapScreen {
+        let (worker, messages) = MapWorker::start(Arc::clone(&world), packs, gpu, ctx);
+        let mut screen = MapScreen {
+            world,
             of: MapOf { dim, cut: None },
+            dims,
+            cuts: HashMap::new(),
+            places: Places::default(),
+            cut: Cut::default(),
+            heights: None,
             spawn,
-            chunks,
-            bounds,
+            chunks: Vec::new(),
+            bounds: [0; 4],
             shape: None,
             view: None,
             wheel: 0.0,
@@ -103,16 +110,83 @@ impl MapScreen {
             messages,
             steps: 0,
             sent: None,
-            error,
+            error: None,
             progress: Progress::default(),
             corner: [0.0; 2],
+        };
+        screen.load();
+        screen
+    }
+
+    /// Reads where the chunks of the dimension on screen are.
+    fn load(&mut self) {
+        let source = self.world.open.source();
+        self.chunks = match source.chunks(self.of.dim) {
+            Ok(chunks) => chunks,
+            Err(e) => {
+                self.error = Some(e.to_string());
+                Vec::new()
+            }
+        };
+        self.bounds = match source.bounds(self.of.dim) {
+            Ok(Some(b)) => [
+                b.min.x * 16,
+                b.min.z * 16,
+                (b.max.x + 1) * 16,
+                (b.max.z + 1) * 16,
+            ],
+            _ => [0; 4],
+        };
+    }
+
+    /// Goes to another dimension, at the matching place.
+    fn switch(&mut self, ctx: &egui::Context, to: Dimension) {
+        if let Some(y) = self.cut.finish(column::range(self.of.dim)) {
+            self.apply_cut(y);
         }
+        let Some(view) = &self.view else {
+            return;
+        };
+        let centre = self.places.go(self.of.dim, view.centre(), to);
+        self.cuts.insert(self.of.dim, self.of.cut);
+        self.of = MapOf {
+            dim: to,
+            cut: self.cuts.get(&to).copied().flatten(),
+        };
+        self.load();
+        self.shape = shape_texture(ctx, &self.chunks);
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        view.centre_on(centre);
+        let block = centre.map(|c| c.floor() as i32);
+        if let Some(nearest) = unseen_target(&self.chunks, view.area(), block) {
+            view.centre_on(nearest.map(f64::from));
+        }
+    }
+
+    /// Hides the blocks above `y`; the highest height of the dimension hides none.
+    fn apply_cut(&mut self, y: i32) {
+        self.of.cut = (y < column::range(self.of.dim).1).then_some(y);
+    }
+
+    /// Whether the height field is being edited.
+    pub fn editing(&self) -> bool {
+        self.cut.editing()
     }
 
     /// Takes over what the worker has made. Called before anything is drawn; the textures
     /// to free go to `freed`.
     pub fn take_over(&mut self, render: &RenderState, freed: &mut Vec<TextureId>) {
-        while let Ok(message) = self.messages.try_recv() {
+        loop {
+            let message = match self.messages.try_recv() {
+                Ok(message) => message,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.error.get_or_insert_with(|| STOPPED.to_string());
+                    break;
+                }
+            };
             match message {
                 Message::Step {
                     of,
@@ -163,18 +237,21 @@ impl MapScreen {
         (self.worker, self.shelf.take_freed())
     }
 
-    /// Moves and draws the map in `area`, below the top bar `bar`; true while something is
-    /// still changing.
+    /// Moves and draws the map with its column and status bar in `below`, under the top bar
+    /// `bar`; true while something is still changing.
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
-        area: Rect,
+        below: Rect,
         bar: Rect,
         packs: &SharedPacks,
         drawn: &mut Vec<String>,
     ) -> bool {
         let ctx = ui.ctx().clone();
         let ppp = ctx.pixels_per_point();
+        let areas = Areas::of(below);
+        let area = areas.map;
+        areas.paint(ui.painter());
         let response = ui.interact(area, egui::Id::unique("map"), Sense::drag());
         ui.painter().rect_filled(area, 0.0, Color32::BLACK);
 
@@ -184,6 +261,7 @@ impl MapScreen {
             _ => None,
         };
         if let Some(text) = failed {
+            self.cut = Cut::default();
             message(ui, area, &text);
             drawn.push(text);
             return false;
@@ -230,6 +308,15 @@ impl MapScreen {
                 view.zoom(steps, at, now);
                 view.keep_near(self.bounds);
             }
+        }
+
+        self.column_ui(ui, areas.side, drawn);
+        self.status_ui(ui, areas.status, area, now, drawn);
+        let Some(view) = &mut self.view else {
+            return false;
+        };
+        if self.sent.as_ref().is_some_and(|s| s.0 != self.of) {
+            self.progress = Progress::default();
         }
 
         self.shelf.show(self.of);
@@ -293,7 +380,75 @@ impl MapScreen {
         if moving {
             ctx.request_repaint();
         }
-        moving || !complete
+        moving || !complete || self.cut.waiting()
+    }
+
+    /// The dimension segments and the height scale.
+    fn column_ui(&mut self, ui: &mut egui::Ui, side: Rect, drawn: &mut Vec<String>) {
+        let mut region = side.shrink(theme::SIDE_PADDING);
+        if self.dims.len() > 1 {
+            let rect = Rect::from_min_size(region.min, vec2(region.width(), 36.0));
+            region.min.y = rect.bottom() + 24.0;
+            if let Some(to) = column::segments(ui, rect, &self.dims, self.of.dim, drawn) {
+                let ctx = ui.ctx().clone();
+                self.switch(&ctx, to);
+                ctx.request_repaint();
+            }
+        }
+        let Some(view) = &self.view else {
+            return;
+        };
+        let range = column::range(self.of.dim);
+        let of = self.of;
+        let key = (view.area(), of, self.tops.version());
+        if self.heights.as_ref().is_none_or(|h| h.0 != key) {
+            let tops = &mut self.tops;
+            let uncut = MapOf { cut: None, ..of };
+            let counts = column::heights(key.0, range, |region| {
+                tops.get(uncut, region).or_else(|| tops.get(of, region))
+            });
+            self.heights = Some((key, counts));
+        }
+        let counts = self.heights.as_ref().map_or(&[][..], |h| &h.1);
+        let applied = of.cut.unwrap_or(range.1);
+        if let Some(y) = self.cut.ui(ui, region, range, applied, counts, drawn) {
+            self.apply_cut(y);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The status bar; its buttons zoom at the middle of the map.
+    fn status_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        bar: Rect,
+        map: Rect,
+        now: f64,
+        drawn: &mut Vec<String>,
+    ) {
+        let ppp = ui.ctx().pixels_per_point();
+        let pointer = ui.input(|i| i.pointer.latest_pos());
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        let under = pointer.filter(|&p| map.contains(p)).map(|p| {
+            let at = [p.x * ppp - self.corner[0], p.y * ppp - self.corner[1]];
+            let [x, z] = view.block_at(at, now);
+            let region = RegionPos {
+                x: x.div_euclid(512),
+                z: z.div_euclid(512),
+            };
+            let tops = self.tops.get(self.of, region);
+            let y = tops.and_then(|t| column::top_at(&t, [x, z]));
+            Under { x, y, z }
+        });
+        let steps = status(ui, bar, view.level(), under, drawn);
+        if steps != 0 {
+            let middle = view.size().map(|n| n as f32 / 2.0);
+            view.zoom(steps, middle, now);
+            view.keep_near(self.bounds);
+            ui.ctx().request_repaint();
+        }
     }
 
     /// The line a script prints for a screenshot.
@@ -310,6 +465,43 @@ impl MapScreen {
             self.corner[0],
             self.corner[1],
         ))
+    }
+}
+
+/// The parts of the screen below the top bar.
+struct Areas {
+    map: Rect,
+    status: Rect,
+    side: Rect,
+}
+
+impl Areas {
+    fn of(below: Rect) -> Areas {
+        let side_left = below.right() - theme::SIDE_WIDTH;
+        let status_top = below.bottom() - theme::STATUS_HEIGHT;
+        // A line of 1 lies between areas.
+        let left_right = side_left - 1.0;
+        Areas {
+            map: Rect::from_min_max(below.min, pos2(left_right, status_top - 1.0)),
+            status: Rect::from_min_max(
+                pos2(below.left(), status_top),
+                pos2(left_right, below.bottom()),
+            ),
+            side: Rect::from_min_max(pos2(side_left, below.top()), below.max),
+        }
+    }
+
+    /// The backgrounds and the lines between them.
+    fn paint(&self, painter: &egui::Painter) {
+        painter.rect_filled(self.side, 0.0, theme::SIDE);
+        painter.rect_filled(self.status, 0.0, theme::BAR);
+        let across = Rect::from_min_max(self.map.left_bottom(), self.status.right_top());
+        painter.rect_filled(across, 0.0, theme::LINE);
+        let down = Rect::from_min_max(
+            pos2(self.map.right(), self.side.top()),
+            self.side.left_bottom(),
+        );
+        painter.rect_filled(down, 0.0, theme::LINE);
     }
 }
 
@@ -353,13 +545,19 @@ fn opening_centre(
 ) -> [i32; 2] {
     let middle = [0, 1].map(|i| ((i64::from(bounds[i]) + i64::from(bounds[i + 2])) / 2) as i32);
     let centre = spawn.unwrap_or(middle);
-    let [x0, z0, x1, z1] = MapView::new(level, centre, size).area();
+    let area = MapView::new(level, centre, size).area();
+    unseen_target(chunks, area, centre).unwrap_or(centre)
+}
+
+/// The middle of the chunk nearest to `centre`, if no chunk lies in the block area.
+fn unseen_target(chunks: &[ChunkPos], area: [i32; 4], centre: [i32; 2]) -> Option<[i32; 2]> {
+    let [x0, z0, x1, z1] = area;
     let seen = |c: &ChunkPos| {
         let (x, z) = (c.x * 16, c.z * 16);
         x < x1 && x + 16 > x0 && z < z1 && z + 16 > z0
     };
     if chunks.iter().any(seen) {
-        return centre;
+        return None;
     }
     let distance = |c: &&ChunkPos| {
         let x = i64::from(c.x) * 16 + 8 - i64::from(centre[0]);
@@ -367,7 +565,7 @@ fn opening_centre(
         i128::from(x).pow(2) + i128::from(z).pow(2)
     };
     let nearest = chunks.iter().min_by_key(distance);
-    nearest.map_or(centre, |c| [c.x * 16 + 8, c.z * 16 + 8])
+    nearest.map(|c| [c.x * 16 + 8, c.z * 16 + 8])
 }
 
 /// Which chunks exist, a pixel for each chunk or for a square of them.
@@ -426,7 +624,8 @@ fn shape_texture(
 }
 
 /// The held tiles to draw, the bottom one first. While the view is unfinished they are led by
-/// those of the map before and then by those of other levels, each the farthest level first.
+/// those of the map before; while it is unfinished or gliding, then by those of other levels;
+/// each the farthest level first.
 fn draw_order(
     held: impl Iterator<Item = Place>,
     of: MapOf,
@@ -448,7 +647,7 @@ fn draw_order(
             let far = index(key.level).abs_diff(index(view.level()));
             let group = if map == of && far == 0 {
                 2
-            } else if unfinished && map == of {
+            } else if (unfinished || view.moving(now)) && map == of {
                 1
             } else if unfinished && Some(map) == previous {
                 0
@@ -567,6 +766,13 @@ mod tests {
         );
         assert_eq!(order(Some(nether), true), [held[2], held[1], held[0]]);
         assert_eq!(order(Some(before), false), [held[0]]);
+
+        // While a zoom glides, the other levels lie underneath even when all is finished.
+        let mut gliding = view.clone();
+        gliding.zoom(-1, [50.0, 50.0], 0.0);
+        let glide = |now| draw_order(held.into_iter(), of, Some(before), &gliding, false, now);
+        assert_eq!(glide(0.06), [held[2], held[0], held[1]]);
+        assert_eq!(glide(1.0), [held[1]]);
     }
 
     #[test]

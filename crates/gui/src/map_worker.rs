@@ -130,6 +130,10 @@ impl MapWorker {
         let (send, receive) = channel();
         let held = Arc::clone(&shared);
         let thread = std::thread::spawn(move || {
+            // Dropped in reverse order: the channel closes, then the window is woken, so that
+            // it notices a thread that ended without a word.
+            let _wake = Wake(ctx.clone());
+            let send = send;
             // Without packs the window says so itself.
             let Ok(packs) = packs.wait() else {
                 return;
@@ -165,6 +169,15 @@ impl MapWorker {
     /// Waits for the thread.
     pub fn join(self) {
         let _ = self.thread.join();
+    }
+}
+
+/// Wakes the window when dropped.
+struct Wake(egui::Context);
+
+impl Drop for Wake {
+    fn drop(&mut self) {
+        self.0.request_repaint();
     }
 }
 

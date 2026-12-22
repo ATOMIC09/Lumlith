@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    FontData, FontDefinitions, FontFamily, FontTweak, epaint::text::VariationCoords,
+    FontData, FontDefinitions, FontFamily, FontId, FontTweak, epaint::text::VariationCoords,
 };
 use fontique::{
     Attributes, Collection, CollectionOptions, FontStyle, FontWeight, FontWidth, GenericFamily,
@@ -12,6 +12,16 @@ use fontique::{
 
 /// Name of the semibold family; the proportional family is the regular one.
 pub const SEMIBOLD: &str = "semibold";
+
+/// The regular font at a size.
+pub fn regular(size: f32) -> FontId {
+    FontId::proportional(size)
+}
+
+/// The semibold font at a size.
+pub fn semibold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
+}
 
 /// Finds the regular and semibold interface fonts of this machine.
 pub fn system_fonts() -> Result<FontDefinitions, String> {
