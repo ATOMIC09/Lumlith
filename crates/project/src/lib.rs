@@ -9,7 +9,7 @@ use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
 use bedrock::packs::{PackStack, default_packs_dir};
 use bedrock::snapshot::{default_snapshot_dir, snapshot_world};
 use bedrock::tints::BiomeTints;
-use world::{Dimension, SyntheticWorld, WorldSource};
+use world::{Dimension, SyntheticWorld, WorldError, WorldSource};
 
 mod column_tints;
 mod job;
@@ -52,6 +52,10 @@ pub enum Error {
         /// The most pixels drawn.
         limit: u64,
     },
+    /// The world changed while it was copied, as its text.
+    Changed(String),
+    /// Files of the world are missing or damaged, as its text.
+    Damaged(String),
     /// Any other failure, as its text.
     Other(String),
 }
@@ -69,7 +73,7 @@ impl fmt::Display for Error {
                 f,
                 "the image would have {pixels} pixels; the limit is {limit}"
             ),
-            Error::Other(text) => f.write_str(text),
+            Error::Changed(text) | Error::Damaged(text) | Error::Other(text) => f.write_str(text),
         }
     }
 }
@@ -79,6 +83,18 @@ impl std::error::Error for Error {}
 /// Wraps the text of a failure from another crate.
 fn other(e: impl fmt::Display) -> Error {
     Error::Other(e.to_string())
+}
+
+/// Tells apart why a world could not be opened.
+fn world_error(e: WorldError) -> Error {
+    use std::io::ErrorKind::{NotFound, UnexpectedEof};
+    let text = e.to_string();
+    match e {
+        WorldError::Changed => Error::Changed(text),
+        WorldError::Corrupt(_) => Error::Damaged(text),
+        WorldError::Io(io) if matches!(io.kind(), NotFound | UnexpectedEof) => Error::Damaged(text),
+        _ => Error::Other(text),
+    }
 }
 
 /// Where to look for worlds and packs; `None` means the default folder.
@@ -138,11 +154,11 @@ impl Folders {
                 .clone()
                 .or_else(default_snapshot_dir)
                 .ok_or(Error::NoSnapshotFolder)?;
-            (snapshot_world(&dir, &root).map_err(other)?, true)
+            (snapshot_world(&dir, &root).map_err(world_error)?, true)
         } else {
             (dir, false)
         };
-        let world = BedrockWorld::open(&open_dir).map_err(other)?;
+        let world = BedrockWorld::open(&open_dir).map_err(world_error)?;
         Ok(OpenWorld(Kind::Bedrock(Box::new(world), copied)))
     }
 
@@ -331,6 +347,41 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_db_is_damage() {
+        let tmp = Temp::new("emptydb");
+        let dir = tmp.0.join("w");
+        std::fs::create_dir_all(dir.join("db")).unwrap();
+        // The least `level.dat`: version, length, an empty root compound.
+        let level = [10, 0, 0, 0, 4, 0, 0, 0, 10, 0, 0, 0];
+        std::fs::write(dir.join("level.dat"), level).unwrap();
+        let folders = Folders {
+            worlds_dir: Some(tmp.0.join("none")),
+            ..Folders::default()
+        };
+        let error = folders.open_world(dir.to_str().unwrap()).err().unwrap();
+        assert!(matches!(error, Error::Damaged(_)), "{error:?}");
+        assert!(error.to_string().starts_with("I/O error: "), "{error}");
+    }
+
+    #[test]
+    fn world_errors_keep_their_text() {
+        use std::io::{Error as Io, ErrorKind};
+        let make = [
+            || WorldError::Changed,
+            || WorldError::Corrupt("bad".into()),
+            || WorldError::Io(Io::new(ErrorKind::UnexpectedEof, "short")),
+            || WorldError::Io(Io::other("boom")),
+        ];
+        for e in make {
+            assert_eq!(world_error(e()).to_string(), e().to_string());
+        }
+        assert!(matches!(world_error(make[0]()), Error::Changed(_)));
+        assert!(matches!(world_error(make[1]()), Error::Damaged(_)));
+        assert!(matches!(world_error(make[2]()), Error::Damaged(_)));
+        assert!(matches!(world_error(make[3]()), Error::Other(_)));
+    }
+
+    #[test]
     fn synthetic_world_opens() {
         let opened = Folders::default().open_world("synthetic:demo").unwrap();
         assert!(opened.bedrock().is_none());
@@ -372,6 +423,8 @@ mod tests {
                 pixels: 2,
                 limit: 1,
             },
+            Error::Changed("moved".to_string()),
+            Error::Damaged("bad".to_string()),
             Error::Other("boom".to_string()),
         ] {
             let text = e.to_string();

@@ -739,6 +739,8 @@ fn error_text(e: project::Error) -> String {
         project::Error::NoSnapshotFolder => "--snapshot-dir",
         project::Error::NotAWorld(_)
         | project::Error::ImageTooLarge { .. }
+        | project::Error::Changed(_)
+        | project::Error::Damaged(_)
         | project::Error::Other(_) => return e.to_string(),
     };
     format!("{e}; use {option} <dir>")

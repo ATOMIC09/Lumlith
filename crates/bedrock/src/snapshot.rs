@@ -93,19 +93,19 @@ fn list_sources(world_dir: &Path) -> io::Result<Vec<Source>> {
 }
 
 /// Copies the files into `tmp`, then checks that nothing changed.
-fn copy_files(world_dir: &Path, tmp: &Path) -> Result<(), WorldError> {
+/// `copied` runs between the copy and the check; tests change the world there.
+fn copy_files(world_dir: &Path, tmp: &Path, copied: impl FnOnce()) -> Result<(), WorldError> {
     let copy_err = |e: io::Error| {
         io::Error::other(format!(
             "could not copy the world (is the game running?): {e}"
         ))
     };
-    let changed =
-        || io::Error::other("the world changed while it was copied; close the game and try again");
     let sources = list_sources(world_dir).map_err(copy_err)?;
     fs::create_dir_all(tmp.join("db")).map_err(copy_err)?;
     for s in &sources {
         fs::copy(world_dir.join(&s.rel), tmp.join(&s.rel)).map_err(copy_err)?;
     }
+    copied();
     // Compare with a fresh listing, so added and removed files are noticed too.
     let after = list_sources(world_dir).map_err(copy_err)?;
     let same = after.len() == sources.len()
@@ -114,12 +114,12 @@ fn copy_files(world_dir: &Path, tmp: &Path) -> Result<(), WorldError> {
             .zip(&after)
             .all(|(a, b)| a.rel == b.rel && a.len == b.len && a.modified == b.modified);
     if !same {
-        return Err(changed().into());
+        return Err(WorldError::Changed);
     }
     for s in &sources {
         let copied = fs::metadata(tmp.join(&s.rel)).map_err(copy_err)?;
         if copied.len() != s.len {
-            return Err(changed().into());
+            return Err(WorldError::Changed);
         }
     }
     Ok(())
@@ -152,7 +152,7 @@ pub fn snapshot_world(world_dir: &Path, snapshot_root: &Path) -> Result<PathBuf,
     if tmp.exists() {
         fs::remove_dir_all(&tmp)?;
     }
-    if let Err(e) = copy_files(&world_real, &tmp) {
+    if let Err(e) = copy_files(&world_real, &tmp, || {}) {
         let _ = fs::remove_dir_all(&tmp);
         return Err(e);
     }
@@ -280,6 +280,22 @@ mod tests {
         let outside = snapshot_world(&world, &tmp.0);
         assert!(matches!(outside, Err(WorldError::Unsupported(_))));
         assert_eq!(tree(&world).len(), 7);
+    }
+
+    #[test]
+    fn a_world_that_changes_during_the_copy_is_told_apart() {
+        let tmp = Temp::new("snap-changed");
+        let world = tmp.0.join("abc");
+        fake_world(&world);
+        let err = copy_files(&world, &tmp.0.join("copy"), || {
+            fs::write(world.join("db/000002.ldb"), b"new").unwrap();
+        })
+        .unwrap_err();
+        assert!(matches!(err, WorldError::Changed), "{err}");
+        assert_eq!(
+            err.to_string(),
+            "I/O error: the world changed while it was copied; close the game and try again"
+        );
     }
 
     #[test]

@@ -9,6 +9,8 @@ pub enum WorldError {
     Corrupt(String),
     /// The data is valid but uses something not supported yet.
     Unsupported(String),
+    /// The world changed while it was copied.
+    Changed,
 }
 
 impl fmt::Display for WorldError {
@@ -17,6 +19,9 @@ impl fmt::Display for WorldError {
             WorldError::Io(e) => write!(f, "I/O error: {e}"),
             WorldError::Corrupt(m) => write!(f, "corrupt world data: {m}"),
             WorldError::Unsupported(m) => write!(f, "unsupported: {m}"),
+            WorldError::Changed => f.write_str(
+                "I/O error: the world changed while it was copied; close the game and try again",
+            ),
         }
     }
 }

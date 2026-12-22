@@ -12,6 +12,8 @@ pub const OPEN_IN_GAME: &str = "This world is open in Minecraft. Close it there,
 /// What to do about a world that changed during the copy.
 pub const CHANGED: &str =
     "The world changed while it was copied. Close Minecraft, then click again.";
+/// Said of a world with missing or damaged files.
+pub const DAMAGED: &str = "This world cannot be opened. Some of its files are missing or damaged.";
 /// What a folder without a world is called.
 pub const NOT_A_WORLD: &str = "This is not a world folder";
 /// What to do about several dropped folders.
@@ -187,9 +189,9 @@ pub fn is_world(dir: &Path) -> bool {
 fn message(error: &Error) -> String {
     match error {
         Error::NotAWorld(_) => NOT_A_WORLD.to_string(),
-        // The copy reports this as text only.
-        Error::Other(text) if text.contains("changed while it was copied") => CHANGED.to_string(),
-        other => other.to_string(),
+        Error::Changed(_) => CHANGED.to_string(),
+        Error::Damaged(_) => DAMAGED.to_string(),
+        other => format!("This world cannot be opened. {other}"),
     }
 }
 
@@ -266,9 +268,12 @@ mod tests {
 
     #[test]
     fn errors_say_what_to_do() {
-        let changed = Error::Other("I/O error: the world changed while it was copied".into());
-        assert_eq!(message(&changed), CHANGED);
+        assert_eq!(message(&Error::Changed("x".into())), CHANGED);
+        assert_eq!(message(&Error::Damaged("x".into())), DAMAGED);
         assert_eq!(message(&Error::NotAWorld("x".into())), NOT_A_WORLD);
-        assert_eq!(message(&Error::Other("boom".into())), "boom");
+        assert_eq!(
+            message(&Error::Other("boom".into())),
+            "This world cannot be opened. boom"
+        );
     }
 }
