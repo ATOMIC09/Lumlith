@@ -24,7 +24,10 @@ pub use icon::{Icon, IconLevel, IconTerm, SplitIcon, Vary, make_icon, make_split
 pub use pack::{
     BRICKS_PER_PAGE, MAX_BUFFER_BYTES, MAX_PAGES, Packed, Unpacked, page_count, unpack,
 };
-pub use path::{PathOutput, PathSettings, finish_path, render_path, render_path_watched};
+pub use path::{
+    PathOutput, PathSettings, byte_steps, finish_path, render_path, render_path_watched,
+    sample_scale,
+};
 pub use render::{
     Image, Render, RenderStats, SKY, Settings, render, render_watched, write_exr, write_png,
     write_png16,

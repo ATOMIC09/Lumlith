@@ -22,7 +22,9 @@ const ALBEDO_WGSL: &str = concat!(
 pub struct GpuScene {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
-    pipeline: wgpu::ComputePipeline,
+    pub(crate) pipeline: wgpu::ComputePipeline,
+    /// The pipelines of [`crate::ViewImage`], built on first use.
+    pub(crate) view_pipelines: std::sync::OnceLock<crate::view_image::ViewPipelines>,
     /// The path pipeline, built on first use (see `GpuScene::prepare_path`).
     pub(crate) path_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
     pub(crate) words: wgpu::Buffer,
@@ -273,6 +275,7 @@ impl GpuScene {
             device,
             queue,
             pipeline,
+            view_pipelines: std::sync::OnceLock::new(),
             path_pipeline: std::sync::OnceLock::new(),
             words,
             pages,
@@ -294,6 +297,32 @@ impl GpuScene {
     /// True when aimed rays are on and the scene has emitters (`Tracer::aims`).
     pub(crate) fn aims(&self) -> bool {
         self.aimed && self.emitters > 0
+    }
+
+    /// The bind group of the albedo pipeline: the camera, the scene's tables and the pixel words
+    /// it writes.
+    pub(crate) fn albedo_bind_group(
+        &self,
+        camera: &wgpu::Buffer,
+        pixels: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        fn entry(binding: u32, resource: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> {
+            wgpu::BindGroupEntry { binding, resource }
+        }
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("albedo"),
+            layout: &self.pipeline.get_bind_group_layout(0),
+            entries: &[
+                entry(0, camera.as_entire_binding()),
+                entry(1, self.words.as_entire_binding()),
+                entry(2, self.pages[0].as_entire_binding()),
+                entry(3, self.pages[1].as_entire_binding()),
+                entry(4, self.pages[2].as_entire_binding()),
+                entry(5, self.pages[3].as_entire_binding()),
+                entry(6, wgpu::BindingResource::TextureView(&self.atlas)),
+                entry(7, pixels.as_entire_binding()),
+            ],
+        })
     }
 
     /// The minimum of the scene box in blocks, for [`CameraParams::new`].
@@ -337,23 +366,7 @@ pub fn render_albedo(scene: &GpuScene, camera: &CameraParams) -> Result<AlbedoIm
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    fn entry(binding: u32, resource: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> {
-        wgpu::BindGroupEntry { binding, resource }
-    }
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("albedo"),
-        layout: &scene.pipeline.get_bind_group_layout(0),
-        entries: &[
-            entry(0, params.as_entire_binding()),
-            entry(1, scene.words.as_entire_binding()),
-            entry(2, scene.pages[0].as_entire_binding()),
-            entry(3, scene.pages[1].as_entire_binding()),
-            entry(4, scene.pages[2].as_entire_binding()),
-            entry(5, scene.pages[3].as_entire_binding()),
-            entry(6, wgpu::BindingResource::TextureView(&scene.atlas)),
-            entry(7, pixels.as_entire_binding()),
-        ],
-    });
+    let bind_group = scene.albedo_bind_group(&params, &pixels);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("albedo"),
     });
@@ -408,6 +421,7 @@ mod tests {
             ("walk.wgsl", include_str!("shaders/walk.wgsl")),
             ("path.wgsl", include_str!("shaders/path.wgsl")),
             ("albedo.wgsl", include_str!("shaders/albedo.wgsl")),
+            ("view.wgsl", include_str!("shaders/view.wgsl")),
         ];
         for (name, source) in files {
             // Only line comments are stripped below.

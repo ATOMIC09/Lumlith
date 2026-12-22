@@ -230,6 +230,25 @@ impl PathSession {
         self.next_row
     }
 
+    pub(crate) fn size(&self) -> [u32; 2] {
+        self.size
+    }
+
+    /// The light, exposure and tone curve of the session.
+    pub(crate) fn settings(&self) -> &trace::PathSettings {
+        &self.path
+    }
+
+    /// The samples of the pass in progress; without meaning between passes.
+    pub(crate) fn pass_samples(&self) -> u32 {
+        self.pass_samples
+    }
+
+    /// The sums on the GPU, three `f32` per pixel, rows from the top.
+    pub(crate) fn sums_buffer(&self) -> &wgpu::Buffer {
+        &self.sums
+    }
+
     /// Adds the next batch and waits for it: `rows` rows (rounded up to a multiple of 8, cut at
     /// the bottom) from the next row of the pass. A new pass takes `samples` samples; in the middle
     /// of a pass `samples` must be the pass's.

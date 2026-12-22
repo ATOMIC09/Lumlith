@@ -1,0 +1,354 @@
+//! The picture a window shows, kept on the GPU: albedo or the present state of a path session,
+//! drawn into an `Rgba8Unorm` texture without a read-back (`shaders/view.wgsl`).
+
+use std::time::Instant;
+
+use crate::albedo::{CameraParams, GpuScene, limit_error};
+use crate::session::PathSession;
+
+/// The shader that writes the texture.
+const VIEW_WGSL: &str = include_str!("shaders/view.wgsl");
+
+/// The pipelines of `view.wgsl`, built once per scene.
+pub(crate) struct ViewPipelines {
+    albedo: wgpu::ComputePipeline,
+    path: wgpu::ComputePipeline,
+}
+
+/// What a pass of `view.wgsl` draws; matches `ViewU`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ViewParams {
+    size: [u32; 2],
+    split: u32,
+    above: f32,
+    below: f32,
+    pad: [u32; 3],
+}
+
+impl GpuScene {
+    /// The pipelines of [`ViewImage`], built if they are not yet.
+    fn view_pipelines(&self) -> Result<&ViewPipelines, String> {
+        if let Some(p) = self.view_pipelines.get() {
+            return Ok(p);
+        }
+        let device = &self.device;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("view"),
+            source: wgpu::ShaderSource::Wgsl(VIEW_WGSL.into()),
+        });
+        let pipeline = |entry_point: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("view"),
+                layout: None,
+                module: &module,
+                entry_point: Some(entry_point),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let built = ViewPipelines {
+            albedo: pipeline("albedo_image"),
+            path: pipeline("path_image"),
+        };
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            return Err(format!("the view shader is not valid: {e}"));
+        }
+        Ok(self.view_pipelines.get_or_init(|| built))
+    }
+}
+
+/// A texture on the GPU that albedo and path pictures are drawn into, opaque everywhere.
+pub struct ViewImage {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    size: [u32; 2],
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    albedo: wgpu::ComputePipeline,
+    path: wgpu::ComputePipeline,
+    camera: wgpu::Buffer,
+    params: wgpu::Buffer,
+    /// The pixel words the albedo shader writes.
+    pixels: wgpu::Buffer,
+    steps: wgpu::Buffer,
+    /// The tone curve `steps` holds.
+    tone: Option<trace::Tone>,
+}
+
+fn entry(binding: u32, resource: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> {
+    wgpu::BindGroupEntry { binding, resource }
+}
+
+/// Submits `encoder` and waits for it; returns the seconds taken.
+fn submit_and_wait(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    encoder: wgpu::CommandEncoder,
+) -> Result<f64, String> {
+    let started = Instant::now();
+    let submission = queue.submit([encoder.finish()]);
+    // Its own submission: another thread may keep the queue busy.
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: None,
+        })
+        .map_err(|e| format!("GPU wait failed: {e}"))?;
+    Ok(started.elapsed().as_secs_f64())
+}
+
+/// Adds a compute pass that covers `width` x `height` pixels.
+fn dispatch(
+    encoder: &mut wgpu::CommandEncoder,
+    pipeline: &wgpu::ComputePipeline,
+    group: &wgpu::BindGroup,
+    [width, height]: [u32; 2],
+) {
+    let mut pass = encoder.begin_compute_pass(&Default::default());
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, group, &[]);
+    pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+}
+
+impl ViewImage {
+    /// An opaque black image of `size`, for scenes and sessions on the device of `scene`.
+    pub fn new(scene: &GpuScene, size: [u32; 2]) -> Result<ViewImage, String> {
+        let [width, height] = size;
+        if width == 0 || height == 0 {
+            return Err("the size must not be zero".to_string());
+        }
+        let device = scene.device.clone();
+        let limits = device.limits();
+        let max_dim = limits.max_texture_dimension_2d;
+        if width > max_dim || height > max_dim {
+            return Err(format!(
+                "the image is {width} x {height}, more than the device limit of {max_dim}"
+            ));
+        }
+        let bytes = u64::from(width) * u64::from(height) * 4;
+        limit_error(
+            "the image buffer",
+            bytes,
+            limits
+                .max_storage_buffer_binding_size
+                .min(limits.max_buffer_size),
+        )?;
+        let pipelines = scene.view_pipelines()?;
+        let buffer = |label: &str, size: u64, usage: wgpu::BufferUsages| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        let uniform = wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST;
+        let camera = buffer("camera", size_of::<CameraParams>() as u64, uniform);
+        let params = buffer("view", size_of::<ViewParams>() as u64, uniform);
+        let pixels = buffer("pixels", bytes, wgpu::BufferUsages::STORAGE);
+        let steps = buffer(
+            "byte steps",
+            size_of::<[f32; 255]>() as u64,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        );
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("view image"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let image = ViewImage {
+            queue: scene.queue.clone(),
+            size,
+            view: texture.create_view(&Default::default()),
+            texture,
+            albedo: pipelines.albedo.clone(),
+            path: pipelines.path.clone(),
+            camera,
+            params,
+            pixels,
+            steps,
+            tone: None,
+            device,
+        };
+        // The new pixel words are zero, so this draws opaque black.
+        image.write_params(height, 0, [0.0; 2]);
+        let mut encoder = image.device.create_command_encoder(&Default::default());
+        image.draw_pixels(&mut encoder);
+        image.queue.submit([encoder.finish()]);
+        Ok(image)
+    }
+
+    /// The view of the texture, for the window to draw.
+    pub fn view(&self) -> &wgpu::TextureView {
+        &self.view
+    }
+
+    /// Width and height in pixels.
+    pub fn size(&self) -> [u32; 2] {
+        self.size
+    }
+
+    fn check_size(&self, what: &str, size: [u32; 2]) -> Result<(), String> {
+        if size != self.size {
+            return Err(format!(
+                "the image is {} x {}, not the {what}'s {} x {}",
+                self.size[0], self.size[1], size[0], size[1]
+            ));
+        }
+        Ok(())
+    }
+
+    fn write_params(&self, rows: u32, split: u32, [above, below]: [f32; 2]) {
+        let params = ViewParams {
+            size: [self.size[0], rows],
+            split,
+            above,
+            below,
+            pad: [0; 3],
+        };
+        self.queue
+            .write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+    }
+
+    /// Adds the pass that moves the pixel words into the texture.
+    fn draw_pixels(&self, encoder: &mut wgpu::CommandEncoder) {
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("view albedo"),
+            layout: &self.albedo.get_bind_group_layout(0),
+            entries: &[
+                entry(0, self.params.as_entire_binding()),
+                entry(1, self.pixels.as_entire_binding()),
+                entry(4, wgpu::BindingResource::TextureView(&self.view)),
+            ],
+        });
+        dispatch(encoder, &self.albedo, &group, self.size);
+    }
+
+    /// Draws what [`crate::render_albedo`] draws into the texture and waits for it; returns the
+    /// seconds taken.
+    pub fn draw_albedo(&mut self, scene: &GpuScene, camera: &CameraParams) -> Result<f64, String> {
+        self.check_size("camera", camera.size)?;
+        self.queue
+            .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
+        self.write_params(self.size[1], 0, [0.0; 2]);
+        let group = scene.albedo_bind_group(&self.camera, &self.pixels);
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        dispatch(&mut encoder, &scene.pipeline, &group, self.size);
+        self.draw_pixels(&mut encoder);
+        submit_and_wait(&self.device, &self.queue, encoder)
+    }
+
+    /// Draws the sums the session has now into the texture, finished as [`trace::finish_path`]
+    /// does, and waits for it; returns the seconds taken. In the middle of a pass each row has the
+    /// samples it got; pixels without a sample keep what they showed.
+    pub fn draw_path(&mut self, session: &PathSession) -> Result<f64, String> {
+        self.check_size("session", session.size())?;
+        let path = session.settings();
+        if !path.exposure.is_finite() {
+            return Err("the exposure must be finite".to_string());
+        }
+        let (done, split) = (session.samples(), session.next_row());
+        // With no sample below the split, only the rows above it are drawn.
+        let rows = if done == 0 { split } else { self.size[1] };
+        if rows == 0 {
+            return Ok(0.0);
+        }
+        if self.tone != Some(path.tone) {
+            let steps = trace::byte_steps(path.tone);
+            self.queue
+                .write_buffer(&self.steps, 0, bytemuck::cast_slice(&steps));
+            self.tone = Some(path.tone);
+        }
+        let gain = path.exposure.exp2();
+        let above = if split == 0 {
+            done
+        } else {
+            done + session.pass_samples()
+        };
+        // A factor for no samples is infinite, and no row uses it.
+        let factors = [above, done].map(|n| trace::sample_scale(gain, n));
+        self.write_params(rows, split, factors);
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("view path"),
+            layout: &self.path.get_bind_group_layout(0),
+            entries: &[
+                entry(0, self.params.as_entire_binding()),
+                entry(2, session.sums_buffer().as_entire_binding()),
+                entry(3, self.steps.as_entire_binding()),
+                entry(4, wgpu::BindingResource::TextureView(&self.view)),
+            ],
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        dispatch(&mut encoder, &self.path, &group, [self.size[0], rows]);
+        submit_and_wait(&self.device, &self.queue, encoder)
+    }
+
+    /// The RGBA bytes of the image, row by row, for checks.
+    pub fn read(&self) -> Result<Vec<u8>, String> {
+        let [width, height] = self.size;
+        let row = width as usize * 4;
+        // A copy from a texture needs rows of a multiple of 256 bytes.
+        let padded = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size: u64::from(padded) * u64::from(height),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            self.texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: None,
+                },
+            },
+            self.texture.size(),
+        );
+        self.queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| format!("GPU wait failed: {e}"))?;
+        rx.recv()
+            .map_err(|_| "the read-back callback never ran".to_string())?
+            .map_err(|e| format!("cannot map the read-back buffer: {e}"))?;
+        let view = readback
+            .slice(..)
+            .get_mapped_range()
+            .map_err(|e| e.to_string())?;
+        Ok(view
+            .chunks_exact(padded as usize)
+            .flat_map(|r| &r[..row])
+            .copied()
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_view_image_can_move_to_another_thread() {
+        fn send<T: Send + 'static>() {}
+        send::<super::ViewImage>();
+    }
+}
