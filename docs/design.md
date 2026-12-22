@@ -1,6 +1,6 @@
 # App design
 
-The look of the window, picked by the user from the M6 T1 mockups (decision 121). M6 T8 to T12 build the layout, T13 the finish. Sizes are in points for a 1600 x 1000 window.
+The look of the window, picked by the user from the M6 T1 mockups (decision 121). The mockups are a starting point only (decision 140). M6 T8 to T12 build the layout, T13 the finish. Sizes are in points for a 1600 x 1000 window.
 
 ## Rule
 
@@ -22,7 +22,6 @@ The look of the window, picked by the user from the M6 T1 mockups (decision 121)
 | Button, row under the pointer | `#3A3E45` |
 | Chosen segment | `#4A505A` |
 | Line between areas | `#454A52` |
-| Line between worlds in the list | `#33373D` |
 | Border of a button or field | `#545A64` |
 | Dashed border of the drop area | `#5A616B` |
 | Text | `#ECEEF0` |
@@ -39,11 +38,11 @@ The system's interface font (decision 120), regular and semibold.
 
 | Size | Use |
 | --- | --- |
-| 24 semibold | Title of the world picker |
-| 17 | World name in the list, time of day |
+| 28 semibold | Name of the newest world in the picker |
+| 17 | World name in the picker (semibold), time of day |
 | 15 semibold | World name in the top bar |
 | 14 | Everything else; semibold for the chosen tab or segment, the main button and values in the status bar |
-| 13 | End marks of the height scale |
+| 13 | End marks of the height scale, dates in the picker (15 on the newest world) |
 
 ## Measures
 
@@ -56,15 +55,18 @@ The system's interface font (decision 120), regular and semibold.
 
 ## Screens, and the reason for each part
 
-**World picker.** One centred column, 800 wide. A click on a row opens the world.
+**World picker.** The window is a wall of the worlds' own pictures, edge to edge with gaps of 4. The newest world is two rows high; the others follow by date. The pictures are as large as they can be with all worlds in view; only when there are too many does the wall scroll, as a page. A click on a picture opens the world. No title and no headings.
 
 | Part | Reason |
 | --- | --- |
-| World's own picture (106 x 60) | Tells worlds with the same name apart |
-| Name | Finds the world |
-| Date of the last change | The order of the list, newest first |
-| "Close Minecraft first" | A world must not be read while the game has it open |
-| Drop area (64 high) | Opens a world outside the game's folder |
+| World's own picture | Tells the worlds apart, also those with the same name |
+| Newest world largest | It is the one most likely to be opened |
+| Name, on the picture | Finds the world |
+| Date of the last change, on the picture | The order of the wall, and tells old copies from new ones |
+| Accent line on the picture under the pointer or with keyboard focus | Shows what a click or Enter opens |
+| "Open in Minecraft", on the picture | Only on a world the game has open: it must not be read then |
+| Drop tile, always the last | Opens a world outside the game's folder |
+| Error text, on the picture or the drop tile it belongs to | Says what to do next |
 
 **Map.** Map on the left, side column on the right.
 
