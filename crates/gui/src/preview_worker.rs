@@ -12,22 +12,8 @@ use project::{JobState, Picture, Preview, SceneFile};
 use crate::map_worker::{MapPacks, SharedPacks};
 use crate::opening::World;
 
-/// The samples every pixel has before the path traced picture takes the albedo's place.
+/// The samples every pixel has before the path traced picture takes the quick light's place.
 const SAMPLES_TO_SHOW: u32 = 4;
-
-/// The least time the passes after a change of light take before the picture is shown.
-const LIGHT_SECONDS: f64 = 0.025;
-
-/// What the picture is being asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
-    /// Only the albedo is drawn.
-    CameraMoves,
-    /// The samples start again and whole passes are added before the picture is shown.
-    LightChanges,
-    /// The samples go on up to the full number.
-    Rests,
-}
 
 /// What the window wants to see.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,8 +22,8 @@ pub struct Want {
     pub scene: SceneFile,
     /// The picture's size in physical pixels.
     pub size: [u32; 2],
-    /// What the picture is for.
-    pub mode: Mode,
+    /// The camera moves or the time of day is dragged: only the quick light is drawn.
+    pub quick: bool,
     /// The samples a resting picture goes to.
     pub samples: u32,
     /// A render is running: a resting picture gets no samples.
@@ -218,7 +204,7 @@ struct Drawer {
     preview: Option<Preview>,
     /// The job and image size whose texture the window has.
     sent: Option<(Arc<JobState>, [u32; 2])>,
-    /// The image was last drawn from samples, not from the albedo.
+    /// The image was last drawn from samples, not from the quick light.
     path_shown: bool,
     /// The seconds resting batches took since the order came, and the samples then.
     timed: (f64, u32),
@@ -265,21 +251,17 @@ impl Drawer {
         };
         let want = &order.want;
         let enough = SAMPLES_TO_SHOW.min(want.samples);
-        // The picture already shows the samples of this view: it is not taken back to albedo.
+        // The picture already shows the samples of this view: it is not taken back to the quick
+        // light.
         let lit = self.path_shown && preview.samples() > 0;
-        let rested = new && want.mode == Mode::Rests && preview.samples() < enough && !lit;
+        let rested = new && preview.samples() < enough && !lit;
         // While a render runs a resting picture stays as it is.
-        let paused = want.paused && want.mode == Mode::Rests;
+        let paused = want.paused && !want.quick;
         let mut rate = None;
-        let done = if want.mode == Mode::CameraMoves || rested {
-            preview.draw_albedo().map_err(|e| e.to_string())?;
+        let done = if want.quick || rested {
+            preview.draw_quick().map_err(|e| e.to_string())?;
             self.path_shown = false;
             paused
-        } else if new && want.mode == Mode::LightChanges {
-            add_passes(preview, want.samples)?;
-            preview.draw_path().map_err(|e| e.to_string())?;
-            self.path_shown = true;
-            preview.samples() >= want.samples
         } else if paused {
             true
         } else {
@@ -289,7 +271,7 @@ impl Drawer {
                     .add(gpu::WINDOW_TARGET_SECONDS, want.samples)
                     .map_err(|e| e.to_string())?;
             let samples = preview.samples();
-            if want.mode == Mode::Rests && added {
+            if added {
                 self.timed.0 += began.elapsed().as_secs_f64();
                 let (seconds, from) = self.timed;
                 // Too short a time or too few samples say little.
@@ -320,26 +302,10 @@ impl Drawer {
             done,
             rate,
         };
-        // A moving camera gets one picture for each request, and so does a change of light
-        // while a render runs.
-        let more = want.mode != Mode::CameraMoves && !done && !want.paused;
+        // The quick light is one picture for each request, and while a render runs nothing
+        // follows it.
+        let more = !want.quick && !done && !want.paused;
         Ok(Some((message, more)))
-    }
-}
-
-/// Adds whole passes for [`LIGHT_SECONDS`], at least one, and never past `until` samples.
-fn add_passes(preview: &mut Preview, until: u32) -> Result<(), String> {
-    let began = Instant::now();
-    loop {
-        let before = preview.samples();
-        let added = preview
-            .add(gpu::WINDOW_TARGET_SECONDS, until)
-            .map_err(|e| e.to_string())?;
-        // The count grows only when a pass has covered the whole picture.
-        let whole = preview.samples() > before;
-        if !added || (whole && began.elapsed().as_secs_f64() >= LIGHT_SECONDS) {
-            return Ok(());
-        }
     }
 }
 

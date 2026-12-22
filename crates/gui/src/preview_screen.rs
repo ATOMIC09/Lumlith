@@ -19,13 +19,13 @@ use crate::opening::World;
 use crate::output_fields::OutputFields;
 use crate::preview_column::{self, Aside};
 use crate::preview_parts::{Plate, flown, status};
-use crate::preview_worker::{Message, Mode, PreviewWorker, Want};
+use crate::preview_worker::{Message, PreviewWorker, Want};
 use crate::time_strip;
 use crate::{pixels, theme};
 
 /// The most samples the preview itself goes to.
 const MOST_SAMPLES: u32 = 1024;
-/// Seconds after a drag movement in which the camera still counts as moving.
+/// Seconds after a drag movement in which the camera or the time still counts as moving.
 const DRAG_REST: f64 = 0.15;
 /// Seconds the speed is shown after the wheel was turned.
 const SPEED_SHOWN: f64 = 1.5;
@@ -58,10 +58,6 @@ pub struct PreviewScreen {
     /// The last request sent and its number.
     sent: Option<Want>,
     serial: u64,
-    /// The number of the request the last picture was for.
-    seen: u64,
-    /// The number of the last request that changed the sun.
-    light: Option<u64>,
     /// The pictures the worker finished since they were last asked for.
     pictures: u32,
     /// The samples of the last picture.
@@ -78,6 +74,8 @@ pub struct PreviewScreen {
     speed: Option<f64>,
     speed_until: f64,
     dragged_at: f64,
+    /// When the sun was last changed.
+    sun_at: f64,
     wheel: f64,
     /// The picture's left, top, width and height in physical pixels.
     rect: [u32; 4],
@@ -103,8 +101,6 @@ impl PreviewScreen {
             shown: None,
             sent: None,
             serial: 0,
-            seen: 0,
-            light: None,
             pictures: 0,
             samples: 0,
             finished: None,
@@ -115,6 +111,7 @@ impl PreviewScreen {
             speed: None,
             speed_until: 0.0,
             dragged_at: f64::NEG_INFINITY,
+            sun_at: f64::NEG_INFINITY,
             wheel: 0.0,
             rect: [0; 4],
             camera: None,
@@ -148,10 +145,10 @@ impl PreviewScreen {
         }
         self.error = None;
         self.sent = None;
-        self.light = None;
         self.held.clear();
         self.speed_until = 0.0;
         self.dragged_at = f64::NEG_INFINITY;
+        self.sun_at = f64::NEG_INFINITY;
         if let Some((worker, _)) = &self.worker {
             worker.rest();
         }
@@ -206,7 +203,6 @@ impl PreviewScreen {
                         self.shown = Some(Shown { texture, size });
                     }
                     self.samples = samples;
-                    self.seen = serial;
                     self.finished = done.then_some(serial);
                 }
                 Ok(Message::Failed { job, error }) if Arc::ptr_eq(&job, &self.job) => {
@@ -252,7 +248,6 @@ impl PreviewScreen {
             self.drop_picture();
             self.of = Some(of);
             self.sent = None;
-            self.light = None;
             self.samples = 0;
             self.finished = None;
             self.error = None;
@@ -333,16 +328,15 @@ impl PreviewScreen {
             .sent
             .as_ref()
             .is_some_and(|sent| sent.scene.render.sun != scene.render.sun);
-        // Until the picture of a new sun has arrived, a released strip must not ask for a
-        // resting picture: the worker may not have taken the new sun yet and would show albedo.
-        let awaited = self.light.is_some_and(|serial| self.seen < serial);
-        let mode = if moving {
-            Mode::CameraMoves
-        } else if strip.held || sun_changed || awaited {
-            Mode::LightChanges
-        } else {
-            Mode::Rests
-        };
+        if sun_changed {
+            self.sun_at = now;
+        }
+        // A strip held still counts as resting, like a drag of the picture.
+        let since = now - self.sun_at;
+        let dragging = strip.held && since < DRAG_REST;
+        if dragging {
+            ctx.request_repaint_after_secs((DRAG_REST - since) as f32 + 0.01);
+        }
         if column.add
             && let Some((id, queue)) = preview_column::add(&scene, &aside)
         {
@@ -355,7 +349,7 @@ impl PreviewScreen {
         let want = Want {
             scene,
             size,
-            mode,
+            quick: moving || dragging,
             samples,
             paused,
         };
@@ -368,9 +362,6 @@ impl PreviewScreen {
             });
             worker.want(want.clone(), self.serial, Arc::clone(&self.job));
             self.sent = Some(want);
-            if sun_changed {
-                self.light = Some(self.serial);
-            }
         }
 
         preview_column::lower(ui, areas.side, column.list_top, aside, drawn);

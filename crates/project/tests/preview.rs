@@ -37,27 +37,24 @@ fn setup() -> Option<(Folders, Packs, BiomeTints, gpu::Gpu)> {
 }
 
 /// The bytes the image must have after `samples` samples of `scene` at `size`, by a render job on
-/// the same device; albedo when `samples` is `None`.
+/// the same device.
 fn job_bytes(
     loaded: &LoadedScene,
     scene: &SceneFile,
     size: [u32; 2],
-    samples: Option<u32>,
+    samples: u32,
     device: &gpu::Gpu,
 ) -> Vec<u8> {
     let mut camera = scene.camera();
     (camera.width, camera.height) = (size[0], size[1]);
     let mut settings = scene.settings(None);
-    settings.samples = samples.unwrap_or(1);
+    settings.samples = samples;
     let name = format!("chunkray-preview-{}.png", std::process::id());
     let png = std::env::temp_dir().join(name);
     let job = RenderJob {
         camera,
         settings,
-        mode: match samples {
-            Some(_) => Mode::Path(scene.path_settings()),
-            None => Mode::Albedo,
-        },
+        mode: Mode::Path(scene.path_settings()),
         device: Device::Open(device.clone()),
         aimed: scene.render.aimed_rays,
         outputs: Outputs {
@@ -69,14 +66,28 @@ fn job_bytes(
     };
     let result = job.run(loaded, &JobState::default()).unwrap().unwrap();
     let _ = std::fs::remove_file(png);
-    result
-        .image
-        .rgb
-        .as_chunks::<3>()
+    opaque(&result.image.rgb)
+}
+
+/// RGB bytes as the image has them.
+fn opaque(rgb: &[u8]) -> Vec<u8> {
+    rgb.as_chunks::<3>()
         .0
         .iter()
         .flat_map(|p| [p[0], p[1], p[2], 255])
         .collect()
+}
+
+/// The bytes the image must have after the quick light of `scene` at [`SIZE`].
+fn quick_bytes(loaded: &LoadedScene, scene: &SceneFile, device: &gpu::Gpu) -> Vec<u8> {
+    let mut tracer = loaded.tracer();
+    tracer.set_aimed_rays(scene.render.aimed_rays);
+    let mut on_gpu = gpu::GpuScene::new(device, &tracer.pack().unwrap()).unwrap();
+    on_gpu.set_aimed_rays(scene.render.aimed_rays);
+    let mut camera = scene.camera();
+    (camera.width, camera.height) = (SIZE[0], SIZE[1]);
+    let camera = gpu::CameraParams::new(&camera, on_gpu.box_min());
+    opaque(&gpu::render_quick(&on_gpu, &camera, &scene.path_settings()).unwrap())
 }
 
 /// Adds samples up to `samples`, draws them and reads the image.
@@ -123,15 +134,15 @@ fn check(
     assert!(preview.fits(scene));
     preview.set_view(scene, SIZE).unwrap();
 
-    preview.draw_albedo().unwrap();
-    let albedo = preview.image().read().unwrap();
-    let want = job_bytes(&loaded, scene, SIZE, None, device);
-    assert_bytes(&albedo, &want, "albedo");
+    preview.draw_quick().unwrap();
+    let quick = preview.image().read().unwrap();
+    assert_bytes(&quick, &quick_bytes(&loaded, scene, device), "quick light");
     // More than one colour: the camera sees the box.
-    assert!(albedo.as_chunks::<4>().0.iter().any(|p| *p != albedo[..4]));
+    assert!(quick.as_chunks::<4>().0.iter().any(|p| *p != quick[..4]));
+    assert_eq!(preview.samples(), 0, "the quick light adds no samples");
 
     let got = path_bytes(&mut preview, 64);
-    let want = job_bytes(&loaded, scene, SIZE, Some(64), device);
+    let want = job_bytes(&loaded, scene, SIZE, 64, device);
     assert_bytes(&got, &want, "64 samples");
     preview.set_view(scene, SIZE).unwrap();
     assert_eq!(preview.samples(), 64, "the same view again");
@@ -143,8 +154,16 @@ fn check(
     preview.set_view(&view, SIZE).unwrap();
     assert_eq!(preview.samples(), 64);
     preview.draw_path().unwrap();
-    let want = job_bytes(&loaded, &view, SIZE, Some(64), device);
+    let want = job_bytes(&loaded, &view, SIZE, 64, device);
     assert_bytes(&preview.image().read().unwrap(), &want, "exposure and tone");
+    preview.draw_quick().unwrap();
+    let want = quick_bytes(&loaded, &view, device);
+    assert_bytes(
+        &preview.image().read().unwrap(),
+        &want,
+        "quick light, exposure",
+    );
+    assert_eq!(preview.samples(), 64);
 
     // Each of these differs from the one before and starts the samples again.
     let mut changes: Vec<(&str, SceneFile, [u32; 2])> = Vec::new();
@@ -164,7 +183,7 @@ fn check(
         let mut fresh = load();
         fresh.set_view(&view, size).unwrap();
         assert_bytes(&got, &path_bytes(&mut fresh, 8), what);
-        let want = job_bytes(&loaded, &view, size, Some(8), device);
+        let want = job_bytes(&loaded, &view, size, 8, device);
         assert_bytes(&got, &want, what);
     }
 
@@ -261,11 +280,11 @@ fn print_the_preview_times() {
         let forward = view.camera().forward();
         view.camera.eye = std::array::from_fn(|k| target[k] - distance * forward[k]);
         preview.set_view(&view, size).unwrap();
-        times.push(preview.draw_albedo().unwrap());
+        times.push(preview.draw_quick().unwrap());
     }
     times.sort_by(f64::total_cmp);
     let median = (times[29] + times[30]) / 2.0;
-    println!("draw_albedo 1280x720: median {:.2} ms", median * 1000.0);
+    println!("draw_quick 1280x720: median {:.2} ms", median * 1000.0);
 
     preview.set_view(&scene, size).unwrap();
     let started = Instant::now();

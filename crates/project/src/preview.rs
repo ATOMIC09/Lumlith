@@ -148,11 +148,12 @@ impl Preview {
         Ok(())
     }
 
-    /// Draws the albedo of the view into the image; returns the seconds taken.
-    pub fn draw_albedo(&mut self) -> Result<f64, Error> {
-        self.view
-            .image
-            .draw_albedo(&self.scene, &self.view.camera)
+    /// Draws the quick light of the view into the image, one picture without noise; returns the
+    /// seconds taken.
+    pub fn draw_quick(&mut self) -> Result<f64, Error> {
+        let view = &mut self.view;
+        view.image
+            .draw_quick(&self.scene, &view.camera, &view.path)
             .map_err(Error::Other)
     }
 
