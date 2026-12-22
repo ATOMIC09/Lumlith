@@ -53,7 +53,7 @@ Without the checks, as a share of the shader without checks: plain cubes 0.20 to
 - A step done twice also makes the shader larger, so those ratios are upper bounds and do not add up.
 - One card and one driver.
 
-## Proposed fixes
+## Fixes
 
-1. **T3b: leave out the loop counter** in the path and albedo shaders (`create_shader_module_trusted`, only `force_loop_bounding` off; index checks stay on). One `unsafe` call. Without the counter a loop that never ends would hang the card until the driver resets it, so every loop must have an end we can point to. Reviewed: each loop of `walk.wgsl` and `path.wgsl` has a fixed cap or a count from our own tables, or halves its range. The images must stay byte-identical.
+1. **T3b, done (decision 128; real town renders 1.9 to 2.0 times faster): leave out the loop counter** in the path and albedo shaders (`create_shader_module_trusted`, only `force_loop_bounding` off; index checks stay on). One `unsafe` call. Without the counter a loop that never ends would hang the card until the driver resets it, so every loop must have an end we can point to. Reviewed: each loop of `walk.wgsl` and `path.wgsl` has a fixed cap or a count from our own tables, or halves its range. The images stay byte-identical.
 2. **Later, if the preview needs it:** a short path for full cubes in `hit_cell` (same image), then sorting rays between bounces (larger work).

@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-22, M6 T3 done)
+## State (2026-12-22, M6 T3b done)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -93,22 +93,24 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - **M5 is accepted by the user (decision 120).** The app uses the system font.
 - M6 T1 done (decisions 121 to 124): the user picked look A; `docs/design.md` holds its colours, sizes, spacing and the reason for each part. Mockups: `out/m6-mockups/a1.png` to `a3.png` (not committed; `src/gen.py` makes them).
 - M6 T2 done (decision 125): `gpu` on `wgpu` 30.0.2, five images byte-identical, 503 tests pass. The check script `out/m6t2/images.sh <exe> <out dir>` makes the five images in about 20 s; `out/m6t2/base.sums` holds the sums (not committed).
-- M6 T3 done (decision 126): the town is slow mainly because of the loop counter `wgpu` adds to every shader loop; `render --bench counts|times|variants` measures it. Fix proposed as T3b (decision 127).
+- M6 T3 done (decision 126): the town is slow mainly because of the loop counter `wgpu` adds to every shader loop; `render --bench counts|times|variants` measures it.
+- M6 T3b done (decision 128): the tracing shaders run without it; town renders 1.9 to 2.0 times faster (11.4 to 11.8 M samples/s, CPU 5.7 M), images byte-identical on both GPUs. A new loop in `walk.wgsl`, `path.wgsl` or `albedo.wgsl` needs a `// Ends:` note above it that is true, or the card can hang.
 - Open for the user, decided on the real app: the zoom text beside minus and plus, and the zoom and place a world opens at (proposed: 1 pixel per block at the spawn point).
 - The remote `origin` is set; the user pushes.
 
 ## Next task
 
-**M6 T3b, the shaders without the loop counter** (`plan.md`, decision 127). It waits for the user's go; T1 to T3 are done.
+**M6 T4a, then T4b, then T4c** (`plan.md`; crate `project`). The user gave the go for all three without stops between them (decision 129). After T4c: report and stop; T5 needs a new go. If a session ends in the middle, the task log below and `git log` show which of the three are done: go on with the next one.
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M6 tasks), docs/design.md,
-docs/research/m6-app.md, docs/research/m6-town-speed.md, docs/decisions.md (newest: 115 to 127), docs/method.md,
+docs/research/m6-app.md, docs/research/m6-town-speed.md, docs/decisions.md (newest: 115 to 128), docs/method.md,
 docs/architecture.md and docs/brief.md.
 
 State: M0 to M5 are built and accepted. The M6 plan (T1 to T13) is approved. T1 (the
-look, docs/design.md), T2 (wgpu 30) and T3 (why the town is slow) are done. I give my go
-for T3b only: the shaders without the loop counter.
+look, docs/design.md), T2 (wgpu 30), T3 and T3b (the town renders twice as fast) are
+done. My go covers T4a, T4b and T4c (decision 129): continue with the first that is not
+in the task log, and stop after T4c.
 
 Wait for my go before each later task.
 
@@ -274,3 +276,5 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M6 T3 part 1 counts and times | `3d92b0c` | light sums equal; counts the same twice; five images byte-identical |
 | M6 T3 part 2 variants | `d606277`, `156afb2` | no loop counter: town 0.37 to 0.42 of the time, small view 0.62 to 0.73, same sums |
 | M6 T3 review | see `git log` | Decisions 126 and 127, `research/m6-town-speed.md` |
+| M6 T3b no loop counter | `1838958` | five images identical on the RTX 3070, two on the Intel; town 1.9 to 2.0 times faster |
+| M6 T3b review | see `git log` | Decision 128 |
