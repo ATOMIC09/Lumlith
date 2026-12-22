@@ -34,8 +34,10 @@ pub struct MapOf {
 
 /// The game's packs as the map uses them.
 pub struct MapPacks {
-    packs: Packs,
-    tints: BiomeTints,
+    /// The packs.
+    pub packs: Packs,
+    /// Their biome colours.
+    pub tints: BiomeTints,
 }
 
 /// The packs, once they are read; or why they cannot be.

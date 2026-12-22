@@ -15,6 +15,7 @@ use crate::map_worker::{MapWorker, SharedPacks, load_packs};
 use crate::opened::{held_folders, world_name, world_screen};
 use crate::opening::{self, ONE_AT_A_TIME, Screen, Tile, World};
 use crate::pictures::Pictures;
+use crate::preview_worker::PreviewWorker;
 use crate::scan::{Found, Item, Scanner};
 use crate::script::{Script, Step};
 use crate::theme;
@@ -77,6 +78,8 @@ pub struct App {
     map: Option<MapScreen>,
     /// Workers of closed maps that may still be saving.
     leaving: Vec<MapWorker>,
+    /// Workers of closed previews that may still be ending.
+    leaving_previews: Vec<PreviewWorker>,
     packs: SharedPacks,
     /// Textures to free before the next frame is drawn.
     freed: Vec<egui::TextureId>,
@@ -128,6 +131,7 @@ impl App {
             screen: Screen::Wall,
             map: None,
             leaving: Vec::new(),
+            leaving_previews: Vec::new(),
             packs,
             freed: Vec::new(),
             turn: Arc::default(),
@@ -238,6 +242,9 @@ impl App {
             ));
         }
         if let Some(map) = &mut self.map {
+            if let Some(samples) = self.script.as_ref().and_then(Script::samples) {
+                map.set_samples(samples);
+            }
             map.take_over(&self.render, &mut self.freed);
         }
         for id in self.freed.drain(..) {
@@ -310,12 +317,14 @@ impl App {
         self.screen.back();
         if let Some(map) = self.map.take() {
             let key = map.key().to_path_buf();
-            let (worker, textures, kept) = map.close();
+            let (worker, preview, textures, kept) = map.close();
             if let Some(kept) = kept {
                 self.kept.insert(key, kept);
             }
             self.leaving.retain(|w| !w.ended());
             self.leaving.push(worker);
+            self.leaving_previews.retain(|w| !w.ended());
+            self.leaving_previews.extend(preview);
             self.freed.extend(textures);
         }
         self.scanner.check(&self.items);
@@ -405,12 +414,18 @@ impl App {
 }
 
 impl Drop for App {
-    /// The program waits for its map workers, which save their icon cache as they end.
+    /// The program waits for its preview workers, and for its map workers, which save their icon cache as they end.
     fn drop(&mut self) {
         if let Some(map) = self.map.take() {
-            self.leaving.push(map.close().0);
+            let (worker, preview, ..) = map.close();
+            self.leaving.push(worker);
+            self.leaving_previews.extend(preview);
         }
         for worker in self.leaving.drain(..) {
+            worker.stop();
+            worker.join();
+        }
+        for worker in self.leaving_previews.drain(..) {
             worker.stop();
             worker.join();
         }

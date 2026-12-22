@@ -1,0 +1,313 @@
+//! The thread that loads the render box and draws its pictures.
+
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::JoinHandle;
+
+use eframe::egui;
+use eframe::wgpu;
+use project::{JobState, Preview, SceneFile};
+
+use crate::map_worker::{MapPacks, SharedPacks};
+use crate::opening::World;
+
+/// The samples every pixel has before the path traced picture takes the albedo's place.
+const SAMPLES_TO_SHOW: u32 = 4;
+
+/// What the window wants to see.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Want {
+    /// The box, the camera and how to render.
+    pub scene: SceneFile,
+    /// The picture's size in physical pixels.
+    pub size: [u32; 2],
+    /// While the camera moves only the albedo is drawn.
+    pub moving: bool,
+    /// The samples a resting picture goes to.
+    pub samples: u32,
+}
+
+/// What the worker tells. `job` is that of the request it answers.
+pub enum Message {
+    /// The picture has been drawn.
+    Picture {
+        /// The job of the box.
+        job: Arc<JobState>,
+        /// The number of the request.
+        serial: u64,
+        /// The image and its size, when the window does not have it yet.
+        new: Option<(wgpu::TextureView, [u32; 2])>,
+        /// The samples every pixel has.
+        samples: u32,
+        /// Nothing more will be drawn for this request.
+        done: bool,
+    },
+    /// The box could not be loaded or drawn.
+    Failed {
+        /// The job of the box.
+        job: Arc<JobState>,
+        /// What to tell.
+        error: String,
+    },
+}
+
+/// A request with its number and the job that loads its box.
+struct Order {
+    want: Want,
+    serial: u64,
+    job: Arc<JobState>,
+}
+
+#[derive(Default)]
+struct Request {
+    /// The newest order not yet taken.
+    next: Option<Order>,
+    /// The preview is not on screen.
+    resting: bool,
+    stop: bool,
+}
+
+#[derive(Default)]
+struct Shared {
+    request: Mutex<Request>,
+    changed: Condvar,
+}
+
+/// What the thread does next.
+enum Next {
+    Stop,
+    New(Box<Order>),
+    /// More samples for the order in hand.
+    More,
+}
+
+impl Shared {
+    fn change(&self, change: impl FnOnce(&mut Request)) {
+        change(&mut self.request.lock().unwrap_or_else(PoisonError::into_inner));
+        self.changed.notify_all();
+    }
+
+    /// Sleeps until there is something to do; `busy` says whether samples are lacking.
+    fn next(&self, busy: bool) -> Next {
+        let mut request = self.request.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if request.stop {
+                return Next::Stop;
+            }
+            if let Some(order) = request.next.take() {
+                return Next::New(Box::new(order));
+            }
+            if busy && !request.resting {
+                return Next::More;
+            }
+            request = self
+                .changed
+                .wait(request)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// The window's end of the worker.
+pub struct PreviewWorker {
+    shared: Arc<Shared>,
+    thread: JoinHandle<()>,
+}
+
+impl PreviewWorker {
+    /// Starts a worker; its messages arrive on the receiver and `ctx` is woken for each.
+    pub fn start(
+        world: Arc<World>,
+        packs: SharedPacks,
+        gpu: gpu::Gpu,
+        ctx: egui::Context,
+    ) -> (PreviewWorker, Receiver<Message>) {
+        let shared = Arc::new(Shared::default());
+        let (send, receive) = channel();
+        let held = Arc::clone(&shared);
+        let thread = std::thread::spawn(move || {
+            // Dropped in reverse order: the channel closes, then the window is woken.
+            let _wake = Wake(ctx.clone());
+            let send = send;
+            // Without packs the window says so itself.
+            if let Ok(packs) = packs.wait() {
+                work(&held, &world, packs, &gpu, &send, &ctx);
+            }
+        });
+        (PreviewWorker { shared, thread }, receive)
+    }
+
+    /// Asks for a picture; only the newest request counts.
+    pub fn want(&self, want: Want, serial: u64, job: Arc<JobState>) {
+        self.shared.change(|r| {
+            r.next = Some(Order { want, serial, job });
+            r.resting = false;
+        });
+    }
+
+    /// Stops drawing until the next request; the loaded box stays.
+    pub fn rest(&self) {
+        self.shared.change(|r| {
+            r.next = None;
+            r.resting = true;
+        });
+    }
+
+    /// Tells the worker to end, without waiting for it.
+    pub fn stop(&self) {
+        self.shared.change(|r| r.stop = true);
+    }
+
+    /// True once the thread has ended.
+    pub fn ended(&self) -> bool {
+        self.thread.is_finished()
+    }
+
+    /// Waits for the thread.
+    pub fn join(self) {
+        let _ = self.thread.join();
+    }
+}
+
+/// Wakes the window when dropped.
+struct Wake(egui::Context);
+
+impl Drop for Wake {
+    fn drop(&mut self) {
+        self.0.request_repaint();
+    }
+}
+
+/// What the thread holds between two steps.
+#[derive(Default)]
+struct Drawer {
+    preview: Option<Preview>,
+    /// The job and image size whose texture the window has.
+    sent: Option<(Arc<JobState>, [u32; 2])>,
+}
+
+impl Drawer {
+    /// Makes the preview fit the order; false if its loading was cancelled.
+    fn prepare(
+        &mut self,
+        order: &Order,
+        world: &World,
+        packs: &MapPacks,
+        gpu: &gpu::Gpu,
+    ) -> Result<bool, String> {
+        let scene = &order.want.scene;
+        if self.preview.as_ref().is_none_or(|p| !p.fits(scene)) {
+            // Dropped before the new box loads: it may hold a gigabyte of graphics memory.
+            self.preview = None;
+            self.sent = None;
+            self.preview = Preview::load(
+                &world.open,
+                &packs.packs,
+                &packs.tints,
+                scene,
+                gpu,
+                &order.job,
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let Some(preview) = &mut self.preview else {
+            return Ok(false);
+        };
+        preview
+            .set_view(scene, order.want.size)
+            .map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+
+    /// Draws once for the order; returns the message and whether more samples are lacking.
+    fn draw(&mut self, order: &Order, new: bool) -> Result<Option<(Message, bool)>, String> {
+        let Some(preview) = &mut self.preview else {
+            return Ok(None);
+        };
+        let want = &order.want;
+        let enough = SAMPLES_TO_SHOW.min(want.samples);
+        let done = if want.moving || (new && preview.samples() < enough) {
+            preview.draw_albedo().map_err(|e| e.to_string())?;
+            false
+        } else {
+            let added = preview.samples() < want.samples
+                && preview
+                    .add(gpu::WINDOW_TARGET_SECONDS, want.samples)
+                    .map_err(|e| e.to_string())?;
+            let samples = preview.samples();
+            if samples >= enough {
+                preview.draw_path().map_err(|e| e.to_string())?;
+            }
+            samples >= want.samples || !added
+        };
+        let size = preview.image().size();
+        let has = self
+            .sent
+            .as_ref()
+            .is_some_and(|(job, had)| Arc::ptr_eq(job, &order.job) && *had == size);
+        let new = (!has).then(|| (preview.image().view().clone(), size));
+        self.sent = Some((Arc::clone(&order.job), size));
+        let message = Message::Picture {
+            job: Arc::clone(&order.job),
+            serial: order.serial,
+            new,
+            samples: preview.samples(),
+            done,
+        };
+        // A moving camera gets one picture for each request.
+        Ok(Some((message, !want.moving && !done)))
+    }
+}
+
+/// One request after the other, until told to stop.
+fn work(
+    shared: &Shared,
+    world: &World,
+    packs: &MapPacks,
+    gpu: &gpu::Gpu,
+    send: &Sender<Message>,
+    ctx: &egui::Context,
+) {
+    let mut drawer = Drawer::default();
+    let mut order: Option<Box<Order>> = None;
+    let mut busy = false;
+    loop {
+        let new = match shared.next(busy) {
+            Next::Stop => return,
+            Next::New(next) => {
+                order = Some(next);
+                true
+            }
+            Next::More => false,
+        };
+        let Some(order) = &order else {
+            continue;
+        };
+        let drawn = (|| {
+            if new && !drawer.prepare(order, world, packs, gpu)? {
+                return Ok(None);
+            }
+            drawer.draw(order, new)
+        })();
+        let message = match drawn {
+            Ok(Some((message, more))) => {
+                busy = more;
+                message
+            }
+            Ok(None) => {
+                busy = false;
+                continue;
+            }
+            Err(error) => {
+                busy = false;
+                drawer = Drawer::default();
+                let job = Arc::clone(&order.job);
+                Message::Failed { job, error }
+            }
+        };
+        if send.send(message).is_err() {
+            return;
+        }
+        ctx.request_repaint();
+    }
+}

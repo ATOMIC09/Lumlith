@@ -15,6 +15,8 @@ use eframe::egui::{
 
 /// The most frames a `drag` or `notch` may take.
 const MOST_FRAMES: u32 = 1000;
+/// The most frames a `hold` may take: the frames of a hidden window can be very short.
+const MOST_HELD: u32 = 100_000;
 /// How long `wait` may take.
 const WAIT_LIMIT: Duration = Duration::from_secs(60);
 /// How long a new size or a screenshot may take.
@@ -69,6 +71,15 @@ pub enum Step {
     Mark(String),
     /// Presses a key.
     Key(Key),
+    /// Holds a physical key, or else Shift, for this many frames.
+    Hold {
+        /// The key; `None` for Shift.
+        key: Option<Key>,
+        /// The frames it is held.
+        frames: u32,
+    },
+    /// Sets how many samples the preview goes to in this run.
+    Samples(u32),
     /// Saves a screenshot.
     Shot(PathBuf),
     /// Holds folders over the window.
@@ -146,6 +157,8 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "type" if !rest.is_empty() => Some(Step::Type(rest.to_string())),
         "mark" if !rest.is_empty() => Some(Step::Mark(rest.to_string())),
         "key" => Key::from_name(rest).map(Step::Key),
+        "hold" => hold(rest),
+        "samples" => rest.parse().ok().filter(|&n| n > 0).map(Step::Samples),
         "shot" if !rest.is_empty() => Some(Step::Shot(PathBuf::from(rest))),
         "hover" => paths(rest).map(Step::Hover),
         "unhover" if rest.is_empty() => Some(Step::Unhover),
@@ -155,6 +168,18 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "expect" if !rest.is_empty() => Some(Step::Expect(rest.to_string())),
         _ => None,
     }
+}
+
+/// The step `hold <key> <frames>`.
+fn hold(rest: &str) -> Option<Step> {
+    let (name, frames) = rest.split_once(char::is_whitespace)?;
+    let key = match name {
+        "Shift" => None,
+        _ => Some(Key::from_name(name)?),
+    };
+    let frames = frames.trim().parse().ok();
+    let frames = frames.filter(|n| (1..=MOST_HELD).contains(n))?;
+    Some(Step::Hold { key, frames })
 }
 
 /// The step `drag <x0> <y0> <x1> <y1> <frames> [left|right|middle]`.
@@ -298,6 +323,23 @@ fn inputs(step: &Step) -> VecDeque<Input> {
             .collect(),
         Step::Type(text) => [events(vec![Event::Text(text.clone())])].into(),
         Step::Key(k) => [events(vec![key(*k, true)]), events(vec![key(*k, false)])].into(),
+        Step::Hold { key, frames } => {
+            let event = |pressed| match *key {
+                Some(key) => Event::Key {
+                    key,
+                    physical_key: Some(key),
+                    pressed,
+                    repeat: false,
+                    modifiers,
+                },
+                None if pressed => Event::ModifiersChanged(Modifiers::SHIFT),
+                None => Event::ModifiersChanged(modifiers),
+            };
+            let mut all: VecDeque<Input> = [events(vec![event(true)])].into();
+            all.extend((1..*frames).map(|_| Input::default()));
+            all.push_back(events(vec![event(false)]));
+            all
+        }
         Step::Hover(paths) => [Input {
             held: Some(paths.clone()),
             ..Input::default()
@@ -320,6 +362,7 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         | Step::Shot(_)
         | Step::Expect(_)
         | Step::Mark(_)
+        | Step::Samples(_)
         // Needs the place of the press, which the runner holds.
         | Step::Release
         | Step::Visible => VecDeque::new(),
@@ -336,6 +379,8 @@ pub struct Script {
     /// When the step in hand was begun.
     begun: Option<Instant>,
     calm: u32,
+    /// The preview's samples, once a step has set them.
+    samples: Option<u32>,
     /// Frames since `visible` showed the window.
     shown: u32,
     shot: Option<Receiver<Arc<egui::ColorImage>>>,
@@ -369,12 +414,18 @@ impl Script {
             held: Vec::new(),
             begun: None,
             calm: 0,
+            samples: None,
             shown: 0,
             shot: None,
             done,
             times: Vec::new(),
             marked: Instant::now(),
         }
+    }
+
+    /// How many samples the preview goes to, if a step has said.
+    pub fn samples(&self) -> Option<u32> {
+        self.samples
     }
 
     /// Takes a frame's time since the one before, and the time the window's thread spent on it.
@@ -406,7 +457,7 @@ impl Script {
     }
 
     /// Goes on after a frame; `changing` is true while the frame was not the last word,
-    /// `drawn` holds its texts and `map` the line a screenshot of a map prints.
+    /// `drawn` holds its texts and `map` the lines a screenshot of an opened world prints.
     /// Returns how the run ended, once it has.
     pub fn advance(
         &mut self,
@@ -506,6 +557,10 @@ impl Script {
                     return Err("no screenshot arrived".to_string());
                 }
                 Ok(false)
+            }
+            Step::Samples(n) => {
+                self.samples = Some(*n);
+                Ok(true)
             }
             Step::Release => {
                 let released = button_event(self.pressed, PointerButton::Primary, false);
@@ -696,6 +751,26 @@ mod tests {
     }
 
     #[test]
+    fn preview_steps() {
+        let text = "hold W 3\nhold Shift 2\nsamples 64";
+        let steps: Vec<Step> = parse(text).unwrap().into_iter().map(|s| s.1).collect();
+        let held = |key, frames| Step::Hold { key, frames };
+        assert_eq!(
+            steps,
+            [held(Some(Key::W), 3), held(None, 2), Step::Samples(64)]
+        );
+        // A press, two frames with the key still down, then the release.
+        let frames: Vec<usize> = inputs(&steps[0]).iter().map(|i| i.events.len()).collect();
+        assert_eq!(frames, [1, 0, 0, 1]);
+        let shift: Vec<Vec<Event>> = inputs(&steps[1]).into_iter().map(|i| i.events).collect();
+        let changed = |m| vec![Event::ModifiersChanged(m)];
+        assert_eq!(
+            shift,
+            [changed(Modifiers::SHIFT), vec![], changed(Modifiers::NONE)]
+        );
+    }
+
+    #[test]
     fn mistakes_name_their_line() {
         for bad in [
             "jump",
@@ -705,6 +780,10 @@ mod tests {
             "move a b",
             "scroll",
             "key Nope",
+            "hold W",
+            "hold Nope 3",
+            "hold W 0",
+            "samples 0",
             "shot",
             "hover",
             "drop a |",

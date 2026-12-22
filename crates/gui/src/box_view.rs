@@ -46,10 +46,11 @@ pub fn button(
 }
 
 /// The button that saves the scene, at the right end of the top bar `bar`, and `note` left of
-/// it; returns whether it was clicked and where the world's name has to end.
+/// it, not beginning before `least`; returns whether it was clicked and where the world's name has to end.
 pub fn save_button(
     ui: &mut egui::Ui,
     bar: Rect,
+    least: f32,
     note: Option<(&str, Color32)>,
     drawn: &mut Vec<String>,
 ) -> (bool, f32) {
@@ -68,9 +69,9 @@ pub fn save_button(
     drawn.push(text.to_string());
     let mut end = rect.left() - 16.0;
     if let Some((note, colour)) = note {
-        // A long reason stops short of the back arrow.
+        // A long reason stops short of what is left of it.
         let right = rect.left() - 12.0;
-        let room = (right - bar.left() - 48.0).max(0.0);
+        let room = (right - least).max(0.0);
         let mut job = LayoutJob::simple_singleline(note.to_string(), regular(14.0), colour);
         job.wrap = TextWrapping::truncate_at_width(room);
         let galley = painter.layout_job(job);

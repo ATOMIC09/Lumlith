@@ -4,11 +4,11 @@ use std::path::PathBuf;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    self, Color32, CursorIcon, FontFamily, FontId, Pos2, Rect, Sense, Stroke, TextFormat, pos2,
-    vec2,
+    self, Align2, Color32, CursorIcon, FontFamily, FontId, Pos2, Rect, Sense, Stroke, TextFormat,
+    pos2, vec2,
 };
 
-use crate::fonts::SEMIBOLD;
+use crate::fonts::{SEMIBOLD, regular, semibold};
 use crate::opening::{NOT_A_WORLD, ONE_AT_A_TIME, is_world};
 use crate::theme;
 use crate::wall::dashed;
@@ -45,6 +45,65 @@ pub fn world_screen(ui: &mut egui::Ui) -> WorldScreen {
         bar,
         below: Rect::from_min_max(below.left_bottom(), screen.max),
     }
+}
+
+/// What an opened world shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    /// The map.
+    Map,
+    /// The box in 3D.
+    Preview,
+}
+
+/// The two tabs in the middle of the top bar; returns the one clicked and the room they take.
+pub fn tabs(
+    ui: &mut egui::Ui,
+    bar: Rect,
+    chosen: Tab,
+    drawn: &mut Vec<String>,
+) -> (Option<Tab>, Rect) {
+    /// Space between the two words.
+    const BETWEEN: f32 = 20.0;
+    let words = [(Tab::Map, "Map"), (Tab::Preview, "Preview")];
+    // The room of the semibold word, so that nothing moves with the choice.
+    let widths = words.map(|(_, word)| {
+        let painter = ui.painter();
+        let galley = painter.layout_no_wrap(word.to_string(), semibold(14.0), theme::TEXT);
+        galley.size().x.ceil()
+    });
+    let width = widths[0] + BETWEEN + widths[1];
+    let room = Rect::from_min_size(
+        pos2(
+            (bar.center().x - width / 2.0).round(),
+            bar.center().y - 16.0,
+        ),
+        vec2(width, 32.0),
+    );
+    let mut left = room.left();
+    let mut clicked = None;
+    for ((tab, word), width) in words.into_iter().zip(widths) {
+        let slot = Rect::from_min_size(pos2(left, room.top()), vec2(width, room.height()));
+        left = slot.right() + BETWEEN;
+        let response = ui.interact(slot, egui::Id::unique(word), Sense::click());
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if response.clicked() {
+            clicked = Some(tab);
+        }
+        let (font, colour) = if tab == chosen {
+            (semibold(14.0), theme::ACCENT)
+        } else if response.hovered() {
+            (regular(14.0), theme::TEXT)
+        } else {
+            (regular(14.0), theme::QUIET)
+        };
+        ui.painter()
+            .text(slot.center(), Align2::CENTER_CENTER, word, font, colour);
+        drawn.push(word.to_string());
+    }
+    (clicked, room)
 }
 
 /// The world's name in the top bar, beside the back arrow and cut before `end`.

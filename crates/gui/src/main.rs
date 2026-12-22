@@ -4,17 +4,23 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod areas;
+mod box_settings;
 mod box_view;
 mod column;
 mod dates;
+mod fly;
 mod fonts;
 mod layout;
+mod map_layers;
 mod map_screen;
 mod map_worker;
 mod opened;
 mod opening;
 mod options;
 mod pictures;
+mod preview_screen;
+mod preview_worker;
 mod render_box;
 mod save;
 mod scan;
