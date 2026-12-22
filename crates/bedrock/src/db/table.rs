@@ -1,10 +1,11 @@
 //! Table files (`.ldb`): sorted records in compressed blocks.
 
+use std::cell::RefCell;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use flate2::read::{DeflateDecoder, ZlibDecoder};
+use flate2::{Decompress, FlushDecompress, Status};
 use world::WorldError;
 
 use super::varint::read_varint;
@@ -14,6 +15,15 @@ const MAGIC: [u8; 8] = [0x57, 0xfb, 0x80, 0x8b, 0x24, 0x75, 0x47, 0xdb];
 const TRAILER_SIZE: usize = 5;
 /// A block that inflates to more than this is treated as damaged.
 const MAX_BLOCK_SIZE: u64 = 1 << 28;
+
+// Chunks are read one record at a time from many threads, and each read handles a whole block.
+// Allocating the block buffers and the inflater anew each time makes the process heap slower and
+// slower over the maps of one session, so each thread keeps its own.
+thread_local! {
+    static INFLATER: RefCell<Decompress> = RefCell::new(Decompress::new(true));
+    /// The stored and the inflated bytes of the block `read_entry` reads.
+    static SCRATCH: RefCell<(Vec<u8>, Vec<u8>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+}
 
 /// What a record does to its key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,23 +203,39 @@ fn decode_block<'a>(stored: &'a [u8], buf: &'a mut Vec<u8>) -> Result<&'a [u8], 
     match ctype {
         0 => Ok(raw),
         2 | 4 => {
-            let read = if ctype == 2 {
-                ZlibDecoder::new(raw).take(MAX_BLOCK_SIZE).read_to_end(buf)
-            } else {
-                DeflateDecoder::new(raw)
-                    .take(MAX_BLOCK_SIZE)
-                    .read_to_end(buf)
-            };
-            read.map_err(|e| WorldError::Corrupt(format!("block does not inflate: {e}")))?;
-            if buf.len() as u64 >= MAX_BLOCK_SIZE {
-                return Err(corrupt("block is too large"));
-            }
+            inflate(raw, ctype == 2, buf)?;
             Ok(&buf[..])
         }
         other => Err(WorldError::Unsupported(format!(
             "block compression type {other}"
         ))),
     }
+}
+
+/// Inflates `raw`, a zlib stream or a bare deflate one, into the empty `buf`.
+fn inflate(raw: &[u8], zlib: bool, buf: &mut Vec<u8>) -> Result<(), WorldError> {
+    let broken = |e: &str| WorldError::Corrupt(format!("block does not inflate: {e}"));
+    INFLATER.with_borrow_mut(|inflater| {
+        inflater.reset(zlib);
+        loop {
+            if buf.len() == buf.capacity() {
+                buf.reserve(buf.capacity().max(4 * raw.len()).max(4096));
+            }
+            let (read, written) = (inflater.total_in(), buf.len());
+            let status = inflater
+                .decompress_vec(&raw[read as usize..], buf, FlushDecompress::None)
+                .map_err(|e| broken(&e.to_string()))?;
+            if buf.len() as u64 >= MAX_BLOCK_SIZE {
+                return Err(corrupt("block is too large"));
+            }
+            if status == Status::StreamEnd {
+                return Ok(());
+            }
+            if inflater.total_in() == read && buf.len() == written {
+                return Err(broken("the stream ends early"));
+            }
+        }
+    })
 }
 
 /// Splits an internal key into user key, sequence and kind.
@@ -262,24 +288,25 @@ pub fn read_entry(path: &Path, block: BlockHandle, entry: u32) -> Result<OwnedRe
                 .is_some_and(|end| end <= file_len)
         })
         .ok_or_else(|| corrupt("block handle is out of range"))?;
-    // The length is inside the file, so it fits in memory and in usize.
-    let mut stored = vec![0u8; len as usize];
     file.seek(SeekFrom::Start(block.offset))?;
-    file.read_exact(&mut stored)?;
-    let mut buf = Vec::new();
-    let data = decode_block(&stored, &mut buf)?;
-    let mut found = None;
-    decode_records(data, |i, user_key, sequence, kind, value| {
-        if i == entry {
-            found = Some(OwnedRecord {
-                user_key: user_key.to_vec(),
-                sequence,
-                kind,
-                value: value.to_vec(),
-            });
-        }
-    })?;
-    found.ok_or_else(|| corrupt("entry number is past the end of the block"))
+    SCRATCH.with_borrow_mut(|(stored, buf)| {
+        // The length is inside the file, so it fits in memory and in usize.
+        stored.resize(len as usize, 0);
+        file.read_exact(stored)?;
+        let data = decode_block(stored, buf)?;
+        let mut found = None;
+        decode_records(data, |i, user_key, sequence, kind, value| {
+            if i == entry {
+                found = Some(OwnedRecord {
+                    user_key: user_key.to_vec(),
+                    sequence,
+                    kind,
+                    value: value.to_vec(),
+                });
+            }
+        })?;
+        found.ok_or_else(|| corrupt("entry number is past the end of the block"))
+    })
 }
 
 /// Walks the entries of a decoded block, calling `f(full key, value)`.
