@@ -47,14 +47,14 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--no-aim] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--no-aim] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>] [--time <ticks>] [--cache-dir <dir>] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--time <ticks>] [--cache-dir <dir>] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -97,7 +97,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --ortho <blocks>      render: parallel rays; the image height spans this many blocks (--fov is ignored)
   --size <W>x<H>        render: the image size in pixels
   --mode albedo|path    render: albedo is the texture colour of the first surface, no lighting; path is
-                        sunlit diffuse surfaces with sky light, shadows and bounced light
+                        sunlit diffuse surfaces with sky light, shadows and bounced light; quick (GPU only,
+                        also with --scene) is one ray per pixel lit by the sun, sky and glow, without noise
   --depth <n>           render, path: bounces after the first hit (default 5)
   --time <ticks>        render, path: the sun's place, tick 0 rises in the east, 6000 overhead, 12000 sets
                         in the west (default 6000)
@@ -230,6 +231,8 @@ struct Options {
     mode: Option<String>,
     /// `--samples`, `--seed` and `--threads` for `render`.
     samples: Option<u32>,
+    /// `--samples quick` for `iso`.
+    quick: bool,
     seed: Option<u64>,
     threads: Option<usize>,
     /// `--depth`, `--time`, `--sun-azimuth`, `--sun-altitude` and `--exposure` for `render`.
@@ -359,6 +362,8 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             && opts.set_by_scene.is_none()
             && arg.starts_with("--")
             && !with_scene.contains(arg)
+            // Quick light is a way to draw, so it may go with a scene file.
+            && !(*arg == "--mode" && iter.clone().next() == Some(&"quick"))
         {
             opts.set_by_scene = Some(arg.to_string());
         }
@@ -389,7 +394,12 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             }
             "--yaw" if command == Command::Iso => opts.yaw = Some(iter.next()?.parse().ok()?),
             "--samples" if command == Command::Iso => {
-                opts.samples = Some(iter.next()?.parse().ok()?);
+                let value = iter.next()?;
+                if *value == "quick" {
+                    opts.quick = true;
+                } else {
+                    opts.samples = Some(value.parse().ok()?);
+                }
             }
             "--time" if command == Command::Iso => opts.time = Some(iter.next()?.parse().ok()?),
             "--gpu-regions" if command == Command::IsoCheck => opts.gpu_regions = true,
@@ -1426,8 +1436,9 @@ fn scene_from_options(spec: &str, opts: &Options) -> Result<SceneFile, String> {
         .ok_or("render needs --camera, --yaw, --pitch and --fov (or --ortho)")?;
     let mode = match opts.mode.as_deref() {
         Some("albedo") => SceneMode::Albedo,
-        Some("path") => SceneMode::Path,
-        _ => return Err("--mode must be albedo or path".to_string()),
+        // Quick light has the settings of a path render.
+        Some("path" | "quick") => SceneMode::Path,
+        _ => return Err("--mode must be albedo, path or quick".to_string()),
     };
     let sun = match (opts.sun_azimuth, opts.sun_altitude) {
         (Some(azimuth), Some(altitude)) => Sun::Angles { azimuth, altitude },
@@ -1495,6 +1506,9 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
     };
     let camera = view.camera();
     camera.validate()?;
+    if opts.mode.as_deref() == Some("quick") {
+        return quick_command(&view, opts);
+    }
     let settings = view.settings(opts.threads);
     let path = view.path_settings();
     let path_mode = view.render.mode == SceneMode::Path;
@@ -1660,6 +1674,75 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
         });
     }
     Ok(text)
+}
+
+/// `render --mode quick`: the view in quick light, on the GPU only.
+fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
+    if !opts.gpu {
+        return Err("quick light is drawn only on the GPU: the CPU cannot, add --gpu".to_string());
+    }
+    if opts.compare || opts.bench.is_some() || opts.exr.is_some() || opts.reference.is_some() {
+        return Err("--mode quick takes no --compare, --bench, --exr or --reference".to_string());
+    }
+    let bbox = view.render_box().map_err(error_text)?;
+    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let biome_tints = packs.load_tints().map_err(error_text)?;
+    let tints = biome_tints.colours(view.biome.as_deref().unwrap_or("plains"))?;
+    let opened = folders(opts).open_world(&view.world).map_err(error_text)?;
+    let loaded = LoadedScene::load(
+        &opened,
+        &packs,
+        &biome_tints,
+        tints,
+        view.biome.is_none(),
+        bbox,
+        &JobState::default(),
+    )
+    .map_err(error_text)?
+    .ok_or("the render was cancelled")?;
+    let device = gpu::Gpu::open(opts.adapter.as_deref())?;
+    let scene = gpu::GpuScene::new(&device, &loaded.tracer().pack()?)?;
+    let camera = view.camera();
+    let params = gpu::CameraParams::new(&camera, scene.box_min());
+    let path = view.path_settings();
+    let rgb = gpu::render_quick(&scene, &params, &path)?;
+    let size = [camera.width, camera.height];
+    let mut image = gpu::ViewImage::new(&scene, size)?;
+    // The three ways a window draws this view, to compare: the fastest of five, after a first
+    // draw that builds the shader.
+    let mut session = gpu::PathSession::new(&scene, &params, &path, view.render.seed)?;
+    let (mut albedo, mut quick, mut sample) = (f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    for i in 0..6 {
+        let a = image.draw_albedo(&scene, &params)?;
+        let q = image.draw_quick(&scene, &params, &path)?;
+        let s = session.add(camera.height, 1)?.seconds;
+        if i > 0 {
+            (albedo, quick, sample) = (albedo.min(a), quick.min(q), sample.min(s));
+        }
+    }
+    let checksum = fnv(0xcbf2_9ce4_8422_2325, &rgb);
+    let out = opts
+        .out
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("out/render.png"));
+    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let (width, height) = (camera.width, camera.height);
+    trace::write_png(&out, &trace::Image { width, height, rgb })?;
+    Ok(format!(
+        "size  {width}x{height}
+draw_albedo_ms {:.2}
+draw_quick_ms {:.2}
+draw_one_sample_ms {:.2}
+checksum {checksum:016x}
+out  {}
+",
+        albedo * 1000.0,
+        quick * 1000.0,
+        sample * 1000.0,
+        out.display()
+    ))
 }
 
 /// The `render` lines about the loaded scene.
@@ -2212,6 +2295,7 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
         yaw,
         pixels_per_block,
         samples: opts.samples.unwrap_or(0),
+        quick: opts.quick,
         time: opts.time.unwrap_or(6000.0),
         margin: iso_margin(opts)?,
         cache_dir: opts.cache_dir.clone(),

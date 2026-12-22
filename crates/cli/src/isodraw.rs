@@ -37,6 +37,8 @@ pub struct Request {
     pub pixels_per_block: f64,
     /// 0 draws the albedo.
     pub samples: u32,
+    /// Quick light instead of albedo or samples.
+    pub quick: bool,
     /// The time of day in ticks.
     pub time: f64,
     pub margin: i32,
@@ -235,6 +237,14 @@ pub fn run(
     .unwrap();
     writeln!(text, "prepare  {}", milliseconds(prepare_times)).unwrap();
     writeln!(text, "add  {}", milliseconds(add_times)).unwrap();
+    writeln!(
+        text,
+        "lamps {}  lists_bytes {}  lists_longest_ms {:.2}",
+        stats.lamps,
+        stats.lamp_bytes,
+        stats.lamps_longest.as_secs_f64() * 1000.0
+    )
+    .unwrap();
 
     // The fastest of five, after one that is not counted.
     let mut albedo = f64::INFINITY;
@@ -246,13 +256,31 @@ pub fn run(
     }
     writeln!(text, "draw_albedo_ms {:.2}", albedo * 1000.0).unwrap();
 
-    let rgb = if request.samples == 0 {
+    let path = PathSettings {
+        sun: trace::sun_at_time(request.time),
+        ..PathSettings::default()
+    };
+    let rgb = if request.quick {
+        // The first draw builds the shader; then the fastest of five.
+        let mut image = gpu::ViewImage::new(&scene, [width, height])?;
+        image.draw_quick(&scene, &params, &path)?;
+        let mut quick = f64::INFINITY;
+        for _ in 0..5 {
+            quick = quick.min(image.draw_quick(&scene, &params, &path)?);
+        }
+        writeln!(text, "draw_quick_ms {:.2}", quick * 1000.0).unwrap();
+        gpu::render_quick(&scene, &params, &path)?
+    } else if request.samples == 0 {
         gpu::render_albedo(&scene, &params)?.rgb
     } else {
-        let path = PathSettings {
-            sun: trace::sun_at_time(request.time),
-            ..PathSettings::default()
-        };
+        // The first sample is timed with the pipeline already built.
+        let mut session = gpu::PathSession::new(&scene, &params, &path, 0)?;
+        session.add(height, 1)?;
+        let mut one = f64::INFINITY;
+        for _ in 0..5 {
+            one = one.min(session.add(height, 1)?.seconds);
+        }
+        writeln!(text, "draw_one_sample_ms {:.2}", one * 1000.0).unwrap();
         let settings = trace::Settings {
             samples: request.samples,
             ..trace::Settings::default()
@@ -277,6 +305,12 @@ pub fn run(
         remove_times.push(start.elapsed().as_secs_f64());
     }
     writeln!(text, "remove  {}", milliseconds(remove_times)).unwrap();
+    writeln!(
+        text,
+        "lists_longest_ms_with_removes {:.2}",
+        scene.stats().lamps_longest.as_secs_f64() * 1000.0
+    )
+    .unwrap();
     writeln!(text, "written {}", request.out.display()).unwrap();
     writeln!(text, "wall_s {:.1}", started.elapsed().as_secs_f64()).unwrap();
     Ok(text)

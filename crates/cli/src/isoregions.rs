@@ -43,10 +43,14 @@ fn on_a_border(
     })
 }
 
-/// The pixels of the albedo and of the path picture that differ.
+/// The times of day of the path comparison: noon and midnight.
+const TIMES: [f64; 2] = [6000.0, 18000.0];
+
+/// The pixels of the albedo, path (at each of [`TIMES`]) and quick light pictures that differ.
 struct Differing {
     albedo: u64,
-    path: u64,
+    path: [u64; 2],
+    quick: u64,
 }
 
 /// Draws `camera` on both scenes, rays from the plane at `top`.
@@ -71,23 +75,38 @@ fn compare(
         .zip(a.see_through.iter().zip(&b.see_through))
         .filter(|((p, q), (s, t))| p != q || s != t)
         .count() as u64;
-    let path = PathSettings::default();
     let settings = Settings {
         samples: SAMPLES,
         ..Settings::default()
     };
-    let a = gpu::render_path(one, &params, &settings, &path)?;
-    let b = gpu::render_path(many, &params, &settings, &path)?;
     let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-    let (sa, sb) = (bits(&a.sums), bits(&b.sums));
-    let path = (0..a.fallback.len())
-        .filter(|&i| {
-            sa[i * 3..i * 3 + 3] != sb[i * 3..i * 3 + 3]
-                || a.fallback[i] != b.fallback[i]
-                || a.see_through[i] != b.see_through[i]
-        })
-        .count() as u64;
-    Ok(Differing { albedo, path })
+    let mut path = [0; 2];
+    for (differing, time) in path.iter_mut().zip(TIMES) {
+        let light = PathSettings {
+            sun: trace::sun_at_time(time),
+            ..PathSettings::default()
+        };
+        let a = gpu::render_path(one, &params, &settings, &light)?;
+        let b = gpu::render_path(many, &params, &settings, &light)?;
+        let (sa, sb) = (bits(&a.sums), bits(&b.sums));
+        *differing = (0..a.fallback.len())
+            .filter(|&i| {
+                sa[i * 3..i * 3 + 3] != sb[i * 3..i * 3 + 3]
+                    || a.fallback[i] != b.fallback[i]
+                    || a.see_through[i] != b.see_through[i]
+            })
+            .count() as u64;
+    }
+    let light = PathSettings::default();
+    let a = gpu::render_quick(one, &params, &light)?;
+    let b = gpu::render_quick(many, &params, &light)?;
+    let pairs = a.as_chunks::<3>().0.iter().zip(b.as_chunks::<3>().0);
+    let quick = pairs.filter(|(p, q)| p != q).count() as u64;
+    Ok(Differing {
+        albedo,
+        path,
+        quick,
+    })
 }
 
 /// The regions of the world next to those at `at`, up to four.
@@ -146,8 +165,8 @@ pub fn run(
     let tracer =
         Tracer::new(&boxed, &registry, &box_atlas.atlas, &tints).with_column_tints(columns);
     let device = gpu::Gpu::open(None)?;
-    let mut one = gpu::GpuScene::new(&device, &tracer.pack()?)?;
-    one.set_aimed_rays(false);
+    // Aimed rays are on in both: the box of the regions' own bricks knows the same lamps.
+    let one = gpu::GpuScene::new(&device, &tracer.pack()?)?;
 
     // The regions one by one, and four neighbours to take their places for a while.
     let cache = isoscan::Job {
@@ -247,19 +266,19 @@ pub fn run(
         let s = many.stats();
         writeln!(
             text,
-            "{stage}: regions {}  models {}  images {}  grown: word_buffer {} table_moves {} atlas {}",
-            s.regions, s.models, s.images, s.buffer_grows, s.table_moves, s.atlas_grows
+            "{stage}: regions {}  models {}  images {}  lamps {}  grown: word_buffer {} table_moves {} atlas {}",
+            s.regions, s.models, s.images, s.lamps, s.buffer_grows, s.table_moves, s.atlas_grows
         )
         .unwrap();
         for (yaw, camera) in &cameras {
             let d = compare(&one, many, camera, top)?;
             writeln!(
                 text,
-                "  yaw {yaw:>3}  {}x{}  different: albedo {}  path {}",
-                camera.width, camera.height, d.albedo, d.path
+                "  yaw {yaw:>3}  {}x{}  different: albedo {}  path_noon {}  path_midnight {}  quick {}",
+                camera.width, camera.height, d.albedo, d.path[0], d.path[1], d.quick
             )
             .unwrap();
-            differing += d.albedo + d.path;
+            differing += d.albedo + d.path[0] + d.path[1] + d.quick;
         }
         Ok::<_, String>(())
     };
