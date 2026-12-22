@@ -55,6 +55,11 @@ impl Words {
         }
     }
 
+    /// Lowers the most words the buffer grows to.
+    pub fn limit_to(&mut self, words: u32) {
+        self.limit = self.limit.min(words.max(self.list.capacity()));
+    }
+
     /// The words in use and the size of the buffer.
     pub fn usage(&self) -> (u32, u32) {
         (

@@ -105,6 +105,11 @@ impl PreparedRegion {
         self.pos
     }
 
+    /// The block y just above the highest block a ray can see.
+    pub fn top(&self) -> i32 {
+        self.top
+    }
+
     /// The bytes of its stored bricks.
     pub fn brick_bytes(&self) -> u64 {
         self.bricks.len() as u64 * 4

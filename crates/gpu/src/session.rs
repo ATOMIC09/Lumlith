@@ -183,25 +183,7 @@ impl PathSession {
         };
         let sums = storage("sums", pixels * 12);
         let flags = storage("flags", pixels * 4);
-        fn entry(binding: u32, resource: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> {
-            wgpu::BindGroupEntry { binding, resource }
-        }
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("path"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                entry(0, cam.as_entire_binding()),
-                entry(1, bound.words.as_entire_binding()),
-                entry(2, bound.pages[0].as_entire_binding()),
-                entry(3, bound.pages[1].as_entire_binding()),
-                entry(4, bound.pages[2].as_entire_binding()),
-                entry(5, bound.pages[3].as_entire_binding()),
-                entry(6, wgpu::BindingResource::TextureView(bound.atlas)),
-                entry(7, sums.as_entire_binding()),
-                entry(8, flags.as_entire_binding()),
-                entry(9, light.as_entire_binding()),
-            ],
-        });
+        let bind_group = bind(&bound, &pipeline, [&cam, &sums, &flags, &light]);
         Ok(PathSession {
             queue: bound.queue.clone(),
             aim: bound.aims,
@@ -221,6 +203,14 @@ impl PathSession {
             batches: 0,
             planner: Planner::new(height.div_ceil(STRIP) as usize),
         })
+    }
+
+    /// Binds the buffers of `scene` anew, keeping the samples: for a scene whose buffers may have
+    /// changed, such as a [`crate::RegionScene`] after adding regions. It must be the scene of the
+    /// session, showing the same blocks.
+    pub fn rebind(&mut self, scene: &impl Traceable) {
+        let buffers = [&self.camera, &self.sums, &self.flags, &self.light];
+        self.bind_group = bind(&scene.bound(), &self.pipeline, buffers);
     }
 
     /// Samples every pixel has.
@@ -481,6 +471,34 @@ impl PathSession {
         self.planner.reset();
         Ok(())
     }
+}
+
+/// The bindings of the path shader: the scene's buffers, and the session's camera, sums, flags
+/// and light.
+fn bind(
+    bound: &crate::scene::private::Bound<'_>,
+    pipeline: &wgpu::ComputePipeline,
+    [camera, sums, flags, light]: [&wgpu::Buffer; 4],
+) -> wgpu::BindGroup {
+    fn entry(binding: u32, resource: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> {
+        wgpu::BindGroupEntry { binding, resource }
+    }
+    bound.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("path"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            entry(0, camera.as_entire_binding()),
+            entry(1, bound.words.as_entire_binding()),
+            entry(2, bound.pages[0].as_entire_binding()),
+            entry(3, bound.pages[1].as_entire_binding()),
+            entry(4, bound.pages[2].as_entire_binding()),
+            entry(5, bound.pages[3].as_entire_binding()),
+            entry(6, wgpu::BindingResource::TextureView(bound.atlas)),
+            entry(7, sums.as_entire_binding()),
+            entry(8, flags.as_entire_binding()),
+            entry(9, light.as_entire_binding()),
+        ],
+    })
 }
 
 #[cfg(test)]

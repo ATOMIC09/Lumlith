@@ -28,7 +28,7 @@ pub use region_data::PreparedRegion;
 pub use regions::{RegionScene, RegionStats};
 pub use scene::Traceable;
 pub use session::{PathBatch, PathSession, WINDOW_TARGET_SECONDS};
-pub use view_image::ViewImage;
+pub use view_image::{SharedImage, ViewImage};
 
 use std::sync::{Mutex, MutexGuard};
 

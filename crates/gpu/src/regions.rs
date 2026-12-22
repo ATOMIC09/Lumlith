@@ -24,7 +24,7 @@
 //! then    the tint sets, 5 words each: grass, foliage, dry foliage, water, water coverage
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Gpu;
 use crate::albedo::build_pipeline;
@@ -96,6 +96,8 @@ pub struct RegionScene {
     held: BTreeMap<[i32; 2], Held>,
     /// The region (x, z) at the table's corner.
     origin: [i32; 2],
+    /// The only regions rays meet; `None` for all that are held.
+    shown: Option<BTreeSet<[i32; 2]>>,
     /// The lowest block of the dimension and the bricks above it.
     min_y: i32,
     bricks_y: usize,
@@ -140,6 +142,7 @@ impl RegionScene {
             atlas,
             held: BTreeMap::new(),
             origin: [0; 2],
+            shown: None,
             min_y,
             bricks_y: ((max_y - min_y) as usize).div_ceil(8),
         };
@@ -257,6 +260,25 @@ impl RegionScene {
         self.commit();
     }
 
+    /// Moves the table's corner to `origin` and lets rays meet only the regions of `shown`, so
+    /// that a picture does not depend on what else is held. [`RegionScene::top`] is not changed.
+    pub fn show(&mut self, origin: [i32; 2], shown: &[[i32; 2]]) {
+        self.origin = origin;
+        self.shown = Some(shown.iter().copied().collect());
+        self.commit();
+    }
+
+    /// Never makes the word buffer larger than `bytes` bytes (or what it has already).
+    pub fn limit_words(&mut self, bytes: u64) {
+        self.words
+            .limit_to(u32::try_from(bytes / 4).unwrap_or(u32::MAX));
+    }
+
+    /// Builds the pipeline of path sessions now, so that the first session does not wait for it.
+    pub fn prepare_path(&self) -> Result<(), String> {
+        private::Sealed::path_pipeline(self).map(|_| ())
+    }
+
     /// The block at the table's corner, at the dimension's lowest block: the origin of a camera's
     /// coordinates.
     pub fn corner(&self) -> [i32; 3] {
@@ -305,7 +327,9 @@ impl RegionScene {
 
     /// Writes the place table and the header.
     fn commit(&mut self) {
-        let blocks = self.held.iter().map(|(&pos, h)| (pos, h.block)).collect();
+        let shown = |pos| self.shown.as_ref().is_none_or(|s| s.contains(pos));
+        let held = self.held.iter().filter(|h| shown(h.0));
+        let blocks = held.map(|(&pos, h)| (pos, h.block)).collect();
         let t = table(self.origin, &blocks);
         self.words.write(self.places, &t.places);
         let [models, parts, faces] = &self.tables;
