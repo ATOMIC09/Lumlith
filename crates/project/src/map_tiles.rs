@@ -208,7 +208,9 @@ pub fn with_map_tiles<R: Send>(
             uploaded: VecDeque::new(),
             stats: TileStats::default(),
         };
-        Ok(work(&mut tiles))
+        let done = work(&mut tiles);
+        tiles.store.flush().map_err(other)?;
+        Ok(done)
     })?;
     done
 }

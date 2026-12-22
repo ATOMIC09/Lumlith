@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use world::{Dimension, RegionPos, WorldError, WorldSource};
@@ -9,8 +10,8 @@ use world::{Dimension, RegionPos, WorldError, WorldSource};
 use crate::REGION_BLOCKS;
 use crate::cache::RegionCache;
 use crate::draw::palette_looks;
-use crate::flat::{BATCH, LoadedRegion, read_cached, scan_and_store};
-use crate::scan::{MapModels, RegionColumns, ScanStart, ScanStats, regions_of};
+use crate::flat::{BATCH, LoadedRegion, read_cached};
+use crate::scan::{MapModels, RegionColumns, ScanStart, ScanStats, regions_of, scan_region};
 use crate::shade::{HeightGrid, region_heights};
 use crate::table::{ClassTable, Look};
 
@@ -43,7 +44,8 @@ pub struct Round {
 
 /// A region in memory.
 struct Held {
-    columns: RegionColumns,
+    /// Shared with the thread that writes its cache file.
+    columns: Arc<RegionColumns>,
     /// Made when first needed: at once with shading, for the heights.
     looks: Option<Vec<Arc<Look>>>,
     /// The last round that needed the region.
@@ -68,6 +70,9 @@ pub struct RegionStore<'a> {
     biome_ids: BTreeMap<RegionPos, Vec<u16>>,
     round: u64,
     stats: StoreStats,
+    /// The thread writing the cache file of the region scanned last, so that nothing waits for
+    /// the compression.
+    writer: Option<JoinHandle<std::io::Result<u64>>>,
 }
 
 impl<'a> RegionStore<'a> {
@@ -99,6 +104,7 @@ impl<'a> RegionStore<'a> {
             biome_ids: BTreeMap::new(),
             round: 0,
             stats: StoreStats::default(),
+            writer: None,
         })
     }
 
@@ -193,7 +199,7 @@ impl<'a> RegionStore<'a> {
             match hit {
                 Some((columns, _)) => {
                     self.stats.read += 1;
-                    new.push(columns);
+                    new.push(Arc::new(columns));
                 }
                 None => scan = scan.or(Some(r)),
             }
@@ -206,17 +212,19 @@ impl<'a> RegionStore<'a> {
         // Regions that are ready now are drawn first; they do not wait for a scan.
         let mut draft = None;
         if let Some(r) = scan.filter(|_| !round.iter().any(|&w| self.complete(w))) {
-            let (columns, _, time) = scan_and_store(
+            let started = Instant::now();
+            let columns = Arc::new(scan_region(
                 self.source,
                 self.dim,
                 self.start,
-                r,
+                r.x,
+                r.z,
                 &mut *self.models,
                 &mut self.classes,
-                self.cache.as_ref(),
-            )?;
+            )?);
             self.stats.scanned += 1;
-            self.stats.scan += time;
+            self.stats.scan += started.elapsed();
+            self.write(columns.clone())?;
             self.make_room(1);
             self.hold(columns)?;
             if wanted.contains(&r) && !self.complete(r) {
@@ -233,6 +241,29 @@ impl<'a> RegionStore<'a> {
             }
         }
         Ok(Round { ready, draft })
+    }
+
+    /// Starts writing the cache file of `columns`, after the one before is written.
+    fn write(&mut self, columns: Arc<RegionColumns>) -> Result<(), WorldError> {
+        self.flush()?;
+        if let Some(cache) = self.cache.clone() {
+            let dim = self.dim;
+            self.writer = Some(std::thread::spawn(move || cache.store(dim, &columns)));
+        }
+        Ok(())
+    }
+
+    /// Waits until the cache file being written is there; its error is given once, here or by
+    /// the next scan.
+    pub fn flush(&mut self) -> Result<(), WorldError> {
+        let Some(writer) = self.writer.take() else {
+            return Ok(());
+        };
+        writer
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            .map(|_| ())
+            .map_err(|e| WorldError::Unsupported(format!("cache: {e}")))
     }
 
     /// True when all that `region` needs to be drawn is held.
@@ -259,7 +290,7 @@ impl<'a> RegionStore<'a> {
     }
 
     /// Takes a loaded region in.
-    fn hold(&mut self, columns: RegionColumns) -> Result<(), WorldError> {
+    fn hold(&mut self, columns: Arc<RegionColumns>) -> Result<(), WorldError> {
         let r = columns.region;
         if self.tinted {
             self.biome_ids.insert(r, columns.biomes.clone());
@@ -333,5 +364,12 @@ impl<'a> RegionStore<'a> {
             &*self.models,
         );
         true
+    }
+}
+
+impl Drop for RegionStore<'_> {
+    /// Lets the last cache file be written; a failure only means it is scanned again.
+    fn drop(&mut self) {
+        let _ = self.flush();
     }
 }
