@@ -18,7 +18,7 @@ Checked 2026-12-22 at `e86fc86`, release build, RTX 3070, 20 CPU threads. "Bar" 
 
 - **`wgpu` 30 against 31:** one field has to go from `gpu`'s code. Five images are byte-identical (albedo b, path b, night, whole overworld map, spawn at 16 pixels per block) and view b runs at the same speed. The `gpu` test suite has not been run on 30.
 - **Sharing the device:** `egui-wgpu` lets the app choose the adapter (`native_adapter_selector`, given the window's surface) and the device's limits. Our own rule can then pick a card that can also show the window, and `gpu` uses that device.
-- **Fonts:** egui's default fonts fail `cargo deny` (OFL-1.1 and Ubuntu-font-1.0 are not allowed). Without default features, with `wgpu`, `wayland` and `x11`, the check passes. The app then has no font of its own. Choices: (A) load the system's interface font at start; (B) ship an open font. B is a file from another project, which decision 2 excludes unless the user allows it.
+- **Fonts:** egui's default fonts fail `cargo deny` (OFL-1.1 and Ubuntu-font-1.0 are not allowed). Without default features, with `wgpu`, `wayland` and `x11`, the check passes. The app then has no font of its own. Choices: (A) load the system's interface font at start; (B) ship an open font. B is a file from another project, which decision 2 excludes unless the user allows it. **The user chose A (decision 120).**
 - **Not needed:** a file dialog crate. A world folder outside the default place can be dropped on the window or given on the command line. `serde_json`, already used, serves scene files.
 
 ## Measurements
