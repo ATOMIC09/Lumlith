@@ -82,6 +82,8 @@ pub struct PreviewScreen {
     /// The picture's left, top, width and height in physical pixels.
     rect: [u32; 4],
     camera: Option<SceneCamera>,
+    /// The time of day drawn, in game ticks.
+    time: Option<f64>,
     /// The size and samples fields.
     fields: OutputFields,
     /// Samples of a pixel per second the resting preview reached.
@@ -116,6 +118,7 @@ impl PreviewScreen {
             wheel: 0.0,
             rect: [0; 4],
             camera: None,
+            time: None,
             fields: OutputFields::default(),
             rate: None,
         }
@@ -321,6 +324,10 @@ impl PreviewScreen {
             ctx.request_repaint();
         }
         self.camera = Some(scene.camera);
+        self.time = match scene.render.sun {
+            Sun::Time(ticks) => Some(ticks),
+            Sun::Angles { .. } => None,
+        };
 
         let sun_changed = self
             .sent
@@ -388,9 +395,8 @@ impl PreviewScreen {
         } else {
             message(ui, area, LOADING, theme::QUIET);
             drawn.push(LOADING.to_string());
-            let (done, total) = self.job.progress();
-            if total > 0 {
-                let share = (done as f32 / total as f32).min(1.0);
+            let share = self.job.share();
+            if share > 0.0 {
                 let line = Rect::from_min_size(
                     bar.left_bottom() - vec2(0.0, theme::PROGRESS_HEIGHT),
                     vec2(bar.width() * share, theme::PROGRESS_HEIGHT),
@@ -495,8 +501,11 @@ impl PreviewScreen {
         let camera = self.camera?;
         let [left, top, width, height] = self.rect;
         let [x, y, z] = camera.eye;
+        let time = self
+            .time
+            .map_or(String::new(), |ticks| format!("\ntime {ticks}"));
         Some(format!(
-            "preview {left} {top} {width} {height} samples {}\ncamera {x} {y} {z} yaw {} pitch {}",
+            "preview {left} {top} {width} {height} samples {}\ncamera {x} {y} {z} yaw {} pitch {}{time}",
             self.samples, camera.yaw, camera.pitch
         ))
     }
