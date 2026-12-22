@@ -298,20 +298,20 @@ Research: [research/m6-app.md](research/m6-app.md). New crates `project` (shared
     - Acceptance: a scripted pan and zoom over big-town with frame times (bar 16 ms, 95th percentile) and time to a full view, cold and warm; the final screenshot's map area equals `chunkray map`.
 12. **M6 T10 render box. Done (decisions 150 and 151).** Drag, move and resize on the map, bottom and top height, size shown.
     - Acceptance: a scripted drag gives the expected box numbers; the saved scene file renders that box.
-13. **M6 T11 preview.** The box in 3D inside the window.
+13. **M6 T11 preview. Done (decisions 153, 154, 157).** The box in 3D inside the window.
     - **T11a** `project`, `gpu`: a preview made from a scene: loads the box on a worker (progress, cancel), draws albedo and path samples into a texture on the window's device, tone curve on the GPU, no read-back. Acceptance: after 64 samples its pixels equal `chunkray render --scene`.
     - **T11b** `gui`: tabs Map and Preview; the image keeps the output's shape; drag to look, W A S D to move, Space and Shift for up and down, the wheel changes the speed; albedo while moving, path samples when still, with the samples so far; one button back to the camera that sees the whole box.
     - **T11c** `gui`: time of day strip; camera and time go into the saved scene.
     - **T11d** a lost or busy graphics card no longer ends the program (decision 144): message, and the window goes on.
     - Acceptance: frame times while moving, on 4-chunks and the town (bar 33 ms, 95th percentile); the saved scene gives the preview's picture.
-14. **M6 T12 render queue.** Add, order, cancel, progress, open the result.
+14. **M6 T12 render queue. Done (decision 156).** Add, order, cancel, progress, open the result.
     - **T12a** `project`: queue with one job at a time, order, cancel, progress in samples; writes the image and its scene beside it.
     - **T12b** `gui`: image size, samples, "Add to queue"; rows with picture, state, progress, open, cancel, up and down; the preview pauses while a render runs.
     - Acceptance: two queued scenes give the same bytes as the command; cancelling the first starts the second.
-15. **M6 T13 finish.** All screens against `design.md` at 100%, 125%, 150% and 200% display scale and at the smallest window; keyboard focus; texts that fit; then the M6 proof.
+15. **M6 T13 finish. Done (decision 158).** All screens against `design.md` at 100%, 125%, 150% and 200% display scale and at the smallest window; keyboard focus; texts that fit; then the M6 proof.
     - Acceptance: screenshots of the three screens; every part has its reason in `design.md`.
 
-The M6 proof: from the window alone, open big-town, find a place, drag a box, set the camera, queue a render, and get the same image as the command from the saved scene.
+The M6 proof: from the window alone, open big-town, find a place, drag a box, set the camera, queue a render, and get the same image as the command from the saved scene. **Shown on 2026-12-23** (decision 159): 0 of 2,073,600 pixels different. The user has not tried it yet.
 
 ## M7 tasks (proposed 2026-12-23)
 
@@ -332,7 +332,7 @@ The isometric view: the whole world seen at an angle with parallel rays, real bl
 
 Planned in detail when the milestone before is accepted. Known starting points:
 - **M5:** done (decisions 105 to 115); proof in decision 115.
-- **M6:** planned above. Not in it: render boxes above 512 MiB of pool (about 2000 x 2000 blocks of this town) need the adapter's own limits or streaming.
+- **M6:** done but for the user's own trial. Render boxes up to 2048 x 384 x 2048 fit (decision 157).
 - **M5 leftovers (small tasks, any time):** move the RGBA PNG writer and the EXR reader from `cli` into `trace` on its existing `image` and `exr` crates; the magenta fallback shapes once the user's screenshots exist (decision 101).
 - **Before M5 (kept for history):** the GPU twins of `trace` (path and albedo, per-column tint, orthographic camera) and of the map's drawing (icons as a texture array with mips, per-region column textures, slope, shadow, water depth, tint split). Trial facts: its GPU tracer used its own 32-bit random numbers and was compared with the CPU by statistics at 256 samples (whole-image mean within 0.5%, 8 x 8 block means), exact for albedo; its GPU map equalled its CPU map to 1 of 255 in at most 535 of 4.2 million pixels. Speed items from M4: cache the split icons; read each region once in tinted map runs.
 - **M7:** the isometric view keeps only the surface shell of the world, cached per region.
