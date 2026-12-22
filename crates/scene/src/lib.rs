@@ -4,6 +4,7 @@
 //! [`CellModels`], which cells depend on their neighbours and which model a cell gets.
 
 mod build;
+mod edit;
 mod store;
 mod watch;
 
