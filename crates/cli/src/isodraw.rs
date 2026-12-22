@@ -6,9 +6,9 @@ use std::time::Instant;
 
 use bedrock::packs::PackStack;
 use bedrock::tints::BiomeTints;
-use iso::Region;
+use iso::{Region, RegionBrick};
 use map::BiomeSource;
-use project::{IsoLibrary, IsoPrepared, OpenWorld};
+use project::{IsoLibrary, IsoPlane, IsoPrepared, OpenWorld};
 use trace::{Camera, Image, PathSettings};
 use world::{Dimension, RegionPos};
 
@@ -49,7 +49,7 @@ pub struct Request {
 const CENTRE_Y: f64 = 64.0;
 
 /// The camera around a column, far enough back that it does not matter where its rays start.
-fn centre_camera(request: &Request, x: i32, z: i32, width: u32, height: u32) -> Camera {
+pub fn centre_camera(request: &Request, x: i32, z: i32, width: u32, height: u32) -> Camera {
     let mut camera = Camera {
         eye: [0.0; 3],
         yaw: request.yaw,
@@ -64,6 +64,31 @@ fn centre_camera(request: &Request, x: i32, z: i32, width: u32, height: u32) -> 
     let centre = [f64::from(x), CENTRE_Y, f64::from(z)];
     camera.eye = std::array::from_fn(|a| centre[a] - forward[a] * 2000.0);
     camera
+}
+
+/// The camera that shows the whole of a block area up to height `top`.
+pub fn area_camera(request: &Request, area: [i32; 4], top: i32) -> Result<Camera, String> {
+    let (min_y, _) = iso::heights(request.dim, None)?;
+    let [x0, z0, x1, z1] = area;
+    let min = [f64::from(x0), f64::from(min_y), f64::from(z0)];
+    let max = [f64::from(x1), f64::from(top), f64::from(z1)];
+    Ok(camera(min, max, request.yaw, request.pixels_per_block))
+}
+
+/// The block y just above the highest brick of a region that a ray can see.
+pub fn region_top(region: &Region) -> i32 {
+    let [gx, gy, gz] = region.grid();
+    let seen = |y| {
+        (0..gz).any(|z| {
+            (0..gx).any(|x| match region.brick(x, y, z) {
+                RegionBrick::Empty | RegionBrick::Hidden => false,
+                RegionBrick::Uniform(c) => c != 0,
+                RegionBrick::Stored(_) => true,
+            })
+        })
+    };
+    let used = (0..gy).rev().find(|&y| seen(y)).map_or(0, |y| y + 1);
+    region.bbox().min[1] + (used * scene::BRICK) as i32
 }
 
 /// True when the box of the region can show in the image of `camera`.
@@ -187,11 +212,7 @@ pub fn run(
 
     let top = scene.top();
     let camera = match request.framing {
-        Framing::Area([x0, z0, x1, z1]) => {
-            let min = [f64::from(x0), f64::from(min_y), f64::from(z0)];
-            let max = [f64::from(x1), f64::from(top), f64::from(z1)];
-            camera(min, max, request.yaw, request.pixels_per_block)
-        }
+        Framing::Area(area) => area_camera(request, area, top)?,
         Framing::Centre {
             x,
             z,
@@ -199,6 +220,8 @@ pub fn run(
             height,
         } => centre_camera(request, x, z, width, height),
     };
+    // On the pixels of the view's tiles, a move of less than a pixel.
+    let (camera, _) = IsoPlane::new(request.yaw).on_grid(&camera, request.pixels_per_block);
     let params = gpu::CameraParams::on_plane(&camera, scene.corner(), top)?;
 
     let mut text = String::new();
