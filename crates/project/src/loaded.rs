@@ -5,10 +5,10 @@ use bedrock::scene_cells::BedrockCells;
 use bedrock::tints::BiomeTints;
 use blocks::Registry;
 use blocks::surface::{ColumnTints, TintColours};
-use scene::{BuildStats, RenderBox, Scene};
+use scene::{BuildStats, RenderBox, Scene, drop_aside};
 use trace::{Tracer, Watch};
 
-use crate::{Error, JobState, OpenWorld, Packs, Stage, column_tints, other};
+use crate::{Error, JobState, OpenWorld, Packs, Stage, column_tints::column_tints_watched, other};
 
 /// A scene with its models, atlas and tints.
 pub struct LoadedScene {
@@ -41,27 +41,35 @@ impl LoadedScene {
         state.set_stage(Stage::World);
         let mut registry = Registry::new();
         let mut cells = BedrockCells::new(stack, &mut registry);
-        let (scene, stats) = scene::build(opened.source(), bbox, &mut cells).map_err(other)?;
-        if state.cancelled() {
+        let built = scene::build_watched(opened.source(), bbox, &mut cells, state);
+        let Some((scene, stats)) = built.map_err(other)? else {
             return Ok(None);
-        }
+        };
         state.set_stage(Stage::Textures);
         let keys = atlas::model_image_keys(&registry);
         let atlas = atlas::build_atlas(stack, &keys);
         if state.cancelled() {
+            drop_aside(scene);
             return Ok(None);
         }
         state.set_stage(Stage::Tints);
         let columns = match opened.bedrock() {
-            Some(world) if world_tints => Some(
-                column_tints(world, scene.bbox(), stack, biome_tints, &tint_colours)
-                    .map_err(Error::Other)?,
-            ),
+            Some(world) if world_tints => {
+                let tints = column_tints_watched(world, &scene, biome_tints, &tint_colours, state)
+                    .map_err(Error::Other)?;
+                let Some(tints) = tints else {
+                    drop_aside(scene);
+                    return Ok(None);
+                };
+                Some(tints)
+            }
             _ => None,
         };
         if state.cancelled() {
+            drop_aside((scene, columns));
             return Ok(None);
         }
+        state.set_loaded();
         Ok(Some(LoadedScene {
             scene,
             registry,

@@ -5,10 +5,16 @@ use std::collections::HashMap;
 use rayon::prelude::*;
 use world::{BlockState, Chunk, ChunkPos, WorldError, WorldSource};
 
+use crate::watch::{Progress, drop_aside, whole};
 use crate::{RenderBox, SceneError};
 
 /// The largest number of distinct block states (ids are packed in 24 bits).
 pub(crate) const MAX_STATES: usize = (1 << 24) - 1;
+
+/// The progress units of one chunk read, and of taking it into the store. A unit is about
+/// 3 microseconds of the whole build (measured on a town).
+pub(crate) const READ_UNITS: u64 = 80;
+pub(crate) const INTERN_UNITS: u64 = 4;
 
 /// Per-block palette indices of one layer of a section.
 enum Indices {
@@ -61,6 +67,31 @@ pub(crate) struct ReadCounts {
     pub missing: usize,
 }
 
+/// The first and last chunk, x then z, of the blocks min - 1 ..= max: the box and a margin.
+fn chunk_range(bbox: &RenderBox) -> [[i32; 2]; 2] {
+    [
+        [(bbox.min[0] - 1) >> 4, (bbox.min[2] - 1) >> 4],
+        [bbox.max[0] >> 4, bbox.max[2] >> 4],
+    ]
+}
+
+/// The chunks of the source that a box needs.
+pub(crate) fn wanted_chunks(
+    source: &dyn WorldSource,
+    bbox: &RenderBox,
+) -> Result<Vec<ChunkPos>, WorldError> {
+    let [[cx0, cz0], [cx1, cz1]] = chunk_range(bbox);
+    // Sorted order fixes the global state ids, whatever the order of the listing.
+    let mut wanted: Vec<ChunkPos> = source
+        .chunks(bbox.dim)?
+        .into_iter()
+        .filter(|p| (cx0..=cx1).contains(&p.x) && (cz0..=cz1).contains(&p.z))
+        .collect();
+    wanted.sort();
+    wanted.dedup();
+    Ok(wanted)
+}
+
 /// Every block of the chunks that cover a box and a one-block margin around it.
 pub(crate) struct Store {
     /// Global block states; id 0 is air, and every air state maps to it.
@@ -76,37 +107,38 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    /// Reads and interns the chunks around `bbox`, in parallel, deterministically.
+    /// Reads and interns the `wanted` chunks around `bbox`, in parallel, deterministically.
+    /// `None` when cancelled.
     pub fn read(
         source: &dyn WorldSource,
         bbox: &RenderBox,
-    ) -> Result<(Store, ReadCounts), SceneError> {
-        // Blocks min - 1 ..= max (inclusive) are needed: the box and a one-block margin.
-        let cx0 = (bbox.min[0] - 1) >> 4;
-        let cx1 = bbox.max[0] >> 4;
-        let cz0 = (bbox.min[2] - 1) >> 4;
-        let cz1 = bbox.max[2] >> 4;
+        wanted: &[ChunkPos],
+        progress: &Progress<'_>,
+    ) -> Result<Option<(Store, ReadCounts)>, SceneError> {
+        let [[cx0, cz0], [cx1, cz1]] = chunk_range(bbox);
         let first_section = (bbox.min[1] - 1) >> 4;
         let last_section = bbox.max[1] >> 4;
         let chunk_count = [(cx1 - cx0 + 1) as usize, (cz1 - cz0 + 1) as usize];
         let section_count = (last_section - first_section + 1) as usize;
 
-        // Sorted order fixes the global state ids, whatever the order of the listing.
-        let mut wanted: Vec<ChunkPos> = source
-            .chunks(bbox.dim)?
-            .into_iter()
-            .filter(|p| (cx0..=cx1).contains(&p.x) && (cz0..=cz1).contains(&p.z))
-            .collect();
-        wanted.sort();
-        wanted.dedup();
-
-        let locals: Vec<Option<LocalChunk>> = wanted
+        // The outer option is `None` for a chunk left unread because of a cancel.
+        let locals: Vec<Option<Option<LocalChunk>>> = wanted
             .par_iter()
-            .map(|&pos| match source.read_chunk(bbox.dim, pos)? {
-                Some(chunk) => Ok(Some(localise(chunk, first_section, section_count)?)),
-                None => Ok(None),
+            .map(|&pos| {
+                if progress.go().is_none() {
+                    return Ok(None);
+                }
+                let local = match source.read_chunk(bbox.dim, pos)? {
+                    Some(chunk) => Some(localise(chunk, first_section, section_count)?),
+                    None => None,
+                };
+                progress.add(READ_UNITS);
+                Ok(Some(local))
             })
             .collect::<Result<_, WorldError>>()?;
+        let Some(locals) = whole(locals) else {
+            return Ok(None);
+        };
 
         let mut store = Store {
             states: vec![BlockState::new("minecraft:air", vec![])],
@@ -117,7 +149,16 @@ impl Store {
         };
         let mut ids: HashMap<BlockState, u32> = HashMap::new();
         let mut read = 0;
-        for local in locals.into_iter().flatten() {
+        let mut locals = locals.into_iter();
+        while let Some(local) = locals.next() {
+            if progress.go().is_none() {
+                drop_aside((locals, store, ids));
+                return Ok(None);
+            }
+            progress.add(INTERN_UNITS);
+            let Some(local) = local else {
+                continue;
+            };
             read += 1;
             let slot = (local.pos.z - cz0) as usize * chunk_count[0] + (local.pos.x - cx0) as usize;
             let mut sections: Vec<Option<Section>> = (0..section_count).map(|_| None).collect();
@@ -141,7 +182,7 @@ impl Store {
             store.chunks[slot] = Some(ChunkData { sections });
         }
         let missing = chunk_count[0] * chunk_count[1] - read;
-        Ok((store, ReadCounts { read, missing }))
+        Ok(Some((store, ReadCounts { read, missing })))
     }
 
     /// The global id of a state; every air state is id 0.

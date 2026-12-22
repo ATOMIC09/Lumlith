@@ -2087,7 +2087,7 @@ fn words_text(
     let mut tracer = Tracer::new(scene, registry, &packed_atlas.atlas, &tint_colours);
     // As in a render, each column takes its tint from the world's own biomes.
     if let Some(w) = opened.bedrock() {
-        let (grid, _) = project::column_tints(w, scene.bbox(), stack, &biome_tints, &tint_colours)?;
+        let (grid, _) = project::column_tints(w, scene, &biome_tints, &tint_colours)?;
         tracer = tracer.with_column_tints(grid);
     }
     let started = Instant::now();

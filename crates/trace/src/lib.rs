@@ -15,7 +15,6 @@ mod path;
 mod render;
 mod sky;
 mod walk;
-mod watch;
 
 pub use camera::Camera;
 pub use colour::{SHOULDER_START, Tone, shoulder};
@@ -32,9 +31,9 @@ pub use render::{
     Image, Render, RenderStats, SKY, Settings, render, render_watched, write_exr, write_png,
     write_png16,
 };
+pub use scene::{Unwatched, Watch};
 pub use sky::{
     SKY_IRRADIANCE, SUN_IRRADIANCE, SUN_RADIUS_DEGREES, sky_k, sky_luminance, sky_radiance,
     sun_at_angles, sun_at_time,
 };
 pub use walk::{Hit, Spot, Tracer};
-pub use watch::{Unwatched, Watch};
