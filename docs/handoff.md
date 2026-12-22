@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-22, M6 T3b done)
+## State (2026-12-22, M6 T4a done)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -100,11 +100,11 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 
 ## Next task
 
-**M6 T4a, then T4b, then T4c** (`plan.md`; crate `project`). The user gave the go for all three without stops between them (decision 129). After T4c: report and stop; T5 needs a new go. If a session ends in the middle, the task log below and `git log` show which of the three are done: go on with the next one.
+**M6 T4b, then T4c** (`plan.md`; crate `project`; T4a is done). T4b goes in two parts: progress and cancel in `trace` and `gpu`, then render jobs in `project`. The user gave the go for all three without stops between them (decision 129). After T4c: report and stop; T5 needs a new go. If a session ends in the middle, the task log below and `git log` show which of the three are done: go on with the next one.
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M6 tasks), docs/design.md,
-docs/research/m6-app.md, docs/research/m6-town-speed.md, docs/decisions.md (newest: 115 to 128), docs/method.md,
+docs/research/m6-app.md, docs/research/m6-town-speed.md, docs/decisions.md (newest: 115 to 131), docs/method.md,
 docs/architecture.md and docs/brief.md.
 
 State: M0 to M5 are built and accepted. The M6 plan (T1 to T13) is approved. T1 (the
@@ -278,3 +278,5 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M6 T3 review | see `git log` | Decisions 126 and 127, `research/m6-town-speed.md` |
 | M6 T3b no loop counter | `1838958` | five images identical on the RTX 3070, two on the Intel; town 1.9 to 2.0 times faster |
 | M6 T3b review | see `git log` | Decision 128 |
+| M6 T4a project: worlds and packs | `ba24513` | 86 commands byte-identical (times masked); 515 tests passed, 0 failed |
+| M6 T4a review | see `git log` | Decision 131 |

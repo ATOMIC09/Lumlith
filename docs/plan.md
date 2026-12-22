@@ -280,7 +280,7 @@ Research: [research/m6-app.md](research/m6-app.md). New crates `project` (shared
    - A bench command that counts, per bounce, bricks and cells walked, parts tested and rays still alive, and times variants that each remove one candidate cause.
    - Acceptance: a table that says where the time of town view A goes, with images unchanged. The fix is its own task (T3b), agreed with the user on that evidence.
    - **M6 T3b no loop counter in the path and albedo shaders. Done (decision 128).** Acceptance: the five images and the sums byte-identical, on the Intel UHD 770 too; the town at most 0.5 of the time in a paired run; each shader loop has its cap noted.
-4. **M6 T4a `project`: open a world.** Settings, world lookup, snapshot, packs, registry and tints move out of `cli`.
+4. **M6 T4a `project`: open a world. Done (decision 131).** Settings, world lookup, snapshot, packs, registry and tints move out of `cli`.
    - Acceptance: `info`, `worlds`, `blocks` and `render` give byte-identical output to the commit before.
 5. **M6 T4b `project`: render jobs.** Scene, atlas, tracer, CPU or GPU render and outputs, with progress and cancel.
    - Acceptance: views a to f, albedo and path, CPU and GPU, byte-identical; a cancelled job leaves no file.
