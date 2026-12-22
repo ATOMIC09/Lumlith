@@ -85,8 +85,8 @@ pub const COUNT_CHANGES: &[(&str, &str)] = &[
         "for (var iter = 0u; iter < MAX_BRICK_STEPS; iter++) {\n        b_add(1u);\n",
     ),
     (
-        "fn walk_brick(entry: u32, at: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, t_out: f32) -> Hit {\n",
-        "fn walk_brick(entry: u32, at: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, t_out: f32) -> Hit {\n    b_add(2u);\n",
+        "fn walk_brick(entry: u32, at: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, t_out: f32, axis: i32) -> Hit {\n",
+        "fn walk_brick(entry: u32, at: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, t_out: f32, axis: i32) -> Hit {\n    b_add(2u);\n",
     ),
     (
         "for (var iter = 0u; iter < MAX_CELL_STEPS; iter++) {\n",

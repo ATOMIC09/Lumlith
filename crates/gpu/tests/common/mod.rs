@@ -248,6 +248,73 @@ pub fn scene_and_registry() -> (Scene, Registry) {
     (scene, cells.0)
 }
 
+/// The far side of [`far_scene_and_registry`]: the wall stands at this x.
+pub const WALL_X: i32 = 1000;
+
+struct Wall(Chunk);
+
+impl WorldSource for Wall {
+    fn dimensions(&self) -> Vec<Dimension> {
+        vec![Dimension::Overworld]
+    }
+    fn chunks(&self, _: Dimension) -> Result<Vec<ChunkPos>, WorldError> {
+        let x = WALL_X.div_euclid(16);
+        Ok((0..32).map(|z| ChunkPos { x, z }).collect())
+    }
+    fn read_chunk(&self, _: Dimension, pos: ChunkPos) -> Result<Option<Chunk>, WorldError> {
+        let there = pos.x == WALL_X.div_euclid(16) && (0..32).contains(&pos.z);
+        Ok(there.then(|| Chunk {
+            pos,
+            ..self.0.clone()
+        }))
+    }
+    fn bounds(&self, _: Dimension) -> Result<Option<Bounds>, WorldError> {
+        let x = WALL_X.div_euclid(16);
+        Ok(Some(Bounds {
+            min: ChunkPos { x, z: 0 },
+            max: ChunkPos { x, z: 31 },
+            min_y: 0,
+            max_y: 32,
+        }))
+    }
+}
+
+/// A long, empty box (x 0 to 1024, z 0 to 512) with a wall of cubes, full of holes, at [`WALL_X`].
+pub fn far_scene_and_registry() -> (Scene, Registry) {
+    let mut indices = vec![0u16; 4096];
+    let x = WALL_X.rem_euclid(16) as usize;
+    for y in 0..16 {
+        for z in 0..16 {
+            // Holes, so that there are many block edges and sides to see.
+            if (y + 2 * z) % 7 != 0 {
+                indices[(y << 8) | (z << 4) | x] = 1;
+            }
+        }
+    }
+    let layer = SectionLayer {
+        palette: NAMES.iter().map(|n| BlockState::new(*n, vec![])).collect(),
+        indices,
+    };
+    let chunk = Chunk {
+        pos: ChunkPos { x: 0, z: 0 },
+        dimension: Dimension::Overworld,
+        sections: [0, 1]
+            .map(|y| Section {
+                y,
+                layers: vec![layer.clone()],
+            })
+            .to_vec(),
+        biomes: Biomes {
+            palette: vec!["minecraft:plains".to_string()],
+            columns: vec![0; 256],
+        },
+    };
+    let bbox = RenderBox::new(Dimension::Overworld, [0, 0, 0], [1024, 32, 512]).unwrap();
+    let mut cells = Cells(Registry::new());
+    let (scene, _) = scene::build(&Wall(chunk), bbox, &mut cells).unwrap();
+    (scene, cells.0)
+}
+
 pub fn camera(eye: [f64; 3], yaw: f64, pitch: f64, ortho: Option<f64>) -> Camera {
     Camera {
         eye,
