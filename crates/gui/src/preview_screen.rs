@@ -16,11 +16,15 @@ use crate::fly;
 use crate::map_screen::wheel_levels;
 use crate::map_worker::SharedPacks;
 use crate::opening::World;
+use crate::output_fields::OutputFields;
+use crate::preview_column::{self, Aside};
 use crate::preview_parts::{Plate, flown, status};
 use crate::preview_worker::{Message, Mode, PreviewWorker, Want};
 use crate::theme;
 use crate::time_strip;
 
+/// The most samples the preview itself goes to.
+const MOST_SAMPLES: u32 = 1024;
 /// Seconds after a drag movement in which the camera still counts as moving.
 const DRAG_REST: f64 = 0.15;
 /// Seconds the speed is shown after the wheel was turned.
@@ -78,6 +82,10 @@ pub struct PreviewScreen {
     /// The picture's left, top, width and height in physical pixels.
     rect: [u32; 4],
     camera: Option<SceneCamera>,
+    /// The size and samples fields.
+    fields: OutputFields,
+    /// Samples of a pixel per second the resting preview reached.
+    rate: Option<f64>,
 }
 
 impl PreviewScreen {
@@ -108,12 +116,24 @@ impl PreviewScreen {
             wheel: 0.0,
             rect: [0; 4],
             camera: None,
+            fields: OutputFields::default(),
+            rate: None,
         }
     }
 
     /// Sets how many samples the preview goes to.
     pub fn set_samples(&mut self, samples: u32) {
         self.goal = Some(samples);
+    }
+
+    /// Whether a field of the column is being edited.
+    pub fn editing(&self) -> bool {
+        self.fields.editing()
+    }
+
+    /// Ends the editing of a field and keeps what was typed.
+    pub fn finish_fields(&mut self, settings: &mut BoxSettings) {
+        self.fields.finish(settings);
     }
 
     /// Leaves the screen: a box still loading is given up, a loaded one stays.
@@ -170,7 +190,9 @@ impl PreviewScreen {
                     new,
                     samples,
                     done,
+                    rate,
                 }) if Arc::ptr_eq(&job, &self.job) && self.of.is_some() => {
+                    self.rate = rate.or(self.rate);
                     if let Some((view, size)) = new {
                         self.drop_picture();
                         let texture = render.renderer.write().register_native_texture(
@@ -204,6 +226,7 @@ impl PreviewScreen {
 
     /// Moves the camera and draws the preview of the box `of` in `areas`, under the top bar
     /// `bar`; true while something is still changing.
+    #[allow(clippy::too_many_arguments)]
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -211,6 +234,7 @@ impl PreviewScreen {
         bar: Rect,
         of: BoxOf,
         settings: &mut BoxSettings,
+        aside: Aside<'_>,
         drawn: &mut Vec<String>,
     ) -> bool {
         let ctx = ui.ctx().clone();
@@ -230,6 +254,7 @@ impl PreviewScreen {
             self.finished = None;
             self.error = None;
             self.speed = None;
+            self.rate = None;
         }
         let speed = *self.speed.get_or_insert_with(|| fly::first_speed(of.1));
 
@@ -240,6 +265,18 @@ impl PreviewScreen {
             scene.render.sun = Sun::Time(ticks);
         }
 
+        let column = preview_column::upper(
+            ui,
+            areas.side,
+            strip.bottom + 20.0,
+            &mut self.fields,
+            settings,
+            &scene,
+            self.rate,
+            drawn,
+        );
+        scene = settings.scene(&self.world.named, of.0, of.1);
+
         // Whole physical pixels, one for each pixel of the image.
         let corner = [(area.left() * ppp).ceil(), (area.top() * ppp).ceil()];
         let room = [
@@ -248,6 +285,7 @@ impl PreviewScreen {
         ];
         let size = fit(room, [scene.image.width, scene.image.height]);
         if size.contains(&0) {
+            preview_column::lower(ui, areas.side, column.list_top, aside, drawn);
             return false;
         }
         let place = |size: [u32; 2]| {
@@ -265,16 +303,25 @@ impl PreviewScreen {
 
         let moving = self.input(ui, area, size, speed, &mut scene.camera, settings, now);
         // The status bar first: its button moves the camera.
-        let goal = self.goal.unwrap_or(scene.render.samples);
+        let samples = self
+            .goal
+            .unwrap_or_else(|| scene.render.samples.min(MOST_SAMPLES));
+        let paused = aside.renders.unfinished();
         let moved = settings.camera.is_some();
-        if status(ui, areas.status, [self.samples, goal], moved, drawn) {
+        if status(
+            ui,
+            areas.status,
+            [self.samples, samples],
+            paused,
+            moved,
+            drawn,
+        ) {
             settings.camera = None;
             scene = settings.scene(&self.world.named, of.0, of.1);
             ctx.request_repaint();
         }
         self.camera = Some(scene.camera);
 
-        let samples = self.goal.unwrap_or(scene.render.samples);
         let sun_changed = self
             .sent
             .as_ref()
@@ -289,11 +336,21 @@ impl PreviewScreen {
         } else {
             Mode::Rests
         };
+        if column.add
+            && let Some((id, queue)) = preview_column::add(&scene, &aside)
+        {
+            // The row's picture follows once the worker has read the present one.
+            if let (Some(_), Some((worker, _))) = (&self.shown, &self.worker) {
+                worker.snapshot(Box::new(move |picture| queue.set_picture(id, picture)));
+            }
+            ctx.request_repaint();
+        }
         let want = Want {
             scene,
             size,
             mode,
             samples,
+            paused,
         };
         if self.error.is_none() && self.sent.as_ref() != Some(&want) {
             self.serial += 1;
@@ -308,6 +365,8 @@ impl PreviewScreen {
                 self.light = Some(self.serial);
             }
         }
+
+        preview_column::lower(ui, areas.side, column.list_top, aside, drawn);
 
         if let Some(error) = &self.error {
             message(ui, area, error, theme::TEXT);
@@ -373,6 +432,8 @@ impl PreviewScreen {
             ctx.set_cursor_icon(CursorIcon::Grabbing);
         }
 
+        // While a field is edited the keys belong to it.
+        let typing = self.fields.editing();
         let (shift, seconds) = ctx.input(|i| {
             for event in &i.events {
                 match event {
@@ -385,7 +446,7 @@ impl PreviewScreen {
                         let key = physical_key.unwrap_or(*key);
                         if !pressed {
                             self.held.remove(&key);
-                        } else if fly::KEYS.contains(&key) {
+                        } else if fly::KEYS.contains(&key) && !typing {
                             self.held.insert(key);
                         }
                     }
@@ -393,7 +454,13 @@ impl PreviewScreen {
                     _ => {}
                 }
             }
-            (i.focused && i.modifiers.shift, f64::from(i.stable_dt))
+            if typing {
+                self.held.clear();
+            }
+            (
+                i.focused && i.modifiers.shift && !typing,
+                f64::from(i.stable_dt),
+            )
         });
         let keys = shift || !self.held.is_empty();
         if keys {

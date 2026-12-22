@@ -120,6 +120,22 @@ struct Lists {
     quit: bool,
 }
 
+impl Lists {
+    /// Gives a render a picture, unless it has its result.
+    fn set_picture(&mut self, id: RenderId, picture: Arc<Picture>) {
+        let waiting = self.waiting.iter_mut().map(|w| &mut w.row);
+        let running = self.running.iter_mut().map(|r| &mut r.row);
+        if let Some(row) = waiting
+            .chain(running)
+            .chain(&mut self.finished)
+            .find(|row| row.id == id)
+            && !matches!(row.state, RenderState::Done { .. })
+        {
+            row.picture = Some(picture);
+        }
+    }
+}
+
 struct Shared {
     lists: Mutex<Lists>,
     /// Signalled when there is something to do or the queue ends.
@@ -196,6 +212,11 @@ impl RenderQueue {
             .chain(lists.waiting.iter().map(|w| w.row.clone()))
             .chain(lists.finished.iter().cloned())
             .collect()
+    }
+
+    /// Shows `picture` for a render that has no result yet.
+    pub fn set_picture(&self, id: RenderId, picture: Arc<Picture>) {
+        self.shared.lock().set_picture(id, picture);
     }
 
     /// Takes a render out of the list. The running one stops at its next check, at the latest
@@ -482,4 +503,46 @@ fn panic_text(panic: &(dyn Any + Send)) -> String {
         .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
         .unwrap_or("no reason given");
     format!("the render stopped with an internal error: {text}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_never_replaces_a_result() {
+        let picture = |width| {
+            Arc::new(Picture {
+                width,
+                height: 1,
+                rgba: vec![0; 4 * width as usize],
+            })
+        };
+        let row = |id, state| RenderRow {
+            id: RenderId(id),
+            name: String::new(),
+            size: [16, 16],
+            samples: 1,
+            picture: Some(picture(1)),
+            state,
+        };
+        let done = RenderState::Done {
+            png: PathBuf::new(),
+            seconds: 0.0,
+            longest_gpu_ms: None,
+        };
+        let mut lists = Lists {
+            finished: vec![row(1, done), row(2, RenderState::Failed(String::new()))],
+            ..Lists::default()
+        };
+        for id in [1, 2, 3] {
+            lists.set_picture(RenderId(id), picture(2));
+        }
+        let widths: Vec<u32> = lists
+            .finished
+            .iter()
+            .map(|r| r.picture.as_ref().unwrap().width)
+            .collect();
+        assert_eq!(widths, [1, 2]);
+    }
 }

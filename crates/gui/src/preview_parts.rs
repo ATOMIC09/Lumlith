@@ -49,33 +49,42 @@ impl Plate {
     }
 }
 
-/// The samples so far and their goal, and the button that puts the first camera back; true when
-/// that is clicked.
+/// The samples so far and their goal, or that a render holds them up, and the button that puts
+/// the first camera back; true when that is clicked.
 pub fn status(
     ui: &mut egui::Ui,
     bar: Rect,
     [samples, goal]: [u32; 2],
+    paused: bool,
     moved: bool,
     drawn: &mut Vec<String>,
 ) -> bool {
     let middle = bar.center().y;
     let painter = ui.painter();
-    let value = format!("{samples} of {goal}");
-    let name = painter.text(
-        pos2(bar.left() + 16.0, middle),
-        Align2::LEFT_CENTER,
-        "Samples",
-        regular(14.0),
-        theme::QUIET,
-    );
-    painter.text(
-        pos2(name.right() + 8.0, middle),
-        Align2::LEFT_CENTER,
-        &value,
-        semibold(14.0),
-        theme::TEXT,
-    );
-    drawn.push(format!("Samples {value}"));
+    let left = pos2(bar.left() + 16.0, middle);
+    if paused {
+        let text = "Paused while a render runs";
+        painter.text(left, Align2::LEFT_CENTER, text, regular(14.0), theme::QUIET);
+        drawn.push(text.to_string());
+    } else {
+        // Fewer may be asked for than the picture has already.
+        let value = format!("{} of {goal}", samples.min(goal));
+        let name = painter.text(
+            left,
+            Align2::LEFT_CENTER,
+            "Samples",
+            regular(14.0),
+            theme::QUIET,
+        );
+        painter.text(
+            pos2(name.right() + 8.0, middle),
+            Align2::LEFT_CENTER,
+            &value,
+            semibold(14.0),
+            theme::TEXT,
+        );
+        drawn.push(format!("Samples {value}"));
+    }
     if !moved {
         return false;
     }

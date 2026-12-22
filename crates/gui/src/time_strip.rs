@@ -31,6 +31,8 @@ const DAY_HEIGHT: f64 = 20.0;
 
 /// What the pointer did with the strip.
 pub struct Strip {
+    /// Its lower edge, handle included.
+    pub bottom: f32,
     /// The time under the pointer, in game ticks, while it sets one.
     pub picked: Option<f64>,
     /// The button is down on the strip.
@@ -89,7 +91,12 @@ pub fn ui(ui: &mut egui::Ui, side: Rect, scene: &SceneFile, drawn: &mut Vec<Stri
     let handle = Rect::from_center_size(pos2(x.round(), bar.center().y), HANDLE);
     painter.rect_filled(handle, 0.0, theme::DARK);
     painter.rect_filled(handle.shrink(1.0), 0.0, theme::ACCENT);
-    Strip { picked, held }
+    let bottom = around.bottom();
+    Strip {
+        bottom,
+        picked,
+        held,
+    }
 }
 
 /// The bar as a mesh with a colour at each step, so that the colours blend without edges.

@@ -20,9 +20,11 @@ use crate::map_layers::{Draw, draw_order, shape_texture};
 use crate::map_worker::{MapOf, MapWorker, Message, SharedPacks};
 use crate::opened::{Tab, tabs};
 use crate::opening::World;
+use crate::preview_column::Aside;
 use crate::preview_screen::PreviewScreen;
 use crate::preview_worker::PreviewWorker;
 use crate::render_box::{Boxes, RenderBox};
+use crate::renders::Renders;
 use crate::save::Saved;
 use crate::shelf::{Place, Shelf, Tops};
 use crate::theme;
@@ -331,6 +333,7 @@ impl MapScreen {
         Option<Kept>,
     ) {
         self.finish_fields();
+        self.finish_output_fields();
         self.boxes.stop();
         self.worker.stop();
         self.shelf.clear();
@@ -357,6 +360,7 @@ impl MapScreen {
         below: Rect,
         bar: Rect,
         packs: &SharedPacks,
+        renders: &mut Renders,
         drawn: &mut Vec<String>,
     ) -> bool {
         let ctx = ui.ctx().clone();
@@ -399,7 +403,12 @@ impl MapScreen {
         {
             let settings = self.settings.entry(self.of.dim).or_default();
             let of = (self.of.dim, bounds);
-            let changing = self.preview.ui(ui, &areas, bar, of, settings, drawn);
+            let aside = Aside {
+                name: &self.name,
+                folder: self.scenes_dir.as_deref(),
+                renders,
+            };
+            let changing = self.preview.ui(ui, &areas, bar, of, settings, aside, drawn);
             // After the preview, so that the scene has this frame's camera.
             self.save_ui(ui, bar, tab_room, drawn);
             return changing;
@@ -549,10 +558,15 @@ impl MapScreen {
         moving || !complete || self.cut.waiting()
     }
 
+    /// Whether parts of the map in view are still missing.
+    pub fn loading(&self) -> bool {
+        self.tab == Tab::Map && self.progress.since.is_some()
+    }
+
     /// The lines a script prints for a screenshot.
-    pub fn line(&self) -> Option<String> {
+    pub fn line(&self, renders: &Renders) -> Option<String> {
         if self.tab == Tab::Preview {
-            return self.preview.line();
+            return self.preview.line().map(|line| line + &renders.lines());
         }
         let view = self.view.as_ref()?;
         let cut = self.of.cut.map_or("none".to_string(), |y| y.to_string());

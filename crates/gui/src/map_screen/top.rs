@@ -14,7 +14,10 @@ impl MapScreen {
     /// Takes Escape on the preview, or if a height field or the render box has a use for it.
     pub fn escape(&mut self) -> bool {
         if self.tab == Tab::Preview {
-            self.go_to(Tab::Map);
+            // A field takes Escape itself: it gives up what was typed.
+            if !self.preview.editing() {
+                self.go_to(Tab::Map);
+            }
             return true;
         }
         self.boxes.escape(self.cut.editing())
@@ -30,9 +33,18 @@ impl MapScreen {
                 self.finish_fields();
                 self.boxes.stop();
             }
-            Tab::Map => self.preview.rest(),
+            Tab::Map => {
+                self.finish_output_fields();
+                self.preview.rest();
+            }
         }
         self.tab = tab;
+    }
+
+    /// Ends the editing of the preview's fields, keeping what they hold.
+    pub(super) fn finish_output_fields(&mut self) {
+        let settings = self.settings.entry(self.of.dim).or_default();
+        self.preview.finish_fields(settings);
     }
 
     /// Sets how many samples the preview goes to in this run.

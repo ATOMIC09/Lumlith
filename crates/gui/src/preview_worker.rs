@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use eframe::egui;
 use eframe::wgpu;
-use project::{JobState, Preview, SceneFile};
+use project::{JobState, Picture, Preview, SceneFile};
 
 use crate::map_worker::{MapPacks, SharedPacks};
 use crate::opening::World;
@@ -40,6 +40,8 @@ pub struct Want {
     pub mode: Mode,
     /// The samples a resting picture goes to.
     pub samples: u32,
+    /// A render is running: a resting picture gets no samples.
+    pub paused: bool,
 }
 
 /// What the worker tells. `job` is that of the request it answers.
@@ -56,6 +58,8 @@ pub enum Message {
         samples: u32,
         /// Nothing more will be drawn for this request.
         done: bool,
+        /// Samples of a pixel per second the resting picture reached, once it is measured.
+        rate: Option<f64>,
     },
     /// The box could not be loaded or drawn.
     Failed {
@@ -65,6 +69,9 @@ pub enum Message {
         error: String,
     },
 }
+
+/// Takes the present picture, scaled down.
+pub type Snapshot = Box<dyn FnOnce(Arc<Picture>) + Send>;
 
 /// A request with its number and the job that loads its box.
 struct Order {
@@ -77,6 +84,8 @@ struct Order {
 struct Request {
     /// The newest order not yet taken.
     next: Option<Order>,
+    /// Who waits for the present picture.
+    snapshots: Vec<Snapshot>,
     /// The preview is not on screen.
     resting: bool,
     stop: bool,
@@ -91,6 +100,7 @@ struct Shared {
 /// What the thread does next.
 enum Next {
     Stop,
+    Snapshot(Vec<Snapshot>),
     New(Box<Order>),
     /// More samples for the order in hand.
     More,
@@ -106,6 +116,10 @@ impl Shared {
     fn next(&self, busy: bool) -> Next {
         let mut request = self.request.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
+            // Before all else: they ask for the picture as it is now.
+            if !request.snapshots.is_empty() {
+                return Next::Snapshot(std::mem::take(&mut request.snapshots));
+            }
             if request.stop {
                 return Next::Stop;
             }
@@ -160,6 +174,11 @@ impl PreviewWorker {
         });
     }
 
+    /// Hands the present picture to `take`, on the worker's thread.
+    pub fn snapshot(&self, take: Snapshot) {
+        self.shared.change(|r| r.snapshots.push(take));
+    }
+
     /// Stops drawing until the next request; the loaded box stays.
     pub fn rest(&self) {
         self.shared.change(|r| {
@@ -201,6 +220,8 @@ struct Drawer {
     sent: Option<(Arc<JobState>, [u32; 2])>,
     /// The image was last drawn from samples, not from the albedo.
     path_shown: bool,
+    /// The seconds resting batches took since the order came, and the samples then.
+    timed: (f64, u32),
 }
 
 impl Drawer {
@@ -233,6 +254,7 @@ impl Drawer {
         preview
             .set_view(scene, order.want.size)
             .map_err(|e| e.to_string())?;
+        self.timed = (0.0, preview.samples());
         Ok(true)
     }
 
@@ -246,21 +268,37 @@ impl Drawer {
         // The picture already shows the samples of this view: it is not taken back to albedo.
         let lit = self.path_shown && preview.samples() > 0;
         let rested = new && want.mode == Mode::Rests && preview.samples() < enough && !lit;
+        // While a render runs a resting picture stays as it is.
+        let paused = want.paused && want.mode == Mode::Rests;
+        let mut rate = None;
         let done = if want.mode == Mode::CameraMoves || rested {
             preview.draw_albedo().map_err(|e| e.to_string())?;
             self.path_shown = false;
-            false
+            paused
         } else if new && want.mode == Mode::LightChanges {
             add_passes(preview, want.samples)?;
             preview.draw_path().map_err(|e| e.to_string())?;
             self.path_shown = true;
             preview.samples() >= want.samples
+        } else if paused {
+            true
         } else {
+            let began = Instant::now();
             let added = preview.samples() < want.samples
                 && preview
                     .add(gpu::WINDOW_TARGET_SECONDS, want.samples)
                     .map_err(|e| e.to_string())?;
             let samples = preview.samples();
+            if want.mode == Mode::Rests && added {
+                self.timed.0 += began.elapsed().as_secs_f64();
+                let (seconds, from) = self.timed;
+                // Too short a time or too few samples say little.
+                if seconds > 0.05 && samples > from {
+                    let [width, height] = preview.image().size();
+                    let pixels = f64::from(width) * f64::from(height);
+                    rate = Some(f64::from(samples - from) * pixels / seconds);
+                }
+            }
             if samples >= enough || lit {
                 preview.draw_path().map_err(|e| e.to_string())?;
                 self.path_shown = true;
@@ -280,9 +318,12 @@ impl Drawer {
             new,
             samples: preview.samples(),
             done,
+            rate,
         };
-        // A moving camera gets one picture for each request.
-        Ok(Some((message, want.mode != Mode::CameraMoves && !done)))
+        // A moving camera gets one picture for each request, and so does a change of light
+        // while a render runs.
+        let more = want.mode != Mode::CameraMoves && !done && !want.paused;
+        Ok(Some((message, more)))
     }
 }
 
@@ -317,6 +358,16 @@ fn work(
     loop {
         let new = match shared.next(busy) {
             Next::Stop => return,
+            Next::Snapshot(takers) => {
+                // Without a picture the rows stay without one.
+                if let Some(picture) = drawer.preview.as_ref().and_then(|p| p.picture().ok()) {
+                    let picture = Arc::new(picture);
+                    takers
+                        .into_iter()
+                        .for_each(|take| take(Arc::clone(&picture)));
+                }
+                continue;
+            }
             Next::New(next) => {
                 order = Some(next);
                 true

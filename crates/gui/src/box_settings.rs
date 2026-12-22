@@ -10,6 +10,10 @@ pub struct BoxSettings {
     pub camera: Option<SceneCamera>,
     /// The time of day in game ticks, once the user has set it.
     pub time: Option<f64>,
+    /// The image's width and height, once the user has set them.
+    pub size: Option<[u32; 2]>,
+    /// The samples per pixel, once the user has set them.
+    pub samples: Option<u32>,
 }
 
 impl BoxSettings {
@@ -21,6 +25,12 @@ impl BoxSettings {
         }
         if let Some(ticks) = self.time {
             scene.render.sun = Sun::Time(ticks);
+        }
+        if let Some([width, height]) = self.size {
+            (scene.image.width, scene.image.height) = (width, height);
+        }
+        if let Some(samples) = self.samples {
+            scene.render.samples = samples;
         }
         scene
     }

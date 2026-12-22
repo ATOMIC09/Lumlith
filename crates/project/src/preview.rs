@@ -5,7 +5,8 @@ use bedrock::tints::BiomeTints;
 use trace::PathSettings;
 use world::Dimension;
 
-use crate::{Error, JobState, LoadedScene, OpenWorld, Packs, SceneBox, SceneFile};
+use crate::queue_files::thumbnail;
+use crate::{Error, JobState, LoadedScene, OpenWorld, Packs, Picture, SceneBox, SceneFile};
 
 /// The box of a scene file on the GPU, with the image and the path samples of its present view.
 pub struct Preview {
@@ -174,6 +175,19 @@ impl Preview {
     /// The samples every pixel has.
     pub fn samples(&self) -> u32 {
         self.view.session.samples()
+    }
+
+    /// The image as it is now, read back and scaled down to the size of a queue's pictures.
+    pub fn picture(&self) -> Result<Picture, Error> {
+        let [width, height] = self.view.image.size();
+        let rgba = self.view.image.read().map_err(Error::Other)?;
+        let rgb: Vec<u8> = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&[r, g, b, _]| [r, g, b])
+            .collect();
+        Ok(thumbnail(width, height, &rgb))
     }
 
     /// The image the draws go into.

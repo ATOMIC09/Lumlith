@@ -10,12 +10,14 @@ use eframe::egui::{self, Event, FontDefinitions, Key, ViewportCommand};
 use eframe::egui_wgpu::RenderState;
 use project::Folders;
 
+use crate::close_ask::CloseAsk;
 use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
 use crate::opened::{held_folders, world_name, world_screen};
-use crate::opening::{self, ONE_AT_A_TIME, Screen, Tile, World};
+use crate::opening::{self, ONE_AT_A_TIME, Opener, Screen, Tile, World};
 use crate::pictures::Pictures;
 use crate::preview_worker::PreviewWorker;
+use crate::renders::Renders;
 use crate::scan::{Found, Item, Scanner};
 use crate::script::{Script, Step};
 use crate::theme;
@@ -61,11 +63,13 @@ struct Frames {
     count: u32,
 }
 
+/// How long after the last input the window still counts as in use.
+const IN_USE: Duration = Duration::from_secs(1);
+
 /// The window's state.
 pub struct App {
     render: RenderState,
     gpu: gpu::Gpu,
-    folders: Folders,
     scenes_dir: Option<PathBuf>,
     /// How the worlds closed in this run were left.
     kept: HashMap<PathBuf, Kept>,
@@ -83,8 +87,12 @@ pub struct App {
     packs: SharedPacks,
     /// Textures to free before the next frame is drawn.
     freed: Vec<egui::TextureId>,
-    /// Held by the worker that copies a world.
-    turn: Arc<Mutex<()>>,
+    /// Opens all worlds, the wall's and the queue's.
+    opener: Arc<Opener>,
+    renders: Renders,
+    close: CloseAsk,
+    /// When the last pointer, key or wheel event came.
+    last_input: Option<Instant>,
     /// The texts of the last frame, for scripts.
     drawn: Vec<String>,
     frames: Option<Frames>,
@@ -118,10 +126,17 @@ impl App {
         let mut scanner = Scanner::new(begin.folders.clone(), cc.egui_ctx.clone());
         scanner.check(&begin.items);
         let packs = load_packs(begin.folders.clone(), cc.egui_ctx.clone());
+        let opener = Arc::new(Opener::new(begin.folders));
+        let renders = Renders::new(
+            Arc::clone(&opener),
+            Arc::clone(&packs),
+            gpu.clone(),
+            cc.egui_ctx.clone(),
+            begin.script.is_some(),
+        );
         let mut app = App {
             render,
             gpu,
-            folders: begin.folders,
             scenes_dir: begin.scenes_dir,
             kept: HashMap::new(),
             items: begin.items,
@@ -134,7 +149,10 @@ impl App {
             leaving_previews: Vec::new(),
             packs,
             freed: Vec::new(),
-            turn: Arc::default(),
+            opener,
+            renders,
+            close: CloseAsk::default(),
+            last_input: None,
             drawn: Vec::new(),
             frames: None,
             last_frame: None,
@@ -168,13 +186,7 @@ impl App {
         let Some(job) = self.screen.begin(tile) else {
             return;
         };
-        opening::start(
-            self.folders.clone(),
-            spec,
-            Arc::clone(&self.turn),
-            job,
-            ctx.clone(),
-        );
+        opening::start(Arc::clone(&self.opener), spec, job, ctx.clone());
         let now = Instant::now();
         self.frames = Some(Frames {
             start: now,
@@ -342,7 +354,14 @@ impl App {
                 return true;
             }
             let changing = self.map.as_mut().is_some_and(|map| {
-                map.ui(ui, screen.below, screen.bar, &self.packs, &mut self.drawn)
+                map.ui(
+                    ui,
+                    screen.below,
+                    screen.bar,
+                    &self.packs,
+                    &mut self.renders,
+                    &mut self.drawn,
+                )
             });
             // After the map, which says how much of the bar is left for the name.
             let end = self.map.as_ref().and_then(MapScreen::name_end);
@@ -387,6 +406,18 @@ impl App {
         );
     }
 
+    /// Tells the queue whether the window is in use, so that it keeps its GPU steps short.
+    fn tell_in_use(&mut self, ctx: &egui::Context) {
+        let since = self.last_input.map(|at| at.elapsed());
+        let left = since.and_then(|since| IN_USE.checked_sub(since));
+        if let Some(left) = left {
+            // To tell when it is over.
+            ctx.request_repaint_after(left);
+        }
+        let loading = self.map.as_ref().is_some_and(MapScreen::loading);
+        self.renders.set_in_use(left.is_some() || loading);
+    }
+
     /// Hides the window, goes on with the script and closes when it has ended.
     fn drive(&mut self, ctx: &egui::Context, changing: bool) {
         if self.script.is_none() {
@@ -405,13 +436,16 @@ impl App {
         if let Some(pictures) = self.map.as_mut().and_then(MapScreen::take_pictures) {
             script.pictured(pictures);
         }
-        let map = self.map.as_ref().and_then(MapScreen::line);
+        let map = self.map.as_ref().and_then(|m| m.line(&self.renders));
+        // A script waits for the queue too.
+        let changing = changing || self.renders.unfinished();
         if let Some(ended) = script.advance(ctx, changing, &self.drawn, map.as_deref()) {
             if let Ok(mut outcome) = self.outcome.lock() {
                 *outcome = Some(ended);
             }
             self.script = None;
-            ctx.send_viewport_cmd(ViewportCommand::Close);
+            // A script's own end asks nothing.
+            self.close.close(ctx);
         }
     }
 }
@@ -440,11 +474,27 @@ impl eframe::App for App {
         if self.script.is_some() {
             ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
         }
+        // Here and not in `ui`, which a minimized window skips.
+        self.close.check(ctx, self.renders.unfinished());
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         if let Some(script) = &mut self.script {
             script.feed(raw);
+        }
+        self.close.filter(raw);
+        let used = raw.events.iter().any(|e| {
+            matches!(
+                e,
+                Event::PointerMoved(_)
+                    | Event::PointerButton { .. }
+                    | Event::MouseWheel { .. }
+                    | Event::Key { .. }
+                    | Event::Text(_)
+            )
+        });
+        if used {
+            self.last_input = Some(Instant::now());
         }
     }
 
@@ -460,11 +510,15 @@ impl eframe::App for App {
         }
         self.time_frame();
         self.take_over(&ctx);
-        self.input(ui);
+        if !self.close.asking() {
+            self.input(ui);
+        }
         let changing = self.draw(ui)
             || self.pictures.pending() > 0
             || self.scanner.busy()
             || self.screen.is_opening();
+        self.close.show(&ctx, &mut self.drawn);
+        self.tell_in_use(&ctx);
         if let Some(frames) = &mut self.frames {
             frames.work = frames.work.max(begun.elapsed());
         }
