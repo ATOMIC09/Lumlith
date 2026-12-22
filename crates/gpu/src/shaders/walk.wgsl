@@ -1,8 +1,13 @@
 // The walk: a port of the CPU tracer in `crates/trace/src/walk.rs` (and the shape and texel rules of
 // `crates/blocks/src/surface.rs`); every function names its CPU original. Shared by the albedo and path
-// shaders, which place this file before their own. The words layout is documented at the top of
-// `crates/trace/src/pack.rs`. All maths is f32; coordinates are relative to the scene box minimum.
-// Bindings 0 and 7 onwards belong to the shader that follows.
+// shaders, which place this file and one scene file before their own. All maths is f32; coordinates
+// are relative to the scene's corner. Bindings 0 and 7 onwards belong to the shader that follows.
+//
+// What depends on the kind of scene is asked through functions of the scene file (`box_scene.wgsl`
+// for one box, with the words layout at the top of `crates/trace/src/pack.rs`, or
+// `region_scene.wgsl` for regions, with the layout at the top of `crates/gpu/src/regions.rs`):
+// `init_tables`, `scene_lo`, `grid_lo`, `brick_entry`, `column_tint_word` and, for the path shader,
+// `init_aim`, `region_of`, `candidate_range` and `list_emitter`.
 
 @group(0) @binding(1) var<storage, read> words: array<u32>;
 @group(0) @binding(2) var<storage, read> pool0: array<u32>;
@@ -32,36 +37,20 @@ const MAX_SURFACES: u32 = 256u;
 const MAX_PARTIAL: u32 = 16u;
 const NO_PART: u32 = 0xffffffffu;
 
-// Section offsets and scene header, read once per invocation.
-var<private> o_top: u32;
+// Where the shared tables are, and the scene's upper bounds in cells and bricks; set by
+// `init_tables`.
 var<private> o_models: u32;
 var<private> n_models: u32;
 var<private> o_parts: u32;
 var<private> o_faces: u32;
 var<private> g_size: vec3<i32>;
 var<private> g_grid: vec3<i32>;
-// The box minimum in blocks, and the offset of the column tints section.
-var<private> g_min: vec3<i32>;
-var<private> o_cols: u32;
 // The part the ray ignores (`Ray::skip`), when `g_skip_on`.
 var<private> g_skip_on: bool = false;
 var<private> g_skip_cell: vec3<i32>;
 var<private> g_skip_part: u32;
 // How many faces the same-medium rule has skipped (Ray::skipped).
 var<private> skipped: u32 = 0u;
-
-fn init_tables() {
-    let o_scene = words[2u];
-    o_top = words[4u];
-    o_models = words[6u];
-    n_models = words[7u] / 2u;
-    o_parts = words[8u];
-    o_faces = words[10u];
-    o_cols = words[12u];
-    g_size = vec3<i32>(i32(words[o_scene]), i32(words[o_scene + 1u]), i32(words[o_scene + 2u]));
-    g_grid = vec3<i32>(i32(words[o_scene + 3u]), i32(words[o_scene + 4u]), i32(words[o_scene + 5u]));
-    g_min = vec3<i32>(bitcast<i32>(words[o_scene + 6u]), bitcast<i32>(words[o_scene + 7u]), bitcast<i32>(words[o_scene + 8u]));
-}
 
 fn pf(base: u32, k: u32) -> f32 {
     return bitcast<f32>(words[base + k]);
@@ -92,11 +81,10 @@ fn brick_cell(entry: u32, local: vec3<i32>) -> u32 {
 
 // `Scene::cell` in box coordinates; 0 outside the box.
 fn scene_cell(c: vec3<i32>) -> u32 {
-    if any(c < vec3<i32>(0)) || any(c >= g_size) {
+    if any(c < scene_lo()) || any(c >= g_size) {
         return 0u;
     }
-    let b = c >> vec3<u32>(3u);
-    let entry = words[o_top + u32((b.y * g_grid.z + b.z) * g_grid.x + b.x)];
+    let entry = brick_entry(c >> vec3<u32>(3u));
     if entry == 0u {
         return 0u;
     }
@@ -402,24 +390,18 @@ fn colour(face: u32, part: u32, position: vec2<f32>, cell: vec3<i32>) -> Surface
     let uv = vec4<f32>(pf(face, 4u), pf(face, 5u), pf(face, 6u), pf(face, 7u));
     let overlay = words[face + 9u] != 0u;
     var tint_word = words[face + 10u];
-    // With a column grid the tint and the water coverage come from the cell's column
-    // (`ColumnTints::at` and `ColumnTint::colour`); outside the grid the compiled colour stays.
-    if words[o_cols] != 0u {
-        let dx = g_min.x + cell.x - bitcast<i32>(words[o_cols + 1u]);
-        let dz = g_min.z + cell.z - bitcast<i32>(words[o_cols + 2u]);
-        let cw = i32(words[o_cols + 3u]);
-        let cd = i32(words[o_cols + 4u]);
-        if dx >= 0 && dz >= 0 && dx < cw && dz < cd {
-            let col = o_cols + 5u + u32(dz * cw + dx) * 5u;
-            // The tint kinds that vary: 1 grass, 2 foliage, 5 dry foliage, 6 water.
-            let kind = words[face + 11u];
-            if kind == 1u { tint_word = words[col]; }
-            else if kind == 2u { tint_word = words[col + 1u]; }
-            else if kind == 5u { tint_word = words[col + 2u]; }
-            else if kind == 6u { tint_word = words[col + 3u]; }
-            if words[part + 2u] == 1u {
-                coverage_k = clamp(pf(col, 4u), 0.0, 1.0);
-            }
+    // With column tints the tint and the water coverage come from the cell's column
+    // (`ColumnTints::at` and `ColumnTint::colour`); elsewhere the compiled colour stays.
+    let col = column_tint_word(cell);
+    if col != 0u {
+        // The tint kinds that vary: 1 grass, 2 foliage, 5 dry foliage, 6 water.
+        let kind = words[face + 11u];
+        if kind == 1u { tint_word = words[col]; }
+        else if kind == 2u { tint_word = words[col + 1u]; }
+        else if kind == 5u { tint_word = words[col + 2u]; }
+        else if kind == 6u { tint_word = words[col + 3u]; }
+        if words[part + 2u] == 1u {
+            coverage_k = clamp(pf(col, 4u), 0.0, 1.0);
         }
     }
     let r = unrotate(position.x, position.y, words[face + 8u]);
@@ -473,7 +455,7 @@ fn same_across(id: u32, part: u32, face: u32, pmin: vec3<f32>, pmax: vec3<f32>, 
     var next = cell;
     next[axis] = next[axis] + select(-1, 1, high);
     // Cells outside the render box are never neighbours.
-    if any(next < vec3<i32>(0)) || any(next >= g_size) {
+    if any(next < scene_lo()) || any(next >= g_size) {
         return false;
     }
     let nid = scene_cell(next);
@@ -708,15 +690,16 @@ struct Clip {
 fn clip(o: vec3<f32>, d: vec3<f32>, size: vec3<f32>) -> Clip {
     var t0 = 0.0;
     var t1 = FAR;
+    let lo = vec3<f32>(scene_lo());
     // Ends: `a` counts up to the fixed 3; `continue` still steps it.
     for (var a = 0u; a < 3u; a++) {
         if d[a] == 0.0 {
-            if o[a] < 0.0 || o[a] > size[a] {
+            if o[a] < lo[a] || o[a] > size[a] {
                 return Clip(false, 0.0, 0.0);
             }
             continue;
         }
-        var tn = (0.0 - o[a]) / d[a];
+        var tn = (lo[a] - o[a]) / d[a];
         var tf = (size[a] - o[a]) / d[a];
         if tn > tf {
             let s = tn;
@@ -738,13 +721,13 @@ fn trace_counting(o: vec3<f32>, d: vec3<f32>) -> Hit {
     if !cl.ok {
         return no_hit();
     }
-    var bricks = dda_new(o, d, cl.t0, 8.0, vec3<i32>(0), g_grid);
+    var bricks = dda_new(o, d, cl.t0, 8.0, grid_lo(), g_grid);
     var t_in = cl.t0;
     // Ends: `iter` counts up to the fixed cap `MAX_BRICK_STEPS`.
     for (var iter = 0u; iter < MAX_BRICK_STEPS; iter++) {
         let c = bricks.cell;
         let t_out = max(min(dda_t_exit(&bricks), cl.t1), t_in);
-        let entry = words[o_top + u32((c.y * g_grid.z + c.z) * g_grid.x + c.x)];
+        let entry = brick_entry(c);
         if entry != 0u {
             let h = walk_brick(entry, c, o, d, t_in, t_out);
             if h.found { return h; }

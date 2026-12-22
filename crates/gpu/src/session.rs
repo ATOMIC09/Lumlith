@@ -6,8 +6,10 @@ use std::time::Instant;
 
 use wgpu::util::DeviceExt;
 
-use crate::albedo::{CameraParams, GpuScene, limit_error};
+use crate::albedo::limit_error;
+use crate::camera::CameraParams;
 use crate::path::{PathSums, light_params};
+use crate::scene::Traceable;
 
 /// The time a batch of a window should take, in seconds: half of the 20 ms a window can wait
 /// without stuttering, as the rows inside a group of strips differ in cost.
@@ -132,7 +134,7 @@ impl PathSession {
     /// A session of `camera` on `scene` with no samples yet; aimed emitter rays are on or off as
     /// the scene has them now.
     pub fn new(
-        scene: &GpuScene,
+        scene: &impl Traceable,
         camera: &CameraParams,
         path: &trace::PathSettings,
         seed: u64,
@@ -141,13 +143,9 @@ impl PathSession {
         if width == 0 || height == 0 {
             return Err("the size must not be zero".to_string());
         }
-        scene.prepare_path()?;
-        let pipeline = scene
-            .path_pipeline
-            .get()
-            .ok_or("the path pipeline is missing")?
-            .clone();
-        let device = scene.device.clone();
+        let pipeline = scene.path_pipeline()?.clone();
+        let bound = scene.bound();
+        let device = bound.device.clone();
         let pixels = u64::from(width) * u64::from(height);
         let limits = device.limits();
         let max_buffer = limits
@@ -187,20 +185,20 @@ impl PathSession {
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
                 entry(0, cam.as_entire_binding()),
-                entry(1, scene.words.as_entire_binding()),
-                entry(2, scene.pages[0].as_entire_binding()),
-                entry(3, scene.pages[1].as_entire_binding()),
-                entry(4, scene.pages[2].as_entire_binding()),
-                entry(5, scene.pages[3].as_entire_binding()),
-                entry(6, wgpu::BindingResource::TextureView(&scene.atlas)),
+                entry(1, bound.words.as_entire_binding()),
+                entry(2, bound.pages[0].as_entire_binding()),
+                entry(3, bound.pages[1].as_entire_binding()),
+                entry(4, bound.pages[2].as_entire_binding()),
+                entry(5, bound.pages[3].as_entire_binding()),
+                entry(6, wgpu::BindingResource::TextureView(bound.atlas)),
                 entry(7, sums.as_entire_binding()),
                 entry(8, flags.as_entire_binding()),
                 entry(9, light.as_entire_binding()),
             ],
         });
         Ok(PathSession {
-            queue: scene.queue.clone(),
-            aim: scene.aims(),
+            queue: bound.queue.clone(),
+            aim: bound.aims,
             device,
             pipeline,
             bind_group,

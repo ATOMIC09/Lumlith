@@ -10,7 +10,8 @@ use super::{
     Schedule, TimeCase, bind_group, buffer, check_size, encode_dispatch, production_pipeline,
     read_words, time_cases_with, variant_source,
 };
-use crate::albedo::{CameraParams, GpuScene, build_pipeline_with, production_checks};
+use crate::albedo::{GpuScene, build_pipeline_with, production_checks};
+use crate::camera::CameraParams;
 use crate::path::{LightParams, light_params, render_path_batched};
 
 /// One set of `(find, replace)` pairs of [`variant_source`].

@@ -1,8 +1,8 @@
 // Path mode: samples of lit paths added to a sum per pixel. A port of `crates/trace/src/path.rs`
 // (`pixel`, `radiance`, `first_stop`) with the sky of `sky.rs`, `day_factor` of `emitter.rs` and
 // `transmittance` of `walk.rs`; every function names its CPU original. The walk is in `walk.wgsl`,
-// which is placed before this file. The aimed emitter rays are a port of `aim.rs` (`aim`,
-// `aim_density`, `candidate_weight`, `region_of`) over the emitter sections 6 and 7 of the words.
+// which is placed before this file with a scene file. The aimed emitter rays are a port of `aim.rs`
+// (`aim`, `aim_density`, `candidate_weight`); the scene file says where the emitters are.
 // All maths is f32.
 
 struct CameraU {
@@ -169,41 +169,6 @@ fn transmittance(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: ve
 // How far (in blocks) the shadow ray's hit may lie from the chosen point (`TOLERANCE`).
 const AIM_TOLERANCE: f32 = 2e-3;
 const PI: f32 = 3.141592653589793;
-
-// The emitter sections (6 and 7 of the words): their offsets, the emitter count, the region grid and
-// the offsets of the per-region offsets and of the candidate list.
-var<private> o_emit: u32;
-var<private> o_edata: u32;
-var<private> a_grid: vec3<i32>;
-var<private> o_near: u32;
-var<private> o_list: u32;
-
-fn init_aim() {
-    o_emit = words[14u];
-    o_edata = words[16u];
-    let n = words[o_emit];
-    a_grid = vec3<i32>(i32(words[o_emit + 1u]), i32(words[o_emit + 2u]), i32(words[o_emit + 3u]));
-    o_near = o_emit + 5u + 4u * n;
-    o_list = o_near + u32(a_grid.x * a_grid.y * a_grid.z) + 1u;
-}
-
-// `Tracer::region_of` (and `EmitterIndex::region_of`): the region of a point, given relative to the
-// box minimum as all points here are.
-fn region_of(point: vec3<f32>) -> vec3<i32> {
-    let r = vec3<i32>(floor(clamp(point / 16.0, vec3<f32>(-1e6), vec3<f32>(1e6))));
-    return clamp(r, vec3<i32>(0), max(a_grid - vec3<i32>(1), vec3<i32>(0)));
-}
-
-// The candidates of `region` are the entries `x` to `y` of the list (`EmitterIndex::candidates`).
-fn candidate_range(region: vec3<i32>) -> vec2<u32> {
-    let r = o_near + u32((region.y * a_grid.z + region.z) * a_grid.x + region.x);
-    return vec2<u32>(words[r], words[r + 1u]);
-}
-
-// The emitter index of list entry `k`, and the words of that emitter (cell x, y, z, model).
-fn list_emitter(k: u32) -> u32 {
-    return o_emit + 5u + 4u * words[o_list + k];
-}
 
 // `Tracer::candidate_weight`: the power of the emitter record at word `e` over the squared distance
 // to its cell centre (at least 1) from `rel`.

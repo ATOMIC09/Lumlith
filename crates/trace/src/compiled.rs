@@ -115,7 +115,7 @@ fn face(f: &ModelFace, atlas: &Atlas, tints: &TintColours) -> CFace {
     }
 }
 
-fn model(m: &Model, atlas: &Atlas, tints: &TintColours) -> CModel {
+pub(crate) fn model(m: &Model, atlas: &Atlas, tints: &TintColours) -> CModel {
     let parts = m
         .parts
         .iter()

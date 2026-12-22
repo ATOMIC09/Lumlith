@@ -6,15 +6,13 @@
 
 use std::time::Instant;
 
-use crate::albedo::{CameraParams, GpuScene, build_pipeline};
+use crate::albedo::{GpuScene, build_pipeline};
+use crate::camera::CameraParams;
+use crate::scene::{Traceable, shader_source};
 use crate::session::PathSession;
 
-/// The path shader: the walk, then the path part.
-pub(crate) const PATH_WGSL: &str = concat!(
-    include_str!("shaders/walk.wgsl"),
-    "\n",
-    include_str!("shaders/path.wgsl")
-);
+/// The path shader of one box.
+pub(crate) const PATH_WGSL: &str = shader_source!("box_scene.wgsl", "path.wgsl");
 
 /// How long one dispatch should take, in seconds.
 const TARGET_SECONDS: f64 = 0.15;
@@ -113,7 +111,7 @@ pub(crate) fn light_params(
 /// Adds `settings.samples` samples of every pixel on the GPU, in batches whose size grows so that
 /// a dispatch takes about 0.15 s (never over 2 s). The sums do not depend on the batch size.
 pub fn render_path(
-    scene: &GpuScene,
+    scene: &impl Traceable,
     camera: &CameraParams,
     settings: &trace::Settings,
     path: &trace::PathSettings,
@@ -123,7 +121,7 @@ pub fn render_path(
 
 /// Like [`render_path`]; with `Some(n)` every batch has `n` samples (the last one the rest).
 pub fn render_path_batched(
-    scene: &GpuScene,
+    scene: &impl Traceable,
     camera: &CameraParams,
     settings: &trace::Settings,
     path: &trace::PathSettings,
@@ -143,7 +141,7 @@ pub fn render_path_batched(
 /// Like [`render_path_batched`], reporting to `watch` after each batch; `None` when it cancelled
 /// the render, which it can do before any batch.
 pub fn render_path_watched(
-    scene: &GpuScene,
+    scene: &impl Traceable,
     camera: &CameraParams,
     settings: &trace::Settings,
     path: &trace::PathSettings,

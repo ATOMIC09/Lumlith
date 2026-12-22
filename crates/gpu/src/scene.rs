@@ -1,0 +1,42 @@
+//! What a scene must give the pipelines to be drawn: one box ([`crate::GpuScene`]) or many regions
+//! ([`crate::RegionScene`]).
+
+/// The source of one shader: the walk, the questions of one kind of scene and the shader's own part.
+macro_rules! shader_source {
+    ($scene:literal, $part:literal) => {
+        concat!(
+            include_str!("shaders/walk.wgsl"),
+            "\n",
+            include_str!(concat!("shaders/", $scene)),
+            "\n",
+            include_str!(concat!("shaders/", $part))
+        )
+    };
+}
+pub(crate) use shader_source;
+
+/// A scene on the GPU that albedo and path renders can draw; only the scenes of this crate.
+pub trait Traceable: private::Sealed {}
+
+impl<T: private::Sealed> Traceable for T {}
+
+pub(crate) mod private {
+    /// The things of a scene that the pipelines bind, as they are now.
+    pub struct Bound<'a> {
+        pub device: &'a wgpu::Device,
+        pub queue: &'a wgpu::Queue,
+        pub albedo: &'a wgpu::ComputePipeline,
+        pub words: &'a wgpu::Buffer,
+        pub pages: &'a [wgpu::Buffer; 4],
+        pub atlas: &'a wgpu::TextureView,
+        /// Aimed emitter rays are on and the scene has emitters.
+        pub aims: bool,
+    }
+
+    /// The part of [`super::Traceable`] that other crates cannot write.
+    pub trait Sealed {
+        fn bound(&self) -> Bound<'_>;
+        /// The path pipeline, built on first use.
+        fn path_pipeline(&self) -> Result<&wgpu::ComputePipeline, String>;
+    }
+}

@@ -88,12 +88,12 @@
 //! `atlas` is `(width, height, bytes)`: level 0 as RGBA8, row after row, as the tracer samples it.
 
 use blocks::atlas::Atlas;
-use blocks::surface::{ColumnTint, ColumnTints};
-use blocks::{Face, Medium, Opacity, Rgb, Tint};
+use blocks::surface::{ColumnTint, ColumnTints, TintColours};
+use blocks::{Face, Medium, ModelId, Opacity, Registry, Rgb, Tint};
 use scene::BRICK_CELLS;
 
 use crate::aim::{Emitter, EmitterIndex};
-use crate::compiled::{CFace, CModel, CPart, CShape, EFace, Tex};
+use crate::compiled::{CFace, CModel, CPart, CShape, EFace, Tex, model};
 use crate::walk::Tracer;
 
 const MAGIC: u32 = 0x4352_5031;
@@ -117,6 +117,51 @@ const SEC_FACES: usize = 4;
 const SEC_COLUMNS: usize = 5;
 const SEC_EMITTERS: usize = 6;
 const SEC_EMIT_DATA: usize = 7;
+
+/// The models, parts and faces sections of some models, as [`Tracer::pack`] writes them; the
+/// part and face numbers count from the first of these models.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModelWords {
+    /// 2 words per model: first part, part count.
+    pub models: Vec<u32>,
+    /// [`PART_WORDS`] words per part; word 7 is its first face.
+    pub parts: Vec<u32>,
+    /// [`FACE_WORDS`] words per face; words 0 and 1 are the image's place in `atlas`.
+    pub faces: Vec<u32>,
+}
+
+/// The words of the models `ids`, with texture places from `atlas` and the plain colours of `tints`.
+pub fn model_words(
+    registry: &Registry,
+    ids: &[ModelId],
+    atlas: &Atlas,
+    tints: &TintColours,
+) -> ModelWords {
+    let mut out = ModelWords::default();
+    for &id in ids {
+        push_model(&model(registry.get(id), atlas, tints), &mut out);
+    }
+    out
+}
+
+fn push_model(m: &CModel, out: &mut ModelWords) {
+    out.models.push((out.parts.len() / PART_WORDS) as u32);
+    out.models.push(m.parts.len() as u32);
+    for p in &m.parts {
+        pack_part(p, &mut out.parts, &mut out.faces);
+    }
+}
+
+/// The 5 words of a column's tints: grass, foliage, dry foliage, water, water coverage.
+pub fn column_words(t: &ColumnTint) -> [u32; 5] {
+    [
+        rgb_word(t.grass),
+        rgb_word(t.foliage),
+        rgb_word(t.dry_foliage),
+        rgb_word(t.water),
+        t.water_coverage.to_bits(),
+    ]
+}
 
 /// The smallest page shift: a page of `2^17` bricks is 128 MiB.
 pub const MIN_PAGE_SHIFT: u32 = 17;
@@ -379,14 +424,15 @@ impl Tracer<'_> {
         head.extend(scene.bbox().min.map(|m| m as u32));
         head.push(stored as u32);
 
-        let (mut models, mut parts, mut faces) = (Vec::new(), Vec::new(), Vec::new());
+        let mut tables = ModelWords::default();
         for m in &self.models {
-            models.push((parts.len() / PART_WORDS) as u32);
-            models.push(m.parts.len() as u32);
-            for p in &m.parts {
-                pack_part(p, &mut parts, &mut faces);
-            }
+            push_model(m, &mut tables);
         }
+        let ModelWords {
+            models,
+            parts,
+            faces,
+        } = tables;
 
         let mut columns = vec![0u32; 5];
         if let Some(c) = &self.columns {
@@ -396,13 +442,7 @@ impl Tracer<'_> {
             columns[3] = c.width as u32;
             columns[4] = c.depth as u32;
             for t in &c.columns {
-                columns.extend([
-                    rgb_word(t.grass),
-                    rgb_word(t.foliage),
-                    rgb_word(t.dry_foliage),
-                    rgb_word(t.water),
-                    t.water_coverage.to_bits(),
-                ]);
+                columns.extend(column_words(t));
             }
         }
 

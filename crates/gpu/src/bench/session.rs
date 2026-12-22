@@ -2,7 +2,8 @@
 
 use std::time::Instant;
 
-use crate::albedo::{CameraParams, GpuScene};
+use crate::albedo::GpuScene;
+use crate::camera::CameraParams;
 use crate::path::{PathSums, render_path};
 use crate::session::{PathBatch, PathSession, WINDOW_TARGET_SECONDS};
 

@@ -1,16 +1,29 @@
 //! GPU access: adapter choice, device set-up and a compute smoke test.
 
 mod albedo;
+mod alloc;
 pub mod bench;
+mod camera;
 mod map_draw;
 mod map_tiles;
 mod path;
+mod region_atlas;
+mod region_data;
+mod region_store;
+mod region_table;
+mod regions;
+mod scene;
 mod session;
 
-pub use albedo::{AlbedoImage, CameraParams, GpuScene, render_albedo};
+pub use albedo::{AlbedoImage, GpuScene, render_albedo, time_albedo};
+pub use camera::CameraParams;
 pub use map_draw::{BiomeColours, MapImage, MapRequest, MapScene, TintInput, draw_map};
 pub use map_tiles::{MapPainter, MapRegion, MapTile};
 pub use path::{PathSums, render_path, render_path_batched, render_path_watched};
+pub use region_atlas::Image;
+pub use region_data::PreparedRegion;
+pub use regions::{RegionScene, RegionStats};
+pub use scene::Traceable;
 pub use session::{PathBatch, PathSession, WINDOW_TARGET_SECONDS};
 
 use std::sync::{Mutex, MutexGuard};

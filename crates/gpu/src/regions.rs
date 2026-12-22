@@ -1,0 +1,349 @@
+//! Many regions of 512 x 512 blocks on the GPU, added and removed one by one.
+//!
+//! # The `words` buffer
+//!
+//! One buffer, with a free list for its blocks. Word 0 starts the header:
+//!
+//! ```text
+//! 0       the block of the place table     1       the block of the models table
+//! 2       models                           3, 4    the parts and the faces table
+//! 5..8    lowest cell of the scene (x, y, z), counted from the table's corner
+//! 8..11   the cell just past the highest   11      places along one side of the table
+//! ```
+//!
+//! The place table has one word per region place (x fastest): the block of the region there, or 0.
+//! Models, parts and faces are the sections of `trace`'s packing, all regions' together; they only
+//! get longer. A region's block:
+//!
+//! ```text
+//! 0       bit 0: column numbers are one word each, not 16 bits; the rest: bricks along y
+//! 1       where the tint sets start, counted from the block
+//! 2..     the top grid, 64 x bricks high x 64 (x fastest, then z, then y), entries as in a box;
+//!         a stored entry is one more than the brick's number in the pool
+//! then    per column of the region (x fastest) the number of its tint set
+//! then    the tint sets, 5 words each: grass, foliage, dry foliage, water, water coverage
+//! ```
+
+use std::collections::BTreeMap;
+
+use crate::Gpu;
+use crate::albedo::build_pipeline;
+use crate::region_atlas::{Image, ImageAtlas};
+use crate::region_data::{BLOCK_HEAD, BRICK_WORDS, PreparedRegion, REGION_BRICKS};
+use crate::region_store::{Pool, SharedTable, Words};
+use crate::region_table::{REGION_BLOCKS, TABLE_SIDE, table};
+use crate::scene::{private, shader_source};
+
+const ALBEDO_WGSL: &str = shader_source!("region_scene.wgsl", "albedo.wgsl");
+const PATH_WGSL: &str = shader_source!("region_scene.wgsl", "path.wgsl");
+
+const HEADER_WORDS: u32 = 12;
+const UNIFORM: u32 = 1 << 31;
+
+/// A region in the scene.
+struct Held {
+    block: u32,
+    len: u32,
+    runs: Vec<(u32, u32)>,
+    top: i32,
+}
+
+/// What a region scene holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegionStats {
+    /// Regions held.
+    pub regions: usize,
+    /// Models all regions share.
+    pub models: usize,
+    /// Images in the atlas.
+    pub images: usize,
+    /// Bytes of the stored bricks in use, and of the pages made for them.
+    pub brick_bytes: u64,
+    /// Bytes of the pool pages on the card.
+    pub page_bytes: u64,
+    /// Bytes of the word buffer in use, and its size.
+    pub word_bytes: u64,
+    /// The size of the word buffer.
+    pub word_buffer_bytes: u64,
+    /// The atlas size in pixels.
+    pub atlas: [u32; 2],
+    /// Times the word buffer was made larger.
+    pub buffer_grows: u32,
+    /// Times a shared table moved to a larger block.
+    pub table_moves: u32,
+    /// Times the atlas was made larger.
+    pub atlas_grows: u32,
+}
+
+/// Regions on the GPU, drawn like a box.
+///
+/// A [`crate::PathSession`] draws the scene as it was when the session was made: make a new one
+/// after adding or removing regions.
+pub struct RegionScene {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    albedo: wgpu::ComputePipeline,
+    path_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
+    words: Words,
+    /// Models, parts, faces.
+    tables: [SharedTable; 3],
+    /// The block of the place table.
+    places: u32,
+    pool: Pool,
+    atlas: ImageAtlas,
+    held: BTreeMap<[i32; 2], Held>,
+    /// The region (x, z) at the table's corner.
+    origin: [i32; 2],
+    /// The lowest block of the dimension and the bricks above it.
+    min_y: i32,
+    bricks_y: usize,
+}
+
+impl RegionScene {
+    /// An empty scene for regions of blocks `min_y..max_y` (on brick borders), with room for
+    /// `brick_budget` bytes of stored bricks.
+    pub fn new(
+        gpu: &Gpu,
+        min_y: i32,
+        max_y: i32,
+        brick_budget: u64,
+    ) -> Result<RegionScene, String> {
+        if max_y <= min_y || min_y % 8 != 0 {
+            return Err("the heights do not fit the bricks".to_string());
+        }
+        let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
+        let pool = Pool::new(&device, &queue, brick_budget)?;
+        let mut words = Words::new(&device, &queue);
+        // The header comes first, so that it is at word 0.
+        words.alloc(HEADER_WORDS)?;
+        let places = words.alloc((TABLE_SIDE * TABLE_SIDE) as u32)?;
+        // Small first sizes: the tables move as regions bring models.
+        let tables = [
+            SharedTable::new(&mut words, 64)?,
+            SharedTable::new(&mut words, 256)?,
+            SharedTable::new(&mut words, 256)?,
+        ];
+        let albedo = build_pipeline(&device, "region albedo", ALBEDO_WGSL, pool.page_shift)?;
+        let atlas = ImageAtlas::new(&device);
+        let mut scene = RegionScene {
+            device,
+            queue,
+            albedo,
+            path_pipeline: std::sync::OnceLock::new(),
+            words,
+            tables,
+            places,
+            pool,
+            atlas,
+            held: BTreeMap::new(),
+            origin: [0; 2],
+            min_y,
+            bricks_y: ((max_y - min_y) as usize).div_ceil(8),
+        };
+        scene.commit();
+        Ok(scene)
+    }
+
+    /// Appends models and the images they need first. `words` counts its parts and faces from its
+    /// own first model, and a face's word 0 is the number of its image, counted over all images ever
+    /// added. The new models get the scene ids after those there are.
+    pub fn add_models(
+        &mut self,
+        words: &trace::ModelWords,
+        images: &[Image],
+    ) -> Result<(), String> {
+        let have = self.tables[0].data.len() / 2;
+        if have + words.models.len() / 2 >= usize::from(u16::MAX) {
+            return Err("more than 65535 models in one scene".to_string());
+        }
+        for image in images {
+            self.atlas.add(&self.device, &self.queue, image)?;
+        }
+        let first_part = (self.tables[1].data.len() / trace::PART_WORDS) as u32;
+        let first_face = (self.tables[2].data.len() / trace::FACE_WORDS) as u32;
+        let mut models = words.models.clone();
+        for m in models.chunks_mut(2) {
+            m[0] += first_part;
+        }
+        let mut parts = words.parts.clone();
+        for p in parts.chunks_mut(trace::PART_WORDS) {
+            p[7] += first_face;
+        }
+        let mut faces = words.faces.clone();
+        for f in faces.chunks_mut(trace::FACE_WORDS) {
+            if f[0] != trace::NO_TEXTURE {
+                let place = self.atlas.places.get(f[0] as usize);
+                let place = place.ok_or("a face names an image that was not added")?;
+                f[..2].copy_from_slice(place);
+            }
+        }
+        for (table, more) in self.tables.iter_mut().zip([models, parts, faces]) {
+            table.append(&mut self.words, &more)?;
+        }
+        self.commit();
+        Ok(())
+    }
+
+    /// Adds a region whose models were added. An error, with nothing changed, when it is there
+    /// already or does not fit.
+    pub fn add(&mut self, region: &PreparedRegion) -> Result<(), String> {
+        let pos = region.pos;
+        if self.held.contains_key(&pos) {
+            return Err(format!("region {} {} is there already", pos[0], pos[1]));
+        }
+        if region.bricks_y != self.bricks_y {
+            return Err("the region has another height than the scene".to_string());
+        }
+        let count = (region.bricks.len() / BRICK_WORDS) as u32;
+        // The bricks are asked first, so that a region that does not fit leaves no trace.
+        let (used, budget) = self.pool.usage();
+        if count > budget - used {
+            return Err(format!(
+                "region {} {} does not fit: {count} bricks, {} of {budget} are free",
+                pos[0],
+                pos[1],
+                budget - used
+            ));
+        }
+        let len = region.block.len() as u32;
+        let block = self.words.alloc(len)?;
+        let runs = match self.pool.alloc(count) {
+            Ok(Some(runs)) => runs,
+            other => {
+                self.words.free(block, len);
+                return Err(other.err().unwrap_or("the brick pool has no room".into()));
+            }
+        };
+        // The stored entries get the places in the pool.
+        let spots: Vec<u32> = runs.iter().flat_map(|&(s, n)| s..s + n).collect();
+        let mut words = region.block.clone();
+        let cells = REGION_BRICKS * REGION_BRICKS * self.bricks_y;
+        for e in &mut words[BLOCK_HEAD..BLOCK_HEAD + cells] {
+            if *e != 0 && *e & UNIFORM == 0 {
+                *e = spots[*e as usize - 1] + 1;
+            }
+        }
+        self.words.write(block, &words);
+        self.pool.write(&runs, &region.bricks);
+        let held = Held {
+            block,
+            len,
+            runs,
+            top: region.top,
+        };
+        self.held.insert(pos, held);
+        self.commit();
+        Ok(())
+    }
+
+    /// Takes a region out; false when it was not there.
+    pub fn remove(&mut self, pos: [i32; 2]) -> bool {
+        let Some(held) = self.held.remove(&pos) else {
+            return false;
+        };
+        self.words.free(held.block, held.len);
+        self.pool.free(&held.runs);
+        self.commit();
+        true
+    }
+
+    /// Moves the table's corner to the region `origin` (x, z). The 32 x 32 regions from there are
+    /// drawn; rays and cells are counted from that corner (see [`RegionScene::corner`]).
+    pub fn set_origin(&mut self, origin: [i32; 2]) {
+        self.origin = origin;
+        self.commit();
+    }
+
+    /// The block at the table's corner, at the dimension's lowest block: the origin of a camera's
+    /// coordinates.
+    pub fn corner(&self) -> [i32; 3] {
+        [
+            self.origin[0] * REGION_BLOCKS,
+            self.min_y,
+            self.origin[1] * REGION_BLOCKS,
+        ]
+    }
+
+    /// The block y just above the highest block a ray can see of the regions in the table.
+    pub fn top(&self) -> i32 {
+        let inside = |pos: &[i32; 2]| {
+            (0..2).all(|a| (0..TABLE_SIDE as i32).contains(&(pos[a] - self.origin[a])))
+        };
+        let tops = self.held.iter().filter(|h| inside(h.0)).map(|h| h.1.top);
+        tops.max().unwrap_or(self.min_y)
+    }
+
+    /// Waits until the uploads so far are done.
+    pub fn wait(&self) -> Result<(), String> {
+        self.queue.submit([]);
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| format!("GPU wait failed: {e}"))?;
+        Ok(())
+    }
+
+    /// What the scene holds now.
+    pub fn stats(&self) -> RegionStats {
+        let (words, capacity) = self.words.usage();
+        RegionStats {
+            regions: self.held.len(),
+            models: self.tables[0].data.len() / 2,
+            images: self.atlas.places.len(),
+            brick_bytes: u64::from(self.pool.usage().0) * (BRICK_WORDS as u64 * 4),
+            page_bytes: self.pool.page_bytes(),
+            word_bytes: u64::from(words) * 4,
+            word_buffer_bytes: u64::from(capacity) * 4,
+            atlas: self.atlas.size(),
+            buffer_grows: self.words.grown,
+            table_moves: self.tables.iter().map(|t| t.moved).sum(),
+            atlas_grows: self.atlas.grown,
+        }
+    }
+
+    /// Writes the place table and the header.
+    fn commit(&mut self) {
+        let blocks = self.held.iter().map(|(&pos, h)| (pos, h.block)).collect();
+        let t = table(self.origin, &blocks);
+        self.words.write(self.places, &t.places);
+        let [models, parts, faces] = &self.tables;
+        let height = self.bricks_y as u32 * 8;
+        let header: [u32; HEADER_WORDS as usize] = [
+            self.places,
+            models.at,
+            (models.data.len() / 2) as u32,
+            parts.at,
+            faces.at,
+            t.lo[0],
+            0,
+            t.lo[1],
+            t.hi[0],
+            height,
+            t.hi[1],
+            TABLE_SIDE as u32,
+        ];
+        self.words.write(0, &header);
+    }
+}
+
+impl private::Sealed for RegionScene {
+    fn bound(&self) -> private::Bound<'_> {
+        private::Bound {
+            device: &self.device,
+            queue: &self.queue,
+            albedo: &self.albedo,
+            words: &self.words.buffer,
+            pages: &self.pool.pages,
+            atlas: &self.atlas.view,
+            aims: false,
+        }
+    }
+
+    fn path_pipeline(&self) -> Result<&wgpu::ComputePipeline, String> {
+        if let Some(pipeline) = self.path_pipeline.get() {
+            return Ok(pipeline);
+        }
+        let shift = self.pool.page_shift;
+        let pipeline = build_pipeline(&self.device, "region path", PATH_WGSL, shift)?;
+        Ok(self.path_pipeline.get_or_init(|| pipeline))
+    }
+}

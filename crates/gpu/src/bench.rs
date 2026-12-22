@@ -14,7 +14,8 @@ pub use variants::{
     Checks, VARIANTS, Variant, VariantTime, build_variant, run_variants, source_of, variant_sums,
 };
 
-use crate::albedo::{CameraParams, GpuScene, build_pipeline, limit_error};
+use crate::albedo::{GpuScene, build_pipeline, limit_error};
+use crate::camera::CameraParams;
 use crate::path::{LightParams, PATH_WGSL, light_params, render_path_batched};
 
 /// A compute pipeline, as [`TimeCase`] takes it.
