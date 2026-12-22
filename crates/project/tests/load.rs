@@ -37,6 +37,7 @@ fn loading_a_town_counts_and_can_be_cancelled() {
 
     let state = JobState::default();
     let mut values = HashSet::new();
+    let mut shares = vec![0.0f32];
     let started = Instant::now();
     std::thread::scope(|s| {
         let running = s.spawn(|| load(&state));
@@ -44,11 +45,21 @@ fn loading_a_town_counts_and_can_be_cancelled() {
             let (done, total) = state.progress();
             assert!(done <= total);
             values.insert((state.stage() as u8, done));
+            shares.push(state.share());
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(running.join().unwrap());
     });
     let whole = started.elapsed();
+    shares.push(state.share());
+    let steps: Vec<f32> = shares.windows(2).map(|w| w[1] - w[0]).collect();
+    let largest = steps.iter().copied().fold(0.0, f32::max);
+    let last = *shares.last().unwrap();
+    eprintln!("share ends at {last}, largest step {largest}");
+    assert!(steps.iter().all(|&step| step >= 0.0), "the share fell");
+    assert!(largest <= 0.15);
+    // Just below 1: rendering has not started, and its step is no larger than the others.
+    assert!((0.85..1.0).contains(&last));
     eprintln!("load {whole:?}, {} progress values", values.len());
     assert!(values.len() >= 20);
 

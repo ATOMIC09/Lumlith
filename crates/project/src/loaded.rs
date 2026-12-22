@@ -55,15 +55,8 @@ impl LoadedScene {
         state.set_stage(Stage::Tints);
         let columns = match opened.bedrock() {
             Some(world) if world_tints => {
-                let tints = column_tints_watched(
-                    world,
-                    scene.bbox(),
-                    stack,
-                    biome_tints,
-                    &tint_colours,
-                    state,
-                )
-                .map_err(Error::Other)?;
+                let tints = column_tints_watched(world, &scene, biome_tints, &tint_colours, state)
+                    .map_err(Error::Other)?;
                 let Some(tints) = tints else {
                     drop_aside(scene);
                     return Ok(None);
@@ -76,6 +69,7 @@ impl LoadedScene {
             drop_aside((scene, columns));
             return Ok(None);
         }
+        state.set_loaded();
         Ok(Some(LoadedScene {
             scene,
             registry,

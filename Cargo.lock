@@ -2111,6 +2111,7 @@ dependencies = [
  "gpu",
  "image",
  "map",
+ "rayon",
  "scene",
  "serde",
  "serde_json",
