@@ -282,7 +282,7 @@ Research: [research/m6-app.md](research/m6-app.md). New crates `project` (shared
    - **M6 T3b no loop counter in the path and albedo shaders. Done (decision 128).** Acceptance: the five images and the sums byte-identical, on the Intel UHD 770 too; the town at most 0.5 of the time in a paired run; each shader loop has its cap noted.
 4. **M6 T4a `project`: open a world. Done (decision 131).** Settings, world lookup, snapshot, packs, registry and tints move out of `cli`.
    - Acceptance: `info`, `worlds`, `blocks` and `render` give byte-identical output to the commit before.
-5. **M6 T4b `project`: render jobs.** Scene, atlas, tracer, CPU or GPU render and outputs, with progress and cancel.
+5. **M6 T4b `project`: render jobs. Done (decision 132).** Scene, atlas, tracer, CPU or GPU render and outputs, with progress and cancel.
    - Acceptance: views a to f, albedo and path, CPU and GPU, byte-identical; a cancelled job leaves no file.
 6. **M6 T4c `project`: map jobs.** Region loading, models, tints and drawing.
    - Acceptance: the whole overworld and the spawn, shaded and tinted, byte-identical on CPU and GPU.
