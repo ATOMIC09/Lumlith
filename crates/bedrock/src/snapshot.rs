@@ -13,30 +13,29 @@ const REPLACE_LIMIT: Duration = Duration::from_secs(5);
 /// The pause between two tries.
 const REPLACE_PAUSE: Duration = Duration::from_millis(50);
 
-/// The default folder for snapshots, or `None` when the needed variable is not set.
-pub fn default_snapshot_dir() -> Option<PathBuf> {
+/// The default folder for the program's cached files, or `None` when the needed variable is not set.
+pub fn default_cache_root() -> Option<PathBuf> {
     let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
     if cfg!(windows) {
-        var("LOCALAPPDATA").map(|p| Path::new(&p).join("ChunkRay").join("snapshots"))
+        var("LOCALAPPDATA").map(|p| Path::new(&p).join("ChunkRay"))
     } else if cfg!(target_os = "macos") {
         var("HOME").map(|p| {
             Path::new(&p)
                 .join("Library")
                 .join("Caches")
                 .join("ChunkRay")
-                .join("snapshots")
         })
     } else {
         match var("XDG_CACHE_HOME") {
-            Some(p) => Some(Path::new(&p).join("chunkray").join("snapshots")),
-            None => var("HOME").map(|p| {
-                Path::new(&p)
-                    .join(".cache")
-                    .join("chunkray")
-                    .join("snapshots")
-            }),
+            Some(p) => Some(Path::new(&p).join("chunkray")),
+            None => var("HOME").map(|p| Path::new(&p).join(".cache").join("chunkray")),
         }
     }
+}
+
+/// The default folder for snapshots, or `None` when the needed variable is not set.
+pub fn default_snapshot_dir() -> Option<PathBuf> {
+    default_cache_root().map(|p| p.join("snapshots"))
 }
 
 /// An absolute path with symlinks resolved, also when the last parts do not exist yet.

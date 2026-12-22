@@ -10,6 +10,7 @@ use crate::db::table::{Kind, Table};
 use crate::db::{Db, DbStats, Entry, Location};
 use crate::key::{ChunkKey, TAG_DATA_2D, TAG_DATA_3D, TAG_SUBCHUNK, TAG_VERSION, parse_chunk_key};
 use crate::level::LevelDat;
+use crate::nbt::Tag;
 use crate::subchunk::decode_subchunk;
 
 /// The dimensions in listing order.
@@ -68,6 +69,15 @@ pub struct BedrockWorld {
     dims: [DimData; 3],
     /// `db/CURRENT` and the names and lengths of the other files of `db/`, read once at open.
     stamp: Option<Vec<u8>>,
+    spawn: Option<[i32; 2]>,
+}
+
+/// x and z of the spawn point in the root of `level.dat`, if both are int tags.
+fn spawn_of(root: &Tag) -> Option<[i32; 2]> {
+    match (root.get("SpawnX"), root.get("SpawnZ")) {
+        (Some(&Tag::Int(x)), Some(&Tag::Int(z))) => Some([x, z]),
+        _ => None,
+    }
 }
 
 /// Position of a dimension in `DIMENSIONS`.
@@ -144,6 +154,7 @@ impl BedrockWorld {
         }
         let stamp = read_stamp(&world_dir.join("db"));
         Ok(BedrockWorld {
+            spawn: spawn_of(&level.root),
             level_name: level.level_name,
             db,
             db_stats,
@@ -155,6 +166,11 @@ impl BedrockWorld {
     /// The level name from `level.dat`, if any.
     pub fn level_name(&self) -> Option<&str> {
         self.level_name.as_deref()
+    }
+
+    /// x and z of the spawn point from `level.dat`, if both are there.
+    pub fn spawn(&self) -> Option<[i32; 2]> {
+        self.spawn
     }
 
     /// Statistics from reading the database.
@@ -353,5 +369,32 @@ impl WorldSource for BedrockWorld {
             min_y,
             max_y,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spawn_needs_both_int_tags() {
+        let root = |tags: &[(&str, Tag)]| {
+            Tag::Compound(
+                tags.iter()
+                    .map(|(k, v)| (k.to_string(), v.clone()))
+                    .collect(),
+            )
+        };
+        let x = ("SpawnX", Tag::Int(-17));
+        let z = ("SpawnZ", Tag::Int(68));
+        let y = ("SpawnY", Tag::Int(32767));
+        assert_eq!(
+            spawn_of(&root(&[x.clone(), y.clone(), z.clone()])),
+            Some([-17, 68])
+        );
+        assert_eq!(spawn_of(&root(&[x.clone(), y.clone()])), None);
+        assert_eq!(spawn_of(&root(&[y, z.clone()])), None);
+        assert_eq!(spawn_of(&root(&[x, ("SpawnZ", Tag::Short(68))])), None);
+        assert_eq!(spawn_of(&root(&[("SpawnX", Tag::Long(1)), z])), None);
     }
 }

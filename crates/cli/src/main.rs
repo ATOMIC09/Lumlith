@@ -728,6 +728,7 @@ fn folders(opts: &Options) -> Folders {
         worlds_dir: opts.worlds_dir.clone(),
         snapshot_dir: opts.snapshot_dir.clone(),
         packs_dir: opts.packs_dir.clone(),
+        cache_dir: None,
     }
 }
 

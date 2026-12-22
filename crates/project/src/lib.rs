@@ -14,6 +14,7 @@ use world::{Dimension, SyntheticWorld, WorldError, WorldSource};
 mod column_tints;
 mod job;
 mod loaded;
+mod map_cache;
 mod map_job;
 mod map_models;
 mod map_png;
@@ -25,6 +26,7 @@ mod scene_file;
 pub use column_tints::column_tints;
 pub use job::{JobState, Stage};
 pub use loaded::LoadedScene;
+pub use map_cache::prune_cut_caches;
 pub use map_job::{MapDrawing, MapGpuStats, MapJob, MapShade, scan_start, write_map_png};
 pub use map_models::{BedrockMap, WorldBiomes};
 pub use map_tiles::{
@@ -114,6 +116,8 @@ pub struct Folders {
     pub snapshot_dir: Option<PathBuf>,
     /// The game's resource packs folder.
     pub packs_dir: Option<PathBuf>,
+    /// Where map caches are kept.
+    pub cache_dir: Option<PathBuf>,
 }
 
 impl Folders {
@@ -200,6 +204,11 @@ enum Kind {
 }
 
 impl OpenWorld {
+    /// x and z of the spawn point; `None` for the synthetic world or when the world names none.
+    pub fn spawn(&self) -> Option<[i32; 2]> {
+        self.bedrock().and_then(BedrockWorld::spawn)
+    }
+
     /// The world, whatever its kind.
     pub fn source(&self) -> &dyn WorldSource {
         match &self.0 {

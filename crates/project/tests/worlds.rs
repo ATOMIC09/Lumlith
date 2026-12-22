@@ -214,3 +214,21 @@ fn a_damaged_picture_is_an_error() {
     std::fs::write(&path, b"neither").unwrap();
     assert!(load_picture(&path).is_err());
 }
+
+#[test]
+fn the_spawn_point_of_a_real_world() {
+    let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
+        eprintln!("skipped: CHUNKRAY_DATA is not set");
+        return;
+    };
+    let tmp = Temp::new("spawn");
+    let folders = Folders {
+        worlds_dir: Some(tmp.0.clone()),
+        ..Folders::default()
+    };
+    let town = Path::new(&data).join("big-town");
+    let opened = folders.open_world(town.to_str().unwrap()).unwrap();
+    assert_eq!(opened.spawn(), Some([-17, 68]));
+    let synthetic = folders.open_world("synthetic:demo").unwrap();
+    assert_eq!(synthetic.spawn(), None);
+}
