@@ -125,8 +125,8 @@ pub const COUNT_CHANGES: &[(&str, &str)] = &[
     // The emitter list entries visited: the sum and the choice of `aim`, the search and the sum
     // of `aim_density`.
     (
-        "if range.x == range.y {\n        return 0.0;\n    }\n    var total = 0.0;\n    for (var k = range.x; k < range.y; k++) {\n",
-        "if range.x == range.y {\n        return 0.0;\n    }\n    var total = 0.0;\n    for (var k = range.x; k < range.y; k++) {\n        b_add(8u);\n",
+        "if range.x == range.y {\n        return 0.0;\n    }\n    var total = 0.0;\n    // Ends: `k` counts up to `range.y`, a list end from our tables.\n    for (var k = range.x; k < range.y; k++) {\n",
+        "if range.x == range.y {\n        return 0.0;\n    }\n    var total = 0.0;\n    // Ends: `k` counts up to `range.y`, a list end from our tables.\n    for (var k = range.x; k < range.y; k++) {\n        b_add(8u);\n",
     ),
     (
         "let e = list_emitter(k);\n        let w = candidate_weight(e, point);\n",
@@ -137,8 +137,8 @@ pub const COUNT_CHANGES: &[(&str, &str)] = &[
         "b_add(8u);\n        let mid = (lo + hi) / 2u;\n",
     ),
     (
-        "if !found || cos_e <= 0.0 {\n        return 0.0;\n    }\n    var total = 0.0;\n    for (var k = range.x; k < range.y; k++) {\n",
-        "if !found || cos_e <= 0.0 {\n        return 0.0;\n    }\n    var total = 0.0;\n    for (var k = range.x; k < range.y; k++) {\n        b_add(8u);\n",
+        "if !found || cos_e <= 0.0 {\n        return 0.0;\n    }\n    var total = 0.0;\n    // Ends: `k` counts up to `range.y`, a list end from our tables.\n    for (var k = range.x; k < range.y; k++) {\n",
+        "if !found || cos_e <= 0.0 {\n        return 0.0;\n    }\n    var total = 0.0;\n    // Ends: `k` counts up to `range.y`, a list end from our tables.\n    for (var k = range.x; k < range.y; k++) {\n        b_add(8u);\n",
     ),
     // The bounce, and the counters of the pixel at the end.
     (

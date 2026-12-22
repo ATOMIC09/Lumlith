@@ -58,6 +58,7 @@ fn shoot(start: vec3<f32>, dir: vec3<f32>) -> Shot {
         var origin = start;
         var hit = first;
         var crossed = 0u;
+        // Ends: every pass breaks or adds 1 to `crossed`, and breaks when it reaches `MAX_PARTIAL`.
         loop {
             if !hit.found { break; }
             if hit.coverage >= 1.0 {

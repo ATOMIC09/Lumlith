@@ -141,6 +141,7 @@ fn transmittance(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: ve
     g_skip_part = skip_part;
     // Only the distance, the coverage and the spot are read here.
     g_want_linear = false;
+    // Ends: `i` counts up to the fixed cap `MAX_PARTIAL`.
     for (var i = 0u; i <= MAX_PARTIAL; i++) {
         let hit = trace_counting(o, dir);
         if !hit.found {
@@ -227,6 +228,7 @@ fn aim_density(point: vec3<f32>, region: vec3<i32>, cell: vec3<i32>, dist: f32, 
     var hi = range.y;
     var at = 0u;
     var found = false;
+    // Ends: `lo..hi` gets shorter every pass (`mid` is inside it and is cut off), or the loop breaks.
     while lo < hi {
         let mid = (lo + hi) / 2u;
         let e = list_emitter(mid);
@@ -245,6 +247,7 @@ fn aim_density(point: vec3<f32>, region: vec3<i32>, cell: vec3<i32>, dist: f32, 
         return 0.0;
     }
     var total = 0.0;
+    // Ends: `k` counts up to `range.y`, a list end from our tables.
     for (var k = range.x; k < range.y; k++) {
         total += candidate_weight(list_emitter(k), point);
     }
@@ -265,6 +268,7 @@ fn aim(point: vec3<f32>, region: vec3<i32>, shade: vec3<f32>, skip_on: bool, ski
         return 0.0;
     }
     var total = 0.0;
+    // Ends: `k` counts up to `range.y`, a list end from our tables.
     for (var k = range.x; k < range.y; k++) {
         total += candidate_weight(list_emitter(k), point);
     }
@@ -276,6 +280,7 @@ fn aim(point: vec3<f32>, region: vec3<i32>, shade: vec3<f32>, skip_on: bool, ski
     var acc = 0.0;
     var chosen = list_emitter(range.y - 1u);
     var chosen_w = candidate_weight(chosen, point);
+    // Ends: `k` counts up to `range.y`, a list end from our tables.
     for (var k = range.x; k < range.y; k++) {
         let e = list_emitter(k);
         let w = candidate_weight(e, point);
@@ -299,6 +304,7 @@ fn aim(point: vec3<f32>, region: vec3<i32>, shade: vec3<f32>, skip_on: bool, ski
     // A face in proportion to its area, then a uniform point on it.
     var left = u.y * emit_area;
     var ef = o_edata + 1u + 4u * n_models + 3u * (first_face + face_count - 1u);
+    // Ends: `i` counts up to `face_count`, the emitter's face count from our tables.
     for (var i = 0u; i < face_count; i++) {
         let f = o_edata + 1u + 4u * n_models + 3u * (first_face + i);
         let area = pf(f, 2u);
@@ -382,6 +388,7 @@ fn aim(point: vec3<f32>, region: vec3<i32>, shade: vec3<f32>, skip_on: bool, ski
     var through = 1.0;
     // Only distances, coverages and spots are read.
     g_want_linear = false;
+    // Ends: every pass breaks, returns or adds 1 to `crossed`, which it does only below `MAX_PARTIAL`.
     loop {
         g_skip_on = sk_on;
         g_skip_cell = sk_cell;
@@ -433,6 +440,7 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
     var travelled = 0.0;
     var start = origin;
     var crossed = 0u;
+    // Ends: every pass returns or adds 1 to `crossed`; only that way, below `MAX_PARTIAL`, does it go on.
     loop {
         g_skip_on = sk_on;
         g_skip_cell = sk_cell;
@@ -528,6 +536,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
     let aims = light.aim != 0u;
     let sun = light.sun.xyz;
     let sun_up = light.sun_up != 0u;
+    // Ends: `bounce` counts up to `light.depth`, kept below the u32 maximum by the CPU; `continue` still steps it.
     for (var bounce = 0u; bounce <= light.depth; bounce++) {
         // Only the camera ray (bounce 0) counts for the see-through statistic.
         var seen = false;
@@ -668,6 +677,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     g_want_linear = true;
     let index = gid.y * cam.size.x + gid.x;
     var sum = vec3<f32>(sums[index * 3u], sums[index * 3u + 1u], sums[index * 3u + 2u]);
+    // Ends: `s` counts up to `light.s1`, fixed for the dispatch.
     for (var s = light.s0; s < light.s1; s++) {
         let key = make_key(index, s);
         var px = f32(gid.x) + 0.5;

@@ -124,6 +124,7 @@ fn face_normal(f: u32) -> vec3<f32> {
 // `face_position`.
 fn face_position(f: u32, mn: vec3<f32>, mx: vec3<f32>, point: vec3<f32>) -> vec2<f32> {
     var fr = vec3<f32>(0.5);
+    // Ends: `k` counts up to the fixed 3.
     for (var k = 0u; k < 3u; k++) {
         let size = mx[k] - mn[k];
         if size > 0.0 {
@@ -255,6 +256,7 @@ fn nearest(first: u32, count: u32, o: vec3<f32>, d: vec3<f32>, length: f32, afte
     g_after_t = after_t;
     g_after_i = after_i;
     g_length = length;
+    // Ends: `pi` counts up to `count`, the model's part count from our tables; `continue` still steps it.
     for (var pi = 0u; pi < count; pi++) {
         if pi == skip_part { continue; }
         let part = o_parts + (first + pi) * PART_WORDS;
@@ -264,6 +266,7 @@ fn nearest(first: u32, count: u32, o: vec3<f32>, d: vec3<f32>, length: f32, afte
             // CShape::Box
             let mn = pv(part, 9u);
             let mx = pv(part, 12u);
+            // Ends: `f` counts up to the fixed 6; `continue` still steps it.
             for (var f = 0u; f < 6u; f++) {
                 if !has_face(part, f) { continue; }
                 // A face seen from behind is not drawn.
@@ -273,6 +276,7 @@ fn nearest(first: u32, count: u32, o: vec3<f32>, d: vec3<f32>, length: f32, afte
                 let t = (at - o[axis]) / d[axis];
                 let point = o + d * t;
                 var inside = true;
+                // Ends: `k` counts up to the fixed 3.
                 for (var k = 0u; k < 3u; k++) {
                     inside = inside && (k == axis || (point[k] >= mn[k] - EDGE_SLACK && point[k] <= mx[k] + EDGE_SLACK));
                 }
@@ -294,6 +298,7 @@ fn nearest(first: u32, count: u32, o: vec3<f32>, d: vec3<f32>, length: f32, afte
             let lo = vec3<f32>(0.0);
             let hi = vec3<f32>(16.0);
             // The bottom and the four sides.
+            // Ends: `f` counts up to the fixed 6; `continue` still steps it.
             for (var f = 1u; f < 6u; f++) {
                 if dot(face_normal(f), d) >= 0.0 { continue; }
                 let axis = face_axis(f);
@@ -315,6 +320,7 @@ fn nearest(first: u32, count: u32, o: vec3<f32>, d: vec3<f32>, length: f32, afte
             let ne = heights.y;
             let se = heights.z;
             let sw = heights.w;
+            // Ends: `tri` counts up to the fixed 2; `continue` still steps it.
             for (var tri = 0u; tri < 2u; tri++) {
                 let first_tri = tri == 0u;
                 let a = select((se - sw) / 16.0, (ne - nw) / 16.0, first_tri);
@@ -480,6 +486,7 @@ fn same_across(id: u32, part: u32, face: u32, pmin: vec3<f32>, pmax: vec3<f32>, 
     }
     let first = words[o_models + 2u * (nid - 1u)];
     let count = words[o_models + 2u * (nid - 1u) + 1u];
+    // Ends: `i` counts up to `count`, the model's part count from our tables; `continue` still steps it.
     for (var i = 0u; i < count; i++) {
         let p = o_parts + (first + i) * PART_WORDS;
         if words[p + 2u] != medium { continue; }
@@ -491,6 +498,7 @@ fn same_across(id: u32, part: u32, face: u32, pmin: vec3<f32>, pmax: vec3<f32>, 
             var touches = nmax[axis] == 16.0;
             if high { touches = nmin[axis] == 0.0; }
             var covers = touches;
+            // Ends: `k` counts up to the fixed 3.
             for (var k = 0u; k < 3u; k++) {
                 covers = covers && (k == axis || (point[k] >= nmin[k] - EDGE_SLACK && point[k] <= nmax[k] + EDGE_SLACK));
             }
@@ -575,6 +583,7 @@ fn hit_cell(m: u32, id: u32, cell: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: 
         skip_part = g_skip_part;
     }
     // Take the nearest surface after the last skipped one, until one is solid.
+    // Ends: `guard` counts up to the fixed cap `MAX_SURFACES`; `continue` still steps it.
     for (var guard = 0u; guard < MAX_SURFACES; guard++) {
         let cand = nearest(first, count, local_o, d, length, after_t, after_i, skip_part);
         if !cand.found { break; }
@@ -625,6 +634,7 @@ struct Dda {
 // `Dda::new`.
 fn dda_new(o: vec3<f32>, d: vec3<f32>, t0: f32, size: f32, lo: vec3<i32>, hi: vec3<i32>) -> Dda {
     var dda = Dda(vec3<i32>(0), vec3<i32>(0), vec3<f32>(FAR), vec3<f32>(FAR), lo, hi);
+    // Ends: `a` counts up to the fixed 3.
     for (var a = 0u; a < 3u; a++) {
         let p = o[a] + d[a] * t0;
         let c = clamp(i32(clamp(floor(p / size), -1e9, 1e9)), lo[a], hi[a] - 1);
@@ -668,6 +678,7 @@ fn walk_brick(entry: u32, at: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, 
     let lo = at * 8;
     var cells = dda_new(o, d, t_in, 1.0, lo, lo + vec3<i32>(8));
     var c_in = t_in;
+    // Ends: `iter` counts up to the fixed cap `MAX_CELL_STEPS`.
     for (var iter = 0u; iter < MAX_CELL_STEPS; iter++) {
         let c = cells.cell;
         let id = brick_cell(entry, c - lo);
@@ -694,6 +705,7 @@ struct Clip {
 fn clip(o: vec3<f32>, d: vec3<f32>, size: vec3<f32>) -> Clip {
     var t0 = 0.0;
     var t1 = FAR;
+    // Ends: `a` counts up to the fixed 3; `continue` still steps it.
     for (var a = 0u; a < 3u; a++) {
         if d[a] == 0.0 {
             if o[a] < 0.0 || o[a] > size[a] {
@@ -725,6 +737,7 @@ fn trace_counting(o: vec3<f32>, d: vec3<f32>) -> Hit {
     }
     var bricks = dda_new(o, d, cl.t0, 8.0, vec3<i32>(0), g_grid);
     var t_in = cl.t0;
+    // Ends: `iter` counts up to the fixed cap `MAX_BRICK_STEPS`.
     for (var iter = 0u; iter < MAX_BRICK_STEPS; iter++) {
         let c = bricks.cell;
         let t_out = max(min(dda_t_exit(&bricks), cl.t1), t_in);

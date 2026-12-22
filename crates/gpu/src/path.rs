@@ -102,7 +102,8 @@ pub(crate) fn light_params(
         seed: [seed as u32, (seed >> 32) as u32],
         first,
         end,
-        depth: path.depth,
+        // The shader's bounce loop `bounce <= depth` would never end at the u32 maximum.
+        depth: path.depth.min(u32::MAX - 1),
         sun_up: u32::from(sun[1] >= 0.0),
         aim: u32::from(aim),
         pad: 0,

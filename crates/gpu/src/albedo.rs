@@ -116,10 +116,17 @@ pub(crate) fn build_pipeline(
     label: &str,
     source: &str,
 ) -> Result<wgpu::ComputePipeline, String> {
-    build_pipeline_with(device, label, source, None)
+    build_pipeline_with(device, label, source, Some(production_checks()))
 }
 
-/// Like [`build_pipeline`]; `checks` sets the shader's run-time checks in place of the full set
+/// The run-time checks of the tracing shaders: all but the counter that bounds every loop.
+pub(crate) fn production_checks() -> wgpu::ShaderRuntimeChecks {
+    let mut checks = wgpu::ShaderRuntimeChecks::checked();
+    checks.force_loop_bounding = false;
+    checks
+}
+
+/// Like [`build_pipeline`] with `checks` as the shader's run-time checks; `None` for all of them
 /// (bench only).
 pub(crate) fn build_pipeline_with(
     device: &wgpu::Device,
@@ -134,7 +141,9 @@ pub(crate) fn build_pipeline_with(
     };
     let module = match checks {
         None => device.create_shader_module(descriptor),
-        // SAFETY: the shader's indices come from our own tables and all its loops are bounded.
+        // SAFETY: the index checks stay on, and every loop of the shaders ends, as noted beside
+        // each loop; the test `every_loop_says_why_it_ends` checks that the notes are there. Only
+        // the bench case `no_index_checks` also turns the index checks off, to time them.
         Some(checks) => unsafe { device.create_shader_module_trusted(descriptor, checks) },
     };
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -389,4 +398,38 @@ pub fn render_albedo(scene: &GpuScene, camera: &CameraParams) -> Result<AlbedoIm
         rgb,
         see_through,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_loop_says_why_it_ends() {
+        let files = [
+            ("walk.wgsl", include_str!("shaders/walk.wgsl")),
+            ("path.wgsl", include_str!("shaders/path.wgsl")),
+            ("albedo.wgsl", include_str!("shaders/albedo.wgsl")),
+        ];
+        for (name, source) in files {
+            // Only line comments are stripped below.
+            assert!(!source.contains("/*"), "{name} has a block comment");
+            let mut above = "";
+            let mut loops = 0;
+            for (i, line) in source.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                let is_loop = code
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .any(|word| matches!(word, "for" | "while" | "loop"));
+                if is_loop {
+                    loops += 1;
+                    assert!(
+                        above.trim_start().starts_with("// Ends:"),
+                        "{name}:{}: no `// Ends:` line above the loop",
+                        i + 1
+                    );
+                }
+                above = line;
+            }
+            assert!(loops > 0, "{name}: no loop found");
+        }
+    }
 }

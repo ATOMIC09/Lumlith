@@ -10,7 +10,7 @@ use super::{
     Schedule, TimeCase, bind_group, buffer, check_size, encode_dispatch, production_pipeline,
     read_words, time_cases_with, variant_source,
 };
-use crate::albedo::{CameraParams, GpuScene, build_pipeline_with};
+use crate::albedo::{CameraParams, GpuScene, build_pipeline_with, production_checks};
 use crate::path::{LightParams, light_params, render_path_batched};
 
 /// One set of `(find, replace)` pairs of [`variant_source`].
@@ -19,25 +19,22 @@ type Changes = &'static [(&'static str, &'static str)];
 /// Which run-time checks a shader is built with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Checks {
-    /// All of them, as the production shader.
+    /// As the production shader: all but the forced bounding of loops.
+    Production,
+    /// Every check.
     All,
-    /// All but the index bounds checks.
+    /// The production checks without the index bounds checks.
     NoIndex,
-    /// All but the forced bounding of loops.
-    NoLoopBounds,
-    /// None.
-    Off,
 }
 
 impl Checks {
     /// The checks to build with; `None` for all of them.
     fn runtime(self) -> Option<wgpu::ShaderRuntimeChecks> {
-        let mut checks = wgpu::ShaderRuntimeChecks::checked();
+        let mut checks = production_checks();
         match self {
+            Checks::Production => {}
             Checks::All => return None,
             Checks::NoIndex => checks.bounds_checks = false,
-            Checks::NoLoopBounds => checks.force_loop_bounding = false,
-            Checks::Off => checks = wgpu::ShaderRuntimeChecks::unchecked(),
         }
         Some(checks)
     }
@@ -322,7 +319,7 @@ const fn variant(name: &'static str, same_paths: bool, changes: &'static [Change
     Variant {
         name,
         same_paths,
-        checks: Checks::All,
+        checks: Checks::Production,
         base: "base",
         changes,
     }
@@ -338,19 +335,8 @@ const fn checked_as(name: &'static str, checks: Checks) -> Variant {
     }
 }
 
-/// A variant without any check, timed against `no_checks`.
-const fn unchecked(name: &'static str, same_paths: bool, changes: &'static [Changes]) -> Variant {
-    Variant {
-        name,
-        same_paths,
-        checks: Checks::Off,
-        base: "no_checks",
-        changes,
-    }
-}
-
-/// The variants: repeated work, the same work done differently, one cause removed, checks left
-/// out, then changes on top of no checks.
+/// The variants: repeated work, the same work done differently, one cause removed, then other
+/// run-time checks.
 pub const VARIANTS: &[Variant] = &[
     variant("twice_all", true, &[HELPERS, TWICE_ALL]),
     variant("twice_bricks", true, &[HELPERS, TWICE_BRICKS]),
@@ -363,25 +349,12 @@ pub const VARIANTS: &[Variant] = &[
     variant("tile_same_random", false, &[TILE_SAME_RANDOM]),
     variant("short_bounces", false, &[SHORT_BOUNCES]),
     variant("solid_cubes", false, &[SOLID_CUBES]),
+    checked_as("all_checks", Checks::All),
     checked_as("no_index_checks", Checks::NoIndex),
-    checked_as("no_loop_bounds", Checks::NoLoopBounds),
-    checked_as("no_checks", Checks::Off),
-    unchecked("no_checks_twice_parts", true, &[HELPERS, TWICE_PARTS]),
-    unchecked("no_checks_twice_bricks", true, &[HELPERS, TWICE_BRICKS]),
-    unchecked("no_checks_far_cell_read", true, &[HELPERS, FAR_CELL_READ]),
-    unchecked(
-        "no_checks_twice_neighbour",
-        true,
-        &[HELPERS, TWICE_NEIGHBOUR],
-    ),
-    unchecked("no_checks_plain_dda", true, &[PLAIN_DDA]),
-    unchecked("no_checks_shuffled", true, &[SHUFFLED]),
-    unchecked("no_checks_tile_same_ray", false, &[TILE_SAME_RAY]),
-    unchecked("no_checks_solid_cubes", false, &[SOLID_CUBES]),
 ];
 
 /// The variants timed again with depth 0 and no aimed rays, against `base_d0`.
-const DEPTH0: [&str; 3] = ["shuffled", "no_checks", "solid_cubes"];
+const DEPTH0: [&str; 3] = ["all_checks", "shuffled", "solid_cubes"];
 
 /// The shader source of `variant`.
 pub fn source_of(variant: &Variant) -> Result<String, String> {
