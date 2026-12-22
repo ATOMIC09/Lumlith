@@ -164,11 +164,14 @@ impl MapView {
         }
     }
 
+    /// The point in blocks under a pixel of the shown view.
+    pub fn point_at(&self, at: [f32; 2], now: f64) -> [f64; 2] {
+        self.shown(now).block(at.map(f64::from))
+    }
+
     /// The block under a pixel of the shown view.
     pub fn block_at(&self, at: [f32; 2], now: f64) -> [i32; 2] {
-        self.shown(now)
-            .block(at.map(f64::from))
-            .map(|b| b.floor() as i32)
+        self.point_at(at, now).map(|b| b.floor() as i32)
     }
 
     /// Left, top, right and bottom of a tile of any level in the shown view.

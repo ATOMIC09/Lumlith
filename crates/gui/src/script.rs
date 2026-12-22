@@ -50,6 +50,17 @@ pub enum Step {
         /// The button held.
         button: PointerButton,
     },
+    /// Drags with the left button and keeps it held.
+    Press {
+        /// Where the button is pressed.
+        from: Pos2,
+        /// Where the pointer is left.
+        to: Pos2,
+        /// The number of moves.
+        frames: u32,
+    },
+    /// Releases the button of a `press`.
+    Release,
     /// Turns the wheel by whole notches; positive is away from the user.
     Notch(i32),
     /// Types a text.
@@ -125,6 +136,8 @@ fn step(word: &str, rest: &str) -> Option<Step> {
             _ => None,
         },
         "drag" => drag(rest),
+        "press" => press(rest),
+        "release" if rest.is_empty() => Some(Step::Release),
         "notch" => rest
             .parse()
             .ok()
@@ -171,6 +184,20 @@ fn drag(rest: &str) -> Option<Step> {
     })
 }
 
+/// The step `press <x0> <y0> <x1> <y1> <frames>`.
+fn press(rest: &str) -> Option<Step> {
+    // A sixth word would name a button.
+    if rest.split_whitespace().count() != 5 {
+        return None;
+    }
+    match drag(rest)? {
+        Step::Drag {
+            from, to, frames, ..
+        } => Some(Step::Press { from, to, frames }),
+        _ => None,
+    }
+}
+
 /// The paths of a step; several are separated by `|`, which no Windows path has.
 fn paths(rest: &str) -> Option<Vec<PathBuf>> {
     rest.split('|')
@@ -201,15 +228,31 @@ struct Input {
     dropped: Vec<PathBuf>,
 }
 
-/// The input of a step, one for each frame.
-fn inputs(step: &Step) -> VecDeque<Input> {
-    let modifiers = Modifiers::NONE;
-    let press = |pos, button, pressed| Event::PointerButton {
+/// A button pressed at `from` and moved to `to` in `frames` moves.
+fn held_drag(from: Pos2, to: Pos2, frames: u32, button: PointerButton) -> VecDeque<Input> {
+    let start = Input {
+        events: vec![Event::PointerMoved(from), button_event(from, button, true)],
+        ..Input::default()
+    };
+    let moves = (1..=frames).map(|i| Input {
+        events: vec![Event::PointerMoved(from.lerp(to, i as f32 / frames as f32))],
+        ..Input::default()
+    });
+    std::iter::once(start).chain(moves).collect()
+}
+
+fn button_event(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
+    Event::PointerButton {
         pos,
         button,
         pressed,
-        modifiers,
-    };
+        modifiers: Modifiers::NONE,
+    }
+}
+
+/// The input of a step, one for each frame.
+fn inputs(step: &Step) -> VecDeque<Input> {
+    let modifiers = Modifiers::NONE;
     let wheel = |unit, y| Event::MouseWheel {
         unit,
         delta: vec2(0.0, y),
@@ -233,9 +276,9 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         Step::Click(pos) => [
             events(vec![
                 Event::PointerMoved(*pos),
-                press(*pos, PointerButton::Primary, true),
+                button_event(*pos, PointerButton::Primary, true),
             ]),
-            events(vec![press(*pos, PointerButton::Primary, false)]),
+            events(vec![button_event(*pos, PointerButton::Primary, false)]),
         ]
         .into(),
         Step::Scroll(points) => [events(vec![wheel(MouseWheelUnit::Point, -points)])].into(),
@@ -245,17 +288,11 @@ fn inputs(step: &Step) -> VecDeque<Input> {
             frames,
             button,
         } => {
-            let start = events(vec![
-                Event::PointerMoved(*from),
-                press(*from, *button, true),
-            ]);
-            let moves = (1..=*frames).map(|i| {
-                let pos = from.lerp(*to, i as f32 / *frames as f32);
-                events(vec![Event::PointerMoved(pos)])
-            });
-            let end = events(vec![press(*to, *button, false)]);
-            std::iter::once(start).chain(moves).chain([end]).collect()
+            let mut all = held_drag(*from, *to, *frames, *button);
+            all.push_back(events(vec![button_event(*to, *button, false)]));
+            all
         }
+        Step::Press { from, to, frames } => held_drag(*from, *to, *frames, PointerButton::Primary),
         Step::Notch(n) => (0..n.unsigned_abs())
             .map(|_| events(vec![wheel(MouseWheelUnit::Line, n.signum() as f32)]))
             .collect(),
@@ -283,6 +320,8 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         | Step::Shot(_)
         | Step::Expect(_)
         | Step::Mark(_)
+        // Needs the place of the press, which the runner holds.
+        | Step::Release
         | Step::Visible => VecDeque::new(),
     }
 }
@@ -291,6 +330,8 @@ fn inputs(step: &Step) -> VecDeque<Input> {
 pub struct Script {
     steps: VecDeque<(usize, Step)>,
     input: VecDeque<Input>,
+    /// Where the last `press` left the pointer.
+    pressed: Pos2,
     held: Vec<PathBuf>,
     /// When the step in hand was begun.
     begun: Option<Instant>,
@@ -324,6 +365,7 @@ impl Script {
         Script {
             steps: steps.into(),
             input: VecDeque::new(),
+            pressed: Pos2::ZERO,
             held: Vec::new(),
             begun: None,
             calm: 0,
@@ -465,7 +507,19 @@ impl Script {
                 }
                 Ok(false)
             }
+            Step::Release => {
+                let released = button_event(self.pressed, PointerButton::Primary, false);
+                self.input = [Input {
+                    events: vec![released],
+                    ..Input::default()
+                }]
+                .into();
+                Ok(true)
+            }
             _ => {
+                if let Step::Press { to, .. } = step {
+                    self.pressed = *to;
+                }
                 self.input = inputs(step);
                 Ok(true)
             }
@@ -595,6 +649,23 @@ mod tests {
     }
 
     #[test]
+    fn a_press_stays_down_until_release() {
+        let steps = parse("press 0 0 30 60 3\nrelease").unwrap();
+        let (from, to) = (pos2(0.0, 0.0), pos2(30.0, 60.0));
+        let press = Step::Press {
+            from,
+            to,
+            frames: 3,
+        };
+        assert_eq!(steps, [(1, press.clone()), (2, Step::Release)]);
+        let events: Vec<Vec<Event>> = inputs(&press).into_iter().map(|i| i.events).collect();
+        assert_eq!(events.len(), 4);
+        let down = button_event(from, PointerButton::Primary, true);
+        assert_eq!(events[0], [Event::PointerMoved(from), down]);
+        assert_eq!(events[3], [Event::PointerMoved(to)]);
+    }
+
+    #[test]
     fn a_notch_a_frame() {
         let frames = inputs(&Step::Notch(-2));
         assert_eq!(frames.len(), 2);
@@ -646,6 +717,9 @@ mod tests {
             "drag 1 2 3 4 1001",
             "drag 1 2 3 4 5 up",
             "drag 1 2 3 x 5",
+            "press 1 2 3 4",
+            "press 1 2 3 4 5 left",
+            "release now",
             "notch",
             "notch 0",
             "notch 1.5",

@@ -174,7 +174,7 @@ fn zoom_button(ui: &mut egui::Ui, rect: Rect, name: &str, enabled: bool) -> bool
 }
 
 /// A line of an icon, with round ends.
-fn stroke(painter: &egui::Painter, from: Pos2, to: Pos2, colour: Color32) {
+pub fn stroke(painter: &egui::Painter, from: Pos2, to: Pos2, colour: Color32) {
     let line = Stroke::new(1.6, colour);
     painter.line_segment([from, to], line);
     for end in [from, to] {

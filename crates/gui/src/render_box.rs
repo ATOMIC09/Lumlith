@@ -1,0 +1,634 @@
+//! The render box: its arithmetic in blocks, its parts on the screen and how it is changed.
+//! x goes to the east and z to the south; places on the screen are points.
+
+use std::collections::HashMap;
+
+use eframe::egui::{CursorIcon, Pos2, Rect, Vec2, pos2, vec2};
+use world::Dimension;
+
+/// The longest side of a box, in blocks.
+pub const MOST: i32 = 2048;
+/// Points the pointer has to go for a press to draw a box.
+const LEAST_DRAG: f32 = 4.0;
+/// Points from a corner that still take hold of it.
+const CORNER_REACH: f32 = 10.0;
+/// Points from the line that still take hold of it.
+const LINE_REACH: f32 = 6.0;
+/// The shortest side on the screen that has a handle in its middle.
+const SIDE_HANDLE_FROM: f32 = 60.0;
+/// The least visible side of a box that has the grip inside.
+const GRIP_INSIDE_FROM: f32 = 72.0;
+/// How far below the box a grip outside has its middle.
+const GRIP_BELOW: f32 = 22.0;
+/// The side of the grip's plate.
+pub const GRIP: f32 = 28.0;
+/// Points between a size plate and the line.
+const LABEL_GAP: f32 = 10.0;
+
+/// An area of whole blocks `[x, z]`; `max` is outside it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlockRect {
+    /// The north west corner.
+    pub min: [i32; 2],
+    /// The south east corner.
+    pub max: [i32; 2],
+}
+
+impl BlockRect {
+    /// The sides along x and z.
+    pub fn size(&self) -> [i32; 2] {
+        [0, 1].map(|i| self.max[i] - self.min[i])
+    }
+}
+
+/// The box from the block pressed on to the block under the pointer, both inside.
+pub fn drawn(from: [i32; 2], to: [i32; 2]) -> BlockRect {
+    let axis = |i: usize| {
+        let (from, to) = (from[i], to[i]);
+        if to >= from {
+            (from, to.saturating_add(1).min(from.saturating_add(MOST)))
+        } else {
+            let max = from.saturating_add(1);
+            (to.max(max.saturating_sub(MOST)), max)
+        }
+    };
+    let (x, z) = (axis(0), axis(1));
+    BlockRect {
+        min: [x.0, z.0],
+        max: [x.1, z.1],
+    }
+}
+
+/// `rect` with the edges of `part` at the block borders nearest to the point `to`.
+pub fn resized(mut rect: BlockRect, part: Part, to: [f64; 2]) -> BlockRect {
+    for (i, end) in part.ends().into_iter().enumerate() {
+        let border = to[i].round() as i32;
+        if end < 0 {
+            let max = rect.max[i];
+            rect.min[i] = border.clamp(max.saturating_sub(MOST), max.saturating_sub(1));
+        } else if end > 0 {
+            let min = rect.min[i];
+            rect.max[i] = border.clamp(min.saturating_add(1), min.saturating_add(MOST));
+        }
+    }
+    rect
+}
+
+/// `rect` moved by whole blocks.
+pub fn moved(rect: BlockRect, by: [i32; 2]) -> BlockRect {
+    let add = |at: [i32; 2]| [0, 1].map(|i| at[i].saturating_add(by[i]));
+    BlockRect {
+        min: add(rect.min),
+        max: add(rect.max),
+    }
+}
+
+/// What of a box the pointer can take hold of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    /// The corner at the low x and z.
+    NorthWest,
+    /// The side at the low z.
+    North,
+    /// The corner at the high x and low z.
+    NorthEast,
+    /// The side at the high x.
+    East,
+    /// The corner at the high x and z.
+    SouthEast,
+    /// The side at the high z.
+    South,
+    /// The corner at the low x and high z.
+    SouthWest,
+    /// The side at the low x.
+    West,
+    /// The grip that moves the box.
+    Grip,
+}
+
+impl Part {
+    const CORNERS: [Part; 4] = [
+        Part::NorthWest,
+        Part::NorthEast,
+        Part::SouthEast,
+        Part::SouthWest,
+    ];
+    const SIDES: [Part; 4] = [Part::North, Part::East, Part::South, Part::West];
+
+    /// Which edge it changes along x and z: -1 the low one, 1 the high one, 0 none.
+    fn ends(self) -> [i8; 2] {
+        match self {
+            Part::NorthWest => [-1, -1],
+            Part::North => [0, -1],
+            Part::NorthEast => [1, -1],
+            Part::East => [1, 0],
+            Part::SouthEast => [1, 1],
+            Part::South => [0, 1],
+            Part::SouthWest => [-1, 1],
+            Part::West => [-1, 0],
+            Part::Grip => [0, 0],
+        }
+    }
+
+    /// The pointer over the part.
+    pub fn cursor(self) -> CursorIcon {
+        match self {
+            Part::NorthWest | Part::SouthEast => CursorIcon::ResizeNwSe,
+            Part::NorthEast | Part::SouthWest => CursorIcon::ResizeNeSw,
+            Part::East | Part::West => CursorIcon::ResizeHorizontal,
+            Part::North | Part::South => CursorIcon::ResizeVertical,
+            Part::Grip => CursorIcon::Move,
+        }
+    }
+
+    /// Where the part is on a box at `shape`.
+    fn place(self, shape: Rect) -> Pos2 {
+        let [x, z] = self.ends().map(|e| (f32::from(e) + 1.0) / 2.0);
+        shape.lerp_inside(vec2(x, z))
+    }
+}
+
+/// The handles of a box at `shape`; a short side has none.
+pub fn handles(shape: Rect) -> impl Iterator<Item = Pos2> {
+    let sides = Part::SIDES.into_iter().filter(move |part| {
+        let length = match part {
+            Part::North | Part::South => shape.width(),
+            _ => shape.height(),
+        };
+        length >= SIDE_HANDLE_FROM
+    });
+    Part::CORNERS
+        .into_iter()
+        .chain(sides)
+        .map(move |part| part.place(shape))
+}
+
+/// The part of a box at `shape` that lies in `area`, if any does.
+fn visible(shape: Rect, area: Rect) -> Option<Rect> {
+    let part = shape.intersect(area);
+    (part.width() > 0.0 && part.height() > 0.0).then_some(part)
+}
+
+/// The middle of the grip of a box at `shape` on a map at `area`.
+pub fn grip_centre(shape: Rect, area: Rect) -> Option<Pos2> {
+    let seen = visible(shape, area)?;
+    Some(
+        if seen.width() < GRIP_INSIDE_FROM || seen.height() < GRIP_INSIDE_FROM {
+            pos2(seen.center().x, seen.bottom() + GRIP_BELOW)
+        } else {
+            seen.center()
+        },
+    )
+}
+
+/// The part under the point `at`: a corner before a side before the grip.
+pub fn part_at(shape: Rect, area: Rect, at: Pos2) -> Option<Part> {
+    if !area.contains(at) {
+        return None;
+    }
+    let grip = grip_centre(shape, area)?;
+    let nearest = |parts: [Part; 4], reach: f32, distance: &dyn Fn(Part) -> f32| {
+        parts
+            .into_iter()
+            .map(|p| (p, distance(p)))
+            .filter(|&(_, d)| d <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(p, _)| p)
+    };
+    // The distance to a side is that to its nearest point.
+    let side = |part: Part| {
+        let (mut min, mut max) = (shape.min, shape.max);
+        match part {
+            Part::North => max.y = min.y,
+            Part::South => min.y = max.y,
+            Part::West => max.x = min.x,
+            _ => min.x = max.x,
+        }
+        at.distance(at.clamp(min, max))
+    };
+    nearest(Part::CORNERS, CORNER_REACH, &|p| {
+        at.distance(p.place(shape))
+    })
+    .or_else(|| nearest(Part::SIDES, LINE_REACH, &side))
+    .or_else(|| {
+        Rect::from_center_size(grip, Vec2::splat(GRIP))
+            .contains(at)
+            .then_some(Part::Grip)
+    })
+}
+
+/// What a size plate says of a side of `n` blocks.
+pub fn size_text(n: i32) -> String {
+    match n {
+        1 => "1 block".to_string(),
+        MOST => format!("{n} blocks, the largest"),
+        _ => format!("{n} blocks"),
+    }
+}
+
+/// The plates for the width, above the upper edge, and for the height, left of the left edge,
+/// of a box at `shape`. A plate is left out when its edge is not in `area`.
+pub fn label_places(shape: Rect, area: Rect, sizes: [Vec2; 2]) -> [Option<Rect>; 2] {
+    let seen = shape.intersect(area);
+    let inside = |plate: Rect| {
+        // The low edges come last, to win where the area is smaller than the plate.
+        let back = (area.max - plate.max).min(Vec2::ZERO);
+        let plate = plate.translate(back);
+        plate.translate((area.min - plate.min).max(Vec2::ZERO))
+    };
+    let top = (area.y_range().contains(shape.top()) && seen.width() > 0.0).then(|| {
+        let [w, h] = [sizes[0].x, sizes[0].y];
+        let at = pos2(seen.center().x - w / 2.0, shape.top() - LABEL_GAP - h);
+        inside(Rect::from_min_size(at, sizes[0]))
+    });
+    let left = (area.x_range().contains(shape.left()) && seen.height() > 0.0).then(|| {
+        let [w, h] = [sizes[1].x, sizes[1].y];
+        let at = pos2(shape.left() - LABEL_GAP - w, seen.center().y - h / 2.0);
+        inside(Rect::from_min_size(at, sizes[1]))
+    });
+    [top, left]
+}
+
+/// The box of a dimension.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderBox {
+    /// The blocks it covers, seen from above.
+    pub area: BlockRect,
+}
+
+/// What a held left button does to the box.
+#[derive(Clone, Copy, Debug)]
+enum Work {
+    /// Draws a new box from a block, once the pointer has gone far enough.
+    Draw { from: [i32; 2], begun: bool },
+    /// Changes edges of the box it was at the press.
+    Resize(Part, RenderBox),
+    /// Moves the box it was at the press, from the point pressed on.
+    Move(RenderBox, [f64; 2]),
+    /// Nothing more: Escape has ended it, the button is still held.
+    Cancelled,
+}
+
+#[derive(Debug)]
+struct Grab {
+    dim: Dimension,
+    work: Work,
+    /// The box before the press.
+    before: Option<RenderBox>,
+    press: Pos2,
+    /// The pointer has left the place of the press.
+    stirred: bool,
+}
+
+/// The boxes of the dimensions and how the user is changing one.
+#[derive(Default)]
+pub struct Boxes {
+    held: HashMap<Dimension, RenderBox>,
+    /// The next drag draws a box.
+    drawing: bool,
+    grab: Option<Grab>,
+}
+
+impl Boxes {
+    /// The box of a dimension.
+    pub fn get(&self, dim: Dimension) -> Option<RenderBox> {
+        self.held.get(&dim).copied()
+    }
+
+    /// Whether the next drag draws a box.
+    pub fn drawing(&self) -> bool {
+        self.drawing
+    }
+
+    /// Begins or ends the draw mode.
+    pub fn toggle(&mut self) {
+        self.drawing = !self.drawing;
+    }
+
+    /// Ends the draw mode and any drag, leaving the boxes as they are.
+    pub fn stop(&mut self) {
+        self.drawing = false;
+        self.grab = None;
+    }
+
+    /// Whether the left button belongs to the box until it is released.
+    pub fn holding(&self) -> bool {
+        self.grab.is_some()
+    }
+
+    /// Whether a box is being drawn, moved or resized.
+    pub fn changing(&self) -> bool {
+        self.grab.as_ref().is_some_and(|g| {
+            matches!(
+                g.work,
+                Work::Draw { begun: true, .. } | Work::Resize(..) | Work::Move(..)
+            )
+        })
+    }
+
+    /// The pointer while the button is held.
+    pub fn cursor(&self) -> Option<CursorIcon> {
+        match self.grab.as_ref()?.work {
+            Work::Draw { .. } => Some(CursorIcon::Crosshair),
+            Work::Resize(part, _) => Some(part.cursor()),
+            Work::Move(..) => Some(CursorIcon::Move),
+            Work::Cancelled => None,
+        }
+    }
+
+    /// The left button is pressed on the map at `at`, over the block point `point` and the
+    /// part `part` of the box.
+    pub fn press(&mut self, dim: Dimension, at: Pos2, point: [f64; 2], part: Option<Part>) {
+        let before = self.get(dim);
+        let work = if self.drawing {
+            let from = point.map(|p| p.floor() as i32);
+            Work::Draw { from, begun: false }
+        } else {
+            match (part, before) {
+                (Some(Part::Grip), Some(old)) => Work::Move(old, point),
+                (Some(part), Some(old)) => Work::Resize(part, old),
+                _ => return,
+            }
+        };
+        self.grab = Some(Grab {
+            dim,
+            work,
+            before,
+            press: at,
+            stirred: false,
+        });
+    }
+
+    /// The held pointer is at `at`, over the block point `point`; also called when only the
+    /// map has moved under it.
+    pub fn drag(&mut self, at: Pos2, point: [f64; 2]) {
+        let Some(grab) = &mut self.grab else {
+            return;
+        };
+        grab.stirred |= at != grab.press;
+        let area = match &mut grab.work {
+            Work::Draw { from, begun } => {
+                *begun |= at.distance(grab.press) >= LEAST_DRAG;
+                begun.then(|| drawn(*from, point.map(|p| p.floor() as i32)))
+            }
+            Work::Resize(part, old) => grab.stirred.then(|| resized(old.area, *part, point)),
+            Work::Move(old, start) => grab.stirred.then(|| {
+                let by = [0, 1].map(|i| (point[i] - start[i]).round() as i32);
+                moved(old.area, by)
+            }),
+            Work::Cancelled => None,
+        };
+        if let Some(area) = area {
+            self.held.insert(grab.dim, RenderBox { area });
+        }
+    }
+
+    /// The left button is up.
+    pub fn release(&mut self) {
+        if let Some(grab) = self.grab.take()
+            && matches!(grab.work, Work::Draw { begun: true, .. })
+        {
+            self.drawing = false;
+        }
+    }
+
+    /// Takes Escape if the height field (`editing`), a drag or the draw mode has a use for it,
+    /// in this order.
+    pub fn escape(&mut self, editing: bool) -> bool {
+        if editing {
+            return true;
+        }
+        if let Some(grab) = &mut self.grab
+            && !matches!(grab.work, Work::Cancelled)
+        {
+            grab.work = Work::Cancelled;
+            match grab.before {
+                Some(before) => self.held.insert(grab.dim, before),
+                None => self.held.remove(&grab.dim),
+            };
+            return true;
+        }
+        std::mem::take(&mut self.drawing)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DIM: Dimension = Dimension::Overworld;
+
+    fn rect(x0: i32, z0: i32, x1: i32, z1: i32) -> BlockRect {
+        BlockRect {
+            min: [x0, z0],
+            max: [x1, z1],
+        }
+    }
+
+    fn points(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
+        Rect::from_min_max(pos2(x0, y0), pos2(x1, y1))
+    }
+
+    #[test]
+    fn a_drawn_box_holds_both_blocks() {
+        assert_eq!(drawn([2, 3], [2, 3]), rect(2, 3, 3, 4));
+        assert_eq!(drawn([2, 3], [5, 7]), rect(2, 3, 6, 8));
+        assert_eq!(drawn([5, 7], [2, 3]), rect(2, 3, 6, 8));
+        assert_eq!(drawn([-1, 4], [1, -4]), rect(-1, -4, 2, 5));
+    }
+
+    #[test]
+    fn a_drawn_side_stops_at_the_most_from_the_press() {
+        assert_eq!(drawn([10, 10], [2057, 2058]), rect(10, 10, 2058, 2058));
+        assert_eq!(drawn([10, 10], [9000, -9000]), rect(10, -2037, 2058, 11));
+    }
+
+    #[test]
+    fn every_part_moves_its_edges() {
+        let old = rect(10, 20, 30, 40);
+        let to = [12.4, 25.6];
+        let cases = [
+            (Part::NorthWest, rect(12, 26, 30, 40)),
+            (Part::North, rect(10, 26, 30, 40)),
+            (Part::NorthEast, rect(10, 26, 12, 40)),
+            (Part::East, rect(10, 20, 12, 40)),
+            (Part::SouthEast, rect(10, 20, 12, 26)),
+            (Part::South, rect(10, 20, 30, 26)),
+            (Part::SouthWest, rect(12, 20, 30, 26)),
+            (Part::West, rect(12, 20, 30, 40)),
+        ];
+        for (part, want) in cases {
+            assert_eq!(resized(old, part, to), want, "{part:?}");
+        }
+    }
+
+    #[test]
+    fn edges_do_not_cross_nor_part_too_far() {
+        let old = rect(10, 20, 30, 40);
+        assert_eq!(
+            resized(old, Part::NorthWest, [99.0, 99.0]),
+            rect(29, 39, 30, 40)
+        );
+        assert_eq!(
+            resized(old, Part::SouthEast, [-99.0, -99.0]),
+            rect(10, 20, 11, 21)
+        );
+        assert_eq!(
+            resized(old, Part::West, [-9000.0, 0.0]),
+            rect(-2018, 20, 30, 40)
+        );
+        assert_eq!(
+            resized(old, Part::South, [0.0, 9000.0]),
+            rect(10, 20, 30, 2068)
+        );
+    }
+
+    #[test]
+    fn a_moved_box_keeps_its_size() {
+        assert_eq!(moved(rect(1, 2, 4, 8), [-3, 5]), rect(-2, 7, 1, 13));
+    }
+
+    #[test]
+    fn corner_before_side_before_grip() {
+        let area = points(0.0, 0.0, 1000.0, 800.0);
+        let shape = points(100.0, 100.0, 500.0, 400.0);
+        let at = |x, y| part_at(shape, area, pos2(x, y));
+        assert_eq!(at(100.0, 100.0), Some(Part::NorthWest));
+        assert_eq!(at(107.0, 105.0), Some(Part::NorthWest));
+        assert_eq!(at(506.0, 395.0), Some(Part::SouthEast));
+        assert_eq!(at(495.0, 107.0), Some(Part::NorthEast));
+        assert_eq!(at(96.0, 405.0), Some(Part::SouthWest));
+        assert_eq!(at(300.0, 106.0), Some(Part::North));
+        assert_eq!(at(300.0, 394.0), Some(Part::South));
+        assert_eq!(at(94.0, 250.0), Some(Part::West));
+        assert_eq!(at(506.0, 250.0), Some(Part::East));
+        assert_eq!(at(300.0, 250.0), Some(Part::Grip));
+        assert_eq!(at(313.0, 263.0), Some(Part::Grip));
+        assert_eq!(at(315.0, 250.0), None);
+        assert_eq!(at(300.0, 107.0), None);
+        assert_eq!(at(93.0, 250.0), None);
+    }
+
+    #[test]
+    fn a_small_box_has_its_grip_below() {
+        let area = points(0.0, 0.0, 1000.0, 800.0);
+        let shape = points(100.0, 100.0, 108.0, 108.0);
+        assert_eq!(grip_centre(shape, area), Some(pos2(104.0, 130.0)));
+        assert_eq!(part_at(shape, area, pos2(104.0, 130.0)), Some(Part::Grip));
+        // All corners are near; the nearest wins.
+        assert_eq!(
+            part_at(shape, area, pos2(107.0, 107.0)),
+            Some(Part::SouthEast)
+        );
+        // One short side is enough.
+        let flat = points(100.0, 100.0, 500.0, 171.0);
+        assert_eq!(grip_centre(flat, area), Some(pos2(300.0, 193.0)));
+        assert_eq!(handles(flat).count(), 8);
+        assert_eq!(handles(shape).count(), 4);
+        let narrow = points(0.0, 0.0, 59.0, 60.0);
+        assert_eq!(handles(narrow).count(), 6);
+    }
+
+    #[test]
+    fn zoomed_in_only_the_middle_is_in_reach() {
+        let area = points(0.0, 0.0, 1000.0, 800.0);
+        let around = points(-5000.0, -5000.0, 5000.0, 5000.0);
+        assert_eq!(grip_centre(around, area), Some(pos2(500.0, 400.0)));
+        assert_eq!(part_at(around, area, pos2(500.0, 400.0)), Some(Part::Grip));
+        assert_eq!(part_at(around, area, pos2(1.0, 1.0)), None);
+        let away = points(2000.0, 100.0, 3000.0, 500.0);
+        assert_eq!(grip_centre(away, area), None);
+        assert_eq!(part_at(away, area, pos2(999.0, 300.0)), None);
+    }
+
+    #[test]
+    fn size_texts() {
+        assert_eq!(size_text(1), "1 block");
+        assert_eq!(size_text(320), "320 blocks");
+        assert_eq!(size_text(2047), "2047 blocks");
+        assert_eq!(size_text(MOST), "2048 blocks, the largest");
+    }
+
+    #[test]
+    fn size_plates_stay_in_the_area_and_go_with_their_edge() {
+        let area = points(0.0, 0.0, 1000.0, 800.0);
+        let sizes = [vec2(80.0, 24.0); 2];
+        let [top, left] = label_places(points(200.0, 100.0, 600.0, 500.0), area, sizes);
+        assert_eq!(top, Some(points(360.0, 66.0, 440.0, 90.0)));
+        assert_eq!(left, Some(points(110.0, 288.0, 190.0, 312.0)));
+        // Centred on the visible part, and held inside.
+        let [top, left] = label_places(points(20.0, 10.0, 3000.0, 3000.0), area, sizes);
+        assert_eq!(top, Some(points(470.0, 0.0, 550.0, 24.0)));
+        assert_eq!(left, Some(points(0.0, 393.0, 80.0, 417.0)));
+        let [top, left] = label_places(points(-50.0, -50.0, 500.0, 500.0), area, sizes);
+        assert_eq!((top, left), (None, None));
+    }
+
+    #[test]
+    fn a_drag_draws_and_a_short_press_does_not() {
+        let mut boxes = Boxes::default();
+        boxes.toggle();
+        boxes.press(DIM, pos2(10.0, 10.0), [-0.5, 2.5], None);
+        boxes.drag(pos2(13.0, 10.0), [8.0, 2.5]);
+        assert!(!boxes.changing());
+        boxes.release();
+        assert!(boxes.drawing() && boxes.get(DIM).is_none());
+        boxes.press(DIM, pos2(10.0, 10.0), [-0.5, 2.5], None);
+        boxes.drag(pos2(14.0, 10.0), [8.0, 2.5]);
+        assert!(boxes.changing());
+        boxes.release();
+        assert!(!boxes.drawing());
+        assert_eq!(boxes.get(DIM).map(|b| b.area), Some(rect(-1, 2, 9, 3)));
+        assert!(boxes.get(Dimension::Nether).is_none());
+    }
+
+    #[test]
+    fn a_press_alone_changes_nothing() {
+        let mut boxes = Boxes::default();
+        let area = rect(0, 0, 10, 10);
+        boxes.held.insert(DIM, RenderBox { area });
+        boxes.press(DIM, pos2(5.0, 5.0), [13.0, 5.0], Some(Part::East));
+        boxes.drag(pos2(5.0, 5.0), [13.0, 5.0]);
+        assert_eq!(boxes.get(DIM).map(|b| b.area), Some(area));
+        boxes.drag(pos2(6.0, 5.0), [14.0, 5.0]);
+        assert_eq!(boxes.get(DIM).map(|b| b.area), Some(rect(0, 0, 14, 10)));
+        boxes.release();
+        boxes.press(DIM, pos2(5.0, 5.0), [3.2, 3.2], Some(Part::Grip));
+        boxes.drag(pos2(9.0, 5.0), [5.9, 3.0]);
+        assert_eq!(boxes.get(DIM).map(|b| b.area), Some(rect(3, 0, 17, 10)));
+    }
+
+    #[test]
+    fn escape_goes_to_field_drag_mode_and_then_on() {
+        let mut boxes = Boxes::default();
+        let area = rect(0, 0, 10, 10);
+        boxes.held.insert(DIM, RenderBox { area });
+        boxes.toggle();
+        boxes.press(DIM, pos2(0.0, 0.0), [50.0, 50.0], None);
+        boxes.drag(pos2(40.0, 40.0), [60.0, 60.0]);
+        assert_ne!(boxes.get(DIM).map(|b| b.area), Some(area));
+        assert!(boxes.escape(true));
+        assert!(boxes.changing() && boxes.drawing());
+        assert!(boxes.escape(false));
+        assert_eq!(boxes.get(DIM).map(|b| b.area), Some(area));
+        // The button is still held, and does no more.
+        boxes.drag(pos2(80.0, 80.0), [90.0, 90.0]);
+        assert_eq!(boxes.get(DIM).map(|b| b.area), Some(area));
+        assert!(boxes.holding() && !boxes.changing() && boxes.drawing());
+        assert!(boxes.escape(false));
+        assert!(!boxes.drawing());
+        assert!(!boxes.escape(false));
+        boxes.release();
+        assert!(!boxes.holding());
+    }
+
+    #[test]
+    fn escape_takes_back_a_first_box() {
+        let mut boxes = Boxes::default();
+        boxes.toggle();
+        boxes.press(DIM, pos2(0.0, 0.0), [0.0, 0.0], None);
+        boxes.drag(pos2(40.0, 40.0), [9.0, 9.0]);
+        assert!(boxes.escape(false));
+        assert!(boxes.get(DIM).is_none());
+    }
+}

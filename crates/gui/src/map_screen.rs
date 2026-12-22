@@ -14,9 +14,11 @@ use map::{MapLevel, TileKey};
 use project::Tile;
 use world::{ChunkPos, Dimension, RegionPos};
 
+use crate::box_view;
 use crate::column::{self, Cut, Places};
 use crate::map_worker::{MapOf, MapWorker, Message, SharedPacks};
 use crate::opening::World;
+use crate::render_box::{BlockRect, Boxes, part_at};
 use crate::shelf::{Place, Shelf, Tops};
 use crate::status::{Under, status};
 use crate::theme;
@@ -44,6 +46,8 @@ pub struct MapScreen {
     cuts: HashMap<Dimension, Option<i32>>,
     places: Places,
     cut: Cut,
+    /// The render boxes of the dimensions.
+    boxes: Boxes,
     heights: Option<(HeightsOf, Vec<u32>)>,
     spawn: Option<[i32; 2]>,
     /// The chunks of the dimension and its block area.
@@ -97,6 +101,7 @@ impl MapScreen {
             cuts: HashMap::new(),
             places: Places::default(),
             cut: Cut::default(),
+            boxes: Boxes::default(),
             heights: None,
             spawn,
             chunks: Vec::new(),
@@ -170,9 +175,9 @@ impl MapScreen {
         self.of.cut = (y < column::range(self.of.dim).1).then_some(y);
     }
 
-    /// Whether the height field is being edited.
-    pub fn editing(&self) -> bool {
-        self.cut.editing()
+    /// Takes Escape if the height field or the render box has a use for it.
+    pub fn escape(&mut self) -> bool {
+        self.boxes.escape(self.cut.editing())
     }
 
     /// Takes over what the worker has made. Called before anything is drawn; the textures
@@ -262,6 +267,7 @@ impl MapScreen {
         };
         if let Some(text) = failed {
             self.cut = Cut::default();
+            self.boxes.stop();
             message(ui, area, &text);
             drawn.push(text);
             return false;
@@ -288,16 +294,24 @@ impl MapScreen {
             return false;
         };
         view.resize(size);
+        // The part of the area the map is drawn on.
+        let clip = Rect::from_min_size(
+            pos2(corner[0] / ppp, corner[1] / ppp),
+            vec2(size[0] as f32, size[1] as f32) / ppp,
+        );
+        // The box's button does not move the map.
+        let holding = self.boxes.holding();
 
         // The press frame's movement is from wherever the pointer was before.
-        if (response.dragged() || response.drag_stopped()) && !response.drag_started() {
+        let panning = (response.dragged() || response.drag_stopped()) && !holding;
+        if panning && !response.drag_started() {
             let delta = ctx.input(|i| i.pointer.delta()) * ppp;
             if delta != egui::Vec2::ZERO {
                 view.drag([delta.x, delta.y]);
                 view.keep_near(self.bounds);
             }
         }
-        if response.dragged() {
+        if response.dragged() && !holding {
             ctx.set_cursor_icon(CursorIcon::Grabbing);
         }
         let pointer = ctx.input(|i| i.pointer.latest_pos());
@@ -309,6 +323,7 @@ impl MapScreen {
                 view.keep_near(self.bounds);
             }
         }
+        self.box_input(&response, clip, now);
 
         self.column_ui(ui, areas.side, drawn);
         self.status_ui(ui, areas.status, area, now, drawn);
@@ -328,16 +343,8 @@ impl MapScreen {
             .collect();
         let complete = unfinished.is_empty();
 
-        let clip = Rect::from_min_size(
-            pos2(corner[0] / ppp, corner[1] / ppp),
-            vec2(size[0] as f32, size[1] as f32) / ppp,
-        );
         let painter = ui.painter().with_clip_rect(clip);
-        let place = |r: [f64; 4]| {
-            let point =
-                |x: f64, y: f64| pos2((corner[0] + x as f32) / ppp, (corner[1] + y as f32) / ppp);
-            Rect::from_min_max(point(r[0], r[1]), point(r[2], r[3]))
-        };
+        let place = |r| points(r, corner, ppp);
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         if let Some((texture, blocks)) = &self.shape {
             let rect = place(view.rect(*blocks, now));
@@ -370,6 +377,12 @@ impl MapScreen {
                 }
             }
         }
+        if let Some(held) = self.boxes.get(self.of.dim) {
+            let area = held.area;
+            let shape = place(view.rect(blocks(area), now));
+            let shade = self.boxes.changing();
+            box_view::paint(&painter, clip, shape, area.size(), shade, drawn);
+        }
 
         let request = (self.of, unfinished);
         if self.sent.as_ref() != Some(&request) {
@@ -401,7 +414,60 @@ impl MapScreen {
         moving || !complete || self.cut.waiting()
     }
 
-    /// The dimension segments and the height scale.
+    /// What the left button and the pointer do to the render box on the map at `clip`.
+    fn box_input(&mut self, response: &egui::Response, clip: Rect, now: f64) {
+        let Some(view) = &self.view else {
+            return;
+        };
+        let ctx = &response.ctx;
+        let ppp = ctx.pixels_per_point();
+        let corner = self.corner;
+        let point = |p: Pos2| view.point_at([p.x * ppp - corner[0], p.y * ppp - corner[1]], now);
+        let shape = |boxes: &Boxes| {
+            let held = boxes.get(self.of.dim)?;
+            Some(points(view.rect(blocks(held.area), now), corner, ppp))
+        };
+        let (pointer, origin, pressed, down) = ctx.input(|i| {
+            let p = &i.pointer;
+            (
+                p.latest_pos(),
+                p.press_origin(),
+                p.primary_pressed(),
+                p.primary_down(),
+            )
+        });
+        if pressed
+            && response.is_pointer_button_down_on()
+            && let Some(at) = origin.filter(|&p| clip.contains(p))
+        {
+            let part = shape(&self.boxes).and_then(|s| part_at(s, clip, at));
+            self.boxes.press(self.of.dim, at, point(at), part);
+        }
+        if let Some(at) = pointer {
+            self.boxes.drag(at, point(at));
+        }
+        if !down {
+            self.boxes.release();
+        }
+        let cursor = if self.boxes.holding() {
+            self.boxes.cursor()
+        } else {
+            pointer
+                .filter(|&p| response.hovered() && !response.dragged() && clip.contains(p))
+                .and_then(|at| {
+                    if self.boxes.drawing() {
+                        return Some(CursorIcon::Crosshair);
+                    }
+                    let part = part_at(shape(&self.boxes)?, clip, at)?;
+                    Some(part.cursor())
+                })
+        };
+        if let Some(cursor) = cursor {
+            ctx.set_cursor_icon(cursor);
+        }
+    }
+
+    /// The dimension segments, the box button and the height scale.
     fn column_ui(&mut self, ui: &mut egui::Ui, side: Rect, drawn: &mut Vec<String>) {
         let mut region = side.shrink(theme::SIDE_PADDING);
         if self.dims.len() > 1 {
@@ -412,6 +478,14 @@ impl MapScreen {
                 self.switch(&ctx, to);
                 ctx.request_repaint();
             }
+        }
+        let button = Rect::from_min_size(region.min, vec2(region.width(), 36.0));
+        region.min.y = button.bottom() + 24.0;
+        let drawing = self.boxes.drawing();
+        let has_box = self.boxes.get(self.of.dim).is_some();
+        if box_view::button(ui, button, drawing, has_box, drawn) {
+            self.boxes.toggle();
+            ui.ctx().request_repaint();
         }
         let Some(view) = &self.view else {
             return;
@@ -469,14 +543,19 @@ impl MapScreen {
         }
     }
 
-    /// The line a script prints for a screenshot.
+    /// The lines a script prints for a screenshot.
     pub fn line(&self) -> Option<String> {
         let view = self.view.as_ref()?;
         let cut = self.of.cut.map_or("none".to_string(), |y| y.to_string());
         let [x, z] = view.origin();
         let [w, h] = view.size();
+        let held = self.boxes.get(self.of.dim).map(|b| b.area);
+        let held = held.map_or("none".to_string(), |a| {
+            let [x0, z0, x1, z1] = blocks(a);
+            format!("{x0} {z0} {x1} {z1}")
+        });
         Some(format!(
-            "map {} cut {cut} level {}/{} origin {x} {z} area {} {} {w} {h}",
+            "map {} cut {cut} level {}/{} origin {x} {z} area {} {} {w} {h}\nbox {held}",
             project::dimension_name(self.of.dim),
             view.level().blocks_per_pixel(),
             view.level().pixels_per_block(),
@@ -484,6 +563,18 @@ impl MapScreen {
             self.corner[1],
         ))
     }
+}
+
+/// A block area as `[x0, z0, x1, z1]`.
+fn blocks(area: BlockRect) -> [i32; 4] {
+    [area.min[0], area.min[1], area.max[0], area.max[1]]
+}
+
+/// The place in points of `[left, top, right, bottom]` in pixels of the map, which begins at
+/// the screen pixel `corner`.
+fn points(r: [f64; 4], corner: [f32; 2], ppp: f32) -> Rect {
+    let point = |x: f64, y: f64| pos2((corner[0] + x as f32) / ppp, (corner[1] + y as f32) / ppp);
+    Rect::from_min_max(point(r[0], r[1]), point(r[2], r[3]))
 }
 
 /// The parts of the screen below the top bar.

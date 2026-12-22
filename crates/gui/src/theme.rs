@@ -30,6 +30,8 @@ pub const CHOSEN: Color32 = Color32::from_rgb(0x4A, 0x50, 0x5A);
 pub const BORDER: Color32 = Color32::from_rgb(0x54, 0x5A, 0x64);
 /// The dark edge around a handle's line.
 pub const DARK: Color32 = Color32::from_rgb(0x1F, 0x1A, 0x08);
+/// The plate of the render box's grip: the dark colour at 80%.
+pub const GRIP_PLATE: Color32 = Color32::from_rgba_unmultiplied_const(0x1F, 0x1A, 0x08, 204);
 
 /// Width of the side column.
 pub const SIDE_WIDTH: f32 = 320.0;
@@ -61,3 +63,5 @@ pub const PROGRESS_HEIGHT: f32 = 3.0;
 pub const ERROR_SHADE: f32 = 0.78;
 /// Darkness over the window while a folder is held over it.
 pub const DROP_SHADE: f32 = 0.6;
+/// Darkness over the map outside the render box while it is changed.
+pub const BOX_SHADE: f32 = 0.4;
