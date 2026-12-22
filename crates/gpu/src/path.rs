@@ -7,7 +7,7 @@
 use std::time::Instant;
 
 use crate::albedo::{CameraParams, GpuScene, build_pipeline};
-use crate::session::PathSession;
+use crate::session::{PathSession, WINDOW_TARGET_SECONDS};
 
 /// The path shader: the walk, then the path part.
 pub(crate) const PATH_WGSL: &str = concat!(
@@ -21,6 +21,9 @@ const TARGET_SECONDS: f64 = 0.15;
 
 /// No dispatch should run longer than this, in seconds (a driver may reset the device).
 const MAX_SECONDS: f64 = 2.0;
+
+/// The most bytes of the result copied in one submission beside a window.
+const PIECE_BYTES: u64 = 4 << 20;
 
 /// The light and the batch of a dispatch; matches `LightU` in `path.wgsl`.
 #[repr(C)]
@@ -180,4 +183,38 @@ pub fn render_path_watched(
         }
     }
     session.read().map(Some)
+}
+
+/// Like [`render_path_watched`] for a device that a window draws with too: every batch takes about
+/// [`WINDOW_TARGET_SECONDS`] and the result is read in small pieces. Also gives the longest
+/// submission and wait of the two, in seconds.
+pub fn render_path_paced(
+    scene: &GpuScene,
+    camera: &CameraParams,
+    settings: &trace::Settings,
+    path: &trace::PathSettings,
+    watch: &dyn trace::Watch,
+) -> Result<Option<(PathSums, f64)>, String> {
+    let [width, height] = camera.size;
+    if settings.samples == 0 {
+        return Err("samples must be at least 1".to_string());
+    }
+    let mut session = PathSession::new(scene, camera, path, settings.seed)?;
+    let pixels = u64::from(width) * u64::from(height);
+    let total = pixels * u64::from(settings.samples);
+    let mut longest: f64 = 0.0;
+    watch.progress(0, total);
+    loop {
+        if watch.cancelled() {
+            return Ok(None);
+        }
+        let Some(batch) = session.add_timed(WINDOW_TARGET_SECONDS, settings.samples)? else {
+            break;
+        };
+        longest = longest.max(batch.seconds);
+        // Whole samples only: a pass in progress does not count.
+        watch.progress(pixels * u64::from(session.samples()), total);
+    }
+    let (sums, read) = session.read_in_pieces(PIECE_BYTES)?;
+    Ok(Some((sums, longest.max(read))))
 }

@@ -21,6 +21,8 @@ mod map_png;
 mod map_tiles;
 mod picture;
 mod preview;
+mod queue;
+mod queue_files;
 mod render;
 mod scene_file;
 mod scene_path;
@@ -36,7 +38,8 @@ pub use map_tiles::{
 };
 pub use picture::{Picture, load_picture};
 pub use preview::Preview;
-pub use render::{Device, GpuStats, Mode, Outputs, PngDepth, RenderJob, RenderResult};
+pub use queue::{QueueHost, RenderId, RenderOrder, RenderQueue, RenderRow, RenderState};
+pub use render::{Device, GpuStats, Mode, Outputs, Pace, PngDepth, RenderJob, RenderResult};
 pub use scene_file::{
     Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneImage, SceneMode, SceneRender, Sun,
 };

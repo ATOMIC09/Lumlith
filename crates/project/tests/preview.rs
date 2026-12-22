@@ -65,6 +65,7 @@ fn job_bytes(
             depth: PngDepth::Eight,
             exr: None,
         },
+        pace: Default::default(),
     };
     let result = job.run(loaded, &JobState::default()).unwrap().unwrap();
     let _ = std::fs::remove_file(png);

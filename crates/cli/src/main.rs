@@ -1501,6 +1501,7 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
             depth: view.png_depth(),
             exr: opts.exr.clone(),
         },
+        pace: Default::default(),
     };
     let result = job
         .run(&loaded, &state)

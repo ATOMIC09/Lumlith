@@ -31,6 +31,19 @@ const STAGES: [Stage; 7] = [
     Stage::Drawing,
 ];
 
+/// Called after the state changed, on the thread that changed it.
+type Listener = Box<dyn Fn(&JobState) + Send + Sync>;
+
+/// The listener of a state, if it has one.
+#[derive(Default)]
+struct OnChange(Option<Listener>);
+
+impl std::fmt::Debug for OnChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "listened" } else { "none" })
+    }
+}
+
 /// The state of one job: the job sets it, any thread reads it and may cancel.
 #[derive(Debug, Default)]
 pub struct JobState {
@@ -38,9 +51,24 @@ pub struct JobState {
     done: AtomicU64,
     total: AtomicU64,
     cancel: AtomicBool,
+    on_change: OnChange,
 }
 
 impl JobState {
+    /// A state that calls `listener` after each new stage and progress report.
+    pub(crate) fn listened(listener: impl Fn(&JobState) + Send + Sync + 'static) -> JobState {
+        JobState {
+            on_change: OnChange(Some(Box::new(listener))),
+            ..JobState::default()
+        }
+    }
+
+    fn changed(&self) {
+        if let Some(listener) = &self.on_change.0 {
+            listener(self);
+        }
+    }
+
     /// The current stage.
     pub fn stage(&self) -> Stage {
         STAGES[usize::from(self.stage.load(Ordering::Relaxed))]
@@ -64,6 +92,7 @@ impl JobState {
         self.done.store(0, Ordering::Relaxed);
         self.total.store(0, Ordering::Relaxed);
         self.stage.store(stage as u8, Ordering::Relaxed);
+        self.changed();
     }
 }
 
@@ -72,6 +101,7 @@ impl trace::Watch for JobState {
         self.total.store(total, Ordering::Relaxed);
         // Reports may arrive out of order.
         self.done.fetch_max(done, Ordering::Relaxed);
+        self.changed();
     }
 
     fn cancelled(&self) -> bool {
