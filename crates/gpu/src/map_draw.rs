@@ -18,7 +18,7 @@ use crate::Gpu;
 const MAP_WGSL: &str = include_str!("shaders/map.wgsl");
 
 /// The largest buffer made for one band or one batch of regions.
-const BUFFER_LIMIT: u64 = 64 << 20;
+pub(crate) const BUFFER_LIMIT: u64 = 64 << 20;
 
 /// Regions in one batch (the size of the region table in the shader).
 const BATCH_REGIONS: usize = 64;
@@ -157,6 +157,21 @@ impl MapScene {
     /// The number of regions added.
     pub fn regions(&self) -> usize {
         self.regions.len()
+    }
+
+    /// The position of region `i`, in regions.
+    pub(crate) fn position(&self, i: usize) -> (i32, i32) {
+        (self.regions[i].x, self.regions[i].z)
+    }
+
+    /// True when every region has its height grid.
+    pub(crate) fn has_heights(&self) -> bool {
+        self.regions.iter().all(|r| !r.grid.is_empty())
+    }
+
+    /// True when the regions are tinted per column.
+    pub(crate) fn tinted(&self) -> bool {
+        self.tinted
     }
 
     /// The number of distinct looks the regions use.
@@ -353,22 +368,22 @@ impl MapScene {
 /// Shader parameters; matches `Params` in `map.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct Params {
-    area: [i32; 4],
-    size: [u32; 4],
-    mode: [u32; 4],
+pub(crate) struct Params {
+    pub(crate) area: [i32; 4],
+    pub(crate) size: [u32; 4],
+    pub(crate) mode: [u32; 4],
     /// Always 0; see `product` in the shader.
-    zero: [u32; 4],
+    pub(crate) zero: [u32; 4],
     /// x: 1 when the columns are tinted.
-    tint: [u32; 4],
+    pub(crate) tint: [u32; 4],
     /// The sun as f32, and 1 / p.
-    sun: [f32; 4],
+    pub(crate) sun: [f32; 4],
     /// The shadow ray (`map::shadow_ray`): ux, uz, rise, 1 when there is a shadow to test.
-    ray: [f32; 4],
+    pub(crate) ray: [f32; 4],
     /// Shading on, water depth on, the shadow's share of light (f32 bits).
-    shade: [u32; 4],
+    pub(crate) shade: [u32; 4],
     /// `map::water_colour_factor` of depth 1 to 8.
-    water: [f32; 8],
+    pub(crate) water: [f32; 8],
 }
 
 /// The sRGB curves as the CPU has them: `to_linear` of every byte, then the 255 thresholds (the
@@ -488,17 +503,17 @@ impl MapScene {
 }
 
 /// The uploaded columns and layers of some regions.
-struct Batch {
+pub(crate) struct Batch {
     /// The scene regions, by index.
     members: Vec<usize>,
-    regions: wgpu::Buffer,
-    cols: wgpu::Buffer,
-    layers: wgpu::Buffer,
-    heights: wgpu::Buffer,
+    pub(crate) regions: wgpu::Buffer,
+    pub(crate) cols: wgpu::Buffer,
+    pub(crate) layers: wgpu::Buffer,
+    pub(crate) heights: wgpu::Buffer,
 }
 
 /// A buffer of `size` bytes (at least 16).
-fn buffer(device: &wgpu::Device, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
+pub(crate) fn buffer(device: &wgpu::Device, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("map"),
         size: size.max(16),
@@ -507,9 +522,260 @@ fn buffer(device: &wgpu::Device, size: u64, usage: wgpu::BufferUsages) -> wgpu::
     })
 }
 
+/// A buffer with `words` in it, usable as `usage`.
+fn filled(gpu: &Gpu, words: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
+    let b = buffer(
+        &gpu.device,
+        words.len() as u64,
+        usage | wgpu::BufferUsages::COPY_DST,
+    );
+    if !words.is_empty() {
+        gpu.queue.write_buffer(&b, 0, words);
+    }
+    b
+}
+
+/// The look buffer of the scene at `p` texels a side, and its bytes of data.
+pub(crate) fn look_buffer(
+    gpu: &Gpu,
+    scene: &MapScene,
+    p: usize,
+) -> Result<(wgpu::Buffer, u64), String> {
+    let words = pack_looks(&scene.looks, p, scene.tinted)?;
+    let bytes = words.len() as u64 * 4;
+    if bytes > BUFFER_LIMIT {
+        return Err("the looks of the map are larger than the buffer limit".to_string());
+    }
+    let b = filled(
+        gpu,
+        bytemuck::cast_slice(&words),
+        wgpu::BufferUsages::STORAGE,
+    );
+    Ok((b, bytes))
+}
+
+/// The biome table of the scene.
+pub(crate) fn biome_buffer(gpu: &Gpu, scene: &MapScene) -> Result<wgpu::Buffer, String> {
+    Ok(filled(
+        gpu,
+        bytemuck::cast_slice(&scene.biome_table()?),
+        wgpu::BufferUsages::UNIFORM,
+    ))
+}
+
+/// The slope table of the scene (empty without shading).
+pub(crate) fn slope_buffer(
+    gpu: &Gpu,
+    scene: &MapScene,
+    shade: Option<&ShadeOptions>,
+) -> wgpu::Buffer {
+    let words = match shade {
+        Some(s) => scene.slope_table(s.sun),
+        None => vec![0],
+    };
+    filled(
+        gpu,
+        bytemuck::cast_slice(&words),
+        wgpu::BufferUsages::STORAGE,
+    )
+}
+
+/// The sRGB tables of the shader.
+pub(crate) fn table_buffer(gpu: &Gpu) -> wgpu::Buffer {
+    filled(
+        gpu,
+        bytemuck::cast_slice(&tables()),
+        wgpu::BufferUsages::UNIFORM,
+    )
+}
+
+/// Uploads the scene regions `members` (at most 64) with their region table.
+pub(crate) fn upload_batch(gpu: &Gpu, scene: &MapScene, members: &[usize]) -> Batch {
+    let device = &gpu.device;
+    let words = |len: fn(&Packed) -> usize| -> u64 {
+        members.iter().map(|&i| len(&scene.regions[i]) as u64).sum()
+    };
+    let storage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
+    let regions = buffer(
+        device,
+        1024,
+        wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    );
+    let cols = buffer(device, words(|r| r.cols.len()) * 4, storage);
+    let layers = buffer(device, words(|r| r.layers.len()) * 4, storage);
+    let heights = buffer(device, words(|r| r.grid.len()) * 4, storage);
+    let mut table = vec![[0i32; 4]; BATCH_REGIONS];
+    let (mut col_at, mut layer_at, mut height_at) = (0usize, 0usize, 0usize);
+    for (slot, &i) in members.iter().enumerate() {
+        let r = &scene.regions[i];
+        table[slot] = [r.x, r.z, col_at as i32, (layer_at / 2) as i32];
+        gpu.queue
+            .write_buffer(&cols, col_at as u64 * 4, bytemuck::cast_slice(&r.cols));
+        if !r.layers.is_empty() {
+            gpu.queue.write_buffer(
+                &layers,
+                layer_at as u64 * 4,
+                bytemuck::cast_slice(&r.layers),
+            );
+        }
+        if !r.grid.is_empty() {
+            gpu.queue.write_buffer(
+                &heights,
+                height_at as u64 * 4,
+                bytemuck::cast_slice(&r.grid),
+            );
+        }
+        height_at += r.grid.len();
+        col_at += r.cols.len();
+        layer_at += r.layers.len();
+    }
+    gpu.queue
+        .write_buffer(&regions, 0, bytemuck::cast_slice(&table));
+    Batch {
+        members: members.to_vec(),
+        regions,
+        cols,
+        layers,
+        heights,
+    }
+}
+
+/// The layout and the four passes of the map shader.
+pub(crate) struct Pipelines {
+    layout: wgpu::BindGroupLayout,
+    pub(crate) init: wgpu::ComputePipeline,
+    pub(crate) paint: wgpu::ComputePipeline,
+    pub(crate) accumulate: wgpu::ComputePipeline,
+    pub(crate) finish: wgpu::ComputePipeline,
+}
+
+impl Pipelines {
+    pub(crate) fn new(device: &wgpu::Device) -> Pipelines {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("map"),
+            source: wgpu::ShaderSource::Wgsl(MAP_WGSL.into()),
+        });
+        let entry = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let uniform = wgpu::BufferBindingType::Uniform;
+        let read = wgpu::BufferBindingType::Storage { read_only: true };
+        let write = wgpu::BufferBindingType::Storage { read_only: false };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("map"),
+            entries: &[
+                entry(0, uniform),
+                entry(1, uniform),
+                entry(2, uniform),
+                entry(3, read),
+                entry(4, read),
+                entry(5, read),
+                entry(6, write),
+                entry(7, write),
+                entry(8, read),
+                entry(9, read),
+                entry(10, uniform),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("map"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = |name: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(name),
+                layout: Some(&pipeline_layout),
+                module: &module,
+                entry_point: Some(name),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        Pipelines {
+            init: pipeline("init"),
+            paint: pipeline("paint"),
+            accumulate: pipeline("accumulate"),
+            finish: pipeline("finish"),
+            layout,
+        }
+    }
+
+    /// A bind group of `buffers`, in the order of the shader's bindings.
+    pub(crate) fn bind(
+        &self,
+        device: &wgpu::Device,
+        buffers: [&wgpu::Buffer; 11],
+    ) -> wgpu::BindGroup {
+        let entries: Vec<wgpu::BindGroupEntry<'_>> = buffers
+            .iter()
+            .zip(0..)
+            .map(|(b, binding)| wgpu::BindGroupEntry {
+                binding,
+                resource: b.as_entire_binding(),
+            })
+            .collect();
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("map"),
+            layout: &self.layout,
+            entries: &entries,
+        })
+    }
+}
+
+/// The parameters that do not depend on what is drawn where: `area` and `size` are zero.
+pub(crate) fn base_params(
+    n: usize,
+    p: usize,
+    empty: Empty,
+    shade: Option<&ShadeOptions>,
+    tinted: bool,
+) -> Params {
+    let empty_mode = match empty {
+        Empty::Sky => 0,
+        Empty::Black => 1,
+        Empty::Grey => 2,
+        Empty::Transparent => 3,
+    };
+    // What the shader needs of the sun, from the CPU's own f64 arithmetic.
+    let (sun, ray, shade) = match shade {
+        Some(s) => {
+            let r = map::shadow_ray(s.sun);
+            (
+                [s.sun[0] as f32, s.sun[1] as f32, s.sun[2] as f32],
+                [r.ux, r.uz, r.rise, f32::from(u8::from(r.active))],
+                [1, u32::from(s.water_depth), map::SHADOW.to_bits(), 0],
+            )
+        }
+        None => ([0.0; 3], [0.0; 4], [0; 4]),
+    };
+    let mut water = [0f32; 8];
+    for (d, w) in water.iter_mut().enumerate() {
+        *w = water_colour_factor(d as u32 + 1);
+    }
+    Params {
+        area: [0; 4],
+        size: [0; 4],
+        mode: [n as u32, p as u32, empty_mode, empty.colour()[0].into()],
+        zero: [0; 4],
+        tint: [u32::from(tinted), 0, 0, 0],
+        sun: [sun[0], sun[1], sun[2], 1.0 / p as f32],
+        ray,
+        shade,
+        water,
+    }
+}
+
 /// Groups `wanted` scene regions, in order, so that no batch has more than 64 regions or a buffer
 /// above the limit.
-fn batches(scene: &MapScene, wanted: &[usize]) -> Result<Vec<Vec<usize>>, String> {
+pub(crate) fn batches(scene: &MapScene, wanted: &[usize]) -> Result<Vec<Vec<usize>>, String> {
     let mut out: Vec<Vec<usize>> = Vec::new();
     // The bytes of the columns, layers and heights of the batch being filled.
     let mut used = [0u64; 3];
@@ -563,27 +829,14 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
     let rows = (max_pixels / width).max(1).min(height);
     let device = &gpu.device;
     let side = REGION_BLOCKS as i32;
-    if request.shade.is_some() && scene.regions.iter().any(|r| r.grid.is_empty()) {
+    if request.shade.is_some() && !scene.has_heights() {
         return Err("a shaded map needs the height grid of every region".to_string());
     }
 
     let mut upload = Duration::ZERO;
     let mut draw = Duration::ZERO;
     let started = Instant::now();
-    let look_words = pack_looks(&scene.looks, p, scene.tinted)?;
-    if look_words.len() as u64 * 4 > BUFFER_LIMIT {
-        return Err("the looks of the map are larger than the buffer limit".to_string());
-    }
-    let looks = buffer(
-        device,
-        look_words.len() as u64 * 4,
-        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-    );
-    if !look_words.is_empty() {
-        gpu.queue
-            .write_buffer(&looks, 0, bytemuck::cast_slice(&look_words));
-    }
-    let look_bytes = look_words.len() as u64 * 4;
+    let (looks, look_bytes) = look_buffer(gpu, scene, p)?;
     let tint_bytes: u64 = if scene.tinted {
         scene
             .regions
@@ -593,32 +846,9 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
     } else {
         0
     };
-    let biome_words = scene.biome_table()?;
-    let biome_buf = buffer(
-        device,
-        (BIOME_SLOTS * 32) as u64,
-        wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-    );
-    gpu.queue
-        .write_buffer(&biome_buf, 0, bytemuck::cast_slice(&biome_words));
-    let slope_words = match &request.shade {
-        Some(s) => scene.slope_table(s.sun),
-        None => vec![0],
-    };
-    let slopes = buffer(
-        device,
-        slope_words.len() as u64 * 4,
-        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-    );
-    gpu.queue
-        .write_buffer(&slopes, 0, bytemuck::cast_slice(&slope_words));
-    let table_buf = buffer(
-        device,
-        2048,
-        wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-    );
-    gpu.queue
-        .write_buffer(&table_buf, 0, bytemuck::cast_slice(&tables()));
+    let biome_buf = biome_buffer(gpu, scene)?;
+    let slopes = slope_buffer(gpu, scene, request.shade.as_ref());
+    let table_buf = table_buffer(gpu);
     let params_buf = buffer(
         device,
         std::mem::size_of::<Params>() as u64,
@@ -648,114 +878,33 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
     );
     let no_words = buffer(device, 16, wgpu::BufferUsages::STORAGE);
 
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("map"),
-        source: wgpu::ShaderSource::Wgsl(MAP_WGSL.into()),
-    });
-    let entry = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    };
-    let uniform = wgpu::BufferBindingType::Uniform;
-    let read = wgpu::BufferBindingType::Storage { read_only: true };
-    let write = wgpu::BufferBindingType::Storage { read_only: false };
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("map"),
-        entries: &[
-            entry(0, uniform),
-            entry(1, uniform),
-            entry(2, uniform),
-            entry(3, read),
-            entry(4, read),
-            entry(5, read),
-            entry(6, write),
-            entry(7, write),
-            entry(8, read),
-            entry(9, read),
-            entry(10, uniform),
-        ],
-    });
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("map"),
-        bind_group_layouts: &[Some(&layout)],
-        immediate_size: 0,
-    });
-    let pipeline = |name: &str| {
-        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some(name),
-            layout: Some(&pipeline_layout),
-            module: &module,
-            entry_point: Some(name),
-            compilation_options: Default::default(),
-            cache: None,
-        })
-    };
-    let (init, paint, accumulate, finish) = (
-        pipeline("init"),
-        pipeline("paint"),
-        pipeline("accumulate"),
-        pipeline("finish"),
-    );
+    let pipelines = Pipelines::new(device);
     let bind = |regions: &wgpu::Buffer,
                 cols: &wgpu::Buffer,
                 layers: &wgpu::Buffer,
                 heights: &wgpu::Buffer| {
-        fn res(binding: u32, b: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
-            wgpu::BindGroupEntry {
-                binding,
-                resource: b.as_entire_binding(),
-            }
-        }
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("map"),
-            layout: &layout,
-            entries: &[
-                res(0, &params_buf),
-                res(1, regions),
-                res(2, &table_buf),
-                res(3, cols),
-                res(4, layers),
-                res(5, &looks),
-                res(6, &sums),
-                res(7, &out),
-                res(8, heights),
-                res(9, &slopes),
-                res(10, &biome_buf),
+        pipelines.bind(
+            device,
+            [
+                &params_buf,
+                regions,
+                &table_buf,
+                cols,
+                layers,
+                &looks,
+                &sums,
+                &out,
+                heights,
+                &slopes,
+                &biome_buf,
             ],
-        })
+        )
     };
     let bare = bind(&no_regions, &no_words, &no_words, &no_words);
     upload += started.elapsed();
 
-    let empty_mode = match request.empty {
-        Empty::Sky => 0,
-        Empty::Black => 1,
-        Empty::Grey => 2,
-        Empty::Transparent => 3,
-    };
     let transparent = request.empty == Empty::Transparent;
-    // What the shader needs of the sun, from the CPU's own f64 arithmetic.
-    let (sun, ray, shade) = match &request.shade {
-        Some(s) => {
-            let r = map::shadow_ray(s.sun);
-            (
-                [s.sun[0] as f32, s.sun[1] as f32, s.sun[2] as f32],
-                [r.ux, r.uz, r.rise, f32::from(u8::from(r.active))],
-                [1, u32::from(s.water_depth), map::SHADOW.to_bits(), 0],
-            )
-        }
-        None => ([0.0; 3], [0.0; 4], [0; 4]),
-    };
-    let mut water = [0f32; 8];
-    for (d, w) in water.iter_mut().enumerate() {
-        *w = water_colour_factor(d as u32 + 1);
-    }
+    let base = base_params(n, p, request.empty, request.shade.as_ref(), scene.tinted);
     let mut rgb = Vec::with_capacity(width * height * 3);
     let mut alpha = Vec::new();
     if transparent {
@@ -769,18 +918,7 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
         let params = |count: usize| Params {
             area: request.area,
             size: [width as u32, band as u32, row0 as u32, count as u32],
-            mode: [
-                n as u32,
-                p as u32,
-                empty_mode,
-                request.empty.colour()[0].into(),
-            ],
-            zero: [0; 4],
-            tint: [u32::from(scene.tinted), 0, 0, 0],
-            sun: [sun[0], sun[1], sun[2], 1.0 / p as f32],
-            ray,
-            shade,
-            water,
+            ..base
         };
         let groups = (width.div_ceil(8) as u32, band.div_ceil(8) as u32);
         let run = |pipeline: &wgpu::ComputePipeline, group: &wgpu::BindGroup| {
@@ -795,7 +933,7 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
         };
         gpu.queue
             .write_buffer(&params_buf, 0, bytemuck::bytes_of(&params(0)));
-        run(&init, &bare);
+        run(&pipelines.init, &bare);
         // The rows of the area's blocks this band covers.
         let (first, last) = if n > 1 {
             (row0 * n, ((row0 + band) * n).min(bh))
@@ -819,64 +957,7 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
             if kept.as_ref().is_none_or(|b| b.members != members) {
                 // The previous batch is released first.
                 drop(kept.take());
-                let cols_len: usize = members.iter().map(|&i| scene.regions[i].cols.len()).sum();
-                let layers_len: usize =
-                    members.iter().map(|&i| scene.regions[i].layers.len()).sum();
-                let regions_buf = buffer(
-                    device,
-                    1024,
-                    wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                );
-                let cols = buffer(
-                    device,
-                    cols_len as u64 * 4,
-                    wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                );
-                let layers = buffer(
-                    device,
-                    layers_len as u64 * 4,
-                    wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                );
-                let heights_len: usize = members.iter().map(|&i| scene.regions[i].grid.len()).sum();
-                let heights = buffer(
-                    device,
-                    heights_len as u64 * 4,
-                    wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                );
-                let mut table = vec![[0i32; 4]; BATCH_REGIONS];
-                let (mut col_at, mut layer_at, mut height_at) = (0usize, 0usize, 0usize);
-                for (slot, &i) in members.iter().enumerate() {
-                    let r = &scene.regions[i];
-                    table[slot] = [r.x, r.z, col_at as i32, (layer_at / 2) as i32];
-                    gpu.queue
-                        .write_buffer(&cols, col_at as u64 * 4, bytemuck::cast_slice(&r.cols));
-                    if !r.layers.is_empty() {
-                        gpu.queue.write_buffer(
-                            &layers,
-                            layer_at as u64 * 4,
-                            bytemuck::cast_slice(&r.layers),
-                        );
-                    }
-                    if !r.grid.is_empty() {
-                        gpu.queue.write_buffer(
-                            &heights,
-                            height_at as u64 * 4,
-                            bytemuck::cast_slice(&r.grid),
-                        );
-                    }
-                    height_at += r.grid.len();
-                    col_at += r.cols.len();
-                    layer_at += r.layers.len();
-                }
-                gpu.queue
-                    .write_buffer(&regions_buf, 0, bytemuck::cast_slice(&table));
-                kept = Some(Batch {
-                    members: members.clone(),
-                    regions: regions_buf,
-                    cols,
-                    layers,
-                    heights,
-                });
+                kept = Some(upload_batch(gpu, scene, &members));
             }
             upload += started.elapsed();
             let started = Instant::now();
@@ -884,7 +965,14 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
             let group = bind(&b.regions, &b.cols, &b.layers, &b.heights);
             gpu.queue
                 .write_buffer(&params_buf, 0, bytemuck::bytes_of(&params(members.len())));
-            run(if n > 1 { &accumulate } else { &paint }, &group);
+            run(
+                if n > 1 {
+                    &pipelines.accumulate
+                } else {
+                    &pipelines.paint
+                },
+                &group,
+            );
             device
                 .poll(wgpu::PollType::wait_indefinitely())
                 .map_err(|e| format!("GPU wait failed: {e}"))?;
@@ -894,7 +982,7 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
         gpu.queue
             .write_buffer(&params_buf, 0, bytemuck::bytes_of(&params(0)));
         if n > 1 {
-            run(&finish, &bare);
+            run(&pipelines.finish, &bare);
         }
         let bytes = (width * band * 4) as u64;
         let mut encoder = device.create_command_encoder(&Default::default());

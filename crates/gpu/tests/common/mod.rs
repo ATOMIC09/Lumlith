@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+pub mod maps;
+
 use blocks::atlas::{Atlas, AtlasBuilder};
 use blocks::surface::{ColumnTint, ColumnTints, TintColours};
 use blocks::{

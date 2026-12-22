@@ -12,6 +12,7 @@ mod scan;
 mod shade;
 mod store;
 mod table;
+mod tile;
 mod tint_grid;
 
 pub use biome_map::{BiomeCanvas, biome_colour};
@@ -35,6 +36,7 @@ pub use shade::{
     height_step, region_heights, shadow_ray, slope_factor, water_colour_factor, water_texel,
 };
 pub use table::{Class, ClassTable, Look};
+pub use tile::{MapLevel, TILE_PIXELS, TileKey};
 pub use tint_grid::{TINT_HALO, TINT_SIDE, region_biome_ids, region_tints};
 
 /// Block columns along one side of a region.

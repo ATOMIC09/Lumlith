@@ -1,116 +1,11 @@
 //! The GPU map against the CPU canvas on small synthetic regions, with empty and missing
 //! columns.
 
-use std::sync::Arc;
+mod common;
 
-use blocks::Context;
-use map::{
-    Canvas, Class, Empty, Layer, Look, NO_BIOME, PaletteEntry, REGION_COLUMNS, RegionColumns,
-};
-use trace::IconLevel;
-use world::{BlockState, RegionPos};
-
-fn open_gpu() -> Option<gpu::Gpu> {
-    match gpu::Gpu::open(None) {
-        Ok(g) => Some(g),
-        Err(e) if e.contains("no GPU adapter") => {
-            eprintln!("skipped: {e}");
-            None
-        }
-        Err(e) => panic!("{e}"),
-    }
-}
-
-/// A small deterministic generator.
-struct Lcg(u64);
-
-impl Lcg {
-    fn next(&mut self) -> u32 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (self.0 >> 33) as u32
-    }
-
-    fn unit(&mut self) -> f32 {
-        (self.next() % 10_000) as f32 / 10_000.0
-    }
-}
-
-/// A look with random texels at every level; some are opaque, some see through.
-fn look(rng: &mut Lcg, opaque: bool) -> Arc<Look> {
-    let levels = [16usize, 8, 4, 2, 1]
-        .iter()
-        .map(|&size| {
-            let mut acc = Vec::new();
-            let mut left = Vec::new();
-            for _ in 0..size * size {
-                let l = if opaque { 0.0 } else { rng.unit() * 0.9 };
-                let cover = 1.0 - l;
-                acc.push([
-                    rng.unit() * 255.0 * cover,
-                    rng.unit() * 255.0 * cover,
-                    rng.unit() * 255.0 * cover,
-                ]);
-                left.push(l);
-            }
-            IconLevel { size, acc, left }
-        })
-        .collect();
-    Arc::new(Look {
-        levels,
-        fallback: false,
-        tilted: false,
-        top: 1.0,
-        cover: 1.0,
-        water: false,
-        split: Vec::new(),
-    })
-}
-
-/// A region whose columns have 0 to 3 layers of 5 looks; a few columns and one 16 x 16 block of
-/// columns are missing.
-fn region(rng: &mut Lcg, x: i32, z: i32) -> (RegionColumns, Vec<Arc<Look>>) {
-    let looks: Vec<Arc<Look>> = (0..5).map(|i| look(rng, i % 2 == 0)).collect();
-    let palette = (0..5)
-        .map(|i| PaletteEntry {
-            layer0: BlockState::new(format!("minecraft:test{i}"), vec![]),
-            layer1: None,
-            ctx: Context::default(),
-            class: Class::Floor,
-        })
-        .collect();
-    let mut counts = vec![0u8; REGION_COLUMNS];
-    let mut missing = vec![false; REGION_COLUMNS];
-    let mut layers = Vec::new();
-    for i in 0..REGION_COLUMNS {
-        let (cx, cz) = (i % 512, i / 512);
-        if (cx / 16 + cz / 16) % 7 == 3 || rng.next().is_multiple_of(50) {
-            missing[i] = true;
-        } else {
-            let n = (rng.next() % 4) as u8;
-            counts[i] = n;
-            for k in 0..n {
-                layers.push(Layer {
-                    palette: rng.next() % 5,
-                    y: 70 - i32::from(k) * 3,
-                });
-            }
-        }
-    }
-    let columns = RegionColumns::from_parts(
-        RegionPos { x, z },
-        palette,
-        counts,
-        missing,
-        layers,
-        vec![NO_BIOME; REGION_COLUMNS],
-        Default::default(),
-    )
-    .expect("a valid region");
-    (columns, looks)
-}
+use common::maps::{Lcg, open_gpu, region, shaded_region, sun};
+use map::{Canvas, Empty};
+use world::RegionPos;
 
 fn check(area: [i32; 4], n: usize, p: usize, empty: Empty) {
     let _guard = gpu::test_lock();
@@ -203,116 +98,6 @@ fn textured_map_p16_matches() {
     check([505, 505, 525, 520], 1, 16, Empty::Sky);
 }
 
-/// A look for the shaded tests: `top` is the height of the icon's surface, `left` the share of
-/// light each texel lets through, `water` marks water.
-fn shaded_look(rng: &mut Lcg, top: f32, left: f32, water: bool) -> Arc<Look> {
-    let levels = [16usize, 8, 4, 2, 1]
-        .iter()
-        .map(|&size| {
-            let mut acc = Vec::new();
-            let mut lefts = Vec::new();
-            for _ in 0..size * size {
-                // Dark texels too: their bytes sit near the ties of the sRGB rounding.
-                let c = [rng.unit() * 40.0, rng.unit() * 255.0, rng.unit() * 255.0];
-                acc.push(c.map(|v| v * (1.0 - left)));
-                lefts.push(left);
-            }
-            IconLevel {
-                size,
-                acc,
-                left: lefts,
-            }
-        })
-        .collect();
-    Arc::new(Look {
-        levels,
-        fallback: false,
-        tilted: false,
-        top,
-        cover: if water { 0.6 } else { 1.0 },
-        water,
-        split: Vec::new(),
-    })
-}
-
-/// The terrain height at a world column: steps of 1 and 2, a tower that crosses nothing but
-/// casts a shadow over the border of regions (0, 0) and (1, 0), and a long wall on the border.
-fn terrain(wx: i32, wz: i32) -> i32 {
-    if (503..508).contains(&wx) && (98..103).contains(&wz) {
-        return 80;
-    }
-    if (508..512).contains(&wx) && (110..112).contains(&wz) {
-        return 72;
-    }
-    60 + (wx.div_euclid(5) + 2 * wz.div_euclid(7)).rem_euclid(4)
-}
-
-/// A region of the shaded tests: columns of terrain, with water of depth 1 to 10 on part of it
-/// (a water layer over a floor), water with no layer under it, a few missing columns.
-fn shaded_region(rng: &mut Lcg, x: i32, z: i32) -> (RegionColumns, Vec<Arc<Look>>) {
-    let looks = vec![
-        shaded_look(rng, 1.0, 0.0, false),
-        shaded_look(rng, 0.5, 0.0, false),
-        shaded_look(rng, 0.875, 0.5, true),
-        shaded_look(rng, 0.0625, 0.0, false),
-    ];
-    let palette = (0..4)
-        .map(|i| PaletteEntry {
-            layer0: BlockState::new(format!("minecraft:shaded{i}"), vec![]),
-            layer1: None,
-            ctx: Context::default(),
-            class: Class::Floor,
-        })
-        .collect();
-    let mut counts = vec![0u8; REGION_COLUMNS];
-    let mut missing = vec![false; REGION_COLUMNS];
-    let mut layers = Vec::new();
-    for i in 0..REGION_COLUMNS {
-        let (wx, wz) = (x * 512 + (i % 512) as i32, z * 512 + (i / 512) as i32);
-        if rng.next().is_multiple_of(400) {
-            missing[i] = true;
-            continue;
-        }
-        let h = terrain(wx, wz);
-        let floor = (rng.next() % 2) * 3;
-        if (wx.div_euclid(16) + wz.div_euclid(16)).rem_euclid(3) == 0 {
-            // Water: depth cycles 1 to 10; some columns have no floor, so the water is the last layer.
-            let depth = (wx + wz).rem_euclid(10) + 1;
-            layers.push(Layer { palette: 2, y: h });
-            if (wx / 3 + wz / 5).rem_euclid(7) != 0 {
-                layers.push(Layer {
-                    palette: floor,
-                    y: h - depth,
-                });
-                counts[i] = 2;
-            } else {
-                counts[i] = 1;
-            }
-        } else {
-            layers.push(Layer {
-                palette: if (wx + wz).rem_euclid(11) == 0 {
-                    1
-                } else {
-                    floor
-                },
-                y: h,
-            });
-            counts[i] = 1;
-        }
-    }
-    let columns = RegionColumns::from_parts(
-        RegionPos { x, z },
-        palette,
-        counts,
-        missing,
-        layers,
-        vec![NO_BIOME; REGION_COLUMNS],
-        Default::default(),
-    )
-    .expect("a valid region");
-    (columns, looks)
-}
-
 /// The GPU's shaded map against the CPU canvas painted the same way.
 fn check_shaded(area: [i32; 4], n: usize, p: usize, shade: map::ShadeOptions) {
     let _guard = gpu::test_lock();
@@ -400,13 +185,6 @@ fn check_shaded(area: [i32; 4], n: usize, p: usize, shade: map::ShadeOptions) {
         c.finish_alpha().0
     };
     assert_ne!(plain, cpu_rgb, "n {n} p {p}: shading changed nothing");
-}
-
-fn sun(azimuth: f64, altitude: f64, water_depth: bool) -> map::ShadeOptions {
-    map::ShadeOptions {
-        sun: trace::sun_at_angles(azimuth, altitude),
-        water_depth,
-    }
 }
 
 #[test]

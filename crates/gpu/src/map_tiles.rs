@@ -1,0 +1,320 @@
+//! The 2D map as tiles that stay on the GPU: a region is uploaded once and painted into the tile
+//! textures of its place, with the passes of `draw_map`.
+
+use std::sync::Mutex;
+use std::time::Instant;
+
+use map::{Empty, MapLevel, ShadeOptions, TILE_PIXELS, TileKey};
+
+use crate::Gpu;
+use crate::map_draw::{
+    Batch, MapScene, Params, Pipelines, base_params, batches, biome_buffer, buffer, look_buffer,
+    slope_buffer, table_buffer, upload_batch,
+};
+
+/// The narrowest area drawn: a copy to a texture needs rows of a multiple of 256 bytes.
+const MIN_DRAWN_WIDTH: usize = 64;
+
+/// The bytes of a tile's row and of the whole tile.
+const TILE_ROW: usize = TILE_PIXELS * 4;
+const TILE_BYTES: u64 = (TILE_ROW * TILE_PIXELS) as u64;
+
+/// One region on the GPU, for the painter that uploaded it.
+pub struct MapRegion {
+    position: (i32, i32),
+    pixels_per_block: usize,
+    tinted: bool,
+    batch: Batch,
+    looks: wgpu::Buffer,
+    slopes: wgpu::Buffer,
+    biomes: wgpu::Buffer,
+}
+
+impl MapRegion {
+    /// The region's position (x, z) in regions.
+    pub fn position(&self) -> (i32, i32) {
+        self.position
+    }
+
+    /// The bytes of the region's buffers on the GPU.
+    pub fn bytes(&self) -> u64 {
+        [
+            &self.batch.regions,
+            &self.batch.cols,
+            &self.batch.layers,
+            &self.batch.heights,
+            &self.looks,
+            &self.slopes,
+            &self.biomes,
+        ]
+        .iter()
+        .map(|b| b.size())
+        .sum()
+    }
+}
+
+/// The texture of one tile.
+pub struct MapTile {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+impl MapTile {
+    /// The `Rgba8Unorm` texture, [`TILE_PIXELS`] a side.
+    pub fn texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+
+    /// A view of the whole texture.
+    pub fn view(&self) -> &wgpu::TextureView {
+        &self.view
+    }
+}
+
+/// Paints regions into tiles with one shading and one empty colour.
+pub struct MapPainter {
+    gpu: Gpu,
+    shade: Option<ShadeOptions>,
+    empty: Empty,
+    pipelines: Pipelines,
+    params: wgpu::Buffer,
+    tables: wgpu::Buffer,
+    sums: wgpu::Buffer,
+    out: wgpu::Buffer,
+    /// Held while painting: all paints share the parameters and work buffers.
+    busy: Mutex<()>,
+}
+
+impl MapPainter {
+    /// A painter on `gpu`; `shade` and `empty` mean what they do in `MapRequest`.
+    pub fn new(gpu: &Gpu, shade: Option<ShadeOptions>, empty: Empty) -> MapPainter {
+        let device = &gpu.device;
+        // Sums are used above one block per pixel only, where a region is half a tile at most.
+        let sums_pixels = (TILE_PIXELS / 2) * (TILE_PIXELS / 2);
+        MapPainter {
+            shade,
+            empty,
+            pipelines: Pipelines::new(device),
+            params: buffer(
+                device,
+                std::mem::size_of::<Params>() as u64,
+                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            ),
+            tables: table_buffer(gpu),
+            sums: buffer(device, sums_pixels as u64 * 16, wgpu::BufferUsages::STORAGE),
+            out: buffer(
+                device,
+                TILE_BYTES,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            ),
+            busy: Mutex::new(()),
+            gpu: Gpu {
+                adapter: gpu.adapter.clone(),
+                device: device.clone(),
+                queue: gpu.queue.clone(),
+            },
+        }
+    }
+
+    /// Uploads a scene of exactly one region, with the looks at the texel size of `level`.
+    pub fn upload(&self, scene: &MapScene, level: MapLevel) -> Result<MapRegion, String> {
+        if scene.regions() != 1 {
+            return Err(format!(
+                "a map region is uploaded from a scene of one region, not {}",
+                scene.regions()
+            ));
+        }
+        if self.shade.is_some() && !scene.has_heights() {
+            return Err("a shaded map needs the height grid of every region".to_string());
+        }
+        // Checks the region against the buffer limit.
+        batches(scene, &[0])?;
+        let pixels_per_block = level.pixels_per_block();
+        let (looks, _) = look_buffer(&self.gpu, scene, pixels_per_block)?;
+        let biomes = biome_buffer(&self.gpu, scene)?;
+        Ok(MapRegion {
+            position: scene.position(0),
+            pixels_per_block,
+            tinted: scene.tinted(),
+            batch: upload_batch(&self.gpu, scene, &[0]),
+            looks,
+            slopes: slope_buffer(&self.gpu, scene, self.shade.as_ref()),
+            biomes,
+        })
+    }
+
+    /// A new tile, transparent everywhere.
+    pub fn new_tile(&self) -> MapTile {
+        // wgpu clears a new texture to zero.
+        let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("map tile"),
+            size: extent(TILE_PIXELS, TILE_PIXELS),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        MapTile { texture, view }
+    }
+
+    /// Draws the region's part of the tile `key` into `tile`, leaving its other pixels, and waits
+    /// for it; returns the seconds taken.
+    pub fn paint(&self, region: &MapRegion, key: TileKey, tile: &MapTile) -> Result<f64, String> {
+        let (n, p) = (key.level.blocks_per_pixel(), key.level.pixels_per_block());
+        if p != region.pixels_per_block {
+            return Err(format!(
+                "the region was uploaded for {} pixels per block, not {p}",
+                region.pixels_per_block
+            ));
+        }
+        let (rx, rz) = region.position;
+        if !key.regions().iter().any(|r| (r.x, r.z) == (rx, rz)) {
+            return Err(format!("region ({rx}, {rz}) is not in the tile"));
+        }
+        // The area drawn, its size in pixels, the size copied and where it goes in the tile.
+        let (area, drawn, copied, at) = if p > 1 {
+            // The tile lies inside the region.
+            let whole = (TILE_PIXELS, TILE_PIXELS);
+            (key.area(), whole, whole, (0, 0))
+        } else {
+            let side = map::REGION_BLOCKS as i32;
+            let (x0, z0) = (rx * side, rz * side);
+            let part = map::REGION_BLOCKS / n;
+            let width = part.max(MIN_DRAWN_WIDTH);
+            let [tx, tz, ..] = key.area();
+            (
+                [x0, z0, x0 + (width * n) as i32, z0 + side],
+                (width, part),
+                (part, part),
+                ((x0 - tx) as usize / n, (z0 - tz) as usize / n),
+            )
+        };
+
+        let _busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        let started = Instant::now();
+        let device = &self.gpu.device;
+        let params = Params {
+            area,
+            size: [drawn.0 as u32, drawn.1 as u32, 0, 1],
+            ..base_params(n, p, self.empty, self.shade.as_ref(), region.tinted)
+        };
+        self.gpu
+            .queue
+            .write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+        let group = self.pipelines.bind(
+            device,
+            [
+                &self.params,
+                &region.batch.regions,
+                &self.tables,
+                &region.batch.cols,
+                &region.batch.layers,
+                &region.looks,
+                &self.sums,
+                &self.out,
+                &region.batch.heights,
+                &region.slopes,
+                &region.biomes,
+            ],
+        );
+        let groups = (drawn.0.div_ceil(8) as u32, drawn.1.div_ceil(8) as u32);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_bind_group(0, &group, &[]);
+            let pl = &self.pipelines;
+            let passes: &[&wgpu::ComputePipeline] = if n > 1 {
+                &[&pl.init, &pl.accumulate, &pl.finish]
+            } else {
+                &[&pl.init, &pl.paint]
+            };
+            for pipeline in passes {
+                pass.set_pipeline(pipeline);
+                pass.dispatch_workgroups(groups.0, groups.1, 1);
+            }
+        }
+        encoder.copy_buffer_to_texture(
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.out,
+                layout: rows(drawn.0 * 4),
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &tile.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: at.0 as u32,
+                    y: at.1 as u32,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            extent(copied.0, copied.1),
+        );
+        let submission = self.gpu.queue.submit([encoder.finish()]);
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: None,
+            })
+            .map_err(|e| format!("GPU wait failed: {e}"))?;
+        Ok(started.elapsed().as_secs_f64())
+    }
+
+    /// The RGBA bytes of a tile, row by row, for checks.
+    pub fn read_tile(&self, tile: &MapTile) -> Result<Vec<u8>, String> {
+        let device = &self.gpu.device;
+        let readback = buffer(
+            device,
+            TILE_BYTES,
+            wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        );
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            tile.texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: rows(TILE_ROW),
+            },
+            extent(TILE_PIXELS, TILE_PIXELS),
+        );
+        self.gpu.queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| format!("GPU wait failed: {e}"))?;
+        rx.recv()
+            .map_err(|_| "the read-back callback never ran".to_string())?
+            .map_err(|e| format!("cannot map the read-back buffer: {e}"))?;
+        let view = readback
+            .slice(..)
+            .get_mapped_range()
+            .map_err(|e| e.to_string())?;
+        Ok(view.to_vec())
+    }
+}
+
+/// The size of a 2D copy.
+fn extent(width: usize, height: usize) -> wgpu::Extent3d {
+    wgpu::Extent3d {
+        width: width as u32,
+        height: height as u32,
+        depth_or_array_layers: 1,
+    }
+}
+
+/// The layout of an image in a buffer with rows of `bytes_per_row` bytes.
+fn rows(bytes_per_row: usize) -> wgpu::TexelCopyBufferLayout {
+    wgpu::TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(bytes_per_row as u32),
+        rows_per_image: None,
+    }
+}
