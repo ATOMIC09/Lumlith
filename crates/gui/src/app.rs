@@ -414,8 +414,10 @@ impl App {
             // To tell when it is over.
             ctx.request_repaint_after(left);
         }
+        // A held key or button sends nothing more, but still counts: the camera may be flying.
+        let held = ctx.input(|i| !i.keys_down.is_empty() || i.pointer.any_down());
         let loading = self.map.as_ref().is_some_and(MapScreen::loading);
-        self.renders.set_in_use(left.is_some() || loading);
+        self.renders.set_in_use(left.is_some() || held || loading);
     }
 
     /// Hides the window, goes on with the script and closes when it has ended.
