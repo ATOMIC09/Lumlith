@@ -14,12 +14,16 @@ use trace::Image;
 
 use crate::flatmap::{check_options, fnv, job_error};
 
+/// The painting time of one step.
+const PAINT_FOR: Duration = Duration::from_millis(50);
+
 /// The joined tiles, cropped to the area, and what they took.
 struct Drawn {
     image: Image,
     alpha: Vec<u8>,
     without_regions: usize,
     longest_step: Duration,
+    first_paint: Duration,
     first_tile: Duration,
     all_tiles: Duration,
     stats: TileStats,
@@ -72,14 +76,18 @@ fn draw(
     };
     let mut without_regions = 0;
     let mut longest_step = Duration::ZERO;
+    let mut first_paint = None;
     let mut first_tile = None;
     let mut all_tiles = Duration::ZERO;
     for group in keys.chunks(TILE_CACHE) {
         let started = Instant::now();
         loop {
             let step = Instant::now();
-            let more = tiles.step(group)?;
+            let done = tiles.step(group, PAINT_FOR)?;
             longest_step = longest_step.max(step.elapsed());
+            if first_paint.is_none() && !done.painted.is_empty() {
+                first_paint = Some(all_tiles + started.elapsed());
+            }
             if first_tile.is_none()
                 && group
                     .iter()
@@ -87,7 +95,7 @@ fn draw(
             {
                 first_tile = Some(all_tiles + started.elapsed());
             }
-            if !more {
+            if done.missing == 0 {
                 break;
             }
         }
@@ -110,6 +118,7 @@ fn draw(
         alpha,
         without_regions,
         longest_step,
+        first_paint: first_paint.unwrap_or(all_tiles),
         first_tile: first_tile.unwrap_or(all_tiles),
         all_tiles,
         stats: tiles.stats(),
@@ -197,6 +206,7 @@ pub fn run(
     writeln!(text, "upload_ms  {:.1}", ms(s.upload)).unwrap();
     writeln!(text, "paint_ms  {:.1}", ms(s.paint)).unwrap();
     writeln!(text, "longest_paint_ms  {:.1}", ms(s.longest_paint)).unwrap();
+    writeln!(text, "first_paint_ms  {:.1}", ms(drawn.first_paint)).unwrap();
     writeln!(text, "first_tile_ms  {:.1}", ms(drawn.first_tile)).unwrap();
     writeln!(text, "all_tiles_ms  {:.1}", ms(drawn.all_tiles)).unwrap();
     writeln!(

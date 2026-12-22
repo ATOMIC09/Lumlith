@@ -27,7 +27,9 @@ pub use job::{JobState, Stage};
 pub use loaded::LoadedScene;
 pub use map_job::{MapDrawing, MapGpuStats, MapJob, MapShade, scan_start, write_map_png};
 pub use map_models::{BedrockMap, WorldBiomes};
-pub use map_tiles::{MapTiles, TILE_CACHE, Tile, TileSettings, TileStats, with_map_tiles};
+pub use map_tiles::{
+    MapTiles, NO_TOP, Step, TILE_CACHE, Tile, TileSettings, TileStats, with_map_tiles,
+};
 pub use picture::{Picture, load_picture};
 pub use render::{Device, GpuStats, Mode, Outputs, PngDepth, RenderJob, RenderResult};
 pub use scene_file::{

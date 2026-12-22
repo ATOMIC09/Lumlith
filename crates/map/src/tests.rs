@@ -1029,10 +1029,15 @@ fn drain(
     let mut rounds = 0;
     while !left.is_empty() {
         let scanned = store.stats().scanned;
-        let ready = store.advance(&left).unwrap();
+        let round = store.advance(&left).unwrap();
         assert!(store.stats().scanned <= scanned + 1, "one scan per round");
         assert!(store.held() <= 64);
-        for r in ready {
+        if let Some(r) = round.draft {
+            assert!(left.contains(&r) && !round.ready.contains(&r), "{r:?}");
+            assert!(!store.visit(r, &mut |_, _| panic!("a draft is not ready")));
+            assert!(store.visit_draft(r, &mut |l, _| assert_eq!(l.columns.region, r)));
+        }
+        for r in round.ready {
             let visited = store.visit(r, &mut |l, _| assert!(seen(l) == expected[&r], "{r:?}"));
             assert!(visited);
             left.retain(|&w| w != r);
@@ -1112,8 +1117,27 @@ fn a_store_gives_what_the_loader_gives() {
         .unwrap();
         assert!(store.exists(at(0, 0)) && !store.exists(at(-1, 0)));
         // Regions that do not exist are left out.
-        assert!(store.advance(&[at(-1, 0)]).unwrap().is_empty());
+        assert_eq!(
+            store.advance(&[at(-1, 0)]).unwrap(),
+            crate::Round::default()
+        );
         let wanted: Vec<_> = expected.keys().copied().collect();
+        // Cold: with neighbours to wait for, the first region comes as a draft.
+        let first = store.advance(&wanted).unwrap();
+        if shaded || tinted {
+            assert_eq!((first.ready, first.draft), (vec![], Some(wanted[0])));
+        } else {
+            assert_eq!((first.ready, first.draft), (vec![wanted[0]], None));
+        }
+        // While a region is ready, nothing more is scanned.
+        let mut round = store.advance(&wanted).unwrap();
+        while round.ready.is_empty() {
+            round = store.advance(&wanted).unwrap();
+        }
+        let scanned = store.stats().scanned;
+        let again = store.advance(&wanted).unwrap();
+        assert_eq!((again.ready, again.draft), (round.ready, None));
+        assert_eq!(store.stats().scanned, scanned);
         drain(&mut store, &wanted, &expected);
         // Again from the start, after regions were dropped.
         drain(&mut store, &wanted[..6], &expected);

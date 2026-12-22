@@ -1,14 +1,18 @@
 //! Map tiles on the synthetic world (needs `CHUNKRAY_PACKS`).
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use bedrock::tints::BiomeTints;
 use map::{MapLevel, TILE_PIXELS, TileKey};
 use project::{
-    Device, Folders, JobState, MapJob, MapShade, MapTiles, OpenWorld, Packs, TILE_CACHE, Tile,
-    TileSettings, scan_start, with_map_tiles,
+    Device, Folders, JobState, MapJob, MapShade, MapTiles, NO_TOP, OpenWorld, Packs, Step,
+    TILE_CACHE, Tile, TileSettings, scan_start, with_map_tiles,
 };
-use world::Dimension;
+use world::{Dimension, RegionPos};
+
+/// A painting time that does not stop a step.
+const ALL: Duration = Duration::MAX;
 
 /// The synthetic world with the game's packs and tints.
 struct Setup {
@@ -95,7 +99,7 @@ fn four(blocks_per_pixel: usize, pixels_per_block: usize) -> Vec<TileKey> {
 /// Steps until the tiles are finished.
 fn finish(tiles: &mut MapTiles<'_>, wanted: &[TileKey]) {
     let mut steps = 0;
-    while tiles.step(wanted).unwrap() {
+    while tiles.step(wanted, ALL).unwrap().missing > 0 {
         steps += 1;
         assert!(steps < 100, "no progress");
     }
@@ -183,15 +187,17 @@ fn a_view_may_change_between_steps() {
         &setup.settings(),
         |tiles| {
             // One scan per step, so one step does not finish the first view.
-            assert!(tiles.step(&first).unwrap());
+            assert!(tiles.step(&first, ALL).unwrap().missing > 0);
+            assert!(!matches!(tiles.tile(first[0]), Tile::Waiting));
             finish(tiles, &second);
             assert!(joined(tiles, &second) == expected_second);
             finish(tiles, &first);
             assert!(joined(tiles, &first) == expected_first);
 
             let done = tiles.stats();
-            assert!(!tiles.step(&first).unwrap());
-            assert!(!tiles.step(&second).unwrap());
+            let nothing = Step::default();
+            assert_eq!(tiles.step(&first, ALL).unwrap(), nothing);
+            assert_eq!(tiles.step(&second, ALL).unwrap(), nothing);
             let after = tiles.stats();
             assert_eq!(
                 (after.read, after.scanned, after.uploaded, after.painted),
@@ -229,12 +235,72 @@ fn empty_tiles_have_no_texture_and_old_tiles_are_dropped() {
             assert!(matches!(tiles.tile(near), Tile::Waiting));
             finish(tiles, &[near]);
             assert!(matches!(tiles.tile(near), Tile::Finished(Some(_))));
-            assert!(!tiles.step(&far[1..]).unwrap());
+            assert_eq!(tiles.step(&far[1..], ALL).unwrap().missing, 0);
             assert!(matches!(tiles.tile(far[1]), Tile::Finished(None)));
             // 256 tiles are kept: the near one is still one of them.
             assert!(matches!(tiles.tile(near), Tile::Finished(Some(_))));
-            assert!(!tiles.step(&far[..1]).unwrap());
+            assert_eq!(tiles.step(&far[..1], ALL).unwrap().missing, 0);
             assert!(matches!(tiles.tile(near), Tile::Waiting));
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_step_paints_one_region_without_paint_time_and_a_tile_is_taken_once() {
+    let _guard = gpu::test_lock();
+    let (Some(setup), Some(gpu)) = (Setup::new(), device()) else {
+        return;
+    };
+    // One tile for each of the four regions of the world.
+    let view = four(1, 1);
+    let expected = setup.job_rgba(view[0].level, area_of(&view));
+    with_map_tiles(
+        &setup.opened,
+        &setup.packs,
+        &setup.tints,
+        &gpu,
+        &setup.settings(),
+        |tiles| {
+            assert!(tiles.tops(RegionPos { x: 0, z: 0 }).is_none());
+            let mut missing = Vec::new();
+            let mut painted = Vec::new();
+            loop {
+                let step = tiles.step(&view, Duration::ZERO).unwrap();
+                assert_eq!(step.painted.len(), 1);
+                if missing.is_empty() {
+                    assert!(matches!(tiles.tile(view[0]), Tile::Partly(_)));
+                    assert!(matches!(tiles.take(view[0]), Tile::Partly(_)));
+                    assert!(matches!(tiles.tile(view[0]), Tile::Partly(_)));
+                }
+                missing.push(step.missing);
+                painted.extend(step.painted);
+                if step.missing == 0 {
+                    break;
+                }
+                assert!(missing.len() < 100, "no progress");
+            }
+            // Three drafts while neighbours are missing, then the four regions one by one.
+            assert_eq!(missing, [4, 4, 4, 3, 2, 1, 0]);
+            let mut last = painted.split_off(3);
+            last.sort_by_key(|r| (r.x, r.z));
+            last.dedup();
+            assert_eq!(last.len(), 4);
+            let done = tiles.stats();
+            assert_eq!((done.scanned, done.read), (4, 0));
+            assert!(joined(tiles, &view) == expected);
+
+            // The surface is at 62 + (x + z) mod 8; water fills it up to 64.
+            let tops = tiles.tops(RegionPos { x: 0, z: 0 }).unwrap();
+            assert_eq!(tops.len(), 512 * 512);
+            // (1, 0) has water over its surface at 63, (2, 0) and (2, 5) are land.
+            assert_eq!((tops[1], tops[2], tops[5 * 512 + 2]), (64, 64, 69));
+            // No chunk there.
+            assert_eq!(tops[100], NO_TOP);
+            assert!(tiles.tops(RegionPos { x: 5, z: 5 }).is_none());
+
+            assert!(matches!(tiles.take(view[0]), Tile::Finished(Some(_))));
+            assert!(matches!(tiles.take(view[0]), Tile::Waiting));
         },
     )
     .unwrap();

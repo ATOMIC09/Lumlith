@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use bedrock::tints::BiomeTints;
 use blocks::surface::TintColours;
-use map::{RegionStore, ScanStart, TileKey};
+use map::{MapLevel, RegionStore, ScanStart, TileKey};
 use world::{Dimension, RegionPos};
 
 use crate::map_job::{Setup, add_region, shade_options, with_models};
@@ -20,6 +20,9 @@ pub const TILE_CACHE: usize = 256;
 
 /// The uploaded regions kept on the GPU.
 const UPLOADED: usize = 4;
+
+/// The height [`MapTiles::tops`] gives for a column without layers.
+pub const NO_TOP: i16 = i16::MIN;
 
 /// What map tiles are drawn with; the fields mean what they do in [`crate::MapJob`].
 #[derive(Clone, Debug)]
@@ -51,6 +54,15 @@ pub enum Tile {
     Partly(Arc<gpu::MapTile>),
     /// All of its regions are painted; no tile when no region exists there.
     Finished(Option<Arc<gpu::MapTile>>),
+}
+
+/// What one [`MapTiles::step`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Step {
+    /// The regions the wanted tiles still lack in their final form; 0 when all are finished.
+    pub missing: usize,
+    /// The regions painted, final or draft, each once.
+    pub painted: Vec<RegionPos>,
 }
 
 /// What [`MapTiles`] has done so far.
@@ -136,6 +148,10 @@ impl<K: Copy + Eq + Hash, V> Cache<K, V> {
     fn get_mut(&mut self, key: &K) -> Option<&mut V> {
         self.entries.get_mut(key).map(|e| &mut e.1)
     }
+
+    fn remove(&mut self, key: &K) {
+        self.entries.remove(key);
+    }
 }
 
 /// The tiles of one map of one world, made step by step; see [`with_map_tiles`].
@@ -194,9 +210,10 @@ pub fn with_map_tiles<R: Send>(
 }
 
 impl MapTiles<'_> {
-    /// One short round towards the tiles `wanted`, most urgent first; true while one of them is
-    /// unfinished. Another list may be given each time: the tiles left out keep what they have.
-    pub fn step(&mut self, wanted: &[TileKey]) -> Result<bool, Error> {
+    /// One short round towards the tiles `wanted`, most urgent first. Painting stops after the
+    /// region that uses up `paint_for`; at least one is painted when one is ready. Another list
+    /// may be given each time: the tiles left out keep what they have.
+    pub fn step(&mut self, wanted: &[TileKey], paint_for: Duration) -> Result<Step, Error> {
         self.stats.steps += 1;
         let store = &self.store;
         self.tiles.want(wanted, |key| Entry {
@@ -207,18 +224,57 @@ impl MapTiles<'_> {
                 .collect(),
             tile: None,
         });
+        let mut painted = Vec::new();
+        let mut spent = Duration::ZERO;
+        let used_up =
+            |painted: &[RegionPos], spent: Duration| !painted.is_empty() && spent >= paint_for;
         // Regions still on the GPU need no load.
         for region in self.lacked(wanted) {
-            self.paint_uploaded(region, wanted)?;
+            if used_up(&painted, spent) {
+                break;
+            }
+            let started = Instant::now();
+            if self.paint_uploaded(region, wanted)? {
+                spent += started.elapsed();
+                painted.push(region);
+            }
         }
         let lacked = self.lacked(wanted);
-        if lacked.is_empty() {
-            return Ok(false);
+        if !lacked.is_empty() && !used_up(&painted, spent) {
+            let round = self.store.advance(&lacked).map_err(other)?;
+            let ready = round.ready.into_iter().map(|r| (r, false));
+            for (region, draft) in ready.chain(round.draft.map(|r| (r, true))) {
+                if used_up(&painted, spent) {
+                    break;
+                }
+                let started = Instant::now();
+                self.upload_and_paint(region, wanted, draft)?;
+                spent += started.elapsed();
+                if !painted.contains(&region) {
+                    painted.push(region);
+                }
+            }
         }
-        for region in self.store.advance(&lacked).map_err(other)? {
-            self.upload_and_paint(region, wanted)?;
+        Ok(Step {
+            missing: self.lacked(wanted).len(),
+            painted,
+        })
+    }
+
+    /// [`MapTiles::tile`] of `key`; a finished tile is dropped, as the caller now has it.
+    pub fn take(&mut self, key: TileKey) -> Tile {
+        let tile = self.tile(key);
+        if matches!(tile, Tile::Finished(_)) {
+            self.tiles.remove(&key);
         }
-        Ok(!self.lacked(wanted).is_empty())
+        tile
+    }
+
+    /// For a held region the y of the top layer of each column (512 x 512, x fastest, then z),
+    /// [`NO_TOP`] for a column without layers; `None` when the region is not held.
+    pub fn tops(&self, region: RegionPos) -> Option<Arc<[i16]>> {
+        let tops = self.store.tops(region)?;
+        Some(tops.map(|y| y.map_or(NO_TOP, |y| y as i16)).collect())
     }
 
     /// How far the tile `key` is.
@@ -259,49 +315,46 @@ impl MapTiles<'_> {
             .collect()
     }
 
-    /// Paints an uploaded region into the wanted tiles that lack it and have its texel size.
-    fn paint_uploaded(&mut self, region: RegionPos, wanted: &[TileKey]) -> Result<(), Error> {
+    /// Paints an uploaded region into the wanted tiles that lack it; true when there was one.
+    fn paint_uploaded(&mut self, region: RegionPos, wanted: &[TileKey]) -> Result<bool, Error> {
+        let mut any = false;
         for ((position, pixels_per_block), uploaded) in &self.uploaded {
             if *position != region {
                 continue;
             }
-            for &key in wanted {
-                if key.level.pixels_per_block() != *pixels_per_block {
-                    continue;
-                }
-                let Some(entry) = self.tiles.get_mut(&key) else {
-                    continue;
-                };
-                if !entry.remaining.contains(&region) {
-                    continue;
-                }
-                let tile = entry
-                    .tile
-                    .get_or_insert_with(|| Arc::new(self.painter.new_tile()));
-                let seconds = self
-                    .painter
-                    .paint(uploaded, key, tile)
-                    .map_err(Error::Other)?;
-                let time = Duration::from_secs_f64(seconds);
-                self.stats.painted += 1;
-                self.stats.paint += time;
-                self.stats.longest_paint = self.stats.longest_paint.max(time);
-                entry.remaining.retain(|&r| r != region);
-            }
+            any |= paint_into(
+                &self.painter,
+                &mut self.tiles,
+                &mut self.stats,
+                (region, *pixels_per_block, uploaded),
+                wanted,
+                false,
+            )?;
         }
-        Ok(())
+        Ok(any)
     }
 
-    /// Uploads a ready region at each texel size the wanted tiles lack it at, and paints it.
-    fn upload_and_paint(&mut self, region: RegionPos, wanted: &[TileKey]) -> Result<(), Error> {
-        // One level of each texel size still lacking.
-        while let Some(level) = wanted.iter().find_map(|key| {
+    /// Uploads a region at each texel size the wanted tiles lack it at, and paints it. A draft,
+    /// of a region whose neighbours are not all there, is painted again later and not kept.
+    fn upload_and_paint(
+        &mut self,
+        region: RegionPos,
+        wanted: &[TileKey],
+        draft: bool,
+    ) -> Result<(), Error> {
+        // One level of each texel size lacking.
+        let mut levels: Vec<MapLevel> = Vec::new();
+        for key in wanted {
             let lacks = self
                 .tiles
                 .get(key)
                 .is_some_and(|e| e.remaining.contains(&region));
-            lacks.then_some(key.level)
-        }) {
+            let size = key.level.pixels_per_block();
+            if lacks && levels.iter().all(|l| l.pixels_per_block() != size) {
+                levels.push(key.level);
+            }
+        }
+        for level in levels {
             let started = Instant::now();
             // Room is made first, so that no more regions are on the GPU than are kept.
             if self.uploaded.len() == UPLOADED {
@@ -309,24 +362,75 @@ impl MapTiles<'_> {
             }
             let (painter, tinted) = (&self.painter, self.tinted);
             let mut uploaded = None;
-            self.store.visit(region, &mut |loaded, models| {
+            let mut upload = |loaded: &map::LoadedRegion<'_>, models: &dyn map::MapModels| {
                 let mut scene = gpu::MapScene::new();
                 uploaded = Some(
                     add_region(&mut scene, tinted, loaded, models)
                         .and_then(|()| painter.upload(&scene, level)),
                 );
-            });
+            };
+            if draft {
+                self.store.visit_draft(region, &mut upload);
+            } else {
+                self.store.visit(region, &mut upload);
+            }
             let uploaded = uploaded
                 .ok_or_else(|| Error::Other("a ready region cannot be visited".to_string()))?
                 .map_err(Error::Other)?;
             self.stats.uploaded += 1;
             self.stats.upload += started.elapsed();
-            self.uploaded
-                .push_back(((region, level.pixels_per_block()), uploaded));
-            self.paint_uploaded(region, wanted)?;
+            let size = level.pixels_per_block();
+            paint_into(
+                &self.painter,
+                &mut self.tiles,
+                &mut self.stats,
+                (region, size, &uploaded),
+                wanted,
+                draft,
+            )?;
+            if !draft {
+                self.uploaded.push_back(((region, size), uploaded));
+            }
         }
         Ok(())
     }
+}
+
+/// Paints a region, uploaded for a texel size, into the wanted tiles of that size that lack it;
+/// they go on lacking it after a draft. True when there was such a tile.
+fn paint_into(
+    painter: &gpu::MapPainter,
+    tiles: &mut Cache<TileKey, Entry>,
+    stats: &mut TileStats,
+    (region, pixels_per_block, uploaded): (RegionPos, usize, &gpu::MapRegion),
+    wanted: &[TileKey],
+    draft: bool,
+) -> Result<bool, Error> {
+    let mut any = false;
+    for &key in wanted {
+        if key.level.pixels_per_block() != pixels_per_block {
+            continue;
+        }
+        let Some(entry) = tiles.get_mut(&key) else {
+            continue;
+        };
+        if !entry.remaining.contains(&region) {
+            continue;
+        }
+        let tile = entry
+            .tile
+            .get_or_insert_with(|| Arc::new(painter.new_tile()));
+        let seconds = painter.paint(uploaded, key, tile).map_err(Error::Other)?;
+        let time = Duration::from_secs_f64(seconds);
+        stats.painted += 1;
+        stats.paint += time;
+        stats.longest_paint = stats.longest_paint.max(time);
+        any = true;
+        if !draft {
+            entry.remaining.retain(|&r| r != region);
+        }
+    }
+    Ok(any)
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use world::{Dimension, RegionPos, WorldError, WorldSource};
 
+use crate::REGION_BLOCKS;
 use crate::cache::RegionCache;
 use crate::draw::palette_looks;
 use crate::flat::{BATCH, LoadedRegion, read_cached, scan_and_store};
@@ -29,6 +30,15 @@ pub struct StoreStats {
     pub scan: Duration,
     /// Time to resolve palettes and make their icons.
     pub resolve: Duration,
+}
+
+/// What a round of [`RegionStore::advance`] gives.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Round {
+    /// The wanted regions of the round that can be visited.
+    pub ready: Vec<RegionPos>,
+    /// The region scanned in this round, when it is wanted but still lacks neighbours.
+    pub draft: Option<RegionPos>,
 }
 
 /// A region in memory.
@@ -107,6 +117,16 @@ impl<'a> RegionStore<'a> {
         self.held.len()
     }
 
+    /// For a held region the y of the top layer of each column (x fastest, then z), `None` for a
+    /// column without layers.
+    pub fn tops(&self, region: RegionPos) -> Option<impl Iterator<Item = Option<i32>> + '_> {
+        let columns = &self.held.get(&region)?.columns;
+        Some((0..REGION_BLOCKS * REGION_BLOCKS).map(move |i| {
+            let column = columns.column(i % REGION_BLOCKS, i / REGION_BLOCKS);
+            column.first().map(|layer| layer.y)
+        }))
+    }
+
     /// The regions `region` needs in memory to be drawn: itself first, then, with shading or
     /// tints, the existing ones around it.
     fn needs(&self, region: RegionPos) -> impl Iterator<Item = RegionPos> + '_ {
@@ -123,9 +143,9 @@ impl<'a> RegionStore<'a> {
     }
 
     /// One short round towards `wanted`, most urgent first: reads what the first regions of the
-    /// list need from the cache, scans at most one region, and returns the regions of this round
-    /// that can be drawn. Regions that do not exist are left out.
-    pub fn advance(&mut self, wanted: &[RegionPos]) -> Result<Vec<RegionPos>, WorldError> {
+    /// list need from the cache and, only when none of them is ready then, scans one region.
+    /// Regions that do not exist are left out.
+    pub fn advance(&mut self, wanted: &[RegionPos]) -> Result<Round, WorldError> {
         // The wanted regions of this round, and all they need, most urgent first.
         let mut round: Vec<RegionPos> = Vec::new();
         let mut needed: Vec<RegionPos> = Vec::new();
@@ -168,7 +188,14 @@ impl<'a> RegionStore<'a> {
                 None => scan = scan.or(Some(r)),
             }
         }
-        if let Some(r) = scan {
+        self.make_room(new.len());
+        for columns in new {
+            self.hold(columns)?;
+        }
+
+        // Regions that are ready now are drawn first; they do not wait for a scan.
+        let mut draft = None;
+        if let Some(r) = scan.filter(|_| !round.iter().any(|&w| self.complete(w))) {
             let (columns, _, time) = scan_and_store(
                 self.source,
                 self.dim,
@@ -180,22 +207,27 @@ impl<'a> RegionStore<'a> {
             )?;
             self.stats.scanned += 1;
             self.stats.scan += time;
-            new.push(columns);
-        }
-
-        self.make_room(new.len());
-        for columns in new {
+            self.make_room(1);
             self.hold(columns)?;
+            if wanted.contains(&r) && !self.complete(r) {
+                self.resolve(r)?;
+                draft = Some(r);
+            }
         }
 
         let mut ready = Vec::new();
         for w in round {
-            if self.needs(w).all(|r| self.held.contains_key(&r)) {
+            if self.complete(w) {
                 self.resolve(w)?;
                 ready.push(w);
             }
         }
-        Ok(ready)
+        Ok(Round { ready, draft })
+    }
+
+    /// True when all that `region` needs to be drawn is held.
+    fn complete(&self, region: RegionPos) -> bool {
+        self.needs(region).all(|r| self.held.contains_key(&r))
     }
 
     /// Drops the regions used longest ago, none of this round, until `more` fit.
@@ -261,15 +293,23 @@ impl<'a> RegionStore<'a> {
         region: RegionPos,
         visit: &mut dyn FnMut(&LoadedRegion<'_>, &dyn MapModels),
     ) -> bool {
+        self.complete(region) && self.visit_draft(region, visit)
+    }
+
+    /// Like [`RegionStore::visit`], for a held region whose neighbours may be missing: a missing
+    /// neighbour counts as absent, as at the edge of the world. False, without a call, when the
+    /// region is not held or its looks are not resolved.
+    pub fn visit_draft(
+        &self,
+        region: RegionPos,
+        visit: &mut dyn FnMut(&LoadedRegion<'_>, &dyn MapModels),
+    ) -> bool {
         let Some(held) = self.held.get(&region) else {
             return false;
         };
         let Some(looks) = &held.looks else {
             return false;
         };
-        if !self.needs(region).all(|r| self.held.contains_key(&r)) {
-            return false;
-        }
         let grid = self
             .shaded
             .then(|| HeightGrid::around(region, &self.heights));
