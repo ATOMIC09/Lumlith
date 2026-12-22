@@ -3,7 +3,7 @@
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -124,6 +124,8 @@ struct Shared {
     lists: Mutex<Lists>,
     /// Signalled when there is something to do or the queue ends.
     wake: Condvar,
+    /// The window on the device is in use.
+    in_use: Arc<AtomicBool>,
 }
 
 impl Shared {
@@ -145,6 +147,7 @@ impl RenderQueue {
         let shared = Arc::new(Shared {
             lists: Mutex::default(),
             wake: Condvar::new(),
+            in_use: Arc::default(),
         });
         let theirs = Arc::clone(&shared);
         let host: Arc<dyn QueueHost> = Arc::new(host);
@@ -153,6 +156,12 @@ impl RenderQueue {
             shared,
             worker: Some(worker),
         }
+    }
+
+    /// Says whether the window is in use: then the GPU gets about 10 ms of work at a time, else
+    /// about 50 ms, which renders faster. It starts as not in use.
+    pub fn set_in_use(&self, in_use: bool) {
+        self.shared.in_use.store(in_use, Ordering::Relaxed);
     }
 
     /// Puts a render at the end of the waiting ones.
@@ -325,10 +334,11 @@ fn work(shared: &Arc<Shared>, host: &Arc<dyn QueueHost>, gpu: &gpu::Gpu) {
 
 /// The job state of a render, which tells the host when the row shows something new.
 fn listened(shared: &Arc<Shared>, host: &Arc<dyn QueueHost>, samples: u32) -> JobState {
+    let in_use = Arc::clone(&shared.in_use);
     let shared = Arc::clone(shared);
     let host = Arc::clone(host);
     let shown = AtomicU64::new(u64::MAX);
-    JobState::listened(move |state| {
+    JobState::listened(in_use, move |state| {
         let (done, total) = state.progress();
         let rendering = state.stage() == Stage::Rendering && total > 0;
         if rendering && let Some(running) = &mut shared.lock().running {

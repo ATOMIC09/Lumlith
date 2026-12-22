@@ -324,6 +324,34 @@ fn a_queued_test_world_gives_the_files_of_the_jobs() {
 }
 
 #[test]
+fn switching_between_in_use_and_not_keeps_the_bytes() {
+    let _guard = gpu::test_lock();
+    let Some(setup) = setup() else {
+        return;
+    };
+    let dir = Temp::new("switch");
+    let jobs = Temp::new("switch-jobs");
+    let view = scene(3000);
+    let id = setup.add(&dir.0, "switched", view.clone());
+    // Every change of the row switches, which is after most batches.
+    let switches = std::cell::Cell::new(0u32);
+    let rows = setup.wait(|rows| {
+        let state = &row(rows, id).state;
+        if let RenderState::Rendering { .. } = state {
+            switches.set(switches.get() + 1);
+            setup.queue.set_in_use(switches.get() % 2 == 1);
+        }
+        matches!(state, RenderState::Done { .. } | RenderState::Failed(_))
+    });
+    println!("switched {} times", switches.get());
+    assert!(switches.get() >= 4, "{}", switches.get());
+    let RenderState::Done { png, .. } = &row(&rows, id).state else {
+        panic!("{:?}", row(&rows, id).state);
+    };
+    assert_eq!(std::fs::read(png).unwrap(), job_png(&setup, &view, &jobs));
+}
+
+#[test]
 fn cancelling_stops_the_running_one_and_removes_waiting_ones() {
     let _guard = gpu::test_lock();
     let Some(setup) = setup() else {

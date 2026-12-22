@@ -1,5 +1,6 @@
 //! The stage, progress and cancel flag of a running job, shared between threads.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 /// What a job is doing.
@@ -52,15 +53,27 @@ pub struct JobState {
     total: AtomicU64,
     cancel: AtomicBool,
     on_change: OnChange,
+    /// Set from outside while a window on the same device is in use.
+    in_use: Arc<AtomicBool>,
 }
 
 impl JobState {
-    /// A state that calls `listener` after each new stage and progress report.
-    pub(crate) fn listened(listener: impl Fn(&JobState) + Send + Sync + 'static) -> JobState {
+    /// A state that calls `listener` after each new stage and progress report, and reads from
+    /// `in_use` whether a window is in use.
+    pub(crate) fn listened(
+        in_use: Arc<AtomicBool>,
+        listener: impl Fn(&JobState) + Send + Sync + 'static,
+    ) -> JobState {
         JobState {
             on_change: OnChange(Some(Box::new(listener))),
+            in_use,
             ..JobState::default()
         }
+    }
+
+    /// Whether a window on the same device is in use.
+    pub(crate) fn in_use(&self) -> &AtomicBool {
+        &self.in_use
     }
 
     fn changed(&self) {

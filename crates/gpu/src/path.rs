@@ -4,6 +4,7 @@
 //! (see `GpuScene::set_aimed_rays`).
 //! The GPU only adds up linear light; the image is finished on the CPU by [`trace::finish_path`].
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use crate::albedo::{CameraParams, GpuScene, build_pipeline};
@@ -21,6 +22,9 @@ const TARGET_SECONDS: f64 = 0.15;
 
 /// No dispatch should run longer than this, in seconds (a driver may reset the device).
 const MAX_SECONDS: f64 = 2.0;
+
+/// How long one dispatch should take beside a window that is not in use, in seconds.
+const IDLE_TARGET_SECONDS: f64 = 0.050;
 
 /// The most bytes of the result copied in one submission beside a window.
 const PIECE_BYTES: u64 = 4 << 20;
@@ -185,14 +189,16 @@ pub fn render_path_watched(
     session.read().map(Some)
 }
 
-/// Like [`render_path_watched`] for a device that a window draws with too: every batch takes about
-/// [`WINDOW_TARGET_SECONDS`] and the result is read in small pieces. Also gives the longest
-/// submission and wait of the two, in seconds.
+/// Like [`render_path_watched`] for a device that a window draws with too: a batch takes about
+/// [`WINDOW_TARGET_SECONDS`] when `in_use` says before it that the window is in use, else about
+/// 0.05 s, and the result is read in small pieces. The sums do not depend on either. Also gives
+/// the longest submission and wait of the batches made in use and of the pieces, in seconds.
 pub fn render_path_paced(
     scene: &GpuScene,
     camera: &CameraParams,
     settings: &trace::Settings,
     path: &trace::PathSettings,
+    in_use: &AtomicBool,
     watch: &dyn trace::Watch,
 ) -> Result<Option<(PathSums, f64)>, String> {
     let [width, height] = camera.size;
@@ -208,10 +214,18 @@ pub fn render_path_paced(
         if watch.cancelled() {
             return Ok(None);
         }
-        let Some(batch) = session.add_timed(WINDOW_TARGET_SECONDS, settings.samples)? else {
+        let short = in_use.load(Ordering::Relaxed);
+        let target = if short {
+            WINDOW_TARGET_SECONDS
+        } else {
+            IDLE_TARGET_SECONDS
+        };
+        let Some(batch) = session.add_timed(target, settings.samples)? else {
             break;
         };
-        longest = longest.max(batch.seconds);
+        if short {
+            longest = longest.max(batch.seconds);
+        }
         // Whole samples only: a pass in progress does not count.
         watch.progress(pixels * u64::from(session.samples()), total);
     }

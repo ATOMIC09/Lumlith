@@ -52,7 +52,7 @@ pub enum Pace {
     /// Long ones, the fastest.
     #[default]
     Full,
-    /// Short ones, for a device that a window draws with too.
+    /// Shorter ones, for a device that a window draws with too; shortest while it is in use.
     Window,
 }
 
@@ -110,7 +110,8 @@ pub struct GpuStats {
     pub render_ms: f64,
     /// How many dispatches the render took.
     pub batches: u32,
-    /// The longest batch or read-back piece of a [`Pace::Window`] path render.
+    /// The longest batch made while the window was in use, or read-back piece, of a
+    /// [`Pace::Window`] path render.
     pub longest_ms: Option<f64>,
 }
 
@@ -300,8 +301,11 @@ impl RenderJob {
                 gpu::render_path_watched(&on_gpu, &params, &self.settings, path, None, state)
                     .map(|sums| sums.map(|sums| (sums, None)))
             }
-            Pace::Window => gpu::render_path_paced(&on_gpu, &params, &self.settings, path, state)
-                .map(|sums| sums.map(|(sums, longest)| (sums, Some(longest * 1000.0)))),
+            Pace::Window => {
+                let in_use = state.in_use();
+                gpu::render_path_paced(&on_gpu, &params, &self.settings, path, in_use, state)
+                    .map(|sums| sums.map(|(sums, longest)| (sums, Some(longest * 1000.0))))
+            }
         }
         .map_err(Error::Other)?;
         let Some((drawn, longest_ms)) = drawn else {
