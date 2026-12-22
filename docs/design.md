@@ -26,7 +26,7 @@ The look of the window, picked by the user from the M6 T1 mockups (decision 121)
 | Dashed border of the drop area | `#5A616B` |
 | Text | `#ECEEF0` |
 | Quiet text and icons | `#AAB1BA` |
-| Accent: main button, render box, progress, handles, chosen tab | `#F5C542` |
+| Accent: main button, render box, progress, handles, chosen tab, focus line | `#F5C542` |
 | Text on the accent, dark edge around accent parts | `#1F1A08` |
 | Map outside the render box | black at 40% |
 
@@ -52,6 +52,16 @@ The system's interface font (decision 120), regular and semibold.
 - Gaps: 8 to 12 inside a group, 20 to 36 between groups.
 - Render box: line 2, dark edge 1, eight square handles of 12.
 - Icons are drawn by us: 16 x 16, line 1.6, round ends.
+- Texts stand in the middle by the height of their capital letters. Lines, borders and handles sit on whole physical pixels at every display scale; the map at rest and the preview are drawn one to one.
+
+## Keyboard
+
+Everything but drawing and moving the box on the map works without a pointer.
+
+- Tab and Shift+Tab go through the controls in reading order: top bar, side column, status bar. The focused control has a line of 2 points in the accent colour, 2 points outside its shape; a click does not show it.
+- Enter and Space press the focused button. Left and right change a segment, a tab or the time of day (5 minutes, with Shift an hour); up and down change a height or a number by 1 (with Shift by 10).
+- In the preview W A S D, Space and Shift move the camera; with a focused button Space presses it.
+- Escape first takes the focus away, then goes back one screen. The close question keeps the focus until it is answered.
 
 ## Screens, and the reason for each part
 
