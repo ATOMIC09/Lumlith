@@ -274,16 +274,6 @@ impl GpuScene {
         self.aimed && self.emitters > 0
     }
 
-    /// The bind group of the albedo pipeline: the camera, the scene's tables and the pixel words
-    /// it writes.
-    pub(crate) fn albedo_bind_group(
-        &self,
-        camera: &wgpu::Buffer,
-        pixels: &wgpu::Buffer,
-    ) -> wgpu::BindGroup {
-        bind_group(&private::Sealed::bound(self), camera, pixels)
-    }
-
     /// The minimum of the scene box in blocks, for [`CameraParams::new`].
     pub fn box_min(&self) -> [i32; 3] {
         self.box_min
@@ -384,7 +374,7 @@ fn pixel_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
 
 /// The bind group of the albedo pipeline: the camera, the scene's tables and the pixel words it
 /// writes.
-fn bind_group(
+pub(crate) fn bind_group(
     bound: &private::Bound<'_>,
     camera: &wgpu::Buffer,
     pixels: &wgpu::Buffer,
@@ -447,6 +437,7 @@ impl private::Sealed for GpuScene {
             pages: &self.pages,
             atlas: &self.atlas,
             aims: self.aims(),
+            view: &self.view_pipelines,
         }
     }
 

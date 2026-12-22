@@ -84,6 +84,8 @@ pub struct RegionScene {
     queue: wgpu::Queue,
     albedo: wgpu::ComputePipeline,
     path_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
+    /// The pipelines of [`crate::ViewImage`], built on first use.
+    view_pipelines: std::sync::OnceLock<crate::view_image::ViewPipelines>,
     words: Words,
     /// Models, parts, faces.
     tables: [SharedTable; 3],
@@ -130,6 +132,7 @@ impl RegionScene {
             queue,
             albedo,
             path_pipeline: std::sync::OnceLock::new(),
+            view_pipelines: std::sync::OnceLock::new(),
             words,
             tables,
             places,
@@ -335,6 +338,7 @@ impl private::Sealed for RegionScene {
             pages: &self.pool.pages,
             atlas: &self.atlas.view,
             aims: false,
+            view: &self.view_pipelines,
         }
     }
 

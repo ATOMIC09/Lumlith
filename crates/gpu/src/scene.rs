@@ -31,6 +31,8 @@ pub(crate) mod private {
         pub atlas: &'a wgpu::TextureView,
         /// Aimed emitter rays are on and the scene has emitters.
         pub aims: bool,
+        /// Where the pipelines of [`crate::ViewImage`] are kept once built.
+        pub view: &'a std::sync::OnceLock<crate::view_image::ViewPipelines>,
     }
 
     /// The part of [`super::Traceable`] that other crates cannot write.

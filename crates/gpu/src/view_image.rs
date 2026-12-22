@@ -3,15 +3,16 @@
 
 use std::time::Instant;
 
-use crate::albedo::{GpuScene, limit_error};
+use crate::albedo::{bind_group, limit_error};
 use crate::camera::CameraParams;
+use crate::scene::{Traceable, private};
 use crate::session::PathSession;
 
 /// The shader that writes the texture.
 const VIEW_WGSL: &str = include_str!("shaders/view.wgsl");
 
 /// The pipelines of `view.wgsl`, built once per scene.
-pub(crate) struct ViewPipelines {
+pub struct ViewPipelines {
     albedo: wgpu::ComputePipeline,
     path: wgpu::ComputePipeline,
 }
@@ -27,37 +28,35 @@ struct ViewParams {
     pad: [u32; 3],
 }
 
-impl GpuScene {
-    /// The pipelines of [`ViewImage`], built if they are not yet.
-    fn view_pipelines(&self) -> Result<&ViewPipelines, String> {
-        if let Some(p) = self.view_pipelines.get() {
-            return Ok(p);
-        }
-        let device = &self.device;
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("view"),
-            source: wgpu::ShaderSource::Wgsl(VIEW_WGSL.into()),
-        });
-        let pipeline = |entry_point: &str| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("view"),
-                layout: None,
-                module: &module,
-                entry_point: Some(entry_point),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
-        let built = ViewPipelines {
-            albedo: pipeline("albedo_image"),
-            path: pipeline("path_image"),
-        };
-        if let Some(e) = pollster::block_on(scope.pop()) {
-            return Err(format!("the view shader is not valid: {e}"));
-        }
-        Ok(self.view_pipelines.get_or_init(|| built))
+/// The pipelines of [`ViewImage`] of a scene, built if they are not yet.
+fn view_pipelines<'a>(bound: &private::Bound<'a>) -> Result<&'a ViewPipelines, String> {
+    if let Some(p) = bound.view.get() {
+        return Ok(p);
     }
+    let device = bound.device;
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("view"),
+        source: wgpu::ShaderSource::Wgsl(VIEW_WGSL.into()),
+    });
+    let pipeline = |entry_point: &str| {
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("view"),
+            layout: None,
+            module: &module,
+            entry_point: Some(entry_point),
+            compilation_options: Default::default(),
+            cache: None,
+        })
+    };
+    let built = ViewPipelines {
+        albedo: pipeline("albedo_image"),
+        path: pipeline("path_image"),
+    };
+    if let Some(e) = pollster::block_on(scope.pop()) {
+        return Err(format!("the view shader is not valid: {e}"));
+    }
+    Ok(bound.view.get_or_init(|| built))
 }
 
 /// A texture on the GPU that albedo and path pictures are drawn into, opaque everywhere.
@@ -115,12 +114,13 @@ fn dispatch(
 
 impl ViewImage {
     /// An opaque black image of `size`, for scenes and sessions on the device of `scene`.
-    pub fn new(scene: &GpuScene, size: [u32; 2]) -> Result<ViewImage, String> {
+    pub fn new(scene: &impl Traceable, size: [u32; 2]) -> Result<ViewImage, String> {
         let [width, height] = size;
         if width == 0 || height == 0 {
             return Err("the size must not be zero".to_string());
         }
-        let device = scene.device.clone();
+        let bound = scene.bound();
+        let device = bound.device.clone();
         let limits = device.limits();
         let max_dim = limits.max_texture_dimension_2d;
         if width > max_dim || height > max_dim {
@@ -136,7 +136,7 @@ impl ViewImage {
                 .max_storage_buffer_binding_size
                 .min(limits.max_buffer_size),
         )?;
-        let pipelines = scene.view_pipelines()?;
+        let pipelines = view_pipelines(&bound)?;
         let buffer = |label: &str, size: u64, usage: wgpu::BufferUsages| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -171,7 +171,7 @@ impl ViewImage {
             view_formats: &[],
         });
         let image = ViewImage {
-            queue: scene.queue.clone(),
+            queue: bound.queue.clone(),
             size,
             view: texture.create_view(&Default::default()),
             texture,
@@ -240,14 +240,19 @@ impl ViewImage {
 
     /// Draws what [`crate::render_albedo`] draws into the texture and waits for it; returns the
     /// seconds taken.
-    pub fn draw_albedo(&mut self, scene: &GpuScene, camera: &CameraParams) -> Result<f64, String> {
+    pub fn draw_albedo(
+        &mut self,
+        scene: &impl Traceable,
+        camera: &CameraParams,
+    ) -> Result<f64, String> {
         self.check_size("camera", camera.size)?;
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
         self.write_params(self.size[1], 0, [0.0; 2]);
-        let group = scene.albedo_bind_group(&self.camera, &self.pixels);
+        let bound = scene.bound();
+        let group = bind_group(&bound, &self.camera, &self.pixels);
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        dispatch(&mut encoder, &scene.pipeline, &group, self.size);
+        dispatch(&mut encoder, bound.albedo, &group, self.size);
         self.draw_pixels(&mut encoder);
         submit_and_wait(&self.device, &self.queue, encoder)
     }

@@ -194,7 +194,7 @@ pub fn render_path_watched(
 /// [`PathSession`]). Also gives the longest submission and wait of the batches made in use and of
 /// the pieces, in seconds.
 pub fn render_path_paced(
-    scene: &GpuScene,
+    scene: &impl Traceable,
     camera: &CameraParams,
     settings: &trace::Settings,
     path: &trace::PathSettings,

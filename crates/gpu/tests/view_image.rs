@@ -2,7 +2,7 @@
 
 mod common;
 
-use blocks::surface::TintColours;
+use blocks::surface::{ColumnTint, TintColours};
 use common::{atlas, camera, column_tints, scene_and_registry};
 use trace::{PathSettings, Tone, Tracer};
 
@@ -182,6 +182,84 @@ fn the_texture_follows_a_reset_with_another_light() {
     assert!(after != before);
     let sums = session.read().unwrap().sums;
     assert_bytes(&after, &finished(&sums, 4, &night), "night");
+}
+
+/// One region of the test models above a floor, and its column tints, on the GPU; `None` without
+/// a GPU.
+fn regions_on_gpu() -> Option<gpu::RegionScene> {
+    let device = match gpu::Gpu::open(None) {
+        Ok(g) => g,
+        Err(e) if e.contains("no GPU adapter") => {
+            eprintln!("skipped: {e}");
+            return None;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let (scene, registry) = scene_and_registry();
+    let tints = TintColours::default();
+    let ids = scene.models();
+    let mut words = trace::model_words(&registry, ids, &atlas(), &tints);
+    // In a region scene a face names its image by number: there is one.
+    for face in words.faces.chunks_mut(trace::FACE_WORDS) {
+        if face[0] != trace::NO_TEXTURE {
+            face[0] = 0;
+        }
+    }
+    let image = gpu::Image {
+        width: 16,
+        height: 16,
+        rgba: (0..=255u8)
+            .flat_map(|i| [i, i.wrapping_mul(16), 100, 255])
+            .collect(),
+    };
+    let column = trace::column_words(&ColumnTint::of(&tints));
+    // Scene id 1 is the first model. A floor, with one model after the other standing on it.
+    let region = gpu::PreparedRegion::new(
+        [0, 0],
+        2,
+        16,
+        |bx, by, bz, cells| {
+            if by != 0 || bx >= 3 || bz >= 3 {
+                return Some(0);
+            }
+            cells.fill(0);
+            cells[..64].fill(1);
+            for (i, id) in (1..=ids.len() as u16).enumerate() {
+                cells[64 + i % 8 + 16 * (i / 8)] = id;
+            }
+            None
+        },
+        |_, _| column,
+    );
+    let mut regions = gpu::RegionScene::new(&device, 0, 16, 1 << 20).unwrap();
+    regions.add_models(&words, &[image]).unwrap();
+    regions.add(&region).unwrap();
+    Some(regions)
+}
+
+#[test]
+fn a_region_scene_is_drawn_like_a_box() {
+    let _guard = gpu::test_lock();
+    let Some(regions) = regions_on_gpu() else {
+        return;
+    };
+    let mut cam = camera([-5.0, 12.0, -5.0], -45.0, 35.0, None);
+    (cam.width, cam.height) = (SIZE[0], SIZE[1]);
+    let cam = gpu::CameraParams::new(&cam, regions.corner());
+    let mut image = gpu::ViewImage::new(&regions, SIZE).unwrap();
+
+    image.draw_albedo(&regions, &cam).unwrap();
+    let want = gpu::render_albedo(&regions, &cam).unwrap();
+    // The region is in the picture, not only the sky.
+    assert!(want.rgb.as_chunks::<3>().0.iter().any(|p| *p != trace::SKY));
+    assert_bytes(&image.read().unwrap(), &opaque(&want.rgb), "albedo");
+
+    let path = PathSettings::default();
+    let mut session = gpu::PathSession::new(&regions, &cam, &path, 3).unwrap();
+    session.add(SIZE[1], 8).unwrap();
+    image.draw_path(&session).unwrap();
+    let sums = session.read().unwrap().sums;
+    assert_bytes(&image.read().unwrap(), &finished(&sums, 8, &path), "path");
 }
 
 /// Prints the times of both draws: `cargo test --release -p gpu --test view_image -- --ignored
