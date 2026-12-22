@@ -782,7 +782,7 @@ fn assemble(
         })
         .collect();
     entries.sort_by(|a, b| cmp_entry(&a.0, &b.0));
-    let index: HashMap<u128, u32> = entries
+    let index: HashMap<u128, u32, KeyBuild> = entries
         .iter()
         .enumerate()
         .map(|(i, e)| (e.1, i as u32))
