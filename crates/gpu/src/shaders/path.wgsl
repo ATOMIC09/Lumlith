@@ -242,6 +242,7 @@ fn aim(point: vec3<f32>, region: vec3<i32>, shade: vec3<f32>, skip_on: bool, ski
     var local = vec3<f32>(0.0);
     var n_e = vec3<f32>(0.0);
     var cface = 0u;
+    var pos = vec2<f32>(a, b);
     let shape = words[part];
     if shape == 0u && face < 6u {
         var fr = vec3<f32>(a, 1.0 - b, 1.0);
@@ -266,8 +267,61 @@ fn aim(point: vec3<f32>, region: vec3<i32>, shade: vec3<f32>, skip_on: bool, ski
         let n = cross(right, down);
         n_e = n / max(sqrt(dot(n, n)), 1e-12);
         cface = o_faces + words[part + 7u] * FACE_WORDS;
+    } else if shape == 2u && face < 6u {
+        // `liquid_face_point`
+        if !has_face(part, face) {
+            return 0.0;
+        }
+        let h = vec4<f32>(pf(part, 9u), pf(part, 10u), pf(part, 11u), pf(part, 12u));
+        n_e = face_normal(face);
+        if face == 1u {
+            local = vec3<f32>(16.0 * a, 0.0, 16.0 * b);
+        } else if face == 0u {
+            // The two top triangles: `a` picks one and is then used again within it.
+            let s0 = vec2<f32>(h.y - h.x, h.z - h.y);
+            let s1 = vec2<f32>(h.z - h.w, h.w - h.x);
+            let area0 = 128.0 * sqrt(1.0 + dot(s0, s0) / 256.0);
+            let area1 = 128.0 * sqrt(1.0 + dot(s1, s1) / 256.0);
+            let pick = a * (area0 + area1);
+            var u1 = pick / area0;
+            var cx = vec3<f32>(16.0, h.y, 0.0);
+            var cy = vec3<f32>(16.0, h.z, 16.0);
+            var slope = s0;
+            if pick >= area0 {
+                u1 = (pick - area0) / area1;
+                cx = vec3<f32>(16.0, h.z, 16.0);
+                cy = vec3<f32>(0.0, h.w, 16.0);
+                slope = s1;
+            }
+            var v1 = b;
+            if u1 + v1 > 1.0 {
+                u1 = 1.0 - u1;
+                v1 = 1.0 - v1;
+            }
+            let corner = vec3<f32>(0.0, h.x, 0.0);
+            local = corner + u1 * (cx - corner) + v1 * (cy - corner);
+            let n = vec3<f32>(-slope.x / 16.0, 1.0, -slope.y / 16.0);
+            n_e = n / sqrt(dot(n, n));
+        } else {
+            let h0 = liquid_edge_height(h, face, 0.0);
+            let h1 = liquid_edge_height(h, face, 16.0);
+            var t = a;
+            if abs(h1 - h0) >= 0.01 {
+                t = (sqrt(h0 * h0 + a * (h1 * h1 - h0 * h0)) - h0) / (h1 - h0);
+            }
+            let along = 16.0 * t;
+            local = vec3<f32>(along, b * (h0 + (h1 - h0) * t), 0.0);
+            if face == 3u { local.z = 16.0; }
+            else if face == 4u { local = vec3<f32>(16.0, local.y, along); }
+            else if face == 5u { local = vec3<f32>(0.0, local.y, along); }
+        }
+        if face == 0u && words[part + 13u] != 0u {
+            pos = flow_position(vec2<f32>(pf(part, 14u), pf(part, 15u)), local.x, local.z);
+        } else {
+            pos = face_position(face, vec3<f32>(0.0), vec3<f32>(16.0), local);
+        }
+        cface = face_base(part, face);
     } else {
-        // A liquid part has no emitting faces.
         return 0.0;
     }
     let world = vec3<f32>(cell) + local / 16.0;
@@ -289,7 +343,7 @@ fn aim(point: vec3<f32>, region: vec3<i32>, shade: vec3<f32>, skip_on: bool, ski
     if cos_e <= 0.0 {
         return 0.0;
     }
-    let surface = colour(cface, part, vec2<f32>(a, b), cell);
+    let surface = colour(cface, part, pos, cell);
     if !surface.ok {
         return 0.0;
     }

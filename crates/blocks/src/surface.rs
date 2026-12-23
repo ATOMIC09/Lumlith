@@ -461,6 +461,81 @@ pub fn liquid_hits(
     }
 }
 
+/// The area in (1/16 block)^2 of each top triangle of a liquid column, see [`liquid_hits`].
+fn liquid_top_areas(heights: &[f32; 4]) -> [f32; 2] {
+    let [nw, ne, se, sw] = *heights;
+    [(ne - nw, se - ne), (se - sw, sw - nw)]
+        .map(|(a, b)| 128.0 * (1.0 + (a * a + b * b) / 256.0).sqrt())
+}
+
+/// The area in (1/16 block)^2 of the `face` surface of a liquid column ([`Face::Up`] is both
+/// top triangles).
+pub fn liquid_face_area(heights: &[f32; 4], face: Face) -> f32 {
+    match face {
+        Face::Down => 256.0,
+        Face::Up => liquid_top_areas(heights).iter().sum(),
+        _ => {
+            8.0 * (liquid_edge_height(heights, face, 0.0) + liquid_edge_height(heights, face, 16.0))
+        }
+    }
+}
+
+/// The point (1/16 block) and outward unit normal on the `face` surface of a liquid column for
+/// two uniform numbers `a` and `b` in [0, 1); points are uniform over the area.
+pub fn liquid_face_point(heights: &[f32; 4], face: Face, a: f32, b: f32) -> (Vec3, Vec3) {
+    let [nw, ne, se, sw] = *heights;
+    match face {
+        Face::Down => ([16.0 * a, 0.0, 16.0 * b], normal(face)),
+        Face::Up => {
+            // `a` picks the triangle and is then used again within it.
+            let [first, second] = liquid_top_areas(heights);
+            let pick = a * (first + second);
+            let (mut u, x, y, slope) = if pick < first {
+                let slope = (ne - nw, se - ne);
+                (pick / first, [16.0, ne, 0.0], [16.0, se, 16.0], slope)
+            } else {
+                let slope = (se - sw, sw - nw);
+                (
+                    (pick - first) / second,
+                    [16.0, se, 16.0],
+                    [0.0, sw, 16.0],
+                    slope,
+                )
+            };
+            let mut v = b;
+            if u + v > 1.0 {
+                (u, v) = (1.0 - u, 1.0 - v);
+            }
+            let corner = [0.0, nw, 0.0];
+            let p = std::array::from_fn(|k| {
+                corner[k] + u * (x[k] - corner[k]) + v * (y[k] - corner[k])
+            });
+            let n = [-slope.0 / 16.0, 1.0, -slope.1 / 16.0];
+            let len = dot(n, n).sqrt();
+            (p, n.map(|c| c / len))
+        }
+        _ => {
+            let h0 = liquid_edge_height(heights, face, 0.0);
+            let h1 = liquid_edge_height(heights, face, 16.0);
+            // The density along the edge grows with its height.
+            let d = h1 - h0;
+            let t = if d.abs() < 0.01 {
+                a
+            } else {
+                ((h0 * h0 + a * (h1 * h1 - h0 * h0)).sqrt() - h0) / d
+            };
+            let (along, y) = (16.0 * t, b * (h0 + d * t));
+            let p = match face {
+                Face::North => [along, y, 0.0],
+                Face::South => [along, y, 16.0],
+                Face::East => [16.0, y, along],
+                _ => [0.0, y, along],
+            };
+            (p, normal(face))
+        }
+    }
+}
+
 /// The turn of the flowing image on a sloped water top: 0 or 180 degrees. Flip it when the
 /// ripples of the image point uphill.
 pub const FLOW_IMAGE_TURN_DEGREES: u16 = 0;

@@ -1,7 +1,7 @@
 //! The scene's models prepared for tracing: textures resolved to atlas places, tints to colours.
 
 use blocks::atlas::Atlas;
-use blocks::surface::{TintColours, cross3, dot, sub, texel_alpha};
+use blocks::surface::{TintColours, cross3, dot, liquid_face_area, sub, texel_alpha};
 use blocks::{Face, Medium, Model, ModelFace, Opacity, Registry, Shape, Tint};
 use scene::Scene;
 
@@ -75,7 +75,7 @@ pub(crate) struct CPart {
 pub(crate) struct EFace {
     /// The part within the model.
     pub part: u32,
-    /// The face of a box part; `None` for a quad.
+    /// The face of a box or liquid part; `None` for a quad.
     pub face: Option<Face>,
     /// The area in blocks squared.
     pub area: f64,
@@ -307,8 +307,13 @@ fn face_areas(shape: &CShape) -> Vec<(f64, &CFace)> {
             let n = cross3(sub(corners[1], corners[0]), sub(corners[3], corners[0]));
             vec![(f64::from(dot(n, n)).sqrt(), face)]
         }
-        // A liquid gives off no light.
-        CShape::Liquid { .. } => Vec::new(),
+        CShape::Liquid { heights, faces, .. } => Face::ALL
+            .into_iter()
+            .filter_map(|f| {
+                let face = faces[f.index()].as_ref()?;
+                Some((f64::from(liquid_face_area(heights, f)), face))
+            })
+            .collect(),
     }
 }
 
@@ -392,7 +397,7 @@ fn set_cast_scales(model: &mut CModel, source: &Model, atlas: &Atlas) {
             continue;
         }
         match &cp.shape {
-            CShape::Box { faces: fs, .. } => {
+            CShape::Box { faces: fs, .. } | CShape::Liquid { faces: fs, .. } => {
                 let areas = face_areas(&cp.shape);
                 let mut it = areas.iter();
                 for f in Face::ALL {
@@ -408,7 +413,6 @@ fn set_cast_scales(model: &mut CModel, source: &Model, atlas: &Atlas) {
                     }
                 }
             }
-            CShape::Liquid { .. } => {}
             CShape::Quad { .. } => {
                 if let Some((a, _)) = face_areas(&cp.shape).first()
                     && *a > 0.0

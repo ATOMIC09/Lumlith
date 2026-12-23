@@ -11,7 +11,9 @@
 //! bounce ray that meets an emitter that is not a candidate counts in full. The aimed ray alone
 //! would be unbounded where a surface lies close to a large emitter.
 
-use blocks::surface::{cross3, normal, quad_position, sub};
+use blocks::surface::{
+    cross3, face_position, flow_position, liquid_face_point, normal, quad_position, sub,
+};
 use scene::{BRICK, Brick, Scene};
 
 use crate::compiled::{CModel, CShape};
@@ -295,8 +297,24 @@ impl Tracer<'_> {
                 // The viewer direction is only known after the point; fill the position below.
                 (p, n.map(|c| c / l), face, (a, b))
             }
-            // A liquid part has no emitting faces.
-            (CShape::Liquid { .. }, _) => return 0.0,
+            (
+                CShape::Liquid {
+                    heights,
+                    flow,
+                    faces,
+                },
+                Some(face),
+            ) => {
+                let Some(cf) = faces[face.index()].as_ref() else {
+                    return 0.0;
+                };
+                let (p, n) = liquid_face_point(heights, face, a, b);
+                let position = match flow {
+                    Some(f) if face == blocks::Face::Up => flow_position(*f, p[0], p[2]),
+                    _ => face_position(face, [0.0; 3], [16.0; 3], p),
+                };
+                (p.map(f64::from), n.map(f64::from), cf, position)
+            }
             _ => return 0.0,
         };
         let world: [f64; 3] = std::array::from_fn(|k| e.cell[k] as f64 + local[k] / 16.0);
