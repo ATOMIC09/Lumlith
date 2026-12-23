@@ -111,6 +111,13 @@ impl IsoScene {
         })
     }
 
+    /// True when the region on the card holds all sides.
+    pub fn complete_at(&self, pos: RegionPos) -> bool {
+        self.held
+            .get(&pos)
+            .is_some_and(|h| h.sides == iso::ALL_SIDES)
+    }
+
     /// The bytes on the card: pool pages, word buffer and atlas.
     pub fn card_bytes(&self) -> u64 {
         let s = self.scene.stats();

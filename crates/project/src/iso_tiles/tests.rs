@@ -346,3 +346,91 @@ fn a_draft_has_holes_until_all_regions_are_there() {
     })
     .unwrap();
 }
+
+#[test]
+fn a_tile_of_one_side_regions_is_drawn_once_more() {
+    let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
+        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+        return;
+    };
+    let gpu = match gpu::Gpu::open(None) {
+        Ok(gpu) => gpu,
+        Err(e) if e.contains("no GPU adapter") => {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let folders = Folders {
+        packs_dir: Some(PathBuf::from(dir)),
+        ..Folders::default()
+    };
+    let packs = folders.open_packs().unwrap();
+    let tints = packs.load_tints().unwrap();
+    let opened = folders.open_world("synthetic:demo").unwrap();
+    // A near tile and a far one, which is made of parts.
+    let near = TileKey {
+        level: MapLevel::new(1, 4).unwrap(),
+        x: 0,
+        z: 0,
+    };
+    let far = TileKey {
+        level: MapLevel::new(2, 1).unwrap(),
+        x: -1,
+        z: -1,
+    };
+    let settings = IsoSettings {
+        dim: Dimension::Overworld,
+        cut: None,
+        yaw: 45.0,
+        light: trace::PathSettings {
+            sun: trace::sun_at_time(9000.0),
+            ..trace::PathSettings::default()
+        },
+        sun_turn: 0,
+        flat: false,
+        samples: 0,
+        cache_dir: None,
+        budget: ISO_BUDGET,
+        threads: None,
+    };
+    for wanted in [[near], [far]] {
+        // Path samples ask for complete regions, so these are made from them.
+        let complete = with_iso_tiles(&opened, &packs, &tints, &gpu, &settings, |tiles| {
+            tiles.set_samples(1);
+            finish(tiles, &wanted);
+            tiles.set_samples(0);
+            finish(tiles, &wanted);
+            assert!(!tiles.redraws());
+            bytes(tiles, &wanted)
+        })
+        .unwrap();
+        with_iso_tiles(&opened, &packs, &tints, &gpu, &settings, |tiles| {
+            finish(tiles, &wanted);
+            assert!(tiles.redraws(), "the regions were complete at once");
+            // As the window does, which has the tile from now on.
+            tiles.take(wanted[0]);
+            let started = Instant::now();
+            let step = Duration::from_millis(30);
+            loop {
+                let done = tiles.step(&[], step).unwrap();
+                assert_eq!(done.missing, 0);
+                if !done.redone.is_empty() {
+                    assert_eq!(done.redone, wanted);
+                    break;
+                }
+                // Nothing of it shows before it is finished.
+                assert!(matches!(tiles.tile(wanted[0]), IsoTile::Waiting));
+                assert!(started.elapsed() < Duration::from_secs(300), "no progress");
+            }
+            assert!(bytes(tiles, &wanted) == complete);
+            tiles.take(wanted[0]);
+            let quick = tiles.stats().quick;
+            assert!(!tiles.redraws());
+            let idle = tiles.step(&[], step).unwrap();
+            assert!(idle.redone.is_empty() && idle.changed.is_empty());
+            assert_eq!(tiles.stats().quick, quick);
+        })
+        .unwrap();
+    }
+}

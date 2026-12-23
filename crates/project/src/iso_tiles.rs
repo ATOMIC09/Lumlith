@@ -89,6 +89,8 @@ pub struct IsoStep {
     pub unfinished: usize,
     /// The wanted tiles whose picture or state changed.
     pub changed: Vec<TileKey>,
+    /// Finished tiles that were drawn once more, now from complete regions, to be taken again.
+    pub redone: Vec<TileKey>,
 }
 
 /// What [`IsoTiles`] has done so far.
@@ -158,6 +160,10 @@ struct Entry {
     drafted_at: Option<Instant>,
     /// For a far tile: the draft of each part that is in `rgba`.
     part_drafts: [u32; 4],
+    /// The picture has shading and was drawn from regions that lacked sides.
+    rough: bool,
+    /// Being drawn once more: nothing of it is shown until it is finished.
+    quiet: bool,
 }
 
 /// The regions of one tile.
@@ -193,6 +199,8 @@ pub struct IsoTiles {
     /// The regions the world has.
     existing: Vec<RegionPos>,
     entries: HashMap<TileKey, Entry>,
+    /// Tiles that were finished rough, to be drawn once more when nothing else waits.
+    again: HashSet<TileKey>,
     clock: u64,
     stats: IsoStats,
 }
@@ -255,6 +263,7 @@ pub fn with_iso_tiles<R>(
             tops: None,
             existing,
             entries: HashMap::new(),
+            again: HashSet::new(),
             clock: 0,
             stats: IsoStats::default(),
         };
@@ -316,26 +325,32 @@ impl IsoTiles {
             self.scene.side = side;
             self.loader.set_side(side);
         }
+        self.drop_tiles();
+    }
+
+    /// Drops the tiles, and with them what was to be drawn once more.
+    fn drop_tiles(&mut self) {
         self.entries.clear();
+        self.again.clear();
     }
 
     /// Changes the light, such as the time of day; the tiles are dropped, the regions stay.
     pub fn set_light(&mut self, light: trace::PathSettings) {
         self.given = light;
-        self.entries.clear();
+        self.drop_tiles();
     }
 
     /// Turns the sun by `degrees` from the direction of the light; the tiles are dropped, the
     /// regions stay.
     pub fn set_sun_turn(&mut self, degrees: u16) {
         self.sun_turn = degrees;
-        self.entries.clear();
+        self.drop_tiles();
     }
 
     /// Changes between flat light and the light given; the tiles are dropped, the regions stay.
     pub fn set_flat(&mut self, flat: bool) {
         self.flat = flat;
-        self.entries.clear();
+        self.drop_tiles();
     }
 
     /// The light the tiles are drawn in.
@@ -401,14 +416,14 @@ impl IsoTiles {
     /// [`gpu::QUICK_RAYS`]); the tiles are dropped, the regions stay.
     pub fn set_rays(&mut self, rays: u32) {
         self.rays = rays.clamp(1, 256);
-        self.entries.clear();
+        self.drop_tiles();
     }
 
     /// Changes the samples of a finished tile, 0 for quick pictures only; the tiles are
     /// dropped, the regions stay.
     pub fn set_samples(&mut self, samples: u32) {
         self.samples = samples;
-        self.entries.clear();
+        self.drop_tiles();
     }
 
     /// The sRGB colour of the sky where nothing is hit, in the light at hand: the byte the path
@@ -428,6 +443,9 @@ impl IsoTiles {
         let Some(e) = self.entries.get(&key) else {
             return IsoTile::Waiting;
         };
+        if e.quiet && e.state.is_open() {
+            return IsoTile::Waiting;
+        }
         let image = e.image.as_ref().map(gpu::ViewImage::shared);
         match (e.state, image) {
             (State::Waiting, Some(image)) if e.drafts > 0 => IsoTile::Draft(image),
@@ -452,6 +470,7 @@ impl IsoTiles {
     /// The RGBA bytes of a tile's picture, row by row; `None` when it has none.
     pub fn read_tile(&self, key: TileKey) -> Result<Option<Vec<u8>>, Error> {
         let image = self.entries.get(&key).filter(|e| e.state.level() > 0);
+        let image = image.filter(|e| !(e.quiet && e.state.is_open()));
         let image = image.and_then(|e| e.image.as_ref());
         image.map(|i| i.read().map_err(Error::Other)).transpose()
     }
@@ -469,11 +488,75 @@ impl IsoTiles {
         }
     }
 
+    /// Whether finished tiles wait to be drawn once more: [`IsoTiles::step`] does that when
+    /// none of its wanted tiles is unfinished, also with none wanted.
+    pub fn redraws(&self) -> bool {
+        !self.again.is_empty() && self.ceiling.is_none()
+    }
+
+    /// The tiles to draw once more now: none while a tile of `wanted` waits. A tile with shading
+    /// drawn from regions that lacked sides can have a few wrong shadow pixels.
+    fn redo(&mut self, wanted: &[TileKey]) -> Vec<TileKey> {
+        let done = |k| self.entries.get(k).is_some_and(|e| !e.state.is_open());
+        if !self.redraws() || !wanted.iter().all(done) {
+            return Vec::new();
+        }
+        let mut keys: Vec<TileKey> = self.again.iter().copied().collect();
+        keys.sort_by_key(|k| {
+            (
+                k.z,
+                k.x,
+                k.level.blocks_per_pixel(),
+                k.level.pixels_per_block(),
+            )
+        });
+        let started = |k| {
+            let entry = self.entries.get(k);
+            entry.is_some_and(|e| e.quiet && e.state.is_open())
+        };
+        let new: Vec<TileKey> = keys.iter().filter(|&k| !started(k)).copied().collect();
+        // All parts first, as a part may be one of the tiles itself.
+        for &key in &new {
+            self.drop_parts(key);
+        }
+        for key in new {
+            let entry = Entry {
+                quiet: true,
+                ..Entry::default()
+            };
+            self.entries.insert(key, entry);
+        }
+        keys
+    }
+
+    /// Drops the parts kept of a far tile, which may be rough.
+    fn drop_parts(&mut self, key: TileKey) {
+        for child in crate::iso_far::children(key).into_iter().flatten() {
+            self.entries.remove(&child);
+            self.drop_parts(child);
+        }
+    }
+
     /// One short round of about `for_how_long` towards the tiles `wanted`, most urgent first.
     /// Another list may be given each time.
     pub fn step(&mut self, wanted: &[TileKey], for_how_long: Duration) -> Result<IsoStep, Error> {
         let deadline = Instant::now() + for_how_long;
-        let (leaves, fars) = self.want(wanted);
+        // A tile that is lacking anyway is drawn as any other.
+        for key in wanted {
+            match self.entries.get_mut(key) {
+                Some(e) if !e.state.is_open() => {}
+                entry => {
+                    if let Some(e) = entry {
+                        e.quiet = false;
+                    }
+                    self.again.remove(key);
+                }
+            }
+        }
+        let redo = self.redo(wanted);
+        let mut all = wanted.to_vec();
+        all.extend(redo.iter().filter(|k| !wanted.contains(k)));
+        let (leaves, fars) = self.want(&all);
         let mut needs = self.plan(&leaves);
         let mut ranks = self.ranks(&needs);
 
@@ -490,7 +573,9 @@ impl IsoTiles {
             ranks = self.ranks(&needs);
         }
 
-        self.scene.complete = self.sampling(&needs);
+        // Drawing once more asks for complete regions, as path samples do.
+        let redoing = !redo.is_empty();
+        self.scene.complete = redoing || self.sampling(&needs);
         let mut worked = false;
         let mut stale = HashSet::new();
         // Another one only when there is time for one as long as the last, and for showing
@@ -498,7 +583,7 @@ impl IsoTiles {
         let mut last = Duration::ZERO;
         while !worked || Instant::now() + last + SHOWING * (stale.len() as u32) < deadline {
             // The samples need other regions than the quick pictures: from the next step on.
-            if self.sampling(&needs) != self.scene.complete {
+            if (redoing || self.sampling(&needs)) != self.scene.complete {
                 break;
             }
             let Some(at) = self.pick(&needs) else {
@@ -515,26 +600,45 @@ impl IsoTiles {
             self.show_samples(key)?;
         }
         for key in fars {
-            self.compose(key, wanted)?;
+            self.compose(key, &all)?;
         }
         self.account();
 
         let hurried = self.ceiling.is_some();
         self.loader
             .want(self.requests(&needs), self.scene.complete, hurried);
-        let missing: HashSet<RegionPos> = needs
-            .iter()
-            .filter(|n| self.is_open(n.key))
-            .flat_map(|n| n.all.iter().copied())
-            .filter(|&r| !self.scene.holds(r))
-            .collect();
+        let lacking = |quiet: bool| -> HashSet<RegionPos> {
+            needs
+                .iter()
+                .filter(|n| {
+                    let entry = self.entries.get(&n.key);
+                    entry.is_some_and(|e| e.state.is_open() && (quiet || !e.quiet))
+                })
+                .flat_map(|n| n.all.iter().copied())
+                .filter(|&r| !self.scene.holds(r))
+                .collect()
+        };
+        // What is drawn once more is waited for, but not told of.
+        let (waited, missing) = (lacking(true), lacking(false).len());
         // With nothing to draw, the step waits for a region instead of being called in a loop.
-        if !worked && !received && !missing.is_empty() {
+        if !worked && !received && !waited.is_empty() {
             // Not the whole time left: a wait may end late, and adding takes some more.
             let left = deadline.saturating_duration_since(Instant::now());
             self.receive(left.min(LONGEST_WAIT), &needs, &ranks)?;
         }
 
+        let mut redone = Vec::new();
+        for key in redo {
+            match self.entries.get(&key).map(|e| e.state) {
+                Some(State::Finished | State::Empty) => redone.push(key),
+                // The picture there is stays.
+                Some(State::TooLarge) => {
+                    self.entries.remove(&key);
+                }
+                _ => continue,
+            }
+            self.again.remove(&key);
+        }
         let mut changed = Vec::new();
         let mut unfinished = 0;
         for &key in wanted {
@@ -543,12 +647,16 @@ impl IsoTiles {
                     changed.push(key);
                 }
                 unfinished += usize::from(e.state.is_open());
+                if e.state == State::Finished && e.rough {
+                    self.again.insert(key);
+                }
             }
         }
         Ok(IsoStep {
-            missing: missing.len(),
+            missing,
             unfinished,
             changed,
+            redone,
         })
     }
 

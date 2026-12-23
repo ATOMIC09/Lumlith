@@ -39,7 +39,10 @@ impl IsoTiles {
                 && e.state == State::Shown
                 && e.image.is_none()
             {
-                *e = Default::default();
+                *e = super::Entry {
+                    quiet: e.quiet,
+                    ..Default::default()
+                };
             }
         }
         let (mut leaves, mut fars) = (Vec::new(), Vec::new());
@@ -78,7 +81,7 @@ impl IsoTiles {
         }
         let e = self.entries.entry(key).or_default();
         e.used = self.clock;
-        let (state, parts) = (e.state, e.seen);
+        let (state, parts, quiet) = (e.state, e.seen, e.quiet);
         match crate::iso_far::children(key) {
             None => leaves.push(key),
             Some(children) => {
@@ -86,6 +89,10 @@ impl IsoTiles {
                     for (child, part) in children.into_iter().zip(parts) {
                         if part < 2 {
                             self.expand(child, seen, leaves, fars);
+                            // Its parts are as little to be seen as it is.
+                            if quiet && let Some(part) = self.entries.get_mut(&child) {
+                                part.quiet |= part.state.is_open();
+                            }
                         }
                     }
                     fars.push(key);

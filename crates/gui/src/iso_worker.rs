@@ -173,6 +173,8 @@ struct Request {
     spare: bool,
     /// Another maker draws; this one is not to load meanwhile.
     held: bool,
+    /// The view is not on screen: nothing is to be drawn, also not once more.
+    resting: bool,
     stop: bool,
 }
 
@@ -245,7 +247,7 @@ impl IsoWorker {
     }
 
     /// Asks for these tiles, most urgent first; only the newest request counts. With no tiles
-    /// the worker rests.
+    /// the worker only draws once more what it finished from regions that lacked sides.
     pub fn want(&self, of: IsoOf, tiles: Vec<TileKey>, quick: bool, seen: u64) {
         self.shared.change(|r| {
             r.of = Some(of);
@@ -254,6 +256,19 @@ impl IsoWorker {
             r.seen = seen;
             r.new = true;
             r.held = false;
+            r.resting = false;
+        });
+    }
+
+    /// Stops all drawing until the next [`IsoWorker::want`], as the view is left.
+    pub fn rest(&self, of: IsoOf, seen: u64) {
+        self.shared.change(|r| {
+            r.of = Some(of);
+            r.tiles.clear();
+            r.quick = false;
+            r.seen = seen;
+            r.new = true;
+            r.resting = true;
         });
     }
 
@@ -372,6 +387,8 @@ fn serve(
     let start = start_of(of);
     let mut wanted: Vec<TileKey> = Vec::new();
     let mut quick = false;
+    // Nothing is drawn once more: the maker is held, the view is left or has moved on.
+    let mut idle = false;
     // The finished tiles sent, each with the number of its step.
     let mut finished: Vec<(u64, TileKey)> = Vec::new();
     // The picture last sent of each unfinished tile, so that it stays the same one.
@@ -379,6 +396,7 @@ fn serve(
     loop {
         let mut tiles_budget = None;
         let mut held_back = false;
+        let redraws = tiles.redraws();
         // `None` to leave this maker: stop, or one of another kind is asked for.
         let next = shared.wait_for(|r| {
             let other = r.of.is_some_and(|o| start_of(o) != start);
@@ -396,6 +414,7 @@ fn serve(
                 }
                 quick = r.quick;
                 held_back = r.held;
+                idle = r.held || r.resting || other;
                 if r.spare {
                     tiles_budget = Some(SPARE_BUDGET);
                 }
@@ -406,7 +425,7 @@ fn serve(
                 }
                 return Some(Some(now));
             }
-            (!wanted.is_empty()).then_some(Some(of))
+            (!wanted.is_empty() || (redraws && !quick && !idle)).then_some(Some(of))
         });
         let Some(now) = next else {
             return Ok(());
@@ -434,7 +453,8 @@ fn serve(
         if held_back {
             tiles.pause();
         }
-        if wanted.is_empty() {
+        let redraw = tiles.redraws() && !quick && !idle;
+        if wanted.is_empty() && !redraw {
             continue;
         }
         script::gpu_round();
@@ -444,7 +464,7 @@ fn serve(
             STEP
         };
         let step = tiles.step(&wanted, long)?;
-        *sent += 1;
+        let number = *sent + 1;
         let mut states = Vec::new();
         let mut waiting = false;
         let mut left = Vec::new();
@@ -475,19 +495,31 @@ fn serve(
                 IsoTile::Finished(image) => {
                     states.push((key, Drawn::Finished(image.map(&mut same))));
                     held.remove(&key);
-                    finished.push((*sent, key));
+                    finished.push((number, key));
                 }
                 IsoTile::TooLarge => {
                     states.push((key, Drawn::TooLarge));
-                    finished.push((*sent, key));
+                    finished.push((number, key));
                 }
             }
         }
         wanted = left;
+        // Tiles the window has: their new pictures take the place of the old ones.
+        for &key in &step.redone {
+            if let IsoTile::Finished(image) = tiles.take(key) {
+                states.push((key, Drawn::Finished(image.map(Arc::new))));
+                finished.push((number, key));
+            }
+        }
         // Each wanted tile has a picture and no more is to be drawn for now.
         if quick && !waiting {
             wanted.clear();
         }
+        // Quietly while nothing comes of drawing once more.
+        if states.is_empty() && wanted.is_empty() {
+            continue;
+        }
+        *sent = number;
         let message = Message::Step {
             of,
             tiles: states,

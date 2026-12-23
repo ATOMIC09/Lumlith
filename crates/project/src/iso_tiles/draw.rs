@@ -122,7 +122,9 @@ impl IsoTiles {
             let Some(e) = self.entries.get(&need.key) else {
                 continue;
             };
-            if e.state != State::Waiting || e.drafted_at.is_some_and(|t| t.elapsed() < DRAFT_AGAIN)
+            if e.quiet
+                || e.state != State::Waiting
+                || e.drafted_at.is_some_and(|t| t.elapsed() < DRAFT_AGAIN)
             {
                 continue;
             }
@@ -168,10 +170,16 @@ impl IsoTiles {
         let camera = self.aim(need, &need.all, None)?;
         let (light, samples, rays) = (self.light(), self.samples(), self.rays());
         let flat = self.flat;
+        // Under a ceiling and with samples the last picture does not stay as it is.
+        let rough = samples == 0
+            && !flat
+            && self.ceiling.is_none()
+            && need.all.iter().any(|&r| !self.scene.complete_at(r));
         let scene = &self.scene.scene;
         let Some(e) = self.entries.get_mut(&key) else {
             return Ok(());
         };
+        e.rough |= rough;
         if e.state == State::Waiting {
             // The picture takes the draft's texture, if there was one.
             let mut image = match e.image.take() {
@@ -279,6 +287,7 @@ impl IsoTiles {
         }
         let (mut seen, mut empty, mut samples) = (e.seen, e.part_empty, e.part_samples);
         let mut drafts = e.part_drafts;
+        let mut rough = e.rough;
         let mut read = Vec::new();
         for (i, &child) in children.iter().enumerate() {
             let Some(c) = self.entries.get(&child) else {
@@ -300,6 +309,7 @@ impl IsoTiles {
                 continue;
             }
             seen[i] = c.state.level();
+            rough |= c.rough;
             empty[i] = c.state == State::Empty;
             samples[i] = c.samples;
             if let Some(image) = &c.image {
@@ -323,6 +333,7 @@ impl IsoTiles {
             return Ok(());
         }
         (e.seen, e.part_empty, e.part_samples) = (seen, empty, samples);
+        e.rough = rough;
         e.part_drafts = drafts;
         e.rgba.resize(TILE_PIXELS * TILE_PIXELS * 4, 0);
         for (at, child) in read {

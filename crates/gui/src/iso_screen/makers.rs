@@ -129,7 +129,7 @@ impl Makers {
     /// Stops all drawing until something is asked again.
     pub fn rest(&mut self, of: IsoOf) {
         for maker in [&mut self.main, &mut self.spare].into_iter().flatten() {
-            maker.worker.want(of, Vec::new(), false, maker.steps);
+            maker.worker.rest(of, maker.steps);
             maker.sent = None;
             maker.held = false;
         }
