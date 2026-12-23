@@ -70,13 +70,19 @@ impl MapScreen {
         let typing = self.editing();
         self.iso.keys(&ctx, self.of.dim, typing);
         if let Some((at, block)) = self.iso.take_click() {
+            // The menu holds the entries that hide.
+            self.iso.use_scale(&ctx);
             self.block_menu(at, block);
         }
         self.iso_column(ui, areas.side, drawn);
         self.iso.status(ui, areas, self.bounds, drawn);
+        // While the line is held the cut waits, also at the height it has already.
+        let applied = self.of.cut.unwrap_or(column::range(self.of.dim).1);
+        let held = self.cut.dragging().then_some(applied);
         let ground = Ground {
             dim: self.of.dim,
             cut: self.of.cut,
+            dragged: self.cut.pending().or(held),
             shape: self.shape.as_ref(),
         };
         let changing = self
@@ -103,6 +109,12 @@ impl MapScreen {
         region = self.iso.controls(ui, region, drawn);
         let range = column::range(self.of.dim);
         let applied = self.of.cut.unwrap_or(range.1);
+        let over = ui.input(|i| i.pointer.latest_pos());
+        if over.is_some_and(|at| region.contains(at)) || self.cut.editing() {
+            self.iso.use_scale(ui.ctx());
+        }
+        // A rest in a drag does not start the scans of the cut: they would slow the drag on.
+        self.cut.wait_for_release();
         let counts = self.iso.counts();
         let cut = self
             .cut

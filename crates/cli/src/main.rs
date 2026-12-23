@@ -31,6 +31,7 @@ mod columns;
 mod compare;
 mod cutbench;
 mod cuttiles;
+mod entitylist;
 mod flatmap;
 mod isocheck;
 mod isodraw;
@@ -46,6 +47,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray entities <world> [--dim overworld|nether|end|all] [--box <dim> <x0> <y0> <z0> <x1> <y1> <z1>] [--kind <k>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -57,7 +59,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--side <yaw>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--side <yaw>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--top <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--top <y>] [--ceiling <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -66,7 +68,10 @@ usage: chunkray worlds [--worlds-dir <dir>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
-  --dim <dim>           census, blocks, models, biomes: the dimension to count (default: all)
+                        entities: counts block entities and armor stands by kind; with --box (max exclusive) or
+                        --kind it also prints one line per value
+  --kind <k>            entities: this kind only, by its stored id (such as Sign or Bed) or ArmorStand
+  --dim <dim>           census, blocks, models, biomes, entities: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
                         blocks: the texture table (default: out/textures-<world>-<dim>.tsv);
                         blocks also writes the model table out/blocks-<world>-<dim>.tsv,
@@ -137,6 +142,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         map, with --shade: how much water is darkened by its depth (default 1)
   --no-water-depth      map, with --shade: leave the water as it is, as --water-depth 0
                         map, with --shade: --sun-azimuth (default 315) and --sun-altitude (default 55) set the sun
+  --ceiling <y>         iso --tiles: the rays meet nothing above y, but the regions are those of the whole
+                        world; what was never read of one shows grey
   --top <y>             columns, map, map-check, iso-scan, iso-check, iso --tiles: draw as if every block above y were air (the nether
                         is otherwise drawn from under its roof); map-check on the nether needs it
   --cache-dir <dir>     map: the region cache folder (default: out/mapcache/<world folder name>)
@@ -225,6 +232,8 @@ struct Options {
     family: Option<String>,
     /// `--name` for `models`.
     name: Option<String>,
+    /// `--kind` for `entities`.
+    kind: Option<String>,
     /// `--limit` for `models`.
     limit: Option<usize>,
     /// `--box` for `scene`.
@@ -344,6 +353,7 @@ enum Command {
     Info,
     Census,
     Blocks,
+    Entities,
     Models,
     Attach,
     Neighbours,
@@ -443,6 +453,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                     command,
                     Command::Census
                         | Command::Blocks
+                        | Command::Entities
                         | Command::Models
                         | Command::Attach
                         | Command::Neighbours
@@ -536,7 +547,15 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--limit" if command == Command::Models => {
                 opts.limit = Some(iter.next()?.parse().ok()?);
             }
-            "--box" if matches!(command, Command::Scene | Command::Render | Command::Icons) => {
+            "--kind" if command == Command::Entities => {
+                opts.kind = Some(iter.next()?.to_string());
+            }
+            "--box"
+                if matches!(
+                    command,
+                    Command::Scene | Command::Render | Command::Icons | Command::Entities
+                ) =>
+            {
                 let dim = match *iter.next()? {
                     "overworld" => Dimension::Overworld,
                     "nether" => Dimension::Nether,
@@ -646,6 +665,9 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.iso_tiles.pan = Some(iter.next()?.parse().ok()?);
             }
             "--compare" if command == Command::Iso => opts.iso_tiles.compare = true,
+            "--ceiling" if command == Command::Iso => {
+                opts.iso_tiles.ceiling = Some(iter.next()?.parse().ok()?);
+            }
             "--verify" if command == Command::Icons => opts.verify = true,
             "--words" if command == Command::Scene => opts.words = true,
             "--region" if command == Command::Columns => {
@@ -766,6 +788,12 @@ fn main() -> ExitCode {
         },
         ["blocks", rest @ ..] => match parse_options(rest, Command::Blocks) {
             Some(o) if o.positional.len() == 1 => blocks_command(&o.positional[0], &o),
+            _ => return usage_error(),
+        },
+        ["entities", rest @ ..] => match parse_options(rest, Command::Entities) {
+            Some(o) if o.positional.len() == 1 => {
+                entitylist::entities_command(&o.positional[0], &o)
+            }
             _ => return usage_error(),
         },
         ["models", rest @ ..] => match parse_options(rest, Command::Models) {
@@ -1818,6 +1846,7 @@ fn scene_lines(biome: &str, loaded: &LoadedScene, emitter_cells: u64) -> String 
         "biome  {biome}  grass {} foliage {} birch {} evergreen {} dry {} water {}{}
 scene  non_air_cells {}  bricks_stored {}  fallback_cells {}  build_ms {:.1}
 emitter_cells  {emitter_cells}
+details  drawn {}  left_out {}
 atlas  {} x {}  images {}  missing {}
 ",
         hex(tint_colours.grass),
@@ -1834,6 +1863,8 @@ column_biomes  {n}"
         stats.bricks_stored,
         stats.fallback_cells,
         stats.build_time.as_secs_f64() * 1000.0,
+        loaded.details().drawn,
+        loaded.details().left_out,
         packed.atlas.width,
         packed.atlas.height,
         packed.atlas.ids.len(),
@@ -2446,11 +2477,18 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
             top: opts.top,
             ..opts.iso_tiles
         };
+        // The check draws from a scene without a ceiling.
+        if tiled.ceiling.is_some() && tiled.compare {
+            return Err("--ceiling does not go with --compare".to_string());
+        }
         isotiles::run(&opened, &packs, &biome_tints, &request, tiled)
     } else {
         let t = opts.iso_tiles;
-        if t.budget_mb.is_some() || t.pan.is_some() || t.compare || opts.top.is_some() {
-            return Err("--budget, --pan, --compare and --top of iso need --tiles".to_string());
+        let tiles_only = t.budget_mb.is_some() || t.pan.is_some() || t.ceiling.is_some();
+        if tiles_only || t.compare || opts.top.is_some() {
+            return Err(
+                "--budget, --pan, --compare, --top and --ceiling of iso need --tiles".to_string(),
+            );
         }
         isodraw::run(&opened, packs.stack(), &biome_tints, &request)
     }

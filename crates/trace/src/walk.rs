@@ -7,6 +7,10 @@
 //! Parts are assumed to lie inside their cell: a part is only hit inside its own cell, so a part
 //! that sticks out is cut at the cell's border (and a ray that meets only the outside piece
 //! misses it).
+//!
+//! The parts of a model with many of them come in groups with a box each (`group_parts` in
+//! `compiled.rs`); a ray that misses a box skips the group's parts, which changes nothing in what
+//! it meets.
 
 use blocks::atlas::Atlas;
 use blocks::surface::{
@@ -542,19 +546,20 @@ fn nearest<'m>(
     skip_part: Option<u32>,
 ) -> Option<Candidate<'m>> {
     let mut best: Option<Candidate<'m>> = None;
-    let mut consider = |t: f32,
-                        index: u32,
-                        face: &'m CFace,
-                        part: &'m CPart,
-                        box_face: Option<Face>,
-                        position,
-                        top_normal: Option<Vec3>| {
+    let consider = |best: &mut Option<Candidate<'m>>,
+                    t: f32,
+                    index: u32,
+                    face: &'m CFace,
+                    part: &'m CPart,
+                    box_face: Option<Face>,
+                    position,
+                    top_normal: Option<Vec3>| {
         let later = t > after.0 || (t == after.0 && index > after.1);
         let sooner = best
             .as_ref()
             .is_none_or(|b| t < b.t || (t == b.t && index < b.index));
         if later && sooner && (-SEGMENT_SLACK..=length + SEGMENT_SLACK).contains(&t) {
-            best = Some(Candidate {
+            *best = Some(Candidate {
                 t,
                 index,
                 face,
@@ -565,11 +570,30 @@ fn nearest<'m>(
             });
         }
     };
-    for (pi, part) in model.parts.iter().enumerate() {
-        if skip_part == Some(pi as u32) {
+    // Only for the group boxes; a direction of 0 along an axis is taken as a tiny one.
+    let inv: Vec3 = d.map(|c| if c.abs() < 1e-9 { 1e9 } else { 1.0 / c });
+    let mut groups = model.groups.iter();
+    // The first part of the next group.
+    let mut next = 0;
+    let mut pi = 0;
+    while pi < model.parts.len() {
+        if pi == next
+            && let Some(group) = groups.next()
+        {
+            next += group.count as usize;
+            // Nothing behind the best surface so far can take its place.
+            let far = best.as_ref().map_or(length + SEGMENT_SLACK, |b| b.t);
+            if !meets_box(group.min, group.max, o, inv, far) {
+                pi = next;
+                continue;
+            }
+        }
+        let (at, part) = (pi, &model.parts[pi]);
+        pi += 1;
+        if skip_part == Some(at as u32) {
             continue;
         }
-        let base = pi as u32 * 6;
+        let base = at as u32 * 6;
         match &part.shape {
             CShape::Box { min, max, faces } => {
                 for face in Face::ALL {
@@ -591,6 +615,7 @@ fn nearest<'m>(
                     if inside {
                         let position = face_position(face, *min, *max, point);
                         consider(
+                            &mut best,
                             t,
                             base + face.index() as u32,
                             f,
@@ -605,7 +630,7 @@ fn nearest<'m>(
             CShape::Quad { corners, face } => {
                 if let Some((t, s, v)) = quad_hit(corners, o, d) {
                     let position = quad_position(corners, d, s, v);
-                    consider(t, base, face, part, None, position, None);
+                    consider(&mut best, t, base, face, part, None, position, None);
                 }
             }
             CShape::Liquid {
@@ -624,12 +649,26 @@ fn nearest<'m>(
                         (Some(h.face), None)
                     };
                     let index = base + h.face.index() as u32;
-                    consider(h.t, index, f, part, box_face, h.position, top_normal);
+                    consider(
+                        &mut best, h.t, index, f, part, box_face, h.position, top_normal,
+                    );
                 });
             }
         }
     }
     best
+}
+
+/// Whether the ray from `o`, with `inv` one over its direction, is in the box `min` to `max`
+/// anywhere from just before its start to `far`.
+fn meets_box(min: Vec3, max: Vec3, o: Vec3, inv: Vec3, far: f32) -> bool {
+    let (mut near, mut far) = (-SEGMENT_SLACK, far);
+    for k in 0..3 {
+        let (a, b) = ((min[k] - o[k]) * inv[k], (max[k] - o[k]) * inv[k]);
+        near = near.max(a.min(b));
+        far = far.min(a.max(b));
+    }
+    near <= far
 }
 
 /// The part of the ray inside the box from the origin to `size`: `(t_enter, t_exit)`, with
@@ -721,6 +760,171 @@ impl Dda {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compiled::{CGroup, group_parts};
+
+    /// Numbers that look random, the same every run.
+    struct Numbers(u32);
+
+    impl Numbers {
+        /// From 0 up to `n`.
+        fn next(&mut self, n: f32) -> f32 {
+            self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (self.0 >> 8) as f32 / (1 << 24) as f32 * n
+        }
+
+        fn point(&mut self, n: f32) -> Vec3 {
+            std::array::from_fn(|_| self.next(n))
+        }
+    }
+
+    fn face() -> CFace {
+        CFace {
+            tex: None,
+            uv: [0.0, 0.0, 16.0, 16.0],
+            rotation: 0,
+            overlay: false,
+            tint: [255; 3],
+            kind: blocks::Tint::None,
+        }
+    }
+
+    fn part(shape: CShape) -> CPart {
+        CPart {
+            shape,
+            opacity: Opacity::Cutout,
+            medium: Medium::None,
+            coverage_k: 1.0,
+            shade_up: false,
+            ior: 0.0,
+            emits: false,
+            cast_scale: 0.0,
+        }
+    }
+
+    fn quad(at: Vec3, a: Vec3, b: Vec3) -> CPart {
+        let corners = [
+            at,
+            std::array::from_fn(|k| at[k] + a[k]),
+            std::array::from_fn(|k| at[k] + a[k] + b[k]),
+            std::array::from_fn(|k| at[k] + b[k]),
+        ];
+        part(CShape::Quad {
+            corners,
+            face: face(),
+        })
+    }
+
+    /// Every surface of the model along the ray, nearest first.
+    fn all(model: &CModel, o: Vec3, d: Vec3, length: f32) -> Vec<(u32, u32)> {
+        let mut after = (f32::NEG_INFINITY, 0);
+        let mut met = Vec::new();
+        while let Some(c) = nearest(model, o, d, length, after, None) {
+            after = (c.t, c.index);
+            met.push((c.t.to_bits(), c.index));
+        }
+        met
+    }
+
+    /// The grouped model and the plain loop over all its parts meet the same surfaces.
+    fn same(model: &CModel, o: Vec3, d: Vec3, length: f32) -> usize {
+        let plain = CModel {
+            parts: model.parts.clone(),
+            ..CModel::default()
+        };
+        let met = all(&plain, o, d, length);
+        assert_eq!(all(model, o, d, length), met, "from {o:?} along {d:?}");
+        met.len()
+    }
+
+    fn unit(d: Vec3) -> Vec3 {
+        let len = dot(d, d).sqrt().max(1e-12);
+        d.map(|c| c / len)
+    }
+
+    fn grouped(parts: Vec<CPart>) -> CModel {
+        let groups = group_parts(&parts);
+        assert!(!groups.is_empty());
+        let held: u32 = groups.iter().map(|g: &CGroup| g.count).sum();
+        assert_eq!(held as usize, parts.len());
+        assert!(groups.iter().all(|g| g.count > 0));
+        CModel {
+            parts,
+            groups,
+            ..CModel::default()
+        }
+    }
+
+    #[test]
+    fn groups_change_nothing_a_ray_meets_among_200_quads() {
+        let mut n = Numbers(7);
+        // Small turned squares in bunches of six, as the faces of cubes come, and one box.
+        let mut parts = Vec::new();
+        while parts.len() < 200 {
+            let at = n.point(14.0);
+            for _ in 0..6 {
+                let shift = n.point(1.0);
+                let at = std::array::from_fn(|k| at[k] + shift[k]);
+                let (a, b) = (n.point(4.0), n.point(4.0));
+                parts.push(quad(at, a.map(|c| c - 2.0), b.map(|c| c - 2.0)));
+            }
+        }
+        parts.insert(
+            100,
+            part(CShape::Box {
+                min: [2.0, 3.0, 4.0],
+                max: [6.0, 5.0, 9.0],
+                faces: std::array::from_fn(|_| Some(face())),
+            }),
+        );
+        let model = grouped(parts);
+        let mut met = 0;
+        for _ in 0..3000 {
+            // Some start inside the groups' boxes, some end before they reach them.
+            let o = n.point(16.0);
+            let d = unit(n.point(2.0).map(|c| c - 1.0));
+            met += same(&model, o, d, n.next(28.0));
+        }
+        // Rays along each axis, both ways.
+        for axis in 0..3 {
+            for _ in 0..500 {
+                let mut o = n.point(16.0);
+                let mut d = [0.0; 3];
+                d[axis] = if n.next(1.0) < 0.5 { 1.0 } else { -1.0 };
+                o[axis] = if d[axis] > 0.0 { 0.0 } else { 16.0 };
+                met += same(&model, o, d, 16.0);
+            }
+        }
+        assert!(met > 1000, "{met}");
+    }
+
+    #[test]
+    fn a_ray_that_grazes_a_group_s_box_meets_what_the_plain_loop_meets() {
+        // Upright and level squares of side 2 in a row: their edges are the edges of the boxes.
+        let parts: Vec<CPart> = (0..24)
+            .map(|i| {
+                let x = (i % 8) as f32 * 2.0;
+                let z = (i / 8) as f32 * 4.0;
+                quad([x, 2.0, z], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0])
+            })
+            .collect();
+        let model = grouped(parts);
+        let mut met = 0;
+        // Along the planes of the edges and a hair to either side.
+        for edge in [0.0, 2.0, 4.0, 16.0] {
+            for off in [-1e-3, -5e-5, 0.0, 5e-5, 1e-3] {
+                let at = edge + off;
+                met += same(&model, [at, 3.0, -1.0], [0.0, 0.0, 1.0], 20.0);
+                met += same(&model, [3.0, at, -1.0], [0.0, 0.0, 1.0], 20.0);
+                // Within a square's own plane, and across it from a slant.
+                met += same(&model, [-1.0, at, 4.0], [1.0, 0.0, 0.0], 20.0);
+                let d = unit([at - 8.0, 2.0 - 3.0, 4.0 - 14.0]);
+                met += same(&model, [8.0, 3.0, 14.0], d, 24.0);
+                // From a start on the surface.
+                met += same(&model, [at, 3.0, 4.0], [0.0, 0.0, -1.0], 20.0);
+            }
+        }
+        assert!(met > 50, "{met}");
+    }
 
     #[test]
     fn ray_against_the_box() {

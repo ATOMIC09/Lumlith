@@ -67,6 +67,21 @@ impl Scene {
         })
     }
 
+    /// This scene with `added` models after its own, its cells written again by `brick` (as for
+    /// [`Scene::from_bricks`]). Bricks that are uniform afterwards are stored as such.
+    pub fn with_cells(
+        &self,
+        added: &[ModelId],
+        brick: impl FnMut(usize, usize, usize, &mut [u16; BRICK_CELLS]),
+    ) -> Result<Scene, SceneError> {
+        let mut models = self.models.clone();
+        models.extend_from_slice(added);
+        if models.len() > usize::from(u16::MAX) {
+            return Err(SceneError::TooManyModels(models.len()));
+        }
+        Scene::from_bricks(self.bbox, models, brick)
+    }
+
     /// This scene with every brick for which `covered(bx, by, bz)` is true made uniformly of
     /// `cover`, which is added to the scene's models.
     pub fn with_bricks_covered(

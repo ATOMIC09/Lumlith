@@ -3,9 +3,9 @@
 use std::collections::VecDeque;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -34,6 +34,31 @@ const MOST_SLEEP: f64 = 30.0;
 
 /// The rounds of GPU work the preview's and the isometric view's workers have started.
 static GPU_ROUNDS: AtomicU64 = AtomicU64::new(0);
+
+/// When the isometric view showed a new height under its ceiling, since the last mark.
+static HEIGHTS: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+
+/// Notes that all of the view shows another height, for `mark`.
+pub fn height_shown() {
+    let mut heights = HEIGHTS.lock().unwrap_or_else(PoisonError::into_inner);
+    heights.push(Instant::now());
+}
+
+/// What `mark` says of the heights shown at these times; `None` for fewer than two.
+fn ceiling_line(label: &str, mut at: Vec<Instant>) -> Option<String> {
+    let (first, last) = (*at.first()?, *at.last()?);
+    let mut apart: Vec<Duration> = at.windows(2).map(|w| w[1] - w[0]).collect();
+    apart.sort_unstable();
+    let ms = |d: &Duration| d.as_secs_f64() * 1000.0;
+    let rate = apart.len() as f64 / (last - first).as_secs_f64();
+    let longest = ms(apart.last()?);
+    at.clear();
+    Some(format!(
+        "mark {label}: {} heights, {rate:.1} per second, median {:.1} ms, longest {longest:.1} ms",
+        apart.len() + 1,
+        ms(&apart[apart.len() / 2])
+    ))
+}
 
 /// Counts a round of a worker's GPU work, for `mark`.
 pub fn gpu_round() {
@@ -730,6 +755,11 @@ impl Script {
                     let _ = writeln!(std::io::stdout(), "{line}");
                 }
                 self.lights.clear();
+                let shown =
+                    std::mem::take(&mut *HEIGHTS.lock().unwrap_or_else(PoisonError::into_inner));
+                if let Some(line) = ceiling_line(label, shown) {
+                    let _ = writeln!(std::io::stdout(), "{line}");
+                }
                 let rounds = GPU_ROUNDS.swap(0, Ordering::Relaxed);
                 let _ = writeln!(std::io::stdout(), "mark {label}: {rounds} GPU rounds");
                 self.times.clear();

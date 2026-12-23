@@ -9,6 +9,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray entities <world> [--dim overworld|nether|end|all] [--box <dim> <x0> <y0> <z0> <x1> <y1> <z1>] [--kind <k>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -20,7 +21,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--side <yaw>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--side <yaw>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--top <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--top <y>] [--ceiling <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -29,7 +30,10 @@ usage: chunkray worlds [--worlds-dir <dir>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
-  --dim <dim>           census, blocks, models, biomes: the dimension to count (default: all)
+                        entities: counts block entities and armor stands by kind; with --box (max exclusive) or
+                        --kind it also prints one line per value
+  --kind <k>            entities: this kind only, by its stored id (such as Sign or Bed) or ArmorStand
+  --dim <dim>           census, blocks, models, biomes, entities: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
                         blocks: the texture table (default: out/textures-<world>-<dim>.tsv);
                         blocks also writes the model table out/blocks-<world>-<dim>.tsv,
@@ -100,6 +104,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         map, with --shade: how much water is darkened by its depth (default 1)
   --no-water-depth      map, with --shade: leave the water as it is, as --water-depth 0
                         map, with --shade: --sun-azimuth (default 315) and --sun-altitude (default 55) set the sun
+  --ceiling <y>         iso --tiles: the rays meet nothing above y, but the regions are those of the whole
+                        world; what was never read of one shows grey
   --top <y>             columns, map, map-check, iso-scan, iso-check, iso --tiles: draw as if every block above y were air (the nether
                         is otherwise drawn from under its roof); map-check on the nether needs it
   --cache-dir <dir>     map: the region cache folder (default: out/mapcache/<world folder name>)

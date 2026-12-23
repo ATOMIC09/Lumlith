@@ -410,6 +410,7 @@ pub struct Cut {
     nudged: Option<f64>,
     changing: bool,
     used: bool,
+    until_release: bool,
 }
 
 impl Cut {
@@ -437,9 +438,26 @@ impl Cut {
         self.edit.is_some()
     }
 
+    /// The height the pointer or the arrows chose and that is not yet shown.
+    pub fn pending(&self) -> Option<i32> {
+        self.pending.map(|p| p.y)
+    }
+
     /// Whether a height is waiting to be shown.
     pub fn waiting(&self) -> bool {
         self.pending.is_some()
+    }
+
+    /// Whether the cut's line is being dragged.
+    pub fn dragging(&self) -> bool {
+        let cut = |p: &Press| p.line == Some(Line::Cut) && p.stirred;
+        self.press.as_ref().is_some_and(cut)
+    }
+
+    /// For the next [`Cut::ui`] only: a dragged height is taken at the release, however long it
+    /// rests before.
+    pub fn wait_for_release(&mut self) {
+        self.until_release = true;
     }
 
     /// Ends editing and waiting. A box height goes into `held`; returns the cut's height that
@@ -714,9 +732,10 @@ impl Cut {
             ctx.request_repaint_after_secs(SETTLE as f32);
         }
 
-        if let Some(value) = due(&mut self.pending, released || follows, now) {
+        let held = std::mem::take(&mut self.until_release) && self.dragging();
+        if !held && let Some(value) = due(&mut self.pending, released || follows, now) {
             apply = Some(value);
-        } else if let Some(pending) = self.pending {
+        } else if let Some(pending) = self.pending.filter(|_| !held) {
             ctx.request_repaint_after_secs((REST - (now - pending.since)) as f32 + 0.01);
         }
         apply

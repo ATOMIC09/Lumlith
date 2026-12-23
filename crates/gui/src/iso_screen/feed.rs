@@ -1,7 +1,6 @@
 //! What the worker and the picker send back to the isometric view, and what is asked of them.
 
 use std::sync::Arc;
-use std::sync::mpsc::TryRecvError;
 
 use eframe::egui::TextureId;
 use eframe::egui_wgpu::RenderState;
@@ -17,19 +16,15 @@ use crate::shelf::Place;
 impl IsoScreen {
     /// Takes over what the worker and the picker have made; textures to free go to `freed`.
     pub fn take_over(&mut self, render: &RenderState, freed: &mut Vec<TextureId>) {
-        while let Some((_, messages)) = &self.worker {
-            let message = match messages.try_recv() {
-                Ok(message) => message,
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    self.error.get_or_insert_with(|| STOPPED.to_string());
-                    break;
-                }
-            };
+        let (messages, ended) = self.makers.take();
+        for message in messages {
             match message {
                 Message::Step { of, tiles, missing } => self.put(render, of, tiles, missing),
                 Message::Failed(e) => self.error = Some(e),
             }
+        }
+        if ended {
+            self.error.get_or_insert_with(|| STOPPED.to_string());
         }
         while let Some(answer) = self.picker.as_ref().and_then(Picker::answer) {
             self.waiting[answer.kind()] = false;
@@ -53,6 +48,7 @@ impl IsoScreen {
             self.drafts.retain(|&p| shelf.texture(p).is_some());
         }
         freed.append(&mut self.shelf.take_freed());
+        freed.append(&mut self.cover.take_freed());
     }
 
     fn put(
@@ -62,7 +58,13 @@ impl IsoScreen {
         tiles: Vec<(TileKey, Drawn)>,
         missing: usize,
     ) {
-        self.steps += 1;
+        if let Some(y) = of.ceiling {
+            let shown = self.of.is_some_and(|now| now.same_plane(&of));
+            if shown {
+                self.cover.put(y, tiles, |image| register(render, image));
+            }
+            return;
+        }
         // While the time changes, the picture of a moment ago is better than none. Tiles of
         // other samples keep their own place.
         let late = self.of.filter(|&now| {
@@ -95,13 +97,8 @@ impl IsoScreen {
             if late.is_none() && !draft {
                 self.fresh.insert(place);
             }
-            self.shelf.put(place, image, finished, |t| {
-                render.renderer.write().register_native_texture(
-                    &render.device,
-                    t.view(),
-                    wgpu::FilterMode::Nearest,
-                )
-            });
+            self.shelf
+                .put(place, image, finished, |t| register(render, t));
         }
         if late.is_none() && self.of == Some(of) {
             if self.progress.missing != Some(missing) {
@@ -127,10 +124,20 @@ impl IsoScreen {
     }
 
     pub(super) fn ask(&mut self, ask: Ask) {
-        let picker = self
-            .picker
-            .get_or_insert_with(|| Picker::start(Arc::clone(&self.world), self.ctx.clone()));
+        let picker = self.picker.get_or_insert_with(|| {
+            let (world, tops) = (Arc::clone(&self.world), Arc::clone(&self.tops));
+            Picker::start(world, self.ctx.clone(), tops)
+        });
         self.waiting[ask.kind()] = true;
         picker.ask(ask);
     }
+}
+
+/// The window's handle of a tile's texture.
+fn register(render: &RenderState, image: &gpu::SharedImage) -> TextureId {
+    render.renderer.write().register_native_texture(
+        &render.device,
+        image.view(),
+        wgpu::FilterMode::Nearest,
+    )
 }

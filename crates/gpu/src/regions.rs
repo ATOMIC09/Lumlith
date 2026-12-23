@@ -11,6 +11,8 @@
 //! 8..11   the cell just past the highest   11      places along one side of the table
 //! 12, 13  the emit data and the emit faces table
 //! 14      the block of the lamp place table
+//! 15      the cells along y rays meet: the height of the scene, or less under a ceiling
+//! 16      under a ceiling, the scene id of the cover of hidden bricks; else 0
 //! ```
 //!
 //! The place table has one word per region place (x fastest): the block of the region there, or 0.
@@ -46,7 +48,7 @@ const ALBEDO_WGSL: &str = shader_source!("region_scene.wgsl", "albedo.wgsl");
 const PATH_WGSL: &str = shader_source!("region_scene.wgsl", "light.wgsl", "path.wgsl");
 const QUICK_WGSL: &str = shader_source!("region_scene.wgsl", "light.wgsl", "quick.wgsl");
 
-const HEADER_WORDS: u32 = 15;
+const HEADER_WORDS: u32 = 17;
 const UNIFORM: u32 = 1 << 31;
 /// The word of a place whose region is not loaded yet, as `region_scene.wgsl` has it.
 const NOT_LOADED: u32 = u32::MAX;
@@ -128,6 +130,8 @@ pub struct RegionScene {
     origin: [i32; 2],
     /// The only regions rays meet; `None` for all that are held.
     shown: Option<BTreeSet<[i32; 2]>>,
+    /// The highest block that is there for rays and the scene id of hidden bricks, under a ceiling.
+    ceiling: Option<(i32, u16)>,
     /// The regions rays are told are not there yet, for a draft.
     not_loaded: Vec<[i32; 2]>,
     /// The lowest block of the dimension and the bricks above it.
@@ -183,6 +187,7 @@ impl RegionScene {
             held: BTreeMap::new(),
             origin: [0; 2],
             shown: None,
+            ceiling: None,
             not_loaded: Vec::new(),
             min_y,
             bricks_y: ((max_y - min_y) as usize).div_ceil(8),
@@ -407,6 +412,17 @@ impl RegionScene {
         self.commit();
     }
 
+    /// Draws the scene as if every block above `ceiling.0` were not there: camera rays start at
+    /// that plane, and shadow rays, lamps and bounced rays end there. No region is changed. A
+    /// camera ray that meets a cell of the scene id `ceiling.1`, the cover of hidden bricks, shows
+    /// a plain grey in quick light. `None` takes the ceiling away.
+    pub fn set_ceiling(&mut self, ceiling: Option<(i32, u16)>) {
+        if self.ceiling != ceiling {
+            self.ceiling = ceiling;
+            self.commit();
+        }
+    }
+
     /// True when a region rays meet has lamps, so that a picture does not depend on the others.
     fn shown_lamps(&self) -> bool {
         self.held
@@ -497,6 +513,10 @@ impl RegionScene {
             .write(self.lamp_places, &table(self.origin, &lamps).places);
         let [models, parts, faces, emit, emit_faces] = &self.tables;
         let height = self.bricks_y as u32 * 8;
+        let (cells, hidden) = self.ceiling.map_or((height, 0), |(top, hidden)| {
+            let cells = (i64::from(top) + 1 - i64::from(self.min_y)).clamp(0, i64::from(height));
+            (cells as u32, u32::from(hidden))
+        });
         let header: [u32; HEADER_WORDS as usize] = [
             self.places,
             models.at,
@@ -513,6 +533,8 @@ impl RegionScene {
             emit.at,
             emit_faces.at,
             self.lamp_places,
+            cells,
+            hidden,
         ];
         self.words.write(0, &header);
     }

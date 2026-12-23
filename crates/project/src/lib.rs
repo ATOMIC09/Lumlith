@@ -35,7 +35,7 @@ mod scene_file;
 mod scene_path;
 
 pub use column_tints::column_tints;
-pub use iso_pick::{IsoBlocks, IsoHit};
+pub use iso_pick::{IsoBlocks, IsoHit, IsoTops};
 pub use iso_plane::{ISO_PITCH, IsoPlane};
 pub use iso_regions::{IsoLibrary, IsoPrepared};
 pub use iso_tiles::{

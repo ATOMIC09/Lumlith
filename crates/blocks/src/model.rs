@@ -731,6 +731,15 @@ impl Registry {
         id
     }
 
+    /// Adds a model that is not built from a state, such as one with parts added for one cell;
+    /// `states` are those of the model it was made from.
+    pub fn add(&mut self, family: Family, model: Model, states: Vec<BlockState>) -> ModelId {
+        let id = ModelId(u32::try_from(self.models.len()).expect("fewer than 2^32 models"));
+        self.models.push((family, model));
+        self.states.push(states);
+        id
+    }
+
     /// The model with this id.
     pub fn get(&self, id: ModelId) -> &Model {
         &self.models[id.0 as usize].1

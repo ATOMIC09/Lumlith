@@ -10,6 +10,15 @@ pub const TAG_DATA_2D: u8 = 45;
 pub const TAG_VERSION: u8 = 44;
 /// Tag of a sub-chunk record.
 pub const TAG_SUBCHUNK: u8 = 47;
+/// Tag of the block entity record.
+pub const TAG_BLOCK_ENTITIES: u8 = 49;
+/// Tag of the entity record of older worlds.
+pub const TAG_ENTITIES: u8 = 50;
+
+/// Start of the key that lists the entities of a chunk.
+const ENTITY_LIST_PREFIX: &[u8] = b"digp";
+/// Start of the key of one entity; its 8-byte id follows.
+pub const ACTOR_PREFIX: &[u8] = b"actorprefix";
 
 /// Every tag known to belong to a chunk record.
 const CHUNK_TAGS: [u8; 17] = [
@@ -72,6 +81,44 @@ pub fn parse_chunk_key(key: &[u8]) -> Option<ChunkKey> {
         tag,
         subchunk,
     })
+}
+
+/// The key bytes of a chunk record that is not a sub-chunk.
+pub fn chunk_key(dim: Dimension, pos: ChunkPos, tag: u8) -> Vec<u8> {
+    ChunkKey {
+        dim,
+        pos,
+        tag,
+        subchunk: None,
+    }
+    .to_bytes()
+}
+
+/// Parses the key that lists the entities of a chunk.
+pub fn parse_entity_list_key(key: &[u8]) -> Option<(Dimension, ChunkPos)> {
+    let rest = key.strip_prefix(ENTITY_LIST_PREFIX)?;
+    let dim = match rest.len() {
+        8 => Dimension::Overworld,
+        12 => match i32_at(rest, 8) {
+            1 => Dimension::Nether,
+            2 => Dimension::End,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let pos = ChunkPos {
+        x: i32_at(rest, 0),
+        z: i32_at(rest, 4),
+    };
+    Some((dim, pos))
+}
+
+/// The key that lists the entities of a chunk.
+pub fn entity_list_key(dim: Dimension, pos: ChunkPos) -> Vec<u8> {
+    let mut out = ENTITY_LIST_PREFIX.to_vec();
+    out.extend_from_slice(&chunk_key(dim, pos, 0));
+    out.pop();
+    out
 }
 
 impl ChunkKey {
@@ -194,6 +241,20 @@ mod tests {
         assert_eq!(parse_chunk_key(&[0; 8]), None);
         assert_eq!(parse_chunk_key(&[0; 11]), None);
         assert_eq!(parse_chunk_key(&[0; 15]), None);
+    }
+
+    #[test]
+    fn entity_list_keys() {
+        for dim in [Dimension::Overworld, Dimension::Nether, Dimension::End] {
+            let pos = ChunkPos { x: -9, z: 31 };
+            let key = entity_list_key(dim, pos);
+            let len = if dim == Dimension::Overworld { 12 } else { 16 };
+            assert_eq!(key.len(), len);
+            assert_eq!(parse_entity_list_key(&key), Some((dim, pos)));
+            assert_eq!(parse_chunk_key(&key), None);
+        }
+        assert_eq!(parse_entity_list_key(b"digp"), None);
+        assert_eq!(parse_entity_list_key(&raw(0, 0, None, 47, None)), None);
     }
 
     #[test]

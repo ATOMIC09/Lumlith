@@ -98,7 +98,8 @@ impl IsoTiles {
     /// and one whose regions cannot fit is marked so.
     pub(super) fn plan(&mut self, leaves: &[TileKey]) -> Vec<Need> {
         let (min_y, max_y) = self.heights;
-        let shadow = shadow_reach(self.light().sun, max_y);
+        let roof = self.roof();
+        let shadow = shadow_reach(self.light().sun, roof);
         let mut needs = Vec::new();
         let room = self.room_for_sums();
         for &key in leaves {
@@ -115,7 +116,10 @@ impl IsoTiles {
                 _ if e.samples < FIRST_SAMPLES => 1,
                 _ => 2,
             };
-            let top = |r: &RegionPos| self.scene.known.get(r).map_or(max_y, |k| k.top);
+            let top = |r: &RegionPos| {
+                let known = self.scene.known.get(r);
+                known.map_or(max_y, |k| k.top).min(roof)
+            };
             let view: Vec<RegionPos> = self
                 .existing
                 .iter()
@@ -197,6 +201,9 @@ impl IsoTiles {
         let total = self.budget.saturating_sub(self.tile_bytes());
         let [x, z] = prepared.region.pos();
         let pos = RegionPos { x, z };
+        if let Some(tops) = &self.tops {
+            tops.put((self.dim, self.cut), pos, &prepared.tops);
+        }
         let plane = self.plane;
         let rank = |r: RegionPos| -> Rank {
             let (phase, index) = ranks.get(&r).copied().unwrap_or((NOT_NEEDED, 0));

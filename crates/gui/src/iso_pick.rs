@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use eframe::egui;
-use project::{IsoBlocks, IsoHit, IsoPlane};
+use project::{IsoBlocks, IsoHit, IsoPlane, IsoTops};
 use world::Dimension;
 
 use crate::block_name::Ray;
@@ -120,7 +120,7 @@ pub struct Picker {
 
 impl Picker {
     /// Starts the thread for a world; `ctx` is woken for each answer.
-    pub fn start(world: Arc<World>, ctx: egui::Context) -> Picker {
+    pub fn start(world: Arc<World>, ctx: egui::Context, noted: Arc<IsoTops>) -> Picker {
         let shared = Arc::new(Shared::default());
         let held = Arc::clone(&shared);
         let (send, answers) = channel();
@@ -158,10 +158,15 @@ impl Picker {
                     Ask::Menu(of, uv) => Answer::Menu(hit(of, uv)),
                     // As on the map, the scale counts the blocks a cut hides too, where the
                     // view has been uncut before.
+                    // The regions in memory come first: on a first visit they have no file yet.
                     Ask::Tops(of, columns) => {
                         let mut top = |cut| {
-                            let found = blocks.get(&world, dir.as_deref(), of.dim(), cut);
-                            found.map_or_else(Vec::new, |b| b.tops(columns.clone()))
+                            let (mut tops, others) = noted.split(of.dim(), cut, &columns);
+                            if !others.is_empty() {
+                                let found = blocks.get(&world, dir.as_deref(), of.dim(), cut);
+                                tops.extend(found.into_iter().flat_map(|b| b.tops(others.clone())));
+                            }
+                            tops
                         };
                         let mut tops = top(None);
                         if tops.is_empty() && of.cut.is_some() {

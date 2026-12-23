@@ -6,6 +6,7 @@
 //! looks, and a face that looks up shows the bytes of the texel itself.
 
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use wgpu::util::DeviceExt;
 
@@ -18,6 +19,23 @@ pub const QUICK_RAYS: u32 = 16;
 
 /// The most sub-pictures of one dispatch, as `places` in the shader holds.
 pub(crate) const PER_DISPATCH: u32 = 16;
+
+/// The sRGB grey of a cell that was not read, seen under a ceiling.
+pub const HIDDEN_GREY: u8 = 104;
+
+/// The linear light that finishes to [`HIDDEN_GREY`] with the exposure and tone curve of `path`.
+fn hidden_linear(path: &trace::PathSettings) -> f32 {
+    static SHOULDER: OnceLock<[f32; 255]> = OnceLock::new();
+    static PLAIN: OnceLock<[f32; 255]> = OnceLock::new();
+    let kept = match path.tone {
+        trace::Tone::None => &PLAIN,
+        trace::Tone::Shoulder => &SHOULDER,
+    };
+    let steps = kept.get_or_init(|| trace::byte_steps(path.tone));
+    // The middle of the values of the byte, before the exposure.
+    let at = usize::from(HIDDEN_GREY);
+    (steps[at - 1] + steps[at]) / 2.0 / path.exposure.exp2()
+}
 
 /// The most rays per pixel; more than [`QUICK_RAYS`] are for reference pictures.
 const MOST_RAYS: u32 = 256;
@@ -158,6 +176,7 @@ impl QuickBuffers {
             let [x, y] = place(k, part.of);
             *at = [x, y, 0.0, 0.0];
         }
+        places[0][2] = hidden_linear(path);
         queue.write_buffer(&self.places, 0, bytemuck::cast_slice(&places));
         Ok(())
     }

@@ -28,15 +28,18 @@ impl IsoScreen {
     }
 
     /// Whether every tile of `keys` can go into a picture of `of`: it is finished, or, with
-    /// path samples that take long, has a picture in this light.
+    /// path samples that take long, has a picture in this light. Not while the ceiling shows,
+    /// as the screen then has another height than the tiles held.
     pub fn picture_ready(&self, of: IsoOf, keys: &[TileKey]) -> bool {
-        keys.iter().all(|&k| {
-            let place = (of, k);
-            self.shelf.finished(place)
-                || (of.samples > 0
-                    && self.fresh.contains(&place)
-                    && self.shelf.texture(place).is_some())
-        })
+        let exact = !self.cover.on;
+        exact
+            && keys.iter().all(|&k| {
+                let place = (of, k);
+                self.shelf.finished(place)
+                    || (of.samples > 0
+                        && self.fresh.contains(&place)
+                        && self.shelf.texture(place).is_some())
+            })
     }
 
     /// Reads the pictures held for `keys` and gives the view to `take`, on a thread of its own;

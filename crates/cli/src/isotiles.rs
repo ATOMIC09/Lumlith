@@ -33,6 +33,8 @@ pub struct Tiled {
     pub compare: bool,
     /// The highest block that is there.
     pub top: Option<i32>,
+    /// The highest block rays meet, drawn from the regions of the uncut world.
+    pub ceiling: Option<i32>,
 }
 
 /// The image on the plane: its left and top edge in pixels, and its size.
@@ -285,6 +287,7 @@ pub fn run(
     with_iso_tiles(opened, packs, biome_tints, &device, &settings, |tiles| {
         sky = tiles.sky();
         tiles.set_rays(request.rays);
+        tiles.set_ceiling(tiled.ceiling);
         let times = make(tiles, &wanted, &mut done)?;
         let s = tiles.stats();
         let secs = |t: Option<f64>| t.map_or("-".to_string(), |t| format!("{t:.3}"));
