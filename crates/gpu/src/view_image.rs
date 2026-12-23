@@ -60,6 +60,17 @@ fn view_pipelines<'a>(bound: &private::Bound<'a>) -> Result<&'a ViewPipelines, S
     Ok(bound.view.get_or_init(|| built))
 }
 
+/// The texture of a [`ViewImage`], shared with whoever draws it.
+#[derive(Clone, Debug)]
+pub struct SharedImage(wgpu::TextureView);
+
+impl SharedImage {
+    /// The view of the texture.
+    pub fn view(&self) -> &wgpu::TextureView {
+        &self.0
+    }
+}
+
 /// A texture on the GPU that albedo and path pictures are drawn into, opaque everywhere.
 pub struct ViewImage {
     device: wgpu::Device,
@@ -170,7 +181,8 @@ impl ViewImage {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::STORAGE_BINDING
                 | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
         let image = ViewImage {
@@ -199,6 +211,30 @@ impl ViewImage {
     /// The view of the texture, for the window to draw.
     pub fn view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+
+    /// The texture for a window to draw, which stays when this image is dropped.
+    pub fn shared(&self) -> SharedImage {
+        SharedImage(self.view.clone())
+    }
+
+    /// Replaces the picture with `rgba` bytes, row by row.
+    pub fn write(&mut self, rgba: &[u8]) -> Result<(), String> {
+        let [width, height] = self.size;
+        if rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 {
+            return Err("the bytes do not match the image".to_string());
+        }
+        self.queue.write_texture(
+            self.texture.as_image_copy(),
+            rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: None,
+            },
+            self.texture.size(),
+        );
+        Ok(())
     }
 
     /// Width and height in pixels.

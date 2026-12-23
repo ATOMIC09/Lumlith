@@ -20,7 +20,7 @@ pub use pass::{DIRECTIONS, Direction, bricks_near, visited_cells};
 pub use region::{
     Counts, Entry, MARGIN, REGION_SIDE, Region, RegionBrick, column_tints, heights, scene_of,
 };
-pub use scan::{ScanParams, ScanTimes, Seen, scan_region};
+pub use scan::{ScanParams, ScanTimes, Seen, scan_region, scan_region_while};
 
 use blocks::{
     Face, Family, Material, Model, ModelFace, ModelId, Opacity, Registry, Rgb, Shape, Tint,

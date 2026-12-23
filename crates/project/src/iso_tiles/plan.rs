@@ -1,0 +1,245 @@
+//! What one step needs: the tiles wanted, their regions, and which regions to load and keep.
+
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use map::TileKey;
+use world::RegionPos;
+
+use super::{FIRST_SAMPLES, IsoTiles, KEPT, Need, State};
+use crate::Error;
+use crate::iso_plane::{IsoPlane, shadow_reach};
+use crate::iso_scene::{NOT_NEEDED, Rank};
+
+/// Blocks on the plane from the middle of the tile to the region.
+fn distance(plane: IsoPlane, region: RegionPos, key: TileKey) -> u64 {
+    let side = f64::from(key.level.tile_blocks());
+    let [u, v] = plane.region_centre(region);
+    (u - (f64::from(key.x) + 0.5) * side).hypot(v - (f64::from(key.z) + 0.5) * side) as u64
+}
+
+impl IsoTiles {
+    pub(super) fn is_open(&self, key: TileKey) -> bool {
+        self.entries.get(&key).is_some_and(|e| e.state.is_open())
+    }
+
+    /// Makes the entries of `wanted` and of the parts of far tiles, and drops others. Gives the
+    /// tiles to draw, most urgent first, and the far tiles, parts before wholes.
+    pub(super) fn want(&mut self, wanted: &[TileKey]) -> (Vec<TileKey>, Vec<TileKey>) {
+        self.clock += 1;
+        // A part of a far tile that is wanted itself now has no picture: it starts again.
+        for key in wanted {
+            if let Some(e) = self.entries.get_mut(key)
+                && e.state == State::Shown
+                && e.image.is_none()
+            {
+                *e = Default::default();
+            }
+        }
+        let (mut leaves, mut fars) = (Vec::new(), Vec::new());
+        let mut seen = HashSet::new();
+        for &key in wanted {
+            self.expand(key, &mut seen, &mut leaves, &mut fars);
+        }
+        // Unfinished tiles nobody wants lose their sums and pictures at once.
+        let clock = self.clock;
+        self.entries
+            .retain(|_, e| e.used == clock || e.state.level() == 2);
+        let mut kept: Vec<(u64, TileKey)> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.used != clock)
+            .map(|(&k, e)| (e.used, k))
+            .collect();
+        if kept.len() > KEPT {
+            kept.sort_unstable_by_key(|k| k.0);
+            for (_, key) in &kept[..kept.len() - KEPT] {
+                self.entries.remove(key);
+            }
+        }
+        (leaves, fars)
+    }
+
+    fn expand(
+        &mut self,
+        key: TileKey,
+        seen: &mut HashSet<TileKey>,
+        leaves: &mut Vec<TileKey>,
+        fars: &mut Vec<TileKey>,
+    ) {
+        if !seen.insert(key) {
+            return;
+        }
+        let e = self.entries.entry(key).or_default();
+        e.used = self.clock;
+        let (state, parts) = (e.state, e.seen);
+        match crate::iso_far::children(key) {
+            None => leaves.push(key),
+            Some(children) => {
+                if state.is_open() {
+                    for (child, part) in children.into_iter().zip(parts) {
+                        if part < 2 {
+                            self.expand(child, seen, leaves, fars);
+                        }
+                    }
+                    fars.push(key);
+                }
+            }
+        }
+    }
+
+    /// The regions of the unfinished tiles of `leaves`; a tile without any is finished at once,
+    /// and one whose regions cannot fit is marked so.
+    pub(super) fn plan(&mut self, leaves: &[TileKey]) -> Vec<Need> {
+        let (min_y, max_y) = self.heights;
+        let shadow = shadow_reach(self.light.sun, max_y);
+        let mut needs = Vec::new();
+        let room = self.room_for_sums();
+        for &key in leaves {
+            let Some(e) = self.entries.get(&key) else {
+                continue;
+            };
+            if !e.state.is_open() {
+                continue;
+            }
+            let phase = match e.state {
+                State::Waiting => 0,
+                // It cannot start yet, so its regions can wait.
+                State::Shown if e.session.is_none() && !room => 3,
+                _ if e.samples < FIRST_SAMPLES => 1,
+                _ => 2,
+            };
+            let top = |r: &RegionPos| self.scene.known.get(r).map_or(max_y, |k| k.top);
+            let view: Vec<RegionPos> = self
+                .existing
+                .iter()
+                .filter(|&&r| self.plane.shows(key, r, min_y, top(&r)))
+                .copied()
+                .collect();
+            let high = view.iter().map(top).max().unwrap_or(min_y);
+            let mut all: Vec<RegionPos> = self
+                .existing
+                .iter()
+                .filter(|&&r| {
+                    !view.is_empty()
+                        && (view.contains(&r) || self.plane.lights(key, r, (min_y, high), shadow))
+                })
+                .copied()
+                .collect();
+            all.sort_by_key(|&r| (distance(self.plane, r, key), r));
+            let limits = self.scene.limits;
+            let (bricks, words) = all
+                .iter()
+                .filter_map(|r| self.scene.known.get(r))
+                .fold((0, 0), |s, k| (s.0 + k.bricks, s.1 + k.words));
+            let state = if view.is_empty() {
+                Some(State::Empty)
+            } else if bricks > limits.bricks || words > limits.words {
+                Some(State::TooLarge)
+            } else {
+                None
+            };
+            match state {
+                Some(state) => self.mark(key, state),
+                None => needs.push(Need {
+                    key,
+                    phase,
+                    view,
+                    all,
+                }),
+            }
+        }
+        needs
+    }
+
+    pub(super) fn mark(&mut self, key: TileKey, state: State) {
+        if let Some(e) = self.entries.get_mut(&key) {
+            e.state = state;
+            e.changed = true;
+            e.session = None;
+        }
+    }
+
+    /// How urgent each region held or needed is.
+    pub(super) fn ranks(&self, needs: &[Need]) -> HashMap<RegionPos, (u8, usize)> {
+        let mut ranks = HashMap::new();
+        for (i, need) in needs.iter().enumerate() {
+            for &r in &need.all {
+                let rank = ranks.entry(r).or_insert((need.phase, i));
+                *rank = (need.phase, i).min(*rank);
+            }
+        }
+        ranks
+    }
+
+    /// Takes one prepared region, waiting at most `wait`; false when none came.
+    pub(super) fn receive(
+        &mut self,
+        wait: Duration,
+        needs: &[Need],
+        ranks: &HashMap<RegionPos, (u8, usize)>,
+    ) -> Result<bool, Error> {
+        let Some(prepared) = self.loader.receive(wait).map_err(Error::Other)? else {
+            return Ok(false);
+        };
+        let total = self.budget.saturating_sub(self.tile_bytes());
+        let [x, z] = prepared.region.pos();
+        let pos = RegionPos { x, z };
+        let plane = self.plane;
+        let rank = |r: RegionPos| -> Rank {
+            let (phase, index) = ranks.get(&r).copied().unwrap_or((NOT_NEEDED, 0));
+            let distance = needs.iter().map(|n| distance(plane, r, n.key)).min();
+            (phase, index, distance.unwrap_or(0))
+        };
+        let added = self
+            .scene
+            .add(&prepared, total, &rank)
+            .map_err(Error::Other)?;
+        // When the most urgent tile cannot be given its region, it never can.
+        let first = needs.iter().enumerate().min_by_key(|(i, n)| (n.phase, *i));
+        if let Some((_, need)) = first
+            && !added
+            && need.all.contains(&pos)
+        {
+            self.mark(need.key, State::TooLarge);
+        }
+        self.account();
+        Ok(true)
+    }
+
+    /// The regions to load: those the tiles lack, in the order the tiles are drawn, as long as
+    /// the tiles' regions fit together.
+    pub(super) fn requests(&self, needs: &[Need]) -> Vec<RegionPos> {
+        let mut order: Vec<(u8, usize)> = needs
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| self.is_open(n.key))
+            .map(|(i, n)| (n.phase, i))
+            .collect();
+        order.sort_unstable();
+        let mean = self.scene.mean_size();
+        let limits = self.scene.limits;
+        let (mut bricks, mut words) = (0, 0);
+        let mut counted = HashSet::new();
+        let mut wanted = Vec::new();
+        for (n, &(_, i)) in order.iter().enumerate() {
+            for &r in &needs[i].all {
+                if !counted.insert(r) {
+                    continue;
+                }
+                let size = self.scene.known.get(&r);
+                let size = size.map_or(mean, |k| (k.bricks, k.words));
+                bricks += size.0;
+                words += size.1;
+                // The first tile is asked for as a whole, whatever the estimate says.
+                if n > 0 && (bricks > limits.bricks || words > limits.words) {
+                    return wanted;
+                }
+                if !self.scene.holds(r) {
+                    wanted.push(r);
+                }
+            }
+        }
+        wanted
+    }
+}

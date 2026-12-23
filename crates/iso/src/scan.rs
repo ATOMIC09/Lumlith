@@ -5,12 +5,13 @@ use std::time::{Duration, Instant};
 use blocks::surface::TINT_MARGIN;
 use blocks::{Context, ModelId};
 use map::{BiomeGrid, BiomeSource, NO_BIOME};
-use scene::{BRICK, Brick, CellModel, CellModels, CellRules, RenderBox, Scene};
+use scene::{BRICK, Brick, CellModel, CellModels, CellRules, RenderBox, Scene, Watch};
 use world::{BlockState, ChunkPos, RegionPos, WorldSource};
 
 use crate::cache::entry_bytes;
+use crate::pass::visited_cells_while;
 use crate::region::{BIOME_SIDE, GRID_SIDE, HIDDEN, REGION_SIDE, UNIFORM, heights};
-use crate::{Counts, Entry, Region, visible_bricks};
+use crate::{Counts, DIRECTIONS, Entry, Region, bricks_near};
 
 /// Which region to scan, and how.
 #[derive(Debug, Clone, Copy)]
@@ -23,6 +24,20 @@ pub struct ScanParams {
     pub cut: Option<i32>,
     /// Blocks read around the region, a multiple of 8; [`crate::MARGIN`] as a rule.
     pub margin: i32,
+}
+
+/// The error of a scan that was told to stop.
+const STOPPED: &str = "the scan was stopped";
+
+/// Lets a scene build run while the closure says so.
+struct While<'a>(&'a (dyn Fn() -> bool + Sync));
+
+impl Watch for While<'_> {
+    fn progress(&self, _done: u64, _total: u64) {}
+
+    fn cancelled(&self) -> bool {
+        !(self.0)()
+    }
 }
 
 /// What the scan needs to know of a cell's model.
@@ -87,6 +102,18 @@ pub fn scan_region(
     biomes: Option<&dyn BiomeSource>,
     params: ScanParams,
 ) -> Result<(Region, ScanTimes), String> {
+    scan_region_while(source, rules, look, biomes, params, &|| true)
+}
+
+/// [`scan_region`] that gives up with an error soon after `go` says no.
+pub fn scan_region_while(
+    source: &dyn WorldSource,
+    rules: &dyn CellRules,
+    look: &mut dyn FnMut(&BlockState, Option<&BlockState>, Context) -> Seen,
+    biomes: Option<&dyn BiomeSource>,
+    params: ScanParams,
+    go: &(dyn Fn() -> bool + Sync),
+) -> Result<(Region, ScanTimes), String> {
     let ScanParams {
         dim,
         region,
@@ -112,7 +139,9 @@ pub fn scan_region(
         entries: Vec::new(),
         seen: Vec::new(),
     };
-    let (scene, _) = scene::build(source, bbox, &mut recorder).map_err(|e| e.to_string())?;
+    let (scene, _) = scene::build_watched(source, bbox, &mut recorder, &While(go))
+        .map_err(|e| e.to_string())?
+        .ok_or(STOPPED)?;
     let build = started.elapsed();
     let Recorder { entries, seen, .. } = recorder;
     // Per scene id (0 is air): the cell it names, and what is known of it.
@@ -122,7 +151,9 @@ pub fn scan_region(
     let occluding: Vec<bool> = std::iter::once(false)
         .chain(cell_of.iter().map(|&k| seen[k].occluding))
         .collect();
-    let keep = visible_bricks(&scene, &occluding);
+    let keep = visited_cells_while(&scene, &occluding, &DIRECTIONS, go)
+        .map(|cells| bricks_near(&cells))
+        .ok_or(STOPPED)?;
     let pass = started.elapsed();
 
     let models: Vec<Option<ModelId>> = std::iter::once(None)

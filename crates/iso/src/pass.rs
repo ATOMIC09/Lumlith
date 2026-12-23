@@ -49,12 +49,23 @@ fn shift_after(layers: usize) -> usize {
 /// The cells that rays of `directions` visit, up to and including the first occluding cell of
 /// each. `occluding[id]` says whether scene id `id` stops a ray.
 pub fn visited_cells(scene: &Scene, occluding: &[bool], directions: &[Direction]) -> Volume {
+    visited_cells_while(scene, occluding, directions, &|| true).expect("it is never stopped")
+}
+
+/// [`visited_cells`] that gives up, with `None`, as soon as `go` says no; it is asked at each
+/// layer.
+pub(crate) fn visited_cells_while(
+    scene: &Scene,
+    occluding: &[bool],
+    directions: &[Direction],
+    go: &dyn Fn() -> bool,
+) -> Option<Volume> {
     let solid = solid_cells(scene, occluding);
     let mut visited = Volume::new(scene.size());
     for &direction in directions {
-        sweep(&solid, direction, &mut visited);
+        sweep(&solid, direction, &mut visited, go)?;
     }
-    visited
+    Some(visited)
 }
 
 /// The occluding cells of the scene.
@@ -183,7 +194,12 @@ impl Sheet {
 }
 
 /// Adds the cells the rays of one direction visit to `visited`.
-fn sweep(solid: &Volume, direction: Direction, visited: &mut Volume) {
+fn sweep(
+    solid: &Volume,
+    direction: Direction,
+    visited: &mut Volume,
+    go: &dyn Fn() -> bool,
+) -> Option<()> {
     let [width, height, depth] = solid.size;
     let cell_words = solid.row;
     let words = (width * SUB).div_ceil(64);
@@ -205,6 +221,9 @@ fn sweep(solid: &Volume, direction: Direction, visited: &mut Volume) {
     // The last word of a cell row may reach past the box.
     let last = !0u64 >> (cell_words * 64 - width);
     for layer in 0..height {
+        if !go() {
+            return None;
+        }
         let y = height - 1 - layer;
         for cz in 0..depth {
             row.copy_from_slice(solid.row_at(y, z_of(cz)));
@@ -243,6 +262,7 @@ fn sweep(solid: &Volume, direction: Direction, visited: &mut Volume) {
             }
         }
     }
+    Some(())
 }
 
 /// The bricks that hold a set cell or lie within one cell of one, corners included.

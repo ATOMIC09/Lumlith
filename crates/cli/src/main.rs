@@ -34,6 +34,7 @@ mod isocheck;
 mod isodraw;
 mod isoregions;
 mod isoscan;
+mod isotiles;
 mod mapcheck;
 mod maptiles;
 
@@ -54,7 +55,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--time <ticks>] [--cache-dir <dir>] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--time <ticks>] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -166,6 +167,9 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --gpu                 map: draw on the GPU (not with --biome-colours), prints
                         gpu_upload_ms, gpu_draw_ms and the image checksum
   --tiles               map, with --gpu: draw the map through the tiles the window uses, to check and time them
+                        iso: the same for the isometric view; --budget is the graphics memory in MB
+                        (default 1536), --pan moves the view by that many pixels ten times, --compare
+                        draws each tile again with all regions loaded and counts the pixels that differ
   --gpu                 render: draw on the GPU; --mode albedo with --samples 1 (column tints and see-through
                         surfaces as on the CPU), prints gpu_upload_ms, gpu_render_ms and the checksum;
                         --mode path with all its options (aimed emitter rays as on the CPU unless --no-aim), finished on the CPU, prints
@@ -289,8 +293,10 @@ struct Options {
     gpu: bool,
     /// `--compare` for `render --gpu`.
     compare: bool,
-    /// `--tiles` for `map --gpu`.
+    /// `--tiles` for `map --gpu` and `iso`.
     tiles: bool,
+    /// `--budget`, `--pan` and `--compare` of `iso --tiles`.
+    iso_tiles: isotiles::Tiled,
     /// `--bench` for `render --gpu`.
     bench: Option<String>,
     /// `--all` for `map-check`.
@@ -603,7 +609,14 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--compare" if matches!(command, Command::Render | Command::Map) => {
                 opts.compare = true;
             }
-            "--tiles" if command == Command::Map => opts.tiles = true,
+            "--tiles" if matches!(command, Command::Map | Command::Iso) => opts.tiles = true,
+            "--budget" if command == Command::Iso => {
+                opts.iso_tiles.budget_mb = Some(iter.next()?.parse().ok()?);
+            }
+            "--pan" if command == Command::Iso => {
+                opts.iso_tiles.pan = Some(iter.next()?.parse().ok()?);
+            }
+            "--compare" if command == Command::Iso => opts.iso_tiles.compare = true,
             "--verify" if command == Command::Icons => opts.verify = true,
             "--words" if command == Command::Scene => opts.words = true,
             "--region" if command == Command::Columns => {
@@ -2305,7 +2318,15 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
     let packs = folders(opts).open_packs().map_err(error_text)?;
     let biome_tints = packs.load_tints().map_err(error_text)?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
-    isodraw::run(&opened, packs.stack(), &biome_tints, &request)
+    if opts.tiles {
+        isotiles::run(&opened, &packs, &biome_tints, &request, opts.iso_tiles)
+    } else {
+        let t = opts.iso_tiles;
+        if t.budget_mb.is_some() || t.pan.is_some() || t.compare {
+            return Err("--budget, --pan and --compare of iso need --tiles".to_string());
+        }
+        isodraw::run(&opened, packs.stack(), &biome_tints, &request)
+    }
 }
 
 /// Builds the text printed by `chunkray scene`.
