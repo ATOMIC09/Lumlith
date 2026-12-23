@@ -289,7 +289,9 @@ fn queued_scenes_give_the_files_of_the_jobs() {
     deep.camera.yaw += 20.0;
     let mut flat = scene(1);
     flat.render.mode = SceneMode::Albedo;
-    check_files(&setup, &[scene(64), deep, flat], "files");
+    let mut bright = scene(8);
+    bright.render.exposure = 1.5;
+    check_files(&setup, &[scene(64), deep, flat, bright], "files");
     assert!(!setup.queue.busy());
 }
 

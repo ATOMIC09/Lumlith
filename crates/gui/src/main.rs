@@ -8,6 +8,7 @@ mod areas;
 mod block_name;
 mod box_settings;
 mod box_view;
+mod brightness;
 mod card;
 mod close_ask;
 mod column;

@@ -12,6 +12,7 @@ use world::Dimension;
 
 use crate::areas::{Areas, message};
 use crate::box_settings::BoxSettings;
+use crate::brightness;
 use crate::fly;
 use crate::look_hold;
 use crate::map_screen::wheel_levels;
@@ -332,6 +333,8 @@ impl PreviewScreen {
             ),
         );
         let path = switch::path_row(ui, row, drawn);
+        let row = row.translate(vec2(0.0, switch::HEIGHT));
+        settings.exposure = brightness::ui(ui, row, settings.exposure, drawn);
 
         let column = preview_column::upper(
             ui,

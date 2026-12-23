@@ -14,6 +14,8 @@ pub struct BoxSettings {
     pub size: Option<[u32; 2]>,
     /// The samples per pixel, once the user has set them.
     pub samples: Option<u32>,
+    /// The brightness in stops; 0 unless the user has moved it.
+    pub exposure: f32,
 }
 
 impl BoxSettings {
@@ -34,6 +36,26 @@ impl BoxSettings {
         if let Some(samples) = self.samples {
             scene.render.samples = samples;
         }
+        scene.render.exposure = self.exposure;
         scene
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_brightness_goes_into_the_scene_and_its_file() {
+        let bounds = SceneBox {
+            min: [0, 0, 0],
+            max: [16, 16, 16],
+        };
+        let mut settings = BoxSettings::default();
+        let scene = |s: &BoxSettings| s.scene("w", Dimension::Overworld, bounds);
+        assert_eq!(scene(&settings).render.exposure, 0.0);
+        settings.exposure = 1.5;
+        let saved = scene(&settings).to_text().unwrap();
+        assert_eq!(SceneFile::from_text(&saved).unwrap().render.exposure, 1.5);
     }
 }

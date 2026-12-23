@@ -372,6 +372,10 @@ impl Drawer {
             self.path_shown = false;
             paused
         } else if paused {
+            // A change of the brightness still shows: it needs no new samples.
+            if new && self.path_shown {
+                preview.draw_path().map_err(|e| e.to_string())?;
+            }
             true
         } else {
             let began = Instant::now();
