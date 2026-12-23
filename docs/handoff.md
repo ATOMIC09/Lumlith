@@ -125,7 +125,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**G1 to G6 of `plan.md` (decision 195).** **The user gave the go for all of G2 to G6 in one run (2026-12-23, after the reset): no stops between tasks, one report at the end.** G1 (`d282e5d`) and G2a (`4398546`) are done. Lanes: main folder on `main` (G2b, G2c, G3), worktree `m6t11-gui` on `g-shapes` (G4, G5), worktree `m7-pages` on `g-chests` (G6). Pink blocks (G5) are built without screenshots.
+**G1 to G6 of `plan.md` (decision 195).** **The user gave the go for all of G2 to G6 in one run (2026-12-23, after the reset): no stops between tasks, one report at the end.** G1, G2a, G2b, G2c are done on `main`; G4 (`e7e69c4`) is done on `g-shapes`, not merged yet. Lanes: main folder on `main` (G2b, G2c, G3), worktree `m6t11-gui` on `g-shapes` (G4, G5), worktree `m7-pages` on `g-chests` (G6). Pink blocks (G5) are built without screenshots.
 
 **The user's second remarks (2026-12-23), with the causes found in the code and in the block lists of the test copies. G1 and G2a (points 1, 2, 7) are built.**
 
@@ -391,3 +391,5 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M7 T9 proof | see `git log` | 7.4 million pixels from four sides: 0 missing; the window equals the command in 4.7 million pixels; 792 tests, 0 failed |
 | G1 E and Q fly up and down | `d282e5d` | in the window E lifts the camera by 32 blocks and Q brings it back to the same place; both still turn the isometric view; `gui` tests for the keys pass; manifest unchanged. Script: `out/g1/fly2.txt` |
 | G2a doors and locked repeaters | `4398546` | 8 doors and 8 locked repeaters as in the game's screenshots; 980 tests, 0 failed; manifest unchanged |
+| G2b lava slopes | `65b3bd9` | the stream runs down without steps; CPU and GPU agree in all 2,040 picture parts at night; manifest unchanged |
+| G2c torches and rails | `cf085d3` | torch as in the game screenshot; no shadow gap under flat rails |

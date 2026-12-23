@@ -738,8 +738,8 @@ fn shaped_model(
             };
             let entry = resolve(name).ok()?;
             let mut model = low_box(name, &entry, height, culls, material, 0, Some(tint))?;
-            // A water cell with a context of corners: the same faces on a sloped column.
-            if !lava && ctx != 0 && ctx != LIQUID_FULL {
+            // A liquid cell with a context of corners: the same faces on a sloped column.
+            if ctx != 0 && ctx != LIQUID_FULL {
                 let part = model.parts.pop()?;
                 let Shape::Box { faces, .. } = part.shape else {
                     return None;
@@ -751,7 +751,7 @@ fn shaped_model(
                         f
                     })
                 });
-                let heights = water_corner_heights(ctx);
+                let heights = liquid_corner_heights(ctx);
                 let flow = liquid_flow(&heights);
                 let mut faces = faces;
                 // A sloped top shows the flowing image, turned downhill.
@@ -861,10 +861,11 @@ fn low_box(
 /// The context of a liquid that fills its cell because the same liquid is in the cell above.
 const LIQUID_FULL: u32 = 1;
 
-/// The level of a water state: 8 minus its depth for a depth below 8, 9 for a falling water and
-/// 8 for a bubble column; `None` for any other state. Its height is 16 * level / 9.
-fn water_level(state: &BlockState) -> Option<u32> {
-    if liquid_kind(&state.name) != Some(LiquidKind::Water) {
+/// The level of a state of the liquid `kind`: 8 minus its depth for a depth below 8, 9 for a
+/// falling liquid and 8 for a bubble column; `None` for any other state. Its height is
+/// 16 * level / 9.
+fn liquid_level(state: &BlockState, kind: LiquidKind) -> Option<u32> {
+    if liquid_kind(&state.name) != Some(kind) {
         return None;
     }
     Some(match liquid_depth(state) {
@@ -873,40 +874,45 @@ fn water_level(state: &BlockState) -> Option<u32> {
     })
 }
 
-/// The level of the water in a cell (layer 0 first), if it holds any.
-fn cell_water_level(cell: Cell<'_>) -> Option<u32> {
-    cell.iter().flatten().find_map(|s| water_level(s))
+/// The level of the liquid `kind` in a cell (layer 0 first), if it holds any.
+fn cell_liquid_level(cell: Cell<'_>, kind: LiquidKind) -> Option<u32> {
+    cell.iter().flatten().find_map(|s| liquid_level(s, kind))
 }
 
-/// The context of a water state that is not under water: one byte per top corner (north-west,
+/// The context of a state of the liquid `kind` that is not under water: one byte per top corner (north-west,
 /// north-east, south-east, south-west from the low byte up), 0 when the surface is flat at the
-/// cell's own height. Each byte is `(count - 1) << 6 | sum` of the levels of the `count` water
-/// cells around the corner, or 9 when one of them has water above (the corner is at 16). An empty
-/// cell (air in both layers) counts as water of level 0; solid and other cells are ignored.
-fn water_corner_context<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> u32 {
-    let Some(own) = water_level(state) else {
+/// cell's own height. Each byte is `(count - 1) << 6 | sum` of the levels of the `count` cells of this
+/// liquid around the corner, or 9 when one of them has it above (the corner is at 16). An empty
+/// cell (air in both layers) counts as the liquid at level 0; solid cells, the other liquid and
+/// other cells are ignored.
+fn liquid_corner_context<'a>(
+    state: &BlockState,
+    kind: LiquidKind,
+    lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
+) -> u32 {
+    let Some(own) = liquid_level(state, kind) else {
         return 0;
     };
-    let has_water_above = |dx: i32, dz: i32| {
+    let has_liquid_above = |dx: i32, dz: i32| {
         lookup(dx, 1, dz)
             .iter()
             .flatten()
-            .any(|s| liquid_kind(&s.name) == Some(LiquidKind::Water))
+            .any(|s| liquid_kind(&s.name) == Some(kind))
     };
-    if has_water_above(0, 0) {
+    if has_liquid_above(0, 0) {
         return if own < 9 { LIQUID_FULL } else { 0 };
     }
-    // The level of the water in each of the 3 x 3 columns around the cell, and whether it has
-    // water above it (looked up only where there is water), indexed [dz + 1][dx + 1].
+    // The level of the liquid in each of the 3 x 3 columns around the cell, and whether it has
+    // the liquid above it (looked up only where there is some), indexed [dz + 1][dx + 1].
     let mut levels = [[None::<(u32, bool)>; 3]; 3];
     levels[1][1] = Some((own, false));
     for dz in -1..=1i32 {
         for dx in -1..=1i32 {
             if (dx, dz) != (0, 0)
-                && let Some(level) = cell_water_level(lookup(dx, 0, dz))
+                && let Some(level) = cell_liquid_level(lookup(dx, 0, dz), kind)
             {
                 levels[(dz + 1) as usize][(dx + 1) as usize] =
-                    Some((level, has_water_above(dx, dz)));
+                    Some((level, has_liquid_above(dx, dz)));
             } else if (dx, dz) != (0, 0)
                 && lookup(dx, 0, dz)
                     .iter()
@@ -938,8 +944,8 @@ fn water_corner_context<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -
     if flat { 0 } else { context }
 }
 
-/// The corner heights (1/16 block) of a water context made by [`water_corner_context`].
-fn water_corner_heights(context: u32) -> [f32; 4] {
+/// The corner heights (1/16 block) of a context made by [`liquid_corner_context`].
+fn liquid_corner_heights(context: u32) -> [f32; 4] {
     std::array::from_fn(|i| {
         let byte = (context >> (8 * i)) & 0xff;
         let (count, sum) = ((byte >> 6) + 1, byte & 0x3f);
@@ -1439,8 +1445,8 @@ pub fn needs_neighbours(state: &BlockState) -> bool {
 
 /// The context value of one state (0 when its neighbours change nothing): the corner of a stair
 /// without a stored one ([`Corner::index`]), the connections of a fence or pane without stored
-/// ones (bit 0 North, 1 South, 2 East, 3 West), or 1 for a liquid that is not full height and has
-/// the same liquid in layer 0 or layer 1 of the cell above, or 1 for a piston base that is
+/// ones (bit 0 North, 1 South, 2 East, 3 West), for a liquid 1 when it is not full height and has
+/// the same liquid above, else its sloped corners (see [`liquid_corner_context`]), 1 for a piston base that is
 /// extended (see [`piston_extended`]), the open, hinge and direction of a door whose other half
 /// is there (see [`door_context`]), or 1 for a locked repeater.
 ///
@@ -1451,21 +1457,7 @@ pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell
     }
     match rule_family(&state.name) {
         Some(Family::Liquid) => {
-            let Some(kind) = liquid_kind(&state.name) else {
-                return 0;
-            };
-            if kind == LiquidKind::Water {
-                return water_corner_context(state, lookup);
-            }
-            if liquid_height(liquid_depth(state)) >= 16.0 {
-                return 0;
-            }
-            let above = lookup(0, 1, 0);
-            let same = above
-                .iter()
-                .flatten()
-                .any(|s| liquid_kind(&s.name) == Some(kind));
-            if same { LIQUID_FULL } else { 0 }
+            liquid_kind(&state.name).map_or(0, |kind| liquid_corner_context(state, kind, lookup))
         }
         Some(Family::Stairs) => computed_corner(state, lookup).index() as u32,
         Some(Family::Fence | Family::PaneBars) => {
@@ -1968,8 +1960,8 @@ fn stick_part(image: &str, min: [f32; 3], max: [f32; 3], with_bottom: bool) -> P
     Part::boxed(min, max, faces, Material::plain(Opacity::Cutout))
 }
 
-/// The model of a torch state: a 2 x 10 x 2 stick upright on the floor, or against its wall side
-/// with its bottom edge on the wall at y 3.5, leaning 22.5 degrees away from the wall. Every face
+/// The model of a torch state: a 2 x 10 x 2 stick upright on the floor, or leaning 22.5 degrees
+/// away from its wall side with the middle of its bottom end on the wall at about y 3.1. Every face
 /// shows the part of the torch image where the torch is drawn.
 fn torch_model(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
@@ -1992,7 +1984,20 @@ fn torch_model(
         Face::East => ([16.0, 3.5, 8.0], [0.0, 0.0, 1.0], TORCH_LEAN),
         _ => ([0.0, 3.5, 8.0], [0.0, 0.0, 1.0], -TORCH_LEAN),
     };
-    Some(parts_model(tilted_box(&stick, pivot, axis, angle)))
+    let mut parts = tilted_box(&stick, pivot, axis, angle);
+    // Push the stick into the wall until the middle of its bottom end, half its width times the
+    // cosine of the lean out, is on the wall. A ray only meets what is inside the torch's own
+    // cell, so the part in the wall is cut off at the wall plane.
+    let (x, y, z) = face_offset(side);
+    let shift = [x, y, z].map(|v| v as f32 * TORCH_LEAN.cos());
+    for part in &mut parts {
+        if let Shape::Quad { corners, .. } = &mut part.shape {
+            for corner in corners {
+                *corner = std::array::from_fn(|k| corner[k] + shift[k]);
+            }
+        }
+    }
+    Some(parts_model(parts))
 }
 
 /// The side of the cell that holds a button with this `facing_direction` (0 hangs from the ceiling,
@@ -2624,10 +2629,13 @@ fn flat_corners(y: f32) -> [[f32; 3]; 4] {
     side_corners(Face::Down, y)
 }
 
-/// The corners of a quad that rises one block towards `high` (a side face): from y = 1 at the
-/// low edge to y = 17 at the high edge. The image top is at the high edge; the viewer is above.
+/// How high in 1/16 block a rail lies above what carries it, as redstone wire does.
+const RAIL_Y: f32 = 0.25;
+
+/// The corners of a quad that rises one block towards `high` (a side face): from [`RAIL_Y`] at
+/// the low edge to one block more at the high edge. The image top is at the high edge; the viewer is above.
 fn slope_corners(high: Face) -> [[f32; 3]; 4] {
-    let (lo, hi) = (1.0, 17.0);
+    let (lo, hi) = (RAIL_Y, 16.0 + RAIL_Y);
     match high {
         Face::East => [
             [16.0, hi, 0.0],
@@ -2752,7 +2760,7 @@ fn flat_model(
             let corners = match direction {
                 1 => {
                     face.rotation = 90;
-                    flat_corners(1.0)
+                    flat_corners(RAIL_Y)
                 }
                 2 => slope_corners(Face::East),
                 3 => slope_corners(Face::West),
@@ -2760,9 +2768,9 @@ fn flat_model(
                 5 => slope_corners(Face::South),
                 6..=9 if curve => {
                     face.rotation = 90 * (direction as u16 - 6);
-                    flat_corners(1.0)
+                    flat_corners(RAIL_Y)
                 }
-                _ => flat_corners(1.0),
+                _ => flat_corners(RAIL_Y),
             };
             Some(one(corners, face))
         }
@@ -5563,16 +5571,16 @@ mod tests {
         assert_eq!(
             quad_corners(&b.model.parts[0]),
             [
-                [0.0, 1.0, 0.0],
-                [16.0, 1.0, 0.0],
-                [16.0, 1.0, 16.0],
-                [0.0, 1.0, 16.0]
+                [0.0, 0.25, 0.0],
+                [16.0, 0.25, 0.0],
+                [16.0, 0.25, 16.0],
+                [0.0, 0.25, 16.0]
             ]
         );
         // East-west: the same quad, the image turned 90 degrees.
         let b = rail("rail", 1, None);
         assert_eq!(image_of(&b), ("straight".to_string(), 90));
-        assert_eq!(quad_corners(&b.model.parts[0])[0], [0.0, 1.0, 0.0]);
+        assert_eq!(quad_corners(&b.model.parts[0])[0], [0.0, 0.25, 0.0]);
     }
 
     #[test]
@@ -5582,18 +5590,18 @@ mod tests {
             let b = rail("rail", direction, None);
             assert_eq!(image_of(&b), ("straight".to_string(), 0), "{direction}");
             let c = quad_corners(&b.model.parts[0]);
-            // The top corners (image top) are at the high edge, at y 17; the bottom ones at y 1.
+            // The top corners (image top) are at the high edge, at y 16.25; the bottom ones at y 0.25.
             for i in [0, 1] {
                 assert_eq!(
                     (c[i][1], c[i][axis]),
-                    (17.0, high_at),
+                    (16.25, high_at),
                     "{direction} corner {i}"
                 );
             }
             for i in [2, 3] {
                 assert_eq!(
                     (c[i][1], c[i][axis]),
-                    (1.0, 16.0 - high_at),
+                    (0.25, 16.0 - high_at),
                     "{direction} corner {i}"
                 );
             }
@@ -5613,8 +5621,18 @@ mod tests {
                 ("curved_or_powered".to_string(), turn),
                 "{direction}"
             );
-            assert!(quad_corners(&b.model.parts[0]).iter().all(|c| c[1] == 1.0));
+            assert!(quad_corners(&b.model.parts[0]).iter().all(|c| c[1] == 0.25));
         }
+    }
+
+    #[test]
+    fn flat_and_sloped_rails_meet() {
+        let flat = quad_corners(&rail("rail", 1, None).model.parts[0]);
+        let slope = quad_corners(&rail("rail", 2, None).model.parts[0]);
+        let low = slope.iter().map(|c| c[1]).fold(f32::INFINITY, f32::min);
+        let high = slope.iter().map(|c| c[1]).fold(0.0, f32::max);
+        assert_eq!(low, flat[0][1]);
+        assert_eq!(high, 16.0 + flat[0][1]);
     }
 
     #[test]
@@ -6529,7 +6547,7 @@ mod tests {
         assert_eq!(corner_byte(ctx, 1), (1 << 6) | 12);
         assert_eq!(corner_byte(ctx, 2), (1 << 6) | 12);
         assert_eq!(corner_byte(ctx, 3), 8);
-        let heights = water_corner_heights(ctx);
+        let heights = liquid_corner_heights(ctx);
         assert!(near(heights[0], 128.0 / 9.0) && near(heights[3], 128.0 / 9.0));
         assert!(near(heights[1], 96.0 / 9.0) && near(heights[2], 96.0 / 9.0));
         // The model is the sloped column with the faces and the material of the flat water.
@@ -6571,7 +6589,7 @@ mod tests {
         assert_eq!(corner_byte(ctx, 1), 9);
         assert_eq!(corner_byte(ctx, 2), 9);
         assert_eq!(corner_byte(ctx, 3), 8);
-        let heights = water_corner_heights(ctx);
+        let heights = liquid_corner_heights(ctx);
         assert_eq!(heights[1], 16.0);
         assert_eq!(heights[2], 16.0);
         assert!(near(heights[0], 128.0 / 9.0));
@@ -6612,7 +6630,7 @@ mod tests {
             ((-1, 0, 0), st("air", vec![])),
         ];
         let ctx = water_ctx_filled(&source, &cells, "air");
-        let got = water_corner_heights(ctx);
+        let got = liquid_corner_heights(ctx);
         // Corners are NW, NE, SE, SW; heights are 16 * sum / (9 * count). Water above the north
         // cell raises both north corners. SE: 8 + 6 + 0 + 0 over 4; SW: 8 + 0 + 0 + 0 over 4.
         let want = [16.0, 16.0, 16.0 * 14.0 / 36.0, 16.0 * 8.0 / 36.0];
@@ -6623,12 +6641,62 @@ mod tests {
         // Stone to the west is ignored instead: SW sees only the source.
         let mut stone = cells.to_vec();
         stone[3].1 = st("stone", vec![]);
-        let got = water_corner_heights(water_ctx(&source, &stone));
+        let got = liquid_corner_heights(water_ctx(&source, &stone));
         let want = [16.0, 16.0, 16.0 * 14.0 / 18.0, 16.0 * 8.0 / 9.0];
         assert!(
             got.iter().zip(want).all(|(&g, w)| near(g, w)),
             "{got:?} want {want:?}"
         );
+    }
+
+    #[test]
+    fn a_lava_stream_slopes_and_its_corners_meet() {
+        let stream = [0, 2, 4, 6].map(|d| water_depth("flowing_lava", d));
+        // The stream runs east between stone walls, with stone at both ends.
+        let heights: Vec<[f32; 4]> = (0..4)
+            .map(|i| {
+                let mut cells = Vec::new();
+                if i > 0 {
+                    cells.push(((-1, 0, 0), stream[i - 1].clone()));
+                }
+                if i < 3 {
+                    cells.push(((1, 0, 0), stream[i + 1].clone()));
+                }
+                liquid_corner_heights(water_ctx(&stream[i], &cells))
+            })
+            .collect();
+        for pair in heights.windows(2) {
+            // North-east meets north-west, south-east meets south-west.
+            assert!(near(pair[0][1], pair[1][0]) && near(pair[0][2], pair[1][3]));
+        }
+        for h in &heights {
+            assert!(h[0] > h[1] || h[0] == h[3] && h[0] >= h[1], "{h:?}");
+        }
+        assert!(heights[0][0] > heights[3][1], "{heights:?}");
+        // The model is a sloped column of lava, and it gives light.
+        let resolve = |_: &str| Ok(entry(IMAGES));
+        let ctx = water_ctx(&stream[1], &[((1, 0, 0), stream[2].clone())]);
+        let b = build_in(&resolve, &stream[1], ctx);
+        assert!(matches!(b.model.parts[0].shape, Shape::Liquid { .. }));
+        assert_eq!(b.model.parts[0].material.medium, Medium::Lava);
+        assert_eq!(b.model.parts[0].material.emission, 15.0);
+    }
+
+    #[test]
+    fn lava_and_water_do_not_mix_and_lava_under_lava_is_full() {
+        let lava = water_depth("lava", 0);
+        let water = water_depth("water", 0);
+        let lower = water_depth("flowing_water", 6);
+        assert_eq!(water_ctx(&lava, &[((1, 0, 0), lower.clone())]), 0);
+        assert_eq!(
+            water_ctx(&water, &[((1, 0, 0), water_depth("flowing_lava", 6))]),
+            0
+        );
+        assert_eq!(
+            water_ctx(&lava, &[((0, 1, 0), water_depth("lava", 2))]),
+            LIQUID_FULL
+        );
+        assert_eq!(water_ctx(&lava, &[((0, 1, 0), water.clone())]), 0);
     }
 
     #[test]
@@ -6641,12 +6709,12 @@ mod tests {
                 }
                 let byte = ((count - 1) << 6) | sum;
                 let heights =
-                    water_corner_heights(byte | (byte << 8) | (byte << 16) | (byte << 24));
+                    liquid_corner_heights(byte | (byte << 8) | (byte << 16) | (byte << 24));
                 let want = 16.0 * sum as f32 / (9 * count) as f32;
                 assert!(heights.iter().all(|&h| near(h, want)), "{count} {sum}");
             }
         }
-        assert_eq!(water_corner_heights(0x0909_0909), [16.0; 4]);
+        assert_eq!(liquid_corner_heights(0x0909_0909), [16.0; 4]);
     }
 
     #[test]
@@ -7429,10 +7497,6 @@ mod tests {
         }
     }
 
-    fn corners_of(b: &Built) -> Vec<[f32; 3]> {
-        b.model.parts.iter().flat_map(quad_corners).collect()
-    }
-
     fn middle(corners: [[f32; 3]; 4]) -> [f32; 3] {
         std::array::from_fn(|k| corners.iter().map(|c| c[k]).sum::<f32>() / 4.0)
     }
@@ -7451,14 +7515,6 @@ mod tests {
         ] {
             let b = torch(value);
             assert_eq!(b.model.parts.len(), 6, "{value}");
-            let corners = corners_of(&b);
-            // Every corner stays inside the cell.
-            for c in &corners {
-                assert!(
-                    c.iter().all(|v| (-1e-3..=16.001).contains(v)),
-                    "{value} {c:?}"
-                );
-            }
             // The top (Up face, first part) is 10 sin 22.5 = 3.83 further from the wall than the
             // bottom (Down face) and 10 cos 22.5 = 9.24 higher.
             let top = middle(quad_corners(&b.model.parts[0]));
@@ -7468,17 +7524,22 @@ mod tests {
                 "{value}"
             );
             assert!(near(top[1] - bottom[1], 9.2388), "{value}");
-            // The lowest edge on the wall side stays on the wall at y 3.5.
-            let at_wall: Vec<_> = corners
-                .iter()
-                .filter(|c| near(from_wall(side, **c), 0.0))
-                .collect();
-            assert!(at_wall.iter().any(|c| near(c[1], 3.5)), "{value}");
-            // Nothing is nearer the wall than the wall itself.
-            assert!(
-                corners.iter().all(|c| from_wall(side, *c) > -1e-3),
-                "{value}"
-            );
+            // The middle of the bottom end is on the wall, and the stick comes out of it 2 to 3
+            // above that: the highest point where an edge goes through the wall plane.
+            assert!(near(from_wall(side, bottom), 0.0), "{value}");
+            let mut out_at = 0.0f32;
+            for part in &b.model.parts {
+                let q = quad_corners(part);
+                for i in 0..4 {
+                    let (p, r) = (q[i], q[(i + 1) % 4]);
+                    let (dp, dr) = (from_wall(side, p), from_wall(side, r));
+                    if dp * dr < 0.0 {
+                        out_at = out_at.max(p[1] + (r[1] - p[1]) * dp / (dp - dr));
+                    }
+                }
+            }
+            let above = out_at - bottom[1];
+            assert!((2.0..3.0).contains(&above), "{value} {above}");
         }
         assert_eq!(torch_side(&st("torch", vec![])), Face::Down);
     }

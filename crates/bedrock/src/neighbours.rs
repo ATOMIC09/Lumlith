@@ -582,7 +582,8 @@ fn count_chunk(chunk: &Chunk) -> NeighbourResult {
                         let context = context_of(state, &lookup);
                         if kind == Kind::Lava {
                             result.lava.0 += 1;
-                            result.lava.1 += u64::from(context != 0);
+                            // Full is 1; other values but 0 are sloped corners.
+                            result.lava.1 += u64::from(context == 1);
                         } else {
                             // Water: 1 is filled to the top, any other value but 0 is sloped.
                             result.water.0 += 1;
