@@ -44,7 +44,7 @@ fn big_town_stairs_liquids_fences_panes_and_gates() {
         (18_851, 75_357, 18_809)
     );
     assert!(f.cell_agreement() >= 95.0 && f.side_agreement() >= 95.0);
-    assert_eq!(f.unstored, [9_474, 108_425, 1_348, 163, 99]);
+    assert_eq!(f.unstored, [9_484, 108_508, 1_267, 151, 99]);
     assert_eq!(f.skipped, 43_854);
     let p = &r.panes;
     assert_eq!(

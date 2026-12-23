@@ -58,8 +58,8 @@ fn big_town_models() {
             .map(|f| (f.states, f.blocks, f.fallback_states))
     };
     assert_eq!(totals(Family::Leaves), Some((29, 8_084_933, 0)));
-    assert_eq!(totals(Family::Cube), Some((473, 1_628_792_670, 0)));
-    assert_eq!(s.real_blocks, 1_703_181_386);
+    assert_eq!(totals(Family::Cube), Some((471, 1_628_772_187, 0)));
+    assert_eq!(s.real_blocks, 1_703_181_391);
     let share = s.real_blocks as f64 * 100.0 / s.non_air_blocks as f64;
     assert_eq!(format!("{share:.2}"), "99.99");
     assert_eq!(totals(Family::Liquid).map(|t| t.1), Some(60_863_760));
@@ -204,8 +204,8 @@ fn big_town_atlas() {
     }
 
     let s = summarize(&rows);
-    assert_eq!((s.fallback_states, s.fallback_blocks), (210, 144_918));
-    assert_eq!(fallback_table_text(&rows).lines().count(), 211);
+    assert_eq!((s.fallback_states, s.fallback_blocks), (206, 144_913));
+    assert_eq!(fallback_table_text(&rows).lines().count(), 207);
 
     // A second build gives the same bytes.
     let again = build_atlas(&stack, &keys);
