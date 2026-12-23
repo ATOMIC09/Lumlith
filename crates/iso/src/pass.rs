@@ -40,6 +40,23 @@ pub const DIRECTIONS: [Direction; 4] = [
     },
 ];
 
+/// The bits of all four directions, see [`Direction::bit`].
+pub const ALL_SIDES: u8 = 0b1111;
+
+impl Direction {
+    /// The bit of this direction in a set of them, by its place in [`DIRECTIONS`].
+    pub fn bit(self) -> u8 {
+        let at = DIRECTIONS.iter().position(|&d| d == self);
+        1 << at.expect("there are only these four")
+    }
+
+    /// The direction of the rays of `yaw`, one of 45, 135, 225 and 315 degrees.
+    pub fn of_yaw(yaw: f64) -> Option<Direction> {
+        let at = [45.0, 135.0, 225.0, 315.0].iter().position(|&y| y == yaw)?;
+        Some(DIRECTIONS[at])
+    }
+}
+
 /// How far the rays move along x, and along z, after `layers` layers, in sub-cells rounded down.
 fn shift_after(layers: usize) -> usize {
     // One block down is 1 / tan(30) / sqrt(2) = sqrt(3 / 2) blocks along each of x and z.
@@ -53,19 +70,70 @@ pub fn visited_cells(scene: &Scene, occluding: &[bool], directions: &[Direction]
 }
 
 /// [`visited_cells`] that gives up, with `None`, as soon as `go` says no; it is asked at each
-/// layer.
+/// layer. Each direction has a thread of its own.
 pub(crate) fn visited_cells_while(
     scene: &Scene,
     occluding: &[bool],
     directions: &[Direction],
-    go: &dyn Fn() -> bool,
+    go: &(dyn Fn() -> bool + Sync),
 ) -> Option<Volume> {
     let solid = solid_cells(scene, occluding);
-    let mut visited = Volume::new(scene.size());
-    for &direction in directions {
-        sweep(&solid, direction, &mut visited, go)?;
+    let open = open_layers(&solid);
+    let one = |direction: Direction| {
+        let mut visited = Volume::new(solid.size);
+        sweep(&solid, direction, open, &mut visited, go).map(|()| visited)
+    };
+    let mut found: Vec<Option<Volume>> = std::thread::scope(|scope| {
+        let others: Vec<_> = directions
+            .iter()
+            .skip(1)
+            .map(|&d| scope.spawn(move || one(d)))
+            .collect();
+        let first = directions.first().map(|&d| one(d));
+        first
+            .into_iter()
+            .chain(others.into_iter().map(|t| t.join().expect("the pass")))
+            .collect()
+    });
+    let mut visited = found
+        .pop()
+        .unwrap_or_else(|| Some(Volume::new(solid.size)))?;
+    for other in found {
+        for (v, o) in visited.bits.iter_mut().zip(other?.bits) {
+            *v |= o;
+        }
     }
+    see_open(&solid, open, &mut visited);
     Some(visited)
+}
+
+/// The bits of the last word of a cell row that lie in the box.
+fn last_word(cells: &Volume) -> u64 {
+    !0u64 >> (cells.row * 64 - cells.size[0])
+}
+
+/// The layers from the top that have no occluding cell: every ray crosses them alive.
+fn open_layers(solid: &Volume) -> usize {
+    let [_, height, depth] = solid.size;
+    (0..height)
+        .rev()
+        .take_while(|&y| (0..depth).all(|z| solid.row_at(y, z).iter().all(|&w| w == 0)))
+        .count()
+}
+
+/// Marks every cell of the `open` top layers.
+fn see_open(solid: &Volume, open: usize, visited: &mut Volume) {
+    let [_, height, depth] = solid.size;
+    let last = last_word(solid);
+    for y in height - open..height {
+        for z in 0..depth {
+            let row = visited.row_mut(y, z);
+            row.fill(!0);
+            if let Some(w) = row.last_mut() {
+                *w = last;
+            }
+        }
+    }
 }
 
 /// The occluding cells of the scene.
@@ -138,77 +206,148 @@ fn gather(sub: u64) -> u64 {
     (x | x >> 24) & 0xffff
 }
 
-/// The bitmaps of one layer, in sub-cells: rows along x, one per sub-cell along z.
-struct Sheet {
-    /// Words per row.
+/// The bitmaps of one layer, in sub-cells: rows along x, one per sub-cell along z. A row keeps
+/// one bit per chunk of `CHUNK` words that says it has a live ray, as most rows underground
+/// have none but at their ends.
+struct Sheet<const CHUNK: usize> {
+    /// Words per row, a multiple of `CHUNK`.
     words: usize,
-    /// Where a ray is alive.
+    /// Where a ray is alive; a chunk whose bit in `live` is clear is all zero.
     alive: Vec<u64>,
-    /// Where a ray has been alive in this layer.
+    live: Vec<u64>,
+    /// Where a ray has been alive in this layer, and the chunks written.
     seen: Vec<u64>,
+    touched: Vec<u64>,
     /// The occluding sub-cells; one row per cell along z.
     solid: Vec<u64>,
 }
 
-impl Sheet {
-    /// Marks what is alive where it is now.
-    fn mark(&mut self) {
-        for (s, a) in self.seen.iter_mut().zip(&self.alive) {
-            *s |= a;
+impl<const CHUNK: usize> Sheet<CHUNK> {
+    /// A sheet with all rays alive, `rows` rows of at least `bits` sub-cells.
+    fn new(bits: usize, rows: usize) -> Sheet<CHUNK> {
+        let words = bits.div_ceil(64).next_multiple_of(CHUNK);
+        assert!(words <= 64 * CHUNK, "the box is too wide for the pass");
+        let all = !0u64 >> (64 - words / CHUNK);
+        Sheet {
+            words,
+            alive: vec![!0; words * rows],
+            live: vec![all; rows],
+            seen: vec![0; words * rows],
+            touched: vec![0; rows],
+            solid: vec![0; words * rows / SUB],
         }
     }
 
-    /// Marks what is alive where it is now, then ends the rays inside occluding cells.
-    fn visit(&mut self) {
+    /// Starts a layer: what has been seen of it is what is alive where it is now. The shift is
+    /// rounded down, so the rays may still be above the layer here: nothing ends at this place.
+    fn enter(&mut self) {
         let words = self.words;
-        for (j, (alive, seen)) in self
-            .alive
-            .chunks_exact_mut(words)
-            .zip(self.seen.chunks_exact_mut(words))
-            .enumerate()
-        {
-            let solid = &self.solid[j / SUB * words..][..words];
-            for ((a, s), o) in alive.iter_mut().zip(seen).zip(solid) {
-                *s |= *a;
-                *a &= !o;
+        for (j, (&live, touched)) in self.live.iter().zip(&mut self.touched).enumerate() {
+            let mut bits = *touched | live;
+            while bits != 0 {
+                let at = j * words + bits.trailing_zeros() as usize * CHUNK;
+                self.seen[at..at + CHUNK].copy_from_slice(&self.alive[at..at + CHUNK]);
+                bits &= bits - 1;
             }
+            *touched = live;
         }
     }
 
-    /// Moves every ray one sub-cell along x and z; rays that come in at the edges are alive.
+    /// Moves every ray one sub-cell along x and z (rays that come in at the edges are alive),
+    /// marks them, and ends those inside occluding cells.
     fn step(&mut self) {
         let words = self.words;
-        let rows = self.alive.len() / words;
-        for j in (1..rows).rev() {
+        let all = !0u64 >> (64 - words / CHUNK);
+        for j in (1..self.live.len()).rev() {
+            let from = self.live[j - 1];
+            // Where rays can be now: where they were, one chunk on by the carry, and the edge.
+            let mut bits = (from | from << 1 | 1 | self.live[j]) & all;
             let (before, after) = self.alive.split_at_mut(j * words);
-            let from = &before[(j - 1) * words..];
-            let to = &mut after[..words];
-            let mut carry = 1;
-            for (t, &f) in to.iter_mut().zip(from) {
-                *t = f << 1 | carry;
-                carry = f >> 63;
+            let source = &before[(j - 1) * words..];
+            let solid = &self.solid[j / SUB * words..][..words];
+            let seen = &mut self.seen[j * words..][..words];
+            let mut live = 0;
+            self.touched[j] |= bits;
+            while bits != 0 {
+                let chunk = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let at = chunk * CHUNK;
+                let mut carry = [1; CHUNK];
+                if at > 0 {
+                    carry[0] = source[at - 1] >> 63;
+                }
+                for k in 1..CHUNK {
+                    carry[k] = source[at + k - 1] >> 63;
+                }
+                let mut any = 0;
+                for k in 0..CHUNK {
+                    let w = source[at + k] << 1 | carry[k];
+                    seen[at + k] |= w;
+                    let w = w & !solid[at + k];
+                    after[at + k] = w;
+                    any |= w;
+                }
+                live |= u64::from(any != 0) << chunk;
+            }
+            self.live[j] = live;
+        }
+        // The first row comes in from outside.
+        let mut live = 0;
+        for i in 0..words {
+            self.seen[i] = !0;
+            self.alive[i] = !self.solid[i];
+            live |= u64::from(self.alive[i] != 0) << (i / CHUNK);
+        }
+        self.live[0] = live;
+        self.touched[0] = all;
+    }
+
+    /// The cells of row `cz` that a ray has been in, into `out`.
+    fn cells_seen(&self, cz: usize, out: &mut [u64]) {
+        out.fill(0);
+        let mut bits = self.touched[cz * SUB..][..SUB].iter().fold(0, |a, b| a | b);
+        while bits != 0 {
+            let chunk = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            for i in chunk * CHUNK..(chunk + 1) * CHUNK {
+                let w =
+                    (cz * SUB..(cz + 1) * SUB).fold(0, |w, j| w | self.seen[j * self.words + i]);
+                if let Some(o) = out.get_mut(i / 4) {
+                    *o |= gather(w) << ((i % 4) * 16);
+                }
             }
         }
-        self.alive[..words].fill(!0);
     }
 }
 
-/// Adds the cells the rays of one direction visit to `visited`.
+/// Adds the cells the rays of one direction visit to `visited`, below the `open` top layers.
 fn sweep(
     solid: &Volume,
     direction: Direction,
+    open: usize,
     visited: &mut Volume,
-    go: &dyn Fn() -> bool,
+    go: &(dyn Fn() -> bool + Sync),
+) -> Option<()> {
+    // A row has a mask of 64 chunks: wider boxes take longer chunks.
+    match (solid.size[0] * SUB).div_ceil(64) {
+        0..=256 => sweep_in::<4>(solid, direction, open, visited, go),
+        257..=1024 => sweep_in::<16>(solid, direction, open, visited, go),
+        _ => sweep_in::<256>(solid, direction, open, visited, go),
+    }
+}
+
+/// [`sweep`] with rows in chunks of `CHUNK` words.
+fn sweep_in<const CHUNK: usize>(
+    solid: &Volume,
+    direction: Direction,
+    open: usize,
+    visited: &mut Volume,
+    go: &(dyn Fn() -> bool + Sync),
 ) -> Option<()> {
     let [width, height, depth] = solid.size;
     let cell_words = solid.row;
-    let words = (width * SUB).div_ceil(64);
-    let mut sheet = Sheet {
-        words,
-        alive: vec![!0; words * depth * SUB],
-        seen: vec![0; words * depth * SUB],
-        solid: vec![0; words * depth],
-    };
+    let mut sheet = Sheet::<CHUNK>::new(width * SUB, depth * SUB);
+    let words = sheet.words;
     let z_of = |cz: usize| {
         if direction.to_low_z {
             depth - 1 - cz
@@ -218,9 +357,8 @@ fn sweep(
     };
     let mut row = vec![0u64; cell_words];
     let mut turned = vec![0u64; cell_words];
-    // The last word of a cell row may reach past the box.
-    let last = !0u64 >> (cell_words * 64 - width);
-    for layer in 0..height {
+    let last = last_word(solid);
+    for layer in open..height {
         if !go() {
             return None;
         }
@@ -233,25 +371,17 @@ fn sweep(
             }
             let out = &mut sheet.solid[cz * words..][..words];
             for (i, o) in out.iter_mut().enumerate() {
-                *o = spread(row[i / 4] >> ((i % 4) * 16));
+                *o = row.get(i / 4).map_or(0, |&w| spread(w >> ((i % 4) * 16)));
             }
         }
-        sheet.seen.fill(0);
-        // Where the rays enter the layer. The shift is rounded down, so they may still be above
-        // it here: nothing ends at this place. Every later step lies inside the layer, so a
-        // sub-cell that ends there holds no ray that could have got past.
-        sheet.mark();
+        // Where the rays enter the layer; every later step lies inside it, so a sub-cell that
+        // ends there holds no ray that could have got past.
+        sheet.enter();
         for _ in shift_after(layer)..shift_after(layer + 1) {
             sheet.step();
-            sheet.visit();
         }
         for cz in 0..depth {
-            row.fill(0);
-            for sub_row in sheet.seen[cz * SUB * words..][..SUB * words].chunks_exact(words) {
-                for (i, &w) in sub_row.iter().enumerate() {
-                    row[i / 4] |= gather(w) << ((i % 4) * 16);
-                }
-            }
+            sheet.cells_seen(cz, &mut row);
             row[cell_words - 1] &= last;
             if direction.to_low_x {
                 mirror(&row, width, &mut turned);

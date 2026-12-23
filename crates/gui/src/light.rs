@@ -155,10 +155,7 @@ pub fn ui(ui: &mut egui::Ui, block: Rect, drawn: &mut Vec<String>) -> bool {
         drawn,
     );
     // Without shading the sun and the water are dimmed and do not react.
-    let mut rest = ui.new_child(egui::UiBuilder::new().max_rect(block));
-    if !light.shading {
-        rest.disable();
-    }
+    let mut rest = switch::dimmed(ui, block, light.shading);
     let square = Rect::from_min_size(block.min, Vec2::splat(HEIGHT));
     let held = dial(&mut rest, square, &mut light);
     switch::ui(

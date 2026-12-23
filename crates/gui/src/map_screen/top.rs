@@ -77,6 +77,11 @@ impl MapScreen {
         self.iso.set_samples(samples);
     }
 
+    /// Turns the isometric view's sun.
+    pub fn set_sun_turn(&mut self, degrees: u16) {
+        self.iso.set_sun_turn(degrees);
+    }
+
     /// The box of the dimension on screen, once it is drawn.
     pub(super) fn finished_box(&self) -> Option<SceneBox> {
         let held = self.boxes.get(self.of.dim);

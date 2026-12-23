@@ -67,6 +67,8 @@ impl MapScreen {
             self.enter_iso();
         }
         self.iso.input(ui, areas.main, self.bounds);
+        let typing = self.editing();
+        self.iso.keys(&ctx, self.of.dim, typing);
         if let Some((at, block)) = self.iso.take_click() {
             self.block_menu(at, block);
         }
@@ -113,7 +115,7 @@ impl MapScreen {
 }
 
 /// A map view of `size` at a level with the point `centre` in its middle.
-fn at(level: MapLevel, centre: [f64; 2], size: [u32; 2]) -> MapView {
+pub(super) fn at(level: MapLevel, centre: [f64; 2], size: [u32; 2]) -> MapView {
     let mut view = MapView::new(level, [0; 2], size);
     view.centre_on(centre);
     view

@@ -76,6 +76,8 @@ pub struct Old {
     path_tracing: bool,
     /// The light of the map.
     light: Light,
+    /// The shading switch is on.
+    shading: bool,
     /// How long the program took to show the names, and whether a script was told.
     times: (Option<Duration>, bool),
     /// Where the window was.
@@ -133,6 +135,7 @@ impl App {
         }
         switch::set_path_tracing(ctx, old.path_tracing);
         light::set(ctx, old.light);
+        switch::set_shading(ctx, old.shading);
         let mut notice = RESET.to_string();
         if old.interrupted {
             notice.push_str(AGAIN);
@@ -209,6 +212,7 @@ impl App {
             flown: self.flown,
             path_tracing: self.path_tracing,
             light: self.light,
+            shading: self.shading,
             times: (self.times.names, self.times.printed),
             window: self.window,
             since,
@@ -238,6 +242,7 @@ impl App {
         self.flown = ctx.data(|d| d.get_temp::<bool>(flown())).is_some();
         self.path_tracing = switch::path_tracing(ctx);
         self.light = light::current(ctx);
+        self.shading = switch::shading(ctx);
         let Some(inner) = inner.filter(|_| !minimized) else {
             return;
         };

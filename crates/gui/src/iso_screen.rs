@@ -21,6 +21,7 @@ use crate::view::MapView;
 
 mod draw;
 mod feed;
+mod keys;
 mod side;
 #[cfg(test)]
 mod tests;
@@ -46,6 +47,8 @@ pub struct IsoKept {
     yaw: u16,
     ticks: f64,
     focus: [f64; 3],
+    sun_turn: u16,
+    homes: keys::Homes,
 }
 
 /// What the screen of the world gives to draw the view.
@@ -73,7 +76,11 @@ pub struct IsoScreen {
     ctx: egui::Context,
     yaw: u16,
     ticks: f64,
+    /// The degrees the sun is turned from the direction of the time.
+    sun_turn: u16,
     samples: u32,
+    /// Where each dimension was first shown, for Home.
+    homes: keys::Homes,
     /// The point of the world that was put in the middle.
     focus: [f64; 3],
     /// The level and origin of the view while `focus` is in its middle.
@@ -87,6 +94,8 @@ pub struct IsoScreen {
     picker: Option<Picker>,
     shelf: Shelf<gpu::SharedImage, TextureId, IsoOf>,
     too_large: HashSet<Place<IsoOf>>,
+    /// The places whose picture on the shelf is a draft.
+    drafts: HashSet<Place<IsoOf>>,
     /// The picture last drawn.
     of: Option<IsoOf>,
     /// The steps taken over from the worker.
@@ -132,7 +141,9 @@ impl IsoScreen {
             ctx,
             yaw: kept.map_or(FIRST_YAW, |k| k.yaw),
             ticks: kept.map_or(FIRST_TICKS, |k| k.ticks),
+            sun_turn: kept.map_or(0, |k| k.sun_turn),
             samples: ISO_SAMPLES,
+            homes: kept.map_or_else(Default::default, |k| k.homes),
             focus: kept.map_or([f64::NAN; 3], |k| k.focus),
             anchor: None,
             entering: None,
@@ -142,6 +153,7 @@ impl IsoScreen {
             worker: None,
             picker: None,
             shelf: Shelf::new(TILES),
+            drafts: HashSet::new(),
             too_large: HashSet::new(),
             of: None,
             steps: 0,
@@ -168,12 +180,19 @@ impl IsoScreen {
             yaw: self.yaw,
             ticks: self.ticks,
             focus: self.focus,
+            sun_turn: self.sun_turn,
+            homes: self.homes,
         }
     }
 
     /// Sets the samples of a finished tile.
     pub fn set_samples(&mut self, samples: u32) {
         self.samples = samples;
+    }
+
+    /// Turns the sun by `degrees` from the direction of the time of day.
+    pub fn set_sun_turn(&mut self, degrees: u16) {
+        self.sun_turn = degrees % 360;
     }
 
     /// Whether the view has been given a place to show.
@@ -420,6 +439,7 @@ impl IsoScreen {
             worker
         });
         self.shelf.clear();
+        self.drafts.clear();
         (worker, self.shelf.take_freed())
     }
 }

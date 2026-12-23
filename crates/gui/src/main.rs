@@ -54,6 +54,7 @@ mod text;
 mod theme;
 mod time_strip;
 mod view;
+mod view_keys;
 mod wall;
 
 use std::io::Write as _;

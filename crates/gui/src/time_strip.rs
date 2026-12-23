@@ -68,8 +68,13 @@ pub fn ui(ui: &mut egui::Ui, side: Rect, scene: &SceneFile, drawn: &mut Vec<Stri
         .interact_pointer_pos()
         .filter(|_| sets)
         .map(|at| ticks_of(minutes_at((at.x - bar.left()) / bar.width())));
-    focus::stop(ui.ctx(), Region::Side, id, around);
-    let step = focus::arrows(ui, id, focus::ACROSS);
+    // A dimmed strip takes no keys and is not in the order of Tab.
+    let step = if ui.is_enabled() {
+        focus::stop(ui.ctx(), Region::Side, id, around);
+        focus::arrows(ui, id, focus::ACROSS)
+    } else {
+        (0, false)
+    };
     if step.0 != 0 {
         let last = DAY_MINUTES - STEP;
         let steps = [STEP as i32, 60];

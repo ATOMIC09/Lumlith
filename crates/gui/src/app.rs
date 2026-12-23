@@ -137,6 +137,8 @@ pub struct App {
     path_tracing: bool,
     /// The light of the map, as last seen, for the next window.
     light: Light,
+    /// Shading is on, for the next window.
+    shading: bool,
 }
 
 impl App {
@@ -233,6 +235,7 @@ impl App {
             flown: false,
             path_tracing: false,
             light: Light::default(),
+            shading: true,
         };
         if let Some(old) = old {
             // The window was made where the old one was.
@@ -338,6 +341,9 @@ impl App {
         if let Some(map) = &mut self.map {
             if let Some(samples) = self.script.as_ref().and_then(Script::samples) {
                 map.set_samples(samples);
+            }
+            if let Some(degrees) = self.script.as_ref().and_then(Script::sun_turn) {
+                map.set_sun_turn(degrees);
             }
             map.take_over(&self.render, &mut self.freed);
             if let Some(tab) = self.back.tab.take() {

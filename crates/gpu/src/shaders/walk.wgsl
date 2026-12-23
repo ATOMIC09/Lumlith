@@ -49,6 +49,10 @@ var<private> g_grid: vec3<i32>;
 var<private> g_skip_on: bool = false;
 var<private> g_skip_cell: vec3<i32>;
 var<private> g_skip_part: u32;
+// The lowest cell of a region not yet loaded that the rays since it was last reset went through;
+// `NONE_MISSING` when none. Only drafts have such regions (`region_scene.wgsl`).
+const NONE_MISSING: i32 = 0x7fffffff;
+var<private> g_missing_y: i32 = 0x7fffffff;
 // How many faces the same-medium rule has skipped (Ray::skipped).
 var<private> skipped: u32 = 0u;
 

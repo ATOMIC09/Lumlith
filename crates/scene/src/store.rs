@@ -43,8 +43,28 @@ impl Layer {
 }
 
 /// A 16 x 16 x 16 section; a missing layer is all air.
-struct Section {
+pub(crate) struct Section {
     layers: [Option<Layer>; 2],
+}
+
+impl Section {
+    /// The global ids of both layers at block index `(y << 8) | (z << 4) | x`.
+    pub fn ids_at(&self, i: usize) -> [u32; 2] {
+        let get = |layer: &Option<Layer>| layer.as_ref().map_or(0, |l| l.get(i));
+        [get(&self.layers[0]), get(&self.layers[1])]
+    }
+
+    /// The palette and indices of layer 0, when the section has no layer 1 and its indices are
+    /// bytes.
+    pub fn plain(&self) -> Option<(&[u32], &[u8])> {
+        match &self.layers {
+            [Some(layer), None] => match &layer.indices {
+                Indices::Bytes(b) => Some((&layer.palette, b)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 /// The sections of one chunk that matter, indexed from the store's first section.
@@ -241,15 +261,14 @@ impl Store {
 
     /// The global ids at height `y` of the column with in-chunk index `column` ((z << 4) | x).
     pub fn ids_in(&self, chunk: &ChunkData, y: i32, column: usize) -> [u32; 2] {
-        let Ok(si) = usize::try_from((y >> 4) - self.first_section) else {
-            return [0, 0];
-        };
-        let Some(Some(section)) = chunk.sections.get(si) else {
-            return [0, 0];
-        };
         let i = (((y & 15) as usize) << 8) | column;
-        let get = |layer: &Option<Layer>| layer.as_ref().map_or(0, |l| l.get(i));
-        [get(&section.layers[0]), get(&section.layers[1])]
+        self.section(chunk, y).map_or([0, 0], |s| s.ids_at(i))
+    }
+
+    /// The section of `chunk` that holds height `y`; `None` when it is all air.
+    pub fn section<'a>(&self, chunk: &'a ChunkData, y: i32) -> Option<&'a Section> {
+        let si = usize::try_from((y >> 4) - self.first_section).ok()?;
+        chunk.sections.get(si)?.as_ref()
     }
 }
 

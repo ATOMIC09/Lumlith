@@ -59,7 +59,7 @@ fn big_town_models() {
     };
     assert_eq!(totals(Family::Leaves), Some((29, 8_084_933, 0)));
     assert_eq!(totals(Family::Cube), Some((473, 1_628_792_670, 0)));
-    assert_eq!(s.real_blocks, 1_703_151_036);
+    assert_eq!(s.real_blocks, 1_703_181_386);
     let share = s.real_blocks as f64 * 100.0 / s.non_air_blocks as f64;
     assert_eq!(format!("{share:.2}"), "99.99");
     assert_eq!(totals(Family::Liquid).map(|t| t.1), Some(60_863_760));
@@ -77,7 +77,25 @@ fn big_town_models() {
     };
     assert_eq!(blocks_of("grass_path"), 28_065);
     assert_eq!(blocks_of("farmland"), 4_966);
-    // Chains, fire and soul fire (16,508 blocks) moved to Special.
+    // Campfires, fire and chains have families of their own, all with real models.
+    // Sensors and shriekers, stonecutters, end portal frames, daylight detectors, spawners and
+    // beacons too, and vaults, shelves and item frames.
+    for family in [
+        Family::Campfire,
+        Family::Fire,
+        Family::Chain,
+        Family::Sculk,
+        Family::Stonecutter,
+        Family::EndPortalFrame,
+        Family::DaylightDetector,
+        Family::Spawner,
+        Family::Beacon,
+        Family::Vault,
+        Family::Shelf,
+        Family::ItemFrame,
+    ] {
+        assert_eq!(totals(family).map(|t| t.2), Some(0), "{family:?}");
+    }
     assert_eq!(
         totals(Family::CrossPlant).map(|t| (t.1, t.2)),
         Some((2_734_783, 0))
@@ -108,14 +126,14 @@ fn big_town_models() {
     assert_eq!(totals(Family::RedstoneGate), Some((39, 335, 0)));
     assert_eq!(totals(Family::Bed), Some((8, 1_390, 0)));
     assert_eq!(totals(Family::Chest), Some((12, 4_037, 0)));
-    // Only the signs and banners and the rest of Special are still fallback.
+    // Only the rest of Special is still fallback.
     let still_fallback: Vec<Family> = s
         .families
         .iter()
         .filter(|f| f.fallback_states > 0)
         .map(|f| f.family)
         .collect();
-    assert_eq!(still_fallback, vec![Family::Special, Family::SignBanner]);
+    assert_eq!(still_fallback, vec![Family::Special]);
     assert_eq!(totals(Family::Unknown), None);
     assert!(rows.iter().all(|r| r.family != Family::Unknown));
 
@@ -137,7 +155,7 @@ fn big_town_models() {
     // Plants in layer 1 are real, and so are the covers, rails, slabs, stairs, fences and panes
     // that share a cell with water, and so are the attached shapes; the rest stay fallback until
     // their shapes exist.
-    assert_eq!((ps.real_pairs, ps.real_cells), (373, 1_012_219));
+    assert_eq!((ps.real_pairs, ps.real_cells), (374, 1_012_248));
     assert!(ps.fallback_pairs > 0);
     assert!(pairs.windows(2).all(|w| w[0].cells >= w[1].cells));
     let again = pair_rows(&stack, &census::pairs(&world, &dims).unwrap());
@@ -186,8 +204,8 @@ fn big_town_atlas() {
     }
 
     let s = summarize(&rows);
-    assert_eq!((s.fallback_states, s.fallback_blocks), (325, 175_268));
-    assert_eq!(fallback_table_text(&rows).lines().count(), 326);
+    assert_eq!((s.fallback_states, s.fallback_blocks), (210, 144_918));
+    assert_eq!(fallback_table_text(&rows).lines().count(), 211);
 
     // A second build gives the same bytes.
     let again = build_atlas(&stack, &keys);

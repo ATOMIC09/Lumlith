@@ -348,3 +348,51 @@ fn the_cache_stores_and_loads() {
     assert!(uncut.store(&region).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_region_of_one_side_keeps_part_of_the_whole_and_has_no_file() {
+    let w = world();
+    let whole = scan(&w, 0, 0);
+    assert!(whole.is_complete());
+    let dir = std::env::temp_dir().join("chunkray-iso-one-side-test");
+    let cache = IsoCache::new(&dir, vec![1], Some(CUT), MARGIN);
+    for direction in DIRECTIONS {
+        let mut cells = Cells::new();
+        let mut look = |l0: &BlockState, l1: Option<&BlockState>, ctx| {
+            let model = cells.model(l0, l1, ctx).id;
+            Seen {
+                model,
+                occluding: is_occluding(cells.registry.get(model)),
+            }
+        };
+        let params = ScanParams {
+            dim: Dimension::Overworld,
+            region: RegionPos { x: 0, z: 0 },
+            cut: Some(CUT),
+            margin: MARGIN,
+        };
+        let one = [direction];
+        let (part, _) =
+            scan_region_while(&w, &Rules, &mut look, Some(&Biomes), params, &one, &|| true)
+                .unwrap();
+        assert_eq!(part.sides(), direction.bit());
+        assert!(!part.is_complete());
+        assert!(cache.store(&part).is_err());
+        let [gx, gy, gz] = part.grid();
+        let mut seen = 0;
+        for y in 0..gy {
+            for z in 0..gz {
+                for x in 0..gx {
+                    if matches!(
+                        part.brick(x, y, z),
+                        RegionBrick::Uniform(_) | RegionBrick::Stored(_)
+                    ) {
+                        seen += 1;
+                        assert_ne!(whole.brick(x, y, z), RegionBrick::Hidden);
+                    }
+                }
+            }
+        }
+        assert!(seen > 0);
+    }
+}

@@ -31,6 +31,8 @@ pub struct Tiled {
     pub pan: Option<i64>,
     /// Draw every tile again from a scene with all regions loaded and count what differs.
     pub compare: bool,
+    /// The highest block that is there.
+    pub top: Option<i32>,
 }
 
 /// The image on the plane: its left and top edge in pixels, and its size.
@@ -79,6 +81,10 @@ type Tiles = HashMap<TileKey, Done>;
 /// When the tiles of one view came, in seconds, and what the steps took.
 #[derive(Default)]
 struct Times {
+    /// The first tile with something to see, a draft or more.
+    first_draft: Option<f64>,
+    /// Every tile has a draft or more.
+    all_drafts: Option<f64>,
     first_quick: Option<f64>,
     all_quick: Option<f64>,
     finished: f64,
@@ -97,6 +103,7 @@ fn make(tiles: &mut IsoTiles, wanted: &[TileKey], done: &mut Tiles) -> Result<Ti
         .copied()
         .collect();
     let mut shown = std::collections::HashSet::new();
+    let mut drafted = std::collections::HashSet::new();
     let all = lacking.len();
     while !lacking.is_empty() {
         let step = Instant::now();
@@ -106,9 +113,18 @@ fn make(tiles: &mut IsoTiles, wanted: &[TileKey], done: &mut Tiles) -> Result<Ti
         let now = started.elapsed().as_secs_f64();
         for key in got.changed {
             let tile = tiles.tile(key);
-            if !matches!(tile, IsoTile::Waiting) && shown.insert(key) {
-                // An empty tile is done, but it is no picture.
-                if !matches!(tile, IsoTile::Finished(None) | IsoTile::TooLarge) {
+            // An empty tile is done, but it is no picture.
+            let picture = !matches!(tile, IsoTile::Finished(None) | IsoTile::TooLarge);
+            if !matches!(tile, IsoTile::Waiting) && drafted.insert(key) {
+                if picture {
+                    times.first_draft.get_or_insert(now);
+                }
+                if drafted.len() == all {
+                    times.all_drafts = Some(now);
+                }
+            }
+            if !matches!(tile, IsoTile::Waiting | IsoTile::Draft(_)) && shown.insert(key) {
+                if picture {
                     times.first_quick.get_or_insert(now);
                 }
                 if shown.len() == all {
@@ -194,6 +210,7 @@ fn view_of(
                 cut: None,
                 margin: request.margin,
                 threads: request.threads,
+                side: None,
             };
             let cache = request.cache_dir.as_deref().map(|d| job.cache(d));
             let cache = cache.transpose()?;
@@ -230,12 +247,14 @@ pub fn run(
     let view = view_of(opened, packs, request, plane)?;
     let settings = IsoSettings {
         dim: request.dim,
-        cut: None,
+        cut: tiled.top,
         yaw: request.yaw,
         light: PathSettings {
             sun: trace::sun_at_time(request.time),
             ..PathSettings::default()
         },
+        sun_turn: request.sun_turn,
+        flat: request.flat,
         samples: request.samples,
         cache_dir: request.cache_dir.clone(),
         budget: tiled.budget_mb.map_or(ISO_BUDGET, |m| m << 20),
@@ -247,13 +266,14 @@ pub fn run(
     let mut text = String::new();
     writeln!(
         text,
-        "image {}x{}  plane_edge {} {}  yaw {}  pixels_per_block {ppb}  samples {}  tiles {}  budget_MB {}",
+        "image {}x{}  plane_edge {} {}  yaw {}  pixels_per_block {ppb}  samples {}  rays {}  tiles {}  budget_MB {}",
         view.size[0],
         view.size[1],
         view.edge[0],
         view.edge[1],
         request.yaw,
         request.samples,
+        request.rays,
         wanted.len(),
         settings.budget >> 20
     )
@@ -264,12 +284,15 @@ pub fn run(
     let mut sky = [0; 3];
     with_iso_tiles(opened, packs, biome_tints, &device, &settings, |tiles| {
         sky = tiles.sky();
+        tiles.set_rays(request.rays);
         let times = make(tiles, &wanted, &mut done)?;
         let s = tiles.stats();
         let secs = |t: Option<f64>| t.map_or("-".to_string(), |t| format!("{t:.3}"));
         writeln!(
             text,
-            "first_quick_s {}  all_quick_s {}  all_finished_s {:.3}  longest_step_ms {:.1}  steps {}",
+            "first_draft_s {}  all_drafts_s {}  first_quick_s {}  all_quick_s {}  all_finished_s {:.3}  longest_step_ms {:.1}  steps {}",
+            secs(times.first_draft),
+            secs(times.all_drafts),
             secs(times.first_quick),
             secs(times.all_quick),
             times.finished,
@@ -330,6 +353,7 @@ pub fn run(
             level,
             &done,
             sky,
+            tiled.top,
         )?;
     }
     writeln!(text, "written {}", request.out.display()).unwrap();
@@ -381,6 +405,7 @@ fn compare(
     level: MapLevel,
     done: &Tiles,
     sky: [u8; 3],
+    top: Option<i32>,
 ) -> Result<(), String> {
     let biomes = opened.biomes();
     let job = Job {
@@ -388,14 +413,15 @@ fn compare(
         stack: packs.stack(),
         biomes: biomes.as_ref().map(|b| b as &dyn map::BiomeSource),
         dim: request.dim,
-        cut: None,
+        cut: top,
         margin: request.margin,
         threads: request.threads,
+        side: None,
     };
     let cache = request.cache_dir.as_deref().map(|d| job.cache(d));
     let cache = cache.transpose()?;
     let plane = IsoPlane::new(request.yaw);
-    let (min_y, max_y) = iso::heights(request.dim, None)?;
+    let (min_y, max_y) = iso::heights(request.dim, top)?;
     let wanted = keys(view, level);
     let all = isoscan::positions(job.source, job.dim, None)?;
     let near: Vec<RegionPos> = all
@@ -431,14 +457,17 @@ fn compare(
     }
     let top = scene.top();
     let path = PathSettings {
-        sun: trace::sun_at_time(request.time),
+        sun: project::turn_sun(trace::sun_at_time(request.time), request.sun_turn),
         ..PathSettings::default()
     };
     let draw = |scene: &gpu::RegionScene, key: TileKey, top: i32| -> Result<Vec<u8>, String> {
         let camera = plane.tile_camera(key, f64::from(top));
         let params = gpu::CameraParams::on_plane(&camera, scene.corner(), top)?;
+        if request.flat {
+            return gpu::render_flat_rays(scene, &params, request.rays);
+        }
         if request.samples == 0 {
-            return gpu::render_quick(scene, &params, &path);
+            return gpu::render_quick_rays(scene, &params, &path, request.rays);
         }
         let settings = trace::Settings {
             samples: request.samples,

@@ -18,9 +18,9 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--water-depth <0 to 1>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--time <ticks>] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--side <yaw>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--side <yaw>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--top <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -64,7 +64,12 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --size <W>x<H>        render: the image size in pixels
   --mode <mode>         render: albedo, path or quick; albedo is the texture colour of the first surface, no lighting; path is
                         sunlit diffuse surfaces with sky light, shadows and bounced light; quick (GPU only,
-                        also with --scene) is one ray per pixel lit by the sun, sky and glow, without noise
+                        also with --scene) is lit by the sun, sky and glow, without noise: the mean of
+                        --samples rays per pixel, 1 to 16 (default 16); 1 goes through the pixel's centre
+  --rays <n>            iso, in quick light: rays per pixel, 1 to 16 (default 16)
+  --flat                iso: flat light, the plain colours of the blocks with a fixed shade per side; no sun,
+                        shadow or night, and no samples
+  --sun-turn <degrees>  iso: turns the sun of --time by whole degrees, clockwise seen from above
   --depth <n>           render, path: bounces after the first hit (default 5)
   --time <ticks>        render, path: the sun's place, tick 0 rises in the east, 6000 overhead, 12000 sets
                         in the west (default 6000)
@@ -95,7 +100,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         map, with --shade: how much water is darkened by its depth (default 1)
   --no-water-depth      map, with --shade: leave the water as it is, as --water-depth 0
                         map, with --shade: --sun-azimuth (default 315) and --sun-altitude (default 55) set the sun
-  --top <y>             columns, map, map-check, iso-scan, iso-check: draw as if every block above y were air (the nether
+  --top <y>             columns, map, map-check, iso-scan, iso-check, iso --tiles: draw as if every block above y were air (the nether
                         is otherwise drawn from under its roof); map-check on the nether needs it
   --cache-dir <dir>     map: the region cache folder (default: out/mapcache/<world folder name>)
   --no-cache            map: neither read nor write the cache
@@ -112,6 +117,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         of the margin before the area is left out and listed apart
   --cache-dir <dir>     iso-scan: load the regions the folder has and store the others there;
                         iso-check: the folder for --from-cache
+  --side <yaw>          iso-scan: scan for the view from 45, 135, 225 or 315 only (no --cache-dir);
+                        iso-check: draw that side from regions scanned for it (no --from-cache)
   --from-cache          iso-check: draw from region files (made when missing), which may lie side by side,
                         with the biomes' tints; the area must lie on multiples of 8
   --margin <n>          iso-scan, iso-check: blocks read around a region or the area, for what rays meet before

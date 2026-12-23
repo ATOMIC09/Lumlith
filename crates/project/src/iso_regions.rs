@@ -20,6 +20,8 @@ pub struct IsoPrepared {
     pub models: trace::ModelWords,
     /// The images no region before this one had.
     pub images: Vec<gpu::Image>,
+    /// The directions the region holds, as [`iso::Region::sides`].
+    pub sides: u8,
     /// The region itself.
     pub region: gpu::PreparedRegion,
 }
@@ -98,6 +100,7 @@ impl<'a> IsoLibrary<'a> {
         Ok(IsoPrepared {
             models,
             images,
+            sides: region.sides(),
             region: prepared,
         })
     }

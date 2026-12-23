@@ -45,6 +45,8 @@ pub struct Request {
     pub top: Option<i32>,
     /// The region files to draw from.
     pub cache_dir: Option<PathBuf>,
+    /// Check one side only: regions scanned for this yaw, drawn from this yaw.
+    pub side: Option<f64>,
 }
 
 /// Where the ray of a pixel meets the area.
@@ -164,6 +166,7 @@ pub fn cached_regions(
 ) -> Result<(Vec<Region>, usize), String> {
     let biomes = opened.biomes();
     let job = Job {
+        side: None,
         source: opened.source(),
         stack,
         biomes: biomes.as_ref().map(|b| b as &dyn BiomeSource),
@@ -186,6 +189,30 @@ pub fn cached_regions(
         at.iter().map(load).collect::<Result<_, _>>()?,
         scanned.iter().sum(),
     ))
+}
+
+/// The regions that touch the area, scanned for one side; such regions have no file.
+fn side_regions(
+    opened: &OpenWorld,
+    stack: &PackStack,
+    request: &Request,
+    yaw: f64,
+) -> Result<(Vec<Region>, usize), String> {
+    let biomes = opened.biomes();
+    let job = Job {
+        source: opened.source(),
+        stack,
+        biomes: biomes.as_ref().map(|b| b as &dyn BiomeSource),
+        dim: request.dim,
+        cut: request.top,
+        margin: request.margin,
+        threads: request.threads,
+        side: iso::Direction::of_yaw(yaw),
+    };
+    let at = isoscan::positions(job.source, job.dim, Some(request.area))?;
+    let regions = isoscan::gather(&job, None, &at, |got| got.region)?;
+    let scanned = regions.len();
+    Ok((regions, scanned))
 }
 
 /// The box that holds everything the passes of the regions knew of, at least `area` with its margin.
@@ -256,14 +283,17 @@ pub fn run(
             .map_err(|e| e.to_string())
     };
     let started = Instant::now();
-    if request.cache_dir.is_some() && request.area.iter().any(|v| v % BRICK as i32 != 0) {
-        return Err(format!("--from-cache needs --area on multiples of {BRICK}"));
+    let from_regions = request.cache_dir.is_some() || request.side.is_some();
+    if from_regions && request.area.iter().any(|v| v % BRICK as i32 != 0) {
+        return Err(format!(
+            "--from-cache and --side need --area on multiples of {BRICK}"
+        ));
     }
-    let cached = request
-        .cache_dir
-        .as_deref()
-        .map(|dir| cached_regions(opened, stack, request, dir))
-        .transpose()?;
+    let cached = match (request.side, request.cache_dir.as_deref()) {
+        (Some(yaw), _) => Some(side_regions(opened, stack, request, yaw)?),
+        (None, Some(dir)) => Some(cached_regions(opened, stack, request, dir)?),
+        (None, None) => None,
+    };
     let around_area = match &cached {
         Some((regions, _)) => known_area(regions, request.area, m),
         None => [x0 - m, z0 - m, x1 + m, z1 + m],
@@ -371,7 +401,10 @@ pub fn run(
         "yaw", "size", "pixels", "different", "left_out", "left_diff"
     )
     .unwrap();
-    for yaw in YAWS {
+    for yaw in YAWS
+        .into_iter()
+        .filter(|&y| request.side.is_none_or(|s| s == y))
+    {
         let camera = camera(min, max, yaw, request.pixels_per_block as f64);
         let [a, b] = [painters[0].draw(&camera)?, painters[1].draw(&camera)?];
         let (width, height) = (camera.width, camera.height);

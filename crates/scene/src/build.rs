@@ -1,6 +1,6 @@
 //! Building a scene: read the chunks, find the distinct cells, resolve their models, write bricks.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::time::{Duration, Instant};
@@ -218,20 +218,25 @@ impl Cells<'_> {
                     if a0 == 0 && a1 == 0 {
                         continue;
                     }
-                    // Layer 1 alone is drawn as layer 0.
-                    let (l0, l1) = if a0 == 0 { (a1, 0) } else { (a0, a1) };
-                    let (mut c0, mut c1) = (0, 0);
-                    if self.needs[l0 as usize] || self.needs[l1 as usize] {
-                        let ctx = self.context(x, y, z, l0, l1);
-                        c0 = ctx.layer0;
-                        c1 = if l1 == 0 { 0 } else { ctx.layer1 };
-                    }
-                    keys[(ly << 6) | (lz << 3) | lx] = pack(l0, l1, c0, c1);
+                    keys[(ly << 6) | (lz << 3) | lx] = self.key(x, y, z, [a0, a1]);
                     any = true;
                 }
             }
         }
         any
+    }
+
+    /// The key of the cell at (x, y, z), which is not all air.
+    fn key(&self, x: i32, y: i32, z: i32, [a0, a1]: [u32; 2]) -> u128 {
+        // Layer 1 alone is drawn as layer 0.
+        let (l0, l1) = if a0 == 0 { (a1, 0) } else { (a0, a1) };
+        let (mut c0, mut c1) = (0, 0);
+        if self.needs[l0 as usize] || self.needs[l1 as usize] {
+            let ctx = self.context(x, y, z, l0, l1);
+            c0 = ctx.layer0;
+            c1 = if l1 == 0 { 0 } else { ctx.layer1 };
+        }
+        pack(l0, l1, c0, c1)
     }
 
     /// The context of the cell at (x, y, z) with these layer ids.
@@ -245,25 +250,130 @@ impl Cells<'_> {
         self.rules.context(layer0, store.state(l1), &lookup)
     }
 
-    /// The distinct non-air keys of a brick column, sorted.
-    fn column_keys(&self, bx: usize, bz: usize) -> Vec<u128> {
+    /// The bricks of a column, their cells numbered by the column's own list of keys, so that
+    /// every cell is read once.
+    fn column(&self, bx: usize, bz: usize) -> Result<Column, SceneError> {
+        let mut column = Column {
+            tops: Vec::with_capacity(self.grid[1]),
+            pool: Vec::new(),
+            keys: Vec::new(),
+            non_air: 0,
+            fallback: 0,
+        };
+        let mut numbers = Numbers {
+            keys: HashMap::default(),
+            states: vec![0; self.needs.len()],
+        };
         let mut keys = [0u128; BRICK_CELLS];
-        let mut set: HashSet<u128, KeyBuild> = HashSet::default();
-        let mut last = 0;
+        let mut ids = [0u16; BRICK_CELLS];
+        // Air is key and number 0.
+        let (mut last_key, mut last_number) = (0u128, 0u16);
         for by in 0..self.grid[1] {
-            if !self.brick_keys([bx, by, bz], &mut keys) {
-                continue;
-            }
-            for &k in keys.iter() {
-                if k != 0 && k != last {
-                    set.insert(k);
-                    last = k;
+            let b = [bx, by, bz];
+            let any = match self.plain_numbers(b, &mut numbers, &mut column.keys, &mut ids)? {
+                Some(any) => any,
+                None => {
+                    let any = self.brick_keys(b, &mut keys);
+                    if any {
+                        for (id, &key) in ids.iter_mut().zip(&keys) {
+                            if key != last_key {
+                                last_key = key;
+                                last_number = numbers.of(key, &mut column.keys)?;
+                            }
+                            *id = last_number;
+                        }
+                    }
+                    any
                 }
+            };
+            if !any {
+                column.tops.push(0);
+            } else if ids.iter().all(|&id| id == ids[0]) {
+                column.tops.push(UNIFORM_BIT | u32::from(ids[0]));
+            } else {
+                column.pool.extend_from_slice(&ids);
+                column.tops.push((column.pool.len() / BRICK_CELLS) as u32);
             }
         }
-        let mut out: Vec<u128> = set.into_iter().collect();
-        out.sort_unstable();
-        out
+        Ok(column)
+    }
+
+    /// The numbers of a brick that lies in one section of one layer, as most do, without
+    /// making a key of every cell. `None` when the brick is of another kind; `Some(false)` when
+    /// it has no cell but air.
+    fn plain_numbers(
+        &self,
+        b: [usize; 3],
+        numbers: &mut Numbers,
+        keys: &mut Vec<u128>,
+        ids: &mut [u16; BRICK_CELLS],
+    ) -> Result<Option<bool>, SceneError> {
+        let base: [i32; 3] = std::array::from_fn(|a| self.bbox.min[a] + (b[a] * BRICK) as i32);
+        let whole = (0..3).all(|a| base[a] & 15 <= 8 && base[a] + BRICK as i32 <= self.bbox.max[a]);
+        if !whole {
+            return Ok(None);
+        }
+        let section = self
+            .store
+            .chunk_at(base[0], base[2])
+            .and_then(|chunk| self.store.section(chunk, base[1]));
+        let Some(section) = section else {
+            return Ok(Some(false));
+        };
+        let Some((palette, indices)) = section.plain() else {
+            return Ok(None);
+        };
+        let [ox, oy, oz] = base.map(|v| (v & 15) as usize);
+        let mut any = false;
+        for (row, out) in ids.as_chunks_mut::<BRICK>().0.iter_mut().enumerate() {
+            let (ly, lz) = (row / BRICK, row % BRICK);
+            let at = ((oy + ly) << 8) | ((oz + lz) << 4) | ox;
+            for (lx, (&index, out)) in indices[at..at + BRICK].iter().zip(out).enumerate() {
+                let state = palette[usize::from(index)];
+                let mut number = numbers.states[state as usize];
+                if number == 0 && state != 0 {
+                    let needs = self.needs[state as usize];
+                    let key = if needs {
+                        let [x, y, z] = [lx, ly, lz].map(|v| v as i32);
+                        self.key(base[0] + x, base[1] + y, base[2] + z, [state, 0])
+                    } else {
+                        pack(state, 0, 0, 0)
+                    };
+                    number = numbers.of(key, keys)?;
+                    // The number of a state whose context matters differs from cell to cell.
+                    if !needs {
+                        numbers.states[state as usize] = number;
+                    }
+                }
+                any |= number != 0;
+                *out = number;
+            }
+        }
+        Ok(Some(any))
+    }
+}
+
+/// The numbers a brick column has given its keys.
+struct Numbers {
+    /// Per key.
+    keys: HashMap<u128, u16, KeyBuild>,
+    /// Per global state id whose key is the state alone: its number, 0 before it has one.
+    states: Vec<u16>,
+}
+
+impl Numbers {
+    /// The number of `key`, 0 for air; a new key is added to `list`.
+    fn of(&mut self, key: u128, list: &mut Vec<u128>) -> Result<u16, SceneError> {
+        if key == 0 {
+            return Ok(0);
+        }
+        if let Some(&number) = self.keys.get(&key) {
+            return Ok(number);
+        }
+        list.push(key);
+        let number = u16::try_from(list.len()).map_err(|_| SceneError::TooManyStates)?;
+        self.keys.insert(key, number);
+        Ok(number)
     }
 }
 
@@ -273,14 +383,16 @@ struct Column {
     /// this column's `pool`.
     tops: Vec<u32>,
     pool: Vec<u16>,
+    /// What the ids stand for until [`number_column`]: id `i + 1` is `keys[i]`.
+    keys: Vec<u128>,
     non_air: u64,
     fallback: u64,
 }
 
 /// The progress units of one brick column in pass A, in pass C, in the assembly and when its
 /// bricks are freed.
-const KEY_UNITS: u64 = 3;
-const BRICK_UNITS: u64 = 3;
+const KEY_UNITS: u64 = 5;
+const BRICK_UNITS: u64 = 1;
 const ASSEMBLE_UNITS: u64 = 3;
 const FREE_UNITS: u64 = 2;
 /// Columns freed between two progress reports.
@@ -339,8 +451,8 @@ pub fn build_watched(
             .collect()
     };
 
-    // Pass A: the distinct keys, in parallel over brick columns.
-    let per_column: Vec<Option<Vec<u128>>> = {
+    // Pass A: the bricks and their keys, in parallel over brick columns.
+    let built: Vec<Option<Result<Column, SceneError>>> = {
         let view = Cells {
             store: &store,
             rules: cells.rules(),
@@ -352,17 +464,18 @@ pub fn build_watched(
             .into_par_iter()
             .map(|c| {
                 progress.go()?;
-                let keys = view.column_keys(c % grid[0], c / grid[0]);
+                let column = view.column(c % grid[0], c / grid[0]);
                 progress.add(KEY_UNITS);
-                Some(keys)
+                Some(column)
             })
             .collect()
     };
-    let Some(per_column) = whole(per_column) else {
+    let Some(built) = whole(built) else {
         drop_aside(store);
         return Ok(None);
     };
-    let mut keys: Vec<u128> = per_column.into_iter().flatten().collect();
+    let mut built = built.into_iter().collect::<Result<Vec<_>, _>>()?;
+    let mut keys: Vec<u128> = built.iter().flat_map(|c| c.keys.iter().copied()).collect();
     keys.par_sort_unstable();
     keys.dedup();
 
@@ -394,29 +507,20 @@ pub fn build_watched(
         key_ids.insert(key, id);
     }
 
-    // Pass C: the bricks, in parallel over brick columns.
-    let built: Vec<Option<Column>> = {
-        let view = Cells {
-            store: &store,
-            rules: cells.rules(),
-            needs: &needs,
-            bbox,
-            grid,
-        };
-        (0..columns)
-            .into_par_iter()
-            .map(|c| {
-                progress.go()?;
-                let column = column_bricks(&view, c % grid[0], c / grid[0], &key_ids, &fallback_of);
-                progress.add(BRICK_UNITS);
-                Some(column)
-            })
-            .collect()
-    };
-    let Some(mut built) = whole(built) else {
-        drop_aside(store);
+    // Pass C: the scene ids of the bricks, in parallel over brick columns.
+    let numbered: Vec<Option<()>> = built
+        .par_iter_mut()
+        .map(|column| {
+            progress.go()?;
+            number_column(column, &key_ids, &fallback_of);
+            progress.add(BRICK_UNITS);
+            Some(())
+        })
+        .collect();
+    if whole(numbered).is_none() {
+        drop_aside((store, built));
         return Ok(None);
-    };
+    }
 
     // Assemble in grid order: x fastest, then z, then y.
     let mut top = Vec::with_capacity(total);
@@ -487,52 +591,59 @@ pub fn build_watched(
     Ok(Some((scene, stats)))
 }
 
-/// Pass C for one brick column: scene ids for every brick, classified.
-fn column_bricks(
-    view: &Cells<'_>,
-    bx: usize,
-    bz: usize,
+/// Pass C for one brick column: turns the column's own numbers into scene ids and classifies
+/// every brick again, as two keys may have one model.
+fn number_column(
+    column: &mut Column,
     key_ids: &HashMap<u128, u16, KeyBuild>,
     fallback_of: &[bool],
-) -> Column {
-    let mut column = Column {
-        tops: Vec::with_capacity(view.grid[1]),
-        pool: Vec::new(),
-        non_air: 0,
-        fallback: 0,
+) {
+    let lut: Vec<u16> = std::iter::once(0)
+        .chain(column.keys.iter().map(|k| key_ids[k]))
+        .collect();
+    column.keys = Vec::new();
+    let mut count = |id: u16, cells: u64| {
+        if id != 0 {
+            column.non_air += cells;
+            column.fallback += cells * u64::from(fallback_of[usize::from(id)]);
+        }
     };
-    let mut keys = [0u128; BRICK_CELLS];
-    let mut ids = [0u16; BRICK_CELLS];
-    for by in 0..view.grid[1] {
-        if !view.brick_keys([bx, by, bz], &mut keys) {
-            column.tops.push(0);
+    // Where the next stored brick goes; uniform ones leave the pool.
+    let mut end = 0;
+    for top in &mut column.tops {
+        if *top == 0 {
             continue;
         }
-        let (mut last_key, mut last_id) = (0u128, 0u16);
-        let mut uniform = true;
-        for i in 0..BRICK_CELLS {
-            let key = keys[i];
-            if key != last_key {
-                last_key = key;
-                last_id = if key == 0 { 0 } else { key_ids[&key] };
-            }
-            ids[i] = last_id;
-            uniform &= last_id == ids[0];
-            if last_id != 0 {
-                column.non_air += 1;
-                column.fallback += u64::from(fallback_of[usize::from(last_id)]);
-            }
-        }
-        if uniform {
-            column.tops.push(if ids[0] == 0 {
+        if *top & UNIFORM_BIT != 0 {
+            let id = lut[(*top & !UNIFORM_BIT) as usize];
+            count(id, BRICK_CELLS as u64);
+            *top = if id == 0 {
                 0
             } else {
-                UNIFORM_BIT | u32::from(ids[0])
-            });
+                UNIFORM_BIT | u32::from(id)
+            };
+            continue;
+        }
+        let start = (*top as usize - 1) * BRICK_CELLS;
+        let ids = &mut column.pool[start..start + BRICK_CELLS];
+        let mut uniform = true;
+        let first = lut[usize::from(ids[0])];
+        for id in ids.iter_mut() {
+            *id = lut[usize::from(*id)];
+            count(*id, 1);
+            uniform &= *id == first;
+        }
+        if uniform {
+            *top = if first == 0 {
+                0
+            } else {
+                UNIFORM_BIT | u32::from(first)
+            };
         } else {
-            column.pool.extend_from_slice(&ids);
-            column.tops.push((column.pool.len() / BRICK_CELLS) as u32);
+            column.pool.copy_within(start..start + BRICK_CELLS, end);
+            end += BRICK_CELLS;
+            *top = (end / BRICK_CELLS) as u32;
         }
     }
-    column
+    column.pool.truncate(end);
 }

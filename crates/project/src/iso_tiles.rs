@@ -1,5 +1,6 @@
 //! The isometric view as tiles for a view that moves: regions are loaded by threads of their own,
-//! and the tiles are drawn in short steps, first a quick picture, then path samples.
+//! and the tiles are drawn in short steps, first a quick picture of one ray per pixel, then path
+//! samples, or without them the quick picture of more rays.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -44,7 +45,12 @@ pub struct IsoSettings {
     pub yaw: f64,
     /// The light, which holds the time of day.
     pub light: trace::PathSettings,
-    /// The samples of a finished tile; 0 draws the quick picture only.
+    /// The degrees the sun is turned from the direction of `light`, clockwise seen from above.
+    pub sun_turn: u16,
+    /// Flat light ([`gpu::flat_light`]) in place of `light`: the plain colours of the blocks. No
+    /// samples are taken then.
+    pub flat: bool,
+    /// The samples of a finished tile; 0 draws quick pictures only.
     pub samples: u32,
     /// Where region files are kept; `None` for no cache.
     pub cache_dir: Option<PathBuf>,
@@ -59,7 +65,10 @@ pub struct IsoSettings {
 pub enum IsoTile {
     /// Nothing is drawn, or the tile was never wanted or was dropped.
     Waiting,
-    /// The quick picture.
+    /// A picture of one ray per pixel from the regions that are there so far; transparent where
+    /// a missing one could show. Its texture changes as more regions come.
+    Draft(gpu::SharedImage),
+    /// The quick picture, not yet the finished one.
     Quick(gpu::SharedImage),
     /// Path samples so far; in the middle of a pass some rows have more.
     Sampled(gpu::SharedImage, u32),
@@ -90,7 +99,7 @@ pub struct IsoStats {
     /// Regions put on the card, and taken off it.
     pub added: u64,
     pub removed: u64,
-    /// Tiles drawn with the quick picture.
+    /// Tiles drawn with their first quick picture.
     pub quick: u64,
     /// Batches of path samples.
     pub batches: u64,
@@ -141,6 +150,12 @@ struct Entry {
     changed: bool,
     /// The step that last wanted it.
     used: u64,
+    /// The drafts drawn into `image` while waiting, and the regions that showed in the last one.
+    drafts: u32,
+    drafted: usize,
+    drafted_at: Option<Instant>,
+    /// For a far tile: the draft of each part that is in `rgba`.
+    part_drafts: [u32; 4],
 }
 
 /// The regions of one tile.
@@ -158,8 +173,13 @@ pub struct IsoTiles {
     loader: Loader,
     scene: IsoScene,
     plane: IsoPlane,
-    light: trace::PathSettings,
+    /// The light and the turn of its sun as given; [`IsoTiles::light`] is what is drawn with.
+    given: trace::PathSettings,
+    sun_turn: u16,
+    flat: bool,
     samples: u32,
+    /// The rays per pixel of a finished tile without samples.
+    rays: u32,
     budget: u64,
     heights: (i32, i32),
     /// The regions the world has.
@@ -190,7 +210,9 @@ pub fn with_iso_tiles<R>(
     existing.sort_unstable();
     existing.dedup();
 
-    let scene = IsoScene::new(gpu, heights, settings.budget).map_err(Error::Other)?;
+    let plane = IsoPlane::new(settings.yaw);
+    let side = side_of(settings.yaw)?;
+    let scene = IsoScene::new(gpu, heights, settings.budget, side).map_err(Error::Other)?;
     // The pipelines take a moment to build; no step should wait for that.
     scene.scene.prepare_quick().map_err(Error::Other)?;
     scene.scene.prepare_path().map_err(Error::Other)?;
@@ -209,11 +231,14 @@ pub fn with_iso_tiles<R>(
     };
     Ok(std::thread::scope(|scope| {
         let mut tiles = IsoTiles {
-            loader: Loader::start(scope, job),
+            loader: Loader::start(scope, job, side),
             scene,
-            plane: IsoPlane::new(settings.yaw),
-            light: settings.light,
+            plane,
+            given: settings.light,
+            sun_turn: settings.sun_turn,
+            flat: settings.flat,
             samples: settings.samples,
+            rays: gpu::QUICK_RAYS,
             budget: settings.budget,
             heights,
             existing,
@@ -225,6 +250,13 @@ pub fn with_iso_tiles<R>(
     }))
 }
 
+/// The direction of `yaw` as a bit.
+fn side_of(yaw: f64) -> Result<u8, Error> {
+    let direction = iso::Direction::of_yaw(yaw);
+    let direction = direction.ok_or_else(|| Error::Other(format!("yaw {yaw} is no side")))?;
+    Ok(direction.bit())
+}
+
 /// The sRGB colour of the sky where no land is, in this light: the byte seen along the view's
 /// rays, which all look down at [`ISO_PITCH`].
 pub fn iso_sky(light: &trace::PathSettings) -> [u8; 3] {
@@ -234,6 +266,17 @@ pub fn iso_sky(light: &trace::PathSettings) -> [u8; 3] {
     // The settings were checked when the tiles drew with them; black for a broken one.
     trace::finish_path(1, 1, &seen, 1, light)
         .map_or([0; 3], |out| std::array::from_fn(|k| out.image.rgb[k]))
+}
+
+/// The direction towards the sun, turned by `degrees` around the upright axis, clockwise seen
+/// from above (east goes to south); its height stays.
+pub fn turn_sun([x, y, z]: [f64; 3], degrees: u16) -> [f64; 3] {
+    // A whole turn is not to change the last bits.
+    if degrees.is_multiple_of(360) {
+        return [x, y, z];
+    }
+    let (sin, cos) = f64::from(degrees % 360).to_radians().sin_cos();
+    [x * cos - z * sin, y, x * sin + z * cos]
 }
 
 /// The seed of a tile's samples, so that the noise does not repeat from tile to tile.
@@ -256,16 +299,57 @@ impl IsoTiles {
     /// Looks from another side; the tiles are dropped, the regions stay.
     pub fn set_side(&mut self, yaw: f64) {
         self.plane = IsoPlane::new(yaw);
+        // A yaw that is no side of the view keeps the regions as they are.
+        if let Ok(side) = side_of(yaw) {
+            self.scene.side = side;
+            self.loader.set_side(side);
+        }
         self.entries.clear();
     }
 
     /// Changes the light, such as the time of day; the tiles are dropped, the regions stay.
     pub fn set_light(&mut self, light: trace::PathSettings) {
-        self.light = light;
+        self.given = light;
         self.entries.clear();
     }
 
-    /// Changes the samples of a finished tile, 0 for the quick picture only; the tiles are
+    /// Turns the sun by `degrees` from the direction of the light; the tiles are dropped, the
+    /// regions stay.
+    pub fn set_sun_turn(&mut self, degrees: u16) {
+        self.sun_turn = degrees;
+        self.entries.clear();
+    }
+
+    /// Changes between flat light and the light given; the tiles are dropped, the regions stay.
+    pub fn set_flat(&mut self, flat: bool) {
+        self.flat = flat;
+        self.entries.clear();
+    }
+
+    /// The light the tiles are drawn in.
+    fn light(&self) -> trace::PathSettings {
+        if self.flat {
+            return gpu::flat_light();
+        }
+        trace::PathSettings {
+            sun: turn_sun(self.given.sun, self.sun_turn),
+            ..self.given
+        }
+    }
+
+    /// The samples of a finished tile: none in flat light.
+    fn samples(&self) -> u32 {
+        if self.flat { 0 } else { self.samples }
+    }
+
+    /// Changes the rays per pixel of a finished tile without samples, 1 to 256 (it starts at
+    /// [`gpu::QUICK_RAYS`]); the tiles are dropped, the regions stay.
+    pub fn set_rays(&mut self, rays: u32) {
+        self.rays = rays.clamp(1, 256);
+        self.entries.clear();
+    }
+
+    /// Changes the samples of a finished tile, 0 for quick pictures only; the tiles are
     /// dropped, the regions stay.
     pub fn set_samples(&mut self, samples: u32) {
         self.samples = samples;
@@ -276,7 +360,7 @@ impl IsoTiles {
     /// tracer shows there, the same for every pixel as the rays are parallel. An empty tile is all
     /// of this colour.
     pub fn sky(&self) -> [u8; 3] {
-        iso_sky(&self.light)
+        iso_sky(&self.light())
     }
 
     /// The plane the tiles lie in.
@@ -291,6 +375,7 @@ impl IsoTiles {
         };
         let image = e.image.as_ref().map(gpu::ViewImage::shared);
         match (e.state, image) {
+            (State::Waiting, Some(image)) if e.drafts > 0 => IsoTile::Draft(image),
             (State::Shown, Some(image)) if e.samples == 0 => IsoTile::Quick(image),
             (State::Shown, Some(image)) => IsoTile::Sampled(image, e.samples),
             (State::Finished, image) => IsoTile::Finished(image),
@@ -350,12 +435,17 @@ impl IsoTiles {
             ranks = self.ranks(&needs);
         }
 
+        self.scene.complete = self.sampling(&needs);
         let mut worked = false;
         let mut stale = HashSet::new();
         // Another one only when there is time for one as long as the last, and for showing
         // what is sampled.
         let mut last = Duration::ZERO;
         while !worked || Instant::now() + last + SHOWING * (stale.len() as u32) < deadline {
+            // The samples need other regions than the quick pictures: from the next step on.
+            if self.sampling(&needs) != self.scene.complete {
+                break;
+            }
             let Some(at) = self.pick(&needs) else {
                 break;
             };
@@ -364,6 +454,8 @@ impl IsoTiles {
             last = started.elapsed();
             worked = true;
         }
+        // Drafts only in time that no tile with all its regions has a use for.
+        worked |= self.draft(&needs, deadline)?;
         for key in stale {
             self.show_samples(key)?;
         }
@@ -372,7 +464,7 @@ impl IsoTiles {
         }
         self.account();
 
-        self.loader.want(self.requests(&needs));
+        self.loader.want(self.requests(&needs), self.scene.complete);
         let missing: HashSet<RegionPos> = needs
             .iter()
             .filter(|n| self.is_open(n.key))
@@ -401,6 +493,15 @@ impl IsoTiles {
             unfinished,
             changed,
         })
+    }
+
+    /// True when path samples are what is drawn next: every tile of `needs` has its picture.
+    fn sampling(&self, needs: &[Need]) -> bool {
+        let waiting = |n: &Need| {
+            let entry = self.entries.get(&n.key);
+            entry.is_some_and(|e| e.state == State::Waiting)
+        };
+        self.samples() > 0 && !needs.iter().any(waiting)
     }
 
     /// The bytes of the tiles' images and sums on the card.

@@ -9,6 +9,10 @@ use map::NO_BIOME;
 use scene::{BRICK, BRICK_CELLS, CellModels, RenderBox, Scene};
 use world::{BlockState, Dimension, RegionPos};
 
+use crate::ALL_SIDES;
+#[cfg(doc)]
+use crate::Direction;
+
 /// Blocks along one side of a region.
 pub const REGION_SIDE: i32 = map::REGION_BLOCKS as i32;
 /// Blocks read around a region, for what rays meet before they get there.
@@ -85,6 +89,8 @@ pub struct Region {
     pub(crate) pos: RegionPos,
     pub(crate) cut: Option<i32>,
     pub(crate) margin: i32,
+    /// The directions whose bricks are here, see [`Direction::bit`].
+    pub(crate) sides: u8,
     pub(crate) counts: Counts,
     pub(crate) palette: Vec<Entry>,
     /// The brick grid, x fastest, then z, then y; see [`UNIFORM`] and [`HIDDEN`].
@@ -108,6 +114,16 @@ impl Region {
     /// The highest block that is there, when the region was scanned with a height cut.
     pub fn cut(&self) -> Option<i32> {
         self.cut
+    }
+
+    /// The directions whose bricks the region holds, as bits of [`Direction::bit`].
+    pub fn sides(&self) -> u8 {
+        self.sides
+    }
+
+    /// True when the region holds what all four directions see; only such a region has a file.
+    pub fn is_complete(&self) -> bool {
+        self.sides == ALL_SIDES
     }
 
     /// The counts of the scan.

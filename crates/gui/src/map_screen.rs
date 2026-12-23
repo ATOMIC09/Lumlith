@@ -33,6 +33,7 @@ use crate::view::MapView;
 
 mod flow;
 mod follow;
+mod home;
 mod iso;
 mod picture;
 mod places;
@@ -434,6 +435,7 @@ impl MapScreen {
             self.view = Some(view);
             self.shape = shape_texture(&ctx, &self.chunks);
         }
+        self.home_key(&ctx);
         let Some(view) = &mut self.view else {
             return false;
         };

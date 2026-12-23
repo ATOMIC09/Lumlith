@@ -466,13 +466,37 @@ pub enum Family {
     Bed,
     /// Chests, trapped, ender and copper chests, drawn single.
     Chest,
+    /// Campfires and soul campfires.
+    Campfire,
+    /// Fire and soul fire.
+    Fire,
+    /// Chains.
+    Chain,
+    /// Sculk sensors, calibrated sculk sensors and sculk shriekers.
+    Sculk,
+    /// Stonecutters.
+    Stonecutter,
+    /// End portal frames.
+    EndPortalFrame,
+    /// Daylight detectors, normal and inverted.
+    DaylightDetector,
+    /// Monster spawners and trial spawners.
+    Spawner,
+    /// Beacons.
+    Beacon,
+    /// Vaults.
+    Vault,
+    /// Shelves (not the chiseled bookshelf).
+    Shelf,
+    /// Item frames and glow item frames.
+    ItemFrame,
     Special,
     Unknown,
 }
 
 impl Family {
     /// Every family, in declaration order.
-    pub const ALL: [Family; 31] = [
+    pub const ALL: [Family; 43] = [
         Family::Air,
         Family::Cube,
         Family::Leaves,
@@ -502,6 +526,18 @@ impl Family {
         Family::RedstoneGate,
         Family::Bed,
         Family::Chest,
+        Family::Campfire,
+        Family::Fire,
+        Family::Chain,
+        Family::Sculk,
+        Family::Stonecutter,
+        Family::EndPortalFrame,
+        Family::DaylightDetector,
+        Family::Spawner,
+        Family::Beacon,
+        Family::Vault,
+        Family::Shelf,
+        Family::ItemFrame,
         Family::Special,
         Family::Unknown,
     ];
@@ -543,6 +579,18 @@ impl Family {
             Family::RedstoneGate => "redstone_gate",
             Family::Bed => "bed",
             Family::Chest => "chest",
+            Family::Campfire => "campfire",
+            Family::Fire => "fire",
+            Family::Chain => "chain",
+            Family::Sculk => "sculk",
+            Family::Stonecutter => "stonecutter",
+            Family::EndPortalFrame => "end_portal_frame",
+            Family::DaylightDetector => "daylight_detector",
+            Family::Spawner => "spawner",
+            Family::Beacon => "beacon",
+            Family::Vault => "vault",
+            Family::Shelf => "shelf",
+            Family::ItemFrame => "item_frame",
             Family::Special => "special",
             Family::Unknown => "unknown",
         }

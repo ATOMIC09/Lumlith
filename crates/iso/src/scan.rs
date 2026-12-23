@@ -11,7 +11,7 @@ use world::{BlockState, ChunkPos, RegionPos, WorldSource};
 use crate::cache::entry_bytes;
 use crate::pass::visited_cells_while;
 use crate::region::{BIOME_SIDE, GRID_SIDE, HIDDEN, REGION_SIDE, UNIFORM, heights};
-use crate::{Counts, DIRECTIONS, Entry, Region, bricks_near};
+use crate::{ALL_SIDES, Counts, DIRECTIONS, Direction, Entry, Region, bricks_near};
 
 /// Which region to scan, and how.
 #[derive(Debug, Clone, Copy)]
@@ -54,6 +54,8 @@ pub struct Seen {
 pub struct ScanTimes {
     /// Reading the chunks and building the cells.
     pub build: Duration,
+    /// The part of `build` that reads the chunks.
+    pub read: Duration,
     /// Finding the visible bricks.
     pub pass: Duration,
 }
@@ -102,16 +104,21 @@ pub fn scan_region(
     biomes: Option<&dyn BiomeSource>,
     params: ScanParams,
 ) -> Result<(Region, ScanTimes), String> {
-    scan_region_while(source, rules, look, biomes, params, &|| true)
+    scan_region_while(source, rules, look, biomes, params, &DIRECTIONS, &|| true)
 }
 
-/// [`scan_region`] that gives up with an error soon after `go` says no.
+/// [`scan_region`] for what `directions` can see, which gives up with an error soon after `go`
+/// says no.
+///
+/// With all four directions the region is complete. With fewer, its hidden bricks of air stay
+/// empty, so that the light of the pictures meets no cover where there is none.
 pub fn scan_region_while(
     source: &dyn WorldSource,
     rules: &dyn CellRules,
     look: &mut dyn FnMut(&BlockState, Option<&BlockState>, Context) -> Seen,
     biomes: Option<&dyn BiomeSource>,
     params: ScanParams,
+    directions: &[Direction],
     go: &(dyn Fn() -> bool + Sync),
 ) -> Result<(Region, ScanTimes), String> {
     let ScanParams {
@@ -139,7 +146,12 @@ pub fn scan_region_while(
         entries: Vec::new(),
         seen: Vec::new(),
     };
-    let (scene, _) = scene::build_watched(source, bbox, &mut recorder, &While(go))
+    let sides = directions.iter().fold(0, |s, d| s | d.bit());
+    if sides == 0 {
+        return Err("no direction to scan for".to_string());
+    }
+    let partial = sides != ALL_SIDES;
+    let (scene, stats) = scene::build_watched(source, bbox, &mut recorder, &While(go))
         .map_err(|e| e.to_string())?
         .ok_or(STOPPED)?;
     let build = started.elapsed();
@@ -151,7 +163,7 @@ pub fn scan_region_while(
     let occluding: Vec<bool> = std::iter::once(false)
         .chain(cell_of.iter().map(|&k| seen[k].occluding))
         .collect();
-    let keep = visited_cells_while(&scene, &occluding, &DIRECTIONS, go)
+    let keep = visited_cells_while(&scene, &occluding, directions, go)
         .map(|cells| bricks_near(&cells))
         .ok_or(STOPPED)?;
     let pass = started.elapsed();
@@ -224,7 +236,11 @@ pub fn scan_region_while(
         for bz in 0..GRID_SIDE {
             for bx in 0..GRID_SIDE {
                 bricks.push(if !keep.get(first + bx, by, first + bz) {
-                    HIDDEN
+                    if partial && at(bx, by, bz) == Brick::Empty {
+                        0
+                    } else {
+                        HIDDEN
+                    }
                 } else {
                     match at(bx, by, bz) {
                         Brick::Empty => 0,
@@ -244,13 +260,15 @@ pub fn scan_region_while(
         pos: region,
         cut,
         margin: m,
+        sides,
         counts,
         palette,
         bricks,
         pool,
         biomes: column_biomes(&scene, biomes, region)?,
     };
-    Ok((found, ScanTimes { build, pass }))
+    let read = stats.read_time;
+    Ok((found, ScanTimes { build, read, pass }))
 }
 
 fn chunks_in(

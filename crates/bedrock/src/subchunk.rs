@@ -148,24 +148,22 @@ fn decode_layer(c: &mut Cursor<'_>) -> Result<SectionLayer, WorldError> {
     let mask = (1u32 << bits) - 1;
     let keep = count > 1;
     let mut indices = if keep { vec![0u16; CELLS] } else { Vec::new() };
-    for disk in 0..CELLS {
-        let word_at = (disk / per_word) * 4;
-        let word = u32::from_le_bytes([
-            words[word_at],
-            words[word_at + 1],
-            words[word_at + 2],
-            words[word_at + 3],
-        ]);
-        let index = (word >> ((disk % per_word) * bits)) & mask;
-        if index as usize >= count {
-            return corrupt(format!(
-                "block index {index} at byte {} is not below the palette count {count}",
-                words_at + word_at
-            ));
-        }
-        if keep {
-            let (x, z, y) = (disk >> 8, (disk >> 4) & 15, disk & 15);
-            indices[(y << 8) | (z << 4) | x] = index as u16;
+    for (at, word) in words.as_chunks::<4>().0.iter().enumerate() {
+        let mut word = u32::from_le_bytes(*word);
+        let first = at * per_word;
+        for disk in first..(first + per_word).min(CELLS) {
+            let index = word & mask;
+            word >>= bits;
+            if index as usize >= count {
+                return corrupt(format!(
+                    "block index {index} at byte {} is not below the palette count {count}",
+                    words_at + at * 4
+                ));
+            }
+            if keep {
+                // x, z and y from their places in the disk order to those of ours.
+                indices[((disk & 15) << 8) | (disk & 0xf0) | (disk >> 8)] = index as u16;
+            }
         }
     }
     Ok(SectionLayer { palette, indices })

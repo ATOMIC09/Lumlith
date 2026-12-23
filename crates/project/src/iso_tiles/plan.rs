@@ -11,6 +11,12 @@ use crate::Error;
 use crate::iso_plane::{IsoPlane, shadow_reach};
 use crate::iso_scene::{NOT_NEEDED, Rank};
 
+/// Puts the regions that show first, the nearest first: `shows` gives how far one is, or `None`
+/// for a region that does not show. Those keep their order.
+pub(super) fn view_first(wanted: &mut [RegionPos], shows: impl Fn(RegionPos) -> Option<u64>) {
+    wanted.sort_by_key(|&r| shows(r).map_or((true, 0), |away| (false, away)));
+}
+
 /// Blocks on the plane from the middle of the tile to the region.
 fn distance(plane: IsoPlane, region: RegionPos, key: TileKey) -> u64 {
     let side = f64::from(key.level.tile_blocks());
@@ -92,7 +98,7 @@ impl IsoTiles {
     /// and one whose regions cannot fit is marked so.
     pub(super) fn plan(&mut self, leaves: &[TileKey]) -> Vec<Need> {
         let (min_y, max_y) = self.heights;
-        let shadow = shadow_reach(self.light.sun, max_y);
+        let shadow = shadow_reach(self.light().sun, max_y);
         let mut needs = Vec::new();
         let room = self.room_for_sums();
         for &key in leaves {
@@ -105,7 +111,7 @@ impl IsoTiles {
             let phase = match e.state {
                 State::Waiting => 0,
                 // It cannot start yet, so its regions can wait.
-                State::Shown if e.session.is_none() && !room => 3,
+                State::Shown if self.samples() > 0 && e.session.is_none() && !room => 3,
                 _ if e.samples < FIRST_SAMPLES => 1,
                 _ => 2,
             };
@@ -122,7 +128,9 @@ impl IsoTiles {
                 .iter()
                 .filter(|&&r| {
                     !view.is_empty()
-                        && (view.contains(&r) || self.plane.lights(key, r, (min_y, high), shadow))
+                        // Flat light has no shadows, lamps or bounced light.
+                        && (view.contains(&r)
+                            || !self.flat && self.plane.lights(key, r, (min_y, high), shadow))
                 })
                 .copied()
                 .collect();
@@ -154,6 +162,10 @@ impl IsoTiles {
 
     pub(super) fn mark(&mut self, key: TileKey, state: State) {
         if let Some(e) = self.entries.get_mut(&key) {
+            // A draft is no picture of a tile that ends without one.
+            if e.state == State::Waiting {
+                e.image = None;
+            }
             e.state = state;
             e.changed = true;
             e.session = None;
@@ -207,8 +219,9 @@ impl IsoTiles {
         Ok(true)
     }
 
-    /// The regions to load: those the tiles lack, in the order the tiles are drawn, as long as
-    /// the tiles' regions fit together.
+    /// The regions to load: those the tiles lack, as long as the tiles' regions fit together.
+    /// First those that show in a tile, the nearest to the middle of the view first, then those
+    /// that only shade or light one.
     pub(super) fn requests(&self, needs: &[Need]) -> Vec<RegionPos> {
         let mut order: Vec<(u8, usize)> = needs
             .iter()
@@ -222,7 +235,7 @@ impl IsoTiles {
         let (mut bricks, mut words) = (0, 0);
         let mut counted = HashSet::new();
         let mut wanted = Vec::new();
-        for (n, &(_, i)) in order.iter().enumerate() {
+        'tiles: for (n, &(_, i)) in order.iter().enumerate() {
             for &r in &needs[i].all {
                 if !counted.insert(r) {
                     continue;
@@ -233,13 +246,29 @@ impl IsoTiles {
                 words += size.1;
                 // The first tile is asked for as a whole, whatever the estimate says.
                 if n > 0 && (bricks > limits.bricks || words > limits.words) {
-                    return wanted;
+                    break 'tiles;
                 }
                 if !self.scene.holds(r) {
                     wanted.push(r);
                 }
             }
         }
+        let views: HashSet<RegionPos> = order
+            .iter()
+            .flat_map(|&(_, i)| needs[i].view.iter().copied())
+            .collect();
+        // The middle of the tiles is as near to that of the view as is needed here.
+        let mut middle = [0.0; 2];
+        for &(_, i) in &order {
+            let side = f64::from(needs[i].key.level.tile_blocks()) / order.len() as f64;
+            middle[0] += (f64::from(needs[i].key.x) + 0.5) * side;
+            middle[1] += (f64::from(needs[i].key.z) + 0.5) * side;
+        }
+        view_first(&mut wanted, |r| {
+            let [u, v] = self.plane.region_centre(r);
+            let away = (u - middle[0]).hypot(v - middle[1]) as u64;
+            views.contains(&r).then_some(away)
+        });
         wanted
     }
 }

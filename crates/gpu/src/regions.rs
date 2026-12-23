@@ -48,6 +48,8 @@ const QUICK_WGSL: &str = shader_source!("region_scene.wgsl", "light.wgsl", "quic
 
 const HEADER_WORDS: u32 = 15;
 const UNIFORM: u32 = 1 << 31;
+/// The word of a place whose region is not loaded yet, as `region_scene.wgsl` has it.
+const NOT_LOADED: u32 = u32::MAX;
 
 /// A region in the scene.
 struct Held {
@@ -126,6 +128,8 @@ pub struct RegionScene {
     origin: [i32; 2],
     /// The only regions rays meet; `None` for all that are held.
     shown: Option<BTreeSet<[i32; 2]>>,
+    /// The regions rays are told are not there yet, for a draft.
+    not_loaded: Vec<[i32; 2]>,
     /// The lowest block of the dimension and the bricks above it.
     min_y: i32,
     bricks_y: usize,
@@ -179,6 +183,7 @@ impl RegionScene {
             held: BTreeMap::new(),
             origin: [0; 2],
             shown: None,
+            not_loaded: Vec::new(),
             min_y,
             bricks_y: ((max_y - min_y) as usize).div_ceil(8),
         };
@@ -371,12 +376,14 @@ impl RegionScene {
     /// drawn; rays and cells are counted from that corner (see [`RegionScene::corner`]).
     pub fn set_origin(&mut self, origin: [i32; 2]) {
         self.origin = origin;
+        self.not_loaded.clear();
         self.commit();
     }
 
     /// Moves the table's corner to `origin` and lets rays meet only the regions of `shown`, so
     /// that a picture does not depend on what else is held. [`RegionScene::top`] is not changed.
     pub fn show(&mut self, origin: [i32; 2], shown: &[[i32; 2]]) {
+        self.not_loaded.clear();
         self.origin = origin;
         self.shown = Some(shown.iter().copied().collect());
         // Lamps of regions that are not shown must not light the shown ones.
@@ -386,6 +393,17 @@ impl RegionScene {
             let _ = self.refresh_lamps(pos);
         }
         self.lamps_longest = self.lamps_longest.max(started.elapsed());
+        self.commit();
+    }
+
+    /// [`RegionScene::show`] for a draft: the regions of `missing` exist but are not there yet, and
+    /// quick light leaves a pixel transparent where one of them could hide what it would show.
+    /// The lamp lists along the regions' borders stay as they are: building them takes long, and
+    /// a draft can do with those there.
+    pub fn show_draft(&mut self, origin: [i32; 2], shown: &[[i32; 2]], missing: &[[i32; 2]]) {
+        self.not_loaded = missing.to_vec();
+        self.origin = origin;
+        self.shown = Some(shown.iter().copied().collect());
         self.commit();
     }
 
@@ -464,7 +482,10 @@ impl RegionScene {
     /// Writes the place table and the header.
     fn commit(&mut self) {
         let held = self.held.iter().filter(|h| self.is_shown(h.0));
-        let blocks = held.map(|(&pos, h)| (pos, h.block)).collect();
+        let mut blocks: BTreeMap<_, _> = held.map(|(&pos, h)| (pos, h.block)).collect();
+        for &pos in &self.not_loaded {
+            blocks.insert(pos, NOT_LOADED);
+        }
         let t = table(self.origin, &blocks);
         self.words.write(self.places, &t.places);
         let lamps = self

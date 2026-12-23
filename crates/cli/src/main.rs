@@ -55,9 +55,9 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--water-depth <0 to 1>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--time <ticks>] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--side <yaw>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--side <yaw>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--top <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -101,7 +101,12 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --size <W>x<H>        render: the image size in pixels
   --mode <mode>         render: albedo, path or quick; albedo is the texture colour of the first surface, no lighting; path is
                         sunlit diffuse surfaces with sky light, shadows and bounced light; quick (GPU only,
-                        also with --scene) is one ray per pixel lit by the sun, sky and glow, without noise
+                        also with --scene) is lit by the sun, sky and glow, without noise: the mean of
+                        --samples rays per pixel, 1 to 16 (default 16); 1 goes through the pixel's centre
+  --rays <n>            iso, in quick light: rays per pixel, 1 to 16 (default 16)
+  --flat                iso: flat light, the plain colours of the blocks with a fixed shade per side; no sun,
+                        shadow or night, and no samples
+  --sun-turn <degrees>  iso: turns the sun of --time by whole degrees, clockwise seen from above
   --depth <n>           render, path: bounces after the first hit (default 5)
   --time <ticks>        render, path: the sun's place, tick 0 rises in the east, 6000 overhead, 12000 sets
                         in the west (default 6000)
@@ -132,7 +137,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         map, with --shade: how much water is darkened by its depth (default 1)
   --no-water-depth      map, with --shade: leave the water as it is, as --water-depth 0
                         map, with --shade: --sun-azimuth (default 315) and --sun-altitude (default 55) set the sun
-  --top <y>             columns, map, map-check, iso-scan, iso-check: draw as if every block above y were air (the nether
+  --top <y>             columns, map, map-check, iso-scan, iso-check, iso --tiles: draw as if every block above y were air (the nether
                         is otherwise drawn from under its roof); map-check on the nether needs it
   --cache-dir <dir>     map: the region cache folder (default: out/mapcache/<world folder name>)
   --no-cache            map: neither read nor write the cache
@@ -149,6 +154,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         of the margin before the area is left out and listed apart
   --cache-dir <dir>     iso-scan: load the regions the folder has and store the others there;
                         iso-check: the folder for --from-cache
+  --side <yaw>          iso-scan: scan for the view from 45, 135, 225 or 315 only (no --cache-dir);
+                        iso-check: draw that side from regions scanned for it (no --from-cache)
   --from-cache          iso-check: draw from region files (made when missing), which may lie side by side,
                         with the biomes' tints; the area must lie on multiples of 8
   --margin <n>          iso-scan, iso-check: blocks read around a region or the area, for what rays meet before
@@ -242,6 +249,8 @@ struct Options {
     samples: Option<u32>,
     /// `--samples quick` for `iso`.
     quick: bool,
+    /// `--rays` for `iso` in quick light.
+    rays: Option<u32>,
     seed: Option<u64>,
     threads: Option<usize>,
     /// `--depth`, `--time`, `--sun-azimuth`, `--sun-altitude` and `--exposure` for `render`.
@@ -314,12 +323,18 @@ struct Options {
     out_dir: Option<PathBuf>,
     /// `--margin` for `iso-scan` and `iso-check`.
     margin: Option<u32>,
+    /// `--side` for `iso-scan` and `iso-check`.
+    side: Option<f64>,
     /// `--from-cache` for `iso-check`.
     from_cache: bool,
     /// `--gpu-regions` for `iso-check`.
     gpu_regions: bool,
     /// `--center` for `iso`: the block column (x, z) in the middle of the picture.
     centre: Option<[i32; 2]>,
+    /// `--flat` for `iso`: flat light.
+    flat: bool,
+    /// `--sun-turn` for `iso`, in degrees.
+    sun_turn: Option<u16>,
 }
 
 /// The command a command line is parsed for; it decides which options are allowed.
@@ -354,6 +369,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
         dim_name: "all",
         ..Options::default()
     };
+    let quick_mode = args.windows(2).any(|w| w == ["--mode", "quick"]);
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         // The options that say how and where to draw may go with `--scene`; all others may not.
@@ -377,6 +393,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             && !with_scene.contains(arg)
             // Quick light is a way to draw, so it may go with a scene file.
             && !(*arg == "--mode" && iter.clone().next() == Some(&"quick"))
+            && !(*arg == "--samples" && quick_mode)
         {
             opts.set_by_scene = Some(arg.to_string());
         }
@@ -414,7 +431,12 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                     opts.samples = Some(value.parse().ok()?);
                 }
             }
+            "--rays" if command == Command::Iso => opts.rays = Some(iter.next()?.parse().ok()?),
             "--time" if command == Command::Iso => opts.time = Some(iter.next()?.parse().ok()?),
+            "--flat" if command == Command::Iso => opts.flat = true,
+            "--sun-turn" if command == Command::Iso => {
+                opts.sun_turn = Some(iter.next()?.parse().ok()?);
+            }
             "--gpu-regions" if command == Command::IsoCheck => opts.gpu_regions = true,
             "--dim"
                 if matches!(
@@ -644,6 +666,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                         | Command::MapCheck
                         | Command::IsoScan
                         | Command::IsoCheck
+                        | Command::Iso
                 ) =>
             {
                 opts.top = Some(iter.next()?.parse().ok()?);
@@ -681,6 +704,9 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.cache_dir = Some(PathBuf::from(iter.next()?));
             }
             "--no-cache" if command == Command::Map => opts.no_cache = true,
+            "--side" if matches!(command, Command::IsoScan | Command::IsoCheck) => {
+                opts.side = Some(iter.next()?.parse().ok()?);
+            }
             "--from-cache" if command == Command::IsoCheck => opts.from_cache = true,
             "--shade" if command == Command::Map => opts.shade = true,
             "--no-water-depth" if command == Command::Map => opts.no_water_depth = true,
@@ -1699,6 +1725,14 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
     Ok(text)
 }
 
+/// Fails unless `rays` rays per pixel of quick light can be asked for by `option`.
+fn check_rays(option: &str, rays: u32) -> Result<(), String> {
+    if !(1..=gpu::QUICK_RAYS).contains(&rays) {
+        return Err(format!("{option} must be 1 to {}", gpu::QUICK_RAYS));
+    }
+    Ok(())
+}
+
 /// `render --mode quick`: the view in quick light, on the GPU only.
 fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
     if !opts.gpu {
@@ -1707,6 +1741,9 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
     if opts.compare || opts.bench.is_some() || opts.exr.is_some() || opts.reference.is_some() {
         return Err("--mode quick takes no --compare, --bench, --exr or --reference".to_string());
     }
+    // A scene file's samples are those of path tracing: they do not count here.
+    let rays = opts.samples.unwrap_or(gpu::QUICK_RAYS);
+    check_rays("--samples", rays)?;
     let bbox = view.render_box().map_err(error_text)?;
     let packs = folders(opts).open_packs().map_err(error_text)?;
     let biome_tints = packs.load_tints().map_err(error_text)?;
@@ -1728,7 +1765,6 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
     let camera = view.camera();
     let params = gpu::CameraParams::new(&camera, scene.box_min());
     let path = view.path_settings();
-    let rgb = gpu::render_quick(&scene, &params, &path)?;
     let size = [camera.width, camera.height];
     let mut image = gpu::ViewImage::new(&scene, size)?;
     // The three ways a window draws this view, to compare: the fastest of five, after a first
@@ -1743,6 +1779,10 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
             (albedo, quick, sample) = (albedo.min(a), quick.min(q), sample.min(s));
         }
     }
+    // Timed with the shader built.
+    let started = Instant::now();
+    let rgb = gpu::render_quick_rays(&scene, &params, &path, rays)?;
+    let took = started.elapsed().as_secs_f64();
     let checksum = fnv(0xcbf2_9ce4_8422_2325, &rgb);
     let out = opts
         .out
@@ -1758,12 +1798,14 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
 draw_albedo_ms {:.2}
 draw_quick_ms {:.2}
 draw_one_sample_ms {:.2}
+rays {rays}  time_ms {:.2}
 checksum {checksum:016x}
 out  {}
 ",
         albedo * 1000.0,
         quick * 1000.0,
         sample * 1000.0,
+        took * 1000.0,
         out.display()
     ))
 }
@@ -2260,6 +2302,11 @@ fn iso_margin(opts: &Options) -> Result<i32, String> {
     Ok(margin.next_multiple_of(8) as i32)
 }
 
+/// The direction of a `--side` yaw.
+fn iso_side(yaw: f64) -> Result<iso::Direction, String> {
+    iso::Direction::of_yaw(yaw).ok_or_else(|| "--side must be 45, 135, 225 or 315".to_string())
+}
+
 fn iso_scan_command(spec: &str, opts: &Options) -> Result<String, String> {
     if opts.threads == Some(0) {
         return Err("--threads must be at least 1".to_string());
@@ -2268,6 +2315,12 @@ fn iso_scan_command(spec: &str, opts: &Options) -> Result<String, String> {
     let packs = folders(opts).open_packs().map_err(error_text)?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
     let biomes = opened.biomes();
+    let side = opts.side.map(iso_side).transpose()?;
+    if side.is_some() && opts.cache_dir.is_some() {
+        return Err(
+            "a region of one side has no file: leave out --side or --cache-dir".to_string(),
+        );
+    }
     let job = isoscan::Job {
         source: opened.source(),
         stack: packs.stack(),
@@ -2276,6 +2329,7 @@ fn iso_scan_command(spec: &str, opts: &Options) -> Result<String, String> {
         cut: opts.top,
         margin,
         threads: opts.threads,
+        side,
     };
     isoscan::run(&job, opts.area, opts.cache_dir.clone())
 }
@@ -2297,6 +2351,13 @@ fn iso_check_command(spec: &str, opts: &Options) -> Result<String, String> {
         out: opts.out.clone(),
         threads: opts.threads,
         top: opts.top,
+        side: match opts.side {
+            Some(_) if opts.from_cache || opts.gpu_regions => {
+                return Err("--side of iso-check does not go with region files".to_string());
+            }
+            Some(yaw) => iso_side(yaw).map(|_| Some(yaw))?,
+            None => None,
+        },
         cache_dir: match (opts.from_cache || opts.gpu_regions, &opts.cache_dir) {
             (true, Some(dir)) => Some(dir.clone()),
             (false, None) => None,
@@ -2351,13 +2412,26 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
         }
         _ => return Err("the area or size is empty".to_string()),
     };
+    if opts.flat && opts.samples.unwrap_or(0) > 0 {
+        return Err("--flat takes no samples".to_string());
+    }
+    // Quick light: asked for, flat, or what tiles without samples are drawn in.
+    let quick_light = opts.quick || opts.flat || (opts.tiles && opts.samples.unwrap_or(0) == 0);
+    if opts.rays.is_some() && !quick_light {
+        return Err("--rays goes with quick light".to_string());
+    }
+    let rays = opts.rays.unwrap_or(gpu::QUICK_RAYS);
+    check_rays("--rays", rays)?;
     let request = isodraw::Request {
+        rays,
         dim: opts.dim.unwrap_or(Dimension::Overworld),
         framing,
         yaw,
         pixels_per_block,
         samples: opts.samples.unwrap_or(0),
         quick: opts.quick,
+        flat: opts.flat,
+        sun_turn: opts.sun_turn.unwrap_or(0) % 360,
         time: opts.time.unwrap_or(6000.0),
         margin: iso_margin(opts)?,
         cache_dir: opts.cache_dir.clone(),
@@ -2368,11 +2442,15 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
     let biome_tints = packs.load_tints().map_err(error_text)?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
     if opts.tiles {
-        isotiles::run(&opened, &packs, &biome_tints, &request, opts.iso_tiles)
+        let tiled = isotiles::Tiled {
+            top: opts.top,
+            ..opts.iso_tiles
+        };
+        isotiles::run(&opened, &packs, &biome_tints, &request, tiled)
     } else {
         let t = opts.iso_tiles;
-        if t.budget_mb.is_some() || t.pan.is_some() || t.compare {
-            return Err("--budget, --pan and --compare of iso need --tiles".to_string());
+        if t.budget_mb.is_some() || t.pan.is_some() || t.compare || opts.top.is_some() {
+            return Err("--budget, --pan, --compare and --top of iso need --tiles".to_string());
         }
         isodraw::run(&opened, packs.stack(), &biome_tints, &request)
     }

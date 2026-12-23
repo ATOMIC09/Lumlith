@@ -4,12 +4,13 @@ use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use eframe::egui::{self, Event, Key};
+use eframe::egui::{self, Event};
 use map::{MapLevel, TILE_PIXELS, TileKey};
 use project::{SceneFile, scene_file_name};
 
 use crate::map_worker::{MapOf, MapPicture};
 use crate::save::{NO_FOLDER, free_path};
+use crate::view_keys::{self, Press};
 
 /// The pixels of a picture: RGB, row by row.
 pub struct Pixels {
@@ -134,19 +135,7 @@ fn place(rgb: &mut [u8], size: [u32; 2], origin: [i64; 2], key: TileKey, rgba: &
 
 /// Whether P was pressed, by its place on the keyboard, while nothing is being typed.
 pub fn key_pressed(events: &[Event], typing: bool) -> bool {
-    !typing
-        && events.iter().any(|event| {
-            matches!(
-                event,
-                Event::Key {
-                    key,
-                    physical_key,
-                    pressed: true,
-                    repeat: false,
-                    modifiers,
-                } if physical_key.unwrap_or(*key) == Key::P && !modifiers.ctrl && !modifiers.alt
-            )
-        })
+    !typing && view_keys::presses(events).contains(&Press::Picture)
 }
 
 /// What became of a picture.
@@ -218,7 +207,7 @@ impl Saves {
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::Modifiers;
+    use eframe::egui::{Key, Modifiers};
 
     use super::*;
 

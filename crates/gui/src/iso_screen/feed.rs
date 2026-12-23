@@ -46,6 +46,8 @@ impl IsoScreen {
         if let (Some(view), Some(of)) = (&self.view, self.of) {
             let keep: Vec<Place<IsoOf>> = view.wanted(None).into_iter().map(|k| (of, k)).collect();
             self.shelf.trim(&keep);
+            let shelf = &self.shelf;
+            self.drafts.retain(|&p| shelf.texture(p).is_some());
         }
         freed.append(&mut self.shelf.take_freed());
     }
@@ -61,15 +63,29 @@ impl IsoScreen {
         // While the time changes, the picture of a moment ago is better than none. Tiles of
         // other samples keep their own place.
         let late = self.of.filter(|&now| {
-            now != of && now.same_plane(&of) && now.cut == of.cut && now.samples == of.samples
+            now != of
+                && now.same_plane(&of)
+                && now.cut == of.cut
+                && now.samples == of.samples
+                && now.flat == of.flat
         });
         for (key, drawn) in tiles {
+            let draft = matches!(drawn, Drawn::Draft(_));
             let (image, finished) = match &drawn {
-                Drawn::Partly(image) => (Some(image), false),
+                Drawn::Draft(image) | Drawn::Partly(image) => (Some(image), false),
                 Drawn::Finished(image) => (image.as_ref(), late.is_none()),
                 Drawn::TooLarge => (None, late.is_none()),
             };
             let place = (late.unwrap_or(of), key);
+            // A draft has holes: it does not take the place of a picture.
+            if draft {
+                if self.shelf.texture(place).is_some() && !self.drafts.contains(&place) {
+                    continue;
+                }
+                self.drafts.insert(place);
+            } else {
+                self.drafts.remove(&place);
+            }
             if late.is_none() && matches!(drawn, Drawn::TooLarge) {
                 self.too_large.insert(place);
             }

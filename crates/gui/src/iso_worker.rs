@@ -35,7 +35,14 @@ pub struct IsoOf {
     time: u64,
     /// The samples of a finished tile.
     pub samples: u32,
+    /// The degrees the sun is turned, 0 to 359.
+    pub turn: u16,
+    /// Flat light: shading is off.
+    pub flat: bool,
 }
+
+/// The time of day, in game ticks, that flat light stands for: noon.
+const FLAT_TICKS: f64 = 6000.0;
 
 const DIMENSIONS: [Dimension; 3] = [Dimension::Overworld, Dimension::Nether, Dimension::End];
 
@@ -49,6 +56,35 @@ impl IsoOf {
             yaw,
             time: ticks.to_bits(),
             samples,
+            turn: 0,
+            flat: false,
+        }
+    }
+
+    /// The same with the sun turned by `degrees`.
+    pub fn turned(mut self, degrees: u16) -> IsoOf {
+        self.turn = degrees % 360;
+        self
+    }
+
+    /// The same without shading. The time, the sun and the samples change nothing then, so they
+    /// are the same for all such pictures.
+    pub fn flat(self) -> IsoOf {
+        IsoOf {
+            time: FLAT_TICKS.to_bits(),
+            samples: 0,
+            turn: 0,
+            flat: true,
+            ..self
+        }
+    }
+
+    /// The colour of the sky behind the tiles. The sun's turn does not change it.
+    pub fn sky(&self) -> [u8; 3] {
+        if self.flat {
+            project::iso_sky(&gpu::flat_light())
+        } else {
+            project::iso_sky(&scene_at(self.ticks()).path_settings())
         }
     }
 
@@ -81,6 +117,8 @@ pub fn scene_at(ticks: f64) -> SceneFile {
 
 /// How far a tile is, and its picture.
 pub enum Drawn {
+    /// A picture of the regions there so far, transparent where one is missing.
+    Draft(Arc<gpu::SharedImage>),
     /// A picture that is not the last.
     Partly(Arc<gpu::SharedImage>),
     /// The last picture; `None` where no land is.
@@ -235,6 +273,8 @@ fn work(
             cut: of.cut,
             yaw: f64::from(of.yaw),
             light: scene_at(of.ticks()).path_settings(),
+            sun_turn: of.turn,
+            flat: of.flat,
             samples: of.samples,
             cache_dir: cache_dir.clone(),
             budget: ISO_BUDGET,
@@ -310,6 +350,12 @@ fn serve(
         if now.samples != of.samples {
             tiles.set_samples(now.samples);
         }
+        if now.turn != of.turn {
+            tiles.set_sun_turn(now.turn);
+        }
+        if now.flat != of.flat {
+            tiles.set_flat(now.flat);
+        }
         of = now;
         if wanted.is_empty() {
             continue;
@@ -332,6 +378,12 @@ fn serve(
             match tiles.take(key) {
                 IsoTile::Waiting => {
                     waiting = true;
+                    left.push(key);
+                }
+                IsoTile::Draft(image) => {
+                    // It still lacks its picture.
+                    waiting = true;
+                    states.push((key, Drawn::Draft(same(image))));
                     left.push(key);
                 }
                 IsoTile::Quick(image) | IsoTile::Sampled(image, _) => {

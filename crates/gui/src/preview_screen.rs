@@ -25,6 +25,7 @@ use crate::preview_worker::{Message, PreviewWorker, Want};
 use crate::save_picture::Take;
 use crate::switch;
 use crate::time_strip;
+use crate::view_keys;
 use crate::{pixels, theme};
 
 /// The most samples the preview itself goes to.
@@ -558,7 +559,7 @@ impl PreviewScreen {
                         pressed,
                         ..
                     } => {
-                        let key = physical_key.unwrap_or(*key);
+                        let key = view_keys::place(*key, *physical_key);
                         if !pressed {
                             self.held.remove(&key);
                         } else if fly::KEYS.contains(&key)

@@ -1,4 +1,5 @@
 use super::*;
+use map::MapLevel;
 
 const OVERWORLD: (i32, i32) = (-64, 319);
 
@@ -423,4 +424,15 @@ fn a_held_arrow_key_follows_at_once() {
     assert!(scale.cut.changing() && scale.cut.used());
     scale.frame(vec![down(false, false, plain)]);
     assert!(!scale.cut.changing());
+}
+
+#[test]
+fn home_on_the_map_is_where_each_dimension_first_showed() {
+    let level = |p| MapLevel::new(1, p).unwrap();
+    let mut places = Places::default();
+    let first = (level(1), [10.0, -4.0]);
+    assert_eq!(places.home(Dimension::Overworld, first), first);
+    let later = (level(8), [500.0, 500.0]);
+    assert_eq!(places.home(Dimension::Overworld, later), first);
+    assert_eq!(places.home(Dimension::End, later), later);
 }

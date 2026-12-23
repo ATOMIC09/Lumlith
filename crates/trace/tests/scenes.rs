@@ -1444,3 +1444,46 @@ fn the_writers_leave_a_whole_file_or_none() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn parts_that_reach_out_of_their_cell_are_only_met_inside_it() {
+    // A box and a flat quad from one block below the cell to one block above it.
+    let face = || ModelFace::new("white");
+    let material = Material::plain(Opacity::Opaque);
+    let tall = Model {
+        parts: vec![
+            Part::boxed(
+                [2.0, -16.0, 2.0],
+                [6.0, 32.0, 6.0],
+                Face::ALL.map(|_| Some(face())),
+                material,
+            ),
+            Part::quad(
+                [
+                    [8.0, 32.0, 8.0],
+                    [16.0, 32.0, 8.0],
+                    [16.0, -16.0, 8.0],
+                    [8.0, -16.0, 8.0],
+                ],
+                face(),
+                material,
+            ),
+        ],
+        fallback: false,
+    };
+    let (scene, registry) = scene_of(&[("tall", [8, 8, 8])], vec![("tall", tall)], 16);
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    // Northwards through the box (x 8.25) and through the quad (x 8.75).
+    for x in [8.25, 8.75] {
+        let at = |y: f64| tracer.trace([x, y, 12.0], [0.0, 0.0, -1.0]);
+        assert!(at(8.5).is_some(), "x {x}");
+        assert!(at(7.5).is_none() && at(9.5).is_none(), "x {x}");
+    }
+    // A slanted ray that crosses the quad's plane above the cell misses it too.
+    assert!(
+        tracer
+            .trace([8.75, 9.5, 12.0], [0.0, -0.01, -1.0])
+            .is_none()
+    );
+}
