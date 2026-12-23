@@ -126,7 +126,9 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 **State (2026-12-23, 23:30): I1 to I5 are done, in `main`, release built (decision 218); the user has the report. J1 (lane C), K1 (lane D) and K2 (lane A) are being built (decisions 215 to 217, 219); their go is given.** M6 and M7 are accepted. When they come back: review, join, all tests, `main`, release, one report. Then J2 (filter, to be designed from what J1 leaves), J3.
 
-Asked and not answered yet: which icon (`out/icon/ideas.png`: a ray on a block, b chunk with one lit block, c land; proposed: b), and whether pictures of the town may be in the public readme (no readable sign text). The rule allows only renders in git, so the icon is to be drawn by code.
+Then S1 to S3 (sky, clouds, fog; decision 222; the user's wish, after J1 because of the same shaders), then L, the release v1.0.0 (decision 220). Facts for S: the game has `textures/environment/clouds.png` (256 x 256), `sun`, `moon_phases`, `end_sky`, sky colours by the time of day in `atmospherics.json` (pack `vanilla_1.21.90`) and fog distances and colours per biome in `fogs` (`vanilla_1.16.100`), all in archives.
+
+Asked and not answered yet: which of the three icons of `out/icon/ideas3.png` (proposed: the third), and how names and addresses in the history are to be treated before the repository is public.
 
 Lesson of the join: caches of a lane's own `out/` hold regions of that lane's code under the same format number; move them away before `map-check` on the joined state.
 

@@ -395,4 +395,8 @@ Left out: maps on shelves. No test world has one, so there is nothing to check i
 | J2 | A noise filter over what is left, with what each pixel shows (colour, direction, distance) as its guide; designed after J1 | set after J1 |
 | J3 | The lists of J1 for the isometric view | as J1 |
 | K1 | "Hide above" follows the pointer at 2 to 16 blocks per pixel | at most 50 ms per height (was 257 at 4) |
-| L | First release: readme, version, icon, licence list, zip | asked first |
+| K2 | The window closes at once; only new icons are written, while the program runs (decision 219) | window gone within 0.2 s of the close request |
+| S1 | Sky by the time of day: zenith and horizon colours, the glow around a low sun, stars and the moon at night; the same in quick light and path tracing, in Preview and renders | beside game screenshots at noon, sunset and night; no slower |
+| S2 | Clouds: a layer of flat blocks at the game's height, lit by the sun, seen in water; a switch | as S1; the ground's light stays the same with the switch off |
+| S3 | Fog: the distance fades into the colour of the horizon; a slider, 0 is none | the edge of the box fades; near blocks unchanged |
+| L | Release v1.0.0: icon, readme with pictures, version, licence list, zip, cleaned names (decision 220) | after J, K and S |
