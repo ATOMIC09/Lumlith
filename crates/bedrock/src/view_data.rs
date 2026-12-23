@@ -106,13 +106,14 @@ impl Out {
         }
     }
 
-    fn item(&mut self, item: Option<&Item>) {
+    /// An item slot with the image name of its map's picture, if it shows one.
+    fn item(&mut self, item: Option<&Item>, map: Option<&str>) {
         self.num(item.is_some());
         let Some(item) = item else { return };
         self.text(&item.name);
-        self.num(item.map_id.is_some());
-        if let Some(id) = item.map_id {
-            self.num(id);
+        self.num(map.is_some());
+        if let Some(name) = map {
+            self.text(name);
         }
         self.num(item.block.is_some());
         if let Some(block) = &item.block {
@@ -165,14 +166,15 @@ impl<'a> In<'a> {
         Some(BlockState::new(name, properties))
     }
 
-    /// An item slot; the outer `None` is unreadable, the inner one empty.
-    fn item(&mut self) -> Option<Option<Item>> {
+    /// An item slot with the image name of its map; the outer `None` is unreadable, the inner one
+    /// empty. A map with a picture gets an id that stands for that name.
+    fn item(&mut self) -> Option<Option<(Item, Option<String>)>> {
         if !self.flag()? {
             return Some(None);
         }
         let name = self.text()?.to_string();
-        let map_id = if self.flag()? {
-            Some(self.num()?)
+        let map = if self.flag()? {
+            Some(self.text()?.to_string())
         } else {
             None
         };
@@ -181,22 +183,27 @@ impl<'a> In<'a> {
         } else {
             None
         };
-        Some(Some(Item {
+        let item = Item {
             name,
             damage: 0,
             count: 1,
             block,
-            map_id,
+            map_id: map.is_some().then_some(0),
             custom_colour: None,
             trim: None,
             enchanted: false,
-        }))
+        };
+        Some(Some((item, map)))
     }
 }
 
 /// What the block of `state` shows of its block entity `kind`, as the value of [`DATA`]; `None`
-/// when the state alone already shows it all.
-pub(crate) fn data_of(kind: &BlockEntityKind, state: &BlockState) -> Option<String> {
+/// when the state alone already shows it all. `map` gives the image name of a map by its id.
+pub(crate) fn data_of(
+    kind: &BlockEntityKind,
+    state: &BlockState,
+    map: &dyn Fn(i64) -> Option<String>,
+) -> Option<String> {
     let name = short(&state.name);
     let mut out = Out::default();
     match kind {
@@ -248,14 +255,16 @@ pub(crate) fn data_of(kind: &BlockEntityKind, state: &BlockState) -> Option<Stri
             out.text("frame");
             out.num(*glow);
             out.num(rotation.to_bits());
-            out.item(Some(item));
+            // The name, not the id: it differs when the picture does.
+            out.item(Some(item), item.map_id.and_then(map).as_deref());
         }
         BlockEntityKind::Shelf { items }
             if name.ends_with("_shelf") && items.iter().any(Option::is_some) =>
         {
             out.text("shelf");
             for item in items.iter() {
-                out.item(item.as_ref());
+                // Maps on shelves stay plain paper.
+                out.item(item.as_ref(), None);
             }
         }
         BlockEntityKind::Skull {
@@ -282,9 +291,10 @@ pub(crate) fn data_of(kind: &BlockEntityKind, state: &BlockState) -> Option<Stri
     Some(out.0)
 }
 
-/// The block entity kind a value of [`DATA`] stands for.
-fn read(value: &str) -> Option<BlockEntityKind> {
+/// The block entity kind a value of [`DATA`] stands for, and the image name of the map in it.
+fn read(value: &str) -> Option<(BlockEntityKind, Option<String>)> {
     let mut data = In(value);
+    let mut map = None;
     let kind = match data.text()? {
         "bed" => BlockEntityKind::Bed {
             colour: data.num()?,
@@ -332,14 +342,25 @@ fn read(value: &str) -> Option<BlockEntityKind> {
                 patterns,
             }
         }
-        "frame" => BlockEntityKind::Frame {
-            glow: data.flag()?,
-            rotation: f32::from_bits(data.num()?),
-            item: data.item()?,
-        },
-        "shelf" => BlockEntityKind::Shelf {
-            items: Box::new([data.item()?, data.item()?, data.item()?]),
-        },
+        "frame" => {
+            let glow = data.flag()?;
+            let rotation = f32::from_bits(data.num()?);
+            let item = data.item()?.map(|(item, name)| {
+                map = name;
+                item
+            });
+            BlockEntityKind::Frame {
+                glow,
+                rotation,
+                item,
+            }
+        }
+        "shelf" => {
+            let mut slot = || Some(data.item()?.map(|(item, _)| item));
+            BlockEntityKind::Shelf {
+                items: Box::new([slot()?, slot()?, slot()?]),
+            }
+        }
         "skull" => BlockEntityKind::Skull {
             skull_type: data.num()?,
             rotation: f32::from_bits(data.num()?),
@@ -353,7 +374,7 @@ fn read(value: &str) -> Option<BlockEntityKind> {
         },
         _ => return None,
     };
-    data.0.is_empty().then_some(kind)
+    data.0.is_empty().then_some((kind, map))
 }
 
 /// A block whose parts reach into another cell.
@@ -409,10 +430,8 @@ fn detail_parts(
     data: &str,
     step: i32,
 ) -> Option<(bool, Vec<Part>)> {
-    let entity = BlockEntity {
-        pos: [0; 3],
-        kind: read(data)?,
-    };
+    let (kind, map) = read(data)?;
+    let entity = BlockEntity { pos: [0; 3], kind };
     let states = [state.clone()];
     let found = {
         let mut font = stack
@@ -425,7 +444,7 @@ fn detail_parts(
             font,
             has_image: &|key| stack.files.contains_key(key),
             image: &|key| load_texture(stack, key).ok(),
-            map: &|_| None,
+            map: &|_| map.clone(),
             block_model: &|state| build_model(stack, state),
         };
         block_details(
@@ -555,7 +574,7 @@ mod tests {
                 "frame",
                 BlockEntityKind::Frame {
                     glow: true,
-                    item: Some(item("filled_map", Some(-9), None)),
+                    item: Some(item("filled_map", Some(0), None)),
                     rotation: 45.5,
                 },
             ),
@@ -588,31 +607,37 @@ mod tests {
         ]
     }
 
+    /// [`data_of`] where every map has a picture, named after its id.
+    fn written(kind: &BlockEntityKind, state: &BlockState) -> Option<String> {
+        data_of(kind, state, &|id| Some(format!("picture {id}")))
+    }
+
     #[test]
     fn what_is_written_is_read_back() {
         for (name, kind) in samples() {
-            let value = data_of(&kind, &state(name)).unwrap();
+            let value = written(&kind, &state(name)).unwrap();
             assert!(can_hold(&state(name)));
-            assert_eq!(read(&value), Some(kind), "{value}");
+            let picture = (name == "frame").then(|| "picture 0".to_string());
+            assert_eq!(read(&value), Some((kind.clone(), picture)), "{value}");
             // A block of another kind takes nothing.
-            assert_eq!(data_of(&read(&value).unwrap(), &state("stone")), None);
+            assert_eq!(written(&kind, &state("stone")), None);
         }
     }
 
     #[test]
     fn what_the_state_shows_is_not_written() {
         let red = BlockEntityKind::Bed { colour: 14 };
-        assert_eq!(data_of(&red, &state("bed")), None);
+        assert_eq!(written(&red, &state("bed")), None);
         let empty = BlockEntityKind::Shelf {
             items: Box::new([None, None, None]),
         };
-        assert_eq!(data_of(&empty, &state("oak_shelf")), None);
+        assert_eq!(written(&empty, &state("oak_shelf")), None);
     }
 
     #[test]
     fn broken_values_are_not_read() {
         for (name, kind) in samples() {
-            let value = data_of(&kind, &state(name)).unwrap();
+            let value = written(&kind, &state(name)).unwrap();
             for end in 0..value.len() {
                 if let Some(cut) = value.get(..end) {
                     assert_eq!(read(cut), None, "{cut}");

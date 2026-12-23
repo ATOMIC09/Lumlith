@@ -713,7 +713,7 @@ impl PackStack {
     /// The image with this key (for example `textures/blocks/stone`), decoded to RGBA8.
     pub fn image(&self, key: &str) -> Result<RgbaImage, PackError> {
         if key.starts_with(maps::PREFIX) {
-            return maps::named_picture(key)
+            return maps::named_picture(key, self)
                 .ok_or_else(|| PackError(format!("no map picture {key}")));
         }
         let ext = &self

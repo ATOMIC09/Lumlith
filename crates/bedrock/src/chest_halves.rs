@@ -12,6 +12,7 @@ use world::{
 use crate::BedrockWorld;
 use crate::details::chest::{left_half, pairs};
 use crate::entities::BlockEntity;
+use crate::maps;
 use crate::models::is_double_chest;
 use crate::view_data::{self, Source};
 
@@ -25,11 +26,20 @@ const RIGHT: &str = "right";
 pub trait ChunkEntities: Sync + Send {
     /// The block entities whose block is in the chunk at `pos`.
     fn block_entities_of(&self, dim: Dimension, pos: ChunkPos) -> Vec<BlockEntity>;
+
+    /// The image name of the picture of a map, by its id.
+    fn map_image(&self, _id: i64) -> Option<String> {
+        None
+    }
 }
 
 impl ChunkEntities for BedrockWorld {
     fn block_entities_of(&self, dim: Dimension, pos: ChunkPos) -> Vec<BlockEntity> {
         self.chunk_block_entities(dim, pos)
+    }
+
+    fn map_image(&self, id: i64) -> Option<String> {
+        maps::map_image_name(self, id)
     }
 }
 
@@ -210,7 +220,8 @@ impl ViewSource<'_> {
             let layer = &chunk.sections[cell.section].layers[cell.layer];
             let entry = layer.indices.get(cell.index).map_or(0, |&i| usize::from(i));
             let state = layer.palette[entry].clone();
-            let Some(data) = view_data::data_of(&entity.kind, &state) else {
+            let map = |id| entities.map_image(id);
+            let Some(data) = view_data::data_of(&entity.kind, &state, &map) else {
                 continue;
             };
             if let Some(step) = view_data::reach_of(&state) {

@@ -11,4 +11,4 @@ pub mod varint;
 pub use merged::{Db, DbStats, Entry, KeyIndex, Location};
 
 #[cfg(test)]
-mod testutil;
+pub(crate) mod testutil;

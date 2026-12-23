@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::Arc;
 
 use rayon::prelude::*;
 use world::{Biomes, Bounds, Chunk, ChunkPos, Dimension, WorldError, WorldSource};
@@ -13,6 +14,7 @@ use crate::key::{
     TAG_SUBCHUNK, TAG_VERSION, parse_chunk_key, parse_entity_list_key,
 };
 use crate::level::LevelDat;
+use crate::maps;
 use crate::nbt::Tag;
 use crate::subchunk::decode_subchunk;
 
@@ -71,7 +73,7 @@ struct DimData {
 /// An opened Bedrock world folder.
 pub struct BedrockWorld {
     level_name: Option<String>,
-    db: Db,
+    db: Arc<Db>,
     db_stats: DbStats,
     dims: [DimData; 3],
     /// The records that list the entities of a chunk.
@@ -79,7 +81,7 @@ pub struct BedrockWorld {
     /// The records of single entities, by id.
     actors: HashMap<[u8; 8], Entry>,
     /// The records of the maps, by id.
-    maps: HashMap<i64, Entry>,
+    maps: Arc<maps::Records>,
     /// `db/CURRENT` and the names and lengths of the other files of `db/`, read once at open.
     stamp: Option<Vec<u8>>,
     spawn: Option<[i32; 2]>,
@@ -191,7 +193,9 @@ impl BedrockWorld {
             }
         }
         let stamp = read_stamp(&world_dir.join("db"));
+        let db = Arc::new(db);
         Ok(BedrockWorld {
+            maps: maps::Records::open(Arc::clone(&db), maps),
             spawn: spawn_of(&level.root),
             level_name: level.level_name,
             db,
@@ -199,7 +203,6 @@ impl BedrockWorld {
             dims,
             entity_lists,
             actors,
-            maps,
             stamp,
         })
     }
@@ -263,8 +266,7 @@ impl BedrockWorld {
 
     /// The bytes of the record of map `id`, if the world has one that can be read.
     pub(crate) fn map_record(&self, id: i64) -> Option<Vec<u8>> {
-        let key = format!("map_{id}");
-        self.db.value(key.as_bytes(), self.maps.get(&id)?).ok()
+        self.maps.record(id)
     }
 
     /// The underlying database.

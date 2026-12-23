@@ -25,6 +25,9 @@ use world::{
 
 const DIM: Dimension = Dimension::Overworld;
 
+/// A made-up image name of a map's picture.
+const MAP_PICTURE: &str = "world/map/7/0000000000000000";
+
 fn packs() -> Option<(PathBuf, PackStack)> {
     let Some(dir) = std::env::var_os("CHUNKRAY_PACKS").map(PathBuf::from) else {
         eprintln!("CHUNKRAY_PACKS is not set; skipping");
@@ -111,6 +114,11 @@ impl ChunkEntities for Made {
         let here = self.entities.iter().filter(|e| in_chunk(e.pos, pos));
         here.cloned().collect()
     }
+
+    // Map 7 has a picture; any other has no record.
+    fn map_image(&self, id: i64) -> Option<String> {
+        (id == 7).then(|| MAP_PICTURE.to_string())
+    }
 }
 
 /// The parts of a cell's model, in a fixed order.
@@ -155,7 +163,7 @@ fn compare(
             font: &mut font,
             has_image: &|key| stack.files.contains_key(key),
             image: &|key| load_texture(stack, key).ok(),
-            map: &|_| None,
+            map: &|id| entities.map_image(id),
             block_model: &|state| build_model(stack, state),
         },
         || false,
@@ -184,6 +192,7 @@ fn compare(
         }
     }
     // The pictures the views made for them can be read by their keys.
+    // (Map pictures are read from open worlds; `maps` tests that.)
     for key in found.images.keys() {
         assert!(load_texture(stack, key).is_ok(), "{key}");
     }
@@ -308,6 +317,36 @@ fn every_kind_looks_as_in_the_3d_scene() {
     assert_eq!(chunk.block(0, 0, 16, 2).unwrap().name, AIR);
     assert_eq!(chunk.block(0, 15, 31, 4).unwrap().name, AIR);
     assert!(chunk.block(0, 15, 30, 4).is_none());
+}
+
+#[test]
+fn framed_maps_show_their_picture_or_the_paper() {
+    let Some(packs) = packs() else { return };
+    let mut made = Made::default();
+    let frame = state("glow_frame", &[("facing_direction", PropValue::Int(5))]);
+    for (x, id) in [(0, 7), (2, 8)] {
+        let mut map = item("filled_map", None);
+        map.map_id = Some(id);
+        let kind = BlockEntityKind::Frame {
+            glow: true,
+            item: Some(map),
+            rotation: 0.0,
+        };
+        made.add([x, 0, 0], frame.clone(), Some(kind));
+    }
+    let bbox = RenderBox::new(DIM, [0, 0, 0], [16, 16, 16]).unwrap();
+    assert_eq!(compare(&packs, &made, &made, &made.entities, bbox), 2);
+
+    let view = ViewSource::new(&made, Some(&made));
+    let mut registry = Registry::new();
+    let mut cells = BedrockCells::new(&packs.1, &mut registry);
+    let (seen, _) = build(&view, bbox, &mut cells).unwrap();
+    let shows = |x, image: &str| {
+        let parts = parts(&seen, &registry, [x, 0, 0]).concat();
+        parts.contains(&format!("\"{image}\""))
+    };
+    assert!(shows(0, MAP_PICTURE));
+    assert!(shows(2, "textures/map/map_background"));
 }
 
 #[test]

@@ -71,7 +71,7 @@ impl LoadedScene {
                     font: &mut font,
                     has_image: &|key| stack.files.contains_key(key),
                     image: &|key| atlas::load_texture(stack, key).ok(),
-                    map: &|id| maps::map_image_name(world, stack, id),
+                    map: &|id| maps::map_image_name(world, id),
                     block_model: &|state| models::build_model(stack, state),
                 };
                 let mut found = details::block_details(
