@@ -53,43 +53,64 @@ pub fn button(
     clicked
 }
 
-/// The button that saves the scene, at the right end of the top bar `bar`, and `note` left of
-/// it, not beginning before `least`; returns whether it was clicked and where the world's name has to end.
-pub fn save_button(
+/// Which of the top bar's two buttons there are, or were clicked.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SaveButtons {
+    /// "Save scene".
+    pub scene: bool,
+    /// "Save picture".
+    pub picture: bool,
+}
+
+/// The buttons that save, at the right end of the top bar `bar`, the scene's last, and `note`
+/// left of them, not beginning before `least`; returns which were clicked and where the world's
+/// name has to end.
+pub fn save_buttons(
     ui: &mut egui::Ui,
     bar: Rect,
     least: f32,
+    there: SaveButtons,
     note: Option<(&str, Color32)>,
     drawn: &mut Vec<String>,
-) -> (bool, f32) {
-    let words = "Save scene";
-    let painter = ui.painter();
-    let galley = painter.layout_no_wrap(words.to_string(), regular(14.0), theme::TEXT);
-    let size = vec2(galley.size().x.ceil() + 2.0 * 12.0, 32.0);
-    let at = Pos2::new(bar.right() - 16.0 - size.x, bar.center().y - size.y / 2.0);
-    let rect = Rect::from_min_size(at.round(), size);
-    painter.rect_filled(rect, 3.0, theme::BUTTON);
-    text::galley(painter, rect.center(), Align::Center, galley, theme::TEXT);
-    drawn.push(words.to_string());
-    let mut end = rect.left() - 16.0;
+) -> (SaveButtons, f32) {
+    let mut right = bar.right() - 16.0;
+    let mut left = right;
+    let mut button = |ui: &mut egui::Ui, words: &str, id: &str, drawn: &mut Vec<String>| {
+        let painter = ui.painter();
+        let galley = painter.layout_no_wrap(words.to_string(), regular(14.0), theme::TEXT);
+        let size = vec2(galley.size().x.ceil() + 2.0 * 12.0, 32.0);
+        let at = Pos2::new(right - size.x, bar.center().y - size.y / 2.0);
+        let rect = Rect::from_min_size(at.round(), size);
+        (left, right) = (rect.left(), rect.left() - 8.0);
+        painter.rect_filled(rect, 3.0, theme::BUTTON);
+        text::galley(painter, rect.center(), Align::Center, galley, theme::TEXT);
+        drawn.push(words.to_string());
+        let response = ui.interact(rect, egui::Id::unique(id), Sense::click());
+        focus::stop(ui.ctx(), Region::Bar, response.id, rect);
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        response.clicked()
+    };
+    let clicked = SaveButtons {
+        scene: there.scene && button(ui, "Save scene", "save scene", drawn),
+        picture: there.picture && button(ui, "Save picture", "save picture", drawn),
+    };
+    let mut end = left - 16.0;
     if let Some((note, colour)) = note {
         // A long reason stops short of what is left of it.
-        let right = rect.left() - 12.0;
+        let right = left - 12.0;
         let room = (right - least).max(0.0);
         let mut job = LayoutJob::simple_singleline(note.to_string(), regular(14.0), colour);
         job.wrap = TextWrapping::truncate_at_width(room);
+        let painter = ui.painter();
         let galley = painter.layout_job(job);
         end = right - galley.size().x - 16.0;
         let at = Pos2::new(right, bar.center().y);
         text::galley(painter, at, Align::Max, galley, colour);
         drawn.push(note.to_string());
     }
-    let response = ui.interact(rect, egui::Id::unique("save scene"), Sense::click());
-    focus::stop(ui.ctx(), Region::Bar, response.id, rect);
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    (response.clicked(), end)
+    (clicked, end)
 }
 
 /// The box at `shape`, `size` blocks large, on the map at `area`; `shade` darkens what is

@@ -5,6 +5,7 @@
 
 mod app;
 mod areas;
+mod block_name;
 mod box_settings;
 mod box_view;
 mod card;
@@ -41,6 +42,7 @@ mod queue_view;
 mod render_box;
 mod renders;
 mod save;
+mod save_picture;
 mod scan;
 mod script;
 mod shelf;

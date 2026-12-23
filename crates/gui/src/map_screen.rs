@@ -10,6 +10,7 @@ use map::{MapLevel, TileKey};
 use world::{ChunkPos, Dimension};
 
 use crate::areas::{Areas, message};
+use crate::block_name::Names;
 use crate::box_settings::BoxSettings;
 use crate::box_view;
 use crate::column::{self, Cut, Places};
@@ -25,6 +26,7 @@ use crate::preview_screen::PreviewScreen;
 use crate::render_box::{Boxes, RenderBox};
 use crate::renders::Renders;
 use crate::save::Saved;
+use crate::save_picture::{SavedPicture, Saves};
 use crate::shelf::{self, Shelf, Tops};
 use crate::theme;
 use crate::view::MapView;
@@ -32,6 +34,7 @@ use crate::view::MapView;
 mod flow;
 mod follow;
 mod iso;
+mod picture;
 mod places;
 mod progress;
 mod right_click;
@@ -70,7 +73,15 @@ pub struct MapScreen {
     scenes_dir: Option<PathBuf>,
     /// The last save of a scene.
     saved: Option<Saved>,
-    /// The path of a saved scene, for a script to print.
+    /// The last picture saved.
+    saved_picture: Option<SavedPicture>,
+    /// The pictures on their way to files.
+    saves: Saves,
+    /// A picture of the map that waits for its tiles.
+    pending_picture: Option<picture::Pending>,
+    /// The name of the block under the pointer.
+    names: Names,
+    /// The path of a saved scene or picture, for a script to print.
     printed: Option<PathBuf>,
     /// Where the world's name has to end in the top bar.
     name_end: Option<f32>,
@@ -154,6 +165,10 @@ impl MapScreen {
             name,
             scenes_dir,
             saved: None,
+            saved_picture: None,
+            saves: Saves::default(),
+            pending_picture: None,
+            names: Names::default(),
             printed: None,
             name_end: None,
             resume: None,
@@ -228,7 +243,7 @@ impl MapScreen {
         self.name_end
     }
 
-    /// The path of a scene saved since the last call.
+    /// The path of a scene or picture saved since the last call.
     pub fn take_saved(&mut self) -> Option<PathBuf> {
         self.printed.take()
     }
@@ -352,6 +367,9 @@ impl MapScreen {
             self.go_to(tab);
             ui.ctx().request_repaint();
         }
+        if self.tab != Tab::Map {
+            self.picture_step(&ctx);
+        }
         if self.tab == Tab::Iso {
             return self.iso_ui(ui, &areas, bar, renders.unfinished(), drawn);
         }
@@ -374,7 +392,7 @@ impl MapScreen {
             }
             // After the preview, so that the scene has this frame's camera.
             self.save_ui(ui, bar, Some(tab_room), drawn);
-            return changing;
+            return changing || self.picture_coming();
         }
         // Not in the order of Tab.
         let response = ui.interact(area, egui::Id::unique("map"), Sense::DRAG);
@@ -527,7 +545,13 @@ impl MapScreen {
             complete
         };
         self.progress.show(ui, bar, there, now);
-        moving || !complete || self.cut.waiting() || self.follow.building || self.follow.lighting
+        moving
+            || !complete
+            || self.cut.waiting()
+            || self.follow.building
+            || self.follow.lighting
+            || self.names.waiting(now)
+            || self.picture_coming()
     }
 
     /// Whether parts of the map in view are still missing.

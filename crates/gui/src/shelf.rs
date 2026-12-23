@@ -51,6 +51,12 @@ impl<S, T: Copy, O: Copy + Eq + Hash> Shelf<S, T, O> {
         }
     }
 
+    /// The picture held of a place, as made; `None` where there is none.
+    pub fn made(&self, place: Place<O>) -> Option<Arc<S>> {
+        let held = self.tiles.get(&place)?;
+        held.tile.as_ref().map(|(tile, _)| Arc::clone(tile))
+    }
+
     /// Says which map is on screen.
     pub fn show(&mut self, of: O) {
         if self.of != Some(of) {

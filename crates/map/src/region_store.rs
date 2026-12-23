@@ -308,6 +308,24 @@ impl<'a> RegionStore<'a> {
         }))
     }
 
+    /// The columns of a region for a look at single columns: the held ones, else those of its
+    /// runs or its cache file, never a scan. What is held does not change.
+    pub fn peek(&self, region: RegionPos) -> Option<Arc<RegionColumns>> {
+        if let Some(held) = self.held.get(&region) {
+            return Some(Arc::clone(&held.columns));
+        }
+        let cut = match self.start {
+            ScanStart::Top => Some(i32::MAX),
+            ScanStart::Cut(y) => Some(y),
+            ScanStart::UnderRoof => None,
+        };
+        if let Some((cut, kept)) = cut.zip(self.runs.get(&region)) {
+            return Some(Arc::new(kept.runs.columns(cut)));
+        }
+        let (columns, _) = self.cache.as_ref()?.load(self.dim, region)?;
+        Some(Arc::new(columns))
+    }
+
     /// Like [`RegionStore::tops`], the y of the last layer of each column: its floor, unless the
     /// column is bottomless.
     pub fn bottoms(&self, region: RegionPos) -> Option<impl Iterator<Item = Option<i32>> + '_> {

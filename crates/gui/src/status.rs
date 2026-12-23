@@ -56,18 +56,36 @@ pub struct Under {
     pub z: i32,
 }
 
+/// Whether a name `width` wide has room between the position and the zoom group. It goes before
+/// the length bar does.
+fn name_fits(zoom: &Zoom, width: f32) -> bool {
+    zoom.line.is_some() && POSITION + width + 8.0 <= zoom.minus - 24.0
+}
+
 /// How long the length bar is at a level.
 fn length_text(level: MapLevel) -> String {
     let blocks = LENGTH as usize * level.blocks_per_pixel() / level.pixels_per_block();
     format!("{blocks} blocks")
 }
 
-/// Draws the bar in `rect`; returns the levels to go closer, negative for farther.
+/// [`status_named`] without a name.
 pub fn status(
     ui: &mut egui::Ui,
     rect: Rect,
     level: MapLevel,
     under: Option<Under>,
+    drawn: &mut Vec<String>,
+) -> i32 {
+    status_named(ui, rect, level, under, None, drawn)
+}
+
+/// Draws the bar in `rect`, with the name of the block under the pointer; returns the levels to go closer, negative for farther.
+pub fn status_named(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    level: MapLevel,
+    under: Option<Under>,
+    name: Option<String>,
     drawn: &mut Vec<String>,
 ) -> i32 {
     let ppp = ui.ctx().pixels_per_point();
@@ -113,6 +131,15 @@ pub fn status(
         .x
         .ceil();
     let places = zoom_places(rect.width(), ppp, room);
+    if let Some(name) = name {
+        let painter = ui.painter();
+        let galley = painter.layout_no_wrap(name.clone(), semibold(14.0), theme::TEXT);
+        if name_fits(&places, galley.size().x.ceil()) {
+            let at = pos2(rect.left() + 16.0 + SLOT * 3.0, middle);
+            text::galley(painter, at, Align::Min, galley, theme::TEXT);
+            drawn.push(name);
+        }
+    }
     let plus = button(rect.left() + places.plus + size.x);
     let closer = zoom_button(ui, plus, "plus", level != MapLevel::ALL[0]);
 
@@ -209,6 +236,20 @@ mod tests {
         assert_eq!(wide.plus, 1243.0);
         assert_eq!(wide.line, Some(1107.0));
         assert_eq!(wide.minus, 1016.0);
+    }
+
+    #[test]
+    fn the_name_goes_before_the_length_bar() {
+        let room = 75.0;
+        let wide = zoom_places(1279.0, 1.0, room);
+        assert!(name_fits(&wide, 200.0));
+        // The length bar stays where the name no longer fits.
+        let tighter = zoom_places(700.0, 1.0, room);
+        assert!(tighter.line.is_some() && !name_fits(&tighter, 200.0));
+        assert!(name_fits(&tighter, 60.0));
+        // Without the length bar there is no name either.
+        let narrow = zoom_places(479.0, 1.0, room);
+        assert!(narrow.line.is_none() && !name_fits(&narrow, 1.0));
     }
 
     #[test]

@@ -1,0 +1,266 @@
+//! The name of the block under the pointer: the words for a column, and the asking for them.
+
+use eframe::egui;
+use map::PaletteEntry;
+use world::{BlockState, PropValue};
+
+use crate::map_worker::{MapWorker, NameAsk};
+
+/// Seconds the name before stays while the new one has not come.
+const STAYS: f64 = 0.1;
+/// Seconds an unanswered question keeps a script waiting.
+const GIVEN_UP: f64 = 5.0;
+
+/// A block's id in words: "minecraft:oak_planks" is "Oak planks".
+pub fn readable(id: &str) -> String {
+    let words = id
+        .strip_prefix("minecraft:")
+        .unwrap_or(id)
+        .replace('_', " ");
+    let mut letters = words.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => words,
+    }
+}
+
+/// What kind of block an id is, where two ids count as one.
+fn kind(id: &str) -> &str {
+    let name = id.strip_prefix("minecraft:").unwrap_or(id);
+    if name == "flowing_water" {
+        "water"
+    } else {
+        name
+    }
+}
+
+/// Whether what lies under a block of this id is seen through it.
+fn see_through(id: &str) -> bool {
+    let name = kind(id);
+    matches!(name, "water" | "ice" | "frosted_ice") || name.contains("glass")
+}
+
+/// Whether the block reaches the top of its cell, so that water in the cell does not cover it.
+fn above_water(state: &BlockState) -> bool {
+    state
+        .properties
+        .iter()
+        .any(|(name, value)| match (name.as_str(), value) {
+            ("minecraft:vertical_half", PropValue::Str(half)) => half == "top",
+            ("upside_down_bit", PropValue::Bool(on)) => *on,
+            ("upside_down_bit", PropValue::Int(on)) => *on != 0,
+            _ => false,
+        })
+}
+
+/// The words for a column whose cells are given top first, each with its two layers: the top
+/// block, and what is seen under it where it can be seen through. `None` for an empty column.
+pub fn column_text<'a>(
+    cells: impl IntoIterator<Item = (&'a BlockState, Option<&'a BlockState>)>,
+) -> Option<String> {
+    let mut blocks = cells.into_iter().flat_map(|(block, second)| {
+        // A waterlogged block: the water lies over it.
+        let water = second
+            .map(|s| s.name.as_str())
+            .filter(|&s| kind(s) == "water" && kind(&block.name) != "water")
+            .filter(|_| !above_water(block));
+        water.into_iter().chain([block.name.as_str()])
+    });
+    let top = blocks.next()?;
+    let under = see_through(top)
+        .then(|| blocks.find(|b| kind(b) != kind(top)))
+        .flatten();
+    Some(match under {
+        Some(under) => format!("{} over {}", readable(top), readable(under)),
+        None => readable(top),
+    })
+}
+
+/// [`column_text`] of the cells of a map column.
+pub fn of_cells(cells: &[PaletteEntry]) -> Option<String> {
+    column_text(cells.iter().map(|c| (&c.layer0, c.layer1.as_ref())))
+}
+
+/// The asking for the name under the pointer, without waiting for it.
+#[derive(Default)]
+pub struct Names {
+    /// The question for the column under the pointer and when it first was that column.
+    asked: Option<(NameAsk, f64)>,
+    /// The steps of the worker when it was last asked.
+    steps: u64,
+    /// The newest answer.
+    answer: Option<(NameAsk, Option<String>)>,
+    /// The name on screen.
+    shown: Option<String>,
+}
+
+impl Names {
+    /// Takes the worker's answer.
+    pub fn answer(&mut self, ask: NameAsk, text: Option<String>) {
+        self.answer = Some((ask, text));
+    }
+
+    /// The name to show for the column of `ask` under the pointer, `None` for no column.
+    /// `steps` counts the worker's steps: after one, a column not at hand is asked again.
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        worker: &MapWorker,
+        ask: Option<NameAsk>,
+        steps: u64,
+    ) -> Option<String> {
+        let now = ctx.input(|i| i.time);
+        let (send, shown) = self.next(ask, steps, now);
+        if let Some(ask) = send {
+            worker.ask_name(ask);
+        }
+        if ask.is_some() && self.found().is_none() && shown.is_some() {
+            ctx.request_repaint_after_secs(STAYS as f32);
+        }
+        shown
+    }
+
+    /// The answer's text for the column asked about.
+    fn found(&self) -> Option<&str> {
+        let (ask, _) = self.asked?;
+        let (of, text) = self.answer.as_ref()?;
+        (*of == ask).then_some(text.as_deref()).flatten()
+    }
+
+    /// What to ask now and what to show.
+    fn next(
+        &mut self,
+        ask: Option<NameAsk>,
+        steps: u64,
+        now: f64,
+    ) -> (Option<NameAsk>, Option<String>) {
+        let Some(ask) = ask else {
+            (self.asked, self.shown) = (None, None);
+            return (None, None);
+        };
+        let new = self.asked.is_none_or(|(had, _)| had != ask);
+        if new {
+            self.asked = Some((ask, now));
+        }
+        let again = !new && self.found().is_none() && steps != self.steps;
+        let send = (new || again).then(|| {
+            self.steps = steps;
+            ask
+        });
+        let since = self.asked.map_or(0.0, |(_, at)| now - at);
+        match self.found() {
+            Some(text) => self.shown = Some(text.to_string()),
+            None if since >= STAYS => self.shown = None,
+            None => {}
+        }
+        (send, self.shown.clone())
+    }
+
+    /// Whether an answer is still to come.
+    pub fn waiting(&self, now: f64) -> bool {
+        self.asked.is_some_and(|(ask, at)| {
+            now - at < GIVEN_UP && self.answer.as_ref().is_none_or(|a| a.0 != ask)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use world::Dimension;
+
+    use super::*;
+
+    fn state(name: &str) -> BlockState {
+        BlockState::new(format!("minecraft:{name}"), vec![])
+    }
+
+    fn text(cells: &[(&str, Option<&str>)]) -> Option<String> {
+        let states: Vec<_> = cells
+            .iter()
+            .map(|&(a, b)| (state(a), b.map(state)))
+            .collect();
+        column_text(states.iter().map(|(a, b)| (a, b.as_ref())))
+    }
+
+    fn said(cells: &[(&str, Option<&str>)]) -> String {
+        text(cells).unwrap()
+    }
+
+    #[test]
+    fn ids_are_made_readable() {
+        assert_eq!(readable("minecraft:oak_planks"), "Oak planks");
+        assert_eq!(readable("minecraft:pink_petals"), "Pink petals");
+        assert_eq!(readable("stone"), "Stone");
+        assert_eq!(readable("made:block_2x_9"), "Made:block 2x 9");
+        assert_eq!(readable("minecraft:2by2"), "2by2");
+        assert_eq!(readable(""), "");
+    }
+
+    #[test]
+    fn says_what_is_seen_under_water_and_glass() {
+        assert_eq!(said(&[("water", None), ("sand", None)]), "Water over Sand");
+        assert_eq!(said(&[("water", None)]), "Water");
+        let stacked = [("glass", None), ("glass", None), ("stone", None)];
+        assert_eq!(said(&stacked), "Glass over Stone");
+        let pane = [("red_stained_glass_pane", None), ("water", None)];
+        assert_eq!(said(&pane), "Red stained glass pane over Water");
+        assert_eq!(said(&[("ice", None), ("water", None)]), "Ice over Water");
+        // Not seen through.
+        for top in ["oak_leaves", "packed_ice", "pink_petals", "stone"] {
+            assert_eq!(said(&[(top, None), ("sand", None)]), readable(top));
+        }
+        assert_eq!(text(&[]), None);
+    }
+
+    #[test]
+    fn water_lies_over_a_waterlogged_block() {
+        let logged = [("seagrass", Some("water")), ("sand", None)];
+        assert_eq!(said(&logged), "Water over Seagrass");
+        let flowing = [("flowing_water", None), ("water", None), ("gravel", None)];
+        assert_eq!(said(&flowing), "Flowing water over Gravel");
+        let slab = BlockState::new(
+            "minecraft:oak_slab",
+            vec![(
+                "minecraft:vertical_half".into(),
+                PropValue::Str("top".into()),
+            )],
+        );
+        let water = state("water");
+        let text = column_text([(&slab, Some(&water))]);
+        assert_eq!(text.as_deref(), Some("Oak slab"));
+    }
+
+    #[test]
+    fn the_old_name_stays_a_moment_and_an_unknown_column_is_asked_again() {
+        let ask = |x| NameAsk {
+            dim: Dimension::Overworld,
+            cut: None,
+            at: [x, 0],
+        };
+        let mut names = Names::default();
+        assert_eq!(names.next(Some(ask(1)), 3, 0.0), (Some(ask(1)), None));
+        assert!(names.waiting(0.0));
+        names.answer(ask(1), Some("Sand".into()));
+        let sand = Some("Sand".to_string());
+        assert_eq!(names.next(Some(ask(1)), 3, 0.01), (None, sand.clone()));
+        assert!(!names.waiting(0.01));
+        // Another column: the old name for 0.1 s.
+        assert_eq!(
+            names.next(Some(ask(2)), 3, 1.0),
+            (Some(ask(2)), sand.clone())
+        );
+        assert_eq!(names.next(Some(ask(2)), 3, 1.05), (None, sand));
+        assert_eq!(names.next(Some(ask(2)), 3, 1.2), (None, None));
+        // Not at hand: asked again only after a step of the worker.
+        names.answer(ask(2), None);
+        assert_eq!(names.next(Some(ask(2)), 3, 1.3), (None, None));
+        assert_eq!(names.next(Some(ask(2)), 4, 1.4), (Some(ask(2)), None));
+        // A cut is another question, and leaving the map forgets the name.
+        let cut = NameAsk {
+            cut: Some(60),
+            ..ask(2)
+        };
+        assert_eq!(names.next(Some(cut), 4, 1.5).0, Some(cut));
+        assert_eq!(names.next(None, 4, 1.6), (None, None));
+    }
+}

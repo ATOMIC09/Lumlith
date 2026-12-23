@@ -100,3 +100,60 @@ fn one_maker_serves_two_heights_and_sleeps_between_them() {
     worker.stop();
     worker.join();
 }
+
+/// The worker answers a question for a name between its steps, under the cut asked for.
+#[test]
+fn names_the_top_block_shown() {
+    let _guard = gpu::test_lock();
+    let Some(packs_dir) = std::env::var_os("CHUNKRAY_PACKS") else {
+        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+        return;
+    };
+    let Ok(device) = gpu::Gpu::open(None) else {
+        eprintln!("no graphics device; skipping");
+        return;
+    };
+    let folders = Folders {
+        packs_dir: Some(PathBuf::from(packs_dir)),
+        ..Folders::default()
+    };
+    let world = Arc::new(World {
+        open: Arc::new(folders.open_world("synthetic:demo").unwrap()),
+        named: String::new(),
+        key: PathBuf::new(),
+        cache: None,
+    });
+    let ctx = egui::Context::default();
+    let packs = load_packs(folders, ctx.clone());
+    let (worker, messages) = MapWorker::start(world, packs, device, ctx);
+    let tile = TileKey {
+        level: MapLevel::ONE,
+        x: 0,
+        z: 0,
+    };
+    let name = |cut: Option<i32>| {
+        worker.want(want(cut, &[tile], false), 0);
+        let ask = NameAsk {
+            dim: Dimension::Overworld,
+            cut,
+            at: [8, 8],
+        };
+        // Until the region is at hand the answer is empty.
+        let started = std::time::Instant::now();
+        loop {
+            assert!(started.elapsed() < LIMIT, "no name at {cut:?}");
+            std::thread::sleep(Duration::from_millis(10));
+            worker.ask_name(ask);
+            if let Message::Name { ask: of, text } = messages.recv_timeout(LIMIT).unwrap() {
+                assert_eq!(of, ask);
+                if let Some(text) = text {
+                    return text;
+                }
+            }
+        }
+    };
+    let top = name(None);
+    // The lowest block of the column, far under the ground.
+    let low = name(Some(-60));
+    assert_ne!(top, low, "{top} / {low}");
+}

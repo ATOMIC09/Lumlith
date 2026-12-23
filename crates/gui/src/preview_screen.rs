@@ -21,6 +21,7 @@ use crate::output_fields::OutputFields;
 use crate::preview_column::{self, Aside};
 use crate::preview_parts::{Plate, flown, status};
 use crate::preview_worker::{Message, PreviewWorker, Want};
+use crate::save_picture::Take;
 use crate::switch;
 use crate::time_strip;
 use crate::{pixels, theme};
@@ -132,6 +133,18 @@ impl PreviewScreen {
             picks: 0,
             asked: None,
             clicked: None,
+        }
+    }
+
+    /// The size of the picture on screen, once there is one.
+    pub fn picture_size(&self) -> Option<[u32; 2]> {
+        self.shown.as_ref().map(|s| s.size)
+    }
+
+    /// Hands the picture on screen, with its samples so far, to `take`.
+    pub fn save_picture(&self, take: Take) {
+        if let Some((worker, _)) = &self.worker {
+            worker.picture(take);
         }
     }
 

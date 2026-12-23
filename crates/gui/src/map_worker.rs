@@ -12,8 +12,10 @@ use map::{MapLevel, TileKey};
 use project::{Folders, Packs, Tile, TileSettings};
 use world::{Dimension, RegionPos};
 
+use crate::block_name;
 use crate::light::Light;
 use crate::opening::World;
+use crate::save_picture::{self, Take};
 use crate::shelf::RegionHeights;
 
 /// Said when the game's packs cannot be opened.
@@ -100,6 +102,13 @@ pub enum Message {
         /// The regions whose runs are still to be built.
         runs_lacking: usize,
     },
+    /// The answer to [`MapWorker::ask_name`].
+    Name {
+        /// The question.
+        ask: NameAsk,
+        /// The text; `None` for an empty column or one that is not at hand.
+        text: Option<String>,
+    },
     /// The worker ended with an error.
     Failed(String),
 }
@@ -119,6 +128,29 @@ pub struct Want {
     pub light_keep: Option<Vec<TileKey>>,
 }
 
+/// Which column's block is wanted by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NameAsk {
+    /// The dimension.
+    pub dim: Dimension,
+    /// The height cut.
+    pub cut: Option<i32>,
+    /// The column: east and south.
+    pub at: [i32; 2],
+}
+
+/// The map's picture to be made from tiles the window holds.
+pub struct MapPicture {
+    /// The tiles of the view.
+    pub tiles: Vec<(TileKey, Arc<gpu::MapTile>)>,
+    /// The view's top left corner in pixels of its level.
+    pub origin: [i64; 2],
+    /// The picture's size.
+    pub size: [u32; 2],
+    /// Gets the pixels.
+    pub take: Take,
+}
+
 #[derive(Default)]
 struct Request {
     want: Option<Want>,
@@ -126,6 +158,9 @@ struct Request {
     seen: u64,
     new: bool,
     stop: bool,
+    /// The newest question for a name not yet answered.
+    name: Option<NameAsk>,
+    pictures: Vec<MapPicture>,
 }
 
 #[derive(Default)]
@@ -198,6 +233,16 @@ impl MapWorker {
         });
     }
 
+    /// Asks for the name of a column's block; only the newest question counts.
+    pub fn ask_name(&self, ask: NameAsk) {
+        self.shared.change(|r| r.name = Some(ask));
+    }
+
+    /// Asks for a picture of the map.
+    pub fn picture(&self, picture: MapPicture) {
+        self.shared.change(|r| r.pictures.push(picture));
+    }
+
     /// Tells the worker to end, without waiting for it.
     pub fn stop(&self) {
         self.shared.change(|r| r.stop = true);
@@ -240,7 +285,12 @@ fn work(
     loop {
         let next = shared.wait_for(|r| match &r.want {
             _ if r.stop => Some(None),
-            Some(w) if !w.tiles.is_empty() || w.keep.is_some() => {
+            Some(w)
+                if !w.tiles.is_empty()
+                    || w.keep.is_some()
+                    || !r.pictures.is_empty()
+                    || r.name.is_some_and(|a| a.dim == w.of.dim) =>
+            {
                 let level = w.tiles.first().map_or(MapLevel::ONE, |k| k.level);
                 Some(Some((w.of, level)))
             }
@@ -285,6 +335,7 @@ fn work(
                 loop {
                     let mut heard = false;
                     let mut next = of;
+                    let (mut name, mut pictures) = (None, Vec::new());
                     // False to leave this maker: stop, or another dimension is asked for.
                     let go_on = shared.wait_for(|r| {
                         let other = r.want.as_ref().is_some_and(|w| w.of.dim != of.dim);
@@ -307,7 +358,10 @@ fn work(
                             (dragging, keep) = (w.dragging, w.keep.clone());
                             light_keep.clone_from(&w.light_keep);
                         }
-                        (heard || busy).then_some(true)
+                        name = r.name.take_if(|a| (a.dim, a.cut) == (next.dim, next.cut));
+                        pictures = std::mem::take(&mut r.pictures);
+                        let asked = name.is_some() || !pictures.is_empty();
+                        (heard || busy || asked).then_some(true)
                     });
                     if !go_on {
                         return Ok((of, tiles.stats().scanned > scanned));
@@ -323,6 +377,24 @@ fn work(
                     }
                     relit |= next.light != of.light;
                     of = next;
+                    // Answered between the steps; a question alone is no reason for a step.
+                    let asked = name.is_some() || !pictures.is_empty();
+                    for picture in pictures {
+                        save_picture::compose(picture, |tile| {
+                            tiles.read_tile(tile).map_err(|e| e.to_string())
+                        });
+                    }
+                    if let Some(ask) = name {
+                        let cells = tiles.column(ask.at[0], ask.at[1]);
+                        let text = cells.and_then(|c| block_name::of_cells(&c));
+                        if send.send(Message::Name { ask, text }).is_err() {
+                            return Ok((of, false));
+                        }
+                        ctx.request_repaint();
+                    }
+                    if asked && !heard && !busy {
+                        continue;
+                    }
                     // The wanted tiles are all at the view's level.
                     level = wanted.first().map_or(level, |k| k.level);
                     tiles.keep_uploaded(light_keep.as_deref().unwrap_or_default());

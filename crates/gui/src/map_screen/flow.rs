@@ -81,6 +81,7 @@ impl MapScreen {
                     }
                     self.follow.building = runs_lacking > 0;
                 }
+                Message::Name { ask, text } => self.names.answer(ask, text),
                 Message::Failed(e) => self.error = Some(e),
             }
         }
@@ -94,6 +95,7 @@ impl MapScreen {
             self.shelf.trim(&keep);
         }
         freed.append(&mut self.shelf.take_freed());
+        self.take_pictures_saved();
         self.preview.take_over(render, freed);
         self.iso.take_over(render, freed);
     }

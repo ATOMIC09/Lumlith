@@ -11,6 +11,7 @@ use project::{JobState, Picture, Preview, SceneCamera, SceneFile, Sun};
 
 use crate::map_worker::{MapPacks, SharedPacks};
 use crate::opening::World;
+use crate::save_picture::{Pixels, Take};
 use crate::script;
 
 /// The samples every pixel has before the path traced picture takes the quick light's place.
@@ -97,6 +98,8 @@ struct Request {
     next: Option<Order>,
     /// Who waits for the present picture.
     snapshots: Vec<Snapshot>,
+    /// Who waits for the picture in its own size.
+    takes: Vec<Take>,
     /// The newest pick not yet answered: its number and pixel.
     pick: Option<(u64, [u32; 2])>,
     /// The preview is not on screen.
@@ -114,6 +117,7 @@ struct Shared {
 enum Next {
     Stop,
     Snapshot(Vec<Snapshot>),
+    Take(Vec<Take>),
     New(Box<Order>),
     Pick(u64, [u32; 2]),
     /// More samples for the order in hand.
@@ -136,6 +140,9 @@ impl Shared {
             // Before all else: they ask for the picture as it is now.
             if !request.snapshots.is_empty() {
                 return Next::Snapshot(std::mem::take(&mut request.snapshots));
+            }
+            if !request.takes.is_empty() {
+                return Next::Take(std::mem::take(&mut request.takes));
             }
             if request.stop {
                 return Next::Stop;
@@ -215,6 +222,11 @@ impl PreviewWorker {
     /// Hands the present picture to `take`, on the worker's thread.
     pub fn snapshot(&self, take: Snapshot) {
         self.shared.change(|r| r.snapshots.push(take));
+    }
+
+    /// Hands the present picture in its own size to `take`, on the worker's thread.
+    pub fn picture(&self, take: Take) {
+        self.shared.change(|r| r.takes.push(take));
     }
 
     /// Stops drawing until the next request; the loaded box stays.
@@ -437,6 +449,25 @@ fn work(
                     takers
                         .into_iter()
                         .for_each(|take| take(Arc::clone(&picture)));
+                }
+                continue;
+            }
+            Next::Take(takes) => {
+                for take in takes {
+                    let pixels = drawer.preview.as_ref().map(|p| {
+                        let image = p.image();
+                        let rgba = image.read()?;
+                        let rgb = rgba
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .flat_map(|p| [p[0], p[1], p[2]]);
+                        Ok(Pixels {
+                            size: image.size(),
+                            rgb: rgb.collect(),
+                        })
+                    });
+                    take(pixels.unwrap_or_else(|| Err("The preview stopped.".to_string())));
                 }
                 continue;
             }

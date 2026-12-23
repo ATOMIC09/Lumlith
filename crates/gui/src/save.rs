@@ -8,6 +8,9 @@ use project::{SceneFile, scene_file_name};
 use crate::dates::file_time_now;
 use crate::theme;
 
+/// Said when there is no folder to save in.
+pub const NO_FOLDER: &str = "The scene could not be saved. No documents folder was found.";
+
 /// What became of the last save.
 pub struct Saved {
     scene: SceneFile,
@@ -29,37 +32,41 @@ impl Saved {
     /// What the top bar says, and in which colour.
     pub fn note(&self) -> (String, Color32) {
         match &self.file {
-            Ok(file) => (saved_text(file), theme::QUIET),
-            Err(reason) => (
-                format!("The scene could not be saved. {reason}"),
-                theme::TEXT,
-            ),
+            Ok(file) => note(Ok(file)),
+            Err(reason) if reason == NO_FOLDER => note(Err(reason)),
+            Err(reason) => note(Err(&format!("The scene could not be saved. {reason}"))),
         }
+    }
+}
+
+/// What the top bar says of a file written, or of why none was, and in which colour.
+pub fn note(file: Result<&Path, &str>) -> (String, Color32) {
+    match file {
+        Ok(file) => (saved_text(file), theme::QUIET),
+        Err(text) => (text.to_string(), theme::TEXT),
     }
 }
 
 /// Saves the scene of a box of the world named `world_name`, in `dir`.
 pub fn save(dir: Option<&Path>, world_name: &str, scene: SceneFile) -> Saved {
     let file_name = scene_file_name(world_name, &file_time_now());
-    let file = dir
-        .ok_or_else(|| "No documents folder was found.".to_string())
-        .and_then(|dir| {
-            let path = free_path(dir, &file_name);
-            scene.save(&path).map_err(|e| e.to_string())?;
-            Ok(std::path::absolute(&path).unwrap_or(path))
-        });
+    let file = dir.ok_or_else(|| NO_FOLDER.to_string()).and_then(|dir| {
+        let path = free_path(dir, &file_name);
+        scene.save(&path).map_err(|e| e.to_string())?;
+        Ok(std::path::absolute(&path).unwrap_or(path))
+    });
     Saved { scene, file }
 }
 
-/// `dir/name`, or with ` 2`, ` 3` and so on before `.json` where that exists.
-fn free_path(dir: &Path, name: &str) -> PathBuf {
-    let stem = name.strip_suffix(".json").unwrap_or(name);
+/// `dir/name`, or with ` 2`, ` 3` and so on before the extension where that exists.
+pub fn free_path(dir: &Path, name: &str) -> PathBuf {
+    let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
     let mut path = dir.join(name);
     let mut n = 1;
     // A link without a target counts too: it is not to be replaced.
     while path.symlink_metadata().is_ok() {
         n += 1;
-        path = dir.join(format!("{stem} {n}.json"));
+        path = dir.join(format!("{stem} {n}.{extension}"));
     }
     path
 }

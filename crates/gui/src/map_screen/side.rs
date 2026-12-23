@@ -7,9 +7,9 @@ use super::{MapScreen, blocks, points};
 use crate::box_view;
 use crate::column;
 use crate::light;
-use crate::map_worker::MapOf;
+use crate::map_worker::{MapOf, NameAsk};
 use crate::render_box::{Boxes, part_at};
-use crate::status::{Under, status};
+use crate::status::{Under, status_named};
 use crate::theme;
 
 impl MapScreen {
@@ -184,7 +184,13 @@ impl MapScreen {
             let y = tops.and_then(|t| column::top_at(&t.tops, [x, z]));
             Under { x, y, z }
         });
-        let steps = status(ui, bar, view.level(), under, drawn);
+        let ask = under.as_ref().map(|u| NameAsk {
+            dim: self.of.dim,
+            cut: self.of.cut,
+            at: [u.x, u.z],
+        });
+        let name = self.names.show(ui.ctx(), &self.worker, ask, self.steps);
+        let steps = status_named(ui, bar, view.level(), under, name, drawn);
         if steps != 0 {
             let middle = view.size().map(|n| n as f32 / 2.0);
             view.zoom(steps, middle, now);

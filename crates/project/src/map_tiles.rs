@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use bedrock::tints::BiomeTints;
 use blocks::surface::TintColours;
-use map::{MapLevel, RegionCache, RegionStore, ScanStart, TileKey};
+use map::{MapLevel, PaletteEntry, RegionCache, RegionColumns, RegionStore, ScanStart, TileKey};
 use rayon::prelude::*;
 use world::{Dimension, RegionPos};
 
@@ -205,6 +205,8 @@ pub struct MapTiles<'a> {
     /// Set by [`MapTiles::keep_runs_of`].
     runs_of: Vec<TileKey>,
     dragging: bool,
+    /// The region [`MapTiles::column`] looked at last, for the columns around it.
+    looked: Option<Arc<RegionColumns>>,
 }
 
 /// Sets up the models and caches of a map as a map job does, calls `work` with the tiles on the
@@ -255,6 +257,7 @@ pub fn with_map_tiles<R: Send>(
             runs: false,
             runs_of: Vec::new(),
             dragging: false,
+            looked: None,
         };
         let done = work(&mut tiles);
         tiles.store.flush().map_err(other)?;
@@ -272,6 +275,7 @@ impl MapTiles<'_> {
             return;
         }
         self.start = start;
+        self.looked = None;
         let cache = self
             .cache
             .as_ref()
@@ -505,6 +509,25 @@ impl MapTiles<'_> {
     /// region is not held.
     pub fn floors(&self, region: RegionPos) -> Option<Arc<[i16]>> {
         Some(cell_floors(self.store.bottoms(region)?))
+    }
+
+    /// The cells of the column at block (x, z), top first, at the cut set; `None` when its
+    /// region is not at hand without a scan.
+    pub fn column(&mut self, x: i32, z: i32) -> Option<Vec<PaletteEntry>> {
+        let side = REGION_SIDE as i32;
+        let region = RegionPos {
+            x: x.div_euclid(side),
+            z: z.div_euclid(side),
+        };
+        if self.looked.as_ref().is_none_or(|c| c.region != region) {
+            self.looked = Some(self.store.peek(region)?);
+        }
+        let columns = self.looked.as_ref()?;
+        let layers = columns.column(x.rem_euclid(side) as usize, z.rem_euclid(side) as usize);
+        let cells = layers
+            .iter()
+            .map(|l| columns.palette[l.palette as usize].clone());
+        Some(cells.collect())
     }
 
     /// How far the tile `key` is.

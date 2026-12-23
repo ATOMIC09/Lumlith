@@ -6,9 +6,10 @@ use eframe::egui::{self, Rect};
 use project::{SceneBox, SceneFile};
 
 use super::MapScreen;
-use crate::box_view;
+use crate::box_view::{self, SaveButtons};
 use crate::opened::Tab;
-use crate::save::{self, Saved};
+use crate::save;
+use crate::save_picture;
 
 impl MapScreen {
     /// Takes Escape on the preview, or if a height field or the render box has a use for it.
@@ -84,14 +85,14 @@ impl MapScreen {
     }
 
     /// The scene that would be saved now.
-    fn scene(&self) -> Option<SceneFile> {
+    pub(super) fn scene(&self) -> Option<SceneFile> {
         let bounds = self.finished_box()?;
         let settings = self.settings.get(&self.of.dim).copied().unwrap_or_default();
         Some(settings.scene(&self.world.named, self.of.dim, bounds))
     }
 
-    /// The top bar's button that saves the box's scene, and what became of the last save;
-    /// the tabs are in `tab_room`.
+    /// The top bar's buttons that save the box's scene and a picture of what is shown, the key
+    /// P, and what became of the last save; the tabs are in `tab_room`.
     pub(super) fn save_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -99,20 +100,34 @@ impl MapScreen {
         tab_room: Option<Rect>,
         drawn: &mut Vec<String>,
     ) {
-        let Some(scene) = self.scene() else {
-            return;
+        let ctx = ui.ctx().clone();
+        let scene = self.scene();
+        // Only the last thing saved has a note, and only while it is what is on screen.
+        let note = match (&self.saved, &self.saved_picture) {
+            (Some(saved), _) => scene
+                .as_ref()
+                .filter(|s| saved.is_of(s))
+                .map(|_| saved.note()),
+            (None, Some(saved)) => (self.pictured().as_ref() == Some(&saved.of))
+                .then(|| save::note(saved.file.as_deref().map_err(String::as_str))),
+            (None, None) => None,
         };
-        let note = self
-            .saved
-            .as_ref()
-            .filter(|s| s.is_of(&scene))
-            .map(Saved::note);
         let note = note.as_ref().map(|(text, colour)| (text.as_str(), *colour));
         let least = tab_room.map_or(bar.left() + 48.0, |r| r.right() + 16.0);
-        let (clicked, end) = box_view::save_button(ui, bar, least, note, drawn);
+        let there = SaveButtons {
+            scene: scene.is_some(),
+            picture: true,
+        };
+        let (clicked, end) = box_view::save_buttons(ui, bar, least, there, note, drawn);
         let before_tabs = tab_room.map_or(end, |r| r.left() - 16.0);
         self.name_end = Some(end.min(before_tabs));
-        if !clicked {
+        let typing = self.editing();
+        if clicked.picture || ctx.input(|i| save_picture::key_pressed(&i.events, typing)) {
+            self.finish_fields();
+            self.save_picture(&ctx);
+        }
+        self.picture_step(&ctx);
+        if !clicked.scene {
             return;
         }
         self.finish_fields();
@@ -121,7 +136,7 @@ impl MapScreen {
         };
         let saved = save::save(self.scenes_dir.as_deref(), &self.name, scene);
         self.printed = saved.path().map(Path::to_path_buf);
-        self.saved = Some(saved);
-        ui.ctx().request_repaint();
+        (self.saved, self.saved_picture) = (Some(saved), None);
+        ctx.request_repaint();
     }
 }
