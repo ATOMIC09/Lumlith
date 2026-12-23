@@ -100,7 +100,6 @@ fn fog_text(place: f32) -> String {
     let blocks = fog_blocks(place) as u32;
     match blocks {
         0 => "Off".to_string(),
-        1000.. => format!("{},{:03} blocks", blocks / 1000, blocks % 1000),
         _ => format!("{blocks} blocks"),
     }
 }
@@ -299,8 +298,8 @@ mod tests {
         assert_eq!(FOG.keyed(0.0, (1, false)), 1.0);
         assert_eq!(FOG.keyed(1.0, (1, true)), 11.0);
         assert_eq!(fog_text(0.0), "Off");
-        assert_eq!(fog_text(1.0), "2,048 blocks");
-        assert_eq!(fog_text(11.0), "1,024 blocks");
+        assert_eq!(fog_text(1.0), "2048 blocks");
+        assert_eq!(fog_text(11.0), "1024 blocks");
         assert_eq!(fog_text(51.0), "64 blocks");
     }
 
