@@ -60,7 +60,8 @@ Everything but drawing and moving the box on the map works without a pointer.
 
 - Tab and Shift+Tab go through the controls in reading order: top bar, side column, status bar. The focused control has a line of 2 points in the accent colour, 2 points outside its shape; a click does not show it.
 - Enter and Space press the focused button. Left and right change a segment, a tab or the time of day (5 minutes, with Shift an hour); up and down change a height or a number by 1 (with Shift by 10).
-- In the preview W A S D, Space and Shift move the camera; with a focused button Space presses it.
+- In the preview W and S fly along the view, A and D sideways, Space and Shift straight up and down, Ctrl makes it 5 times faster; with a focused button Space presses it.
+- P saves the picture. Home goes back to the place a tab opened with; Q and E turn the isometric view. The wheel over the height scale moves a line by one block, with Shift by 10.
 - Escape first takes the focus away, then goes back one screen. The close question keeps the focus until it is answered.
 
 ## Screens, and the reason for each part
@@ -92,8 +93,12 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Two size labels on its edges | The size of what will be rendered, and where the largest is reached |
 | Overworld, Nether, End; only those the world has, and none when it has one | Chooses the dimension |
 | Height scale: for each height, how much of the view has its top there | Shows where roofs, ground and water lie, so where to cut |
-| "Hide above", "Box top" and "Box bottom": lines and fields on the scale | The height above which the map hides blocks, and the heights rendered; the fields take exact numbers |
-| X, Y and Z under the pointer | Finds a place by its coordinates; Y tells the height to cut at |
+| "Hide above", "Box top" and "Box bottom": lines and fields on the scale | The height above which the map hides blocks, and the heights rendered; the fields take exact numbers. The map follows "Hide above" while it is dragged |
+| Sun dial | The sky seen from above, north up: the direction of the dot is where the sun stands, its distance from the middle how high. Low sun shows relief, high sun shows colours |
+| "Shading", "Water depth" | Off shows the plain colours of the blocks, or the ground under the water |
+| X, Y and Z under the pointer, and the block's name | Finds a place by its coordinates; Y tells the height to cut at; the name says what one looks at |
+| "Save picture" | Keeps what is on the screen, without box and marks |
+| Menu on right click: "Open 3D here", "Hide above this block", "Hide this block and above", "Copy coordinates" | Acts on the block under the pointer without a way through the side column; only entries that can act are listed |
 | Minus, length bar, plus | For those without a wheel; the bar shows how long 8 to 2048 blocks are on the screen, which gives the size of things. In a narrow window the bar is left out, the buttons stay |
 
 **Isometric.** The map's screen with another picture: the world from above at an angle of 30 degrees, path traced. Pan, zoom, dimensions, status bar and accent line are the map's; the place is shared with it.
@@ -104,6 +109,8 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Grey sheet on the ground, until its picture is there | Tells land still being read from no land |
 | Sky colour where no land is | Belongs to the time of day |
 | Time of day strip and clock | Sets sun, shadows and lamps |
+| "Shading" | Off shows the plain colours with a fixed shade per side |
+| "Path tracing", off at the start | The light of a finished render; costs time and power, so only on request. One switch for this tab and Preview |
 | Turn left, the direction one looks to ("North-west"), turn right | Shows what stands behind; the word says how the picture lies against the map |
 | Height scale with "Hide above" | Opens roofs; its value is the map's |
 | "This part is too dense for this zoom. Zoom in." | Says why a part stays empty |
@@ -113,7 +120,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Part | Reason |
 | --- | --- |
 | "Loading the box" and the accent line under the top bar | Shows that and how long to wait |
-| "Drag to look, W A S D to move, Space and Shift for up and down", until a movement key was used once | The keys cannot be guessed |
+| "Drag to look, W A S D to fly, Space and Shift for up and down, Ctrl for faster", until a movement key was used once | The keys cannot be guessed |
 | "Speed: 40 blocks per second", for a moment after the wheel | Shows what the wheel did |
 | Time of day strip and clock | Sets the sun; the colours show where night starts |
 | Size, Samples | What the render needs |
@@ -122,7 +129,9 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Queue row: picture (112 x 63), state, size and samples | Tells the renders apart |
 | Progress bar with samples, on the running row only | Shows whether to wait |
 | Open; cancel; up and down | The actions of a done, a running or a waiting render |
-| "Samples 64 of 256", or "Paused while a render runs" | Says how settled the preview is and why it stopped |
+| "Path tracing" | Off shows a quick light without noise and leaves the graphics card at rest; on shows the light of the render |
+| "Samples 64 of 256", or "Paused while a render runs", with path tracing on | Says how settled the preview is and why it stopped |
+| Menu on right click: "Turn around this block", "Copy coordinates"; "Turning around 12 64 -3" while that is on | To look at one building from all sides |
 | Show whole box, once the camera was moved | The way back when lost |
 
 **On every screen.** "The graphics card was reset. A running render starts again.", for 8 seconds: the window has just opened again by itself. "Renders are not finished. Close anyway?": hours of work would be lost by a click.
