@@ -142,7 +142,10 @@ impl IsoPlane {
         let mut points = base.to_vec();
         points.extend(base.map(|p| [p[0] + shadow[0], p[1] + shadow[1]]));
         let mut axes = self.axes().to_vec();
-        axes.push([-shadow[1], shadow[0]]);
+        // Without a shadow there is no such edge, and a zero axis would separate everything.
+        if shadow != [0.0; 2] {
+            axes.push([-shadow[1], shadow[0]]);
+        }
         overlaps(&points, &axes, region, NEAR)
     }
 
@@ -245,6 +248,19 @@ mod tests {
             assert!(plane.shows(key(at[0], at[1]), region, -64, 128));
             assert!(!plane.shows(key(at[0] + 8, at[1]), region, -64, 128));
             assert!(!plane.shows(key(at[0], at[1] + 8), region, -64, 128));
+        }
+    }
+
+    #[test]
+    fn a_region_near_a_tile_lights_it_with_and_without_shadows() {
+        let plane = IsoPlane::new(45.0);
+        let p = plane.to_plane([256.0, 64.0, 256.0]);
+        let at = p.map(|v| (v / 512.0).floor() as i32);
+        let tile = key(at[0], at[1]);
+        for shadow in [[0.0, 0.0], [100.0, 0.0]] {
+            let lights = |x| plane.lights(tile, RegionPos { x, z: 0 }, (64, 70), shadow);
+            assert!(lights(0), "{shadow:?}");
+            assert!(!lights(9), "{shadow:?}");
         }
     }
 
