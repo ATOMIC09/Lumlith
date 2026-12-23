@@ -121,6 +121,8 @@ pub struct MapScreen {
     steps: u64,
     /// The last request.
     sent: Option<Want>,
+    /// The number of the last request the worker has nothing more to do for.
+    answered: u64,
     /// What following "Hide above" holds.
     follow: Follow,
     error: Option<String>,
@@ -201,6 +203,7 @@ impl MapScreen {
             messages,
             steps: 0,
             sent: None,
+            answered: 0,
             follow: Follow::default(),
             error: None,
             progress: Progress::default(),

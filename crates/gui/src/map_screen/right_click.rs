@@ -50,6 +50,13 @@ fn here(held: Option<BlockRect>, [x, z]: [i32; 2]) -> Here {
     }
 }
 
+/// The regions a box touches, each with the tile that paints just that region.
+fn box_regions(area: BlockRect) -> impl Iterator<Item = (RegionPos, TileKey)> {
+    // At one block a pixel a tile is a region.
+    let tiles = TileKey::touching(MapLevel::ONE, blocks(area)).into_iter();
+    tiles.map(|key| (RegionPos { x: key.x, z: key.z }, key))
+}
+
 /// The entry that copies a block's coordinates.
 fn copy(block: [i32; 3]) -> Entry {
     Entry {
@@ -197,10 +204,14 @@ impl MapScreen {
         // First: leaving a tab gives up a box still being read.
         self.go_to(Tab::Preview);
         self.pending = area.map(RenderBox::new);
+        // Asked anew, though the same tiles may have been asked for before: an old answer
+        // must not end this wait.
+        self.sent = None;
     }
 
-    /// Gets the heights of the box being made. Once all its regions are read, the box takes
-    /// its place and this is true; until then the preview's loading state is drawn.
+    /// Gets the heights of the box being made. Once all its regions are read, or the worker has
+    /// nothing more to do for them, the box takes its place and this is true; until then the
+    /// preview's loading state is drawn.
     pub(super) fn read_heights(
         &mut self,
         ui: &mut egui::Ui,
@@ -212,14 +223,10 @@ impl MapScreen {
         };
         let of = self.of;
         let uncut = MapOf { cut: None, ..of };
-        // At one block a pixel a tile is a region.
-        let level = MapLevel::ALL[4];
         let tops = &mut self.tops;
         let chunks = &self.chunks;
-        let missing: Vec<TileKey> = TileKey::touching(level, blocks(held.area))
-            .into_iter()
-            .filter(|key| {
-                let region = RegionPos { x: key.x, z: key.z };
+        let missing: Vec<TileKey> = box_regions(held.area)
+            .filter(|&(region, _)| {
                 let exists = chunks
                     .iter()
                     .any(|c| c.x.div_euclid(32) == region.x && c.z.div_euclid(32) == region.z);
@@ -229,8 +236,24 @@ impl MapScreen {
                         .or_else(|| tops.get(of, region))
                         .is_none()
             })
+            .map(|(_, key)| key)
             .collect();
-        if missing.is_empty() {
+        let complete = missing.is_empty();
+        if !complete {
+            let want = Want {
+                of,
+                tiles: missing,
+                dragging: false,
+                keep: None,
+                light_keep: None,
+            };
+            if self.sent.as_ref() != Some(&want) {
+                self.worker.want(want.clone(), self.steps);
+                self.sent = Some(want);
+            }
+        }
+        // Heights the worker cannot give are done without: the box takes those that are there.
+        if complete || self.answered == self.worker.asked() {
             held.follow(of.cut, column::range(of.dim), |region| {
                 tops.get(uncut, region).or_else(|| tops.get(of, region))
             });
@@ -239,17 +262,6 @@ impl MapScreen {
             self.settings.entry(of.dim).or_default().camera = None;
             self.pending = None;
             return true;
-        }
-        let want = Want {
-            of,
-            tiles: missing,
-            dragging: false,
-            keep: None,
-            light_keep: None,
-        };
-        if self.sent.as_ref() != Some(&want) {
-            self.worker.want(want.clone(), self.steps);
-            self.sent = Some(want);
         }
         let area: Rect = areas.main;
         ui.painter().rect_filled(area, 0.0, Color32::BLACK);
@@ -284,6 +296,16 @@ mod tests {
         }
         assert_eq!(here(held, [100, 30]), Here::Moved(rect(50, 0, 150, 60)));
         assert_eq!(here(held, [-1, -1]), Here::Moved(rect(-51, -31, 49, 29)));
+    }
+
+    #[test]
+    fn a_new_box_waits_for_the_regions_it_touches() {
+        let asked: Vec<_> = box_regions(rect(115, -146, 371, 110)).collect();
+        let regions: Vec<_> = asked.iter().map(|a| (a.0.x, a.0.z)).collect();
+        assert_eq!(regions, [(0, -1), (0, 0)]);
+        for (region, key) in asked {
+            assert_eq!(key.regions(), [region]);
+        }
     }
 
     #[test]

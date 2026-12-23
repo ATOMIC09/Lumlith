@@ -1,5 +1,6 @@
 //! The thread that makes the map tiles of an opened world, and the packs it needs.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
@@ -101,6 +102,9 @@ pub enum Message {
         undrawn: usize,
         /// The regions whose runs are still to be built.
         runs_lacking: usize,
+        /// The number of the request, once nothing is left to do for it: its tiles are
+        /// finished and their heights told.
+        answered: Option<u64>,
     },
     /// The answer to [`MapWorker::ask_name`].
     Name {
@@ -154,6 +158,8 @@ pub struct MapPicture {
 #[derive(Default)]
 struct Request {
     want: Option<Want>,
+    /// The number of that request.
+    number: u64,
     /// The steps the window had taken over when it asked.
     seen: u64,
     new: bool,
@@ -193,6 +199,8 @@ impl Shared {
 /// The window's end of a worker.
 pub struct MapWorker {
     shared: Arc<Shared>,
+    /// The number of the newest request.
+    asked: Cell<u64>,
     thread: JoinHandle<()>,
 }
 
@@ -221,16 +229,29 @@ impl MapWorker {
                 ctx.request_repaint();
             }
         });
-        (MapWorker { shared, thread }, receive)
+        let asked = Cell::new(0);
+        let worker = MapWorker {
+            shared,
+            asked,
+            thread,
+        };
+        (worker, receive)
     }
 
     /// Asks for this; only the newest request counts.
     pub fn want(&self, want: Want, seen: u64) {
+        self.asked.set(self.asked.get() + 1);
         self.shared.change(|r| {
+            r.number = self.asked.get();
             r.want = Some(want);
             r.seen = seen;
             r.new = true;
         });
+    }
+
+    /// The number of the newest request for tiles.
+    pub fn asked(&self) -> u64 {
+        self.asked.get()
     }
 
     /// Asks for the name of a column's block; only the newest question counts.
@@ -325,6 +346,8 @@ fn work(
                 // Regions painted at this height whose heights the window has not been told.
                 let mut untold: Vec<RegionPos> = Vec::new();
                 let mut busy = false;
+                // The number of the request being worked on.
+                let mut number = 0;
                 // The regions whose heights the window has at this height, and whether the light
                 // has changed since the view was last complete: they are painted again only.
                 let mut told: HashSet<RegionPos> = HashSet::new();
@@ -346,6 +369,7 @@ fn work(
                             && let Some(w) = &r.want
                         {
                             heard = true;
+                            number = r.number;
                             next = w.of;
                             if next == of {
                                 // The window may have asked before it had these.
@@ -423,7 +447,9 @@ fn work(
                     // Heights are not read while the height moves: it would take longer than
                     // the picture.
                     for &r in &step.painted {
-                        if !(relit && told.contains(&r)) && !untold.contains(&r) {
+                        if !(relit && light_keep.is_some() && told.contains(&r))
+                            && !untold.contains(&r)
+                        {
                             untold.push(r);
                         }
                     }
@@ -451,6 +477,7 @@ fn work(
                         || tiles.runs_bytes() != held;
                     busy = got_on || (!dragging && (!wanted.is_empty() || !untold.is_empty()));
                     relit &= step.missing > 0;
+                    let done = !dragging && wanted.is_empty() && untold.is_empty();
                     let message = Message::Step {
                         of,
                         tiles: states,
@@ -458,6 +485,7 @@ fn work(
                         missing: step.missing,
                         undrawn: step.undrawn,
                         runs_lacking: step.runs_lacking,
+                        answered: done.then_some(number),
                     };
                     if send.send(message).is_err() {
                         return Ok((of, false));

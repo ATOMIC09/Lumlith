@@ -36,6 +36,7 @@ impl MapScreen {
                     missing,
                     undrawn,
                     runs_lacking,
+                    answered,
                 } => {
                     self.steps += 1;
                     let to = home(of, self.of, self.follow.start);
@@ -69,6 +70,7 @@ impl MapScreen {
                     for (region, heights) in tops {
                         self.tops.put(of, region, heights);
                     }
+                    self.answered = answered.unwrap_or(self.answered);
                     if of.dim == self.of.dim && to.is_some() {
                         if undrawn == 0 {
                             self.follow.heights.reached(of.cut);

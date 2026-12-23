@@ -61,6 +61,7 @@ fn one_maker_serves_two_heights_and_sleeps_between_them() {
             missing,
             runs_lacking,
             tops,
+            ..
         } = messages.recv_timeout(LIMIT).unwrap()
         else {
             panic!("the worker failed");
@@ -97,6 +98,13 @@ fn one_maker_serves_two_heights_and_sleeps_between_them() {
     let told = std::iter::from_fn(|| messages.recv_timeout(Duration::from_secs(5)).ok())
         .any(|m| matches!(m, Message::Step { tops, .. } if !tops.is_empty()));
     assert!(told);
+    // Asked again for what is finished and told, it still says when it has nothing more to do:
+    // a wait for heights has an end.
+    worker.want(want(Some(62), &tiles, false), seen);
+    let asked = worker.asked();
+    let answered = std::iter::from_fn(|| messages.recv_timeout(Duration::from_secs(5)).ok())
+        .any(|m| matches!(m, Message::Step { answered, .. } if answered == Some(asked)));
+    assert!(answered);
     worker.stop();
     worker.join();
 }
