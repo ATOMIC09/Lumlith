@@ -128,15 +128,15 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 | Lane | Folder, branch | Task, prompt | State |
 | --- | --- | --- | --- |
-| A | `.claude/worktrees/m6t11-gui`, `k-exit` | K2b: the program ends once its files are written (237), `k2b.md` | starts after the join |
-| B | `.claude/worktrees/m7-pages`, `joined2`, then `j-fill` | join of L1, J1b and K3 (`5f41b7a`) in test; then J1c: fuller lamp lists (235), `j1c.md` | tests running |
-| C | `.claude/worktrees/agent-a1785f00e320d7b17`, `s-sky` | S1: sky (232), `s1.md` | starts after the join |
-| D | `.claude/worktrees/agent-a3103e66df79f6562` | free | - |
+| A | `.claude/worktrees/m6t11-gui`, `k-exit` | K2b: the program ends once its files are written (237), `k2b.md` | running |
+| B | `.claude/worktrees/m7-pages`, `j-fill` | J1c: fuller lamp lists (235), `j1c.md` | running |
+| C | `.claude/worktrees/agent-a1785f00e320d7b17`, `s-sky` | S1: sky (232), `s1.md` | running |
+| D | `.claude/worktrees/agent-a3103e66df79f6562`, `j-clean` | J2: the noise filter, `j2.md` | running |
 
 **Night of 2026-12-24.** The user sleeps and left the work to go on; release matters (texts, address, what is published) are talked over with them in the morning. Nothing is pushed or published. The list:
-1. `joined2`: all tests, `map-check`, `iso-check`, then `main`; start S1, J1c, K2b on it, each in its lane.
+1. Done: L1, J1b and K3 are in `main` (`25f6c02`; 1,102 tests, 0 failed; map and isometric checks as before) and in the release build of 01:00.
 2. Review and join each as it comes; the release build in the main folder is renewed only from a joined and tested state.
-3. J2: the noise filter, after J1c. S2: clouds with a switch, after S1 (facts: `out/prompts/s2-facts.md`). S3: fog with a slider, after S2. J3: lamp lists for the isometric view, after J1c.
+3. J2 runs beside the others (it touches `path.wgsl` in a few lines only). S2: clouds with a switch, after S1 (facts: `out/prompts/s2-facts.md`). S3: fog with a slider, after S2. J3: lamp lists for the isometric view, after J1c.
 4. Prepared for the morning, not final: pictures of the town for the readme (buildings only, no banners, no readable signs), a draft of the readme, the name of the trial repository out of the docs.
 5. Morning report: what is done, what the user should look at in 2 minutes, open questions for the release.
 Disk: 39 GB free; clear old `target` folders of free lanes when it gets short.
