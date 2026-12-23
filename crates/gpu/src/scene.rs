@@ -32,7 +32,7 @@ pub(crate) mod private {
         /// Aimed emitter rays are on and the scene has emitters.
         pub aims: bool,
         /// The word of `words` where the sky's pictures begin; 0 without them.
-        pub sky_at: u32,
+        pub sky_at: crate::path::SkyAt,
         /// Where the noise filter's pipelines are kept once built, the source of the guides
         /// shader of this scene, and the page size it is built for.
         pub clean: &'a std::sync::OnceLock<crate::clean::CleanPipelines>,

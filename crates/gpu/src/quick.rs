@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 use wgpu::util::DeviceExt;
 
 use crate::camera::CameraParams;
-use crate::path::{LightParams, light_params};
+use crate::path::{LightParams, SkyAt, light_params};
 use crate::scene::{Traceable, private};
 
 /// The rays per pixel of a quick picture at rest.
@@ -162,7 +162,7 @@ impl QuickBuffers {
         lamps: bool,
         part: &Part,
         flat: bool,
-        sky_at: u32,
+        sky_at: SkyAt,
     ) -> Result<(), String> {
         if !path.exposure.is_finite() {
             return Err("the exposure must be finite".to_string());

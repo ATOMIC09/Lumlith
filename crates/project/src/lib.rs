@@ -59,6 +59,8 @@ pub use scene_file::{
     Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneImage, SceneMode, SceneRender, Sun,
 };
 pub use scene_path::{scene_file_name, scenes_dir};
+/// The height of the clouds; a camera above it sees none.
+pub use trace::CLOUD_BASE;
 
 /// Why finding or opening something failed.
 #[derive(Clone, Debug, PartialEq, Eq)]

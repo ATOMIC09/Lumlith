@@ -20,6 +20,10 @@ pub struct BoxSettings {
     pub fov: Option<f64>,
     /// The user has turned "Remove noise" off.
     pub keep_noise: bool,
+    /// The distance of the full fog in blocks; 0 for no fog.
+    pub fog: f32,
+    /// The user has turned "Clouds" off.
+    pub no_clouds: bool,
 }
 
 impl BoxSettings {
@@ -58,6 +62,8 @@ impl BoxSettings {
         }
         scene.render.exposure = self.exposure;
         scene.render.clean = !self.keep_noise;
+        scene.render.fog = self.fog;
+        scene.render.clouds = !self.no_clouds;
         scene
     }
 }
@@ -78,6 +84,34 @@ mod tests {
         settings.exposure = 1.5;
         let saved = scene(&settings).to_text().unwrap();
         assert_eq!(SceneFile::from_text(&saved).unwrap().render.exposure, 1.5);
+    }
+
+    #[test]
+    fn the_fog_goes_into_the_scene_and_its_file() {
+        let bounds = SceneBox {
+            min: [0, 0, 0],
+            max: [16, 16, 16],
+        };
+        let mut settings = BoxSettings::default();
+        let scene = |s: &BoxSettings| s.scene("w", Dimension::Overworld, bounds);
+        assert_eq!(scene(&settings).render.fog, 0.0);
+        settings.fog = 500.0;
+        let saved = scene(&settings).to_text().unwrap();
+        assert_eq!(SceneFile::from_text(&saved).unwrap().render.fog, 500.0);
+    }
+
+    #[test]
+    fn clouds_go_into_the_scene_and_its_file() {
+        let bounds = SceneBox {
+            min: [0, 0, 0],
+            max: [16, 16, 16],
+        };
+        let mut settings = BoxSettings::default();
+        let scene = |s: &BoxSettings| s.scene("w", Dimension::Overworld, bounds);
+        assert!(scene(&settings).render.clouds);
+        settings.no_clouds = true;
+        let saved = scene(&settings).to_text().unwrap();
+        assert!(!SceneFile::from_text(&saved).unwrap().render.clouds);
     }
 
     #[test]

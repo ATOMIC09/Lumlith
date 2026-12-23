@@ -4,6 +4,7 @@
 //! is an `Rgba8Unorm` texture read with `textureLoad`. The shader is a port of the CPU tracer
 //! (`shaders/albedo.wgsl`).
 
+use crate::path::SkyAt;
 use std::time::Instant;
 
 use wgpu::util::DeviceExt;
@@ -39,8 +40,8 @@ pub struct GpuScene {
     pub(crate) clean_pipelines: std::sync::OnceLock<crate::clean::CleanPipelines>,
     pub(crate) words: wgpu::Buffer,
     pub(crate) pages: [wgpu::Buffer; 4],
-    /// The word of `words` where the sky's pictures begin; 0 without them.
-    pub(crate) sky_at: u32,
+    /// Where the sky's pictures begin in `words`, and the box's place in the world.
+    pub(crate) sky_at: SkyAt,
     /// The page size of the pool, which every pipeline of the walk is built for.
     pub(crate) page_shift: u32,
     pub(crate) atlas: wgpu::TextureView,
@@ -307,7 +308,10 @@ impl GpuScene {
             clean_pipelines: std::sync::OnceLock::new(),
             words,
             pages,
-            sky_at,
+            sky_at: SkyAt {
+                word: sky_at,
+                box_min,
+            },
             page_shift,
             atlas,
             box_min,
