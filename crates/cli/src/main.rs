@@ -2592,6 +2592,7 @@ fn words_text(
     let started = Instant::now();
     let reach_bytes = tracer.reach_list_bytes();
     let reach_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let reach = tracer.reach_list_stats();
     let started = Instant::now();
     let packed = match tracer.pack() {
         Ok(p) => p,
@@ -2620,6 +2621,7 @@ fits_default_limits  {}
 unpack_equal  true
 reach_lists_ms  {reach_ms:.1}
 reach_lists_bytes  {reach_bytes}
+reach_lists  {}  full {}  dropped_light {:.2}%
 pack_ms  {pack_ms:.1}
 words_checksum  {:016x}
 ",
@@ -2630,6 +2632,9 @@ words_checksum  {:016x}
         packed.faces,
         packed.emitters,
         packed.fits_default_limits(),
+        reach.lists,
+        reach.full,
+        reach.dropped * 100.0,
         packed.checksum(),
     ))
 }

@@ -1,8 +1,8 @@
 //! Aimed rays: a ray from a diffuse hit towards a nearby emitter, so the light of small emitters
 //! converges quickly.
 //!
-//! The candidates of a point are the emitters on the list of its brick of 8 x 8 x 8 cells: those
-//! whose light reaches the brick (`reach.rs`), in cell order. The emitters are also grouped by
+//! The candidates of a point are the emitters on the list of its place (a cell of 4 x 4 x 4 blocks
+//! and the way the surface looks): those whose light reaches it (`reach.rs`), in cell order. The emitters are also grouped by
 //! regions of 16 x 16 x 16 cells, with the list of the 3 x 3 x 3 regions around each, for the
 //! quick light on the GPU, which needs every emitter near.
 //!
@@ -241,20 +241,8 @@ impl Tracer<'_> {
         self.aimed && !self.emitters.is_empty()
     }
 
-    /// The brick of a point (block coordinates), kept inside the grid: the place whose list it
-    /// takes its candidates from.
-    pub(crate) fn place_of(&self, point: [f64; 3]) -> usize {
-        let min = self.scene.bbox().min;
-        let grid = self.scene.grid();
-        let at: [usize; 3] = std::array::from_fn(|a| {
-            let rel = point[a] - f64::from(min[a]);
-            ((rel / BRICK as f64).floor() as i64).clamp(0, grid[a] as i64 - 1) as usize
-        });
-        (at[1] * grid[2] + at[2]) * grid[0] + at[0]
-    }
-
     /// The density per solid angle with which an aimed ray from `point` (shading normal `shade`,
-    /// in brick `place`) would have gone along `dir` to the emitter in `cell`, which it meets at
+    /// at `place`) would have gone along `dir` to the emitter in `cell`, which it meets at
     /// distance `dist` on a face with cosine `cos_e`; 0 when the emitter is not a candidate.
     pub(crate) fn aim_density(
         &self,
@@ -301,7 +289,7 @@ impl Tracer<'_> {
         self.models[e.model as usize].emit_power / d2.max(1.0) * facing
     }
 
-    /// The grey radiance factor of one aimed ray from `point` (shading normal `shade`, in brick
+    /// The grey radiance factor of one aimed ray from `point` (shading normal `shade`, at
     /// `place`) to a candidate emitter: the reflected radiance of a surface of albedo `c` is `c`
     /// times this, for the light of the emitter chosen with `u` (four values in [0, 1)). `skip`
     /// is the part the shadow ray ignores.

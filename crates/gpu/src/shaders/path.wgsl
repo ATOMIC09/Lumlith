@@ -3,7 +3,7 @@
 // `transmittance` of `walk.rs`; every function names its CPU original. The walk is in `walk.wgsl`,
 // which is placed before this file with a scene file. The aimed emitter rays are a port of `aim.rs`
 // (`aim`, `aim_density`, `candidate_weight`); the scene file says where the emitters are, the place
-// of a point (`path_place`) and the range of the list of that place (`path_range`). The camera,
+// of a point and its shading normal (`path_place`) and the range of the list of that place (`path_range`). The camera,
 // the light of the render and the seen sky are in `light.wgsl`, placed before this file.
 // All maths is f32.
 
@@ -603,7 +603,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         if aims {
             // One ray at a nearby emitter; it takes the place of the bounce ray's chance of meeting
             // one, so it is not sent where no bounce ray follows.
-            let place = path_place(point);
+            let place = path_place(point, shade);
             from_on = true;
             from_place = place;
             from_point = point;

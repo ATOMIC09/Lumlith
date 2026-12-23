@@ -80,11 +80,15 @@
 //!            (f32), emit power (f32)
 //!            then m emit faces of 3 words: part within the model, face (0 to 5 of Face::ALL, 6 for
 //!            a quad), area in blocks squared (f32)
-//! 8 reach lists (no words when the scene was packed without them, without aimed rays or without
-//!   emitters)
-//!     bricks + 1 offsets (bricks = grid x * y * z of section 0, ordered as the top grid; the
-//!     candidates of a path point in brick b are list[offset b .. offset b + 1])
-//!     then the list of emitter indices (into section 6), per brick in cell order
+//! 8 reach lists (no words when the scene was packed without them, without aimed rays, without
+//!   emitters or when they would make this buffer too large; the path then takes the candidates
+//!   of section 6)
+//!     bricks words (bricks = grid x * y * z of section 0, ordered as the top grid): the word of
+//!     the brick's block, counted from the start of this section, 0 when nothing arrives there
+//!     then the blocks of 49 words: per place of the brick (cell of 4 x 4 x 4 blocks, x fastest,
+//!     then z, then y, times the direction 0 to 5: +x, -x, +y, -y, +z, -z) the word where its
+//!     list starts, and the word where the last one ends
+//!     then the lists of emitter indices (into section 6), each in cell order
 //! ```
 //!
 //! # The brick pool
@@ -105,7 +109,7 @@ use scene::BRICK_CELLS;
 
 use crate::aim::{Emitter, EmitterIndex};
 use crate::compiled::{CFace, CGroup, CModel, CPart, CShape, EFace, Tex, model};
-use crate::reach::Reach;
+use crate::reach::SLOTS;
 use crate::walk::Tracer;
 
 const MAGIC: u32 = 0x4352_5031;
@@ -470,16 +474,24 @@ impl Tracer<'_> {
     /// for pictures that are not path traced.
     pub fn pack_without_lists(&self) -> Result<Packed, String> {
         let shift = page_shift(self.scene.pool().len() / BRICK_CELLS)?;
-        self.pack_with(shift, false)
+        self.pack_with(shift, false, MAX_PAGE_BYTES)
+    }
+
+    /// Like [`Tracer::pack`] with a word buffer of at most `limit` bytes, so that tests can leave
+    /// the lamp lists out.
+    #[doc(hidden)]
+    pub fn pack_limited(&self, limit: usize) -> Result<Packed, String> {
+        let shift = page_shift(self.scene.pool().len() / BRICK_CELLS)?;
+        self.pack_with(shift, true, limit)
     }
 
     /// Like [`Tracer::pack`] with pages of `2^shift` bricks, so that tests can compare page sizes.
     #[doc(hidden)]
     pub fn pack_paged(&self, shift: u32) -> Result<Packed, String> {
-        self.pack_with(shift, true)
+        self.pack_with(shift, true, MAX_PAGE_BYTES)
     }
 
-    fn pack_with(&self, shift: u32, lists: bool) -> Result<Packed, String> {
+    fn pack_with(&self, shift: u32, lists: bool, limit: usize) -> Result<Packed, String> {
         let scene = self.scene;
         let stored = scene.pool().len() / BRICK_CELLS;
         let pages = stored.div_ceil(1 << shift);
@@ -540,14 +552,13 @@ impl Tracer<'_> {
         emit_data.extend(emit);
         emit_data.extend(emit_faces);
 
-        let mut reach = Vec::new();
-        if lists && self.aims() {
-            let r = self.reach();
-            reach.extend_from_slice(&r.offsets);
-            reach.extend_from_slice(&r.list);
-        }
+        let reach = if lists && self.aims() {
+            self.reach().words.clone()
+        } else {
+            Vec::new()
+        };
 
-        let sections: [Vec<u32>; SECTIONS] = [
+        let mut sections: [Vec<u32>; SECTIONS] = [
             head,
             scene.top().to_vec(),
             models,
@@ -558,8 +569,13 @@ impl Tracer<'_> {
             emit_data,
             reach,
         ];
-        let total = HEADER_WORDS + sections.iter().map(Vec::len).sum::<usize>();
-        check_size("the word buffer", total * 4, MAX_PAGE_BYTES)?;
+        let mut total = HEADER_WORDS + sections.iter().map(Vec::len).sum::<usize>();
+        // The lamp lists only spare noise: a scene too large with them goes without.
+        if total * 4 > limit {
+            total -= sections[SEC_REACH].len();
+            sections[SEC_REACH].clear();
+        }
+        check_size("the word buffer", total * 4, limit)?;
         let mut words = Vec::with_capacity(total);
         words.extend([MAGIC, SECTIONS as u32]);
         let mut off = HEADER_WORDS;
@@ -625,7 +641,7 @@ impl Tracer<'_> {
             return Err("the emitters differ".to_string());
         }
         // A scene packed without lists has none to compare.
-        if !u.reach.offsets.is_empty() && u.reach != *self.reach() {
+        if !u.reach.is_empty() && u.reach != self.reach().words {
             return Err("the reach lists differ".to_string());
         }
         let expect = u.stored.div_ceil(1 << packed.page_shift);
@@ -695,8 +711,8 @@ pub struct Unpacked {
     pub columns: Option<ColumnTints>,
     /// The emitter cells and candidate lists.
     pub(crate) emitters: EmitterIndex,
-    /// The lamp lists of the aimed rays; empty when the words have none.
-    pub(crate) reach: Reach,
+    /// The words of the lamp lists of the aimed rays; empty when the words have none.
+    pub(crate) reach: Vec<u32>,
 }
 
 /// Rebuilds the tables from the words and pages.
@@ -850,21 +866,20 @@ fn unpack_tables(packed: &Packed) -> Result<Unpacked, String> {
             near.push(list[offsets[r] as usize..offsets[r + 1] as usize].to_vec());
         }
     }
-    let r = section(w, SEC_REACH)?;
-    let mut reach = Reach::default();
-    if !r.is_empty() {
+    let reach = section(w, SEC_REACH)?.to_vec();
+    if !reach.is_empty() {
         let bricks = grid[0] * grid[1] * grid[2];
-        let offsets = r
-            .get(..bricks + 1)
-            .ok_or("the brick offsets lie outside the section")?;
-        let list = &r[bricks + 1..];
-        if offsets.windows(2).any(|o| o[0] > o[1]) || offsets[bricks] as usize != list.len() {
-            return Err("the reach lists have the wrong length".to_string());
+        let blocks = reach
+            .get(..bricks)
+            .ok_or("the brick words lie outside the section")?;
+        for &b in blocks.iter().filter(|&&b| b != 0) {
+            let block = reach
+                .get(b as usize..b as usize + SLOTS + 1)
+                .ok_or("a block of lists lies outside the section")?;
+            if block.windows(2).any(|o| o[0] > o[1]) || block[SLOTS] as usize > reach.len() {
+                return Err("a lamp list lies outside the section".to_string());
+            }
         }
-        reach = Reach {
-            offsets: offsets.to_vec(),
-            list: list.to_vec(),
-        };
     }
     Ok(Unpacked {
         size,
@@ -1316,6 +1331,20 @@ mod tests {
         let (a, b) = (tracer.pack().unwrap(), tracer.pack().unwrap());
         assert_eq!(a, b);
         assert_eq!(a.checksum(), b.checksum());
+    }
+
+    #[test]
+    fn lists_that_would_make_the_words_too_large_are_left_out() {
+        let (scene, registry) = scene_and_registry();
+        let atlas = atlas();
+        let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+        let whole = tracer.pack().unwrap();
+        assert!(!whole.section(SEC_REACH).unwrap().is_empty());
+        let small = tracer.pack_limited(whole.words.len() * 4 - 4).unwrap();
+        assert!(small.section(SEC_REACH).unwrap().is_empty());
+        assert_eq!(small.emitters, whole.emitters);
+        tracer.check_packed(&small).unwrap();
+        assert_eq!(small, tracer.pack_without_lists().unwrap());
     }
 
     #[test]

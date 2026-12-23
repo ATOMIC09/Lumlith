@@ -191,7 +191,7 @@ fn radiance(
     let mut fallback = false;
     // True while the path has only been mirrored since the camera or a diffuse bounce.
     let mut specular = false;
-    // The brick, the point and the shading normal the last bounce ray left from, when aimed rays
+    // The place, the point and the shading normal the last bounce ray left from, when aimed rays
     // are on.
     let mut from: Option<(usize, V3, V3)> = None;
     let aims = tracer.aims();
@@ -298,7 +298,7 @@ fn radiance(
         if aims {
             // One ray at a nearby emitter; it takes the place of the bounce ray's chance of
             // meeting one, so it is not sent where no bounce ray follows.
-            let place = tracer.place_of(point);
+            let place = tracer.place_of(point, shade);
             from = Some((place, point, shade));
             let (c1, c2) = random(key, bounce, 2);
             let (c3, c4) = random(key, bounce, 3);

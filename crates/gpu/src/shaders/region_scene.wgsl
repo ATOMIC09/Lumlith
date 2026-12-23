@@ -140,7 +140,7 @@ fn candidate_range(cube: vec3<i32>) -> vec2<u32> {
 
 // The path shader's two questions: the place of a point and the range of its list. Regions have no
 // lists by reach: the path takes all emitters of the cubes around, as quick light does.
-fn path_place(point: vec3<f32>) -> vec3<i32> {
+fn path_place(point: vec3<f32>, shade: vec3<f32>) -> vec3<i32> {
     return region_of(point);
 }
 

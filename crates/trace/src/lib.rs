@@ -30,6 +30,7 @@ pub use path::{
     PathOutput, PathSettings, byte_steps, finish_path, render_path, render_path_watched,
     sample_scale,
 };
+pub use reach::ReachStats;
 pub use render::{
     Image, Render, RenderStats, SKY, Settings, render, render_watched, write_exr, write_png,
     write_png16,
