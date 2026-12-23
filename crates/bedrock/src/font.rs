@@ -27,7 +27,7 @@ const MIN_SIDE: i32 = 16;
 const BLACK_OUTLINE: [u8; 3] = [240, 235, 204];
 
 /// What reads a sheet of the font by its file name, such as `glyph_0E.png`.
-type Loader = Box<dyn Fn(&str) -> Option<RgbaImage>>;
+type Loader = Box<dyn Fn(&str) -> Option<RgbaImage> + Send>;
 
 /// The font: sheets of 16 cells across, loaded when a character first needs them.
 pub struct Font {
@@ -260,7 +260,7 @@ impl Font {
     pub fn new(
         height: u32,
         offset: i32,
-        load: impl Fn(&str) -> Option<RgbaImage> + 'static,
+        load: impl Fn(&str) -> Option<RgbaImage> + Send + 'static,
     ) -> Font {
         Font {
             load: Box::new(load),

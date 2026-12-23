@@ -23,6 +23,7 @@ pub mod scene_cells;
 pub mod snapshot;
 pub mod subchunk;
 pub mod tints;
+pub mod view_data;
 mod world;
 
 pub use level::LevelDat;

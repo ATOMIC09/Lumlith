@@ -1,15 +1,19 @@
-//! For the views that read block states only: the chests of a large chest get a property of our
-//! own, `chunkray:half`, that says which half they are. What pairs two chests is in their block
-//! entities, not in their states.
+//! For the views that read block states only: what block entities hold goes into the states, as
+//! properties of our own. The chests of a large chest get `chunkray:half`, which says which half
+//! they are; what other blocks show goes in as [`view_data`] says.
 
 use std::collections::{BTreeSet, HashMap};
 
-use world::{BlockState, Bounds, Chunk, ChunkPos, Dimension, PropValue, WorldError, WorldSource};
+use world::{
+    BlockState, Bounds, Chunk, ChunkPos, Dimension, PropValue, SectionLayer, WorldError,
+    WorldSource,
+};
 
 use crate::BedrockWorld;
 use crate::details::chest::{left_half, pairs};
 use crate::entities::BlockEntity;
 use crate::models::is_double_chest;
+use crate::view_data;
 
 /// The name of the property. It is never in a world's own states.
 pub const HALF: &str = "chunkray:half";
@@ -29,20 +33,20 @@ impl ChunkEntities for BedrockWorld {
     }
 }
 
-/// A world whose chests of a pair carry [`HALF`]; everything else is as in the world.
+/// A world whose blocks carry what their block entities add; everything else is as in the world.
 pub struct ViewSource<'a> {
     world: &'a dyn WorldSource,
     entities: Option<&'a dyn ChunkEntities>,
 }
 
 impl<'a> ViewSource<'a> {
-    /// `world` with its chest halves told by `entities`; unchanged without them.
+    /// `world` with what `entities` tell; unchanged without them.
     pub fn new(world: &'a dyn WorldSource, entities: Option<&'a dyn ChunkEntities>) -> Self {
         ViewSource { world, entities }
     }
 }
 
-/// A chest of the chunk that could be half of a large one.
+/// A block of the chunk that its block entity may add to.
 struct Cell {
     section: usize,
     layer: usize,
@@ -55,15 +59,16 @@ fn is_chest(state: &BlockState) -> bool {
     is_double_chest(name)
 }
 
-fn chest_cells(chunk: &Chunk) -> Vec<Cell> {
+/// The blocks of `chunk` whose state `wanted` picks.
+fn cells_of(chunk: &Chunk, wanted: fn(&BlockState) -> bool) -> Vec<Cell> {
     let mut out = Vec::new();
     for (s, section) in chunk.sections.iter().enumerate() {
         for (l, layer) in section.layers.iter().enumerate() {
-            // Most sections hold no chest, which the palette tells at once.
-            if !layer.palette.iter().any(is_chest) {
+            // Most sections hold no such block, which the palette tells at once.
+            if !layer.palette.iter().any(wanted) {
                 continue;
             }
-            let wanted: Vec<bool> = layer.palette.iter().map(is_chest).collect();
+            let wanted: Vec<bool> = layer.palette.iter().map(wanted).collect();
             for index in 0..4096 {
                 let entry = layer.indices.get(index).map_or(0, |&i| usize::from(i));
                 if wanted[entry] {
@@ -106,6 +111,34 @@ fn beside(pos: [i32; 3]) -> impl Iterator<Item = ChunkPos> {
         .map(|(x, z)| ChunkPos { x, z })
 }
 
+/// Puts the block at `index` of `layer` into `state`.
+fn put(layer: &mut SectionLayer, index: usize, state: BlockState) {
+    if layer.indices.is_empty() {
+        layer.indices = vec![0; 4096];
+    }
+    let at = layer.palette.iter().position(|s| *s == state);
+    let at = at.unwrap_or_else(|| {
+        layer.palette.push(state);
+        layer.palette.len() - 1
+    });
+    layer.indices[index] = at as u16;
+}
+
+/// `state` with a property of our own added.
+fn with(state: &BlockState, name: &str, value: String) -> BlockState {
+    let mut properties = state.properties.clone();
+    properties.push((name.to_string(), PropValue::Str(value)));
+    BlockState::new(state.name.clone(), properties)
+}
+
+/// Adds `value` to the block of `cell`.
+fn mark_cell(chunk: &mut Chunk, cell: &Cell, name: &str, value: String) {
+    let layer = &mut chunk.sections[cell.section].layers[cell.layer];
+    let entry = layer.indices.get(cell.index).map_or(0, |&i| usize::from(i));
+    let state = with(&layer.palette[entry], name, value);
+    put(layer, cell.index, state);
+}
+
 impl ViewSource<'_> {
     fn mark(
         &self,
@@ -113,11 +146,42 @@ impl ViewSource<'_> {
         dim: Dimension,
         chunk: &mut Chunk,
     ) -> Result<(), WorldError> {
-        let cells = chest_cells(chunk);
-        if cells.is_empty() {
+        let chests = cells_of(chunk, is_chest);
+        let holders = cells_of(chunk, view_data::can_hold);
+        if chests.is_empty() && holders.is_empty() {
             return Ok(());
         }
-        let mut records = entities.block_entities_of(dim, chunk.pos);
+        let records = entities.block_entities_of(dim, chunk.pos);
+        let by_pos: HashMap<[i32; 3], &BlockEntity> = records.iter().map(|e| (e.pos, e)).collect();
+
+        for cell in &holders {
+            let Some(entity) = by_pos.get(&cell.pos) else {
+                continue;
+            };
+            let layer = &chunk.sections[cell.section].layers[cell.layer];
+            let entry = layer.indices.get(cell.index).map_or(0, |&i| usize::from(i));
+            let state = layer.palette[entry].clone();
+            let Some(data) = view_data::data_of(&entity.kind, &state) else {
+                continue;
+            };
+            mark_cell(chunk, cell, view_data::DATA, data);
+        }
+
+        if !chests.is_empty() {
+            self.mark_chests(entities, dim, chunk, &chests, &records)?;
+        }
+        Ok(())
+    }
+
+    fn mark_chests(
+        &self,
+        entities: &dyn ChunkEntities,
+        dim: Dimension,
+        chunk: &mut Chunk,
+        cells: &[Cell],
+        records: &[BlockEntity],
+    ) -> Result<(), WorldError> {
+        let mut records = records.to_vec();
         let own = pairs(&records);
         // The half that records the pair may be the one in the next chunk.
         let next: BTreeSet<ChunkPos> = cells
@@ -134,7 +198,7 @@ impl ViewSource<'_> {
 
         let mut others: HashMap<ChunkPos, Option<Chunk>> = HashMap::new();
         let mut halves = Vec::new();
-        for cell in &cells {
+        for cell in cells {
             let Some(&other) = partner.get(&cell.pos) else {
                 continue;
             };
@@ -158,26 +222,9 @@ impl ViewSource<'_> {
             }
         }
 
-        // The palette entry made for an entry and a half.
-        let mut made: HashMap<(usize, usize, u16, bool), u16> = HashMap::new();
         for (cell, left) in halves {
-            let layer = &mut chunk.sections[cell.section].layers[cell.layer];
-            if layer.indices.is_empty() {
-                layer.indices = vec![0; 4096];
-            }
-            let old = layer.indices[cell.index];
-            let new = *made
-                .entry((cell.section, cell.layer, old, left))
-                .or_insert_with(|| {
-                    let state = &layer.palette[usize::from(old)];
-                    let mut properties = state.properties.clone();
-                    let value = if left { LEFT } else { RIGHT };
-                    properties.push((HALF.to_string(), PropValue::Str(value.to_string())));
-                    let state = BlockState::new(state.name.clone(), properties);
-                    layer.palette.push(state);
-                    (layer.palette.len() - 1) as u16
-                });
-            layer.indices[cell.index] = new;
+            let value = if left { LEFT } else { RIGHT };
+            mark_cell(chunk, cell, HALF, value.to_string());
         }
         Ok(())
     }

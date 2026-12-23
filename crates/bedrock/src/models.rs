@@ -73,6 +73,7 @@ use crate::blockdata::{ResolvedBlock, TextureError, block_entry};
 use crate::census::{Census, PairCount, state_text};
 use crate::packs::PackStack;
 use crate::packs::RgbaImage;
+use crate::view_data;
 
 const CROPS: &[&str] = &[
     "wheat",
@@ -368,6 +369,9 @@ pub fn build_model(stack: &PackStack, state: &BlockState) -> (Family, Model) {
 
 /// The family and model of a state in the context `ctx` of [`context_of`].
 pub fn build_model_in(stack: &PackStack, state: &BlockState, ctx: u32) -> (Family, Model) {
+    if view_data::marked(state) {
+        return view_data::model(stack, state, ctx);
+    }
     let built = build_from(stack, state, ctx);
     (built.family, built.model)
 }

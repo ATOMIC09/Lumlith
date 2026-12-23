@@ -55,6 +55,10 @@ fn first_frame(stack: &PackStack, key: &str) -> u32 {
 /// Reads the image of `key` for the atlas: a strip (taller than wide) is cut to one square frame,
 /// anything else is returned whole.
 pub fn load_texture(stack: &PackStack, key: &str) -> Result<RgbaImage, String> {
+    // A picture made for a block with data of its own is whole, never a strip of frames.
+    if let Some(made) = stack.view.image(key) {
+        return Ok(made);
+    }
     let image = stack.image(key).map_err(|e| e.to_string())?;
     if image.width == 0 || image.height == 0 {
         return Err(format!("{key}: the image is empty"));

@@ -1,0 +1,292 @@
+//! The views that read block states only against the 3D scene, cell by cell (needs
+//! `CHUNKRAY_PACKS`).
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use bedrock::atlas::load_texture;
+use bedrock::chest_halves::{ChunkEntities, ViewSource};
+use bedrock::details::{self, Sources, block_details};
+use bedrock::entities::{BlockEntity, BlockEntityKind, Item, OtherEntity, SignSide};
+use bedrock::font::Font;
+use bedrock::models::build_model;
+use bedrock::packs::PackStack;
+use bedrock::scene_cells::BedrockCells;
+use blocks::Registry;
+use scene::{RenderBox, Scene, build};
+use world::{
+    Biomes, BlockState, Bounds, Chunk, ChunkPos, Dimension, PropValue, Section, SectionLayer,
+    WorldError, WorldSource,
+};
+
+const DIM: Dimension = Dimension::Overworld;
+
+fn packs() -> Option<(PathBuf, PackStack)> {
+    let Some(dir) = std::env::var_os("CHUNKRAY_PACKS").map(PathBuf::from) else {
+        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+        return None;
+    };
+    let stack = PackStack::open(&dir).unwrap();
+    Some((dir, stack))
+}
+
+fn state(name: &str, properties: &[(&str, PropValue)]) -> BlockState {
+    let properties = properties
+        .iter()
+        .map(|(n, v)| (n.to_string(), v.clone()))
+        .collect();
+    BlockState::new(format!("minecraft:{name}"), properties)
+}
+
+/// Blocks and their block entities.
+#[derive(Default)]
+struct Made {
+    blocks: BTreeMap<[i32; 3], BlockState>,
+    entities: Vec<BlockEntity>,
+}
+
+impl Made {
+    fn add(&mut self, pos: [i32; 3], block: BlockState, kind: Option<BlockEntityKind>) {
+        self.blocks.insert(pos, block);
+        self.entities
+            .extend(kind.map(|kind| BlockEntity { pos, kind }));
+    }
+}
+
+fn in_chunk(pos: [i32; 3], chunk: ChunkPos) -> bool {
+    (pos[0] >> 4, pos[2] >> 4) == (chunk.x, chunk.z)
+}
+
+impl WorldSource for Made {
+    fn dimensions(&self) -> Vec<Dimension> {
+        vec![DIM]
+    }
+
+    fn chunks(&self, _: Dimension) -> Result<Vec<ChunkPos>, WorldError> {
+        Ok(vec![ChunkPos { x: 0, z: 0 }, ChunkPos { x: 1, z: 0 }])
+    }
+
+    fn read_chunk(&self, dim: Dimension, pos: ChunkPos) -> Result<Option<Chunk>, WorldError> {
+        let mut sections: BTreeMap<i8, SectionLayer> = BTreeMap::new();
+        for (&at, block) in self.blocks.iter().filter(|(at, _)| in_chunk(**at, pos)) {
+            let layer = sections
+                .entry((at[1] >> 4) as i8)
+                .or_insert_with(|| SectionLayer {
+                    palette: vec![BlockState::new("minecraft:air", vec![])],
+                    indices: vec![0; 4096],
+                });
+            let [x, y, z] = at.map(|v| (v & 15) as usize);
+            layer.indices[(y << 8) | (z << 4) | x] = layer.palette.len() as u16;
+            layer.palette.push(block.clone());
+        }
+        let sections = sections
+            .into_iter()
+            .map(|(y, layer)| Section {
+                y,
+                layers: vec![layer],
+            })
+            .collect();
+        Ok(Some(Chunk {
+            pos,
+            dimension: dim,
+            sections,
+            biomes: Biomes {
+                palette: vec!["unknown".to_string()],
+                columns: vec![0; 256],
+            },
+        }))
+    }
+
+    fn bounds(&self, _: Dimension) -> Result<Option<Bounds>, WorldError> {
+        Ok(None)
+    }
+}
+
+impl ChunkEntities for Made {
+    fn block_entities_of(&self, _: Dimension, pos: ChunkPos) -> Vec<BlockEntity> {
+        let here = self.entities.iter().filter(|e| in_chunk(e.pos, pos));
+        here.cloned().collect()
+    }
+}
+
+/// The parts of a cell's model, in a fixed order.
+fn parts(scene: &Scene, registry: &Registry, [x, y, z]: [i32; 3]) -> Vec<String> {
+    let Some(id) = scene.model_id(scene.cell(x, y, z)) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = registry
+        .get(id)
+        .parts
+        .iter()
+        .map(|p| format!("{p:?}"))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Compares every cell of `bbox` as the 3D scene and as the views build it; the number of cells
+/// the details changed.
+fn compare(
+    (dir, stack): &(PathBuf, PackStack),
+    world: &dyn WorldSource,
+    entities: &dyn ChunkEntities,
+    records: &[BlockEntity],
+    bbox: RenderBox,
+) -> usize {
+    let mut registry = Registry::new();
+    let mut cells = BedrockCells::new(stack, &mut registry);
+    let (scene, _) = build(world, bbox, &mut cells).unwrap();
+    let plain = scene;
+    let mut font = Font::from_packs(dir, stack);
+    let found = block_details(
+        records,
+        |[x, y, z]| {
+            if !bbox.contains(x, y, z) {
+                return None;
+            }
+            let id = plain.model_id(plain.cell(x, y, z))?;
+            Some((registry.states(id), registry.get(id)))
+        },
+        &mut Sources {
+            font: &mut font,
+            has_image: &|key| stack.files.contains_key(key),
+            image: &|key| load_texture(stack, key).ok(),
+            block_model: &|state| build_model(stack, state),
+        },
+        || false,
+    );
+    let mut cells = BedrockCells::new(stack, &mut registry);
+    let (plain_again, _) = build(world, bbox, &mut cells).unwrap();
+    let before = plain;
+    let (full, _) = details::apply(plain_again, &mut registry, &found.list).unwrap();
+
+    let view = ViewSource::new(world, Some(entities));
+    let mut view_registry = Registry::new();
+    let mut cells = BedrockCells::new(stack, &mut view_registry);
+    let (seen, _) = build(&view, bbox, &mut cells).unwrap();
+
+    let mut changed = 0;
+    let [x0, y0, z0] = bbox.min;
+    let [x1, y1, z1] = bbox.max;
+    for y in y0..y1 {
+        for z in z0..z1 {
+            for x in x0..x1 {
+                let at = [x, y, z];
+                let want = parts(&full, &registry, at);
+                assert!(parts(&seen, &view_registry, at) == want, "cell {at:?}");
+                changed += usize::from(want != parts(&before, &registry, at));
+            }
+        }
+    }
+    // The pictures the views made for them can be read by their keys.
+    for key in found.images.keys() {
+        assert!(load_texture(stack, key).is_ok(), "{key}");
+    }
+    changed
+}
+
+fn item(name: &str, block: Option<BlockState>) -> Item {
+    Item {
+        name: format!("minecraft:{name}"),
+        damage: 0,
+        count: 1,
+        block,
+        map_id: (name == "filled_map").then_some(7),
+        custom_colour: None,
+        trim: None,
+        enchanted: false,
+    }
+}
+
+#[test]
+fn every_kind_looks_as_in_the_3d_scene() {
+    let Some(packs) = packs() else { return };
+    let int = PropValue::Int;
+    let text = |s: &str| PropValue::Str(s.to_string());
+    let side = |lines: &[&str]| SignSide {
+        lines: lines.iter().map(|l| l.to_string()).collect(),
+        colour: 0xFF00_0000,
+        glow: false,
+    };
+    let frame = |name: &str, block| BlockEntityKind::Frame {
+        glow: false,
+        item: Some(item(name, block)),
+        rotation: 45.0,
+    };
+
+    let mut made = Made::default();
+    for x in 0..16 {
+        let bed = state("bed", &[("direction", int(0))]);
+        let colour = x as u8;
+        made.add([x, 0, 0], bed, Some(BlockEntityKind::Bed { colour }));
+    }
+    let sign = state("standing_sign", &[("ground_sign_direction", int(2))]);
+    let kind = BlockEntityKind::Sign {
+        hanging: false,
+        front: side(&["made up", "text"]),
+        back: side(&["back"]),
+        waxed: false,
+    };
+    made.add([0, 0, 4], sign, Some(kind));
+    let frame_state = state("frame", &[("facing_direction", int(3))]);
+    let log = state("oak_log", &[("pillar_axis", text("y"))]);
+    made.add([0, 0, 6], frame_state.clone(), Some(frame("diamond", None)));
+    made.add(
+        [1, 0, 6],
+        frame_state.clone(),
+        Some(frame("oak_log", Some(log))),
+    );
+    made.add([2, 0, 6], frame_state, Some(frame("filled_map", None)));
+    let shelf = state(
+        "oak_shelf",
+        &[("minecraft:cardinal_direction", text("south"))],
+    );
+    let items = Box::new([Some(item("apple", None)), None, Some(item("stick", None))]);
+    made.add([3, 0, 6], shelf, Some(BlockEntityKind::Shelf { items }));
+    for (x, name) in ["skeleton_skull", "dragon_head", "skull"]
+        .into_iter()
+        .enumerate()
+    {
+        let head = state(name, &[("facing_direction", int(1))]);
+        let kind = BlockEntityKind::Skull {
+            skull_type: 5,
+            // At a diagonal turn the dragon's snout pokes a hair into the next cell, which the
+            // views leave out.
+            rotation: 0.0,
+        };
+        made.add([4 + x as i32 * 2, 0, 8], head, Some(kind));
+    }
+    let shulker = BlockEntityKind::Other(OtherEntity {
+        id: "ShulkerBox".into(),
+        facing: Some(5),
+    });
+    made.add([0, 0, 10], state("red_shulker_box", &[]), Some(shulker));
+    let poppy = BlockEntityKind::FlowerPot {
+        plant: Some(state("poppy", &[])),
+    };
+    made.add([2, 0, 10], state("flower_pot", &[]), Some(poppy));
+    let chest = state("chest", &[("minecraft:cardinal_direction", text("south"))]);
+    for (x, pair) in [(15, Some([16, 10])), (16, None)] {
+        let kind = BlockEntityKind::Chest { pair, lead: true };
+        made.add([x, 0, 10], chest.clone(), Some(kind));
+    }
+
+    made.entities
+        .sort_by_key(|e| (e.pos[0], e.pos[2], e.pos[1]));
+    let bbox = RenderBox::new(DIM, [0, 0, 0], [32, 48, 16]).unwrap();
+    let changed = compare(&packs, &made, &made, &made.entities, bbox);
+    assert!(changed > 20, "{changed}");
+}
+
+#[test]
+fn equal_data_gives_equal_states() {
+    let mut made = Made::default();
+    for x in 0..8 {
+        let bed = state("bed", &[]);
+        made.add([x, 0, 0], bed, Some(BlockEntityKind::Bed { colour: 3 }));
+    }
+    let view = ViewSource::new(&made, Some(&made));
+    let chunk = view.read_chunk(DIM, ChunkPos { x: 0, z: 0 }).unwrap();
+    // Air, the eight beds as made and one marked bed.
+    assert_eq!(chunk.unwrap().sections[0].layers[0].palette.len(), 10);
+}

@@ -14,6 +14,7 @@ pub use items::{ItemPicture, item_picture};
 pub use stand::armor_stands;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::{Hash, Hasher};
 
 use blocks::{Family, Material, Model, ModelFace, ModelId, Opacity, Part, Registry, Shape};
 use scene::{BRICK, BRICK_CELLS, Brick, Scene, SceneError};
@@ -77,11 +78,7 @@ pub struct Details {
     /// What was left out: items of frames and shelves for want of a picture and plants of flower
     /// pots without a rule (by name), and what of armor stands is not drawn.
     pub missing: BTreeMap<String, usize>,
-    keys: HashMap<ImageContent, String>,
 }
-
-/// The content of a generated image, to share equal ones.
-type ImageContent = (u32, u32, Vec<u8>);
 
 /// How many details a scene got.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -94,12 +91,11 @@ pub struct DetailCounts {
 
 impl Details {
     fn image_key(&mut self, image: RgbaImage) -> String {
-        let n = self.keys.len();
-        let key = self
-            .keys
-            .entry((image.width, image.height, image.pixels.clone()))
-            .or_insert_with(|| format!("generated/details/{n}"))
-            .clone();
+        // Named after its content, so that equal pictures share a key, also between runs of
+        // [`block_details`].
+        let mut hasher = std::hash::DefaultHasher::new();
+        (image.width, image.height, &image.pixels).hash(&mut hasher);
+        let key = format!("generated/details/{:016x}", hasher.finish());
         self.images.entry(key.clone()).or_insert(image);
         key
     }
@@ -351,7 +347,7 @@ fn reach(lo: f32, hi: f32) -> std::ops::RangeInclusive<i32> {
 }
 
 /// The part in each cell it reaches, as cell offset and the part in that cell's coordinates.
-fn spread(part: &Part) -> Vec<([i32; 3], Part)> {
+pub(crate) fn spread(part: &Part) -> Vec<([i32; 3], Part)> {
     let points: Vec<[f32; 3]> = match &part.shape {
         Shape::Box { min, max, .. } => vec![*min, *max],
         Shape::Quad { corners, .. } => corners.to_vec(),

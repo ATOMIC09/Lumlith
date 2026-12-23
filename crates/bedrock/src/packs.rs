@@ -3,6 +3,7 @@
 
 use crate::details::geometry::Geometry;
 use crate::models::heads;
+use crate::view_data::ViewCache;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs::File;
@@ -366,6 +367,8 @@ pub struct PackStack {
     dir: PathBuf,
     /// Read on first use.
     dragon_head: OnceLock<Option<Geometry>>,
+    /// What the models of blocks with data of their own share.
+    pub(crate) view: ViewCache,
 }
 
 /// The game's resource packs folder on this machine, if there is one.
@@ -543,6 +546,7 @@ impl PackStack {
             archive_paths: Vec::new(),
             dir: dir.to_path_buf(),
             dragon_head: OnceLock::new(),
+            view: ViewCache::default(),
         };
         for index in 0..stack.packs.len() {
             let root = dir.join(&stack.packs[index].name);
@@ -629,6 +633,11 @@ impl PackStack {
             merge_flipbooks(&mut self.flipbooks, v).map_err(wrap)?;
         }
         Ok(())
+    }
+
+    /// The folder the packs were opened from.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
     }
 
     /// The geometry of the dragon's head; `None` when the game's file does not have it.
