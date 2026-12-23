@@ -128,13 +128,13 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 | Lane | Folder, branch | Task, prompt | State |
 | --- | --- | --- | --- |
-| A | `.claude/worktrees/m6t11-gui`, `joined` | K2 done and reviewed (`c075b82`, decision 229). Now: K1, K2 and I6 joined on the branch `joined`, all tests, one check of closing while a picture is saved | running |
-| B | `.claude/worktrees/m7-pages`, `i-stands` | I6: trims, heads, held items on armor stands (`b0d9c33`, decision 230) | done and reviewed, goes into `joined` |
+| A | `.claude/worktrees/m6t11-gui`, `l-release` | L1: icon, version details, licence list, zip without home paths (decision 234), `l1.md` | running |
+| B | `.claude/worktrees/m7-pages`, `i-stands` | I6 | done, in `main` (decision 233); lane free |
 | C | `.claude/worktrees/agent-a1785f00e320d7b17`, `j-noise` | J1 done (`3fd7756`, decision 225); J1b (finer lamp lists, even samples) and K3 (waits that do not hold the window, decision 224), `j1b-k3.md` | running |
-| D | `.claude/worktrees/agent-a3103e66df79f6562`, `j-cut` | K1: "Hide above" zoomed out (`c40dee0`) | done and reviewed, goes into `joined` |
+| D | `.claude/worktrees/agent-a3103e66df79f6562`, `j-cut` | K1 | done, in `main` (decision 233); lane free |
 
 What comes next, in this order:
-1. Review K2, I6, J1b and K3 as they come (diff, numbers, pictures). Join K1, K2 and I6 first, C when it is done. Then all tests, `main`, release build, one short report. I6 raises the caches to map 15 and isometric regions 12.
+1. K1, K2 and I6 are in `main` and in the release build (decision 233). Review J1b and K3 when they come (diff, numbers, pictures), join them, then S1 in lane C. Review L1.
 2. J2, a filter for the noise that J1b leaves: designed from its numbers (guides: colour, direction and distance of what a pixel shows). J3, the lamp lists for the isometric view.
 3. S1 to S3: sky by the time of day, clouds as flat blocks with a switch, fog with a slider (decision 222), before the release. Facts: the game has `textures/environment/clouds.png` (256 x 256), `sun`, `moon_phases`, `end_sky`, sky colours by the time of day in `atmospherics.json` (pack `vanilla_1.21.90`) and fog distances and colours per biome in `fogs` (`vanilla_1.16.100`), all in archives. They touch the shaders of lane C, so after it. S1's prompt is written (`out/prompts/s1.md`, fill in lane and branch) from three game screenshots of the user (decision 232).
 4. L, the release v1.0.0 (decision 220): icon (231: number 4 of `out/icon/ideas6.png`), readme with pictures of the town (buildings only; no banners and no readable signs: the town has many red banners, look at every picture in full size), licence list, zip for Windows. The history is not rewritten (226).
