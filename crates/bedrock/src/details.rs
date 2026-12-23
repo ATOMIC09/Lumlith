@@ -12,6 +12,7 @@ mod stand;
 
 pub use items::{ItemPicture, item_picture};
 pub use stand::armor_stands;
+pub(crate) use stand::{StandFiles, Stands, place as stand_place};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};

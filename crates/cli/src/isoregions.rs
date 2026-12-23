@@ -170,7 +170,7 @@ pub fn run(
 
     // The regions one by one, and four neighbours to take their places for a while.
     let cache = isoscan::Job {
-        source: &opened.view_source(),
+        source: &opened.view_source(stack),
         stack,
         biomes: None,
         dim: request.dim,
@@ -207,7 +207,7 @@ pub fn run(
     }
 
     // What the CPU tracer sees of the area, with all its bricks.
-    let source: &dyn world::WorldSource = &opened.view_source();
+    let source: &dyn world::WorldSource = &opened.view_source(stack);
     let world = opened.bedrock().ok_or("this check needs a Bedrock world")?;
     let area = RenderBox::new(request.dim, [x0, min[1], z0], [x1, max[1], z1])
         .map_err(|e| e.to_string())?;

@@ -67,12 +67,35 @@ struct Armor {
     texture: String,
 }
 
-/// What has been read so far.
-struct Stands<'a, 's> {
-    read: &'a dyn Fn(&str) -> Option<Vec<u8>>,
-    sources: &'a Sources<'s>,
+/// The game files every stand is built from.
+pub(crate) struct StandFiles {
     library: Library,
     animations: Value,
+}
+
+impl StandFiles {
+    /// Reads them; `read` gives the bytes of a game file by its path in a pack.
+    pub(crate) fn load(read: &dyn Fn(&str) -> Option<Vec<u8>>) -> StandFiles {
+        let mut library = Library::default();
+        for path in GEOMETRY_FILES {
+            if let Some(file) = json(read, path) {
+                library.add(&file);
+            }
+        }
+        StandFiles {
+            library,
+            animations: json(read, ANIMATIONS).unwrap_or_default(),
+        }
+    }
+}
+
+/// Builds stands, and keeps what it has read for them.
+pub(crate) struct Stands<'a, 's> {
+    read: &'a dyn Fn(&str) -> Option<Vec<u8>>,
+    sources: &'a Sources<'s>,
+    files: &'a StandFiles,
+    shape: Geometry,
+    skin: RgbaImage,
     armor: HashMap<String, Option<Armor>>,
     images: HashMap<String, Option<RgbaImage>>,
 }
@@ -244,7 +267,69 @@ fn count(details: &mut Details, what: impl Into<String>) {
     *details.missing.entry(what.into()).or_default() += 1;
 }
 
-impl Stands<'_, '_> {
+/// The cell of a stand and the place of its foot within it, in 1/16 block.
+pub(crate) fn place(stand: &ArmorStand) -> ([i32; 3], [f32; 3]) {
+    let cell = stand.pos.map(|v| v.floor() as i32);
+    let at = std::array::from_fn(|a| ((stand.pos[a] - f64::from(cell[a])) * 16.0) as f32);
+    (cell, at)
+}
+
+impl<'a, 's> Stands<'a, 's> {
+    /// `None` without the shape or the picture of the stand.
+    pub(crate) fn new(
+        files: &'a StandFiles,
+        read: &'a dyn Fn(&str) -> Option<Vec<u8>>,
+        sources: &'a Sources<'s>,
+    ) -> Option<Self> {
+        Some(Stands {
+            read,
+            sources,
+            files,
+            shape: files.library.resolve(STAND_GEOMETRY)?,
+            skin: (sources.image)(STAND_TEXTURE)?,
+            armor: HashMap::new(),
+            images: HashMap::new(),
+        })
+    }
+
+    /// The parts of `stand` with its foot at `at` in its cell (its own position is not asked).
+    pub(crate) fn parts(
+        &mut self,
+        stand: &ArmorStand,
+        at: [f32; 3],
+        details: &mut Details,
+    ) -> Vec<Part> {
+        let shape = self.shape.clone();
+        let skin = self.skin.clone();
+        for _ in stand.main_hand.iter().chain(&stand.off_hand) {
+            count(details, "item in a stand's hand");
+        }
+        let animations = &self.files.animations;
+        let named = usize::try_from(stand.pose)
+            .ok()
+            .and_then(|i| POSES.get(i))
+            .and_then(|name| pose(animations, name))
+            .filter(|p| plain(p, &shape));
+        let turns = named.unwrap_or_else(|| {
+            count(details, "armor stand in an unknown pose");
+            pose(animations, POSES[0]).unwrap_or_default()
+        });
+        let (sin, cos) = stand.yaw.to_radians().sin_cos();
+        let ground = Ground { at, sin, cos };
+        let mut parts = Vec::new();
+        for bone in &shape.bones {
+            let at = placed(&shape, &turns, &bone.name);
+            let picture = (STAND_TEXTURE, &skin);
+            bone_parts(bone, &at, &ground, shape.texture, picture, &mut parts);
+        }
+        for (slot, item) in stand.armor.iter().enumerate() {
+            if let Some(item) = item {
+                self.wear((slot, item), (&shape, &turns), &ground, &mut parts, details);
+            }
+        }
+        parts
+    }
+
     fn image(&mut self, key: &str) -> Option<RgbaImage> {
         let sources = self.sources;
         self.images
@@ -255,7 +340,7 @@ impl Stands<'_, '_> {
 
     /// The armor piece of an item name, from its attachable.
     fn armor(&mut self, name: &str) -> Option<&Armor> {
-        let (read, library) = (self.read, &self.library);
+        let (read, library) = (self.read, &self.files.library);
         self.armor
             .entry(name.to_string())
             .or_insert_with(|| {
@@ -364,23 +449,8 @@ pub fn armor_stands(
     if stands.is_empty() {
         return;
     }
-    let mut library = Library::default();
-    for path in GEOMETRY_FILES {
-        if let Some(file) = json(read, path) {
-            library.add(&file);
-        }
-    }
-    let shape = library.resolve(STAND_GEOMETRY);
-    let mut all = Stands {
-        read,
-        sources,
-        library,
-        animations: json(read, ANIMATIONS).unwrap_or_default(),
-        armor: HashMap::new(),
-        images: HashMap::new(),
-    };
-    let skin = all.image(STAND_TEXTURE);
-    let (Some(shape), Some(skin)) = (shape, skin) else {
+    let files = StandFiles::load(read);
+    let Some(mut all) = Stands::new(&files, read, sources) else {
         for _ in stands {
             count(details, "armor stand without its shape or picture");
         }
@@ -390,36 +460,8 @@ pub fn armor_stands(
         if stop() {
             return;
         }
-        for _ in stand.main_hand.iter().chain(&stand.off_hand) {
-            count(details, "item in a stand's hand");
-        }
-        let named = usize::try_from(stand.pose)
-            .ok()
-            .and_then(|i| POSES.get(i))
-            .and_then(|name| pose(&all.animations, name))
-            .filter(|p| plain(p, &shape));
-        let turns = named.unwrap_or_else(|| {
-            count(details, "armor stand in an unknown pose");
-            pose(&all.animations, POSES[0]).unwrap_or_default()
-        });
-        let cell = stand.pos.map(|v| v.floor() as i32);
-        let (sin, cos) = stand.yaw.to_radians().sin_cos();
-        let ground = Ground {
-            at: std::array::from_fn(|a| ((stand.pos[a] - f64::from(cell[a])) * 16.0) as f32),
-            sin,
-            cos,
-        };
-        let mut parts = Vec::new();
-        for bone in &shape.bones {
-            let at = placed(&shape, &turns, &bone.name);
-            let picture = (STAND_TEXTURE, &skin);
-            bone_parts(bone, &at, &ground, shape.texture, picture, &mut parts);
-        }
-        for (slot, item) in stand.armor.iter().enumerate() {
-            if let Some(item) = item {
-                all.wear((slot, item), (&shape, &turns), &ground, &mut parts, details);
-            }
-        }
+        let (cell, at) = place(stand);
+        let parts = all.parts(stand, at, details);
         details.list.push(Detail {
             cell,
             replace: false,

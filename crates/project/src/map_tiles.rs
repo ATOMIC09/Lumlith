@@ -220,7 +220,7 @@ pub fn with_map_tiles<R: Send>(
     work: impl FnOnce(&mut MapTiles<'_>) -> R + Send,
 ) -> Result<R, Error> {
     let tinted = settings.column_tints && opened.biomes().is_some();
-    let source = &opened.view_source();
+    let source = &opened.view_source(packs.stack());
     // As the models set up their cache: none for a source without a stamp.
     let cache_files = settings.cache_dir.clone().zip(source.stamp());
     let setup = Setup {

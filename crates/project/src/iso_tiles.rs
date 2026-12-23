@@ -219,7 +219,7 @@ pub fn with_iso_tiles<R>(
     work: impl FnOnce(&mut IsoTiles) -> R,
 ) -> Result<R, Error> {
     let heights = iso::heights(settings.dim, settings.cut).map_err(Error::Other)?;
-    let source = &opened.view_source();
+    let source = &opened.view_source(packs.stack());
     let cache = match (&settings.cache_dir, source.stamp()) {
         (Some(dir), Some(stamp)) => Some(iso::IsoCache::new(dir, stamp, settings.cut, iso::MARGIN)),
         _ => None,

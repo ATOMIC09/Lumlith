@@ -9,11 +9,11 @@ use bedrock::atlas::load_texture;
 use bedrock::chest_halves::{ChunkEntities, ViewSource};
 use bedrock::details::{self, Sources, block_details};
 use bedrock::entities::{
-    BannerPattern, BlockBox, BlockEntity, BlockEntityKind, Item, OtherEntity, SignSide,
+    ArmorStand, BannerPattern, BlockBox, BlockEntity, BlockEntityKind, Item, OtherEntity, SignSide,
 };
 use bedrock::font::Font;
 use bedrock::models::build_model;
-use bedrock::packs::PackStack;
+use bedrock::packs::{PackStack, read_latest};
 use bedrock::scene_cells::BedrockCells;
 use bedrock::view_data::AIR;
 use blocks::Registry;
@@ -50,6 +50,8 @@ fn state(name: &str, properties: &[(&str, PropValue)]) -> BlockState {
 struct Made {
     blocks: BTreeMap<[i32; 3], BlockState>,
     entities: Vec<BlockEntity>,
+    /// In the order of the 3D scene: by x, z, then y.
+    stands: Vec<ArmorStand>,
 }
 
 impl Made {
@@ -70,7 +72,9 @@ impl WorldSource for Made {
     }
 
     fn chunks(&self, _: Dimension) -> Result<Vec<ChunkPos>, WorldError> {
-        Ok(vec![ChunkPos { x: 0, z: 0 }, ChunkPos { x: 1, z: 0 }])
+        Ok([[0, 0], [1, 0], [0, 1], [1, 1]]
+            .map(|[x, z]| ChunkPos { x, z })
+            .to_vec())
     }
 
     fn read_chunk(&self, dim: Dimension, pos: ChunkPos) -> Result<Option<Chunk>, WorldError> {
@@ -115,6 +119,12 @@ impl ChunkEntities for Made {
         here.cloned().collect()
     }
 
+    fn armor_stands_of(&self, _: Dimension, pos: ChunkPos) -> Vec<ArmorStand> {
+        let foot = |s: &ArmorStand| s.pos.map(|v| v.floor() as i32);
+        let here = self.stands.iter().filter(|s| in_chunk(foot(s), pos));
+        here.cloned().collect()
+    }
+
     // Map 7 has a picture; any other has no record.
     fn map_image(&self, id: i64) -> Option<String> {
         (id == 7).then(|| MAP_PICTURE.to_string())
@@ -142,7 +152,7 @@ fn compare(
     (dir, stack): &(PathBuf, PackStack),
     world: &dyn WorldSource,
     entities: &dyn ChunkEntities,
-    records: &[BlockEntity],
+    (records, stands): (&[BlockEntity], &[ArmorStand]),
     bbox: RenderBox,
 ) -> usize {
     let mut registry = Registry::new();
@@ -150,7 +160,14 @@ fn compare(
     let (scene, _) = build(world, bbox, &mut cells).unwrap();
     let plain = scene;
     let mut font = Font::from_packs(dir, stack);
-    let found = block_details(
+    let mut sources = Sources {
+        font: &mut font,
+        has_image: &|key| stack.files.contains_key(key),
+        image: &|key| load_texture(stack, key).ok(),
+        map: &|id| entities.map_image(id),
+        block_model: &|state| build_model(stack, state),
+    };
+    let mut found = block_details(
         records,
         |[x, y, z]| {
             if !bbox.contains(x, y, z) {
@@ -159,13 +176,14 @@ fn compare(
             let id = plain.model_id(plain.cell(x, y, z))?;
             Some((registry.states(id), registry.get(id)))
         },
-        &mut Sources {
-            font: &mut font,
-            has_image: &|key| stack.files.contains_key(key),
-            image: &|key| load_texture(stack, key).ok(),
-            map: &|id| entities.map_image(id),
-            block_model: &|state| build_model(stack, state),
-        },
+        &mut sources,
+        || false,
+    );
+    details::armor_stands(
+        stands,
+        &|path| read_latest(dir, stack, path),
+        &sources,
+        &mut found,
         || false,
     );
     let mut cells = BedrockCells::new(stack, &mut registry);
@@ -173,7 +191,7 @@ fn compare(
     let before = plain;
     let (full, _) = details::apply(plain_again, &mut registry, &found.list).unwrap();
 
-    let view = ViewSource::new(world, Some(entities));
+    let view = ViewSource::new(world, Some(entities)).with_stands(stack);
     let mut view_registry = Registry::new();
     let mut cells = BedrockCells::new(stack, &mut view_registry);
     let (seen, _) = build(&view, bbox, &mut cells).unwrap();
@@ -186,7 +204,8 @@ fn compare(
             for x in x0..x1 {
                 let at = [x, y, z];
                 let want = parts(&full, &registry, at);
-                assert!(parts(&seen, &view_registry, at) == want, "cell {at:?}");
+                let got = parts(&seen, &view_registry, at);
+                assert!(got == want, "cell {at:?}");
                 changed += usize::from(want != parts(&before, &registry, at));
             }
         }
@@ -327,7 +346,7 @@ fn every_kind_looks_as_in_the_3d_scene() {
     made.entities
         .sort_by_key(|e| (e.pos[0], e.pos[2], e.pos[1]));
     let bbox = RenderBox::new(DIM, [0, 0, 0], [32, 48, 16]).unwrap();
-    let changed = compare(&packs, &made, &made, &made.entities, bbox);
+    let changed = compare(&packs, &made, &made, (&made.entities, &[]), bbox);
     assert!(changed > 55, "{changed}");
 
     // The air cells under and over banners say that they hold no block.
@@ -355,7 +374,10 @@ fn framed_maps_show_their_picture_or_the_paper() {
         made.add([x, 0, 0], frame.clone(), Some(kind));
     }
     let bbox = RenderBox::new(DIM, [0, 0, 0], [16, 16, 16]).unwrap();
-    assert_eq!(compare(&packs, &made, &made, &made.entities, bbox), 2);
+    assert_eq!(
+        compare(&packs, &made, &made, (&made.entities, &[]), bbox),
+        2
+    );
 
     let view = ViewSource::new(&made, Some(&made));
     let mut registry = Registry::new();
@@ -383,6 +405,86 @@ fn equal_data_gives_equal_states() {
 }
 
 #[test]
+fn armor_stands_look_as_in_the_3d_scene() {
+    let Some(packs) = packs() else { return };
+    let stand = |pos, yaw, pose, armor: [Option<&str>; 4]| ArmorStand {
+        pos,
+        yaw,
+        armor: armor.map(|a| a.map(|name| item(name, None))),
+        main_hand: None,
+        off_hand: None,
+        pose,
+    };
+    let mut leather = item("leather_chestplate", None);
+    leather.custom_colour = Some(0xFF20_40C0);
+
+    let mut made = Made::default();
+    // A pair half a block apart on the border of two chunks, one of them in leather.
+    let full = ["diamond_helmet", "iron_chestplate", "golden_leggings"].map(Some);
+    let full = [full[0], full[1], full[2], Some("iron_boots")];
+    made.stands.push(stand([15.75, 0.0, 4.5], 30.0, 8, full));
+    let mut dyed = stand([16.25, 0.0, 4.5], -90.0, 3, [None; 4]);
+    dyed.armor[1] = Some(leather);
+    made.stands.push(dyed);
+    // On the corner of two chunks, on a slab's height and over a section border.
+    let head = [Some("dragon_head"), None, None, None];
+    made.stands.push(stand([16.0, 15.5, 16.0], 135.0, 0, head));
+    let pumpkin = [Some("carved_pumpkin"), None, None, None];
+    made.stands.push(stand([3.5, 0.0, 9.5], 180.0, 1, pumpkin));
+    // Into the cells of a block, a banner and water.
+    made.stands.push(stand([8.5, 0.0, 9.5], 0.0, 0, [None; 4]));
+    made.stands.sort_by(|a, b| a.pos[0].total_cmp(&b.pos[0]));
+    made.add([8, 0, 9], state("oak_fence", &[]), None);
+    let kind = BlockEntityKind::Banner {
+        base: 2,
+        ominous: false,
+        patterns: Vec::new(),
+    };
+    let banner = state(
+        "standing_banner",
+        &[("ground_sign_direction", PropValue::Int(0))],
+    );
+    made.add([9, 0, 9], banner, Some(kind));
+    made.add([16, 0, 4], state("water", &[]), None);
+
+    let bbox = RenderBox::new(DIM, [0, 0, 0], [32, 32, 32]).unwrap();
+    let records = (&made.entities[..], &made.stands[..]);
+    let changed = compare(&packs, &made, &made, records, bbox);
+    assert!(changed > 20, "{changed}");
+}
+
+/// The rows of stands of the second town: with armor, and with dragon heads.
+#[test]
+fn stands_of_a_town_look_as_in_the_3d_scene() {
+    let Some(data) = std::env::var_os("CHUNKRAY_DATA").map(PathBuf::from) else {
+        eprintln!("CHUNKRAY_DATA is not set; skipping");
+        return;
+    };
+    let Some(packs) = packs() else { return };
+    let world = BedrockWorld::open(&data.join("big-town2")).unwrap();
+    for (min, max) in [
+        ([152, 70, 72], [176, 80, 88]),
+        ([0, 100, 348], [16, 108, 364]),
+        ([160, 66, 152], [176, 72, 168]),
+    ] {
+        let bbox = RenderBox::new(DIM, min, max).unwrap();
+        let area = BlockBox { min, max };
+        let found = world.block_entities(DIM, &area).values;
+        let near = BlockBox {
+            min: min.map(|v| v - 2),
+            max: max.map(|v| v + 2),
+        };
+        let stands = world.armor_stands(DIM, &near).values;
+        assert!(!stands.is_empty(), "{min:?}");
+        let changed = compare(&packs, &world, &world, (&found, &stands), bbox);
+        println!(
+            "{} stands, box {min:?} to {max:?}, {changed} cells",
+            stands.len()
+        );
+    }
+}
+
+#[test]
 fn test_blocks5_looks_as_in_the_3d_scene() {
     let Some(data) = std::env::var_os("CHUNKRAY_DATA").map(PathBuf::from) else {
         eprintln!("CHUNKRAY_DATA is not set; skipping");
@@ -394,7 +496,7 @@ fn test_blocks5_looks_as_in_the_3d_scene() {
     let low: [i32; 3] = std::array::from_fn(|a| found.iter().map(|e| e.pos[a]).min().unwrap() - 2);
     let high: [i32; 3] = std::array::from_fn(|a| found.iter().map(|e| e.pos[a]).max().unwrap() + 3);
     let bbox = RenderBox::new(DIM, low, high).unwrap();
-    let changed = compare(&packs, &world, &world, &found, bbox);
+    let changed = compare(&packs, &world, &world, (&found, &[]), bbox);
     println!(
         "{} block entities, box {low:?} to {high:?}, {changed} cells changed by details",
         found.len()

@@ -2286,7 +2286,7 @@ fn map_check_command(spec: &str, opts: &Options) -> Result<String, String> {
     // Without --biome each column takes its tint from the world's own biomes.
     let tint_colours = biome_tints.colours(opts.biome.as_deref().unwrap_or("plains"))?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
-    let source = &opened.view_source();
+    let source = &opened.view_source(stack);
     if opts.threads == Some(0) {
         return Err("--threads must be at least 1".to_string());
     }
@@ -2353,7 +2353,7 @@ fn iso_scan_command(spec: &str, opts: &Options) -> Result<String, String> {
         );
     }
     let job = isoscan::Job {
-        source: &opened.view_source(),
+        source: &opened.view_source(packs.stack()),
         stack: packs.stack(),
         biomes: biomes.as_ref().map(|b| b as &dyn BiomeSource),
         dim: opts.dim.unwrap_or(Dimension::Overworld),

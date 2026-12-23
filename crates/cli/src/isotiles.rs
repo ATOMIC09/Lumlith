@@ -205,7 +205,7 @@ fn view_of(
         Framing::Area(area) => {
             let biomes = opened.biomes();
             let job = Job {
-                source: &opened.view_source(),
+                source: &opened.view_source(packs.stack()),
                 stack: packs.stack(),
                 biomes: biomes.as_ref().map(|b| b as &dyn map::BiomeSource),
                 dim: request.dim,
@@ -412,7 +412,7 @@ fn compare(
 ) -> Result<(), String> {
     let biomes = opened.biomes();
     let job = Job {
-        source: &opened.view_source(),
+        source: &opened.view_source(packs.stack()),
         stack: packs.stack(),
         biomes: biomes.as_ref().map(|b| b as &dyn map::BiomeSource),
         dim: request.dim,
