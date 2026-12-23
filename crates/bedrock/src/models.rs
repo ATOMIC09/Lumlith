@@ -23,12 +23,14 @@
 mod banner;
 mod beacon;
 mod campfire;
+mod candle;
 mod chain;
 mod daylight;
 mod double_chest;
 mod end_portal_frame;
 mod fire;
 mod item_frame;
+mod openwork;
 mod sculk;
 mod shelf;
 mod signs;
@@ -90,6 +92,7 @@ const CROSS_PLANTS: &[&str] = &[
     "bush",
     "poppy",
     "dandelion",
+    "golden_dandelion",
     "yellow_flower",
     "red_flower",
     "oxeye_daisy",
@@ -116,6 +119,7 @@ const CROSS_PLANTS: &[&str] = &[
     "twisting_vines",
     "pale_hanging_moss",
     "pointed_dripstone",
+    "sulfur_spike",
     "amethyst_cluster",
     "mangrove_propagule",
     "spore_blossom",
@@ -304,7 +308,8 @@ pub fn rule_family(name: &str) -> Option<Family> {
         Family::Shelf
     } else if matches!(n, "frame" | "glow_frame") {
         Family::ItemFrame
-    } else if one_of(SPECIALS)
+    } else if openwork::handles(n)
+        || one_of(SPECIALS)
         || ends("candle")
         || (ends("_lantern") && n != "sea_lantern")
         || ends("lightning_rod")
@@ -428,6 +433,9 @@ fn build_plain(
         }
         Family::Special if matches!(name, "farmland" | "grass_path") => {
             shaped(family, shaped_model(resolve, name, family, state, ctx))
+        }
+        Family::Special if openwork::handles(name) => {
+            shaped(family, openwork::model(resolve, name, state))
         }
         Family::Slab => match upgrade_slab(state) {
             Some(slab) => shaped(family, slab_model(resolve, &slab)),
@@ -609,7 +617,7 @@ fn cube_opacity(name: &str) -> Opacity {
         || matches!(name, "tinted_glass" | "ice" | "slime" | "honey_block")
     {
         Opacity::Blend
-    } else if name == "mangrove_roots" {
+    } else if name == "mangrove_roots" || name.ends_with("copper_grate") {
         Opacity::Cutout
     } else {
         Opacity::Opaque
@@ -972,6 +980,30 @@ const OLD_SLAB4_TYPES: &[(&str, &str)] = &[
     ("cut_red_sandstone", "cut_red_sandstone_slab"),
 ];
 
+/// The types of `stone_block_slab2` and the material of the slab each one became.
+const OLD_SLAB2_TYPES: &[(&str, &str)] = &[
+    ("red_sandstone", "red_sandstone"),
+    ("purpur", "purpur"),
+    ("prismarine_rough", "prismarine"),
+    ("prismarine_dark", "dark_prismarine"),
+    ("prismarine_brick", "prismarine_brick"),
+    ("mossy_cobblestone", "mossy_cobblestone"),
+    ("smooth_sandstone", "smooth_sandstone"),
+    ("red_nether_brick", "red_nether_brick"),
+];
+
+/// The types of `stone_block_slab3`; each is also the material of the slab it became.
+const OLD_SLAB3_TYPES: &[&str] = &[
+    "end_stone_brick",
+    "smooth_red_sandstone",
+    "polished_andesite",
+    "andesite",
+    "diorite",
+    "polished_diorite",
+    "granite",
+    "polished_granite",
+];
+
 /// The state of a slab under its current name: the old `stone_block_slab` names become one name
 /// per material (keeping the other properties, dropping the type). Current names stay as they
 /// are; `None` for an old name with a type that has no new name.
@@ -990,6 +1022,18 @@ pub fn upgrade_slab(state: &BlockState) -> Option<BlockState> {
             };
             ("stone_slab_type", format!("minecraft:{kind}_{suffix}"))
         }
+        "stone_block_slab2" | "double_stone_block_slab2" => {
+            let kind = str_property(state, "stone_slab_type_2")?;
+            let (_, new) = OLD_SLAB2_TYPES.iter().find(|(k, _)| *k == kind)?;
+            ("stone_slab_type_2", old_slab_name(name, new))
+        }
+        "stone_block_slab3" | "double_stone_block_slab3" => {
+            let kind = str_property(state, "stone_slab_type_3")?;
+            if !OLD_SLAB3_TYPES.contains(&kind) {
+                return None;
+            }
+            ("stone_slab_type_3", old_slab_name(name, kind))
+        }
         "stone_block_slab4" => {
             let kind = str_property(state, "stone_slab_type_4")?;
             let (_, new) = OLD_SLAB4_TYPES.iter().find(|(k, _)| *k == kind)?;
@@ -1004,6 +1048,16 @@ pub fn upgrade_slab(state: &BlockState) -> Option<BlockState> {
         .cloned()
         .collect();
     Some(BlockState::new(new_name, properties))
+}
+
+/// The current name of the slab of `material` that the old name `old` held, single or double.
+fn old_slab_name(old: &str, material: &str) -> String {
+    let suffix = if old.starts_with("double_") {
+        "double_slab"
+    } else {
+        "slab"
+    };
+    format!("minecraft:{material}_{suffix}")
 }
 
 /// The faces of a box of a slab or stair, with the textures of `entry`.
@@ -2441,7 +2495,7 @@ fn plant_pick(name: &str, state: &BlockState, count: &dyn Fn(Face) -> usize) -> 
             0,
         ),
         "kelp" => Pick::new(Face::North, 0),
-        "pointed_dripstone" => {
+        "pointed_dripstone" | "sulfur_spike" => {
             let slot = match str_property(state, "dripstone_thickness") {
                 Some("tip") => Face::North,
                 Some("frustum") => Face::Down,
