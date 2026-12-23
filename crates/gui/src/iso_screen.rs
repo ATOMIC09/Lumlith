@@ -9,6 +9,7 @@ use project::{ISO_SAMPLES, IsoHit, IsoPlane, IsoTops};
 use world::Dimension;
 
 use crate::areas::Areas;
+use crate::column;
 use crate::iso_pick::{Ask, Picker};
 use crate::iso_worker::{IsoOf, IsoWorker};
 use crate::map_screen::{Progress, pixel_area, wheel_levels};
@@ -314,7 +315,7 @@ impl IsoScreen {
 
     /// Takes the place to show and the area's size, and lets the pointer move the view.
     /// Called before the side column, which may turn it.
-    pub fn input(&mut self, ui: &mut egui::Ui, area: Rect, bounds: [i32; 4]) {
+    pub fn input(&mut self, ui: &mut egui::Ui, area: Rect, bounds: [i32; 4], dim: Dimension) {
         let ctx = ui.ctx().clone();
         let ppp = ctx.pixels_per_point();
         let (size, _) = self.screen(ppp, area);
@@ -344,7 +345,7 @@ impl IsoScreen {
             }
         }
         let now = ctx.input(|i| i.time);
-        let around = plane_bounds(self.plane(), bounds);
+        let around = plane_bounds(self.plane(), bounds, column::range(dim));
         let Some(view) = &mut self.view else {
             return;
         };
@@ -399,6 +400,7 @@ impl IsoScreen {
         ui: &mut egui::Ui,
         areas: &Areas,
         bounds: [i32; 4],
+        dim: Dimension,
         drawn: &mut Vec<String>,
     ) {
         let ppp = ui.ctx().pixels_per_point();
@@ -433,7 +435,7 @@ impl IsoScreen {
                 z: hit.block[2],
             });
         let name = under.as_ref().and(self.name.clone());
-        let around = plane_bounds(self.plane(), bounds);
+        let around = plane_bounds(self.plane(), bounds, column::range(dim));
         let Some(view) = &mut self.view else {
             return;
         };
@@ -459,10 +461,15 @@ impl IsoScreen {
     }
 }
 
-/// The area of the plane that holds the ground of the block area `[x0, z0, x1, z1]`.
-fn plane_bounds(plane: IsoPlane, [x0, z0, x1, z1]: [i32; 4]) -> [i32; 4] {
-    let corners = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
-        .map(|(x, z)| plane.to_plane([f64::from(x), GROUND, f64::from(z)]));
+/// The area of the plane that holds all of the block area `[x0, z0, x1, z1]` between the
+/// lowest and the highest block, so that any block of the world can be put in the middle.
+fn plane_bounds(plane: IsoPlane, [x0, z0, x1, z1]: [i32; 4], (low, high): (i32, i32)) -> [i32; 4] {
+    let flat = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)];
+    // The highest block's top face is one above its height.
+    let corners: Vec<[f64; 2]> = [low, high + 1]
+        .into_iter()
+        .flat_map(|y| flat.map(|(x, z)| plane.to_plane([f64::from(x), f64::from(y), f64::from(z)])))
+        .collect();
     let least = [0, 1].map(|i| corners.iter().map(|c| c[i]).fold(f64::INFINITY, f64::min));
     let most = [0, 1].map(|i| {
         corners
