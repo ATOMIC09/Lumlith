@@ -396,6 +396,8 @@ Left out: maps on shelves. No test world has one, so there is nothing to check i
 | J3 | The lists of J1 for the isometric view | as J1 |
 | K1 | "Hide above" follows the pointer at 2 to 16 blocks per pixel | at most 50 ms per height (was 257 at 4) |
 | K2 | The window closes at once; only new icons are written, while the program runs (decision 219) | window gone within 0.2 s of the close request |
+| J1c | Lamp lists filled from neighbours and with rays by need (decision 235, prompt `out/prompts/j1c.md`) | rms at most 0.042 at night, 0.043 by day at 64 samples; lists of the big box in 0.6 s |
+| K2b | The program ends once its files are written (decision 237, prompt `out/prompts/k2b.md`) | ended within 2 s under full load |
 | K3 | Workers wait for the card without holding the window (decision 224), after J1 | a present while a worker waits for a long job takes no longer than without it |
 | I6 | Armor stands: trims, mob and dragon heads, held items (prompt `out/prompts/i6.md`) | the stands of big-town2, in all three views |
 | S1 | Sky by the time of day: zenith and horizon colours, the glow around a low sun, stars and the moon at night; the same in quick light and path tracing, in Preview and renders | beside game screenshots at noon, sunset and night; no slower |
