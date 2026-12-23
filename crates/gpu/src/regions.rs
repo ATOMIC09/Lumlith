@@ -56,6 +56,9 @@ struct Held {
     runs: Vec<(u32, u32)>,
     top: i32,
     lamps: Vec<Lamp>,
+    /// A bit per place around (as [`neighbours`] counts them, from this region) whose border
+    /// lists its lamps are in.
+    reach: u16,
 }
 
 /// What a region scene holds.
@@ -110,8 +113,9 @@ pub struct RegionScene {
     places: u32,
     /// The block of the lamp place table.
     lamp_places: u32,
-    /// Per place with emitter lists, its block and length.
-    lamp_blocks: BTreeMap<[i32; 2], (u32, u32)>,
+    /// Per place with emitter lists, its block, its length and the regions around it was built
+    /// from (a bit each, as [`neighbours`] counts them).
+    lamp_blocks: BTreeMap<[i32; 2], (u32, u32, u16)>,
     lamps_longest: Duration,
     /// Aimed emitter rays on (the default).
     aimed: bool,
@@ -269,7 +273,12 @@ impl RegionScene {
         }
         self.words.write(block, &words);
         self.pool.write(&runs, &region.bricks);
+        let reach = neighbours().enumerate().filter(|&(_, d)| {
+            let from_there = [-d[0], -d[1]];
+            region.lamps.iter().any(|l| reaches(l, from_there))
+        });
         let held = Held {
+            reach: reach.fold(0, |mask, (i, _)| mask | 1 << i),
             block,
             len,
             runs,
@@ -277,7 +286,7 @@ impl RegionScene {
             lamps: region.lamps.clone(),
         };
         self.held.insert(pos, held);
-        if let Err(e) = self.relight(pos, &region.lamps) {
+        if let Err(e) = self.relight(pos) {
             self.remove(pos);
             return Err(e);
         }
@@ -293,7 +302,7 @@ impl RegionScene {
         self.words.free(held.block, held.len);
         self.pool.free(&held.runs);
         // Without room for new lists the places around keep none: only the noise is higher there.
-        let _ = self.relight(pos, &held.lamps);
+        let _ = self.relight(pos);
         self.commit();
         true
     }
@@ -303,38 +312,59 @@ impl RegionScene {
         self.aimed = on;
     }
 
-    /// Builds again the border lists that the region at `pos` with `lamps` changes by coming or
-    /// going: its own place, and the places around that its emitters reach.
-    fn relight(&mut self, pos: [i32; 2], lamps: &[Lamp]) -> Result<(), String> {
+    /// Builds again the border lists that the region at `pos` changes by coming or going.
+    fn relight(&mut self, pos: [i32; 2]) -> Result<(), String> {
         let started = Instant::now();
-        let bricks_y = self.bricks_y;
         let mut result = Ok(());
         for d in neighbours() {
-            let at = [pos[0] + d[0], pos[1] + d[1]];
-            if d != [0, 0] && !lamps.iter().any(|l| reaches(l, [-d[0], -d[1]])) {
-                continue;
-            }
-            if let Some((block, len)) = self.lamp_blocks.remove(&at) {
-                self.words.free(block, len);
-            }
-            let around = neighbours().filter_map(|d| {
-                let held = self.held.get(&[at[0] + d[0], at[1] + d[1]])?;
-                Some((d, held.lamps.as_slice()))
-            });
-            let Some(words) = border_block(bricks_y, around) else {
-                continue;
-            };
-            let len = words.len() as u32;
-            match self.words.alloc(len) {
-                Ok(block) => {
-                    self.words.write(block, &words);
-                    self.lamp_blocks.insert(at, (block, len));
-                }
-                Err(e) => result = Err(e),
-            }
+            result = result.and(self.refresh_lamps([pos[0] + d[0], pos[1] + d[1]]));
         }
         self.lamps_longest = self.lamps_longest.max(started.elapsed());
         result
+    }
+
+    /// The regions around the place `at` (and its own) whose lamps its border lists take: those
+    /// held and shown with a lamp near enough.
+    fn lamp_sources(&self, at: [i32; 2]) -> u16 {
+        let mut mask = 0;
+        for (i, d) in neighbours().enumerate() {
+            let from = [at[0] + d[0], at[1] + d[1]];
+            // `reach` counts from the region, from which the place lies the other way: bit 8 - i.
+            let near = self
+                .held
+                .get(&from)
+                .is_some_and(|h| h.reach >> (8 - i) & 1 == 1);
+            if near && self.is_shown(&from) {
+                mask |= 1 << i;
+            }
+        }
+        mask
+    }
+
+    /// Builds the border lists of the place `at` again if other regions count for them now.
+    fn refresh_lamps(&mut self, at: [i32; 2]) -> Result<(), String> {
+        let sources = self.lamp_sources(at);
+        if sources == self.lamp_blocks.get(&at).map_or(0, |b| b.2) {
+            return Ok(());
+        }
+        if let Some((block, len, _)) = self.lamp_blocks.remove(&at) {
+            self.words.free(block, len);
+        }
+        let around = neighbours().enumerate().filter_map(|(i, d)| {
+            let held = self.held.get(&[at[0] + d[0], at[1] + d[1]])?;
+            (sources >> i & 1 == 1).then_some((d, held.lamps.as_slice()))
+        });
+        if let Some(words) = border_block(self.bricks_y, around) {
+            let len = words.len() as u32;
+            let block = self.words.alloc(len)?;
+            self.words.write(block, &words);
+            self.lamp_blocks.insert(at, (block, len, sources));
+        }
+        Ok(())
+    }
+
+    fn is_shown(&self, pos: &[i32; 2]) -> bool {
+        self.shown.as_ref().is_none_or(|s| s.contains(pos))
     }
 
     /// Moves the table's corner to the region `origin` (x, z). The 32 x 32 regions from there are
@@ -349,7 +379,26 @@ impl RegionScene {
     pub fn show(&mut self, origin: [i32; 2], shown: &[[i32; 2]]) {
         self.origin = origin;
         self.shown = Some(shown.iter().copied().collect());
+        // Lamps of regions that are not shown must not light the shown ones.
+        let started = Instant::now();
+        for &pos in shown {
+            // Without room a place keeps no lists: only the noise is higher there.
+            let _ = self.refresh_lamps(pos);
+        }
+        self.lamps_longest = self.lamps_longest.max(started.elapsed());
         self.commit();
+    }
+
+    /// True when a region rays meet has lamps, so that a picture does not depend on the others.
+    fn shown_lamps(&self) -> bool {
+        self.held
+            .iter()
+            .any(|(pos, h)| self.is_shown(pos) && !h.lamps.is_empty())
+    }
+
+    /// Builds the pipeline of quick light now, so that the first draw does not wait for it.
+    pub fn prepare_quick(&self) -> Result<(), String> {
+        private::Sealed::quick_pipeline(self).map(|_| ())
     }
 
     /// Never makes the word buffer larger than `bytes` bytes (or what it has already).
@@ -414,8 +463,7 @@ impl RegionScene {
 
     /// Writes the place table and the header.
     fn commit(&mut self) {
-        let shown = |pos| self.shown.as_ref().is_none_or(|s| s.contains(pos));
-        let held = self.held.iter().filter(|h| shown(h.0));
+        let held = self.held.iter().filter(|h| self.is_shown(h.0));
         let blocks = held.map(|(&pos, h)| (pos, h.block)).collect();
         let t = table(self.origin, &blocks);
         self.words.write(self.places, &t.places);
@@ -458,7 +506,7 @@ impl private::Sealed for RegionScene {
             words: &self.words.buffer,
             pages: &self.pool.pages,
             atlas: &self.atlas.view,
-            aims: self.aimed && self.held.values().any(|h| !h.lamps.is_empty()),
+            aims: self.aimed && self.shown_lamps(),
             view: &self.view_pipelines,
         }
     }

@@ -12,8 +12,12 @@ fn draw_quick(
     image: &mut gpu::ViewImage,
     scene: &gpu::RegionScene,
     camera: &gpu::CameraParams,
+    light: &trace::PathSettings,
 ) -> Result<(), String> {
-    image.draw_albedo(scene, camera).map(|_| ())
+    image.draw_quick(scene, camera, light)?;
+    // Many tiles keep their images; their memory is counted without these.
+    image.release_quick();
+    Ok(())
 }
 
 impl IsoTiles {
@@ -72,7 +76,6 @@ impl IsoTiles {
         let camera = self.plane.tile_camera(key, f64::from(top));
         let camera = gpu::CameraParams::on_plane(&camera, self.scene.scene.corner(), top)
             .map_err(Error::Other)?;
-        let generation = self.scene.generation;
         let (light, samples, scene) = (self.light, self.samples, &self.scene.scene);
         let Some(e) = self.entries.get_mut(&key) else {
             return Ok(());
@@ -80,7 +83,7 @@ impl IsoTiles {
         if e.state == State::Waiting {
             let side = TILE_PIXELS as u32;
             let mut image = gpu::ViewImage::new(scene, [side; 2]).map_err(Error::Other)?;
-            draw_quick(&mut image, scene, &camera).map_err(Error::Other)?;
+            draw_quick(&mut image, scene, &camera, &light).map_err(Error::Other)?;
             e.image = Some(image);
             e.state = if samples == 0 {
                 State::Finished
@@ -90,18 +93,16 @@ impl IsoTiles {
             e.changed = true;
             self.stats.quick += 1;
         } else {
-            let (session, bound) = match &mut e.session {
-                Some(s) => s,
+            let session = match &mut e.session {
+                Some(session) => session,
                 none => {
                     let session = gpu::PathSession::new(scene, &camera, &light, iso_tile_seed(key))
                         .map_err(Error::Other)?;
-                    none.insert((session, generation))
+                    none.insert(session)
                 }
             };
-            if *bound != generation {
-                session.rebind(scene);
-                *bound = generation;
-            }
+            // Regions that came since, or the lamp lists of `show`, may have moved the buffers.
+            session.rebind(scene);
             let until = if e.samples < FIRST_SAMPLES {
                 FIRST_SAMPLES.min(samples)
             } else {
@@ -126,7 +127,7 @@ impl IsoTiles {
         let Some(e) = self.entries.get_mut(&key) else {
             return Ok(());
         };
-        let Some((session, _)) = &e.session else {
+        let Some(session) = &e.session else {
             return Ok(());
         };
         let full = session.samples() >= samples;
@@ -185,6 +186,7 @@ impl IsoTiles {
                 }
             }
         }
+        let sky = self.sky();
         let scene = &self.scene.scene;
         let Some(e) = self.entries.get_mut(&key) else {
             return Ok(());
@@ -204,6 +206,9 @@ impl IsoTiles {
         if empty == [true; 4] {
             e.state = State::Empty;
             return Ok(());
+        }
+        for (at, _) in empty.iter().enumerate().filter(|p| *p.1) {
+            crate::iso_far::fill_quarter(&mut e.rgba, at, sky);
         }
         if e.image.is_none() {
             let side = TILE_PIXELS as u32;

@@ -356,6 +356,12 @@ impl ViewImage {
         submit_and_wait(&self.device, &self.queue, encoder)
     }
 
+    /// Frees the buffers of quick light, for an image that keeps its picture; the next quick draw
+    /// makes them again.
+    pub fn release_quick(&mut self) {
+        self.quick = None;
+    }
+
     /// Puts the byte steps of `tone` on the card, if they are not there.
     fn write_steps(&mut self, tone: trace::Tone) {
         if self.tone != Some(tone) {

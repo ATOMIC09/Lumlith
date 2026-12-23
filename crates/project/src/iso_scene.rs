@@ -60,8 +60,6 @@ pub(crate) struct IsoScene {
     /// The regions held.
     held: HashMap<RegionPos, Known>,
     pub known: HashMap<RegionPos, Known>,
-    /// Goes up whenever the scene's buffers may have changed.
-    pub generation: u64,
     bricks: u64,
     words: u64,
     pub added: u64,
@@ -78,7 +76,6 @@ impl IsoScene {
             limits,
             held: HashMap::new(),
             known: HashMap::new(),
-            generation: 0,
             bricks: 0,
             words: 0,
             added: 0,
@@ -119,7 +116,6 @@ impl IsoScene {
         // Models come in the order they were made, so they are added in any case.
         if !prepared.images.is_empty() || !prepared.models.models.is_empty() {
             self.scene.add_models(&prepared.models, &prepared.images)?;
-            self.generation += 1;
         }
         let region = &prepared.region;
         let [x, z] = region.pos();
@@ -146,7 +142,6 @@ impl IsoScene {
                 (self.bricks, self.words) = (bricks, words);
                 self.held.insert(pos, new);
                 self.added += 1;
-                self.generation += 1;
                 return Ok(true);
             }
             let held = self.held.keys().map(|&p| (rank(p), p.x, p.z));
@@ -163,7 +158,6 @@ impl IsoScene {
             self.bricks -= held.bricks;
             self.words -= held.words;
             self.removed += 1;
-            self.generation += 1;
         }
     }
 }

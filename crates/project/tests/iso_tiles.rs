@@ -214,7 +214,12 @@ fn a_far_tile_is_made_of_four() {
         let wanted = four(16, 1);
         finish(tiles, &wanted);
         let drawn = bytes(tiles, &wanted);
-        assert!(drawn.iter().flatten().any(|t| t.iter().any(|&b| b != 0)));
+        // The world is far smaller than the four tiles: the rest is sky, opaque.
+        let [r, g, b] = tiles.sky();
+        let sky = [r, g, b, 255];
+        let pixels = || drawn.iter().flatten().flat_map(|t| t.chunks(4));
+        assert!(pixels().all(|p| p[3] == 255));
+        assert!(pixels().any(|p| p == sky) && pixels().any(|p| p != sky));
     });
 }
 
@@ -250,8 +255,13 @@ fn a_town_tile_does_not_depend_on_what_was_loaded_before() {
     let at = |p: f64| (p / 512.0).floor() as i32;
     let wanted = [key(1, 1, at(u), at(v)), key(1, 1, at(u) + 1, at(v))];
     let elsewhere = [key(1, 1, at(u), at(v) + 2)];
-    let off = order_matters(&setup, &gpu, &town, &wanted, &elsewhere);
-    assert!(off < 100, "{off} pixels differ");
+    // At night too: the lamps of regions held for other tiles must not count.
+    for time in [9000.0, 18000.0] {
+        let mut lit = town.clone();
+        lit.light.sun = trace::sun_at_time(time);
+        let off = order_matters(&setup, &gpu, &lit, &wanted, &elsewhere);
+        assert!(off < 100, "time {time}: {off} pixels differ");
+    }
 
     // Ending in the middle of the scans does not wait for them.
     let cold = IsoSettings {

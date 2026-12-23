@@ -61,6 +61,19 @@ pub(crate) fn shrink_into(into: &mut [u8], at: usize, child: &[u8]) {
     }
 }
 
+/// Fills the quarter `at` (0 to 3, row by row) of the tile `into` (RGBA) with an opaque colour.
+pub(crate) fn fill_quarter(into: &mut [u8], at: usize, [r, g, b]: [u8; 3]) {
+    let side = TILE_PIXELS;
+    let half = side / 2;
+    let (left, top) = (at % 2 * half, at / 2 * half);
+    for y in top..top + half {
+        let row = &mut into[(y * side + left) * 4..][..half * 4];
+        for pixel in row.chunks_mut(4) {
+            pixel.copy_from_slice(&[r, g, b, 255]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

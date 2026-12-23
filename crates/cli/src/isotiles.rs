@@ -64,8 +64,17 @@ fn keys(view: View, level: MapLevel) -> Vec<TileKey> {
     keys
 }
 
-/// The finished tiles by key: their bytes, or `None` for an empty or too large one.
-type Tiles = HashMap<TileKey, Option<Vec<u8>>>;
+/// What a finished tile gave.
+enum Done {
+    /// Its RGBA bytes.
+    Picture(Vec<u8>),
+    /// No region shows in it: all sky.
+    Empty,
+    TooLarge,
+}
+
+/// The finished tiles by key.
+type Tiles = HashMap<TileKey, Done>;
 
 /// When the tiles of one view came, in seconds, and what the steps took.
 #[derive(Default)]
@@ -112,7 +121,7 @@ fn make(tiles: &mut IsoTiles, wanted: &[TileKey], done: &mut Tiles) -> Result<Ti
             IsoTile::Finished(_) => {
                 match tiles.read_tile(key) {
                     Ok(rgba) => {
-                        done.insert(key, rgba);
+                        done.insert(key, rgba.map_or(Done::Empty, Done::Picture));
                     }
                     Err(e) => failed = Some(e.to_string()),
                 }
@@ -121,7 +130,7 @@ fn make(tiles: &mut IsoTiles, wanted: &[TileKey], done: &mut Tiles) -> Result<Ti
             }
             IsoTile::TooLarge => {
                 times.too_large += 1;
-                done.insert(key, None);
+                done.insert(key, Done::TooLarge);
                 false
             }
             _ => true,
@@ -134,14 +143,17 @@ fn make(tiles: &mut IsoTiles, wanted: &[TileKey], done: &mut Tiles) -> Result<Ti
     Ok(times)
 }
 
-/// The tiles of the view joined; black where a tile has nothing.
-fn join(view: View, level: MapLevel, done: &Tiles) -> Image {
+/// The tiles of the view joined: `sky` where a tile is empty, black where it is missing.
+fn join(view: View, level: MapLevel, done: &Tiles, sky: [u8; 3]) -> Image {
     let [width, height] = view.size;
     let mut rgb = vec![0; width as usize * height as usize * 3];
     let side = TILE_PIXELS as i64;
     for key in keys(view, level) {
-        let Some(Some(rgba)) = done.get(&key) else {
-            continue;
+        let tile = done.get(&key);
+        let rgba = match tile {
+            Some(Done::Picture(rgba)) => Some(rgba),
+            Some(Done::Empty) => None,
+            _ => continue,
         };
         let left = i64::from(key.x) * side - view.edge[0];
         let top = i64::from(key.z) * side - view.edge[1];
@@ -149,7 +161,8 @@ fn join(view: View, level: MapLevel, done: &Tiles) -> Image {
             for i in (-left).max(0)..(i64::from(width) - left).min(side) {
                 let from = ((j * side + i) * 4) as usize;
                 let to = (((j + top) * i64::from(width) + i + left) * 3) as usize;
-                rgb[to..to + 3].copy_from_slice(&rgba[from..from + 3]);
+                let pixel = rgba.map_or(&sky[..], |c| &c[from..from + 3]);
+                rgb[to..to + 3].copy_from_slice(pixel);
             }
         }
     }
@@ -234,9 +247,11 @@ pub fn run(
     let mut text = String::new();
     writeln!(
         text,
-        "image {}x{}  yaw {}  pixels_per_block {ppb}  samples {}  tiles {}  budget_MB {}",
+        "image {}x{}  plane_edge {} {}  yaw {}  pixels_per_block {ppb}  samples {}  tiles {}  budget_MB {}",
         view.size[0],
         view.size[1],
+        view.edge[0],
+        view.edge[1],
         request.yaw,
         request.samples,
         wanted.len(),
@@ -246,7 +261,9 @@ pub fn run(
 
     let mut dropped = Duration::ZERO;
     let started = Instant::now();
+    let mut sky = [0; 3];
     with_iso_tiles(opened, packs, biome_tints, &device, &settings, |tiles| {
+        sky = tiles.sky();
         let times = make(tiles, &wanted, &mut done)?;
         let s = tiles.stats();
         let secs = |t: Option<f64>| t.map_or("-".to_string(), |t| format!("{t:.3}"));
@@ -271,7 +288,7 @@ pub fn run(
             times.too_large
         )
         .unwrap();
-        write_png(request, &join(view, level, &done))?;
+        write_png(request, &join(view, level, &done, sky))?;
 
         if let Some(by) = tiled.pan {
             let mut moved = view;
@@ -312,6 +329,7 @@ pub fn run(
             view,
             level,
             &done,
+            sky,
         )?;
     }
     writeln!(text, "written {}", request.out.display()).unwrap();
@@ -362,6 +380,7 @@ fn compare(
     view: View,
     level: MapLevel,
     done: &Tiles,
+    sky: [u8; 3],
 ) -> Result<(), String> {
     let biomes = opened.biomes();
     let job = Job {
@@ -419,7 +438,7 @@ fn compare(
         let camera = plane.tile_camera(key, f64::from(top));
         let params = gpu::CameraParams::on_plane(&camera, scene.corner(), top)?;
         if request.samples == 0 {
-            return Ok(gpu::render_albedo(scene, &params)?.rgb);
+            return gpu::render_quick(scene, &params, &path);
         }
         let settings = trace::Settings {
             samples: request.samples,
@@ -436,9 +455,15 @@ fn compare(
     // pictures differ.
     let (mut found, mut rounding) = (Count::default(), Count::default());
     let mut again = Tiles::new();
+    let mut drawn = 0;
     for &key in &wanted {
-        let Some(Some(rgba)) = done.get(&key) else {
-            continue;
+        let rgba = match done.get(&key) {
+            Some(Done::Picture(rgba)) => rgba,
+            Some(Done::Empty) => {
+                again.insert(key, Done::Empty);
+                continue;
+            }
+            _ => continue,
         };
         scene.set_origin(origin);
         let rgb = draw(&scene, key, top)?;
@@ -450,13 +475,14 @@ fn compare(
             .chunks(3)
             .flat_map(|c| [c[0], c[1], c[2], 255])
             .collect();
-        again.insert(key, Some(rgba_again));
+        again.insert(key, Done::Picture(rgba_again));
+        drawn += 1;
     }
     writeln!(
         text,
         "compare  regions {}  tiles {}  pixels {}  different {}  over8 {}  max_diff {}",
         at.len(),
-        again.len(),
+        drawn,
         found.pixels,
         found.different,
         found.over8,
@@ -475,6 +501,6 @@ fn compare(
         .unwrap_or_default()
         .to_string_lossy();
     let path = request.out.with_file_name(format!("{stem}-ref.png"));
-    trace::write_png(&path, &join(view, level, &again))?;
+    trace::write_png(&path, &join(view, level, &again, sky))?;
     Ok(())
 }

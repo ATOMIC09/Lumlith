@@ -13,7 +13,7 @@ mod draw;
 mod plan;
 
 use crate::iso_loader::{LoadJob, Loader};
-use crate::iso_plane::IsoPlane;
+use crate::iso_plane::{ISO_PITCH, IsoPlane};
 use crate::iso_scene::IsoScene;
 use crate::{Error, OpenWorld, Packs, other};
 
@@ -130,8 +130,8 @@ impl State {
 struct Entry {
     state: State,
     image: Option<gpu::ViewImage>,
-    /// The sums of a tile being sampled, and the scene's generation they are bound to.
-    session: Option<(gpu::PathSession, u64)>,
+    /// The sums of a tile being sampled.
+    session: Option<gpu::PathSession>,
     samples: u32,
     /// For a far tile: how far each of its four parts is in `rgba`, and their samples.
     seen: [u8; 4],
@@ -191,7 +191,8 @@ pub fn with_iso_tiles<R>(
     existing.dedup();
 
     let scene = IsoScene::new(gpu, heights, settings.budget).map_err(Error::Other)?;
-    // Both pipelines take a moment to build; no step should wait for that.
+    // The pipelines take a moment to build; no step should wait for that.
+    scene.scene.prepare_quick().map_err(Error::Other)?;
     scene.scene.prepare_path().map_err(Error::Other)?;
     gpu::ViewImage::new(&scene.scene, [1, 1]).map_err(Error::Other)?;
 
@@ -224,6 +225,16 @@ pub fn with_iso_tiles<R>(
     }))
 }
 
+/// The byte of the seen sky along the view's rays, which all look down at [`ISO_PITCH`].
+fn sky_byte(light: &trace::PathSettings) -> [u8; 3] {
+    let [x, y, z] = light.sun;
+    let day = trace::day_factor(y / (x * x + y * y + z * z).sqrt());
+    let seen = trace::sky_radiance(-ISO_PITCH.to_radians().sin()).map(|c| c * day);
+    // The settings were checked when the tiles drew with them; black for a broken one.
+    trace::finish_path(1, 1, &seen, 1, light)
+        .map_or([0; 3], |out| std::array::from_fn(|k| out.image.rgb[k]))
+}
+
 /// The seed of a tile's samples, so that the noise does not repeat from tile to tile.
 pub fn iso_tile_seed(key: TileKey) -> u64 {
     let parts = [
@@ -251,6 +262,13 @@ impl IsoTiles {
     pub fn set_light(&mut self, light: trace::PathSettings) {
         self.light = light;
         self.entries.clear();
+    }
+
+    /// The sRGB colour of the sky where nothing is hit, in the light at hand: the byte the path
+    /// tracer shows there, the same for every pixel as the rays are parallel. An empty tile is all
+    /// of this colour.
+    pub fn sky(&self) -> [u8; 3] {
+        sky_byte(&self.light)
     }
 
     /// The plane the tiles lie in.
