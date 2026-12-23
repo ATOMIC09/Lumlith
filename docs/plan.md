@@ -386,3 +386,13 @@ The user's remarks and their causes are in `handoff.md`.
 | I5 | Sign text goes on in the next line where it is wider than the sign, as decision 214 says, instead of being cut off. Built first | the same line breaks as in the game on the eight hanging and thirteen wall signs the user photographed in big-town2 |
 
 Left out: maps on shelves. No test world has one, so there is nothing to check it against; it waits for a game screenshot.
+
+## Beside it: J, K and L (started 2026-12-23, decision 215)
+
+| Task | What | Acceptance |
+| --- | --- | --- |
+| J1 | Aimed rays only at lamps that reach the place (decision 216) | town view at 64 samples: rms at most 0.030 (was 0.069 at night, 0.070 by day), mean within 0.5%, not slower |
+| J2 | A noise filter over what is left, with what each pixel shows (colour, direction, distance) as its guide; designed after J1 | set after J1 |
+| J3 | The lists of J1 for the isometric view | as J1 |
+| K1 | "Hide above" follows the pointer at 2 to 16 blocks per pixel | at most 50 ms per height (was 257 at 4) |
+| L | First release: readme, version, icon, licence list, zip | asked first |
