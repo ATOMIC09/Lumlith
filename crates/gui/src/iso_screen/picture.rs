@@ -92,22 +92,12 @@ fn read(gpu: &gpu::Gpu, image: &gpu::SharedImage) -> Result<Vec<u8>, String> {
         },
         texture.size(),
     );
-    let submission = gpu.queue.submit([encoder.finish()]);
+    gpu.queue.submit([encoder.finish()]);
     let (send, mapped) = std::sync::mpsc::channel();
     buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
         let _ = send.send(r);
     });
-    // Its own submission: the window and the worker keep the queue busy.
-    gpu.device
-        .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: None,
-        })
-        .map_err(|e| format!("GPU wait failed: {e}"))?;
-    mapped
-        .recv()
-        .map_err(|_| "the read-back callback never ran".to_string())?
-        .map_err(|e| format!("cannot map the read-back buffer: {e}"))?;
+    gpu::wait_mapped(&gpu.device, &mapped)?;
     let bytes = buffer
         .slice(..)
         .get_mapped_range()

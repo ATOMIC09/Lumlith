@@ -1000,9 +1000,7 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
                 },
                 &group,
             );
-            device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .map_err(|e| format!("GPU wait failed: {e}"))?;
+            crate::wait::wait(device, &gpu.queue)?;
             draw += started.elapsed();
         }
         let started = Instant::now();
@@ -1021,12 +1019,7 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
             .map_async(wgpu::MapMode::Read, move |r| {
                 let _ = tx.send(r);
             });
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| format!("GPU wait failed: {e}"))?;
-        rx.recv()
-            .map_err(|_| "the read-back callback never ran".to_string())?
-            .map_err(|e| format!("cannot map the read-back buffer: {e}"))?;
+        crate::wait::wait_mapped(device, &rx)?;
         {
             let view = readback
                 .slice(..bytes)

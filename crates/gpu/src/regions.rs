@@ -468,10 +468,7 @@ impl RegionScene {
     /// Waits until the uploads so far are done.
     pub fn wait(&self) -> Result<(), String> {
         self.queue.submit([]);
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| format!("GPU wait failed: {e}"))?;
-        Ok(())
+        crate::wait::wait(&self.device, &self.queue)
     }
 
     /// What the scene holds now.

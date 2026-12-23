@@ -284,14 +284,9 @@ impl PathSession {
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.dispatch_workgroups(width.div_ceil(8), (end - first).div_ceil(STRIP), 1);
         }
-        let submission = self.queue.submit([encoder.finish()]);
-        // Its own submission: another thread may keep the queue busy.
-        self.device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: None,
-            })
-            .map_err(|e| format!("GPU wait failed: {e}"))?;
+        self.queue.submit([encoder.finish()]);
+        // Right after the submission: another thread may keep the queue busy.
+        crate::wait::wait(&self.device, &self.queue)?;
         let seconds = started.elapsed().as_secs_f64();
 
         let batch = PathBatch {
@@ -400,21 +395,13 @@ impl PathSession {
                 label: Some("path readback"),
             });
             encoder.copy_buffer_to_buffer(buffer, at, &back, 0, length);
-            let submission = self.queue.submit([encoder.finish()]);
+            self.queue.submit([encoder.finish()]);
             let (tx, rx) = std::sync::mpsc::channel();
             back.slice(..length)
                 .map_async(wgpu::MapMode::Read, move |r| {
                     let _ = tx.send(r);
                 });
-            device
-                .poll(wgpu::PollType::Wait {
-                    submission_index: Some(submission),
-                    timeout: None,
-                })
-                .map_err(|e| format!("GPU wait failed: {e}"))?;
-            rx.recv()
-                .map_err(|_| "the read-back callback never ran".to_string())?
-                .map_err(|e| format!("cannot map the read-back buffer: {e}"))?;
+            crate::wait::wait_mapped(device, &rx)?;
             *longest = longest.max(started.elapsed().as_secs_f64());
             let view = back
                 .slice(..length)
