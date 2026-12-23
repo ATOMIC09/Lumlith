@@ -36,6 +36,8 @@ const MAX_SURFACES: u32 = 256u;
 // `MAX_PARTIAL` in walk.rs.
 const MAX_PARTIAL: u32 = 16u;
 const NO_PART: u32 = 0xffffffffu;
+// In a model's part count word: group records follow its parts (`GROUPED` in pack.rs).
+const GROUPED: u32 = 0x80000000u;
 
 // Where the shared tables are, and the scene's upper bounds in cells and bricks; set by
 // `init_tables`.
@@ -240,15 +242,49 @@ fn within(v: f32) -> bool {
     return v >= -LIQUID_SLACK && v <= 16.0 + LIQUID_SLACK;
 }
 
-// `nearest`: the nearest surface of the model with parts `first` to `first + count`, strictly
-// after (`after_t`, `after_i`) and within the segment of `length`.
-fn nearest(first: u32, count: u32, o: vec3<f32>, d: vec3<f32>, length: f32, after_t: f32, after_i: u32, skip_part: u32) -> Candidate {
+// `meets_box`, for the box of the group record at word `group`; `inv` is one over the direction.
+fn meets_box(group: u32, o: vec3<f32>, inv: vec3<f32>, far: f32) -> bool {
+    let a = (pv(group, 9u) - o) * inv;
+    let b = (pv(group, 12u) - o) * inv;
+    let lo = min(a, b);
+    let hi = max(a, b);
+    return max(max(lo.x, lo.y), max(lo.z, -SEGMENT_SLACK)) <= min(min(hi.x, hi.y), min(hi.z, far));
+}
+
+// `nearest`: the nearest surface of the model whose parts start at `first` and whose part count
+// word is `word`, strictly after (`after_t`, `after_i`) and within the segment of `length`.
+fn nearest(first: u32, word: u32, o: vec3<f32>, d: vec3<f32>, length: f32, after_t: f32, after_i: u32, skip_part: u32) -> Candidate {
     var best = Candidate(false, 0.0, 0u, 0u, 0u, -1, vec2<f32>(0.0), vec3<f32>(0.0));
     g_after_t = after_t;
     g_after_i = after_i;
     g_length = length;
+    let count = word & ~GROUPED;
+    // Only for the group boxes; a direction of 0 along an axis is taken as a tiny one.
+    var inv = vec3<f32>(0.0);
+    // The first part of the next group (never reached without groups) and that group's record.
+    var next = count;
+    var group = o_parts + (first + count) * PART_WORDS;
+    if (word & GROUPED) != 0u {
+        inv = select(1.0 / d, vec3<f32>(1e9), abs(d) < vec3<f32>(1e-9));
+        next = 0u;
+    }
+    // A skipped group only raises `pi` (`max`), so the loop still ends.
     // Ends: `pi` counts up to `count`, the model's part count from our tables; `continue` still steps it.
     for (var pi = 0u; pi < count; pi++) {
+        if pi == next {
+            next += words[group + 1u];
+            // Nothing behind the best surface so far can take its place.
+            var far = length + SEGMENT_SLACK;
+            if best.found {
+                far = best.t;
+            }
+            let hit = meets_box(group, o, inv, far);
+            group += PART_WORDS;
+            if !hit {
+                pi = max(next, pi + 1u) - 1u;
+                continue;
+            }
+        }
         if pi == skip_part { continue; }
         let part = o_parts + (first + pi) * PART_WORDS;
         let base = pi * 6u;
@@ -472,7 +508,7 @@ fn same_across(id: u32, part: u32, face: u32, pmin: vec3<f32>, pmax: vec3<f32>, 
     let first = words[o_models + 2u * (nid - 1u)];
     let count = words[o_models + 2u * (nid - 1u) + 1u];
     // Ends: `i` counts up to `count`, the model's part count from our tables; `continue` still steps it.
-    for (var i = 0u; i < count; i++) {
+    for (var i = 0u; i < (count & ~GROUPED); i++) {
         let p = o_parts + (first + i) * PART_WORDS;
         if words[p + 2u] != medium { continue; }
         let shape = words[p];

@@ -27,7 +27,9 @@
 //! 1 top grid (grid x * y * z words, x fastest, then z, then y)
 //!     0 empty; bit 31 set: uniform brick, scene id in the low 16 bits; else stored brick + 1
 //! 2 models (2 words per model; entry i is scene id i + 1)
-//!     0 first part (index into the part table)   1 part count
+//!     0 first part (index into the part table)
+//!     1 part count; bit 31 set: the parts are grouped, and the group records follow the model's
+//!       last part in the part table
 //! 3 parts (21 words per part)
 //!     0      shape: 0 box, 1 quad, 2 liquid
 //!     1      opacity: 0 opaque, 1 cutout, 2 blend
@@ -45,6 +47,10 @@
 //!              quad:   9..21 the four corners, 3 words each
 //!              liquid: 9..13 heights (north-west, north-east, south-east, south-west),
 //!                      13 flow present (0 or 1), 14..16 flow (x, z), the rest 0
+//!     A group record takes a part's place in the table (no part number counts it):
+//!     0      3     1 how many parts the group holds     9..12 min, 12..15 max of the box around
+//!     them (f32, 1/16 block, padded); the rest is not read. The groups cover the model's parts in
+//!     their order, so their counts add up to its part count.
 //! 4 faces (12 words per face)
 //!     0..4   texture place in the atlas: x, y, w, h in pixels; x = 0xFFFFFFFF (and y, w, h 0)
 //!            for a face with no texture (drawn magenta)
@@ -93,10 +99,14 @@ use blocks::{Face, Medium, ModelId, Opacity, Registry, Rgb, Tint};
 use scene::BRICK_CELLS;
 
 use crate::aim::{Emitter, EmitterIndex};
-use crate::compiled::{CFace, CModel, CPart, CShape, EFace, Tex, model};
+use crate::compiled::{CFace, CGroup, CModel, CPart, CShape, EFace, Tex, model};
 use crate::walk::Tracer;
 
 const MAGIC: u32 = 0x4352_5031;
+/// In a model's part count word: the parts are grouped.
+const GROUPED: u32 = 1 << 31;
+/// The shape word of a group record.
+const GROUP_SHAPE: u32 = 3;
 const SECTIONS: usize = 8;
 /// Words of the header.
 pub const HEADER_WORDS: usize = 2 + 2 * SECTIONS;
@@ -162,9 +172,20 @@ pub fn model_words(
 
 fn push_model(m: &CModel, out: &mut ModelWords) {
     out.models.push((out.parts.len() / PART_WORDS) as u32);
-    out.models.push(m.parts.len() as u32);
+    let grouped = if m.groups.is_empty() { 0 } else { GROUPED };
+    out.models.push(m.parts.len() as u32 | grouped);
     for p in &m.parts {
         pack_part(p, &mut out.parts, &mut out.faces);
+    }
+    for g in &m.groups {
+        let mut w = [0u32; PART_WORDS];
+        w[0] = GROUP_SHAPE;
+        w[1] = g.count;
+        for k in 0..3 {
+            w[9 + k] = g.min[k].to_bits();
+            w[12 + k] = g.max[k].to_bits();
+        }
+        out.parts.extend(w);
     }
     push_emit(m, &mut out.emit, &mut out.emit_faces);
 }
@@ -543,7 +564,7 @@ impl Tracer<'_> {
             page_shift: shift,
             atlas: (a.width, a.height, a.levels[0].clone()),
             models: self.models.len(),
-            parts: sections[SEC_PARTS].len() / PART_WORDS,
+            parts: self.models.iter().map(|m| m.parts.len()).sum(),
             faces: sections[SEC_FACES].len() / FACE_WORDS,
             emitters: ix.emitters.len(),
         })
@@ -609,6 +630,7 @@ fn quantised(m: &CModel) -> CModel {
     let q = |x: f64| f64::from(x as f32);
     CModel {
         parts: m.parts.clone(),
+        groups: m.groups.clone(),
         emit_faces: m
             .emit_faces
             .iter()
@@ -684,7 +706,25 @@ fn unpack_tables(packed: &Packed) -> Result<Unpacked, String> {
     }
     let mut models = Vec::with_capacity(n);
     for i in 0..n {
-        let (first, count) = (model_words[2 * i] as usize, model_words[2 * i + 1] as usize);
+        let first = model_words[2 * i] as usize;
+        let count = (model_words[2 * i + 1] & !GROUPED) as usize;
+        let mut groups = Vec::new();
+        if model_words[2 * i + 1] & GROUPED != 0 {
+            let mut covered = 0;
+            while covered < count {
+                let at = (first + count + groups.len()) * PART_WORDS;
+                let g = part_words
+                    .get(at..at + PART_WORDS)
+                    .filter(|g| g[0] == GROUP_SHAPE && g[1] > 0)
+                    .ok_or("a group record is missing")?;
+                covered += g[1] as usize;
+                groups.push(CGroup {
+                    min: [9, 10, 11].map(|k| f32::from_bits(g[k])),
+                    max: [12, 13, 14].map(|k| f32::from_bits(g[k])),
+                    count: g[1],
+                });
+            }
+        }
         let parts = (first..first + count)
             .map(|p| {
                 let at = p * PART_WORDS;
@@ -715,6 +755,7 @@ fn unpack_tables(packed: &Packed) -> Result<Unpacked, String> {
             .collect::<Result<Vec<_>, String>>()?;
         models.push(CModel {
             parts,
+            groups,
             emit_faces,
             emit_area: f64::from(f32::from_bits(rec[2])),
             emit_power: f64::from(f32::from_bits(rec[3])),
