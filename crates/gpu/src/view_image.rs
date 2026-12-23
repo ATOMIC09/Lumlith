@@ -130,14 +130,9 @@ fn submit_and_wait(
     encoder: wgpu::CommandEncoder,
 ) -> Result<f64, String> {
     let started = Instant::now();
-    let submission = queue.submit([encoder.finish()]);
-    // Its own submission: another thread may keep the queue busy.
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: None,
-        })
-        .map_err(|e| format!("GPU wait failed: {e}"))?;
+    queue.submit([encoder.finish()]);
+    // Right after the submission: another thread may keep the queue busy.
+    crate::wait::wait(device, queue)?;
     Ok(started.elapsed().as_secs_f64())
 }
 
@@ -582,12 +577,7 @@ impl ViewImage {
         readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| format!("GPU wait failed: {e}"))?;
-        rx.recv()
-            .map_err(|_| "the read-back callback never ran".to_string())?
-            .map_err(|e| format!("cannot map the read-back buffer: {e}"))?;
+        crate::wait::wait_mapped(&self.device, &rx)?;
         let view = readback
             .slice(..)
             .get_mapped_range()

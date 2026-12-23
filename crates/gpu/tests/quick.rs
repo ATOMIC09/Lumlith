@@ -25,12 +25,13 @@ fn open_gpu() -> Option<gpu::Gpu> {
     }
 }
 
-/// The test scene as one box of 16 cells a side, without column tints.
+/// The test scene as one box of 16 cells a side, without column tints and without reach lists, so
+/// that its path render takes the lamps of the cubes around, as regions do.
 fn boxed(device: &gpu::Gpu) -> gpu::GpuScene {
     let (scene, registry) = scene_and_registry();
     let atlas = atlas();
     let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
-    gpu::GpuScene::new(device, &tracer.pack().unwrap()).unwrap()
+    gpu::GpuScene::new(device, &tracer.pack_without_lists().unwrap()).unwrap()
 }
 
 /// The same cells as regions: the test scene at the corner of the region (0, 0), and the region to

@@ -237,12 +237,12 @@ impl GpuScene {
         );
         let atlas = texture.create_view(&wgpu::TextureViewDescriptor::default());
         queue.submit([]);
-        let waited = device.poll(wgpu::PollType::wait_indefinitely());
+        let waited = crate::wait::wait(&device, &queue);
         if pollster::block_on(memory.pop()).is_some() {
             return Err(trace::too_large(&format!("out of memory; {numbers}")));
         }
         let (words, pages) = buffers?;
-        waited.map_err(|e| format!("GPU wait failed: {e}"))?;
+        waited?;
 
         let started = Instant::now();
         let page_shift = packed.page_shift;
@@ -307,12 +307,7 @@ pub fn render_albedo(scene: &impl Traceable, camera: &CameraParams) -> Result<Al
     readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
         let _ = tx.send(r);
     });
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|e| format!("GPU wait failed: {e}"))?;
-    rx.recv()
-        .map_err(|_| "the read-back callback never ran".to_string())?
-        .map_err(|e| format!("cannot map the read-back buffer: {e}"))?;
+    crate::wait::wait_mapped(device, &rx)?;
     let view = readback
         .slice(..)
         .get_mapped_range()
@@ -342,10 +337,7 @@ pub fn time_albedo(scene: &impl Traceable, camera: &CameraParams) -> Result<f64,
     let encoder = draw(&bound, camera, &pixels);
     let started = Instant::now();
     bound.queue.submit([encoder.finish()]);
-    bound
-        .device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|e| format!("GPU wait failed: {e}"))?;
+    crate::wait::wait(bound.device, bound.queue)?;
     Ok(started.elapsed().as_secs_f64())
 }
 

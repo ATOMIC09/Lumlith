@@ -274,15 +274,8 @@ impl MapPainter {
 
     /// Submits the commands and waits for them.
     fn run(&self, encoder: wgpu::CommandEncoder) -> Result<(), String> {
-        let submission = self.gpu.queue.submit([encoder.finish()]);
-        self.gpu
-            .device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: None,
-            })
-            .map_err(|e| format!("GPU wait failed: {e}"))?;
-        Ok(())
+        self.gpu.queue.submit([encoder.finish()]);
+        crate::wait::wait(&self.gpu.device, &self.gpu.queue)
     }
 
     /// Adds the commands of one draw, with its parameters written to the two buffers.
@@ -434,12 +427,7 @@ impl MapPainter {
         readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| format!("GPU wait failed: {e}"))?;
-        rx.recv()
-            .map_err(|_| "the read-back callback never ran".to_string())?
-            .map_err(|e| format!("cannot map the read-back buffer: {e}"))?;
+        crate::wait::wait_mapped(device, &rx)?;
         let view = readback
             .slice(..)
             .get_mapped_range()

@@ -1,9 +1,10 @@
 //! Aimed rays: a ray from a diffuse hit towards a nearby emitter, so the light of small emitters
 //! converges quickly.
 //!
-//! The emitter cells are grouped by regions of 16 x 16 x 16 cells. The candidates of a point are
-//! the emitters of the 3 x 3 x 3 regions around its region, in cell order, so the set depends only
-//! on the region.
+//! The candidates of a point are the emitters on the list of its place (a cell of 4 x 4 x 4 blocks
+//! and the way the surface looks): those whose light reaches it (`reach.rs`), in cell order. The emitters are also grouped by
+//! regions of 16 x 16 x 16 cells, with the list of the 3 x 3 x 3 regions around each, for the
+//! quick light on the GPU, which needs every emitter near.
 //!
 //! The aimed ray and the bounce ray can reach the same point of a candidate. Each carries the
 //! weight `p / (p_a + p_b)` of its own density per solid angle (the balance heuristic), so the
@@ -16,7 +17,7 @@ use blocks::surface::{
 };
 use scene::{BRICK, Brick, Scene};
 
-use crate::compiled::{CModel, CShape};
+use crate::compiled::{CFace, CModel, CPart, CShape, EFace};
 use crate::walk::{MAX_PARTIAL, Spot, Tracer};
 
 /// The side of a region, in cells.
@@ -124,18 +125,6 @@ impl EmitterIndex {
     pub(crate) fn is_empty(&self) -> bool {
         self.emitters.is_empty()
     }
-
-    /// The region holding a point given relative to the box minimum, kept inside the grid.
-    fn region_of(&self, rel: [f64; 3]) -> [i64; 3] {
-        std::array::from_fn(|a| {
-            ((rel[a] / REGION as f64).floor() as i64).clamp(0, (self.grid[a] - 1).max(0))
-        })
-    }
-
-    fn candidates(&self, region: [i64; 3]) -> &[u32] {
-        let i = (region[1] * self.grid[2] + region[2]) * self.grid[0] + region[0];
-        self.near.get(i as usize).map_or(&[], |v| v.as_slice())
-    }
 }
 
 /// The cell (relative to the box) at index `i` of the brick at `lo`.
@@ -151,6 +140,95 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// How far (in blocks) a lamp's middle may lie behind a surface before its weight is 0: about
+/// half the diagonal of a cell.
+const BEHIND: f64 = 0.87;
+
+/// A point on an emitting face of a model.
+pub(crate) struct FacePoint<'m> {
+    /// In cell coordinates (1/16 block).
+    pub(crate) local: [f64; 3],
+    /// The unit normal of the face.
+    pub(crate) normal: [f64; 3],
+    pub(crate) face: &'m CFace,
+    pub(crate) part: &'m CPart,
+    /// The image position; for a quad it depends on the side the point is seen from.
+    position: (f32, f32),
+}
+
+impl CModel {
+    /// A face in proportion to its area, chosen with `u` in [0, 1).
+    pub(crate) fn emit_face(&self, u: f64) -> EFace {
+        let mut left = u * self.emit_area;
+        for f in &self.emit_faces {
+            if left < f.area {
+                return *f;
+            }
+            left -= f.area;
+        }
+        self.emit_faces[self.emit_faces.len() - 1]
+    }
+
+    /// The uniform point (`a`, `b`) of emitting face `ef`.
+    pub(crate) fn face_point(&self, ef: EFace, a: f32, b: f32) -> Option<FacePoint<'_>> {
+        let part = &self.parts[ef.part as usize];
+        let (local, normal, face, position) = match (&part.shape, ef.face) {
+            (CShape::Box { min, max, faces }, Some(face)) => {
+                use blocks::Face;
+                let (fx, fy, fz) = match face {
+                    Face::South => (a, 1.0 - b, 1.0),
+                    Face::North => (1.0 - a, 1.0 - b, 0.0),
+                    Face::East => (1.0, 1.0 - b, 1.0 - a),
+                    Face::West => (0.0, 1.0 - b, a),
+                    Face::Up => (a, 1.0, b),
+                    Face::Down => (1.0 - a, 0.0, b),
+                };
+                let f = [fx, fy, fz];
+                let p: [f64; 3] = std::array::from_fn(|k| {
+                    f64::from(min[k]) + f64::from(f[k]) * f64::from(max[k] - min[k])
+                });
+                let cf = faces[face.index()].as_ref()?;
+                (p, normal(face).map(f64::from), cf, (a, b))
+            }
+            (CShape::Quad { corners, face }, None) => {
+                let right = sub(corners[1], corners[0]);
+                let down = sub(corners[3], corners[0]);
+                let p: [f64; 3] = std::array::from_fn(|k| {
+                    f64::from(corners[0][k]) + f64::from(a * right[k] + b * down[k])
+                });
+                let n = cross3(right, down).map(f64::from);
+                let l = dot(n, n).sqrt().max(1e-12);
+                // The viewer direction is only known after the point; see `aim`.
+                (p, n.map(|c| c / l), face, (a, b))
+            }
+            (
+                CShape::Liquid {
+                    heights,
+                    flow,
+                    faces,
+                },
+                Some(face),
+            ) => {
+                let cf = faces[face.index()].as_ref()?;
+                let (p, n) = liquid_face_point(heights, face, a, b);
+                let position = match flow {
+                    Some(f) if face == blocks::Face::Up => flow_position(*f, p[0], p[2]),
+                    _ => face_position(face, [0.0; 3], [16.0; 3], p),
+                };
+                (p.map(f64::from), n.map(f64::from), cf, position)
+            }
+            _ => return None,
+        };
+        Some(FacePoint {
+            local,
+            normal,
+            face,
+            part,
+            position,
+        })
+    }
+}
+
 impl Tracer<'_> {
     /// Turns the aimed emitter rays on or off (on by default). Off, a bounce ray that meets an
     /// emitter receives its light, as without aiming.
@@ -163,25 +241,19 @@ impl Tracer<'_> {
         self.aimed && !self.emitters.is_empty()
     }
 
-    /// The region of a point (block coordinates) for the candidate set.
-    pub(crate) fn region_of(&self, point: [f64; 3]) -> [i64; 3] {
-        let min = self.scene.bbox().min;
-        self.emitters
-            .region_of(std::array::from_fn(|a| point[a] - f64::from(min[a])))
-    }
-
-    /// The density per solid angle with which an aimed ray from `point` (in `region`) would have
-    /// gone along `dir` to the emitter in `cell`, which it meets at distance `dist` on a face
-    /// with cosine `cos_e`; 0 when the emitter is not a candidate.
+    /// The density per solid angle with which an aimed ray from `point` (shading normal `shade`,
+    /// at `place`) would have gone along `dir` to the emitter in `cell`, which it meets at
+    /// distance `dist` on a face with cosine `cos_e`; 0 when the emitter is not a candidate.
     pub(crate) fn aim_density(
         &self,
         point: [f64; 3],
-        region: [i64; 3],
+        place: usize,
+        shade: [f64; 3],
         cell: [i64; 3],
         dist: f64,
         cos_e: f64,
     ) -> f64 {
-        let list = self.emitters.candidates(region);
+        let list = self.reach().candidates(place);
         let key = |i: u32| {
             let c = self.emitters.emitters[i as usize].cell;
             (c[1], c[2], c[0])
@@ -194,46 +266,48 @@ impl Tracer<'_> {
         }
         let min = self.scene.bbox().min;
         let rel: [f64; 3] = std::array::from_fn(|a| point[a] - f64::from(min[a]));
-        let total: f64 = list.iter().map(|&i| self.candidate_weight(i, rel)).sum();
+        let total: f64 = list
+            .iter()
+            .map(|&i| self.candidate_weight(i, rel, shade))
+            .sum();
         if total <= 0.0 {
             return 0.0;
         }
         let model = &self.models[self.emitters.emitters[list[at] as usize].model as usize];
-        self.candidate_weight(list[at], rel) / total * dist * dist / (model.emit_area * cos_e)
+        self.candidate_weight(list[at], rel, shade) / total * dist * dist
+            / (model.emit_area * cos_e)
     }
 
-    /// The weight of candidate `i` for a point `rel` (relative to the box): its power over the
-    /// squared distance to its cell centre, which is at least 1.
-    fn candidate_weight(&self, i: u32, rel: [f64; 3]) -> f64 {
+    /// The weight of candidate `i` for a point `rel` (relative to the box) with shading normal
+    /// `shade`: its power over the squared distance to its cell centre, which is at least 1,
+    /// times the share of the cosine towards that centre; 0 behind the surface.
+    fn candidate_weight(&self, i: u32, rel: [f64; 3], shade: [f64; 3]) -> f64 {
         let e = &self.emitters.emitters[i as usize];
-        let d2: f64 = (0..3)
-            .map(|a| {
-                let d = e.cell[a] as f64 + 0.5 - rel[a];
-                d * d
-            })
-            .sum();
-        self.models[e.model as usize].emit_power / d2.max(1.0)
+        let v: [f64; 3] = std::array::from_fn(|a| e.cell[a] as f64 + 0.5 - rel[a]);
+        let d2 = dot(v, v);
+        let facing = ((dot(shade, v) + BEHIND) / d2.sqrt().max(BEHIND)).clamp(0.0, 1.0);
+        self.models[e.model as usize].emit_power / d2.max(1.0) * facing
     }
 
-    /// The grey radiance factor of one aimed ray from `point` (shading normal `shade`, in
-    /// region `region`) to a candidate emitter: the reflected radiance of a surface of albedo `c`
-    /// is `c` times this, for the light of the emitter chosen with `u` (four values in [0, 1)).
-    /// `skip` is the part the shadow ray ignores.
+    /// The grey radiance factor of one aimed ray from `point` (shading normal `shade`, at
+    /// `place`) to a candidate emitter: the reflected radiance of a surface of albedo `c` is `c`
+    /// times this, for the light of the emitter chosen with `u` (four values in [0, 1)). `skip`
+    /// is the part the shadow ray ignores.
     pub(crate) fn aim(
         &self,
         point: [f64; 3],
-        region: [i64; 3],
+        place: usize,
         shade: [f64; 3],
         skip: Option<Spot>,
         u: [f64; 4],
     ) -> f64 {
-        let list = self.emitters.candidates(region);
+        let list = self.reach().candidates(place);
         if list.is_empty() {
             return 0.0;
         }
         let min = self.scene.bbox().min;
         let rel: [f64; 3] = std::array::from_fn(|a| point[a] - f64::from(min[a]));
-        let weight = |i: u32| self.candidate_weight(i, rel);
+        let weight = |i: u32| self.candidate_weight(i, rel, shade);
         let total: f64 = list.iter().map(|&i| weight(i)).sum();
         if total <= 0.0 {
             return 0.0;
@@ -249,73 +323,25 @@ impl Tracer<'_> {
                 break;
             }
         }
+        // Rounding alone can leave the last one, which may have no weight.
+        if chosen.1 <= 0.0 {
+            return 0.0;
+        }
         let p_j = chosen.1 / total;
         let e = self.emitters.emitters[chosen.0 as usize];
         let model = &self.models[e.model as usize];
         // A face in proportion to its area, then a uniform point on it.
-        let mut left = u[1] * model.emit_area;
-        let mut ef = model.emit_faces[model.emit_faces.len() - 1];
-        for f in &model.emit_faces {
-            if left < f.area {
-                ef = *f;
-                break;
-            }
-            left -= f.area;
-        }
-        let part = &model.parts[ef.part as usize];
+        let ef = model.emit_face(u[1]);
         let (a, b) = (u[2] as f32, u[3] as f32);
-        // The point in cell coordinates (1/16 block), the unit normal, and the image position;
-        // for a quad the position depends on the side the point is seen from.
-        let (local, n_e, cface, position) = match (&part.shape, ef.face) {
-            (CShape::Box { min, max, faces }, Some(face)) => {
-                use blocks::Face;
-                let (fx, fy, fz) = match face {
-                    Face::South => (a, 1.0 - b, 1.0),
-                    Face::North => (1.0 - a, 1.0 - b, 0.0),
-                    Face::East => (1.0, 1.0 - b, 1.0 - a),
-                    Face::West => (0.0, 1.0 - b, a),
-                    Face::Up => (a, 1.0, b),
-                    Face::Down => (1.0 - a, 0.0, b),
-                };
-                let f = [fx, fy, fz];
-                let p: [f64; 3] = std::array::from_fn(|k| {
-                    f64::from(min[k]) + f64::from(f[k]) * f64::from(max[k] - min[k])
-                });
-                let Some(cf) = faces[face.index()].as_ref() else {
-                    return 0.0;
-                };
-                (p, normal(face).map(f64::from), cf, (a, b))
-            }
-            (CShape::Quad { corners, face }, None) => {
-                let right = sub(corners[1], corners[0]);
-                let down = sub(corners[3], corners[0]);
-                let p: [f64; 3] = std::array::from_fn(|k| {
-                    f64::from(corners[0][k]) + f64::from(a * right[k] + b * down[k])
-                });
-                let n = cross3(right, down).map(f64::from);
-                let l = dot(n, n).sqrt().max(1e-12);
-                // The viewer direction is only known after the point; fill the position below.
-                (p, n.map(|c| c / l), face, (a, b))
-            }
-            (
-                CShape::Liquid {
-                    heights,
-                    flow,
-                    faces,
-                },
-                Some(face),
-            ) => {
-                let Some(cf) = faces[face.index()].as_ref() else {
-                    return 0.0;
-                };
-                let (p, n) = liquid_face_point(heights, face, a, b);
-                let position = match flow {
-                    Some(f) if face == blocks::Face::Up => flow_position(*f, p[0], p[2]),
-                    _ => face_position(face, [0.0; 3], [16.0; 3], p),
-                };
-                (p.map(f64::from), n.map(f64::from), cf, position)
-            }
-            _ => return 0.0,
+        let Some(FacePoint {
+            local,
+            normal: n_e,
+            face: cface,
+            part,
+            position,
+        }) = model.face_point(ef, a, b)
+        else {
+            return 0.0;
         };
         let world: [f64; 3] = std::array::from_fn(|k| e.cell[k] as f64 + local[k] / 16.0);
         let v: [f64; 3] = std::array::from_fn(|k| world[k] - rel[k]);

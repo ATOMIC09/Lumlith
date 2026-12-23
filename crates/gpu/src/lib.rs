@@ -4,6 +4,8 @@ mod albedo;
 mod alloc;
 pub mod bench;
 mod camera;
+#[cfg(test)]
+mod even;
 mod map_draw;
 mod map_tiles;
 mod path;
@@ -18,6 +20,7 @@ mod regions;
 mod scene;
 mod session;
 mod view_image;
+mod wait;
 
 pub use albedo::{AlbedoImage, GpuScene, render_albedo, time_albedo};
 pub use camera::CameraParams;
@@ -37,6 +40,7 @@ pub use regions::{RegionScene, RegionStats};
 pub use scene::Traceable;
 pub use session::{PathBatch, PathSession, WINDOW_TARGET_SECONDS};
 pub use view_image::{Refined, SharedImage, ViewImage};
+pub use wait::{wait, wait_mapped};
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -303,12 +307,7 @@ pub fn smoke_on(gpu: &Gpu, width: u32, height: u32) -> Result<Vec<u8>, String> {
     readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
         let _ = tx.send(r);
     });
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|e| format!("GPU wait failed: {e}"))?;
-    rx.recv()
-        .map_err(|_| "the read-back callback never ran".to_string())?
-        .map_err(|e| format!("cannot map the read-back buffer: {e}"))?;
+    crate::wait::wait_mapped(device, &rx)?;
     let view = readback
         .slice(..)
         .get_mapped_range()

@@ -45,7 +45,7 @@ use crate::region_table::{REGION_BLOCKS, TABLE_SIDE, table};
 use crate::scene::{private, shader_source};
 
 const ALBEDO_WGSL: &str = shader_source!("region_scene.wgsl", "albedo.wgsl");
-const PATH_WGSL: &str = shader_source!("region_scene.wgsl", "light.wgsl", "path.wgsl");
+const PATH_WGSL: &str = shader_source!("region_scene.wgsl", "light.wgsl", "even.wgsl", "path.wgsl");
 const QUICK_WGSL: &str = shader_source!("region_scene.wgsl", "light.wgsl", "quick.wgsl");
 
 const HEADER_WORDS: u32 = 17;
@@ -468,10 +468,7 @@ impl RegionScene {
     /// Waits until the uploads so far are done.
     pub fn wait(&self) -> Result<(), String> {
         self.queue.submit([]);
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| format!("GPU wait failed: {e}"))?;
-        Ok(())
+        crate::wait::wait(&self.device, &self.queue)
     }
 
     /// What the scene holds now.

@@ -23,7 +23,9 @@ use scene::{BRICK, Brick, Scene};
 
 use crate::aim::EmitterIndex;
 use crate::colour::srgb_table;
+use crate::reach::Reach;
 use std::cell::Cell;
+use std::sync::OnceLock;
 
 use crate::compiled::{CFace, CModel, CPart, CShape, compile, emitter_cells, luminance};
 
@@ -108,6 +110,8 @@ pub struct Tracer<'a> {
     pub(crate) models: Vec<CModel>,
     pub(crate) atlas: &'a Atlas,
     pub(crate) emitters: EmitterIndex,
+    /// The lamp lists of the aimed rays, made on first use; see [`Tracer::reach`].
+    pub(crate) reach: OnceLock<Reach>,
     pub(crate) aimed: bool,
     /// sRGB byte to linear light.
     linear: [f32; 256],
@@ -131,6 +135,7 @@ impl<'a> Tracer<'a> {
             scene,
             emitters: EmitterIndex::build(scene, &models),
             models,
+            reach: OnceLock::new(),
             aimed: true,
             atlas,
             linear: srgb_table(),

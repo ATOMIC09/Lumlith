@@ -231,7 +231,7 @@ impl RenderJob {
         state: &JobState,
     ) -> Result<Option<RenderResult>, Error> {
         let start = Instant::now();
-        let words = tracer.pack().map_err(Error::Other)?;
+        let words = tracer.pack_without_lists().map_err(Error::Other)?;
         let pack_ms = start.elapsed().as_secs_f64() * 1000.0;
         let device = self.device.gpu()?;
         let name = device.adapter.get_info().name;

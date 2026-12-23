@@ -197,6 +197,40 @@ fn aimed_rays_lower_the_gpu_noise_at_night() {
     assert!(aimed < plain, "aimed {aimed}, not aimed {plain}");
 }
 
+#[test]
+fn words_without_reach_lists_aim_at_the_lamps_around() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default())
+        .with_column_tints(column_tints());
+    let without = tracer.pack_without_lists().unwrap();
+    let mut on_gpu = gpu::GpuScene::new(&device, &without).unwrap();
+    let (cam, path) = night();
+    let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+    let render = |scene: &gpu::GpuScene, samples: u32, seed: u64| {
+        let settings = Settings {
+            samples,
+            seed,
+            threads: None,
+        };
+        let out = gpu::render_path(scene, &params, &settings, &path).unwrap();
+        out.sums
+            .iter()
+            .map(|v| v / samples as f32)
+            .collect::<Vec<f32>>()
+    };
+    let reference = render(&on_gpu, 4096, 1);
+    let aimed = rms(&render(&on_gpu, 64, 2), &reference);
+    on_gpu.set_aimed_rays(false);
+    let plain = rms(&render(&on_gpu, 64, 2), &reference);
+    eprintln!("without reach lists: aimed {aimed:.6}, not aimed {plain:.6}");
+    assert!(aimed < plain, "aimed {aimed}, not aimed {plain}");
+}
+
 /// Counts the progress reports and cancels from the start or at the first report.
 struct Watching {
     stop: AtomicBool,
