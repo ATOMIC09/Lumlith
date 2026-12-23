@@ -466,13 +466,19 @@ pub enum Family {
     Bed,
     /// Chests, trapped, ender and copper chests, drawn single.
     Chest,
+    /// Campfires and soul campfires.
+    Campfire,
+    /// Fire and soul fire.
+    Fire,
+    /// Chains.
+    Chain,
     Special,
     Unknown,
 }
 
 impl Family {
     /// Every family, in declaration order.
-    pub const ALL: [Family; 31] = [
+    pub const ALL: [Family; 34] = [
         Family::Air,
         Family::Cube,
         Family::Leaves,
@@ -502,6 +508,9 @@ impl Family {
         Family::RedstoneGate,
         Family::Bed,
         Family::Chest,
+        Family::Campfire,
+        Family::Fire,
+        Family::Chain,
         Family::Special,
         Family::Unknown,
     ];
@@ -543,6 +552,9 @@ impl Family {
             Family::RedstoneGate => "redstone_gate",
             Family::Bed => "bed",
             Family::Chest => "chest",
+            Family::Campfire => "campfire",
+            Family::Fire => "fire",
+            Family::Chain => "chain",
             Family::Special => "special",
             Family::Unknown => "unknown",
         }

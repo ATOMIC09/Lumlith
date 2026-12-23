@@ -2,7 +2,8 @@
 //! the model of a state in the families that are built so far (cubes, leaves, liquids, slabs,
 //! stairs, snow layers, carpets, paths, farmland, plants, flat covers, rails, fences, walls, panes
 //! and bars, fence gates, torches, buttons, pressure plates, levers, tripwire hooks, doors,
-//! trapdoors and coral wall fans).
+//! trapdoors, coral wall fans, campfires, fire and chains). Newer groups have a module of their
+//! own under `models/`.
 //!
 //! Every other family gets the fallback model until its shapes are written.
 //!
@@ -16,6 +17,10 @@
 //! towards +y on the four side faces; on Up and Down its vertical direction runs along z (top
 //! towards North). Rotations are clockwise as seen from outside the block. These are our own
 //! rules, checked on the model sheet (`chunkray models`).
+
+mod campfire;
+mod chain;
+mod fire;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -136,8 +141,6 @@ const SPECIALS: &[&str] = &[
     "brewing_stand",
     "lectern",
     "bell",
-    "campfire",
-    "soul_campfire",
     "anvil",
     "chipped_anvil",
     "damaged_anvil",
@@ -174,10 +177,6 @@ const SPECIALS: &[&str] = &[
     "conduit",
     "undyed_shulker_box",
     "small_dripleaf_block",
-    "fire",
-    "soul_fire",
-    "chain",
-    "iron_chain",
 ];
 
 /// The name without a `minecraft:` prefix.
@@ -272,12 +271,17 @@ pub fn rule_family(name: &str) -> Option<Family> {
         Family::Bed
     } else if n == "chest" || ends("_chest") {
         Family::Chest
+    } else if matches!(n, "campfire" | "soul_campfire") {
+        Family::Campfire
+    } else if matches!(n, "fire" | "soul_fire") {
+        Family::Fire
+    } else if n == "chain" || ends("_chain") {
+        Family::Chain
     } else if one_of(SPECIALS)
         || ends("candle")
         || ends("_shelf")
         || (ends("_lantern") && n != "sea_lantern")
         || ends("lightning_rod")
-        || ends("_chain")
         || ends("shulker_box")
         || ends("_head")
     {
@@ -338,8 +342,9 @@ pub fn build_in(
 ) -> Built {
     let mut built = build_plain(resolve, state, ctx);
     // A state that gives light makes all parts of its real model emit (a fallback never does).
+    // A campfire is left alone: its logs give no light, so it sets its own parts.
     let level = crate::light::light_level(state);
-    if level > 0 && !built.model.fallback {
+    if level > 0 && !built.model.fallback && built.family != Family::Campfire {
         for part in &mut built.model.parts {
             part.material.emission = f32::from(level);
         }
@@ -419,6 +424,9 @@ fn build_plain(
         Family::RedstoneGate => shaped(family, redstone_gate_model(resolve, name, state)),
         Family::Bed => shaped(family, bed_model(state)),
         Family::Chest => shaped(family, chest_model(name, state)),
+        Family::Campfire => shaped(family, campfire::model(resolve, name, state)),
+        Family::Fire => shaped(family, fire::model(resolve, name)),
+        Family::Chain => shaped(family, chain::model(resolve, name, state)),
         // Banners are still fallback; the rest of the family is signs.
         Family::SignBanner if !name.ends_with("banner") => shaped(family, sign_model(name, state)),
         _ => ok(family, Model::fallback()),
@@ -4283,11 +4291,14 @@ mod tests {
             ("large_amethyst_bud", Family::CrossPlant),
             ("tube_coral", Family::CrossPlant),
             ("dead_horn_coral_fan", Family::CrossPlant),
-            ("iron_chain", Family::Special),
-            ("copper_chain", Family::Special),
-            ("chain", Family::Special),
-            ("fire", Family::Special),
-            ("soul_fire", Family::Special),
+            ("iron_chain", Family::Chain),
+            ("waxed_weathered_copper_chain", Family::Chain),
+            ("chain", Family::Chain),
+            ("fire", Family::Fire),
+            ("campfire", Family::Campfire),
+            ("soul_campfire", Family::Campfire),
+            ("chain_command_block", Family::Cube),
+            ("soul_fire", Family::Fire),
             ("small_dripleaf_block", Family::Special),
             ("vine", Family::FlatCover),
             ("ladder", Family::FlatCover),
@@ -9059,6 +9070,55 @@ mod entity_tests {
             if let Shape::Quad { corners, .. } = &part.shape {
                 assert!(corners.iter().all(|c| c[1] == 10.0 || c[1] == 16.0));
             }
+        }
+    }
+}
+
+/// What the unit tests of the model groups share.
+#[cfg(test)]
+mod test_support {
+    use blocks::{BlockTextures, Face, FaceTexture, Part, Shape, TextureVariant};
+    use world::{BlockState, PropValue};
+
+    use crate::blockdata::{FaceForm, Resolution, ResolvedBlock, TextureError};
+
+    /// Textures for any block name: the image of each face is named after the block and the face.
+    pub(super) fn resolve(name: &str) -> Result<ResolvedBlock, TextureError> {
+        let faces = Face::ALL.map(|face| FaceTexture {
+            terrain_key: name.to_string(),
+            variants: vec![TextureVariant {
+                image: format!("{name}_{}", face.name()),
+                overlay: None,
+                tint: None,
+            }],
+            isotropic: false,
+        });
+        Ok(ResolvedBlock {
+            resolution: Resolution::Exact,
+            form: FaceForm::Six,
+            textures: BlockTextures { faces },
+        })
+    }
+
+    pub(super) fn state(name: &str, properties: &[(&str, PropValue)]) -> BlockState {
+        BlockState {
+            name: name.to_string(),
+            properties: properties
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.clone()))
+                .collect(),
+        }
+    }
+
+    /// The lowest and highest corner of a part.
+    pub(super) fn bounds(part: &Part) -> ([f32; 3], [f32; 3]) {
+        match &part.shape {
+            Shape::Box { min, max, .. } => (*min, *max),
+            Shape::Quad { corners, .. } => (
+                std::array::from_fn(|i| corners.iter().map(|c| c[i]).fold(f32::MAX, f32::min)),
+                std::array::from_fn(|i| corners.iter().map(|c| c[i]).fold(f32::MIN, f32::max)),
+            ),
+            Shape::Liquid { .. } => ([0.0; 3], [16.0; 3]),
         }
     }
 }

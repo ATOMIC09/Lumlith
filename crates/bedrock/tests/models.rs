@@ -59,7 +59,7 @@ fn big_town_models() {
     };
     assert_eq!(totals(Family::Leaves), Some((29, 8_084_933, 0)));
     assert_eq!(totals(Family::Cube), Some((473, 1_628_792_670, 0)));
-    assert_eq!(s.real_blocks, 1_703_151_036);
+    assert_eq!(s.real_blocks, 1_703_167_636);
     let share = s.real_blocks as f64 * 100.0 / s.non_air_blocks as f64;
     assert_eq!(format!("{share:.2}"), "99.99");
     assert_eq!(totals(Family::Liquid).map(|t| t.1), Some(60_863_760));
@@ -77,7 +77,10 @@ fn big_town_models() {
     };
     assert_eq!(blocks_of("grass_path"), 28_065);
     assert_eq!(blocks_of("farmland"), 4_966);
-    // Chains, fire and soul fire (16,508 blocks) moved to Special.
+    // Campfires, fire and chains have families of their own, all with real models.
+    for family in [Family::Campfire, Family::Fire, Family::Chain] {
+        assert_eq!(totals(family).map(|t| t.2), Some(0), "{family:?}");
+    }
     assert_eq!(
         totals(Family::CrossPlant).map(|t| (t.1, t.2)),
         Some((2_734_783, 0))
@@ -186,8 +189,8 @@ fn big_town_atlas() {
     }
 
     let s = summarize(&rows);
-    assert_eq!((s.fallback_states, s.fallback_blocks), (325, 175_268));
-    assert_eq!(fallback_table_text(&rows).lines().count(), 326);
+    assert_eq!((s.fallback_states, s.fallback_blocks), (272, 158_668));
+    assert_eq!(fallback_table_text(&rows).lines().count(), 273);
 
     // A second build gives the same bytes.
     let again = build_atlas(&stack, &keys);
