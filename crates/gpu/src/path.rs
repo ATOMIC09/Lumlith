@@ -37,6 +37,12 @@ pub(crate) struct LightParams {
     sky_zenith: [f32; 4],
     /// Cosine of the sun's radius, one minus it, `k`, the day factor.
     consts: [f32; 4],
+    /// The colour of the sunlight.
+    sun_colour: [f32; 3],
+    /// The word of the scene's words where the sky's pictures begin; 0 without them.
+    sky_at: u32,
+    /// The sky as seen, see `trace::SeenSky`.
+    seen: [[f32; 4]; 8],
     seed: [u32; 2],
     /// The samples of the batch: `first` to `end` (exclusive).
     first: u32,
@@ -87,6 +93,7 @@ pub(crate) fn light_params(
     seed: u64,
     (first, end): (u32, u32),
     aim: bool,
+    sky_at: u32,
 ) -> Result<LightParams, String> {
     let len = path.sun.iter().map(|c| c * c).sum::<f64>().sqrt();
     if !(len.is_finite() && len > 0.0) || !path.exposure.is_finite() {
@@ -113,6 +120,9 @@ pub(crate) fn light_params(
         sun_up: u32::from(sun[1] >= 0.0),
         aim: u32::from(aim),
         row0: 0,
+        sun_colour: trace::sun_light(sun),
+        sky_at,
+        seen: trace::SeenSky::new(sun).to_array(),
     })
 }
 

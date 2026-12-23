@@ -117,6 +117,8 @@ pub struct Tracer<'a> {
     linear: [f32; 256],
     /// Per-column tints; `None` tints every face with the colours it was compiled with.
     pub(crate) columns: Option<ColumnTints>,
+    /// The words of [`crate::sky_pictures`]; empty without the pictures.
+    pub(crate) sky_pictures: Vec<u32>,
 }
 
 impl<'a> Tracer<'a> {
@@ -140,7 +142,19 @@ impl<'a> Tracer<'a> {
             atlas,
             linear: srgb_table(),
             columns: None,
+            sky_pictures: Vec::new(),
         }
+    }
+
+    /// Gives the sky its pictures of the sun and the moon, the words of [`crate::sky_pictures`].
+    pub fn with_sky_pictures(mut self, words: Vec<u32>) -> Tracer<'a> {
+        self.sky_pictures = words;
+        self
+    }
+
+    /// The words of [`Tracer::with_sky_pictures`]; empty without them.
+    pub(crate) fn sky_pictures(&self) -> &[u32] {
+        &self.sky_pictures
     }
 
     /// Tints the grass, foliage, dry foliage and water faces by the column of the cell they are

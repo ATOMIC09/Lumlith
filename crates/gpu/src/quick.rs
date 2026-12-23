@@ -162,13 +162,14 @@ impl QuickBuffers {
         lamps: bool,
         part: &Part,
         flat: bool,
+        sky_at: u32,
     ) -> Result<(), String> {
         if !path.exposure.is_finite() {
             return Err("the exposure must be finite".to_string());
         }
         // The quick shader reads no seed, so its low word says flat light.
         let subs = (part.subs.start, part.subs.end);
-        let mut light = light_params(path, u64::from(flat), subs, lamps)?;
+        let mut light = light_params(path, u64::from(flat), subs, lamps, sky_at)?;
         light.row0 = part.rows.start;
         queue.write_buffer(&self.light, 0, bytemuck::bytes_of(&light));
         let mut places = [[0.0f32; 4]; PER_DISPATCH as usize];
@@ -292,7 +293,7 @@ fn render_stepped(
             of: rays,
             rows: 0..height,
         };
-        quick.write_light(bound.queue, path, bound.aims, &part, flat)?;
+        quick.write_light(bound.queue, path, bound.aims, &part, flat, bound.sky_at)?;
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());

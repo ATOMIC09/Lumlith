@@ -1,9 +1,12 @@
-//! The sky and the sun: radiance of the sky by direction, the constant that turns it into light,
-//! and where the sun is.
+//! The sky and the sun: the plain sky that gives light and the constant that turns it into light,
+//! the sky as it is seen (colours by the sun's height, the sun, the moon and the stars), the
+//! colour of sunlight and where the sun is.
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use crate::colour::to_linear;
 
-/// The angular radius of the sun's disc, in degrees.
+/// The angular radius of the sun's disc, in degrees: the size of its light and shadows.
 pub const SUN_RADIUS_DEGREES: f64 = 1.0;
 
 /// The irradiance of the sun on a face square to it, in units where a white upward face under a
@@ -13,16 +16,77 @@ pub const SUN_IRRADIANCE: f64 = 0.75 * std::f64::consts::PI;
 /// The irradiance of the sky on an unoccluded upward face.
 pub const SKY_IRRADIANCE: f64 = 0.25 * std::f64::consts::PI;
 
-/// The elevation (degrees) from which the sky shows its zenith colour.
+// The plain sky: what lights the surfaces, and what parallel rays see.
+
+/// The elevation (degrees) from which the plain sky shows its zenith colour.
 const ZENITH_DEGREES: f64 = 70.0;
 
-/// The sky colour at the horizon, sRGB.
+/// The plain sky's colour at the horizon, sRGB.
 const HORIZON: [u8; 3] = [170, 209, 254];
 
-/// The sky colour at 70 degrees and above, sRGB.
+/// The plain sky's colour at 70 degrees and above, sRGB.
 const ZENITH: [u8; 3] = [143, 183, 248];
 
-/// The seen radiance of the sky (linear RGB) in the direction with vertical component `y` of a
+// The seen sky and the sunlight. All its numbers are here.
+
+/// The seen sky by the sun's altitude in degrees: the colour at the horizon and at the zenith,
+/// sRGB; linear between the rows.
+const SKY_ROWS: [(f64, [u8; 3], [u8; 3]); 6] = [
+    (-14.0, [10, 13, 23], [0, 0, 1]),
+    (-8.0, [34, 26, 40], [5, 8, 22]),
+    (-2.0, [104, 44, 32], [20, 30, 60]),
+    (4.0, [169, 71, 18], [43, 64, 112]),
+    (11.0, [206, 168, 138], [94, 130, 208]),
+    (20.0, [170, 209, 254], [122, 168, 255]),
+];
+
+/// The sunlight's colour by the sun's altitude in degrees, sRGB; linear between the rows, and
+/// used at a luminance of 1.
+const SUNLIGHT_ROWS: [(f64, [u8; 3]); 4] = [
+    (0.0, [255, 150, 92]),
+    (3.0, [255, 184, 120]),
+    (10.0, [255, 228, 196]),
+    (20.0, [255, 255, 255]),
+];
+
+/// The altitude from which the sunlight has its full strength; it falls to nothing at 0.
+const SUNLIGHT_FULL_DEGREES: f64 = 5.0;
+
+/// The cotangent of the elevation from which the seen sky has the colour of the horizon.
+const HORIZON_COT: f32 = 7.3;
+
+/// The side of the whole sun picture over its distance: this, plus the next number times
+/// `1 - sine of its altitude`. The bright core is a quarter of the picture.
+const SUN_SIDE: (f64, f64) = (0.505, 0.17);
+
+/// The same for the moon.
+const MOON_SIDE: (f64, f64) = (0.335, 0.11);
+
+/// The sun's texels are multiplied by 1 plus this times `1 - sine of its altitude`.
+const SUN_LOW_GLOW: f64 = 0.9;
+
+/// The factor on the moon's texels.
+const MOON_GAIN: f32 = 1.0;
+
+/// About this many stars are on the whole sky.
+const STARS: f64 = 1400.0;
+
+/// The cells along a side of each of the six faces of the cube the stars are drawn from.
+const STAR_CELLS: u32 = 32;
+
+/// The least and most width of a star, in degrees.
+const STAR_WIDTH: (f32, f32) = (0.2, 0.45);
+
+/// The least and most grey a star adds, as an sRGB value of 0 to 1.
+const STAR_GREY: (f32, f32) = (0.43, 0.5);
+
+/// The sun's altitude where the stars begin to show, and where they show fully.
+const STAR_FADE: (f64, f64) = (-4.0, -14.0);
+
+/// The words before the texels in the block of the sky's pictures.
+const PICTURE_HEADER: usize = 8;
+
+/// The plain radiance of the sky (linear RGB) in the direction with vertical component `y` of a
 /// unit vector: the horizon colour at elevation 0 and below, a smooth blend up to the zenith
 /// colour at 70 degrees and above.
 pub fn sky_radiance(y: f64) -> [f32; 3] {
@@ -42,7 +106,7 @@ fn luminance(c: [f32; 3]) -> f64 {
 
 /// The neutral (grey) sky light in the direction with vertical component `y`, before the factor
 /// [`sky_k`]: the luminance of [`sky_radiance`] in all three channels. Light from the sky has no
-/// tint; only the sky as the camera sees it does.
+/// tint.
 pub fn sky_luminance(y: f64) -> f32 {
     luminance(sky_radiance(y)) as f32
 }
@@ -67,10 +131,364 @@ fn sky_k_with(steps: u32) -> f32 {
     (SKY_IRRADIANCE / (2.0 * std::f64::consts::PI * sum)) as f32
 }
 
-/// The unit vector towards the sun at game time `ticks`: it rises in the east at tick 0, is
-/// overhead at 6000 and sets in the west at 12000.
+/// The value at `x` of rows that are in the order of their first number, linear between them and
+/// held at the ends; the colour is in sRGB values of 0 to 1.
+fn between<T>(
+    rows: &[T],
+    x: f64,
+    key: impl Fn(&T) -> f64,
+    colour: impl Fn(&T) -> [u8; 3],
+) -> [f64; 3] {
+    let above = rows.iter().position(|r| key(r) > x).unwrap_or(rows.len());
+    let (low, high) = (
+        &rows[above.saturating_sub(1)],
+        &rows[above.min(rows.len() - 1)],
+    );
+    let span = key(high) - key(low);
+    let t = if span > 0.0 {
+        (x - key(low)) / span
+    } else {
+        0.0
+    };
+    let (a, b) = (colour(low), colour(high));
+    std::array::from_fn(|k| (f64::from(a[k]) + (f64::from(b[k]) - f64::from(a[k])) * t) / 255.0)
+}
+
+/// The altitude in degrees of the unit direction `sun`.
+fn altitude(sun: [f64; 3]) -> f64 {
+    sun[1].clamp(-1.0, 1.0).asin().to_degrees()
+}
+
+/// An sRGB value of 0 to 1 as linear light.
+fn decode(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// The colour of the sunlight (linear, a factor on [`SUN_IRRADIANCE`]) for the unit direction
+/// `sun`: white with the sun high, warm and of luminance 1 when it is low, fading out to nothing
+/// as it reaches the horizon.
+pub fn sun_light(sun: [f64; 3]) -> [f32; 3] {
+    let height = altitude(sun);
+    let t = (height / SUNLIGHT_FULL_DEGREES).clamp(0.0, 1.0);
+    let strength = (t * t * (3.0 - 2.0 * t)) as f32;
+    // Exactly white, so that a high sun changes no bit of a picture.
+    if height >= SUNLIGHT_ROWS[SUNLIGHT_ROWS.len() - 1].0 {
+        return [strength; 3];
+    }
+    let colour = between(&SUNLIGHT_ROWS, height, |r| r.0, |r| r.1).map(|c| decode(c as f32));
+    let scale = strength / luminance(colour) as f32;
+    colour.map(|c| c * scale)
+}
+
+/// The sky as a camera ray or a mirrored ray sees it, for one place of the sun. Colours are sRGB
+/// values of 0 to 1. The same numbers go to the GPU, see [`SeenSky::to_array`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SeenSky {
+    /// The colour at the horizon; then the cotangent of the elevation where it begins.
+    horizon: [f32; 4],
+    /// The colour at the zenith; then the strength of the stars.
+    zenith: [f32; 4],
+    /// The unit vector towards the sun; then the side of its picture over its distance.
+    sun: [f32; 4],
+    /// The way the pictures' columns run; then the factor on the sun's texels.
+    across: [f32; 4],
+    /// The way the rows of the sun's picture run (the moon's run the other way); then the side of
+    /// the moon's picture over its distance.
+    down: [f32; 4],
+    /// Cosine and sine of the angle the stars have turned by; then the factor on the moon's
+    /// texels, then 0.
+    turn: [f32; 4],
+    /// The cells along a cube face, the chance of a star in a cell at a face's middle, the least
+    /// and most width of a star in radians.
+    grid: [f32; 4],
+    /// The least and most grey of a star; then 0, 0.
+    grey: [f32; 4],
+}
+
+type F3 = [f32; 3];
+
+fn dot(a: F3, b: F3) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: F3, b: F3) -> F3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn unit(a: F3) -> F3 {
+    let l = dot(a, a).sqrt();
+    a.map(|c| c / l)
+}
+
+fn xyz(v: [f32; 4]) -> F3 {
+    [v[0], v[1], v[2]]
+}
+
+/// The hash the stars are made from; `sky_hash` in `light.wgsl`.
+fn hash(v: u32) -> u32 {
+    let mut h = v.wrapping_mul(0x9e37_79b1);
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85eb_ca6b);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xc2b2_ae35);
+    h ^ (h >> 16)
+}
+
+impl SeenSky {
+    /// The seen sky with the sun towards the unit vector `sun`.
+    pub fn new(sun: [f64; 3]) -> SeenSky {
+        let height = altitude(sun);
+        let horizon = between(&SKY_ROWS, height, |r| r.0, |r| r.1).map(|c| c as f32);
+        let zenith = between(&SKY_ROWS, height, |r| r.0, |r| r.2).map(|c| c as f32);
+        // `1 - sine of its altitude` of the sun and of the moon opposite it.
+        let low = |y: f64| 1.0 - y.clamp(0.0, 1.0);
+        let (sun_low, moon_low) = (low(sun[1]), low(-sun[1]));
+        // Across: level, at right angles to the sun's compass direction, towards +z (south) or,
+        // where that is level too, +x. Overhead it is the z axis.
+        let flat = sun[0].hypot(sun[2]);
+        let mut across = if flat < 1e-6 {
+            [0.0, 0.0, 1.0]
+        } else {
+            [-sun[2] / flat, 0.0, sun[0] / flat]
+        };
+        if across[2] < -1e-9 || (across[2].abs() <= 1e-9 && across[0] < 0.0) {
+            across = across.map(|c| -c);
+        }
+        let s = sun.map(|c| c as f32);
+        let a = across.map(|c| c as f32);
+        let down = unit(cross(s, a));
+        // The sun goes round in the plane of x and y.
+        let round = sun[0].hypot(sun[1]);
+        let (cos, sin) = if round < 1e-6 {
+            (1.0, 0.0)
+        } else {
+            (sun[0] / round, sun[1] / round)
+        };
+        let fade = ((height - STAR_FADE.0) / (STAR_FADE.1 - STAR_FADE.0)).clamp(0.0, 1.0);
+        // The cube's faces, `cells` cells a side, weigh each cell by the solid angle it takes.
+        let chance = STARS / (PI * f64::from(STAR_CELLS * STAR_CELLS));
+        SeenSky {
+            horizon: [horizon[0], horizon[1], horizon[2], HORIZON_COT],
+            zenith: [zenith[0], zenith[1], zenith[2], fade as f32],
+            sun: [s[0], s[1], s[2], (SUN_SIDE.0 + SUN_SIDE.1 * sun_low) as f32],
+            across: [a[0], a[1], a[2], (1.0 + SUN_LOW_GLOW * sun_low) as f32],
+            down: [
+                down[0],
+                down[1],
+                down[2],
+                (MOON_SIDE.0 + MOON_SIDE.1 * moon_low) as f32,
+            ],
+            turn: [cos as f32, sin as f32, MOON_GAIN, 0.0],
+            grid: [
+                STAR_CELLS as f32,
+                chance as f32,
+                STAR_WIDTH.0.to_radians(),
+                STAR_WIDTH.1.to_radians(),
+            ],
+            grey: [STAR_GREY.0, STAR_GREY.1, 0.0, 0.0],
+        }
+    }
+
+    /// The numbers in the order of `SeenSky` in `light.wgsl`.
+    pub fn to_array(&self) -> [[f32; 4]; 8] {
+        [
+            self.horizon,
+            self.zenith,
+            self.sun,
+            self.across,
+            self.down,
+            self.turn,
+            self.grid,
+            self.grey,
+        ]
+    }
+
+    /// The linear light seen towards the unit vector `dir`, with the `pictures` of
+    /// [`sky_pictures`] (empty: none). `seen_sky` in `light.wgsl`.
+    pub fn seen(&self, dir: [f32; 3], pictures: &[u32]) -> [f32; 3] {
+        let head = |k: usize| pictures.get(k).copied().unwrap_or(0) as usize;
+        let sun = xyz(self.sun);
+        let (sun_at, moon_at) = (head(0), head(2));
+        // Without the sun's picture it is a white disc of the size of its light.
+        let cos_radius = SUN_RADIUS_DEGREES.to_radians().cos() as f32;
+        if sun_at == 0 && sun[1] >= 0.0 && dot(dir, sun) >= cos_radius {
+            return [1.0; 3];
+        }
+        let y = dir[1];
+        let t = if y > 0.0 {
+            ((1.0 - y * y).max(0.0).sqrt() / (y * self.horizon[3])).min(1.0)
+        } else {
+            1.0
+        };
+        let mut colour: F3 =
+            std::array::from_fn(|k| self.zenith[k] + (self.horizon[k] - self.zenith[k]) * t);
+        if y >= 0.0 {
+            let down = xyz(self.down);
+            let mut hidden = false;
+            if sun_at != 0 {
+                let picture = (pictures, sun_at, head(1));
+                self.square(
+                    dir,
+                    sun,
+                    down,
+                    self.sun[3],
+                    self.across[3],
+                    picture,
+                    &mut colour,
+                );
+            }
+            if moon_at != 0 {
+                let picture = (pictures, moon_at, head(3));
+                let (moon, down) = (sun.map(|c| -c), down.map(|c| -c));
+                hidden = self.square(
+                    dir,
+                    moon,
+                    down,
+                    self.down[3],
+                    self.turn[2],
+                    picture,
+                    &mut colour,
+                );
+            }
+            if self.zenith[3] > 0.0 && !hidden {
+                let grey = self.zenith[3] * self.star(dir);
+                colour = colour.map(|c| c + grey);
+            }
+        }
+        colour.map(|c| decode(c.min(1.0)))
+    }
+
+    /// Adds to `colour` the texel of a picture that stands towards `at`, a square facing the eye
+    /// of side `side` at distance 1; true when `dir` meets its bright core.
+    #[allow(clippy::too_many_arguments)]
+    fn square(
+        &self,
+        dir: F3,
+        at: F3,
+        down: F3,
+        side: f32,
+        gain: f32,
+        (words, first, width): (&[u32], usize, usize),
+        colour: &mut F3,
+    ) -> bool {
+        let c = dot(dir, at);
+        if c <= 0.0 {
+            return false;
+        }
+        let p: F3 = std::array::from_fn(|k| dir[k] / c - at[k]);
+        let u = dot(p, xyz(self.across)) / side;
+        let v = dot(p, down) / side;
+        if !(-0.5..0.5).contains(&u) || !(-0.5..0.5).contains(&v) {
+            return false;
+        }
+        let texel = |s: f32| (((s + 0.5) * width as f32) as usize).min(width - 1);
+        let word = words
+            .get(first + texel(v) * width + texel(u))
+            .copied()
+            .unwrap_or(0);
+        for (k, out) in colour.iter_mut().enumerate() {
+            *out += ((word >> (8 * k)) & 255) as f32 / 255.0 * gain;
+        }
+        u.abs() < 0.125 && v.abs() < 0.125
+    }
+
+    /// The grey a star adds towards `dir`; 0 where there is none.
+    fn star(&self, dir: F3) -> f32 {
+        let [cos, sin, ..] = self.turn;
+        // Turned back to where the stars are with the sun at angle 0.
+        let d = [
+            dir[0] * cos + dir[1] * sin,
+            -dir[0] * sin + dir[1] * cos,
+            dir[2],
+        ];
+        let a = d.map(f32::abs);
+        let axis = if a[0] >= a[1] && a[0] >= a[2] {
+            0
+        } else if a[1] >= a[2] {
+            1
+        } else {
+            2
+        };
+        let (a1, a2) = ((axis + 1) % 3, (axis + 2) % 3);
+        let [cells, chance, narrow, wide] = self.grid;
+        let step = 2.0 / cells;
+        let cell = |v: f32| (((v + 1.0) / step) as u32).min(cells as u32 - 1);
+        let (i, j) = (cell(d[a1] / a[axis]), cell(d[a2] / a[axis]));
+        let face = 2 * axis as u32 + u32::from(d[axis] < 0.0);
+        let key = (face * cells as u32 + i) * cells as u32 + j;
+        let random = |k: u32| (hash(key * 8 + k) >> 8) as f32 / 16_777_216.0;
+        let low = |i: u32| -1.0 + i as f32 * step;
+        let (mu, mv) = (low(i) + 0.5 * step, low(j) + 0.5 * step);
+        let stretch = 1.0 + mu * mu + mv * mv;
+        if random(0) >= chance / (stretch * stretch.sqrt()) {
+            return 0.0;
+        }
+        let width = narrow + (wide - narrow) * random(1);
+        // The star stays inside its cell, however it is turned.
+        let margin = wide * std::f32::consts::FRAC_1_SQRT_2 * stretch;
+        let mut centre = [0.0; 3];
+        centre[axis] = if d[axis] < 0.0 { -1.0 } else { 1.0 };
+        centre[a1] = low(i) + margin + random(2) * (step - 2.0 * margin);
+        centre[a2] = low(j) + margin + random(3) * (step - 2.0 * margin);
+        let centre = unit(centre);
+        let near = dot(d, centre);
+        if near <= 0.0 {
+            return 0.0;
+        }
+        let p: F3 = std::array::from_fn(|k| d[k] / near - centre[k]);
+        let mut along = [0.0; 3];
+        along[a1] = 1.0;
+        let e1 = unit(cross(centre, along));
+        let e2 = cross(centre, e1);
+        let (s, c) = (random(4) * std::f32::consts::FRAC_PI_2).sin_cos();
+        let (x, y) = (dot(p, e1), dot(p, e2));
+        if (x * c + y * s).abs() < 0.5 * width && (y * c - x * s).abs() < 0.5 * width {
+            self.grey[0] + (self.grey[1] - self.grey[0]) * random(5)
+        } else {
+            0.0
+        }
+    }
+}
+
+/// The block of words of the sky's pictures, as the tracer and the shaders read it: a header of
+/// where each picture begins and its side (both 0: not there), then the texels, one word each
+/// (red, green, blue from the low byte). A picture is its side and `side * side * 4` RGBA bytes,
+/// rows from the top; one with another number of bytes is left out.
+pub fn sky_pictures(sun: Option<(u32, &[u8])>, moon: Option<(u32, &[u8])>) -> Vec<u32> {
+    let mut words = vec![0; PICTURE_HEADER];
+    for (k, picture) in [sun, moon].into_iter().enumerate() {
+        let Some((side, rgba)) = picture else {
+            continue;
+        };
+        if side == 0 || rgba.len() as u64 != u64::from(side) * u64::from(side) * 4 {
+            continue;
+        }
+        words[2 * k] = words.len() as u32;
+        words[2 * k + 1] = side;
+        let texels = rgba.as_chunks::<4>().0.iter();
+        words.extend(texels.map(|&[r, g, b, _]| u32::from_le_bytes([r, g, b, 0])));
+    }
+    words
+}
+
+/// The unit vector towards the sun at game time `ticks`: overhead at 6000 and underfoot at
+/// 18000; it goes faster near the horizon than at those two, so that at 0 and 12000 it still
+/// stands 12.4 degrees high, in the east and in the west.
 pub fn sun_at_time(ticks: f64) -> [f64; 3] {
-    let phi = ticks / 24000.0 * std::f64::consts::TAU;
+    // The part of a day since noon.
+    let f = (ticks / 24000.0 - 0.25).rem_euclid(1.0);
+    let g = 0.5 - 0.5 * (PI * f).cos();
+    let from_overhead = TAU * (f + (g - f) / 3.0);
+    // As an angle from the east.
+    let phi = FRAC_PI_2 + from_overhead;
     [phi.cos(), phi.sin(), 0.0]
 }
 
@@ -114,13 +532,126 @@ mod tests {
     }
 
     #[test]
-    fn sun_directions() {
+    fn nothing_jumps_between_the_rows() {
+        let at = |degrees: f64| {
+            let sun = sun_at_angles(90.0, degrees);
+            (SeenSky::new(sun), sun_light(sun))
+        };
+        let mut last = at(-30.0);
+        for i in -2999..=3000 {
+            let next = at(f64::from(i) * 0.01);
+            for k in 0..3 {
+                for (a, b) in [
+                    (last.0.horizon[k], next.0.horizon[k]),
+                    (last.0.zenith[k], next.0.zenith[k]),
+                    (last.1[k], next.1[k]),
+                ] {
+                    assert!((a - b).abs() < 0.01, "at {i}: {a} to {b}");
+                }
+            }
+            last = next;
+        }
+        let at_4 = SeenSky::new(sun_at_angles(90.0, 4.0));
+        for (c, v) in at_4.horizon.iter().zip([169.0, 71.0, 18.0]) {
+            assert!((c * 255.0 - v).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn sunlight_has_luminance_one() {
+        for degrees in [5.0, 7.0, 10.0, 15.0, 20.0, 60.0] {
+            let l = luminance(sun_light(sun_at_angles(90.0, degrees)));
+            assert!((l - 1.0).abs() < 1e-5, "{degrees}: {l}");
+        }
+        assert_eq!(sun_light([0.0, 1.0, 0.0]), [1.0; 3]);
+        assert_eq!(sun_light([1.0, 0.0, 0.0]), [0.0; 3]);
+    }
+
+    #[test]
+    fn the_sun_at_times_of_the_day() {
+        for (ticks, altitude_of, east) in [
+            (0.0, 12.43, true),
+            (6000.0, 90.0, false),
+            (12000.0, 12.43, false),
+            (12500.0, 4.56, false),
+            (18000.0, -90.0, false),
+        ] {
+            let sun = sun_at_time(ticks);
+            assert!(
+                (altitude(sun) - altitude_of).abs() < 0.05,
+                "{ticks}: {sun:?}"
+            );
+            assert_eq!(sun[0] > 1e-9, east, "{ticks}");
+            assert_eq!(sun[2], 0.0);
+        }
         let close = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-9);
-        assert!(close(sun_at_time(0.0), [1.0, 0.0, 0.0]));
-        assert!(close(sun_at_time(6000.0), [0.0, 1.0, 0.0]));
-        assert!(close(sun_at_time(12000.0), [-1.0, 0.0, 0.0]));
         assert!(close(sun_at_angles(0.0, 0.0), [0.0, 0.0, -1.0]));
         assert!(close(sun_at_angles(90.0, 0.0), [1.0, 0.0, 0.0]));
         assert!(close(sun_at_angles(123.0, 90.0), [0.0, 1.0, 0.0]));
+    }
+
+    /// Where on the sky the red texel of a picture of 4 x 4 lies that is in column 3, row 0.
+    fn marked(sun: [f64; 3], towards: [f32; 3]) -> [f32; 3] {
+        let mut rgba = [0u8; 64];
+        rgba[3 * 4] = 255;
+        let pictures = sky_pictures(Some((4, &rgba)), None);
+        let sky = SeenSky::new(sun);
+        sky.seen(unit(towards), &pictures)
+    }
+
+    #[test]
+    fn the_pictures_lie_the_right_way() {
+        // A sun 30 degrees up in the east: columns run to the south (+z), rows down. The marked
+        // texel is at the top and to the south.
+        let sun = sun_at_angles(90.0, 30.0);
+        let [x, y, z] = sun.map(|c| c as f32);
+        let side = SeenSky::new(sun).sun[3];
+        let shift = 0.375 * side;
+        // Up along the picture is (-sin 30, cos 30, 0).
+        let at = |south: f32, up: f32| [x - 0.5 * up, y + 0.866_025 * up, z + south];
+        let red = |dir| {
+            let [r, g, _] = marked(sun, dir);
+            r - g
+        };
+        assert!(red(at(shift, shift)) > 0.2);
+        for other in [at(-shift, shift), at(shift, -shift), at(-shift, -shift)] {
+            assert!(red(other) <= 0.0);
+        }
+        // Overhead: columns to the south, rows to the east (+x).
+        let red = |dir| {
+            let [r, g, _] = marked([0.0, 1.0, 0.0], dir);
+            r - g
+        };
+        let shift = 0.375 * SeenSky::new([0.0, 1.0, 0.0]).sun[3];
+        assert!(red([-shift, 1.0, shift]) > 0.2);
+        for other in [
+            [shift, 1.0, shift],
+            [shift, 1.0, -shift],
+            [-shift, 1.0, -shift],
+        ] {
+            assert!(red(other) <= 0.0);
+        }
+    }
+
+    #[test]
+    fn about_the_stars_asked_for_are_on_the_sky() {
+        let sky = SeenSky::new([0.0, -1.0, 0.0]);
+        // The share of directions that meet a star, times the sphere over a star's mean size.
+        let n = 2_000_000;
+        let mut met = 0u32;
+        for i in 0..n {
+            let y = 1.0 - 2.0 * (i as f64 + 0.5) / n as f64;
+            let turn = i as f64 * 2.399_963_229_728_653;
+            let r = (1.0 - y * y).sqrt();
+            let dir = [(r * turn.cos()) as f32, y as f32, (r * turn.sin()) as f32];
+            met += u32::from(sky.star(dir) > 0.0);
+        }
+        let (a, b) = (
+            f64::from(STAR_WIDTH.0.to_radians()),
+            f64::from(STAR_WIDTH.1.to_radians()),
+        );
+        let size = (a * a + a * b + b * b) / 3.0;
+        let stars = f64::from(met) / n as f64 * 4.0 * PI / size;
+        assert!((stars / STARS - 1.0).abs() < 0.1, "{stars}");
     }
 }

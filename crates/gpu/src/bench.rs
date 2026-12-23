@@ -414,7 +414,8 @@ pub fn count(
             let (mut used, mut held) = (0u64, 0u64);
             let mut steps = vec![0u32; pixels];
             for s in 0..settings.samples {
-                let params = light_params(path, settings.seed, (s, s + 1), scene.aims())?;
+                let params =
+                    light_params(path, settings.seed, (s, s + 1), scene.aims(), scene.sky_at)?;
                 scene
                     .queue
                     .write_buffer(&light, 0, bytemuck::bytes_of(&params));
@@ -589,7 +590,7 @@ fn time_cases_with(
 
     let dispatch = |p: &Prepared<'_>, batch: u32| -> Result<f64, String> {
         let aim = p.case.aimed && scene.emitters > 0;
-        let mut params = light_params(&p.case.path, seed, (0, batch), aim)?;
+        let mut params = light_params(&p.case.path, seed, (0, batch), aim, scene.sky_at)?;
         if !p.case.sun_rays {
             params.sun_up = 0;
         }

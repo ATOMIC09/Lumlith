@@ -546,6 +546,8 @@ impl private::Sealed for RegionScene {
             words: &self.words.buffer,
             pages: &self.pool.pages,
             atlas: &self.atlas.view,
+            // A region scene is drawn with parallel rays, which show the plain sky.
+            sky_at: 0,
             aims: self.aimed && self.shown_lamps(),
             view: &self.view_pipelines,
         }

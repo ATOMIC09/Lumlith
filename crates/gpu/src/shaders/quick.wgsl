@@ -57,15 +57,10 @@ const HOLE_ABOVE: f32 = 32.0;
 // Set when a ray of this pixel went through a region not loaded: the pixel is left transparent.
 var<private> g_hole: bool = false;
 
-// The sRGB curve of `colour.rs`, both ways, between values of 0 to 1.
+// The sRGB curve of `colour.rs`, from linear light to a value of 0 to 1.
 fn encode(l: vec3<f32>) -> vec3<f32> {
     let hi = 1.055 * pow(l, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
     return select(hi, l * 12.92, l <= vec3<f32>(0.0031308));
-}
-
-fn decode(c: vec3<f32>) -> vec3<f32> {
-    let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
-    return select(hi, c / 12.92, c <= vec3<f32>(0.04045));
 }
 
 // The display (sRGB) value a surface has in flat light; a lamp and a fallback face as they are.
@@ -169,7 +164,8 @@ fn surface_light(hit: Hit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     }
     let cos_sun = dot(shade, light.sun.xyz);
     if light.sun_up != 0u && cos_sun > 0.0 {
-        lit += SUN_OVER_PI * cos_sun * shadow(point, any(shade != hit.normal), hit.cell, hit.part);
+        let through = shadow(point, any(shade != hit.normal), hit.cell, hit.part);
+        lit += SUN_OVER_PI * cos_sun * through * light.sun_colour;
     }
     return hit.albedo * lit;
 }
@@ -223,11 +219,16 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         skip_cell = hit.cell;
         skip_part = hit.part;
     }
-    var sky = sky_radiance(dir.y) * light.consts.w;
+    // Flat light and parallel rays show the plain sky; parallel rays also the sun's white disc.
+    var sky: vec3<f32>;
     if light.seed_lo != 0u {
-        sky = encode(sky);
+        sky = encode(sky_radiance(dir.y) * light.consts.w);
+    } else if cam.ortho == 0u {
+        sky = seen_sky(dir);
     } else if light.sun_up != 0u && dot(dir, light.sun.xyz) >= light.consts.x {
         sky = vec3<f32>(1.0);
+    } else {
+        sky = sky_radiance(dir.y) * light.consts.w;
     }
     return sum + left * sky;
 }

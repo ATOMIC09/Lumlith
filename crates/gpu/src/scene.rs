@@ -31,6 +31,8 @@ pub(crate) mod private {
         pub atlas: &'a wgpu::TextureView,
         /// Aimed emitter rays are on and the scene has emitters.
         pub aims: bool,
+        /// The word of `words` where the sky's pictures begin; 0 without them.
+        pub sky_at: u32,
         /// Where the pipelines of [`crate::ViewImage`] are kept once built.
         pub view: &'a std::sync::OnceLock<crate::view_image::ViewPipelines>,
     }

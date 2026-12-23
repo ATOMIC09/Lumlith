@@ -6,7 +6,9 @@ use std::time::Instant;
 use crate::colour::{Tone, srgb_encode, tone_map};
 use crate::emitter::day_factor;
 use crate::render::{Image, Pixel, Render, RenderStats, draw_with, fnv1a, in_pool, jitter, mix};
-use crate::sky::{SUN_IRRADIANCE, SUN_RADIUS_DEGREES, sky_k, sky_luminance, sky_radiance};
+use crate::sky::{
+    SUN_IRRADIANCE, SUN_RADIUS_DEGREES, SeenSky, sky_k, sky_luminance, sky_radiance, sun_light,
+};
 use crate::walk::MAX_PARTIAL;
 use crate::{Camera, Hit, Settings, Spot, Tracer, Unwatched, Watch};
 
@@ -70,8 +72,14 @@ struct Light {
     k: f32,
     /// True when the sun is above the horizon; below it there is no sun term.
     sun_up: bool,
-    /// The factor on the sky, seen and as light: 1 by day, 0.005 at night.
+    /// The factor on the sky as light (and as parallel rays see it): 1 by day, 0.005 at night.
     day: f32,
+    /// The sky as camera rays and mirrored rays see it.
+    seen: SeenSky,
+    /// The colour of the sunlight.
+    sun_colour: [f32; 3],
+    /// Parallel rays see the plain sky.
+    parallel: bool,
 }
 
 /// Two uniform values in [0, 1) for one use at one bounce of a sample; a pure function of its
@@ -213,9 +221,13 @@ fn radiance(
             }
             Stop::Miss(dir) => {
                 if bounce == 0 || specular {
-                    // The sky as seen, and the sun's disc, white (the output clamps it); a
-                    // mirrored ray sees the same as a camera ray.
-                    let seen = if light.sun_up && dot(dir, light.sun) >= light.cos_radius {
+                    // The sky as seen; a mirrored ray sees the same as a camera ray. Parallel
+                    // rays see the plain sky and the sun's disc, white (the output clamps it).
+                    let seen = if !light.parallel {
+                        light
+                            .seen
+                            .seen(dir.map(|c| c as f32), tracer.sky_pictures())
+                    } else if light.sun_up && dot(dir, light.sun) >= light.cos_radius {
                         [1.0; 3]
                     } else {
                         sky_radiance(dir[1]).map(|c| c * light.day)
@@ -228,7 +240,7 @@ fn radiance(
                         }
                     }
                 } else {
-                    // Light from the sky is grey: the seen gradient's luminance.
+                    // Light from the sky is grey: the plain sky's luminance.
                     let s = light.k * sky_luminance(dir[1]) * light.day;
                     for k in 0..3 {
                         sum[k] += throughput[k] * s;
@@ -288,7 +300,7 @@ fn radiance(
             if lit > 0.0 {
                 let w = (SUN_IRRADIANCE / std::f64::consts::PI * cos_l) as f32 * lit;
                 for k in 0..3 {
-                    sum[k] += throughput[k] * hit.albedo[k] * w;
+                    sum[k] += throughput[k] * hit.albedo[k] * w * light.sun_colour[k];
                 }
             }
         }
@@ -368,6 +380,9 @@ pub fn render_path_watched(
         k: sky_k(),
         sun_up: sun[1] >= 0.0,
         day: day_factor(sun[1]),
+        seen: SeenSky::new(sun),
+        sun_colour: sun_light(sun),
+        parallel: camera.ortho.is_some(),
     };
     let gain = path.exposure.exp2();
     // The lamp lists of the aimed rays are made here, with all cores, before the threads of the

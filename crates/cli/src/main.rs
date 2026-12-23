@@ -113,8 +113,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         shadow or night, and no samples
   --sun-turn <degrees>  iso: turns the sun of --time by whole degrees, clockwise seen from above
   --depth <n>           render, path: bounces after the first hit (default 5)
-  --time <ticks>        render, path: the sun's place, tick 0 rises in the east, 6000 overhead, 12000 sets
-                        in the west (default 6000)
+  --time <ticks>        render, path: the sun's place, 6000 overhead (default), 18000 underfoot; at 0 and
+                        12000 it stands 12 degrees high in the east and in the west, sunset is near 12790
   --sun-azimuth <deg>   render, path: with --sun-altitude, sets the sun by compass degrees (0 north, 90 east)
                         and height above the horizon instead of --time
   --sun-altitude <deg>  render, path: see --sun-azimuth
