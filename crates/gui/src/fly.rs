@@ -20,8 +20,8 @@ const FASTER: f64 = 5.0;
 /// The most seconds of one frame that count.
 pub const MOST_STEP: f64 = 0.1;
 
-/// The keys that move the camera, apart from Shift.
-pub const KEYS: [Key; 5] = [Key::W, Key::A, Key::S, Key::D, Key::Space];
+/// The keys that move the camera, apart from Shift: W A S D, then E or Space up and Q down.
+pub const KEYS: [Key; 7] = [Key::W, Key::A, Key::S, Key::D, Key::Space, Key::E, Key::Q];
 
 /// Turns the camera for a pointer that moved `by` physical pixels: right turns right and down
 /// looks down.
@@ -84,7 +84,7 @@ pub fn approach(camera: &mut SceneCamera, point: [f64; 3], notches: i32) {
 }
 
 /// How far the held keys move a camera that looks along `yaw` and `pitch` in `seconds` of a
-/// frame at `speed`. Shift goes down and Ctrl makes it faster.
+/// frame at `speed`. E or Space goes up, Q or Shift goes down and Ctrl makes it faster.
 pub fn travel(
     held: &HashSet<Key>,
     [shift, ctrl]: [bool; 2],
@@ -95,7 +95,10 @@ pub fn travel(
     let axis = |plus: bool, minus: bool| f64::from(i8::from(plus) - i8::from(minus));
     let along = axis(held.contains(&Key::W), held.contains(&Key::S));
     let across = axis(held.contains(&Key::D), held.contains(&Key::A));
-    let up = axis(held.contains(&Key::Space), shift);
+    let up = axis(
+        held.contains(&Key::Space) || held.contains(&Key::E),
+        shift || held.contains(&Key::Q),
+    );
     let (sin, cos) = yaw.to_radians().sin_cos();
     let (fall, level) = pitch.to_radians().sin_cos();
     // Forward is where the camera looks; right stays level; up is the world's.
@@ -287,6 +290,23 @@ mod tests {
             go(&[Key::W], false).map(|v| v * 5.0)
         ));
         assert_eq!(go(&[], true), [0.0; 3]);
+    }
+
+    #[test]
+    fn e_and_q_fly_up_and_down() {
+        let go = |keys: &[Key], shift, ctrl| {
+            travel(&held(keys), [shift, ctrl], [70.0, 20.0], 10.0, 0.05)
+        };
+        let up = go(&[Key::E], false, false);
+        assert!(near(up, [0.0, 0.5, 0.0]));
+        assert_eq!(up, go(&[Key::Space], false, false));
+        assert_eq!(go(&[Key::Q], false, false), go(&[], true, false));
+        assert_eq!(go(&[Key::E, Key::Space], false, false), up);
+        assert_eq!(go(&[Key::Q], true, false), go(&[Key::Q], false, false));
+        assert_eq!(go(&[Key::E, Key::Q], false, false), [0.0; 3]);
+        let level = |keys: &[Key]| travel(&held(keys), [false; 2], [0.0, 0.0], 10.0, 0.05);
+        assert!((length(level(&[Key::W, Key::E])) - length(level(&[Key::W]))).abs() < 1e-9);
+        assert!(near(go(&[Key::E], false, true), up.map(|v| v * 5.0)));
     }
 
     #[test]

@@ -545,7 +545,7 @@ impl PreviewScreen {
 
         // While a field is edited the keys belong to it.
         let typing = self.fields.editing();
-        // Space and Shift belong to a focused control; W A S D still move.
+        // Space and Shift belong to a focused control; W A S D, E and Q still move.
         let focused = ctx.memory(|m| m.focused()).is_some();
         if focused {
             self.held.remove(&Key::Space);

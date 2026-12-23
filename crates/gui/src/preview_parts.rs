@@ -9,7 +9,7 @@ use crate::menu::coordinates;
 use crate::{text, theme};
 
 /// How to move, until a movement key was pressed once.
-const HINT: &str = "Drag to look, W A S D to fly, Space and Shift for up and down, Ctrl for faster";
+const HINT: &str = "Drag to look, W A S D to fly, E and Q for up and down, Ctrl for faster";
 /// The comma after which the hint breaks on a narrow picture.
 const BREAK: &str = "to fly, ";
 
