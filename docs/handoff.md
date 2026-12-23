@@ -141,6 +141,10 @@ The user wants more than one milestone done in one night, in two usage windows o
 5. Morning report: what is done, what the user should look at in 2 minutes, open questions for the release.
 Disk: 39 GB free; clear old `target` folders of free lanes when it gets short.
 
+A timer in the session wakes the work about once an hour until noon (also after a usage limit): coders that stopped are resumed, or started anew from their prompt file. Told to the user: done between about 4:30 and 6:30; if something has to be left out, J3 first, then S3.
+
+When joining the four lanes: S1 and J2 both change `path.wgsl` and both know the limit of 8 storage buffers per stage; J1c and J2 are measured against the same references, so measure the filter again after J1c. Before S2 starts its prompt has to be written (facts in `out/prompts/s2-facts.md`); open design points there: clouds on by default, and whether they hide the ground from a camera above them (proposed: drawn only when the camera is below them). Open for the user's eye: how armor stands hold things (`out/k-final/`), the books, pots and hanging signs of `out/i-final/`.
+
 What comes next, in this order:
 1. K1, K2 and I6 are in `main` and in the release build (decision 233). Review J1b and K3 when they come (diff, numbers, pictures), join them, then S1 in lane C. Review L1.
 2. J2, a filter for the noise that J1b leaves: designed from its numbers (guides: colour, direction and distance of what a pixel shows). J3, the lamp lists for the isometric view.
