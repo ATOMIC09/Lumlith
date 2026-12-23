@@ -131,7 +131,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 | A | `.claude/worktrees/m6t11-gui`, `k-exit` | K2b: the program ends once its files are written (237), `k2b.md` | done (`477d0a1`), reviewed (241); the join lane; what is in it is in `main` |
 | B | `.claude/worktrees/m7-pages`, `j-iso` | J3b, J3c: the noise filter on isometric tiles | done (249), in `main`; lane free |
 | C | `.claude/worktrees/agent-a1785f00e320d7b17`, `s-sky` | S1 done (242); S2: clouds | done (247), in `main`; lane free |
-| D | `.claude/worktrees/agent-a3103e66df79f6562`, `g-open` | G1: a rare crash of the tests when the card is opened (250), `g1.md` (S3 and S4 are done and in `main`) | running |
+| D | `.claude/worktrees/agent-a3103e66df79f6562`, `g-open` | G1 done (251); G2: the window without OpenGL | running |
 
 **Night of 2026-12-24.** The user sleeps and left the work to go on; release matters (texts, address, what is published) are talked over with them in the morning. Nothing is pushed or published. The list:
 1. Done: L1, J1b, K3, K2b, S1, J1c, J2, S2, S3, S4 and J3b are in `main` (`29a82c8`; all tests pass but for one crash of the group `map`, see 250; clippy, licences, map and isometric checks and manifests as before) and in the release build of 05:24.
