@@ -125,7 +125,9 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**M7**, by the task list in `research/m7-iso.md` (branch `m7`, worktree `.claude/worktrees/agent-a1785f00e320d7b17`): T1 to T3 are done (visible bricks, region files, 0 lost pixels), T4 (many regions on the GPU) is under way. The window branch is `m6t11-gui` (worktree `.claude/worktrees/m6t11-gui`); `main` is moved to it when M6 parts are finished.
+**M7**, by the task list in `research/m7-iso.md`. State on 2026-12-23, 06:30: T1 to T5 are on `main` (region files, regions on the GPU, the mended walk, 774 tests). On branch `m7` (worktree `.claude/worktrees/agent-a1785f00e320d7b17`): T6 (lamps in region scenes, quick light by day and night), the quick light in the preview; a coder merges the tile maker (T7, branch `m7-tiles`) into it. On branch `m7-gui` (worktree `.claude/worktrees/m6t11-gui`) a coder builds the tab "Isometric" (T8). Then: review of both, full suite, `main`, and T9, the proof (the town from four sides against the CPU tracer).
+
+Test builds fill the disk (60 GB in one night): give coders `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0`, and `cargo clean --profile dev` in idle worktrees.
 
 Window checks: `out/m6t9/session.sh <script> <cache dir>` runs `out/m6t9/<script>.txt` in the window and compares every `shot` with `chunkray map` pixel by pixel (`town`, `column2`); `out/m6t9/onscreen.sh <script> <cache dir>` only prints the `mark` times (`speed`, `loading`; both show the window on the screen). Times count only after the script step `visible`. `out/m6t10/box3.txt` drives the render box. `out/m6t10/suite.sh` runs the whole test suite but `gui` in parallel groups (5 to 9 minutes). New worktrees for coders start at `origin/main`, which is far behind: `git merge --ff-only main` first.
 
@@ -342,3 +344,5 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M6 T13 finish | `3e0eb16`, `d07664e`, `1d442bd` | four scales, two sizes, keyboard only from the wall to a render |
 | M6 proof | see `git log` | 0 of 2,073,600 pixels different; 759 tests, 0 failed |
 | M7 T1 to T3 (branch `m7`) | `ce10fed`, `c1ca10d`, `58e3fe6`, `5beca2a` | whole overworld 74 MB, loaded in 0.56 s, 0 lost pixels on nine areas |
+| M7 T4 regions on the GPU | `39a8a55`, `39840e1`, `f427346` | 0 pixels different from the one-box scene; the whole town in 14 ms |
+| M7 T5 fault in the GPU walk | `6c0d4f4` | wrong pixels against the CPU 1.3 to 0.02%; 774 tests, 0 failed |
