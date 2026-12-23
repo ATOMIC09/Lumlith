@@ -1,23 +1,29 @@
-//! For the views that read block states only: what a block shows beyond its state travels in a
-//! property of our own. What is written into it and what is read back is decided here alone,
+//! For the views that read block states only: what a block shows beyond its state travels in two
+//! properties of our own. What is written into them and what is read back is decided here alone,
 //! and [`model`] turns it into parts with the code the 3D scene uses.
 
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Mutex, PoisonError, RwLock};
 
-use blocks::{Family, Model};
+use blocks::{Family, Model, Part};
 use world::{BlockState, PropValue};
 
 use crate::atlas::load_texture;
 use crate::details::{self, Sources, block_details};
-use crate::entities::{BlockEntity, BlockEntityKind, Item, OtherEntity, SignSide};
+use crate::entities::{BannerPattern, BlockEntity, BlockEntityKind, Item, OtherEntity, SignSide};
 use crate::font::Font;
 use crate::models::{build_model, build_model_in, heads, sign_kind};
 use crate::packs::{PackStack, RgbaImage};
 
 /// The property with the data of the block itself. It is never in a world's own states.
 pub const DATA: &str = "chunkray:data";
+/// The property with the blocks above and below whose parts reach into this cell.
+pub const REACH: &str = "chunkray:reach";
+/// The name of an air cell that shows such parts. It holds no block: views give it no name and
+/// its neighbours take it for air.
+pub const AIR: &str = "chunkray:air";
+
 /// What the models of marked states share: the sign font and the pictures made for them.
 #[derive(Default)]
 pub(crate) struct ViewCache {
@@ -49,10 +55,20 @@ pub(crate) fn can_hold(state: &BlockState) -> bool {
     name == "bed"
         || name == "flower_pot"
         || matches!(name, "frame" | "glow_frame")
+        || name.ends_with("_banner")
         || name.ends_with("_shelf")
         || name.ends_with("shulker_box")
         || heads::handles(name)
         || sign_kind(name).is_some()
+}
+
+/// Where the parts of a block reach beyond its own cell, as a step in y: only banners do.
+pub(crate) fn reach_of(state: &BlockState) -> Option<i32> {
+    match short(&state.name) {
+        "standing_banner" => Some(1),
+        "wall_banner" => Some(-1),
+        _ => None,
+    }
 }
 
 /// Text made of numbers (`7;`) and strings with their length (`3:abc`).
@@ -208,6 +224,22 @@ pub(crate) fn data_of(kind: &BlockEntityKind, state: &BlockState) -> Option<Stri
                 out.num(side.glow);
             }
         }
+        BlockEntityKind::Banner {
+            base,
+            ominous,
+            patterns,
+        } if name.ends_with("_banner") => {
+            out.text("banner");
+            out.num(*ominous);
+            if !*ominous {
+                out.num(*base);
+                out.num(patterns.len() as i64);
+                for pattern in patterns {
+                    out.text(&pattern.code);
+                    out.num(pattern.colour);
+                }
+            }
+        }
         BlockEntityKind::Frame {
             glow,
             item: Some(item),
@@ -281,6 +313,25 @@ fn read(value: &str) -> Option<BlockEntityKind> {
                 waxed: false,
             }
         }
+        "banner" => {
+            let ominous = data.flag()?;
+            let (mut base, mut patterns) = (0, Vec::new());
+            if !ominous {
+                base = data.num()?;
+                let count: u16 = data.num()?;
+                for _ in 0..count {
+                    patterns.push(BannerPattern {
+                        code: data.text()?.to_string(),
+                        colour: data.num()?,
+                    });
+                }
+            }
+            BlockEntityKind::Banner {
+                base,
+                ominous,
+                patterns,
+            }
+        }
         "frame" => BlockEntityKind::Frame {
             glow: data.flag()?,
             rotation: f32::from_bits(data.num()?),
@@ -305,26 +356,64 @@ fn read(value: &str) -> Option<BlockEntityKind> {
     data.0.is_empty().then_some(kind)
 }
 
-/// Whether the state carries a mark that [`model`] reads.
-pub(crate) fn marked(state: &BlockState) -> bool {
-    state.properties.iter().any(|(n, _)| n == DATA)
+/// A block whose parts reach into another cell.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Source {
+    /// The step in y from the block to the cell it reaches into.
+    pub(crate) step: i32,
+    /// Its state, without marks.
+    pub(crate) state: BlockState,
+    /// Its value of [`DATA`].
+    pub(crate) data: String,
 }
 
-/// The family and model of a marked state: the block without its mark, with what it adds. A
-/// mark that cannot be read adds nothing.
-pub(crate) fn model(stack: &PackStack, state: &BlockState, ctx: u32) -> (Family, Model) {
-    let mut plain = state.clone();
-    plain.properties.retain(|(n, _)| n != DATA);
-    let (family, mut model) = build_model_in(stack, &plain, ctx);
-    let data = state.properties.iter().find_map(|(n, v)| match v {
-        PropValue::Str(v) if n == DATA => Some(v.as_str()),
-        _ => None,
-    });
-    let Some(kind) = data.and_then(read) else {
-        return (family, model);
+/// The value of [`REACH`] for these blocks.
+pub(crate) fn reach_value(sources: &[Source]) -> String {
+    let mut out = Out::default();
+    for source in sources {
+        out.num(source.step);
+        out.state(&source.state);
+        out.text(&source.data);
+    }
+    out.0
+}
+
+fn read_reach(value: &str) -> Option<Vec<Source>> {
+    let mut data = In(value);
+    let mut out = Vec::new();
+    while !data.0.is_empty() {
+        out.push(Source {
+            step: data.num()?,
+            state: data.state()?,
+            data: data.text()?.to_string(),
+        });
+    }
+    Some(out)
+}
+
+/// Whether the state carries a mark that [`model`] reads.
+pub(crate) fn marked(state: &BlockState) -> bool {
+    state.name == AIR
+        || state
+            .properties
+            .iter()
+            .any(|(n, _)| n == DATA || n == REACH)
+}
+
+/// The parts a detail of the block of `state` and `model` puts into the cell `step` in y from it,
+/// and whether the block's own parts give way to them.
+fn detail_parts(
+    stack: &PackStack,
+    state: &BlockState,
+    model: &Model,
+    data: &str,
+    step: i32,
+) -> Option<(bool, Vec<Part>)> {
+    let entity = BlockEntity {
+        pos: [0; 3],
+        kind: read(data)?,
     };
-    let entity = BlockEntity { pos: [0; 3], kind };
-    let states = [plain];
+    let states = [state.clone()];
     let found = {
         let mut font = stack
             .view
@@ -340,7 +429,7 @@ pub(crate) fn model(stack: &PackStack, state: &BlockState, ctx: u32) -> (Family,
         };
         block_details(
             std::slice::from_ref(&entity),
-            |pos| (pos == [0; 3]).then_some((&states[..], &model)),
+            |pos| (pos == [0; 3]).then_some((&states[..], model)),
             &mut sources,
             || false,
         )
@@ -353,16 +442,54 @@ pub(crate) fn model(stack: &PackStack, state: &BlockState, ctx: u32) -> (Family,
             .unwrap_or_else(PoisonError::into_inner);
         images.extend(found.images);
     }
-    if let Some(detail) = found.list.into_iter().next() {
-        if detail.replace {
-            model.parts.clear();
-        }
-        // Parts that reach out of the cell are not drawn.
-        let parts = detail.parts.iter().flat_map(details::spread);
-        model
-            .parts
-            .extend(parts.filter(|(o, _)| *o == [0; 3]).map(|(_, part)| part));
+    let detail = found.list.into_iter().next()?;
+    let parts = detail
+        .parts
+        .iter()
+        .flat_map(details::spread)
+        .filter(|(offset, _)| *offset == [0, step, 0])
+        .map(|(_, part)| part)
+        .collect();
+    Some((detail.replace && step == 0, parts))
+}
+
+/// The family and model of a marked state: the block without its marks, with what they add. A
+/// mark that cannot be read adds nothing.
+pub(crate) fn model(stack: &PackStack, state: &BlockState, ctx: u32) -> (Family, Model) {
+    let mut plain = state.clone();
+    plain.properties.retain(|(n, _)| n != DATA && n != REACH);
+    let value = |name: &str| {
+        state.properties.iter().find_map(|(n, v)| match v {
+            PropValue::Str(v) if n == name => Some(v.as_str()),
+            _ => None,
+        })
+    };
+    let (family, mut model) = if state.name == AIR {
+        (Family::Special, Model::air())
+    } else {
+        build_model_in(stack, &plain, ctx)
+    };
+    let own = value(DATA).and_then(|data| detail_parts(stack, &plain, &model, data, 0));
+    // The order of the 3D scene: the block below, the cell's own, the block above.
+    let sources = value(REACH).and_then(read_reach).unwrap_or_default();
+    let (mut below, mut above) = (Vec::new(), Vec::new());
+    for source in sources {
+        let block = build_model(stack, &source.state).1;
+        let found = detail_parts(stack, &source.state, &block, &source.data, source.step);
+        let list = if source.step > 0 {
+            &mut below
+        } else {
+            &mut above
+        };
+        list.extend(found.into_iter().flat_map(|(_, parts)| parts));
     }
+    let (replace, own) = own.unwrap_or_default();
+    if replace {
+        model.parts.clear();
+    }
+    model.parts.extend(below);
+    model.parts.extend(own);
+    model.parts.extend(above);
     (family, model)
 }
 
@@ -410,6 +537,17 @@ mod tests {
                     front: side(&["1:2;", "ประตู \u{a7}c"], 0xFF12_3456, true),
                     back: side(&[], 0, false),
                     waxed: false,
+                },
+            ),
+            (
+                "wall_banner",
+                BlockEntityKind::Banner {
+                    base: 4,
+                    ominous: false,
+                    patterns: vec![BannerPattern {
+                        code: "bs".into(),
+                        colour: 9,
+                    }],
                 },
             ),
             (
@@ -483,6 +621,16 @@ mod tests {
         }
         for bad in ["9999999999:x", "3:bed400;", "4:sign65535;", "-1:", "ü;:"] {
             assert_eq!(read(bad), None, "{bad}");
+            assert_eq!(read_reach(bad), None, "{bad}");
         }
+        let source = Source {
+            step: -1,
+            state: state("wall_banner"),
+            data: "d".into(),
+        };
+        assert_eq!(
+            read_reach(&reach_value(std::slice::from_ref(&source))),
+            Some(vec![source])
+        );
     }
 }

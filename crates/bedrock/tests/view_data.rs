@@ -1,17 +1,21 @@
 //! The views that read block states only against the 3D scene, cell by cell (needs
-//! `CHUNKRAY_PACKS`).
+//! `CHUNKRAY_PACKS`, and `CHUNKRAY_DATA` for the world test).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use bedrock::BedrockWorld;
 use bedrock::atlas::load_texture;
 use bedrock::chest_halves::{ChunkEntities, ViewSource};
 use bedrock::details::{self, Sources, block_details};
-use bedrock::entities::{BlockEntity, BlockEntityKind, Item, OtherEntity, SignSide};
+use bedrock::entities::{
+    BannerPattern, BlockBox, BlockEntity, BlockEntityKind, Item, OtherEntity, SignSide,
+};
 use bedrock::font::Font;
 use bedrock::models::build_model;
 use bedrock::packs::PackStack;
 use bedrock::scene_cells::BedrockCells;
+use bedrock::view_data::AIR;
 use blocks::Registry;
 use scene::{RenderBox, Scene, build};
 use world::{
@@ -208,6 +212,14 @@ fn every_kind_looks_as_in_the_3d_scene() {
         colour: 0xFF00_0000,
         glow: false,
     };
+    let banner = |base| BlockEntityKind::Banner {
+        base,
+        ominous: false,
+        patterns: vec![BannerPattern {
+            code: "bs".into(),
+            colour: 4,
+        }],
+    };
     let frame = |name: &str, block| BlockEntityKind::Frame {
         glow: false,
         item: Some(item(name, block)),
@@ -219,6 +231,9 @@ fn every_kind_looks_as_in_the_3d_scene() {
         let bed = state("bed", &[("direction", int(0))]);
         let colour = x as u8;
         made.add([x, 0, 0], bed, Some(BlockEntityKind::Bed { colour }));
+        // Banners on section borders, turned every way, up to the edge of the chunk.
+        let standing = state("standing_banner", &[("ground_sign_direction", int(x))]);
+        made.add([x, 15, 2], standing, Some(banner(x)));
     }
     let sign = state("standing_sign", &[("ground_sign_direction", int(2))]);
     let kind = BlockEntityKind::Sign {
@@ -228,6 +243,14 @@ fn every_kind_looks_as_in_the_3d_scene() {
         waxed: false,
     };
     made.add([0, 0, 4], sign, Some(kind));
+    let wall = |facing| state("wall_banner", &[("facing_direction", int(facing))]);
+    // Hangs into a section that is not there, over the border of the chunk in x.
+    made.add([15, 32, 4], wall(3), Some(banner(1)));
+    made.add([16, 32, 4], wall(2), Some(banner(2)));
+    // Into the cell of a standing banner, and beside a fence.
+    made.add([4, 17, 2], wall(3), Some(banner(3)));
+    made.add([9, 31, 4], state("oak_fence", &[]), None);
+    made.add([10, 32, 4], wall(4), Some(banner(5)));
     let frame_state = state("frame", &[("facing_direction", int(3))]);
     let log = state("oak_log", &[("pillar_axis", text("y"))]);
     made.add([0, 0, 6], frame_state.clone(), Some(frame("diamond", None)));
@@ -275,7 +298,15 @@ fn every_kind_looks_as_in_the_3d_scene() {
         .sort_by_key(|e| (e.pos[0], e.pos[2], e.pos[1]));
     let bbox = RenderBox::new(DIM, [0, 0, 0], [32, 48, 16]).unwrap();
     let changed = compare(&packs, &made, &made, &made.entities, bbox);
-    assert!(changed > 20, "{changed}");
+    assert!(changed > 55, "{changed}");
+
+    // The air cells under and over banners say that they hold no block.
+    let view = ViewSource::new(&made, Some(&made));
+    let chunk = view.read_chunk(DIM, ChunkPos { x: 0, z: 0 }).unwrap();
+    let chunk = chunk.unwrap();
+    assert_eq!(chunk.block(0, 0, 16, 2).unwrap().name, AIR);
+    assert_eq!(chunk.block(0, 15, 31, 4).unwrap().name, AIR);
+    assert!(chunk.block(0, 15, 30, 4).is_none());
 }
 
 #[test]
@@ -289,4 +320,24 @@ fn equal_data_gives_equal_states() {
     let chunk = view.read_chunk(DIM, ChunkPos { x: 0, z: 0 }).unwrap();
     // Air, the eight beds as made and one marked bed.
     assert_eq!(chunk.unwrap().sections[0].layers[0].palette.len(), 10);
+}
+
+#[test]
+fn test_blocks5_looks_as_in_the_3d_scene() {
+    let Some(data) = std::env::var_os("CHUNKRAY_DATA").map(PathBuf::from) else {
+        eprintln!("CHUNKRAY_DATA is not set; skipping");
+        return;
+    };
+    let Some(packs) = packs() else { return };
+    let world = BedrockWorld::open(&data.join("test-blocks5")).unwrap();
+    let found = world.block_entities(DIM, &BlockBox::ALL).values;
+    let low: [i32; 3] = std::array::from_fn(|a| found.iter().map(|e| e.pos[a]).min().unwrap() - 2);
+    let high: [i32; 3] = std::array::from_fn(|a| found.iter().map(|e| e.pos[a]).max().unwrap() + 3);
+    let bbox = RenderBox::new(DIM, low, high).unwrap();
+    let changed = compare(&packs, &world, &world, &found, bbox);
+    println!(
+        "{} block entities, box {low:?} to {high:?}, {changed} cells changed by details",
+        found.len()
+    );
+    assert!(changed > 0);
 }

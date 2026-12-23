@@ -2,10 +2,10 @@
 //! properties of our own. The chests of a large chest get `chunkray:half`, which says which half
 //! they are; what other blocks show goes in as [`view_data`] says.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use world::{
-    BlockState, Bounds, Chunk, ChunkPos, Dimension, PropValue, SectionLayer, WorldError,
+    BlockState, Bounds, Chunk, ChunkPos, Dimension, PropValue, Section, SectionLayer, WorldError,
     WorldSource,
 };
 
@@ -13,7 +13,7 @@ use crate::BedrockWorld;
 use crate::details::chest::{left_half, pairs};
 use crate::entities::BlockEntity;
 use crate::models::is_double_chest;
-use crate::view_data;
+use crate::view_data::{self, Source};
 
 /// The name of the property. It is never in a world's own states.
 pub const HALF: &str = "chunkray:half";
@@ -111,6 +111,12 @@ fn beside(pos: [i32; 3]) -> impl Iterator<Item = ChunkPos> {
         .map(|(x, z)| ChunkPos { x, z })
 }
 
+/// The position in a section's layers of a block of `chunk`.
+fn index_of(pos: [i32; 3]) -> usize {
+    let [x, y, z] = pos.map(|v| v.rem_euclid(16) as usize);
+    (y << 8) | (z << 4) | x
+}
+
 /// Puts the block at `index` of `layer` into `state`.
 fn put(layer: &mut SectionLayer, index: usize, state: BlockState) {
     if layer.indices.is_empty() {
@@ -139,6 +145,47 @@ fn mark_cell(chunk: &mut Chunk, cell: &Cell, name: &str, value: String) {
     put(layer, cell.index, state);
 }
 
+/// Tells the cell at `pos` of `chunk` that parts of `sources` reach into it. An air cell gets a
+/// state of our own.
+fn mark_reach(chunk: &mut Chunk, pos: [i32; 3], sources: &[Source]) {
+    let y = pos[1].div_euclid(16);
+    let Ok(y) = i8::try_from(y) else {
+        return;
+    };
+    let air = || SectionLayer {
+        palette: vec![BlockState::new("minecraft:air", vec![])],
+        indices: Vec::new(),
+    };
+    let at = chunk.sections.iter().position(|s| s.y == y);
+    let at = at.unwrap_or_else(|| {
+        let at = chunk.sections.partition_point(|s| s.y < y);
+        let layers = vec![air()];
+        chunk.sections.insert(at, Section { y, layers });
+        at
+    });
+    let section = &mut chunk.sections[at];
+    if section.layers.is_empty() {
+        section.layers.push(air());
+    }
+    let index = index_of(pos);
+    let state_of = |layer: &SectionLayer| {
+        let entry = layer.indices.get(index).map_or(0, |&i| usize::from(i));
+        layer.palette[entry].clone()
+    };
+    let held = section
+        .layers
+        .iter()
+        .take(2)
+        .position(|l| !state_of(l).is_air());
+    let layer = &mut section.layers[held.unwrap_or(0)];
+    let old = match held {
+        Some(_) => state_of(layer),
+        None => BlockState::new(view_data::AIR, vec![]),
+    };
+    let value = view_data::reach_value(sources);
+    put(layer, index, with(&old, view_data::REACH, value));
+}
+
 impl ViewSource<'_> {
     fn mark(
         &self,
@@ -154,6 +201,8 @@ impl ViewSource<'_> {
         let records = entities.block_entities_of(dim, chunk.pos);
         let by_pos: HashMap<[i32; 3], &BlockEntity> = records.iter().map(|e| (e.pos, e)).collect();
 
+        // By the cell reached into, in the order of the 3D scene: the block below comes first.
+        let mut reached: BTreeMap<[i32; 3], Vec<Source>> = BTreeMap::new();
         for cell in &holders {
             let Some(entity) = by_pos.get(&cell.pos) else {
                 continue;
@@ -164,11 +213,24 @@ impl ViewSource<'_> {
             let Some(data) = view_data::data_of(&entity.kind, &state) else {
                 continue;
             };
+            if let Some(step) = view_data::reach_of(&state) {
+                let [x, y, z] = cell.pos;
+                reached.entry([x, y + step, z]).or_default().push(Source {
+                    step,
+                    state,
+                    data: data.clone(),
+                });
+            }
             mark_cell(chunk, cell, view_data::DATA, data);
         }
 
         if !chests.is_empty() {
             self.mark_chests(entities, dim, chunk, &chests, &records)?;
+        }
+        // Last, as it may add sections, which would move the cells above.
+        for (pos, mut sources) in reached {
+            sources.sort_by_key(|s| -s.step);
+            mark_reach(chunk, pos, &sources);
         }
         Ok(())
     }

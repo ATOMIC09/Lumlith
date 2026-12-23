@@ -63,7 +63,9 @@ fn blocks<'a>(
             .map(|s| s.name.as_str())
             .filter(|&s| kind(s) == "water" && kind(&block.name) != "water")
             .filter(|_| !above_water(block));
-        water.into_iter().chain([block.name.as_str()])
+        // An air cell that only shows parts of a block beside it has no name.
+        let block = Some(block.name.as_str()).filter(|&n| n != bedrock::view_data::AIR);
+        water.into_iter().chain(block)
     })
 }
 
@@ -102,9 +104,11 @@ impl Ray {
         }
         self.0.push((block.clone(), second.cloned()));
         let mut blocks = blocks(self.cells());
-        blocks
-            .next()
-            .is_some_and(|top| see_through(top) && blocks.all(|b| kind(b) == kind(top)))
+        match blocks.next() {
+            Some(top) => see_through(top) && blocks.all(|b| kind(b) == kind(top)),
+            // Nothing with a name yet.
+            None => true,
+        }
     }
 
     /// [`column_text`] of the cells taken.
@@ -285,6 +289,11 @@ mod tests {
         assert!(ray.take(&state("water"), None));
         assert_eq!(ray.text().as_deref(), Some("Water"));
         assert_eq!(Ray::default().text(), None);
+        // An air cell with another block's parts is passed by.
+        let mut ray = Ray::default();
+        assert!(ray.take(&BlockState::new(bedrock::view_data::AIR, vec![]), None));
+        assert!(!ray.take(&state("stone"), None));
+        assert_eq!(ray.text().as_deref(), Some("Stone"));
     }
 
     #[test]

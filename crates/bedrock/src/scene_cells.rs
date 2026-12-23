@@ -7,6 +7,7 @@ use world::BlockState;
 
 use crate::models::{build_model_in, cell_context, needs_neighbours};
 use crate::packs::PackStack;
+use crate::view_data;
 
 /// The neighbour rules of Bedrock blocks (stairs, fences, panes, liquids).
 #[derive(Clone, Copy, Debug, Default)]
@@ -23,7 +24,10 @@ impl CellRules for BedrockRules {
         layer1: Option<&BlockState>,
         lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
     ) -> Context {
-        cell_context(layer0, layer1, lookup)
+        // An air cell that only shows parts of a block beside it is air to its neighbours.
+        cell_context(layer0, layer1, &|x, y, z| {
+            lookup(x, y, z).map(|s| s.filter(|s| s.name != view_data::AIR))
+        })
     }
 }
 
