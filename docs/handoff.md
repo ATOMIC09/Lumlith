@@ -127,6 +127,17 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 **The user tries M6 and M7** (`cargo run --release -p gui`): what is wrong or unclear becomes the next tasks. All tasks of M7 (`research/m7-iso.md`) are done; the proof is decision 165. After the user's word both milestones are accepted, and a release can be planned.
 
+**The user's first remarks (2026-12-23), with the causes found in the code.** The task list below is proposed, not yet approved.
+
+1. Preview, camera: a drag turns the view the other way round than in the trial, W stays level, the first speed is a quarter of the box's longest side per second (128 blocks for a 512 box; the trial 8). Wanted: the trial's controls (right turns right, W along the view, 8 blocks per second, Ctrl 5 times faster, pointer held while looking).
+2. Path tracing uses the card all the time and brings noise. Wanted: a switch for it, on every view that uses it (Preview, Isometric); off shows the quick light and leaves the card idle at rest. Isometric, first visit: show each part as soon as it is read.
+3. Light settings, agreed: map: shading on and off, sun direction and height, water depth on and off (`map` has all of them); Isometric: light on and off.
+4. Zoom: the limit is 16 pixels per block (length bar "8 blocks"); the trial had 64.
+5. "Hide above" acts 0.25 s after the pointer rests or on release, and each height reads the whole view from the world again. Wanted: the map follows the drag. Measure memory and speed first.
+6. In the trial's windows but not here: name of the block under the pointer, save the view as a picture, Home (back to the start), Q and E to turn, brightness. New: a menu on right click.
+7. In the trial's renders but not here: sign text with glow ink, banners, item frames and shelves with items, armor stands with armor; block entities and entities are not read yet.
+8. Pink blocks: the trial's screenshots already show sculk sensors, fire, campfires, spawners, vault, shelves, banners, item frames, end portal frame, stonecutter and beacon (about 19,000 of 175,000 pink blocks of big-town). The others wait for the user's screenshots.
+
 Known and open, for that talk:
 - Bright pink blocks: shapes without a model (decision 101); the user's screenshots are needed. They stand out in the preview and the isometric view.
 - White and yellow speckles after 64 samples in lamp-lit places and on water: more samples, or a filter, would be a task of its own.
