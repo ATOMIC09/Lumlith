@@ -9,7 +9,8 @@
 //! Every other family gets the fallback model until its shapes are written.
 //!
 //! A few shapes depend on the neighbouring cells (a stair's corner or a fence's connections when
-//! the state does not store them, a liquid under the same liquid). [`needs_neighbours`] tells which
+//! the state does not store them, a liquid under the same liquid, a door's other half, a locked
+//! repeater). [`needs_neighbours`] tells which
 //! states those are,
 //! [`cell_context`] turns a lookup of the neighbouring cells into a small value, and
 //! [`build_in`] builds the model of a state in that context.
@@ -359,7 +360,7 @@ pub fn build_with(
 }
 
 /// Like [`build_with`] in the context `ctx` of [`context_of`]: the corner of a stair without a
-/// stored one, or a liquid that fills its cell. Context 0 is the model of the state alone.
+/// stored one, a liquid that fills its cell, a joined door or a locked repeater. Context 0 is the model of the state alone.
 pub fn build_in(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     state: &BlockState,
@@ -444,13 +445,13 @@ fn build_plain(
         Family::FenceGate => shaped(family, gate_model(resolve, name, state)),
         Family::Torch => shaped(family, torch_model(resolve, name, state)),
         Family::ButtonPlateLever => shaped(family, attached_model(resolve, name, state)),
-        Family::Door => shaped(family, door_model(resolve, name, state)),
+        Family::Door => shaped(family, door_model(resolve, name, state, ctx)),
         Family::Trapdoor => shaped(family, trapdoor_model(resolve, name, state)),
         Family::WallFan => shaped(family, wall_fan_model(resolve, name, state)),
         Family::Piston => shaped(family, piston_model(name, state, ctx)),
         Family::FacingCube => shaped(family, facing_cube_model(resolve, name, state)),
         Family::Hopper => shaped(family, hopper_model(resolve, state)),
-        Family::RedstoneGate => shaped(family, redstone_gate_model(resolve, name, state)),
+        Family::RedstoneGate => shaped(family, redstone_gate_model(resolve, name, state, ctx)),
         Family::Bed if name == "straw_bed" => shaped(family, straw_bed::model(state)),
         Family::Bed => shaped(family, bed_model(state)),
         Family::Chest => shaped(family, chest_model(name, state)),
@@ -1422,13 +1423,16 @@ pub fn computed_connections<'a>(
 }
 
 /// True for the states whose model depends on the neighbouring cells: stairs without a stored
-/// corner, fences and panes without stored connections, water and lava, and piston bases.
+/// corner, fences and panes without stored connections, water and lava, piston bases, doors and
+/// repeaters.
 pub fn needs_neighbours(state: &BlockState) -> bool {
     match rule_family(&state.name) {
         Some(Family::Liquid) => true,
         Some(Family::Stairs) => property(state, "minecraft:corner").is_none(),
         Some(Family::Fence | Family::PaneBars) => stored_connections(state).is_none(),
         Some(Family::Piston) => piston_role(&state.name).is_some_and(|(arm, _)| !arm),
+        Some(Family::Door) => true,
+        Some(Family::RedstoneGate) => is_repeater(&state.name),
         _ => false,
     }
 }
@@ -1437,7 +1441,8 @@ pub fn needs_neighbours(state: &BlockState) -> bool {
 /// without a stored one ([`Corner::index`]), the connections of a fence or pane without stored
 /// ones (bit 0 North, 1 South, 2 East, 3 West), or 1 for a liquid that is not full height and has
 /// the same liquid in layer 0 or layer 1 of the cell above, or 1 for a piston base that is
-/// extended (see [`piston_extended`]).
+/// extended (see [`piston_extended`]), the open, hinge and direction of a door whose other half
+/// is there (see [`door_context`]), or 1 for a locked repeater.
 ///
 /// `lookup(dx, dy, dz)` gives the cell at that offset from the state's own cell.
 pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> u32 {
@@ -1467,6 +1472,8 @@ pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell
             u32::from(connection_bits(computed_connections(state, lookup)))
         }
         Some(Family::Piston) => u32::from(piston_extended(state, lookup)),
+        Some(Family::Door) => door_context(state, lookup),
+        Some(Family::RedstoneGate) => u32::from(repeater_locked(state, lookup)),
         _ => 0,
     }
 }
@@ -2178,19 +2185,70 @@ fn door_closed_side(direction: i32) -> Face {
     }
 }
 
+// The bits of a door context; any joined door has `DOOR_JOINED` set, so it is never 0.
+const DOOR_JOINED: u32 = 1;
+const DOOR_OPEN: u32 = 2;
+const DOOR_HINGE: u32 = 4;
+/// The direction sits above the three flag bits.
+const DOOR_DIRECTION_SHIFT: u32 = 3;
+
+/// The context of a door half: 0 without its other half (same name, the other `upper_block_bit`,
+/// in either layer of the cell above or below), else the joined door. Each half stores only part
+/// of the truth: open and direction are read from the lower half, the hinge from the upper.
+fn door_context<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> u32 {
+    let upper = bool_property(state, "upper_block_bit");
+    let other = lookup(0, if upper { -1 } else { 1 }, 0)
+        .into_iter()
+        .flatten()
+        .find(|s| {
+            short_name(&s.name) == short_name(&state.name)
+                && bool_property(s, "upper_block_bit") != upper
+        });
+    let Some(other) = other else {
+        return 0;
+    };
+    let (low, high) = if upper {
+        (other, state)
+    } else {
+        (state, other)
+    };
+    let mut ctx = DOOR_JOINED | ((gate_direction(low) as u32) << DOOR_DIRECTION_SHIFT);
+    if bool_property(low, "open_bit") {
+        ctx |= DOOR_OPEN;
+    }
+    if bool_property(high, "door_hinge_bit") {
+        ctx |= DOOR_HINGE;
+    }
+    ctx
+}
+
 /// The model of a door state: a 3-thick box over a full face, closed on [`door_closed_side`], or
 /// open on the side a quarter turn clockwise from it (counter-clockwise when the hinge bit is
-/// set). The lower half shows the Down slot, the upper half the North slot; the hinge bit mirrors
-/// the image. `None` when its textures fail to resolve.
+/// set). The lower half shows the Down slot, the upper half the North slot. The two broad faces
+/// mirror each other, so that the hinges of the image are at the same end on both. Open, hinge and direction come from the context of [`door_context`], or from the
+/// state alone in context 0. `None` when its textures fail to resolve.
 fn door_model(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     name: &str,
     state: &BlockState,
+    ctx: u32,
 ) -> Option<Model> {
     let entry = resolve(name).ok()?;
-    let closed = door_closed_side(gate_direction(state));
-    let hinge = bool_property(state, "door_hinge_bit");
-    let side = if !bool_property(state, "open_bit") {
+    let (direction, hinge, open) = if ctx & DOOR_JOINED != 0 {
+        (
+            (ctx >> DOOR_DIRECTION_SHIFT) as i32,
+            ctx & DOOR_HINGE != 0,
+            ctx & DOOR_OPEN != 0,
+        )
+    } else {
+        (
+            gate_direction(state),
+            bool_property(state, "door_hinge_bit"),
+            bool_property(state, "open_bit"),
+        )
+    };
+    let closed = door_closed_side(direction);
+    let side = if !open {
         closed
     } else if hinge {
         left_of(closed)
@@ -2211,9 +2269,30 @@ fn door_model(
         variant,
         Material::plain(Opacity::Cutout),
     )?;
-    if hinge && let Shape::Box { faces, .. } = &mut part.shape {
-        for f in faces.iter_mut().flatten() {
-            f.uv = [16.0 - f.uv[0], f.uv[1], 16.0 - f.uv[2], f.uv[3]];
+    // The end of the plane with the hinges: towards the open side when closed, and towards the
+    // closed side when open.
+    let swing = if hinge {
+        left_of(closed)
+    } else {
+        right_of(closed)
+    };
+    let hinge_end = if open { closed } else { swing };
+    if let Shape::Box { faces, .. } = &mut part.shape {
+        if hinge {
+            for f in faces.iter_mut().flatten() {
+                f.uv = [16.0 - f.uv[0], f.uv[1], 16.0 - f.uv[2], f.uv[3]];
+            }
+        }
+        // The image has its hinges on the left; `right_of(face)` is the left of a viewer.
+        for face in [side, opposite(side)] {
+            if let Some(f) = faces[face.index()].as_mut() {
+                let (from, to) = if right_of(face) == hinge_end {
+                    (0.0, 16.0)
+                } else {
+                    (16.0, 0.0)
+                };
+                (f.uv[0], f.uv[2]) = (from, to);
+            }
         }
     }
     Some(parts_model(vec![part]))
@@ -3758,23 +3837,48 @@ fn gate_output(state: &BlockState) -> Face {
     }
 }
 
+fn is_repeater(name: &str) -> bool {
+    matches!(short_name(name), "unpowered_repeater" | "powered_repeater")
+}
+
+/// True when a repeater or comparator state is lit.
+fn gate_lit(state: &BlockState) -> bool {
+    match short_name(&state.name) {
+        "powered_repeater" | "powered_comparator" => true,
+        "unpowered_comparator" => bool_property(state, "output_lit_bit"),
+        _ => false,
+    }
+}
+
+/// True when a lit repeater or comparator beside a repeater (across its input-output axis) points
+/// into it. The game stores no "locked" state.
+fn repeater_locked<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> bool {
+    let out = gate_output(state);
+    [left_of(out), right_of(out)].into_iter().any(|side| {
+        let (dx, dy, dz) = face_offset(side);
+        lookup(dx, dy, dz).into_iter().flatten().any(|s| {
+            rule_family(&s.name) == Some(Family::RedstoneGate)
+                && gate_lit(s)
+                && gate_output(s) == opposite(side)
+        })
+    })
+}
+
 const TORCH_ON: &str = "textures/blocks/redstone_torch_on";
 const TORCH_OFF: &str = "textures/blocks/redstone_torch_off";
 
 /// The model of a repeater or comparator: a 2 px slab and its torches, built with the output end
 /// to the north and turned to [`gate_output`]. The image on top has its top at the output end.
+/// Context 1 is a locked repeater: a bar takes the place of its moving torch.
 fn redstone_gate_model(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     name: &str,
     state: &BlockState,
+    ctx: u32,
 ) -> Option<Model> {
     let entry = resolve(name).ok()?;
     let comparator = name.ends_with("comparator");
-    let lit = if comparator {
-        name == "powered_comparator" || bool_property(state, "output_lit_bit")
-    } else {
-        name == "powered_repeater"
-    };
+    let lit = gate_lit(state);
     // The top image has an off and an on variant; else the fixed images.
     let up = entry.textures.face(Face::Up);
     let top = if up.variants.len() >= 2 {
@@ -3816,7 +3920,16 @@ fn redstone_gate_model(
         let delay = int_property(state, "repeater_delay", 0).clamp(0, 3) as f32;
         let z = 6.0 + 2.0 * delay;
         parts.push(torch(lit, [7.0, 9.0], [2.0, 4.0], 7.0));
-        parts.push(torch(lit, [7.0, 9.0], [z, z + 2.0], 7.0));
+        if ctx == 0 {
+            parts.push(torch(lit, [7.0, 9.0], [z, z + 2.0], 7.0));
+        } else {
+            parts.push(placed(
+                [2.0, 2.0, z],
+                [14.0, 4.0, z + 2.0],
+                |_| Some("textures/blocks/bedrock".to_string()),
+                Material::plain(Opacity::Opaque),
+            ));
+        }
     }
     let turn = front_turn(gate_output(state))?;
     Some(turn_model(parts_model(parts), &turn))
@@ -7784,18 +7897,151 @@ mod tests {
             assert_eq!(shows(&lower.model.parts[0], face), "down0", "{face:?}");
             assert_eq!(shows(&upper.model.parts[0], face), "north0", "{face:?}");
         }
-        // The broad face shows the whole image; with the hinge bit u runs from 16 to 0.
-        let plain = face_of(&lower.model.parts[0], Face::East).uv;
-        assert_eq!(plain, [0.0, 0.0, 16.0, 16.0]);
-        let mirrored = door("wooden_door", door_props("south", true, false, false));
-        assert_eq!(
-            face_of(&mirrored.model.parts[0], Face::East).uv,
-            [16.0, 0.0, 0.0, 16.0]
-        );
-        assert_eq!(
-            face_of(&mirrored.model.parts[0], Face::West).uv,
-            [16.0, 0.0, 0.0, 16.0]
-        );
+        // The broad faces show the whole image, mirrored on one of them: the closed door on the
+        // west side has its hinges at the north end, or at the south end with the hinge bit.
+        const PLAIN: [f32; 4] = [0.0, 0.0, 16.0, 16.0];
+        const MIRRORED: [f32; 4] = [16.0, 0.0, 0.0, 16.0];
+        let uv = |b: &Built, face| face_of(&b.model.parts[0], face).uv;
+        assert_eq!(uv(&lower, Face::West), PLAIN);
+        assert_eq!(uv(&lower, Face::East), MIRRORED);
+        let other = door("wooden_door", door_props("south", true, false, false));
+        assert_eq!(uv(&other, Face::West), MIRRORED);
+        assert_eq!(uv(&other, Face::East), PLAIN);
+    }
+
+    fn door_state(name: &str, cardinal: &str, hinge: bool, open: bool, upper: bool) -> BlockState {
+        st(name, door_props(cardinal, hinge, open, upper))
+    }
+
+    /// The models of the two halves of a door as the game stores them.
+    fn joined_halves(cardinal: &str, hinge: bool, open: bool) -> [Built; 2] {
+        // The lower half never has the hinge, the upper half never the open bit.
+        let low = door_state("wooden_door", cardinal, false, open, false);
+        let high = door_state("wooden_door", cardinal, hinge, false, true);
+        let above = Around(vec![]).with((0, 1, 0), 0, high.clone());
+        let below = Around(vec![]).with((0, -1, 0), 1, low.clone());
+        [(low, above), (high, below)].map(|(state, around)| {
+            let ctx = context_of(&state, &|x, y, z| around.cell(x, y, z));
+            assert_ne!(ctx, 0);
+            build_in(&|_| Ok(entry_variants()), &state, ctx)
+        })
+    }
+
+    #[test]
+    fn joined_door_halves_share_side_and_mirroring() {
+        for cardinal in ["south", "west", "north", "east"] {
+            for open in [false, true] {
+                for hinge in [false, true] {
+                    let case = format!("{cardinal} open {open} hinge {hinge}");
+                    let [low, high] = joined_halves(cardinal, hinge, open);
+                    // The whole truth in one state gives the side and image of both halves.
+                    let whole = door("wooden_door", door_props(cardinal, hinge, open, false));
+                    assert_eq!(boxes(&low), boxes(&whole), "{case}");
+                    assert_eq!(boxes(&high), boxes(&whole), "{case}");
+                    for face in Face::ALL {
+                        let uv = face_of(&whole.model.parts[0], face).uv;
+                        assert_eq!(face_of(&low.model.parts[0], face).uv, uv, "{case}");
+                        assert_eq!(face_of(&high.model.parts[0], face).uv, uv, "{case}");
+                        assert_eq!(shows(&low.model.parts[0], face), "down0");
+                        assert_eq!(shows(&high.model.parts[0], face), "north0");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_door_half_without_its_own_other_half_stays_alone() {
+        let low = door_state("wooden_door", "south", false, true, false);
+        let others = [
+            door_state("spruce_door", "south", true, false, true),
+            door_state("wooden_door", "south", true, false, false),
+        ];
+        for other in others {
+            let around = Around(vec![]).with((0, 1, 0), 0, other);
+            assert_eq!(context_of(&low, &|x, y, z| around.cell(x, y, z)), 0);
+        }
+        assert_eq!(context_of(&low, &|_, _, _| [None, None]), 0);
+    }
+
+    fn gate_block(name: &str, cardinal: &str, lit: bool) -> BlockState {
+        st(
+            name,
+            vec![
+                ("minecraft:cardinal_direction", s(cardinal)),
+                ("output_lit_bit", PropValue::Bool(lit)),
+            ],
+        )
+    }
+
+    #[test]
+    fn a_repeater_is_locked_by_a_lit_gate_pointing_into_its_side() {
+        // The property names the input side: "south" puts the output north.
+        let target = gate_block("unpowered_repeater", "south", false);
+        let ctx = |at: (i32, i32, i32), other: BlockState| {
+            let around = Around(vec![]).with(at, 0, other);
+            context_of(&target, &|x, y, z| around.cell(x, y, z))
+        };
+        // The east neighbour points west (input "east"), the west one east.
+        for (at, towards, away) in [(E, "east", "west"), (W, "west", "east")] {
+            for (name, lit) in [
+                ("powered_repeater", false),
+                ("powered_comparator", false),
+                ("unpowered_comparator", true),
+            ] {
+                assert_eq!(
+                    ctx(at, gate_block(name, towards, lit)),
+                    1,
+                    "{name} {towards}"
+                );
+                assert_eq!(ctx(at, gate_block(name, away, lit)), 0, "{name} {away}");
+                assert_eq!(ctx(at, gate_block(name, "north", lit)), 0, "{name}");
+            }
+            for name in ["unpowered_repeater", "unpowered_comparator"] {
+                assert_eq!(ctx(at, gate_block(name, towards, false)), 0, "{name}");
+            }
+            assert_eq!(ctx(at, st("redstone_wire", vec![])), 0);
+        }
+        // Behind and in front, pointing at the repeater.
+        assert_eq!(ctx(S, gate_block("powered_repeater", "south", false)), 0);
+        assert_eq!(ctx(N, gate_block("powered_repeater", "north", false)), 0);
+        assert!(!needs_neighbours(&gate_block(
+            "powered_comparator",
+            "south",
+            true
+        )));
+    }
+
+    #[test]
+    fn a_locked_repeater_has_one_torch_and_a_bar_that_follows_the_delay() {
+        for delay in 0..4 {
+            let state = st(
+                "unpowered_repeater",
+                vec![
+                    ("minecraft:cardinal_direction", s("south")),
+                    ("repeater_delay", PropValue::Int(delay)),
+                ],
+            );
+            let open = build_in(&|_| Ok(entry_variants()), &state, 0);
+            let locked = build_in(&|_| Ok(entry_variants()), &state, 1);
+            // Slab, fixed torch, then the moving torch or the bar.
+            assert_eq!(locked.model.parts.len(), 3);
+            assert_eq!(open.model.parts.len(), 3);
+            assert_eq!(boxes(&locked)[..2], boxes(&open)[..2]);
+            let z = 6.0 + 2.0 * delay as f32;
+            assert_eq!(boxes(&locked)[2], ([2.0, 2.0, z], [14.0, 4.0, z + 2.0]));
+            assert_eq!(shows(&locked.model.parts[2], Face::Up), "bedrock");
+        }
+    }
+
+    #[test]
+    fn open_doors_keep_their_hinges_at_the_corner_they_turn_on() {
+        // Seen from the south, as in the game: the hinges of the door open to the north are on
+        // the left (west), those of the door open to the south are on the right (east).
+        for (cardinal, from) in [("south", 0.0), ("north", 16.0)] {
+            let b = door("wooden_door", door_props(cardinal, false, true, false));
+            assert_eq!(face_of(&b.model.parts[0], Face::South).uv[0], from);
+        }
     }
 
     #[test]
