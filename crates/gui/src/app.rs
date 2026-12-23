@@ -126,6 +126,8 @@ pub struct App {
     back: carry::Back,
     window: Option<Geometry>,
     flown: bool,
+    /// Path tracing is on, for the next window.
+    path_tracing: bool,
 }
 
 impl App {
@@ -218,6 +220,7 @@ impl App {
             back: carry::Back::default(),
             window: None,
             flown: false,
+            path_tracing: false,
         };
         if let Some(old) = old {
             // The window was made where the old one was.

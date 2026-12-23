@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,16 @@ const CALM_FRAMES: u32 = 3;
 const SHOWN_FRAMES: u32 = 10;
 /// How long no step may finish before the program is stopped from outside its window.
 const STUCK_LIMIT: Duration = Duration::from_secs(90);
+/// The longest a `sleep` may be, well inside [`STUCK_LIMIT`].
+const MOST_SLEEP: f64 = 30.0;
+
+/// The rounds of GPU work the preview's and the isometric view's workers have started.
+static GPU_ROUNDS: AtomicU64 = AtomicU64::new(0);
+
+/// Counts a round of a worker's GPU work, for `mark`.
+pub fn gpu_round() {
+    GPU_ROUNDS.fetch_add(1, Ordering::Relaxed);
+}
 
 /// One line of a script.
 #[derive(Clone, Debug, PartialEq)]
@@ -88,6 +98,10 @@ pub enum Step {
     },
     /// Sets how many samples the preview goes to in this run.
     Samples(u32),
+    /// Turns path tracing on or off.
+    PathTrace(bool),
+    /// Does nothing for this long.
+    Sleep(Duration),
     /// Saves a screenshot.
     Shot(PathBuf),
     /// Holds folders over the window.
@@ -186,6 +200,16 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "key" => key(rest),
         "hold" => hold(rest),
         "samples" => rest.parse().ok().filter(|&n| n > 0).map(Step::Samples),
+        "pathtrace" => match rest {
+            "on" => Some(Step::PathTrace(true)),
+            "off" => Some(Step::PathTrace(false)),
+            _ => None,
+        },
+        "sleep" => rest
+            .parse()
+            .ok()
+            .filter(|&s: &f64| s > 0.0 && s <= MOST_SLEEP)
+            .map(|s| Step::Sleep(Duration::from_secs_f64(s))),
         "shot" if !rest.is_empty() => Some(Step::Shot(PathBuf::from(rest))),
         "hover" => paths(rest).map(Step::Hover),
         "unhover" if rest.is_empty() => Some(Step::Unhover),
@@ -434,6 +458,8 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         | Step::Expect(_)
         | Step::Mark(_)
         | Step::Samples(_)
+        | Step::PathTrace(_)
+        | Step::Sleep(_)
         | Step::Fault(_)
         | Step::Close
         // Needs the place of the press, which the runner holds.
@@ -454,6 +480,8 @@ pub struct Script {
     calm: u32,
     /// The preview's samples, once a step has set them.
     samples: Option<u32>,
+    /// What a step asks the path tracing switch to be.
+    path_tracing: Option<bool>,
     /// The pixels per point of the run.
     scale: f32,
     /// Frames since `visible` showed the window.
@@ -494,6 +522,7 @@ impl Script {
             begun: None,
             calm: 0,
             samples: None,
+            path_tracing: None,
             scale: 1.0,
             shown: 0,
             shot: None,
@@ -508,6 +537,11 @@ impl Script {
     /// The trouble a step has asked for since the last call.
     pub fn take_fault(&mut self) -> Option<Fault> {
         self.fault.take()
+    }
+
+    /// The value of the path tracing switch a step has asked for since the last call.
+    pub fn take_path_tracing(&mut self) -> Option<bool> {
+        self.path_tracing.take()
     }
 
     /// Makes ready to go on in a new window; the step in hand starts again.
@@ -658,6 +692,8 @@ impl Script {
                         "mark {label}: {rate:.1} pictures per second"
                     );
                 }
+                let rounds = GPU_ROUNDS.swap(0, Ordering::Relaxed);
+                let _ = writeln!(std::io::stdout(), "mark {label}: {rounds} GPU rounds");
                 self.times.clear();
                 self.marked = Instant::now();
                 Ok(true)
@@ -690,6 +726,11 @@ impl Script {
                 self.samples = Some(*n);
                 Ok(true)
             }
+            Step::PathTrace(on) => {
+                self.path_tracing = Some(*on);
+                Ok(true)
+            }
+            Step::Sleep(long) => Ok(spent >= *long),
             Step::Fault(fault) => {
                 self.fault = Some(*fault);
                 Ok(true)

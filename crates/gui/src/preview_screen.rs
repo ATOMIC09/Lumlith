@@ -21,6 +21,7 @@ use crate::output_fields::OutputFields;
 use crate::preview_column::{self, Aside};
 use crate::preview_parts::{Plate, flown, status};
 use crate::preview_worker::{Message, PreviewWorker, Want};
+use crate::switch;
 use crate::time_strip;
 use crate::{pixels, theme};
 
@@ -235,6 +236,12 @@ impl PreviewScreen {
                     self.samples = samples;
                     self.finished = done.then_some(serial);
                 }
+                Ok(Message::Rate { job, serial, rate })
+                    if Arc::ptr_eq(&job, &self.job) && self.of.is_some() =>
+                {
+                    self.rate = rate.or(self.rate);
+                    self.finished = Some(serial);
+                }
                 Ok(Message::Picked { job, id, picked }) if Arc::ptr_eq(&job, &self.job) => {
                     if let Some((_, at)) = self.asked.take_if(|asked| asked.0 == id) {
                         self.clicked = picked.map(|p| (at, p.block));
@@ -301,10 +308,22 @@ impl PreviewScreen {
             scene.render.sun = Sun::Time(ticks);
         }
 
+        let row = Rect::from_min_size(
+            pos2(
+                areas.side.left() + theme::SIDE_PADDING,
+                (strip.bottom + 12.0).round(),
+            ),
+            vec2(
+                areas.side.width() - 2.0 * theme::SIDE_PADDING,
+                switch::HEIGHT,
+            ),
+        );
+        let path = switch::path_row(ui, row, drawn);
+
         let column = preview_column::upper(
             ui,
             areas.side,
-            strip.bottom + 20.0,
+            row.bottom() + 12.0,
             &mut self.fields,
             settings,
             &scene,
@@ -347,7 +366,7 @@ impl PreviewScreen {
         if status(
             ui,
             areas.status,
-            [self.samples, samples],
+            path.then_some([self.samples, samples]),
             paused,
             moved,
             drawn,
@@ -388,7 +407,10 @@ impl PreviewScreen {
         let want = Want {
             scene,
             size,
-            quick: moving || dragging,
+            path,
+            // Without path tracing every picture is the quick light: nothing to draw anew when
+            // the camera comes to rest.
+            quick: path && (moving || dragging),
             samples,
             paused,
         };
@@ -585,15 +607,16 @@ impl PreviewScreen {
     }
 
     /// The lines a script prints for a screenshot.
-    pub fn line(&self) -> Option<String> {
+    pub fn line(&self, path: bool) -> Option<String> {
         let camera = self.camera?;
         let [left, top, width, height] = self.rect;
         let [x, y, z] = camera.eye;
         let time = self
             .time
             .map_or(String::new(), |ticks| format!("\ntime {ticks}"));
+        let path = if path { "on" } else { "off" };
         Some(format!(
-            "preview {left} {top} {width} {height} samples {}\ncamera {x} {y} {z} yaw {} pitch {}{time}",
+            "preview {left} {top} {width} {height} samples {} pathtrace {path}\ncamera {x} {y} {z} yaw {} pitch {}{time}",
             self.samples, camera.yaw, camera.pitch
         ))
     }

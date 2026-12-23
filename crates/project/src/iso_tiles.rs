@@ -265,6 +265,13 @@ impl IsoTiles {
         self.entries.clear();
     }
 
+    /// Changes the samples of a finished tile, 0 for the quick picture only; the tiles are
+    /// dropped, the regions stay.
+    pub fn set_samples(&mut self, samples: u32) {
+        self.samples = samples;
+        self.entries.clear();
+    }
+
     /// The sRGB colour of the sky where nothing is hit, in the light at hand: the byte the path
     /// tracer shows there, the same for every pixel as the rays are parallel. An empty tile is all
     /// of this colour.
@@ -412,3 +419,6 @@ impl IsoTiles {
         self.stats.peak_bytes = self.stats.peak_bytes.max(bytes);
     }
 }
+
+#[cfg(test)]
+mod tests;

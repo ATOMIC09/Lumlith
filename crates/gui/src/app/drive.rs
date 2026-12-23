@@ -9,6 +9,7 @@ use eframe::wgpu;
 use super::App;
 use crate::map_screen::MapScreen;
 use crate::script::Fault;
+use crate::switch;
 
 /// How long a frame the device could not take waits for the next.
 const LATER: Duration = Duration::from_millis(500);
@@ -59,10 +60,14 @@ impl App {
         if let Some(pictures) = self.map.as_mut().and_then(MapScreen::take_pictures) {
             script.pictured(pictures);
         }
-        let map = self.map.as_ref().and_then(|m| m.line(&self.renders));
+        let path = switch::path_tracing(ctx);
+        let map = self.map.as_ref().and_then(|m| m.line(&self.renders, path));
         // A script waits for the queue too.
         let changing = changing || self.renders.unfinished();
         let ended = script.advance(ctx, changing, &self.drawn, map.as_deref());
+        if let Some(on) = script.take_path_tracing() {
+            switch::set_path_tracing(ctx, on);
+        }
         match script.take_fault() {
             Some(Fault::Lose) => {
                 self.render.device.destroy();

@@ -67,12 +67,12 @@ impl Plate {
     }
 }
 
-/// The samples so far and their goal, or that a render holds them up, and the button that puts
-/// the first camera back; true when that is clicked.
+/// With path tracing, the samples so far and their goal or that a render holds them up; and the
+/// button that puts the first camera back, true when that is clicked.
 pub fn status(
     ui: &mut egui::Ui,
     bar: Rect,
-    [samples, goal]: [u32; 2],
+    path: Option<[u32; 2]>,
     paused: bool,
     moved: bool,
     drawn: &mut Vec<String>,
@@ -80,7 +80,7 @@ pub fn status(
     let middle = bar.center().y;
     let painter = ui.painter();
     let left = pos2(bar.left() + 16.0, middle);
-    if paused {
+    if path.is_some() && paused {
         let words = "Paused while a render runs";
         text::line(
             painter,
@@ -91,7 +91,7 @@ pub fn status(
             theme::QUIET,
         );
         drawn.push(words.to_string());
-    } else {
+    } else if let Some([samples, goal]) = path {
         // Fewer may be asked for than the picture has already.
         let value = format!("{} of {goal}", samples.min(goal));
         let name = text::line(

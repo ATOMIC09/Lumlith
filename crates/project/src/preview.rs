@@ -8,6 +8,10 @@ use world::Dimension;
 use crate::queue_files::thumbnail;
 use crate::{Error, JobState, LoadedScene, OpenWorld, Packs, Picture, SceneBox, SceneFile};
 
+/// The pixels of the first batch that measures the speed: a whole image of an ordinary window,
+/// and short enough for the driver where the image is larger.
+const MEASURED_PIXELS: u32 = 1 << 20;
+
 /// The box of a scene file on the GPU, with the image and the path samples of its present view.
 pub struct Preview {
     scene: gpu::GpuScene,
@@ -167,6 +171,52 @@ impl Preview {
         Ok(batch.map_err(Error::Other)?.is_some())
     }
 
+    /// Times about `seconds` of path samples of the present view and throws them away; gives
+    /// the samples of a pixel per second, `None` when no batch ran. Neither the image nor the
+    /// next samples change.
+    pub fn measure(&mut self, seconds: f64) -> Result<Option<f64>, Error> {
+        let view = &mut self.view;
+        let [width, height] = view.image.size();
+        // Few large batches: each submission costs a few milliseconds whatever it holds, which
+        // the small batches that [`Preview::add`] starts with would mostly measure.
+        let mut rows = (MEASURED_PIXELS / width.max(1)).clamp(1, height);
+        let mut samples = 1;
+        let (mut spent, mut last) = (0.0, 0.0);
+        // The first batch also wakes a resting card: it counts only when no other one ran.
+        let (mut first, mut counted, mut done) = (None, 0.0, 0.0);
+        // Another batch only when one twice as long as the last still fits.
+        while spent + 2.0 * last < seconds {
+            let batch = view.session.add(rows, samples).map_err(Error::Other)?;
+            last = batch.seconds;
+            spent += last;
+            let traced = f64::from(width)
+                * f64::from(batch.rows.end - batch.rows.start)
+                * f64::from(batch.samples.end - batch.samples.start);
+            if first.is_none() {
+                first = Some(traced / last);
+            } else {
+                counted += last;
+                done += traced;
+            }
+            if 4.0 * last < seconds {
+                if rows < height {
+                    rows = rows.saturating_mul(2).min(height);
+                } else if view.session.next_row() == 0 {
+                    // Only between passes may the samples of one change.
+                    samples *= 2;
+                }
+            }
+        }
+        view.session
+            .reset(&view.camera, &view.path, view.seed)
+            .map_err(Error::Other)?;
+        Ok(if counted > 0.0 {
+            Some(done / counted)
+        } else {
+            first
+        })
+    }
+
     /// Draws the samples so far into the image; returns the seconds taken. Pixels without a sample
     /// keep what they showed.
     pub fn draw_path(&mut self) -> Result<f64, Error> {
@@ -212,9 +262,70 @@ impl Preview {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use world::Dimension;
+
+    use super::Preview;
+    use crate::{Folders, JobState, SceneBox, SceneFile};
+
+    /// Needs `CHUNKRAY_PACKS` and a graphics card.
+    #[test]
+    fn measuring_the_speed_leaves_the_next_samples_as_they_were() {
+        let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
+            eprintln!("CHUNKRAY_PACKS is not set; skipping");
+            return;
+        };
+        let gpu = match gpu::Gpu::open(None) {
+            Ok(gpu) => gpu,
+            Err(e) if e.contains("no GPU adapter") => {
+                eprintln!("no GPU adapter; skipping");
+                return;
+            }
+            Err(e) => panic!("{e}"),
+        };
+        let folders = Folders {
+            packs_dir: Some(PathBuf::from(dir)),
+            ..Folders::default()
+        };
+        let packs = folders.open_packs().unwrap();
+        let tints = packs.load_tints().unwrap();
+        let opened = folders.open_world("synthetic:demo").unwrap();
+        let bounds = SceneBox {
+            min: [0, 0, 0],
+            max: [64, 128, 64],
+        };
+        let mut scene = SceneFile::for_box(String::new(), Dimension::Overworld, bounds);
+        scene.camera.eye = [-20.0, 140.0, -20.0];
+        scene.camera.yaw = 315.0;
+        scene.camera.pitch = 40.0;
+        let state = JobState::default();
+        let load = || {
+            let loaded = Preview::load(&opened, &packs, &tints, &scene, &gpu, &state);
+            let mut preview = loaded.unwrap().unwrap();
+            preview.set_view(&scene, [64, 64]).unwrap();
+            preview
+        };
+        let sampled = |preview: &mut Preview| {
+            while preview.add(0.01, 8).unwrap() {}
+            preview.draw_path().unwrap();
+            preview.image().read().unwrap()
+        };
+        let fresh = sampled(&mut load());
+
+        let mut measured = load();
+        measured.draw_quick().unwrap();
+        let quick = measured.image().read().unwrap();
+        let rate = measured.measure(0.05).unwrap().unwrap();
+        assert!(rate > 0.0);
+        assert_eq!(measured.samples(), 0);
+        assert!(measured.image().read().unwrap() == quick);
+        assert!(sampled(&mut measured) == fresh);
+    }
+
     #[test]
     fn a_preview_can_move_to_another_thread() {
         fn send<T: Send + 'static>() {}
-        send::<super::Preview>();
+        send::<Preview>();
     }
 }

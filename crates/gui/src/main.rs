@@ -44,6 +44,7 @@ mod scan;
 mod script;
 mod shelf;
 mod status;
+mod switch;
 mod text;
 mod theme;
 mod time_strip;

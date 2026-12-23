@@ -58,10 +58,11 @@ impl IsoScreen {
         missing: usize,
     ) {
         self.steps += 1;
-        // While the time changes, the picture of a moment ago is better than none.
-        let late = self
-            .of
-            .filter(|&now| now != of && now.same_plane(&of) && now.cut == of.cut);
+        // While the time changes, the picture of a moment ago is better than none. Tiles of
+        // other samples keep their own place.
+        let late = self.of.filter(|&now| {
+            now != of && now.same_plane(&of) && now.cut == of.cut && now.samples == of.samples
+        });
         for (key, drawn) in tiles {
             let (image, finished) = match &drawn {
                 Drawn::Partly(image) => (Some(image), false),

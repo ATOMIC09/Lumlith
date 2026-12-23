@@ -1,0 +1,195 @@
+//! A switch: a row with a label on the left and, at its right end, a track whose knob lies to
+//! the right when on. And the one setting that has one: path tracing.
+
+use eframe::egui::{self, Align, CursorIcon, Rect, Sense, pos2, vec2};
+
+use crate::focus::{self, Region};
+use crate::fonts::regular;
+use crate::{pixels, text, theme};
+
+/// Height of a switch's row.
+pub const HEIGHT: f32 = 32.0;
+/// Width and height of the track.
+const TRACK: egui::Vec2 = vec2(36.0, 20.0);
+/// Room between the track's edge and the knob.
+const INSET: f32 = 3.0;
+/// What the path tracing switch says.
+const PATH_TRACING: &str = "Path tracing";
+
+/// Draws the switch in `row`; a click, Space or Enter turns it over. True when it was turned.
+pub fn ui(
+    ui: &mut egui::Ui,
+    row: Rect,
+    label: &str,
+    on: &mut bool,
+    region: Region,
+    drawn: &mut Vec<String>,
+) -> bool {
+    let response = ui.interact(row, egui::Id::unique(("switch", label)), Sense::click());
+    focus::stop(ui.ctx(), region, response.id, row);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let turned = response.clicked();
+    if turned {
+        *on = !*on;
+        ui.ctx().request_repaint();
+    }
+    let painter = ui.painter();
+    let left = pos2(row.left(), row.center().y);
+    text::line(painter, left, Align::Min, label, regular(14.0), theme::TEXT);
+    drawn.push(label.to_string());
+
+    let ppp = painter.ctx().pixels_per_point();
+    let middle = pos2(row.right() - TRACK.x / 2.0, row.center().y);
+    let track = pixels::around(ppp, middle, TRACK);
+    let (fill, knob_fill) = if *on {
+        (theme::ACCENT, theme::DARK)
+    } else {
+        (theme::LINE, theme::TEXT)
+    };
+    painter.rect_filled(track, track.height() / 2.0, fill);
+    // The same whole pixels on every side of the knob.
+    let inset = pixels::width(ppp, INSET);
+    let side = track.height() - 2.0 * inset;
+    let x = if *on {
+        track.right() - inset - side
+    } else {
+        track.left() + inset
+    };
+    let knob = Rect::from_min_size(pos2(x, track.top() + inset), vec2(side, side));
+    painter.rect_filled(knob, side / 2.0, knob_fill);
+    turned
+}
+
+/// Where it is kept, for this run of the program, whether path tracing is on.
+fn path_id() -> egui::Id {
+    egui::Id::unique("path tracing")
+}
+
+/// Whether the 3D pictures are path traced; off until the user asks for it.
+pub fn path_tracing(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(path_id())).unwrap_or(false)
+}
+
+/// Turns path tracing on or off, in every world and both tabs.
+pub fn set_path_tracing(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(path_id(), on));
+}
+
+/// The path tracing switch in `row`; returns whether it is on.
+pub fn path_row(ui: &mut egui::Ui, row: Rect, drawn: &mut Vec<String>) -> bool {
+    let mut on = path_tracing(ui.ctx());
+    if self::ui(ui, row, PATH_TRACING, &mut on, Region::Side, drawn) {
+        set_path_tracing(ui.ctx(), on);
+    }
+    on
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput};
+
+    use super::*;
+    use crate::focus::Keys;
+
+    const ROW: Rect = Rect::from_min_max(pos2(20.0, 60.0), pos2(300.0, 92.0));
+    const ABOVE: Rect = Rect::from_min_max(pos2(20.0, 20.0), pos2(300.0, 52.0));
+
+    /// A window with a switch under another control, fed one frame at a time.
+    struct Window {
+        ctx: egui::Context,
+        keys: Keys,
+        on: bool,
+    }
+
+    impl Window {
+        fn new() -> Window {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::fonts::system_fonts().unwrap());
+            let mut window = Window {
+                ctx,
+                keys: Keys::default(),
+                on: false,
+            };
+            window.frame(Vec::new());
+            window
+        }
+
+        /// The focused control after a frame with these events.
+        fn frame(&mut self, events: Vec<Event>) -> Option<egui::Id> {
+            let mut raw = RawInput {
+                events,
+                ..RawInput::default()
+            };
+            self.keys.take(&self.ctx, &mut raw, true);
+            let (keys, on) = (&mut self.keys, &mut self.on);
+            let ctx = self.ctx.clone();
+            let mut output = ctx.run_ui(raw, |root| {
+                let other = root.interact(ABOVE, egui::Id::unique("above"), Sense::click());
+                focus::stop(root.ctx(), Region::Side, other.id, ABOVE);
+                ui(root, ROW, "Path tracing", on, Region::Side, &mut Vec::new());
+                keys.finish(root.ctx(), false);
+            });
+            // Nothing is painted, so the font textures are not wanted.
+            output.textures_delta.clear();
+            self.ctx.memory(|m| m.focused())
+        }
+
+        fn press(&mut self, key: Key) -> Option<egui::Id> {
+            let event = |pressed| Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![event(true)]);
+            self.frame(vec![event(false)])
+        }
+
+        fn click(&mut self, at: Pos2) {
+            let button = |pressed| Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![Event::PointerMoved(at), button(true)]);
+            self.frame(vec![button(false)]);
+        }
+    }
+
+    #[test]
+    fn a_click_anywhere_on_the_row_turns_it_over() {
+        let mut window = Window::new();
+        window.click(pos2(30.0, 70.0));
+        assert!(window.on);
+        window.click(pos2(290.0, 88.0));
+        assert!(!window.on);
+        window.click(pos2(30.0, 110.0));
+        assert!(!window.on);
+    }
+
+    #[test]
+    fn tab_reaches_it_and_space_and_enter_turn_it_over() {
+        let mut window = Window::new();
+        let first = window.press(Key::Tab);
+        assert_eq!(first, Some(egui::Id::unique("above")));
+        let second = window.press(Key::Tab);
+        assert_eq!(second, Some(egui::Id::unique(("switch", "Path tracing"))));
+        assert!(!window.on);
+        window.press(Key::Space);
+        assert!(window.on);
+        window.press(Key::Enter);
+        assert!(!window.on);
+    }
+
+    #[test]
+    fn path_tracing_is_off_at_first() {
+        let ctx = egui::Context::default();
+        assert!(!path_tracing(&ctx));
+        set_path_tracing(&ctx, true);
+        assert!(path_tracing(&ctx));
+    }
+}

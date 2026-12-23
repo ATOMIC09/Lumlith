@@ -13,6 +13,7 @@ use world::Dimension;
 
 use crate::map_worker::{MapPacks, SharedPacks};
 use crate::opening::World;
+use crate::script;
 
 /// How long one step draws; a new request is seen between steps.
 const STEP: Duration = Duration::from_millis(20);
@@ -201,8 +202,8 @@ impl IsoWorker {
 }
 
 /// What the tile maker is started with; a change of another kind it takes while running.
-fn start_of(of: IsoOf) -> (Dimension, Option<i32>, u32) {
-    (of.dim(), of.cut, of.samples)
+fn start_of(of: IsoOf) -> (Dimension, Option<i32>) {
+    (of.dim(), of.cut)
 }
 
 /// One tile maker after the other, until told to stop.
@@ -306,10 +307,14 @@ fn serve(
         if now.ticks() != of.ticks() {
             tiles.set_light(scene_at(now.ticks()).path_settings());
         }
+        if now.samples != of.samples {
+            tiles.set_samples(now.samples);
+        }
         of = now;
         if wanted.is_empty() {
             continue;
         }
+        script::gpu_round();
         let step = tiles.step(&wanted, STEP)?;
         *sent += 1;
         let mut states = Vec::new();

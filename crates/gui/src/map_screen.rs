@@ -502,12 +502,13 @@ impl MapScreen {
     }
 
     /// The lines a script prints for a screenshot.
-    pub fn line(&self, renders: &Renders) -> Option<String> {
+    pub fn line(&self, renders: &Renders, path: bool) -> Option<String> {
         if self.tab == Tab::Preview {
-            return self.preview.line().map(|line| line + &renders.lines());
+            let line = self.preview.line(path);
+            return line.map(|line| line + &renders.lines());
         }
         if self.tab == Tab::Iso {
-            return self.iso.line();
+            return self.iso.line(path);
         }
         let view = self.view.as_ref()?;
         let cut = self.of.cut.map_or("none".to_string(), |y| y.to_string());
