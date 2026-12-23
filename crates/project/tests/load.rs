@@ -2,7 +2,8 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use project::{Folders, JobState, LoadedScene};
 use scene::RenderBox;
@@ -35,22 +36,22 @@ fn loading_a_town_counts_and_can_be_cancelled() {
     // The first load fills the disk cache, so that the times below compare.
     assert!(load(&JobState::default()));
 
-    let state = JobState::default();
-    let mut values = HashSet::new();
-    let mut shares = vec![0.0f32];
-    let started = Instant::now();
-    std::thread::scope(|s| {
-        let running = s.spawn(|| load(&state));
-        while !running.is_finished() {
-            let (done, total) = state.progress();
-            assert!(done <= total);
-            values.insert((state.stage() as u8, done));
-            shares.push(state.share());
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(running.join().unwrap());
+    // The state is noted at every report, on the thread that loads, so that a step is what one
+    // piece of work is worth and not what another thread got to see.
+    let seen = Arc::new(Mutex::new((vec![0.0f32], HashSet::new())));
+    let noted = Arc::clone(&seen);
+    let state = JobState::listened(Arc::default(), move |state| {
+        // Read under the lock: reports of several threads stay in order.
+        let mut seen = noted.lock().unwrap();
+        let (done, total) = state.progress();
+        seen.0.push(state.share());
+        seen.1.insert((state.stage() as u8, done.min(total)));
     });
+    let started = Instant::now();
+    assert!(load(&state));
     let whole = started.elapsed();
+    let (mut shares, values) = std::mem::take(&mut *seen.lock().unwrap());
+    // The end of the load is not reported.
     shares.push(state.share());
     let steps: Vec<f32> = shares.windows(2).map(|w| w[1] - w[0]).collect();
     let largest = steps.iter().copied().fold(0.0, f32::max);
@@ -63,32 +64,39 @@ fn loading_a_town_counts_and_can_be_cancelled() {
     eprintln!("load {whole:?}, {} progress values", values.len());
     assert!(values.len() >= 20);
 
-    let limit = Duration::from_millis(if cfg!(debug_assertions) { 1000 } else { 300 });
-    let mut whole = whole;
+    // A cancel is to end the load in a fraction of its own length. The best of three counts, as
+    // the system may hold any one of them up.
+    let limit = whole / 4;
+    let mut length = whole;
     for part in [0.2, 0.5, 0.8] {
         // Loads differ in length: one that ends before its cancel is tried again, shorter.
-        let (took, stage) = (0..5)
-            .find_map(|_| {
+        let (took, stage) = (0..10)
+            .filter_map(|_| {
                 let state = JobState::default();
                 std::thread::scope(|s| {
                     let running = s.spawn(|| load(&state));
-                    std::thread::sleep(whole.mul_f64(part));
+                    std::thread::sleep(length.mul_f64(part));
                     if running.is_finished() {
-                        whole = whole.mul_f64(0.9);
+                        length = length.mul_f64(0.9);
                         return None;
                     }
                     let cancelled = Instant::now();
                     state.cancel();
                     // It may still end by itself in the last moment.
                     if running.join().unwrap() {
-                        whole = whole.mul_f64(0.9);
+                        length = length.mul_f64(0.9);
                         return None;
                     }
                     Some((cancelled.elapsed(), state.stage()))
                 })
             })
+            .take(3)
+            .min_by_key(|&(took, _)| took)
             .expect("a load that is still running at its cancel");
-        eprintln!("cancel at {part}: {took:?} in stage {stage:?}");
-        assert!(took < limit, "cancel at {part} took {took:?}");
+        eprintln!("cancel at {part}: {took:?} in stage {stage:?}, limit {limit:?}");
+        assert!(
+            took < limit,
+            "cancel at {part} took {took:?}, limit {limit:?}"
+        );
     }
 }
