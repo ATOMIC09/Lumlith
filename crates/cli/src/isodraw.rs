@@ -156,6 +156,7 @@ pub fn run(
         cut: None,
         margin: request.margin,
         threads: request.threads,
+        side: None,
     };
     let cache = request
         .cache_dir

@@ -2,10 +2,14 @@
 //!
 //! Several readers take the next region of a list that may change at any time; one more thread
 //! packs what they read, as all regions share the model numbers.
+//!
+//! A region that is not in the cache is first scanned for the view's side alone, unless it is
+//! wanted with all sides. When no wanted region is missing, the readers finish such regions for all sides, write their files and hand
+//! them on again.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::Scope;
 use std::time::Duration;
@@ -14,7 +18,7 @@ use bedrock::packs::PackStack;
 use bedrock::scene_cells::{BedrockCells, BedrockRules};
 use bedrock::tints::BiomeTints;
 use blocks::Registry;
-use iso::{IsoCache, Region, ScanParams, Seen};
+use iso::{ALL_SIDES, DIRECTIONS, Direction, IsoCache, Region, ScanParams, Seen};
 use map::BiomeSource;
 use scene::CellModels;
 use world::{Dimension, RegionPos, WorldSource};
@@ -44,6 +48,59 @@ pub(crate) struct LoadJob<'a> {
 struct Queue {
     wanted: Vec<RegionPos>,
     taken: HashSet<RegionPos>,
+    /// The direction the view looks in, as a bit of [`Direction::bit`].
+    side: u8,
+    /// True when the wanted regions are needed with all sides.
+    whole: bool,
+    /// Regions scanned for some sides only, with those sides.
+    partial: HashMap<RegionPos, u8>,
+    /// How many of those are being finished.
+    completing: usize,
+}
+
+/// A region for a reader to load.
+#[derive(Clone, Copy)]
+struct Task {
+    pos: RegionPos,
+    /// The sides to scan when the region is not in the cache.
+    sides: u8,
+    /// True when it is only finished for the other sides.
+    completion: bool,
+    /// True when the region was scanned before, for fewer sides.
+    again: bool,
+}
+
+impl Queue {
+    /// The next thing to do: a wanted region, else, when none is missing, a partial one.
+    /// Only `most` of those are finished at once, so that a new wanted region finds a reader.
+    fn take(&mut self, most: usize) -> Option<Task> {
+        let task = if let Some(&pos) = self.wanted.iter().find(|p| !self.taken.contains(p)) {
+            Task {
+                pos,
+                // What was scanned before is kept, so that turning back costs nothing.
+                sides: if self.whole {
+                    ALL_SIDES
+                } else {
+                    self.side | self.partial.get(&pos).copied().unwrap_or(0)
+                },
+                completion: false,
+                again: self.partial.contains_key(&pos),
+            }
+        } else if self.wanted.is_empty() && self.completing < most {
+            let &pos = self.partial.keys().find(|p| !self.taken.contains(p))?;
+            self.completing += 1;
+            Task {
+                pos,
+                sides: ALL_SIDES,
+                completion: true,
+                again: true,
+            }
+        } else {
+            return None;
+        };
+        self.taken.insert(task.pos);
+        Some(task)
+    }
 }
 
 #[derive(Default)]
@@ -62,16 +119,14 @@ impl Shared {
     }
 
     /// The next region to load; waits for one, `None` to end.
-    fn next(&self) -> Option<RegionPos> {
+    fn next(&self, most: usize) -> Option<Task> {
         let mut queue = self.queue();
         loop {
             if self.stop.load(Ordering::Relaxed) {
                 return None;
             }
-            let Queue { wanted, taken } = &mut *queue;
-            if let Some(&pos) = wanted.iter().find(|p| !taken.contains(p)) {
-                taken.insert(pos);
-                return Some(pos);
+            if let Some(task) = queue.take(most) {
+                return Some(task);
             }
             queue = self
                 .changed
@@ -81,8 +136,9 @@ impl Shared {
     }
 }
 
-/// The region from the cache, or scanned and then stored.
-fn load(job: &LoadJob<'_>, shared: &Shared, pos: RegionPos) -> Result<Region, String> {
+/// The region from the cache, or scanned for the task's sides; a complete one is stored.
+fn load(job: &LoadJob<'_>, shared: &Shared, task: Task) -> Result<Region, String> {
+    let pos = task.pos;
     if let Some((region, _)) = job.cache.and_then(|c| c.load(job.dim, pos)) {
         shared.read.fetch_add(1, Ordering::Relaxed);
         return Ok(region);
@@ -103,20 +159,28 @@ fn load(job: &LoadJob<'_>, shared: &Shared, pos: RegionPos) -> Result<Region, St
         margin: iso::MARGIN,
     };
     let go = || !shared.stop.load(Ordering::Relaxed);
+    let directions: Vec<Direction> = DIRECTIONS
+        .into_iter()
+        .filter(|d| task.sides & d.bit() != 0)
+        .collect();
     let (region, _) = iso::scan_region_while(
         job.source,
         &BedrockRules,
         &mut look,
         job.biomes,
         params,
+        &directions,
         &go,
     )?;
-    if let Some(cache) = job.cache {
+    if let Some(cache) = job.cache.filter(|_| region.is_complete()) {
         cache
             .store(&region)
             .map_err(|e| format!("cannot write the cache: {e}"))?;
     }
-    shared.scanned.fetch_add(1, Ordering::Relaxed);
+    // A region counts once, however often it is scanned on the way.
+    if !task.again {
+        shared.scanned.fetch_add(1, Ordering::Relaxed);
+    }
     Ok(region)
 }
 
@@ -124,6 +188,7 @@ fn load(job: &LoadJob<'_>, shared: &Shared, pos: RegionPos) -> Result<Region, St
 fn reader(
     job: LoadJob<'_>,
     threads: usize,
+    most: usize,
     shared: &Shared,
     out: &SyncSender<Result<Region, String>>,
 ) {
@@ -135,9 +200,33 @@ fn reader(
             return;
         }
     };
-    while let Some(pos) = shared.next() {
-        let region = pool.install(|| load(&job, shared, pos));
-        if shared.stop.load(Ordering::Relaxed) || out.send(region).is_err() {
+    while let Some(task) = shared.next(most) {
+        let region = pool.install(|| load(&job, shared, task));
+        if shared.stop.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Ok(region) = &region {
+            let mut queue = shared.queue();
+            if region.is_complete() {
+                queue.partial.remove(&task.pos);
+            } else {
+                queue.partial.insert(task.pos, region.sides());
+            }
+            queue.completing -= usize::from(task.completion);
+        }
+        // Nobody may be taking regions once the view is whole. A finished region that is in the
+        // cache is then dropped, so that the readers go on to the next one; it is read from its
+        // file when it is wanted.
+        if task.completion && job.cache.is_some() && region.is_ok() {
+            match out.try_send(region) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => {
+                    shared.queue().taken.remove(&task.pos);
+                    shared.changed.notify_all();
+                }
+                Err(TrySendError::Disconnected(_)) => return,
+            }
+        } else if out.send(region).is_err() {
             return;
         }
     }
@@ -176,8 +265,10 @@ impl Loader {
     pub fn start<'scope, 'env: 'scope>(
         scope: &'scope Scope<'scope, 'env>,
         job: LoadJob<'env>,
+        side: u8,
     ) -> Loader {
         let shared = Arc::new(Shared::default());
+        shared.queue().side = side;
         let cores = job
             .threads
             .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
@@ -187,7 +278,9 @@ impl Loader {
         let (out, ready) = sync_channel(WAITING);
         for _ in 0..readers {
             let (shared, out) = (shared.clone(), read_out.clone());
-            scope.spawn(move || reader(job, (cores / readers).max(1), &shared, &out));
+            let threads = (cores / readers).max(1);
+            let most = (readers / 2).max(1);
+            scope.spawn(move || reader(job, threads, most, &shared, &out));
         }
         scope.spawn(move || packer(job, &read_in, &out));
         Loader {
@@ -196,9 +289,17 @@ impl Loader {
         }
     }
 
-    /// What to load from now on, most urgent first. A region being loaded is finished anyway.
-    pub fn want(&self, wanted: Vec<RegionPos>) {
-        self.shared.queue().wanted = wanted;
+    /// The direction the view looks in from now on, as a bit of [`Direction::bit`].
+    pub fn set_side(&self, side: u8) {
+        self.shared.queue().side = side;
+    }
+
+    /// What to load from now on, most urgent first, with all sides if `whole`. A region being
+    /// loaded is finished anyway.
+    pub fn want(&self, wanted: Vec<RegionPos>, whole: bool) {
+        let mut queue = self.shared.queue();
+        (queue.wanted, queue.whole) = (wanted, whole);
+        drop(queue);
         self.shared.changed.notify_all();
     }
 
@@ -220,6 +321,10 @@ impl Loader {
         let mut queue = self.shared.queue();
         queue.taken.remove(&pos);
         queue.wanted.retain(|&p| p != pos);
+        // With nothing left to wait for, the partial regions can be finished.
+        if queue.wanted.is_empty() {
+            self.shared.changed.notify_all();
+        }
         Ok(Some(got))
     }
 
@@ -239,5 +344,38 @@ impl Drop for Loader {
         // The lock makes sure that no reader is between its check and its wait.
         drop(self.shared.queue());
         self.shared.changed.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_regions_are_finished_when_none_is_missing() {
+        let [a, b] = [0, 1].map(|x| RegionPos { x, z: 0 });
+        let mut queue = Queue {
+            wanted: vec![b],
+            side: 2,
+            partial: HashMap::from([(a, 1), (b, 1)]),
+            ..Queue::default()
+        };
+        // Wanted from another side: both sides, so that turning back costs nothing.
+        let task = queue.take(1).unwrap();
+        assert_eq!((task.pos, task.sides, task.completion), (b, 3, false));
+        // It is still missing: nothing is finished yet.
+        assert!(queue.take(1).is_none());
+        queue.wanted.clear();
+        let task = queue.take(1).unwrap();
+        assert_eq!(
+            (task.pos, task.sides, task.completion),
+            (a, ALL_SIDES, true)
+        );
+        // No more than the readers set aside for it.
+        queue.taken.remove(&b);
+        assert!(queue.take(1).is_none());
+        // Wanted for path samples: all sides at once.
+        (queue.wanted, queue.whole) = (vec![b], true);
+        assert_eq!(queue.take(1).unwrap().sides, ALL_SIDES);
     }
 }

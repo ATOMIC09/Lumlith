@@ -8,12 +8,12 @@ use scene::BRICK_CELLS;
 use world::{Dimension, RegionPos};
 
 use crate::region::{BIOME_SIDE, GRID_SIDE, HIDDEN, UNIFORM, heights};
-use crate::{Counts, Entry, Region};
+use crate::{ALL_SIDES, Counts, Entry, Region};
 
 /// The first bytes of every file.
 const MAGIC: &[u8; 6] = b"CRISO\0";
 /// The layout of the files; change it whenever the layout or what is stored changes.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 4;
 /// The compression level of the files (0 to 9).
 const LEVEL: u32 = 6;
 
@@ -185,6 +185,7 @@ pub fn decode(bytes: &[u8], stamp: &[u8], cut: Option<i32>, margin: i32) -> Resu
         pos,
         cut,
         margin,
+        sides: ALL_SIDES,
         counts,
         palette,
         bricks,
@@ -237,6 +238,11 @@ impl IsoCache {
         if region.cut != self.cut || region.margin != self.margin {
             return Err(std::io::Error::other(
                 "the region was scanned in another way",
+            ));
+        }
+        if !region.is_complete() {
+            return Err(std::io::Error::other(
+                "the region does not hold all four directions",
             ));
         }
         let bytes = encode(region, &self.stamp);

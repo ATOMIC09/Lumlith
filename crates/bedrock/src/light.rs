@@ -12,6 +12,13 @@ fn bool_of(state: &BlockState, key: &str) -> bool {
         .any(|(k, v)| k == key && *v == PropValue::Bool(true))
 }
 
+fn str_of<'a>(state: &'a BlockState, key: &str) -> Option<&'a str> {
+    state.properties.iter().find_map(|(k, v)| match v {
+        PropValue::Str(s) if k == key => Some(s.as_str()),
+        _ => None,
+    })
+}
+
 fn int_of(state: &BlockState, key: &str) -> Option<i32> {
     state.properties.iter().find_map(|(k, v)| match v {
         PropValue::Int(n) if k == key => Some(*n),
@@ -103,10 +110,27 @@ pub fn light_level(state: &BlockState) -> u8 {
                 (6 + 3 * int_of(state, "cluster_count").unwrap_or(0).clamp(0, 3)) as u8
             }
         }
-        "magma" => 3,
-        "brown_mushroom" | "sculk_sensor" | "dragon_egg" | "end_portal_frame" | "brewing_stand" => {
-            1
+        // A trial spawner glows while it waits for players, and more while it is at work.
+        "trial_spawner" => match int_of(state, "trial_spawner_state") {
+            Some(1) => 4,
+            Some(2..=4) => 8,
+            _ => 0,
+        },
+        // A vault glows faintly, and more while it is open for a player.
+        "vault" => {
+            if str_of(state, "vault_state").is_none_or(|s| s == "inactive") {
+                6
+            } else {
+                12
+            }
         }
+        "magma" => 3,
+        "brown_mushroom"
+        | "sculk_sensor"
+        | "calibrated_sculk_sensor"
+        | "dragon_egg"
+        | "end_portal_frame"
+        | "brewing_stand" => 1,
         _ => 0,
     }
 }
@@ -162,5 +186,13 @@ mod tests {
         assert_eq!(light_level(&pickle(true, 2)), 0);
         assert_eq!(light_level(&st("cave_vines_body_with_berries", vec![])), 14);
         assert_eq!(light_level(&st("cave_vines", vec![])), 0);
+        let trial = |n| {
+            st(
+                "trial_spawner",
+                vec![("trial_spawner_state", PropValue::Int(n))],
+            )
+        };
+        assert_eq!([0, 1, 2, 5].map(|n| light_level(&trial(n))), [0, 4, 8, 0]);
+        assert_eq!(light_level(&st("calibrated_sculk_sensor", vec![])), 1);
     }
 }
