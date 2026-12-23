@@ -128,7 +128,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 | Lane | Folder, branch | Task, prompt | State |
 | --- | --- | --- | --- |
-| A | `.claude/worktrees/m6t11-gui`, `k-exit` | K2b: the program ends once its files are written (237), `k2b.md` | running |
+| A | `.claude/worktrees/m6t11-gui`, `k-exit` | K2b: the program ends once its files are written (237), `k2b.md` | done (`477d0a1`), reviewed (241), to be joined |
 | B | `.claude/worktrees/m7-pages`, `j-fill` | J1c: fuller lamp lists (235), `j1c.md` | running |
 | C | `.claude/worktrees/agent-a1785f00e320d7b17`, `s-sky` | S1: sky (232), `s1.md` | running |
 | D | `.claude/worktrees/agent-a3103e66df79f6562`, `j-clean` | J2: the noise filter, `j2.md` | running |
@@ -188,7 +188,7 @@ Known and small, not mended:
 
 Helpers, git-ignored: `out/check/rawbe.py <db folder> <id> <n>` (raw values of block entities), `out/check/pots.py` (which sides of pots face walls), `out/g2a/find.py` (lists cells by state), `out/check/maps.py` (map records), `out/check/sheet.py` (a sheet of the game's images of some blocks), `out/g1/fly2.txt` (window script: box, preview, flight), `out/new-blocks/new-blocks.png` (all new shapes with names, for the user); in `m6t11-gui` `out/h6/run.sh` and `out/h6b/` (times of the turn at ten sizes and zooms).
 
-Test world `big-town2` (`%USERPROFILE%\Documents\BedrockRayData`): a newer copy of the town, made from the program's own snapshot, with its manifest.
+Test world `big-town2` (in the test data folder): a newer copy of the town, made from the program's own snapshot, with its manifest.
 
 **The user's third remarks (2026-12-23), with the causes.** All built.
 
