@@ -325,3 +325,21 @@ Planned in detail when the milestone before is accepted. Known starting points:
 - **M5 leftovers (small tasks, any time):** move the RGBA PNG writer and the EXR reader from `cli` into `trace` on its existing `image` and `exr` crates; the magenta fallback shapes once the user's screenshots exist (decision 101).
 - **Before M5 (kept for history):** the GPU twins of `trace` (path and albedo, per-column tint, orthographic camera) and of the map's drawing (icons as a texture array with mips, per-region column textures, slope, shadow, water depth, tint split). Trial facts: its GPU tracer used its own 32-bit random numbers and was compared with the CPU by statistics at 256 samples (whole-image mean within 0.5%, 8 x 8 block means), exact for albedo; its GPU map equalled its CPU map to 1 of 255 in at most 535 of 4.2 million pixels. Speed items from M4: cache the split icons; read each region once in tinted map runs.
 - **M7:** the isometric view keeps only the surface shell of the world, cached per region.
+
+## After the first trial: F1 to F8 (approved 2026-12-23, decision 166)
+
+The user's remarks and their causes are in `handoff.md`. No stops between tasks. Three lanes work side by side in worktrees of their own: window (`fix-gui`), engine (`fix-engine`), blocks (`fix-blocks`).
+
+| Task | Lane | What | Acceptance |
+| --- | --- | --- | --- |
+| F1a | window | 3D camera: right turns right, W along the view, 8 blocks per second, Ctrl 5 times, pointer held while looking | unit tests of each move; a scripted flight |
+| F1b | window | menu on right click: map and Isometric "Open 3D here", "Hide above this block", "Copy coordinates"; 3D "Turn around this block", "Copy coordinates" | scripted clicks, screenshots |
+| F2a | window | one switch "Path tracing" for Preview and Isometric, off at the start; off: quick light, the card idle at rest | no GPU work at rest, counted |
+| F2b | engine | Isometric: a tile shows each region as soon as it is there | first picture of a first visit in about 1 to 2 s; final tiles unchanged |
+| F3a | window | map: shading, sun, water depth | the window equals `chunkray map` with the same options |
+| F3b | engine, window | Isometric: light on and off, sun direction | off: no shadow, no noise; equals `chunkray iso` |
+| F4 | engine, window | 32 and 64 pixels per block in both views | map 0 pixels off against the 16 level enlarged |
+| F5 | engine, window | "Hide above" follows the drag: measure what keeping the columns of the view costs, then build | a new height on the map within 0.1 s, the same picture as `map --top` |
+| F6 | window | name of the block under the pointer, save picture, Home, Q and E, brightness, reload | scripted, files compared |
+| F7 | blocks | shapes for the pink blocks the trial's screenshots show | 0 pink in the test worlds, renders beside the screenshots |
+| F8 | blocks | block entities and entities: sign text with glow ink, banners, items in frames and on shelves, armor stands | renders beside the screenshots |
