@@ -81,9 +81,31 @@ pub(crate) struct EFace {
     pub area: f64,
 }
 
+/// A run of parts with a box around them: a ray that misses the box skips them all.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct CGroup {
+    /// The box in 1/16 block, padded by [`GROUP_PAD`].
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    /// How many parts the group holds, at least 1. The groups follow each other in part order.
+    pub count: u32,
+}
+
+/// A model with more parts than this has its parts grouped; others are tested one by one.
+const GROUP_ABOVE: usize = 16;
+/// The most parts of a group.
+const GROUP_MAX: usize = 16;
+/// The cost of testing one part, in box tests (see `group_parts`).
+const PART_COST: f32 = 2.0;
+/// How far (1/16 block) a group's box stands off its parts: more than the slack and the rounding
+/// with which a part is hit beyond its own corners.
+const GROUP_PAD: f32 = 0.02;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct CModel {
     pub parts: Vec<CPart>,
+    /// Empty when the model has [`GROUP_ABOVE`] parts or fewer.
+    pub groups: Vec<CGroup>,
     /// The faces of the emitting parts (empty when the model gives no usable light).
     pub emit_faces: Vec<EFace>,
     /// The sum of `emit_faces` areas, in blocks squared.
@@ -113,6 +135,92 @@ fn face(f: &ModelFace, atlas: &Atlas, tints: &TintColours) -> CFace {
         tint: tints.colour(f.tint),
         kind: f.tint,
     }
+}
+
+type Bounds = ([f32; 3], [f32; 3]);
+
+const NO_BOUNDS: Bounds = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+
+fn add_point((min, max): &mut Bounds, p: [f32; 3]) {
+    for k in 0..3 {
+        min[k] = min[k].min(p[k]);
+        max[k] = max[k].max(p[k]);
+    }
+}
+
+/// The box around everything of a shape that a ray can hit.
+fn bounds(shape: &CShape) -> Bounds {
+    let mut b = NO_BOUNDS;
+    match shape {
+        CShape::Box { min, max, .. } => {
+            add_point(&mut b, *min);
+            add_point(&mut b, *max);
+        }
+        // A quad is hit on the parallelogram of corners 0, 1 and 3; corner 2 plays no part.
+        CShape::Quad { corners, .. } => {
+            let [c0, c1, _, c3] = *corners;
+            let far = std::array::from_fn(|k| c1[k] + c3[k] - c0[k]);
+            for c in [c0, c1, c3, far] {
+                add_point(&mut b, c);
+            }
+        }
+        // A liquid stays inside its cell.
+        CShape::Liquid { .. } => {
+            add_point(&mut b, [0.0; 3]);
+            add_point(&mut b, [16.0; 3]);
+        }
+    }
+    b
+}
+
+fn surface_area((min, max): Bounds) -> f32 {
+    let d: [f32; 3] = std::array::from_fn(|k| (max[k] - min[k]).max(0.0) + 2.0 * GROUP_PAD);
+    d[0] * d[1] + d[1] * d[2] + d[2] * d[0]
+}
+
+/// Cuts the parts into runs, in their order, so that the expected work of a ray through the model
+/// is least: a box test per run, and `PART_COST` per part of a run whose box the ray meets (taken
+/// to be as likely as the box's surface is large). The order of the parts stays.
+pub(crate) fn group_parts(parts: &[CPart]) -> Vec<CGroup> {
+    if parts.len() <= GROUP_ABOVE {
+        return Vec::new();
+    }
+    let own: Vec<Bounds> = parts.iter().map(|p| bounds(&p.shape)).collect();
+    let join = |mut a: Bounds, b: Bounds| {
+        add_point(&mut a, b.0);
+        add_point(&mut a, b.1);
+        a
+    };
+    let whole = surface_area(own.iter().copied().fold(NO_BOUNDS, join));
+    // `best[n]`: the least cost of the first `n` parts, and where its last run starts.
+    let mut best = vec![(0.0f32, 0usize); parts.len() + 1];
+    for end in 1..=parts.len() {
+        let mut run = NO_BOUNDS;
+        let mut least = (f32::INFINITY, end - 1);
+        for start in (end.saturating_sub(GROUP_MAX)..end).rev() {
+            run = join(run, own[start]);
+            let inside = PART_COST * (end - start) as f32 * surface_area(run) / whole;
+            let cost = best[start].0 + 1.0 + inside;
+            if cost < least.0 {
+                least = (cost, start);
+            }
+        }
+        best[end] = least;
+    }
+    let mut groups = Vec::new();
+    let mut end = parts.len();
+    while end > 0 {
+        let start = best[end].1;
+        let (min, max) = own[start..end].iter().copied().fold(NO_BOUNDS, join);
+        groups.push(CGroup {
+            min: min.map(|v| v - GROUP_PAD),
+            max: max.map(|v| v + GROUP_PAD),
+            count: (end - start) as u32,
+        });
+        end = start;
+    }
+    groups.reverse();
+    groups
 }
 
 pub(crate) fn model(m: &Model, atlas: &Atlas, tints: &TintColours) -> CModel {
@@ -167,8 +275,9 @@ pub(crate) fn model(m: &Model, atlas: &Atlas, tints: &TintColours) -> CModel {
                 cast_scale: 0.0,
             }
         })
-        .collect();
+        .collect::<Vec<_>>();
     let mut model = CModel {
+        groups: group_parts(&parts),
         parts,
         ..CModel::default()
     };

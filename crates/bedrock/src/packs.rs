@@ -411,6 +411,13 @@ pub fn read_pack_file(packs_dir: &Path, pack: &str, path: &str) -> Result<Vec<u8
     Ok(bytes)
 }
 
+/// The bytes of the file at `path` from the latest of the stack's packs that has it, for files
+/// the stack does not index (models, animations, attachables).
+pub fn read_latest(packs_dir: &Path, stack: &PackStack, path: &str) -> Option<Vec<u8>> {
+    let mut packs = stack.packs.iter().rev();
+    packs.find_map(|p| read_pack_file(packs_dir, &p.name, path).ok())
+}
+
 /// Merges one `blocks.json` into `blocks`: an entry updates only the fields it has.
 pub fn merge_blocks(blocks: &mut BTreeMap<String, Value>, new: Value) -> Result<(), String> {
     let Value::Object(map) = new else {
