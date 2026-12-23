@@ -251,6 +251,12 @@ impl MapModels for BedrockMap<'_> {
     fn default_colours(&self) -> TintColours {
         self.tints
     }
+
+    fn save_aside(&mut self) {
+        if let Some(cache) = &mut self.icon_cache {
+            cache.save_aside();
+        }
+    }
 }
 
 /// The hash of the pixels (and size) of the image `key` as the atlas would take it; a fixed value

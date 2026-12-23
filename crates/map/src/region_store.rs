@@ -283,6 +283,11 @@ impl<'a> RegionStore<'a> {
         total + more <= self.run_limit
     }
 
+    /// Starts writing what the models made, see [`MapModels::save_aside`].
+    pub fn save_models_aside(&mut self) {
+        self.models.save_aside();
+    }
+
     /// True when the dimension has chunks in `region`.
     pub fn exists(&self, region: RegionPos) -> bool {
         self.existing.contains(&region)

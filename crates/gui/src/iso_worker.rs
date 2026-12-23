@@ -435,18 +435,19 @@ fn work(
             budget: ISO_BUDGET,
             threads: Some(threads),
         };
-        project::with_iso_tiles(
+        project::with_iso_tiles_unless(
             &world.open,
             &packs.packs,
             &packs.tints,
             gpu,
             &settings,
+            &|| shared.wait_for(|r| Some(r.stop)),
             |tiles| {
                 tiles.keep_tops(Arc::clone(tops));
                 serve(shared, of, tiles, &mut sent, send, ctx)
             },
         )
-        .and_then(|done| done)
+        .and_then(Option::transpose)
         .map_err(|e| e.to_string())?;
         if let (Some(_), Some(cache)) = (of.cut, &cache_dir) {
             let _ = project::prune_cut_caches(cache, CUT_CACHES);

@@ -105,6 +105,10 @@ impl Preview {
         let mut on_gpu = gpu::GpuScene::new(gpu, &words).map_err(Error::Other)?;
         drop(words);
         on_gpu.set_aimed_rays(aimed);
+        // The pipelines take seconds on a first run.
+        if state.cancelled() {
+            return Ok(None);
+        }
         on_gpu.prepare_path().map_err(Error::Other)?;
         let view = View::new(&on_gpu, scene, [1, 1])?;
         Ok(Some(Preview {

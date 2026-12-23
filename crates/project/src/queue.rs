@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bedrock::tints::BiomeTints;
 
@@ -273,10 +273,10 @@ impl RenderQueue {
     pub fn busy(&self) -> bool {
         self.shared.lock().running.is_some()
     }
-}
 
-impl Drop for RenderQueue {
-    fn drop(&mut self) {
+    /// Cancels the running render and ends the thread once it has stopped, without waiting for
+    /// that; dropping the queue does the same and waits.
+    fn stop(&self) {
         let mut lists = self.shared.lock();
         lists.quit = true;
         if let Some(running) = &mut lists.running {
@@ -285,6 +285,35 @@ impl Drop for RenderQueue {
         }
         drop(lists);
         self.shared.wake.notify_all();
+    }
+
+    /// Stops the queue and waits for its thread until `until`, longer only while files are being
+    /// written. A thread still busy then, as when the driver builds a pipeline, is left to
+    /// itself: the queue is for a program that is ending.
+    pub fn close(&self, until: Instant) {
+        self.stop();
+        let mut worker = self.worker.lock().unwrap_or_else(|e| e.into_inner());
+        let writing = || {
+            let lists = self.shared.lock();
+            let running = lists.running.as_ref();
+            running.is_some_and(|r| r.state.stage() == Stage::Writing)
+        };
+        while worker.as_ref().is_some_and(|w| !w.is_finished())
+            && (Instant::now() < until || writing())
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if let Some(worker) = worker.take()
+            && worker.is_finished()
+        {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Drop for RenderQueue {
+    fn drop(&mut self) {
+        self.stop();
         let worker = self.worker.get_mut().unwrap_or_else(|e| e.into_inner());
         if let Some(worker) = worker.take() {
             // Panics of renders are caught, so there is nothing to report.

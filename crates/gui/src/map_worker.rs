@@ -491,6 +491,11 @@ fn work(
                         return Ok((of, false));
                     }
                     ctx.request_repaint();
+                    // The view is painted: the new icons are written now, on a thread of
+                    // their own, so that a program that is ended has not to make them again.
+                    if done {
+                        tiles.save_icons_aside();
+                    }
                 }
             },
         )
