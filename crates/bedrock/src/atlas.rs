@@ -1,6 +1,6 @@
 //! The texture atlas of a world: every image its models use, packed once.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use blocks::atlas::{Atlas, AtlasBuilder};
 use blocks::{ModelId, Registry};
@@ -71,10 +71,23 @@ pub fn load_texture(stack: &PackStack, key: &str) -> Result<RgbaImage, String> {
 /// Packs the images of `keys` into an atlas with [`PAD`] pixels of border; keys that cannot be
 /// read are listed in `missing`.
 pub fn build_atlas(stack: &PackStack, keys: &BTreeSet<String>) -> WorldAtlas {
+    build_atlas_with(stack, keys, &BTreeMap::new())
+}
+
+/// Like [`build_atlas`], with the image of a key in `generated` taken from there.
+pub fn build_atlas_with(
+    stack: &PackStack,
+    keys: &BTreeSet<String>,
+    generated: &BTreeMap<String, RgbaImage>,
+) -> WorldAtlas {
     let mut builder = AtlasBuilder::new();
     let mut missing = Vec::new();
     for key in keys {
-        match load_texture(stack, key) {
+        let image = match generated.get(key) {
+            Some(img) => Ok(img.clone()),
+            None => load_texture(stack, key),
+        };
+        match image {
             Ok(img) => {
                 if builder.add(key, img.width, img.height, img.pixels).is_err() {
                     missing.push(key.clone());

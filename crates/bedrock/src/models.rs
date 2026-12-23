@@ -3884,7 +3884,7 @@ fn entity_box(
 /// Turns the parts of a model built with its front on the south (+z) clockwise as seen from
 /// above by `sixteenths` of a turn about the vertical line through the cell centre. Boxes turn
 /// by right angles stay boxes; other turns make quads (see [`tilted_box`]).
-fn spin(parts: Vec<Part>, sixteenths: i32) -> Model {
+pub(crate) fn spin(parts: Vec<Part>, sixteenths: i32) -> Model {
     let k = sixteenths.rem_euclid(16);
     let right_angle = k % 4 == 0;
     let turn = frame_turn(
@@ -4042,14 +4042,14 @@ fn chest_model(name: &str, state: &BlockState) -> Option<Model> {
 
 /// What a sign block name is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SignKind {
+pub(crate) enum SignKind {
     Standing,
     Wall,
     Hanging,
 }
 
 /// The kind of a sign block name and its wood (empty for oak).
-fn sign_kind(name: &str) -> Option<(SignKind, &str)> {
+pub(crate) fn sign_kind(name: &str) -> Option<(SignKind, &str)> {
     if name == "standing_sign" {
         return Some((SignKind::Standing, ""));
     }
@@ -4106,12 +4106,12 @@ fn sign_image(kind: SignKind, wood: &str) -> Option<String> {
 
 const SIGN_SIZE: (f32, f32) = (64.0, 32.0);
 /// The game draws a sign at 2/3 of its image size: the board is this thick.
-const SIGN_THICK: f32 = 4.0 / 3.0;
+pub(crate) const SIGN_THICK: f32 = 4.0 / 3.0;
 
 /// The turn of a wall sign or a hanging sign on a wall, in sixteenths: the face the sign looks
 /// at is named by `facing_direction` (2 north, 3 south, 4 west, 5 east); the sign stands against
 /// the opposite wall (checked with `chunkray attach`).
-fn wall_turn(state: &BlockState) -> Option<i32> {
+pub(crate) fn wall_turn(state: &BlockState) -> Option<i32> {
     let front = facing_in(state, &DROPPER_FACES)?;
     Some(4 * TURN.iter().position(|f| *f == front)? as i32)
 }

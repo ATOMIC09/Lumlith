@@ -1789,6 +1789,7 @@ fn scene_lines(biome: &str, loaded: &LoadedScene, emitter_cells: u64) -> String 
         "biome  {biome}  grass {} foliage {} birch {} evergreen {} dry {} water {}{}
 scene  non_air_cells {}  bricks_stored {}  fallback_cells {}  build_ms {:.1}
 emitter_cells  {emitter_cells}
+details  drawn {}  left_out {}
 atlas  {} x {}  images {}  missing {}
 ",
         hex(tint_colours.grass),
@@ -1805,6 +1806,8 @@ column_biomes  {n}"
         stats.bricks_stored,
         stats.fallback_cells,
         stats.build_time.as_secs_f64() * 1000.0,
+        loaded.details().drawn,
+        loaded.details().left_out,
         packed.atlas.width,
         packed.atlas.height,
         packed.atlas.ids.len(),

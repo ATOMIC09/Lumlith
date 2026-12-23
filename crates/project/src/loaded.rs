@@ -1,6 +1,9 @@
 //! A render box of a world with everything a tracer needs, loaded once.
 
 use bedrock::atlas::{self, WorldAtlas};
+use bedrock::details::{self, DetailCounts, Details};
+use bedrock::entities::BlockBox;
+use bedrock::font::Font;
 use bedrock::scene_cells::BedrockCells;
 use bedrock::tints::BiomeTints;
 use blocks::Registry;
@@ -18,6 +21,7 @@ pub struct LoadedScene {
     tint_colours: TintColours,
     columns: Option<(ColumnTints, usize)>,
     stats: BuildStats,
+    details: DetailCounts,
 }
 
 impl LoadedScene {
@@ -45,9 +49,39 @@ impl LoadedScene {
         let Some((scene, stats)) = built.map_err(other)? else {
             return Ok(None);
         };
+        // What the block states do not say: bed colours, sign texts.
+        let found = match opened.bedrock() {
+            Some(world) => {
+                let area = BlockBox {
+                    min: bbox.min,
+                    max: bbox.max,
+                };
+                let entities = world.block_entities(bbox.dim, &area);
+                let mut font = Font::from_packs(packs.dir(), stack);
+                details::block_details(
+                    &entities.values,
+                    |[x, y, z]| {
+                        let id = scene.model_id(scene.cell(x, y, z))?;
+                        Some((registry.states(id), registry.get(id)))
+                    },
+                    &mut font,
+                    || state.cancelled(),
+                )
+            }
+            None => Details::default(),
+        };
+        if state.cancelled() {
+            drop_aside(scene);
+            return Ok(None);
+        }
+        let (scene, counts) = details::apply(scene, &mut registry, &found.list).map_err(other)?;
+        if state.cancelled() {
+            drop_aside(scene);
+            return Ok(None);
+        }
         state.set_stage(Stage::Textures);
         let keys = atlas::model_image_keys(&registry);
-        let atlas = atlas::build_atlas(stack, &keys);
+        let atlas = atlas::build_atlas_with(stack, &keys, &found.images);
         if state.cancelled() {
             drop_aside(scene);
             return Ok(None);
@@ -77,6 +111,7 @@ impl LoadedScene {
             tint_colours,
             columns,
             stats,
+            details: counts,
         }))
     }
 
@@ -124,8 +159,87 @@ impl LoadedScene {
         self.columns.as_ref().map(|(_, count)| *count)
     }
 
+    /// How many details (bed colours, sign texts) are in the scene and how many were left out.
+    pub fn details(&self) -> DetailCounts {
+        self.details
+    }
+
     /// The counts and timings of the scene build.
     pub fn stats(&self) -> &BuildStats {
         &self.stats
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blocks::atlas::AtlasBuilder;
+    use blocks::{Material, ModelFace, Opacity, Part};
+    use trace::Camera;
+    use world::Dimension;
+
+    #[test]
+    fn a_detail_reaching_into_the_next_cell_shows_whole_on_cpu_and_gpu() {
+        let bbox = RenderBox::new(Dimension::Overworld, [0; 3], [3, 1, 1]).unwrap();
+        let scene = Scene::from_cells(bbox, Vec::new(), |_, _, _| 0).unwrap();
+        let mut registry = Registry::new();
+        // An upright quad from x 4 to 28 sixteenths, half of its second half in the next cell.
+        // Its image is not in the atlas, so it shows magenta.
+        let quad = Part::quad(
+            [
+                [4.0, 16.0, 8.0],
+                [28.0, 16.0, 8.0],
+                [28.0, 0.0, 8.0],
+                [4.0, 0.0, 8.0],
+            ],
+            ModelFace::new("none"),
+            Material::plain(Opacity::Cutout),
+        );
+        let detail = details::Detail {
+            cell: [0; 3],
+            replace: false,
+            parts: vec![quad],
+        };
+        let (scene, counts) = details::apply(scene, &mut registry, &[detail]).unwrap();
+        assert_eq!((counts.drawn, counts.left_out), (1, 0));
+        let atlas = AtlasBuilder::new().build(atlas::PAD);
+        let colours = TintColours::default();
+        let tracer = Tracer::new(&scene, &registry, &atlas, &colours);
+        // Parallel rays along -z, one pixel per sixteenth.
+        let camera = Camera {
+            eye: [1.5, 0.5, 3.0],
+            yaw: 180.0,
+            pitch: 0.0,
+            fov: 90.0,
+            horizontal_fov: false,
+            width: 48,
+            height: 16,
+            ortho: Some(1.0),
+        };
+        let whole = |rgb: &[u8]| {
+            for (i, p) in rgb.as_chunks::<3>().0.iter().enumerate() {
+                let x = i % 48;
+                assert_eq!(
+                    *p == [255, 0, 255],
+                    (4..28).contains(&x),
+                    "pixel column {x}"
+                );
+            }
+        };
+        let cpu = trace::render(&tracer, &camera, &trace::Settings::default()).unwrap();
+        whole(&cpu.image.rgb);
+
+        let _guard = gpu::test_lock();
+        let device = match gpu::Gpu::open(None) {
+            Ok(device) => device,
+            Err(e) if e.contains("no GPU adapter") => {
+                eprintln!("no GPU adapter; skipping");
+                return;
+            }
+            Err(e) => panic!("{e}"),
+        };
+        let uploaded = gpu::GpuScene::new(&device, &tracer.pack().unwrap()).unwrap();
+        let params = gpu::CameraParams::new(&camera, uploaded.box_min());
+        whole(&gpu::render_albedo(&uploaded, &params).unwrap().rgb);
     }
 }
