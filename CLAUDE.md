@@ -58,7 +58,7 @@ When a session starts, read [docs/handoff.md](docs/handoff.md) first (state and 
 - Windows, with Git Bash and PowerShell.
 - If `cargo` is not found: Bash `export PATH="$USERPROFILE/.cargo/bin:$PATH"`, PowerShell `$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"`.
 - Trial repository, for reference only (start with `docs/lessons.md`): `%USERPROFILE%\Documents\GitHub\BedrockRay`. Its reference screenshots are in `ref_screenshot\`.
-- Test data: `%USERPROFILE%\Documents\BedrockRayData\` (`big-town`, `test-world`, `4-chunks`, `test-blocks` to `test-blocks5`).
+- Test data: `%USERPROFILE%\Documents\BedrockRayData\` (`big-town`, `big-town2`, `test-world`, `4-chunks`, `test-blocks` to `test-blocks5`).
   - Each copy has a SHA-256 manifest beside it.
   - Check it from that folder after every task that reads a world: `sha256sum -c --quiet <name>.sha256`.
 - Game packs: `C:\XboxGames\Minecraft for Windows\Content\data\resource_packs\`.

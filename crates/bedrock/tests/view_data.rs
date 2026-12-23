@@ -155,6 +155,7 @@ fn compare(
             font: &mut font,
             has_image: &|key| stack.files.contains_key(key),
             image: &|key| load_texture(stack, key).ok(),
+            map: &|_| None,
             block_model: &|state| build_model(stack, state),
         },
         || false,

@@ -124,9 +124,41 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**H1 to H6 of `plan.md` in one run, no stops between tasks, one report at the end (decision 204).** Lanes: main folder on `main` (H2, H3), worktree `m6t11-gui` on `h-window` (H1, H5, then H6), worktree `m7-pages` on `h-details` (H4a, H4b).
+**H1 to H6 of `plan.md` in one run, no stops between tasks, one report at the end (decision 204). The user's go is given; do not ask again.**
 
-**The user's third remarks (2026-12-23), with the causes. Nothing is built yet.**
+**State when the chat was compacted (2026-12-23, evening).** Three coders were running, each in its own lane; look with `git log` and `git status` in each folder before anything else. A coder that is gone without a commit: read its uncommitted changes, then give the rest to a new one.
+
+| Lane | Folder, branch | Tasks | Commits to expect |
+| --- | --- | --- | --- |
+| A | main folder, `main` | H2, H3 | `fix(bedrock): pitcher plants stand on the ground`, `feat(bedrock): maps in frames show their picture` |
+| B | `.claude/worktrees/m6t11-gui`, `h-window` | H1, H5, then H6 (not started) | `fix(gui): the isometric view reaches the whole world`, `feat(gui): field of view in the preview` |
+| C | `.claude/worktrees/m7-pages`, `h-details` | H4a, H4b | two `feat` commits; cache formats map 12, isometric regions 9 |
+
+What was asked of them:
+- H1: the pan bounds hold the corners at the lowest and highest y of the dimension, not at `GROUND` 63.
+- H2: the plant 5 px lower; the lowest 5 rows of the upper image go into the lower cell, because nothing is drawn outside a cell.
+- H3: read `map_<id>` (NBT, `colors` 128 x 128 RGBA), an image name of our own per world, map 16 x 16 edge to edge without the frame's border, a quarter turn per step of 45; the right turn is the one whose edges join.
+- H4: `ViewSource` marks cells with a property of our own that holds what `block_details` uses; parts that reach into another cell mark that cell too; the 3D scene keeps its way. Maps in frames must work there after the join with lane A.
+- H5: slider "Field of view", 30 to 110 degrees, default 50, under "Brightness", saved with the scene.
+
+**H6, design (for a coder in lane B after H1 and H5 are reviewed).** A click on a turn button, or Q and E, swings the view to the next side in about 0.3 s, slow at both ends, around the block in the middle.
+- During the motion each frame is one picture of the whole view at the angle in between, drawn on the graphics card from the regions already loaded, with the quick light (or the flat light when "Shading" is off) and one ray per pixel. `IsoPlane::new` takes any angle; `gpu::ViewImage::draw_quick` and `draw_flat` draw a view in 3 to 10 ms.
+- The regions of the new side start loading at the click. After the motion the tiles of the new side take over; until they are there the last frame of the motion stays under them, so nothing goes blank.
+- Another click during the motion goes on from the present angle. Panning or zooming ends the motion at its goal.
+- Bricks that only an angle in between would show may be missing for these 0.3 s.
+- Acceptance: frames within 16 ms during the turn on big-town at 1, 4 and 32 pixels per block; the picture at rest byte-identical to before; scripted screenshots in the middle of a turn, looked at; `docs/design.md` gets a line.
+
+**Review and join (as for G1 to G6).**
+1. Per lane: read the diff, repeat the coder's checks, look at every picture. H3: the wall of maps of `big-town2` (x 161, y 69 to 72, z 168 to 180, 13 x 4 maps in glow frames) beside the user's game picture: green land, blue rivers, a town with pink trees on the left, one straight red-brown line across the full width. H4: beds in 16 colours, sign text and frames of `test-blocks5` in the isometric view and on the map, beside the 3D picture. H1: pan to the southern end of `test-blocks5`.
+2. Join in `m7-pages`: merge `main`, then `h-window`. Overlaps are most likely in `details/items.rs`, `packs.rs`, `loaded.rs` and the cache versions. Then check maps in frames in the isometric view.
+3. `bash out/check/pool.sh 5` (all tests, longest first, about 4 minutes after the build; exit codes of 127 mean that nothing ran), clippy, fmt, `cargo deny check`; `map-check`, `iso-check`, a render with `--gpu --compare`; drawing speed of the town before and after; all manifests, `big-town2.sha256` too.
+4. Move `main` with `git merge --ff-only`, build the release in the main folder (the user keeps the window closed meanwhile), start the window once with a script, log decisions 205 and following, update this file, commit, one report in plain words with what is not proven and a list to try in 2 minutes.
+
+Helpers, git-ignored: `out/g2a/find.py` (lists cells by state), `out/check/maps.py` (map records), `out/check/sheet.py` (a sheet of the game's images of some blocks: `sheet.py <packs folder> <out.png> <names>`), `out/g1/fly2.txt` (window script: box, preview, flight; "Draw box" is at 1440, 87 in a window of 1600 x 1000), `out/new-blocks/new-blocks.png` (all new shapes with names, for the user).
+
+Test world `big-town2` (new, `%USERPROFILE%\Documents\BedrockRayData`): a newer copy of the town, made from the program's own snapshot, with its manifest.
+
+**The user's third remarks (2026-12-23), with the causes.**
 
 1. 3D, a wall of maps shows the empty map picture: decided so in F8c. The pictures are in the world: records `map_<id>` with 128 x 128 RGBA texels (big-town copy: 5,765 records of 65 KB); the frame's item names the id (`map_uuid`, read already). The stored turns of one wall are 135 and 315: a map turns by a quarter per step of 45, so both are the same turn (to be proved with the user's game screenshot).
 2. Isometric view, panning stops too early: `plane_bounds` in `iso_screen.rs` takes the ground at y 63 (`GROUND`); the test world's ground is at y -61, which lies about 107 blocks further down on the screen.
@@ -178,13 +210,14 @@ Check scripts, git-ignored, on the machine they were made on: `out/m6t7/check.sh
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/design.md, docs/decisions.md (newest: 195 to
-203), docs/method.md, docs/architecture.md and docs/brief.md.
+204), docs/method.md, docs/architecture.md and docs/brief.md.
 
 State: M0 to M5 are accepted. M6 (the window) and M7 (isometric view) are built, and so
 are all my first remarks (F1 to F9) and my second remarks (G1 to G6).
-My third remarks are the list H1 to H6 in docs/plan.md; M6 and M7 wait for my word.
+My third remarks are the list H1 to H6 in docs/plan.md: go on with them as "Next task" in
+docs/handoff.md says, my go is given. M6 and M7 wait for my word.
 
-Wait for my go before each task.
+After H6 wait for my go before each task.
 
 For every coder task later:
 - Spawn the coder agent without showing me the prompt (decision 26).

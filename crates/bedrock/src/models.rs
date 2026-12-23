@@ -2690,12 +2690,40 @@ fn plant_model(
     } else {
         16.0
     };
+    if name == "pitcher_plant" {
+        return pitcher_plant(&entry, pick.slot, material);
+    }
     let model = model_of(cross(height, &face), material);
     if is_amethyst(name) {
         model.turned_up(block_face(state))
     } else {
         Some(model)
     }
+}
+
+/// A grown pitcher plant. Its lower image leaves 5 rows free at the bottom, so the plant stands
+/// that much lower: the lower cell ends with the foot of the upper image.
+fn pitcher_plant(entry: &ResolvedBlock, half: Face, material: Material) -> Option<Model> {
+    // The crossed planes of a half's image: its rows `v0` to `v1` between the heights `y`.
+    let planes = |slot: Face, [y0, y1]: [f32; 2], [v0, v1]: [f32; 2]| {
+        let image = entry.textures.face(slot).variants.first()?.image.clone();
+        Some(cross(16.0, &ModelFace::new(image)).map(|mut shape| {
+            if let Shape::Quad { corners, face } = &mut shape {
+                *corners = corners.map(|[x, y, z]| [x, if y > 0.0 { y1 } else { y0 }, z]);
+                face.uv = [0.0, v0, 16.0, v1];
+            }
+            Part { shape, material }
+        }))
+    };
+    let mut parts = planes(half, [0.0, 11.0], [0.0, 11.0])?.to_vec();
+    if half == Face::Down {
+        // The upper image's lowest 5 rows.
+        parts.extend(planes(Face::Up, [11.0, 16.0], [11.0, 16.0])?);
+    }
+    Some(Model {
+        parts,
+        fallback: false,
+    })
 }
 
 /// How far a flat cover is set in from the side of its cell, in 1/16 block.
@@ -5301,6 +5329,29 @@ mod tests {
         assert_eq!(sapling("birch"), "b");
         assert_eq!(sapling("dark_oak"), "d");
         assert_eq!(sapling("nonsense"), "o");
+    }
+
+    #[test]
+    fn a_pitcher_plant_stands_five_texels_low_in_both_halves() {
+        let e = plant_entry(&[(Face::Up, vec!["top"]), (Face::Down, vec!["bottom"])]);
+        let halves = |upper: bool| {
+            let props = vec![("upper_block_bit", PropValue::Bool(upper))];
+            let parts = plant("pitcher_plant", props, &e).model.parts;
+            parts
+                .iter()
+                .map(|p| {
+                    let ys = quad_corners(p).map(|c| c[1]);
+                    let face = quad_face(p);
+                    (face.image.clone(), [ys[3], ys[0]], [face.uv[1], face.uv[3]])
+                })
+                .collect::<Vec<_>>()
+        };
+        let part = |image: &str, y, v| (format!("textures/blocks/{image}"), y, v);
+        let foot = part("bottom", [0.0, 11.0], [0.0, 11.0]);
+        let neck = part("top", [11.0, 16.0], [11.0, 16.0]);
+        assert_eq!(halves(false), [foot.clone(), foot, neck.clone(), neck]);
+        let head = part("top", [0.0, 11.0], [0.0, 11.0]);
+        assert_eq!(halves(true), [head.clone(), head]);
     }
 
     #[test]

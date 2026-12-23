@@ -242,6 +242,8 @@ pub struct Sources<'a> {
     pub has_image: &'a dyn Fn(&str) -> bool,
     /// The image of this key, one frame of an animated one.
     pub image: &'a dyn Fn(&str) -> Option<RgbaImage>,
+    /// The image name of the picture of a map, by its id.
+    pub map: &'a dyn Fn(i64) -> Option<String>,
     /// The model of a block state on its own.
     pub block_model: &'a dyn Fn(&BlockState) -> (Family, Model),
 }
@@ -513,6 +515,7 @@ mod tests {
             font,
             has_image: &|_| true,
             image,
+            map: &|_| None,
             block_model,
         }
     }

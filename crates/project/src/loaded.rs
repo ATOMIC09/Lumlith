@@ -4,6 +4,7 @@ use bedrock::atlas::{self, WorldAtlas};
 use bedrock::details::{self, DetailCounts, Details, Sources};
 use bedrock::entities::BlockBox;
 use bedrock::font::Font;
+use bedrock::maps;
 use bedrock::models;
 use bedrock::packs::read_latest;
 use bedrock::scene_cells::BedrockCells;
@@ -70,6 +71,7 @@ impl LoadedScene {
                     font: &mut font,
                     has_image: &|key| stack.files.contains_key(key),
                     image: &|key| atlas::load_texture(stack, key).ok(),
+                    map: &|id| maps::map_image_name(world, stack, id),
                     block_model: &|state| models::build_model(stack, state),
                 };
                 let mut found = details::block_details(
@@ -306,6 +308,7 @@ mod tests {
             font: &mut font,
             has_image: &|_| false,
             image: &image,
+            map: &|_| None,
             block_model: &|_| (blocks::Family::Unknown, blocks::Model::air()),
         };
         let mut found = Details::default();

@@ -78,6 +78,8 @@ pub struct BedrockWorld {
     entity_lists: HashMap<(Dimension, ChunkPos), Entry>,
     /// The records of single entities, by id.
     actors: HashMap<[u8; 8], Entry>,
+    /// The records of the maps, by id.
+    maps: HashMap<i64, Entry>,
     /// `db/CURRENT` and the names and lengths of the other files of `db/`, read once at open.
     stamp: Option<Vec<u8>>,
     spawn: Option<[i32; 2]>,
@@ -89,6 +91,14 @@ fn spawn_of(root: &Tag) -> Option<[i32; 2]> {
         (Some(&Tag::Int(x)), Some(&Tag::Int(z))) => Some([x, z]),
         _ => None,
     }
+}
+
+/// The map id of the key of a map record.
+fn map_id(key: &[u8]) -> Option<i64> {
+    std::str::from_utf8(key.strip_prefix(b"map_")?)
+        .ok()?
+        .parse()
+        .ok()
 }
 
 /// Position of a dimension in `DIMENSIONS`.
@@ -140,7 +150,13 @@ impl BedrockWorld {
         let mut dims: [DimData; 3] = Default::default();
         let mut entity_lists = HashMap::new();
         let mut actors = HashMap::new();
+        let mut maps = HashMap::new();
         for (key, entry) in index.iter() {
+            // Before the chunk keys: a map's key can have the length and last byte of one.
+            if let Some(id) = map_id(key) {
+                maps.insert(id, *entry);
+                continue;
+            }
             let Some(k) = parse_chunk_key(key) else {
                 if let Some(at) = parse_entity_list_key(key) {
                     entity_lists.insert(at, *entry);
@@ -183,6 +199,7 @@ impl BedrockWorld {
             dims,
             entity_lists,
             actors,
+            maps,
             stamp,
         })
     }
@@ -242,6 +259,12 @@ impl BedrockWorld {
     /// The record of one entity.
     pub(crate) fn actor(&self, id: &[u8; 8]) -> Option<Entry> {
         self.actors.get(id).copied()
+    }
+
+    /// The bytes of the record of map `id`, if the world has one that can be read.
+    pub(crate) fn map_record(&self, id: i64) -> Option<Vec<u8>> {
+        let key = format!("map_{id}");
+        self.db.value(key.as_bytes(), self.maps.get(&id)?).ok()
     }
 
     /// The underlying database.
