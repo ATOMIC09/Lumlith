@@ -4,6 +4,8 @@ mod albedo;
 mod alloc;
 pub mod bench;
 mod camera;
+#[cfg(test)]
+mod even;
 mod map_draw;
 mod map_tiles;
 mod path;

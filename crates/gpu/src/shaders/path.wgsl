@@ -12,17 +12,17 @@
 
 const TAU: f32 = 6.283185307179586;
 
-// ---- Random numbers: a counter-based 32-bit hash, in place of `random` and `mix` of the CPU.
+// ---- Random numbers: a counter-based 32-bit hash, in place of `random` and `mix` of the CPU, and
+// the even numbers of `even.wgsl` where they spare the most noise.
 
-// A 32-bit integer hash (a good bijection of u32).
-fn hash32(v: u32) -> u32 {
-    var x = v;
-    x ^= x >> 16u;
-    x *= 0x7feb352du;
-    x ^= x >> 15u;
-    x *= 0x846ca68bu;
-    x ^= x >> 16u;
-    return x;
+// The sample in hand, and the seed of its pixel's even numbers.
+var<private> g_sample: u32;
+var<private> g_even_seed: u32;
+
+// The seed of the even numbers of the pixel `index`: a function of the seed of the render too.
+fn pixel_seed(index: u32) -> u32 {
+    let h = hash32(hash32(light.seed_lo ^ 0x6a09e667u) ^ light.seed_hi);
+    return hash32(h + index);
 }
 
 // The key of a sample: a function of the seed, the pixel index and the sample (`pixel` in path.rs).
@@ -39,6 +39,15 @@ fn random(key: u32, bounce: u32, usage: u32) -> vec2<f32> {
     let h = hash32(key ^ hash32(counter * 0x9e3779b9u + 0x7f4a7c15u));
     let g = hash32(h ^ 0x68e31da4u);
     return vec2<f32>(f32(h >> 8u), f32(g >> 8u)) * (1.0 / 16777216.0);
+}
+
+// The two values of one use at one bounce of the sample in hand: at the first two bounces they
+// cover their range evenly over the samples of the pixel (`even.wgsl`), later they are `random`'s.
+fn draw(key: u32, bounce: u32, usage: u32) -> vec2<f32> {
+    if bounce < 2u {
+        return even_point(g_sample, hash32(g_even_seed + hash32((bounce << 8u) | usage)));
+    }
+    return random(key, bounce, usage);
 }
 
 // ---- Light: sky.rs, emitter.rs
@@ -580,7 +589,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
 
         // The sun: one shadow ray to a point of the disc, uniform in solid angle.
         if sun_up && dot(shade, sun) > 0.0 {
-            let u = random(key, bounce, 0u);
+            let u = draw(key, bounce, 0u);
             let cos_t = 1.0 - u.x * light.consts.y;
             let sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
             let a = u.y * TAU;
@@ -608,8 +617,8 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
             from_place = place;
             from_point = point;
             from_shade = shade;
-            let c12 = random(key, bounce, 2u);
-            let c34 = random(key, bounce, 3u);
+            let c12 = draw(key, bounce, 2u);
+            let c34 = draw(key, bounce, 3u);
             let w = aim(point, place, shade, up_plant, hit.cell, hit.part, vec4<f32>(c12, c34));
             if w > 0.0 {
                 sum += throughput * hit.albedo * w;
@@ -617,7 +626,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         }
         throughput *= hit.albedo;
         // A cosine-weighted bounce about the shading normal.
-        let u = random(key, bounce, 1u);
+        let u = draw(key, bounce, 1u);
         let r = sqrt(u.x);
         let a = u.y * TAU;
         let s = sin(a);
@@ -645,14 +654,17 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     init_aim();
     g_want_linear = true;
     let index = gid.y * cam.size.x + gid.x;
+    g_even_seed = pixel_seed(index);
     var sum = vec3<f32>(sums[index * 3u], sums[index * 3u + 1u], sums[index * 3u + 2u]);
     // Ends: `s` counts up to `light.s1`, fixed for the dispatch.
     for (var s = light.s0; s < light.s1; s++) {
         let key = make_key(index, s);
+        g_sample = s;
         var px = f32(gid.x) + 0.5;
         var py = f32(gid.y) + 0.5;
         if s != 0u {
-            let j = random(key, 0xffffu, 255u);
+            // The jitter in the pixel, even over the samples too.
+            let j = even_point(s, hash32(g_even_seed + hash32((0xffffu << 8u) | 255u)));
             px = f32(gid.x) + j.x;
             py = f32(gid.y) + j.y;
         }

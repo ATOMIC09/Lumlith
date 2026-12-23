@@ -13,7 +13,8 @@ use crate::scene::{Traceable, shader_source};
 use crate::session::{PathSession, WINDOW_TARGET_SECONDS};
 
 /// The path shader of one box.
-pub(crate) const PATH_WGSL: &str = shader_source!("box_scene.wgsl", "light.wgsl", "path.wgsl");
+pub(crate) const PATH_WGSL: &str =
+    shader_source!("box_scene.wgsl", "light.wgsl", "even.wgsl", "path.wgsl");
 
 /// How long one dispatch should take, in seconds.
 const TARGET_SECONDS: f64 = 0.15;
