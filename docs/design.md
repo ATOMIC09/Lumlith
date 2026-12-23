@@ -131,6 +131,9 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Progress bar with samples, on the running row only | Shows whether to wait |
 | Open; cancel; up and down | The actions of a done, a running or a waiting render |
 | "Path tracing" | Off shows a quick light without noise and leaves the graphics card at rest; on shows the light of the render |
+| "Remove noise", with path tracing on; on at the start | Takes the grain out of the preview and of renders; off for those who clean pictures elsewhere or want the finest texture of light |
+| "Clouds", in the overworld; on at the start. Greyed above height 192, with the hint "Fly below 192 to see the clouds" | Whether the sky is empty; from above they would hide the land, so there they are not drawn |
+| "Fog": "Off", or the distance where nothing but fog is left, 2048 to 64 blocks | Lets the cut edge of a box melt into the sky, and gives depth |
 | "Samples 64 of 256", or "Paused while a render runs", with path tracing on | Says how settled the preview is and why it stopped |
 | Menu on right click: "Turn around this block", "Copy coordinates"; "Turning around 12 64 -3" while that is on | To look at one building from all sides |
 | Show whole box, once the camera was moved | The way back when lost |
