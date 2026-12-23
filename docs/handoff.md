@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-23, the user's first remarks on M6 and M7 are built: F1 to F9; the second trial comes next)
+## State (2026-12-23, second trial done: the user's new remarks are the list G1 to G6, waiting for the go)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -125,6 +125,24 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
+**G1 to G6 of `plan.md`, waiting for the user's go.** Also open: may the pink blocks (G5) be built without screenshots (decision 101 waits for them)?
+
+**The user's second remarks (2026-12-23), with the causes found in the code and in the block lists of the test copies. Nothing is built yet.**
+
+1. Preview: Q and E to fly down and up. Only Space and Shift do it now (`gui/src/fly.rs`).
+2. Doors: the halves do not match. The game stores open or shut in the lower half only and the hinge in the upper half only (big-town: 130 open lower halves, 0 open upper ones; 450 hinge bits above, 0 below); `door_model` reads each half alone.
+3. Wall torch: only its bottom edge touches the wall. In `torch.png` it goes about 1 px into the wall.
+4. Rails lie 1/16 above the ground, so the sun throws a shadow under them. Redstone wire lies at 1/64.
+5. Chiseled bookshelf: `books_stored` is not read, and the front is on the wrong side, because this block names its front `north` where most name it `south`. Same fault: loom (`north`), lit furnaces (`east`). Barrels and glazed terracotta are never turned: `facing_direction` is not read for cubes (big-town: 1,147 and 3,646 blocks).
+6. Black flower: `golden_dandelion` is in no plant list, so it becomes a full cube. Same fault: azaleas (20,483 in big-town), copper grates (36,133), eggs, frogspawn, candle cakes, pitcher crop, dried ghast, sulfur spike.
+7. Repeaters: the locked state is not in the block, it follows from the neighbour (`locked repeater.png`).
+8. Lava has flat tops: the corner rule is for water only (decision 76).
+9. Map and isometric view: large chests show as two single ones. The pairs are in the block entities, which only the 3D scene reads. Neighbours alone do not tell the pairs in a row of chests.
+10. Pink blocks: 46 names, 144,918 blocks in big-town; bamboo, chorus and dripleaves are 92% of them.
+
+### Before the second trial
+
+
 **The user tries the program again** (`target\release\chunkray-app.exe` in the main folder, or `cargo run --release -p gui`). Their first remarks (list below) are all built: tasks F1 to F9 of `plan.md`, decisions 166 to 194, all merged into `main`. After their word M6 and M7 are accepted.
 
 To be proposed then, not approved yet:
@@ -162,8 +180,8 @@ Read CLAUDE.md, then docs/handoff.md, docs/design.md, docs/decisions.md (newest:
 194), docs/method.md, docs/architecture.md and docs/brief.md.
 
 State: M0 to M5 are accepted. M6 (the window) and M7 (isometric view) are built, and so
-are all my first remarks (F1 to F9). I try the program now: my remarks become the next
-list; then M6 and M7 are accepted.
+are all my first remarks (F1 to F9). My second remarks are the list G1 to G6 in
+docs/plan.md; M6 and M7 wait for my word.
 
 Wait for my go before each task.
 

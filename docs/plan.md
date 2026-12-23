@@ -343,3 +343,20 @@ The user's remarks and their causes are in `handoff.md`. No stops between tasks.
 | F6 | window | name of the block under the pointer, save picture, Home, Q and E, brightness, reload | scripted, files compared |
 | F7 | blocks | shapes for the pink blocks the trial's screenshots show | 0 pink in the test worlds, renders beside the screenshots |
 | F8 | blocks | block entities and entities: sign text with glow ink, banners, items in frames and on shelves, armor stands | renders beside the screenshots |
+
+## After the second trial: G1 to G6 (proposed 2026-12-23, waiting for the user's go)
+
+The user's remarks and their causes are in `handoff.md`.
+
+| Task | What | Acceptance |
+| --- | --- | --- |
+| G1 | Preview: E flies up, Q down; Space and Shift stay; the hint names them | unit tests of each move; a scripted flight |
+| G2a | Doors: open or shut and direction from the lower half, hinge from the upper half, for both halves. Repeaters: locked when a powered repeater or comparator points into their side; the bar takes the place of the moving torch | renders beside the user's door picture and `locked repeater.png`; big-town: both halves of every door on the same side |
+| G2b | Lava with sloped tops, by the rule water has | the stream of the test world runs down without steps; water unchanged |
+| G2c | Wall torches about 1 px deeper in the wall; all rails 1/64 block above the ground | render beside `torch.png`; no shadow gap under rails |
+| G3 | Fronts: chiseled bookshelf (front side, each of the six books), loom, lit furnaces, barrel, glazed terracotta | renders of every direction beside `chiseled_bookshelf.png` and the game |
+| G4 | Blocks drawn as black cubes: golden dandelion, both azaleas, copper grates, frogspawn, turtle and sniffer eggs, candle cakes, pitcher crop, dried ghast, sulfur spike | a test over the game's block table: no full opaque cube whose picture has holes |
+| G5a | Pink blocks 1: bamboo, chorus plant and flower, big and small dripleaf (132,861 of 144,918 in big-town) | 0 pink of these names; renders for the user to compare with the game |
+| G5b | Pink blocks 2: lanterns, candles, end rod, sea pickle, cocoa, cactus, scaffolding, flower pot, decorated pot | as G5a |
+| G5c | Pink blocks 3: the other names (composter, cauldron, lectern, portals, anvils, bell, brewing stand, heads, shulker boxes, lightning rods, ...) | 0 pink in big-town and the test worlds |
+| G6 | Large chests on the map and in the isometric view: the pairs are read with the regions | big-town: the same pairs as in 3D; opening a world not slower; caches are made again once |
