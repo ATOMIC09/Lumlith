@@ -124,26 +124,26 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**State (2026-12-24).** I1 to I5 are in `main` and in the release build the user has (decision 218). M6 and M7 are accepted. The go is given for everything below, up to the release; the user publishes. Two coders (lanes A and C) work in the background and report by themselves; if they are gone, look at their branches for what is committed and hand the rest to new `coder` agents with the same prompt files (main folder, git-ignored, `out/prompts/`).
+**State (2026-12-24, 06:05).** The night list is done. Everything is in `main` (code: `ec995dd`) and in the release build of the main folder; nothing is pushed. 1,128 tests, 0 failed; clippy, licences, map and isometric checks and all manifests as before. No coder runs; the timer is deleted. The lanes `m6t11-gui` (`k-exit`, the join lane), `m7-pages` (`j-iso`), `agent-a1785f00e320d7b17` (`s-sky`) and `agent-a3103e66df79f6562` (`g-open`) are free; all their work is in `main`.
 
-| Lane | Folder, branch | Task, prompt | State |
-| --- | --- | --- | --- |
-| A | `.claude/worktrees/m6t11-gui`, `k-exit` | K2b: the program ends once its files are written (237), `k2b.md` | done (`477d0a1`), reviewed (241); the join lane; what is in it is in `main` |
-| B | `.claude/worktrees/m7-pages`, `j-iso` | J3b, J3c: the noise filter on isometric tiles | done (249), in `main`; lane free |
-| C | `.claude/worktrees/agent-a1785f00e320d7b17`, `s-sky` | S1 done (242); S2: clouds | done (247), in `main`; lane free |
-| D | `.claude/worktrees/agent-a3103e66df79f6562`, `g-open` | G1 done (251); G2: the window without OpenGL | running |
+New for the user since the last trial (decisions 229 to 251): the window closes at once and the program ends within a second, also under load; "Hide above" follows the pointer at every zoom; armor stands hold things; sky by the time of day with the game's sun, moon and stars; clouds with a switch; fog with a slider; the noise filter in Preview, in renders and in the isometric view; no OpenGL any more unless nothing else works; the icon.
 
-**Night of 2026-12-24.** The user sleeps and left the work to go on; release matters (texts, address, what is published) are talked over with them in the morning. Nothing is pushed or published. The list:
-1. Done: L1, J1b, K3, K2b, S1, J1c, J2, S2, S3, S4 and J3b are in `main` (`29a82c8`; all tests pass but for one crash of the group `map`, see 250; clippy, licences, map and isometric checks and manifests as before) and in the release build of 05:24.
-2. Review and join each as it comes; the release build in the main folder is renewed only from a joined and tested state.
-3. J2 runs beside the others (it touches `path.wgsl` in a few lines only). S2: clouds with a switch, after S1 (`out/prompts/s2.md`). S3: fog with a slider, after S2 (`out/prompts/s3.md`, fill in lane and branch). J3 is put off until after the release (245).
-4. Prepared for the morning, not final: pictures of the town for the readme (buildings only, no banners, no readable signs), a draft of the readme, the name of the trial repository out of the docs.
-5. Morning report: what is done, what the user should look at in 2 minutes, open questions for the release.
-Disk: 39 GB free; clear old `target` folders of free lanes when it gets short.
+**With the user next: the release v1.0.0.** Drafts, git-ignored, in the main folder's `out/release/`: `README.md`, `notes.md`, `pics/` (evening, day, night, isometric, map; looked at in full size, no banner, no readable sign). Open questions:
+1. The five pictures and the text of the readme.
+2. The web address of the repository: it goes into the readme and into `SOURCE_ADDRESS` in `crates/xtask/src/release.rs`.
+3. Do `CLAUDE.md`, `.claude/agents/coder.md`, `docs/handoff.md` and `docs/brief.md` (how the work was done) stay public?
+4. When to publish; the user does it.
+Then: version 1.0.0 in `Cargo.toml` (a coder), readme and pictures into git, `cargo run -p xtask -- release` (50 s, 15 MB zip; tried from an unpacked folder on this computer only), push and release by the user.
 
-A timer in the session wakes the work about once an hour until noon (also after a usage limit): coders that stopped are resumed, or started anew from their prompt file. Told to the user: done between about 4:30 and 6:30; if something has to be left out, J3 first, then S3.
+For the user's eye: how armor stands hold things (`out/k-final/`), the enchanting table's book, the pot at 177, 69, 76 and the hanging signs at 211, 71, 70 and 223, 84, 301 (`out/i-final/`).
 
-When joining the four lanes: S1 and J2 both change `path.wgsl` and both know the limit of 8 storage buffers per stage; J1c and J2 are measured against the same references, so measure the filter again after J1c. Clouds: on by default, drawn only when the camera is below them. Release drafts: `out/release/` (`README.md`, `notes.md` with the chosen views, `pics/`); the tower with the huge red cloth at about x 117, z 297 must be in no public picture: leave it out of the box. Open for the user's eye: how armor stands hold things (`out/k-final/`), the books, pots and hanging signs of `out/i-final/`.
+Open: the preview that froze by itself (223) is not explained; a hang between OpenGL and the rest of the driver was found while opening the card (251) and its cause is out of the way, which may or may not have been it. The crash of the map tests (250) has not come back since.
+
+Later, not approved: moonlight (away from lamps a path traced night is black, while the quick light shows the ground), the shield, maps in hands and on shelves, smoke, mobs and mob heads on armor stands, own resource packs, sky and fog of the Nether and the End, Java worlds, a faster start (the window's first frame takes 1.1 s, with OpenGL alone 0.3 s).
+
+The tower with the huge red cloth at about x 117, z 297 and the banners must be in no public picture: leave them out of the box.
+
+Below: the notes of the time before.
 
 What comes next, in this order:
 1. K1, K2 and I6 are in `main` and in the release build (decision 233). Review J1b and K3 when they come (diff, numbers, pictures), join them, then S1 in lane C. Review L1.
