@@ -1960,8 +1960,8 @@ fn stick_part(image: &str, min: [f32; 3], max: [f32; 3], with_bottom: bool) -> P
     Part::boxed(min, max, faces, Material::plain(Opacity::Cutout))
 }
 
-/// The model of a torch state: a 2 x 10 x 2 stick upright on the floor, or against its wall side
-/// with its bottom edge on the wall at y 3.5, leaning 22.5 degrees away from the wall. Every face
+/// The model of a torch state: a 2 x 10 x 2 stick upright on the floor, or leaning 22.5 degrees
+/// away from its wall side with the middle of its bottom end on the wall at about y 3.1. Every face
 /// shows the part of the torch image where the torch is drawn.
 fn torch_model(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
@@ -1984,7 +1984,20 @@ fn torch_model(
         Face::East => ([16.0, 3.5, 8.0], [0.0, 0.0, 1.0], TORCH_LEAN),
         _ => ([0.0, 3.5, 8.0], [0.0, 0.0, 1.0], -TORCH_LEAN),
     };
-    Some(parts_model(tilted_box(&stick, pivot, axis, angle)))
+    let mut parts = tilted_box(&stick, pivot, axis, angle);
+    // Push the stick into the wall until the middle of its bottom end, half its width times the
+    // cosine of the lean out, is on the wall. A ray only meets what is inside the torch's own
+    // cell, so the part in the wall is cut off at the wall plane.
+    let (x, y, z) = face_offset(side);
+    let shift = [x, y, z].map(|v| v as f32 * TORCH_LEAN.cos());
+    for part in &mut parts {
+        if let Shape::Quad { corners, .. } = &mut part.shape {
+            for corner in corners {
+                *corner = std::array::from_fn(|k| corner[k] + shift[k]);
+            }
+        }
+    }
+    Some(parts_model(parts))
 }
 
 /// The side of the cell that holds a button with this `facing_direction` (0 hangs from the ceiling,
@@ -2616,10 +2629,13 @@ fn flat_corners(y: f32) -> [[f32; 3]; 4] {
     side_corners(Face::Down, y)
 }
 
-/// The corners of a quad that rises one block towards `high` (a side face): from y = 1 at the
-/// low edge to y = 17 at the high edge. The image top is at the high edge; the viewer is above.
+/// How high in 1/16 block a rail lies above what carries it, as redstone wire does.
+const RAIL_Y: f32 = 0.25;
+
+/// The corners of a quad that rises one block towards `high` (a side face): from [`RAIL_Y`] at
+/// the low edge to one block more at the high edge. The image top is at the high edge; the viewer is above.
 fn slope_corners(high: Face) -> [[f32; 3]; 4] {
-    let (lo, hi) = (1.0, 17.0);
+    let (lo, hi) = (RAIL_Y, 16.0 + RAIL_Y);
     match high {
         Face::East => [
             [16.0, hi, 0.0],
@@ -2744,7 +2760,7 @@ fn flat_model(
             let corners = match direction {
                 1 => {
                     face.rotation = 90;
-                    flat_corners(1.0)
+                    flat_corners(RAIL_Y)
                 }
                 2 => slope_corners(Face::East),
                 3 => slope_corners(Face::West),
@@ -2752,9 +2768,9 @@ fn flat_model(
                 5 => slope_corners(Face::South),
                 6..=9 if curve => {
                     face.rotation = 90 * (direction as u16 - 6);
-                    flat_corners(1.0)
+                    flat_corners(RAIL_Y)
                 }
-                _ => flat_corners(1.0),
+                _ => flat_corners(RAIL_Y),
             };
             Some(one(corners, face))
         }
@@ -5551,16 +5567,16 @@ mod tests {
         assert_eq!(
             quad_corners(&b.model.parts[0]),
             [
-                [0.0, 1.0, 0.0],
-                [16.0, 1.0, 0.0],
-                [16.0, 1.0, 16.0],
-                [0.0, 1.0, 16.0]
+                [0.0, 0.25, 0.0],
+                [16.0, 0.25, 0.0],
+                [16.0, 0.25, 16.0],
+                [0.0, 0.25, 16.0]
             ]
         );
         // East-west: the same quad, the image turned 90 degrees.
         let b = rail("rail", 1, None);
         assert_eq!(image_of(&b), ("straight".to_string(), 90));
-        assert_eq!(quad_corners(&b.model.parts[0])[0], [0.0, 1.0, 0.0]);
+        assert_eq!(quad_corners(&b.model.parts[0])[0], [0.0, 0.25, 0.0]);
     }
 
     #[test]
@@ -5570,18 +5586,18 @@ mod tests {
             let b = rail("rail", direction, None);
             assert_eq!(image_of(&b), ("straight".to_string(), 0), "{direction}");
             let c = quad_corners(&b.model.parts[0]);
-            // The top corners (image top) are at the high edge, at y 17; the bottom ones at y 1.
+            // The top corners (image top) are at the high edge, at y 16.25; the bottom ones at y 0.25.
             for i in [0, 1] {
                 assert_eq!(
                     (c[i][1], c[i][axis]),
-                    (17.0, high_at),
+                    (16.25, high_at),
                     "{direction} corner {i}"
                 );
             }
             for i in [2, 3] {
                 assert_eq!(
                     (c[i][1], c[i][axis]),
-                    (1.0, 16.0 - high_at),
+                    (0.25, 16.0 - high_at),
                     "{direction} corner {i}"
                 );
             }
@@ -5601,8 +5617,18 @@ mod tests {
                 ("curved_or_powered".to_string(), turn),
                 "{direction}"
             );
-            assert!(quad_corners(&b.model.parts[0]).iter().all(|c| c[1] == 1.0));
+            assert!(quad_corners(&b.model.parts[0]).iter().all(|c| c[1] == 0.25));
         }
+    }
+
+    #[test]
+    fn flat_and_sloped_rails_meet() {
+        let flat = quad_corners(&rail("rail", 1, None).model.parts[0]);
+        let slope = quad_corners(&rail("rail", 2, None).model.parts[0]);
+        let low = slope.iter().map(|c| c[1]).fold(f32::INFINITY, f32::min);
+        let high = slope.iter().map(|c| c[1]).fold(0.0, f32::max);
+        assert_eq!(low, flat[0][1]);
+        assert_eq!(high, 16.0 + flat[0][1]);
     }
 
     #[test]
@@ -7467,10 +7493,6 @@ mod tests {
         }
     }
 
-    fn corners_of(b: &Built) -> Vec<[f32; 3]> {
-        b.model.parts.iter().flat_map(quad_corners).collect()
-    }
-
     fn middle(corners: [[f32; 3]; 4]) -> [f32; 3] {
         std::array::from_fn(|k| corners.iter().map(|c| c[k]).sum::<f32>() / 4.0)
     }
@@ -7489,14 +7511,6 @@ mod tests {
         ] {
             let b = torch(value);
             assert_eq!(b.model.parts.len(), 6, "{value}");
-            let corners = corners_of(&b);
-            // Every corner stays inside the cell.
-            for c in &corners {
-                assert!(
-                    c.iter().all(|v| (-1e-3..=16.001).contains(v)),
-                    "{value} {c:?}"
-                );
-            }
             // The top (Up face, first part) is 10 sin 22.5 = 3.83 further from the wall than the
             // bottom (Down face) and 10 cos 22.5 = 9.24 higher.
             let top = middle(quad_corners(&b.model.parts[0]));
@@ -7506,17 +7520,22 @@ mod tests {
                 "{value}"
             );
             assert!(near(top[1] - bottom[1], 9.2388), "{value}");
-            // The lowest edge on the wall side stays on the wall at y 3.5.
-            let at_wall: Vec<_> = corners
-                .iter()
-                .filter(|c| near(from_wall(side, **c), 0.0))
-                .collect();
-            assert!(at_wall.iter().any(|c| near(c[1], 3.5)), "{value}");
-            // Nothing is nearer the wall than the wall itself.
-            assert!(
-                corners.iter().all(|c| from_wall(side, *c) > -1e-3),
-                "{value}"
-            );
+            // The middle of the bottom end is on the wall, and the stick comes out of it 2 to 3
+            // above that: the highest point where an edge goes through the wall plane.
+            assert!(near(from_wall(side, bottom), 0.0), "{value}");
+            let mut out_at = 0.0f32;
+            for part in &b.model.parts {
+                let q = quad_corners(part);
+                for i in 0..4 {
+                    let (p, r) = (q[i], q[(i + 1) % 4]);
+                    let (dp, dr) = (from_wall(side, p), from_wall(side, r));
+                    if dp * dr < 0.0 {
+                        out_at = out_at.max(p[1] + (r[1] - p[1]) * dp / (dp - dr));
+                    }
+                }
+            }
+            let above = out_at - bottom[1];
+            assert!((2.0..3.0).contains(&above), "{value} {above}");
         }
         assert_eq!(torch_side(&st("torch", vec![])), Face::Down);
     }
