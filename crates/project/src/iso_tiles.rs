@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bedrock::tints::BiomeTints;
@@ -14,8 +15,9 @@ mod draw;
 mod plan;
 
 use crate::iso_loader::{LoadJob, Loader};
+use crate::iso_pick::IsoTops;
 use crate::iso_plane::{ISO_PITCH, IsoPlane};
-use crate::iso_scene::IsoScene;
+use crate::iso_scene::{IsoScene, Limits};
 use crate::{Error, OpenWorld, Packs, other};
 
 /// The graphics memory used when nothing else is asked for.
@@ -182,6 +184,12 @@ pub struct IsoTiles {
     rays: u32,
     budget: u64,
     heights: (i32, i32),
+    dim: Dimension,
+    cut: Option<i32>,
+    /// The highest block that is there for the rays; `None` for all of them.
+    ceiling: Option<i32>,
+    /// Where the top blocks of the regions loaded are noted.
+    tops: Option<Arc<IsoTops>>,
     /// The regions the world has.
     existing: Vec<RegionPos>,
     entries: HashMap<TileKey, Entry>,
@@ -241,6 +249,10 @@ pub fn with_iso_tiles<R>(
             rays: gpu::QUICK_RAYS,
             budget: settings.budget,
             heights,
+            dim: settings.dim,
+            cut: settings.cut,
+            ceiling: None,
+            tops: None,
             existing,
             entries: HashMap::new(),
             clock: 0,
@@ -337,9 +349,51 @@ impl IsoTiles {
         }
     }
 
-    /// The samples of a finished tile: none in flat light.
+    /// The samples of a finished tile: none in flat light or under a ceiling.
     fn samples(&self) -> u32 {
-        if self.flat { 0 } else { self.samples }
+        if self.flat || self.ceiling.is_some() {
+            0
+        } else {
+            self.samples
+        }
+    }
+
+    /// The rays per pixel of a finished tile without samples.
+    fn rays(&self) -> u32 {
+        if self.ceiling.is_some() { 1 } else { self.rays }
+    }
+
+    /// Draws from now on as if every block above `ceiling` were not there, without loading the
+    /// regions anew: a tile is finished with its first picture of one ray per pixel, and what was
+    /// never read of a region shows grey. The tiles are dropped, the regions stay.
+    pub fn set_ceiling(&mut self, ceiling: Option<i32>) {
+        if self.ceiling != ceiling {
+            self.ceiling = ceiling;
+            self.entries.clear();
+        }
+    }
+
+    /// Loads no more regions until the next step, so that another maker has the CPU.
+    pub fn pause(&mut self) {
+        self.loader.pause();
+    }
+
+    /// Changes the graphics memory to stay below; regions leave as others are added.
+    pub fn set_budget(&mut self, bytes: u64) {
+        self.budget = bytes;
+        self.scene.limits = Limits::of(bytes);
+    }
+
+    /// Notes the top blocks of every region loaded from now on in `tops`.
+    pub fn keep_tops(&mut self, tops: Arc<IsoTops>) {
+        self.tops = Some(tops);
+    }
+
+    /// The height just past the highest block rays can meet.
+    fn roof(&self) -> i32 {
+        let (min_y, max_y) = self.heights;
+        self.ceiling
+            .map_or(max_y, |c| c.saturating_add(1).clamp(min_y, max_y))
     }
 
     /// Changes the rays per pixel of a finished tile without samples, 1 to 256 (it starts at

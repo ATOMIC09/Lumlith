@@ -56,6 +56,8 @@ struct Queue {
     partial: HashMap<RegionPos, u8>,
     /// How many of those are being finished.
     completing: usize,
+    /// No reader takes another region until more is wanted.
+    paused: bool,
 }
 
 /// A region for a reader to load.
@@ -74,6 +76,9 @@ impl Queue {
     /// The next thing to do: a wanted region, else, when none is missing, a partial one.
     /// Only `most` of those are finished at once, so that a new wanted region finds a reader.
     fn take(&mut self, most: usize) -> Option<Task> {
+        if self.paused {
+            return None;
+        }
         let task = if let Some(&pos) = self.wanted.iter().find(|p| !self.taken.contains(p)) {
             Task {
                 pos,
@@ -299,8 +304,15 @@ impl Loader {
     pub fn want(&self, wanted: Vec<RegionPos>, whole: bool) {
         let mut queue = self.shared.queue();
         (queue.wanted, queue.whole) = (wanted, whole);
+        queue.paused = false;
         drop(queue);
         self.shared.changed.notify_all();
+    }
+
+    /// Leaves the CPU to others until the next [`Loader::want`]; a region being loaded is
+    /// finished anyway.
+    pub fn pause(&self) {
+        self.shared.queue().paused = true;
     }
 
     /// The next prepared region, waiting at most `wait`; its models must be added to the scene

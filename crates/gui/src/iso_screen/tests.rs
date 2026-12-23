@@ -1,3 +1,5 @@
+use map::TileKey;
+
 use super::*;
 use crate::map_layers::Draw;
 

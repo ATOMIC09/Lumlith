@@ -6,7 +6,7 @@
 // What depends on the kind of scene is asked through functions of the scene file (`box_scene.wgsl`
 // for one box, with the words layout at the top of `crates/trace/src/pack.rs`, or
 // `region_scene.wgsl` for regions, with the layout at the top of `crates/gpu/src/regions.rs`):
-// `init_tables`, `scene_lo`, `grid_lo`, `brick_entry`, `column_tint_word` and, for the path shader,
+// `init_tables`, `scene_lo`, `grid_lo`, `brick_entry`, `brick_hi`, `hidden_cell`, `column_tint_word` and, for the path shader,
 // `init_aim`, `region_of`, `candidate_range` and `list_emitter`.
 
 @group(0) @binding(1) var<storage, read> words: array<u32>;
@@ -680,7 +680,7 @@ fn dda_advance(dda: ptr<function, Dda>, o: vec3<f32>, d: vec3<f32>) -> bool {
 // `t_in` through a border of `axis` (-1: the ray starts inside).
 fn walk_brick(entry: u32, at: vec3<i32>, o: vec3<f32>, d: vec3<f32>, t_in: f32, t_out: f32, axis: i32) -> Hit {
     let lo = at * 8;
-    var cells = dda_new(o, d, t_in, 1.0, lo, lo + vec3<i32>(8), axis);
+    var cells = dda_new(o, d, t_in, 1.0, lo, brick_hi(lo), axis);
     var c_in = t_in;
     // Ends: `iter` counts up to the fixed cap `MAX_CELL_STEPS`.
     for (var iter = 0u; iter < MAX_CELL_STEPS; iter++) {

@@ -2,16 +2,15 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
 
 use eframe::egui::{self, CursorIcon, Pos2, Rect, Sense, TextureId, pos2, vec2};
-use map::{MapLevel, TileKey};
-use project::{ISO_SAMPLES, IsoHit, IsoPlane};
+use map::MapLevel;
+use project::{ISO_SAMPLES, IsoHit, IsoPlane, IsoTops};
 use world::Dimension;
 
 use crate::areas::Areas;
 use crate::iso_pick::{Ask, Picker};
-use crate::iso_worker::{IsoOf, IsoWorker, Message};
+use crate::iso_worker::{IsoOf, IsoWorker};
 use crate::map_screen::{Progress, pixel_area, wheel_levels};
 use crate::map_worker::SharedPacks;
 use crate::opening::World;
@@ -19,9 +18,11 @@ use crate::shelf::{Place, Shelf};
 use crate::status::{Under, status};
 use crate::view::MapView;
 
+mod cover;
 mod draw;
 mod feed;
 mod keys;
+mod makers;
 mod side;
 #[cfg(test)]
 mod tests;
@@ -57,6 +58,8 @@ pub struct Ground<'a> {
     pub dim: Dimension,
     /// Its height cut.
     pub cut: Option<i32>,
+    /// The height chosen on the scale that is not yet the cut.
+    pub dragged: Option<i32>,
     /// The shape of its chunks and the block area it covers.
     pub shape: Option<&'a (egui::TextureHandle, [i32; 4])>,
 }
@@ -89,8 +92,11 @@ pub struct IsoScreen {
     entered: bool,
     view: Option<MapView>,
     wheel: f64,
-    /// Started when the tab is first shown.
-    worker: Option<(IsoWorker, Receiver<Message>)>,
+    /// The tile makers, and what shows under the ceiling while a height is chosen.
+    makers: makers::Makers,
+    cover: cover::Cover,
+    /// The top blocks of the regions the makers have loaded.
+    tops: Arc<IsoTops>,
     picker: Option<Picker>,
     shelf: Shelf<gpu::SharedImage, TextureId, IsoOf>,
     too_large: HashSet<Place<IsoOf>>,
@@ -98,10 +104,6 @@ pub struct IsoScreen {
     drafts: HashSet<Place<IsoOf>>,
     /// The picture last drawn.
     of: Option<IsoOf>,
-    /// The steps taken over from the worker.
-    steps: u64,
-    /// The last request.
-    sent: Option<(IsoOf, Vec<TileKey>, bool)>,
     /// The time strip is being dragged.
     strip_held: bool,
     progress: Progress,
@@ -150,14 +152,14 @@ impl IsoScreen {
             entered: false,
             view: None,
             wheel: 0.0,
-            worker: None,
+            makers: Default::default(),
+            cover: Default::default(),
+            tops: Default::default(),
             picker: None,
             shelf: Shelf::new(TILES),
             drafts: HashSet::new(),
             too_large: HashSet::new(),
             of: None,
-            steps: 0,
-            sent: None,
             strip_held: false,
             progress: Progress::default(),
             error: None,
@@ -227,10 +229,14 @@ impl IsoScreen {
         self.menu_at = None;
         self.clicked = None;
         self.progress.reset();
-        if let (Some((worker, _)), Some(of)) = (&self.worker, self.of) {
-            worker.want(of, Vec::new(), false, self.steps);
+        if let Some(of) = self.of {
+            self.makers.rest(of);
         }
-        self.sent = None;
+    }
+
+    /// Notes that the height scale, or what else hides blocks, is in use.
+    pub fn use_scale(&mut self, ctx: &egui::Context) {
+        self.cover.used(ctx.input(|i| i.time));
     }
 
     /// Whether parts of the view in sight are still missing.
@@ -434,13 +440,13 @@ impl IsoScreen {
     /// Ends the drawing; returns the worker, which goes on for a moment, and the textures to
     /// free.
     pub fn close(mut self) -> (Option<IsoWorker>, Vec<TextureId>) {
-        let worker = self.worker.take().map(|(worker, _)| {
-            worker.stop();
-            worker
-        });
+        let worker = self.makers.close();
+        self.cover.clear();
         self.shelf.clear();
         self.drafts.clear();
-        (worker, self.shelf.take_freed())
+        let mut freed = self.shelf.take_freed();
+        freed.extend(self.cover.take_freed());
+        (worker, freed)
     }
 }
 

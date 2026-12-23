@@ -22,6 +22,8 @@ pub struct IsoPrepared {
     pub images: Vec<gpu::Image>,
     /// The directions the region holds, as [`iso::Region::sides`].
     pub sides: u8,
+    /// The top blocks of the region, as [`crate::IsoTops`] holds them.
+    pub(crate) tops: Box<[i16]>,
     /// The region itself.
     pub region: gpu::PreparedRegion,
 }
@@ -101,6 +103,7 @@ impl<'a> IsoLibrary<'a> {
             models,
             images,
             sides: region.sides(),
+            tops: crate::iso_pick::column_tops(region),
             region: prepared,
         })
     }

@@ -36,10 +36,28 @@ fn boxed(device: &gpu::Gpu) -> gpu::GpuScene {
 /// The same cells as regions: the test scene at the corner of the region (0, 0), and the region to
 /// the west with `west` cells of the lamp (the model of the scene's cell 7 1 1) at its east border.
 fn regions(device: &gpu::Gpu, west: usize) -> (gpu::RegionScene, gpu::PreparedRegion) {
+    regions_of(device, west, 16, false)
+}
+
+/// The id [`regions_of`] gives a brick that stands for a hidden one.
+fn cover_id() -> u16 {
+    scene_and_registry().0.models().len() as u16 + 1
+}
+
+/// [`regions`] with the cells from height `below` on left out, and with `covered` a brick of
+/// [`cover_id`], a second copy of the first model, at cells x 16 to 24, y 0 to 8, z 0 to 8.
+fn regions_of(
+    device: &gpu::Gpu,
+    west: usize,
+    below: usize,
+    covered: bool,
+) -> (gpu::RegionScene, gpu::PreparedRegion) {
     let (scene, registry) = scene_and_registry();
     let tints = TintColours::default();
     let atlas = atlas();
-    let mut words = trace::model_words(&registry, scene.models(), &atlas, &tints);
+    let mut models = scene.models().to_vec();
+    models.push(models[0]);
+    let mut words = trace::model_words(&registry, &models, &atlas, &tints);
     // In a region scene a face names its image by number.
     let mut images = Vec::new();
     let mut numbers = HashMap::new();
@@ -65,11 +83,26 @@ fn regions(device: &gpu::Gpu, west: usize) -> (gpu::RegionScene, gpu::PreparedRe
     let column = trace::column_words(&ColumnTint::of(&tints));
     let lamp_at_7_1_1 = scene.cell(7, 1, 1);
     let prepare = |pos, brick: Bricks<'_>| {
-        let mut region = gpu::PreparedRegion::new(pos, 2, 16, brick, |_, _| column);
+        let cut = |bx: usize, by: usize, bz: usize, ids: &mut [u16; 512]| {
+            let one = brick(bx, by, bz, ids);
+            let kept = below.saturating_sub(by * 8).min(8);
+            if kept == 8 {
+                return one;
+            }
+            if let Some(id) = one {
+                ids.fill(id);
+            }
+            ids[kept * 64..].fill(0);
+            None
+        };
+        let mut region = gpu::PreparedRegion::new(pos, 2, 16, cut, |_, _| column);
         region.find_lamps(|id| words.emits(usize::from(id) - 1));
         region
     };
     let own = prepare([0, 0], &|bx, by, bz, ids| {
+        if covered && (bx, by, bz) == (2, 0, 0) {
+            return Some(cover_id());
+        }
         if bx >= 2 || bz >= 2 {
             return Some(0);
         }
@@ -378,4 +411,62 @@ fn flat_refining_arrives_at_the_picture_of_all_rays() {
     assert!(rgb_of(&image) == gpu::render_flat_rays(&one, &cam, 1).unwrap());
     while image.refine_flat(&one, &cam, 16).unwrap().rays < 16 {}
     assert!(rgb_of(&image) == all);
+}
+
+#[test]
+fn a_ceiling_draws_as_if_the_blocks_above_were_not_there() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (mut many, _) = regions(&device, 4);
+    let cam = view(many.corner());
+    let draw = |scene: &gpu::RegionScene, time: Option<f64>| match time {
+        Some(time) => gpu::render_quick_rays(scene, &cam, &at_time(time), 4).unwrap(),
+        None => gpu::render_flat_rays(scene, &cam, 4).unwrap(),
+    };
+    // Noon, a night with lamps, and flat light.
+    let lights = [Some(6000.0), Some(18000.0), None];
+    let whole = lights.map(|time| draw(&many, time));
+    // The ceiling inside a brick, on its border and one block above the lowest.
+    for below in [11, 8, 3, 1] {
+        let (built, _) = regions_of(&device, 4, below, false);
+        many.set_ceiling(Some((below as i32 - 1, cover_id())));
+        for (time, whole) in lights.into_iter().zip(&whole) {
+            let got = draw(&many, time);
+            assert!(got == draw(&built, time), "{below} {time:?}: not as built");
+            assert!(below > 8 || got != *whole, "{below} {time:?}: nothing gone");
+        }
+    }
+    many.set_ceiling(None);
+    assert!(
+        lights.map(|time| draw(&many, time)) == whole,
+        "not as before"
+    );
+}
+
+#[test]
+fn a_hidden_brick_under_a_ceiling_shows_a_plain_grey() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (mut many, _) = regions_of(&device, 0, 16, true);
+    // Straight down on the middle of the covered brick.
+    let mut cam = camera([20.0, 30.0, 4.0], 0.0, 90.0, Some(4.0));
+    (cam.width, cam.height) = (8, 8);
+    let cam = gpu::CameraParams::new(&cam, many.corner());
+    let grey = vec![gpu::HIDDEN_GREY; 8 * 8 * 3];
+    let night = at_time(18000.0);
+    let open = gpu::render_quick(&many, &cam, &night).unwrap();
+    assert!(open != grey, "grey without a ceiling");
+    for top in [15, 5] {
+        many.set_ceiling(Some((top, cover_id())));
+        for time in [6000.0, 9000.0, 18000.0] {
+            let got = gpu::render_quick_rays(&many, &cam, &at_time(time), 4).unwrap();
+            assert!(got == grey, "{top} {time}: {:?}", &got[..3]);
+        }
+        let got = gpu::render_flat_rays(&many, &cam, 4).unwrap();
+        assert!(got == grey, "{top} flat: {:?}", &got[..3]);
+    }
 }

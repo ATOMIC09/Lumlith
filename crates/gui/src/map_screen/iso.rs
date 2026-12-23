@@ -70,6 +70,8 @@ impl MapScreen {
         let typing = self.editing();
         self.iso.keys(&ctx, self.of.dim, typing);
         if let Some((at, block)) = self.iso.take_click() {
+            // The menu holds the entries that hide.
+            self.iso.use_scale(&ctx);
             self.block_menu(at, block);
         }
         self.iso_column(ui, areas.side, drawn);
@@ -77,6 +79,7 @@ impl MapScreen {
         let ground = Ground {
             dim: self.of.dim,
             cut: self.of.cut,
+            dragged: self.cut.pending(),
             shape: self.shape.as_ref(),
         };
         let changing = self
@@ -103,6 +106,10 @@ impl MapScreen {
         region = self.iso.controls(ui, region, drawn);
         let range = column::range(self.of.dim);
         let applied = self.of.cut.unwrap_or(range.1);
+        let over = ui.input(|i| i.pointer.latest_pos());
+        if over.is_some_and(|at| region.contains(at)) || self.cut.editing() {
+            self.iso.use_scale(ui.ctx());
+        }
         let cut = self
             .cut
             .ui(ui, region, range, applied, self.iso.counts(), None, drawn);

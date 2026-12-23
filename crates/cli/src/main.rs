@@ -55,7 +55,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--side <yaw>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--side <yaw>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--top <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--top <y>] [--ceiling <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -133,6 +133,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         grey, or transparent (the PNG gets an alpha channel)
   --no-water-depth      map, with --shade: leave the water as it is
                         map, with --shade: --sun-azimuth (default 315) and --sun-altitude (default 55) set the sun
+  --ceiling <y>         iso --tiles: the rays meet nothing above y, but the regions are those of the whole
+                        world; what was never read of one shows grey
   --top <y>             columns, map, map-check, iso-scan, iso-check, iso --tiles: draw as if every block above y were air (the nether
                         is otherwise drawn from under its roof); map-check on the nether needs it
   --cache-dir <dir>     map: the region cache folder (default: out/mapcache/<world folder name>)
@@ -639,6 +641,9 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.iso_tiles.pan = Some(iter.next()?.parse().ok()?);
             }
             "--compare" if command == Command::Iso => opts.iso_tiles.compare = true,
+            "--ceiling" if command == Command::Iso => {
+                opts.iso_tiles.ceiling = Some(iter.next()?.parse().ok()?);
+            }
             "--verify" if command == Command::Icons => opts.verify = true,
             "--words" if command == Command::Scene => opts.words = true,
             "--region" if command == Command::Columns => {
@@ -2397,11 +2402,18 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
             top: opts.top,
             ..opts.iso_tiles
         };
+        // The check draws from a scene without a ceiling.
+        if tiled.ceiling.is_some() && tiled.compare {
+            return Err("--ceiling does not go with --compare".to_string());
+        }
         isotiles::run(&opened, &packs, &biome_tints, &request, tiled)
     } else {
         let t = opts.iso_tiles;
-        if t.budget_mb.is_some() || t.pan.is_some() || t.compare || opts.top.is_some() {
-            return Err("--budget, --pan, --compare and --top of iso need --tiles".to_string());
+        let tiles_only = t.budget_mb.is_some() || t.pan.is_some() || t.ceiling.is_some();
+        if tiles_only || t.compare || opts.top.is_some() {
+            return Err(
+                "--budget, --pan, --compare, --top and --ceiling of iso need --tiles".to_string(),
+            );
         }
         isodraw::run(&opened, packs.stack(), &biome_tints, &request)
     }

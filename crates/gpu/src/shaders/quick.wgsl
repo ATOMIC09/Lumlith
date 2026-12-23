@@ -10,7 +10,8 @@
 @group(0) @binding(7) var<storage, read_write> linear: array<f32>;
 // Where in its pixel each sub-picture of this dispatch sends its rays (`quick.rs`). The dispatch
 // adds the sub-pictures `light.s0` to `light.s1`, at most 16, to the sum, which starts anew at 0,
-// for the rows from `light.row0` on.
+// for the rows from `light.row0` on. `places[0].z` is the linear light of a cell that was not read
+// (`hidden_cell`), which finishes to a plain grey.
 @group(0) @binding(8) var<uniform> places: array<vec4<f32>, 16>;
 
 // The sky's light by day on a face that looks up, to the side and down, as the factor on its albedo.
@@ -123,6 +124,10 @@ fn lamp_light(point: vec3<f32>, shade: vec3<f32>) -> f32 {
     // Ends: `k` grows by `step`, at least 1, up to `range.y`, a list end from our tables.
     for (var k = range.x; k < range.y; k += step) {
         let e = list_emitter(k);
+        // A lamp above a ceiling is not there.
+        if emitter_cell(e).y >= g_size.y {
+            continue;
+        }
         let v = vec3<f32>(emitter_cell(e)) + vec3<f32>(0.5) - point;
         let d2 = dot(v, v);
         let q = d2 / (LAMP_REACH * LAMP_REACH);
@@ -169,6 +174,15 @@ fn surface_light(hit: Hit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     return hit.albedo * lit;
 }
 
+// What a cell that was not read shows, in the values `quick_light` sums.
+fn hidden_light() -> vec3<f32> {
+    let grey = vec3<f32>(places[0].z);
+    if light.seed_lo != 0u {
+        return encode(grey);
+    }
+    return grey;
+}
+
 // The light along a camera ray: the surfaces front to back, each adding its coverage of what is
 // left, until a full-coverage surface, `MAX_PARTIAL` partial ones or the sky. In flat light all of
 // this is in display values, as the map mixes see-through blocks.
@@ -192,7 +206,12 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         if !hit.found {
             break;
         }
-        let colour = surface_light(hit, origin, dir);
+        var colour = vec3<f32>(0.0);
+        if hidden_cell(hit.cell) {
+            colour = hidden_light();
+        } else {
+            colour = surface_light(hit, origin, dir);
+        }
         if hit.coverage >= 1.0 {
             return sum + left * colour;
         }

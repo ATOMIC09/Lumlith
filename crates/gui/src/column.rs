@@ -338,6 +338,11 @@ impl Cut {
         self.edit.is_some()
     }
 
+    /// The height the pointer or the arrows chose and that is not yet shown.
+    pub fn pending(&self) -> Option<i32> {
+        self.pending.map(|p| p.y)
+    }
+
     /// Whether a height is waiting to be shown.
     pub fn waiting(&self) -> bool {
         self.pending.is_some()

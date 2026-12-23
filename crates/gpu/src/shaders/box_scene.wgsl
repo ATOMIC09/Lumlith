@@ -21,6 +21,15 @@ fn init_tables() {
 }
 
 // The lowest cell and brick of the scene.
+fn brick_hi(lo: vec3<i32>) -> vec3<i32> {
+    return lo + vec3<i32>(8);
+}
+
+// A box has no ceiling and no hidden bricks.
+fn hidden_cell(cell: vec3<i32>) -> bool {
+    return false;
+}
+
 fn scene_lo() -> vec3<i32> {
     return vec3<i32>(0);
 }

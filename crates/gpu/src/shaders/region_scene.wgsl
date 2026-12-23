@@ -8,6 +8,8 @@ var<private> t_side: u32;
 var<private> g_lo: vec3<i32>;
 // The word of a place whose region exists but is not loaded yet (`RegionScene::show_draft`).
 const NOT_LOADED: u32 = 0xffffffffu;
+// Under a ceiling, the scene id of the cover of hidden bricks; else 0.
+var<private> g_hidden: u32 = 0u;
 // The place asked last and its region's block (0 when there is no region there).
 var<private> cur_place: u32 = 0xffffffffu;
 var<private> cur_block: u32 = 0u;
@@ -19,9 +21,21 @@ fn init_tables() {
     o_parts = words[3u];
     o_faces = words[4u];
     g_lo = vec3<i32>(i32(words[5u]), i32(words[6u]), i32(words[7u]));
-    g_size = vec3<i32>(i32(words[8u]), i32(words[9u]), i32(words[10u]));
+    // Under a ceiling the scene ends there.
+    g_size = vec3<i32>(i32(words[8u]), i32(min(words[9u], words[15u])), i32(words[10u]));
+    g_hidden = words[16u];
     g_grid = (g_size + vec3<i32>(7)) >> vec3<u32>(3u);
     t_side = words[11u];
+}
+
+// The cell just past the cells of the brick from `lo`: the ceiling may lie inside it.
+fn brick_hi(lo: vec3<i32>) -> vec3<i32> {
+    return vec3<i32>(lo.x + 8, min(lo.y + 8, g_size.y), lo.z + 8);
+}
+
+// True for a cell of a brick that was not read, which a ceiling lays open.
+fn hidden_cell(cell: vec3<i32>) -> bool {
+    return g_hidden != 0u && scene_cell(cell) == g_hidden;
 }
 
 // The lowest cell and brick of the scene.

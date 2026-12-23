@@ -10,6 +10,8 @@ use world::RegionPos;
 use super::{FIRST_SAMPLES, IsoTiles, Need, SUM_BYTES, State, iso_tile_seed};
 use crate::Error;
 
+/// The scene id of the cover of hidden bricks, as `IsoLibrary` makes them.
+const COVER: u16 = 1;
 /// The least time between two drafts of one tile.
 const DRAFT_AGAIN: Duration = Duration::from_millis(150);
 
@@ -97,7 +99,10 @@ impl IsoTiles {
             .filter_map(|r| self.scene.known.get(r))
             .map(|k| k.top)
             .max()
-            .unwrap_or(self.heights.0);
+            .unwrap_or(self.heights.0)
+            .min(self.roof());
+        let ceiling = self.ceiling.map(|c| (c, COVER));
+        self.scene.scene.set_ceiling(ceiling);
         let camera = self.plane.tile_camera(need.key, f64::from(top));
         gpu::CameraParams::on_plane(&camera, self.scene.scene.corner(), top).map_err(Error::Other)
     }
@@ -106,6 +111,10 @@ impl IsoTiles {
     /// at their last draft, most urgent first, until `deadline`; true when one was drawn.
     pub(super) fn draft(&mut self, needs: &[Need], deadline: Instant) -> Result<bool, Error> {
         let mut drawn = false;
+        // Under a ceiling a tile is taken only when it is whole.
+        if self.ceiling.is_some() {
+            return Ok(drawn);
+        }
         for need in needs {
             if Instant::now() >= deadline {
                 break;
@@ -157,7 +166,7 @@ impl IsoTiles {
     pub(super) fn draw(&mut self, need: &Need, stale: &mut HashSet<TileKey>) -> Result<(), Error> {
         let key = need.key;
         let camera = self.aim(need, &need.all, None)?;
-        let (light, samples, rays) = (self.light(), self.samples(), self.rays);
+        let (light, samples, rays) = (self.light(), self.samples(), self.rays());
         let flat = self.flat;
         let scene = &self.scene.scene;
         let Some(e) = self.entries.get_mut(&key) else {

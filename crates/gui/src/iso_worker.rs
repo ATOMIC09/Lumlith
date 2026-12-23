@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use eframe::egui;
 use map::TileKey;
-use project::{ISO_BUDGET, IsoSettings, IsoTile, IsoTiles, SceneBox, SceneFile, Sun};
+use project::{ISO_BUDGET, IsoSettings, IsoTile, IsoTiles, IsoTops, SceneBox, SceneFile, Sun};
 use world::Dimension;
 
 use crate::map_worker::{MapPacks, SharedPacks};
@@ -17,6 +17,10 @@ use crate::script;
 
 /// How long one step draws; a new request is seen between steps.
 const STEP: Duration = Duration::from_millis(20);
+/// How long a step under a ceiling may draw: all wanted tiles of one height are to come in one.
+const CEILING_STEP: Duration = Duration::from_millis(250);
+/// The graphics memory of a maker that only draws under a ceiling beside another one.
+const SPARE_BUDGET: u64 = 1 << 29;
 /// The folder of the region files, in the world's cache.
 pub const REGION_FILES: &str = "iso";
 /// The height-cut caches kept of a world.
@@ -29,6 +33,9 @@ pub struct IsoOf {
     dim: u8,
     /// Blocks above this height are left out.
     pub cut: Option<i32>,
+    /// Rays meet nothing above this height, drawn from the regions of `cut`: the quick picture
+    /// that follows the pointer on the height scale.
+    pub ceiling: Option<i32>,
     /// The side the view looks from, in degrees.
     pub yaw: u16,
     /// The time of day in game ticks, as the bits of the number.
@@ -53,6 +60,7 @@ impl IsoOf {
         IsoOf {
             dim,
             cut,
+            ceiling: None,
             yaw,
             time: ticks.to_bits(),
             samples,
@@ -65,6 +73,16 @@ impl IsoOf {
     pub fn turned(mut self, degrees: u16) -> IsoOf {
         self.turn = degrees % 360;
         self
+    }
+
+    /// The picture of the uncut world with rays that meet nothing above `y`: one ray per pixel.
+    pub fn under(self, y: i32) -> IsoOf {
+        IsoOf {
+            cut: None,
+            ceiling: Some(y),
+            samples: 0,
+            ..self
+        }
     }
 
     /// The same without shading. The time, the sun and the samples change nothing then, so they
@@ -151,6 +169,10 @@ struct Request {
     /// The steps the window had taken over when it asked.
     seen: u64,
     new: bool,
+    /// This maker is beside another one and takes less memory.
+    spare: bool,
+    /// Another maker draws; this one is not to load meanwhile.
+    held: bool,
     stop: bool,
 }
 
@@ -185,6 +207,8 @@ impl Shared {
 pub struct IsoWorker {
     shared: Arc<Shared>,
     thread: JoinHandle<()>,
+    /// Workers told to end, which end together with this one.
+    also: Vec<IsoWorker>,
 }
 
 impl IsoWorker {
@@ -194,6 +218,7 @@ impl IsoWorker {
         packs: SharedPacks,
         gpu: gpu::Gpu,
         ctx: egui::Context,
+        tops: Arc<IsoTops>,
     ) -> (IsoWorker, Receiver<Message>) {
         let shared = Arc::new(Shared::default());
         let (send, receive) = channel();
@@ -201,14 +226,22 @@ impl IsoWorker {
         let thread = std::thread::spawn(move || {
             // Without packs the window says so itself.
             if let Ok(packs) = packs.wait()
-                && let Err(e) = work(&held, &world, packs, &gpu, &send, &ctx)
+                && let Err(e) = work(&held, &world, packs, &gpu, &tops, &send, &ctx)
             {
                 let _ = send.send(Message::Failed(e));
             }
             drop(send);
             ctx.request_repaint();
         });
-        (IsoWorker { shared, thread }, receive)
+        let also = Vec::new();
+        (
+            IsoWorker {
+                shared,
+                thread,
+                also,
+            },
+            receive,
+        )
     }
 
     /// Asks for these tiles, most urgent first; only the newest request counts. With no tiles
@@ -220,22 +253,42 @@ impl IsoWorker {
             r.quick = quick;
             r.seen = seen;
             r.new = true;
+            r.held = false;
         });
+    }
+
+    /// Stops drawing and loading until the next [`IsoWorker::want`].
+    pub fn hold(&self, of: IsoOf, seen: u64) {
+        self.want(of, Vec::new(), false, seen);
+        self.shared.change(|r| r.held = true);
+    }
+
+    /// Takes less graphics memory from the next request on, as another maker runs beside it.
+    pub fn make_spare(&self) {
+        self.shared.change(|r| r.spare = true);
+    }
+
+    /// Ends `other` along with this worker.
+    pub fn carry(&mut self, other: IsoWorker) {
+        other.stop();
+        self.also.push(other);
     }
 
     /// Tells the worker to end, without waiting for it.
     pub fn stop(&self) {
         self.shared.change(|r| r.stop = true);
+        self.also.iter().for_each(IsoWorker::stop);
     }
 
     /// True once the thread has ended.
     pub fn ended(&self) -> bool {
-        self.thread.is_finished()
+        self.thread.is_finished() && self.also.iter().all(IsoWorker::ended)
     }
 
     /// Waits for the thread.
     pub fn join(self) {
         let _ = self.thread.join();
+        self.also.into_iter().for_each(IsoWorker::join);
     }
 }
 
@@ -250,6 +303,7 @@ fn work(
     world: &World,
     packs: &MapPacks,
     gpu: &gpu::Gpu,
+    tops: &Arc<IsoTops>,
     send: &Sender<Message>,
     ctx: &egui::Context,
 ) -> Result<(), String> {
@@ -286,7 +340,10 @@ fn work(
             &packs.tints,
             gpu,
             &settings,
-            |tiles| serve(shared, of, tiles, &mut sent, send, ctx),
+            |tiles| {
+                tiles.keep_tops(Arc::clone(tops));
+                serve(shared, of, tiles, &mut sent, send, ctx)
+            },
         )
         .and_then(|done| done)
         .map_err(|e| e.to_string())?;
@@ -313,6 +370,8 @@ fn serve(
     // The picture last sent of each unfinished tile, so that it stays the same one.
     let mut held: HashMap<TileKey, Arc<gpu::SharedImage>> = HashMap::new();
     loop {
+        let mut tiles_budget = None;
+        let mut held_back = false;
         // `None` to leave this maker: stop, or one of another kind is asked for.
         let next = shared.wait_for(|r| {
             let other = r.of.is_some_and(|o| start_of(o) != start);
@@ -329,6 +388,10 @@ fn serve(
                     finished.retain(|f| f.0 > r.seen);
                 }
                 quick = r.quick;
+                held_back = r.held;
+                if r.spare {
+                    tiles_budget = Some(SPARE_BUDGET);
+                }
                 wanted.clone_from(&r.tiles);
                 wanted.retain(|k| finished.iter().all(|f| f.1 != *k));
                 if other {
@@ -341,6 +404,10 @@ fn serve(
         let Some(now) = next else {
             return Ok(());
         };
+        if let Some(bytes) = tiles_budget {
+            tiles.set_budget(bytes);
+        }
+        tiles.set_ceiling(now.ceiling);
         if now.yaw != of.yaw {
             tiles.set_side(f64::from(now.yaw));
         }
@@ -357,11 +424,19 @@ fn serve(
             tiles.set_flat(now.flat);
         }
         of = now;
+        if held_back {
+            tiles.pause();
+        }
         if wanted.is_empty() {
             continue;
         }
         script::gpu_round();
-        let step = tiles.step(&wanted, STEP)?;
+        let long = if of.ceiling.is_some() {
+            CEILING_STEP
+        } else {
+            STEP
+        };
+        let step = tiles.step(&wanted, long)?;
         *sent += 1;
         let mut states = Vec::new();
         let mut waiting = false;
