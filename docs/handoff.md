@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-23, M6 built and proven, the user has not tried it yet; M7 under way)
+## State (2026-12-23, M6 and M7 built and proven, the user has not tried them yet)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -105,7 +105,7 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - In a window process single pixels can differ from the command in the last digit (decision 159): compare by counting pixels, not with `cmp`, when long window renders are checked.
 - Not proven for M6: a real driver reset, a real mouse, touchpad and keyboard, real drag and drop from the desktop, a world really open in the game, saving into the real documents folder, `Open` starting the system's viewer, Linux and macOS.
 - Bright pink blocks: shapes without a model; they wait for the user's screenshots (decision 101).
-- While the camera moves the preview shows flat colours, so brightness and sky jump when it stops; M7 T6 brings a quick light for both views.
+- M7 is done (decisions 155, 160 to 165): the tab Isometric, the whole world from four sides, path traced, moved like the map; the quick light in the preview; a fault in the GPU walk mended that had spoiled up to 2% of the pixels of every GPU picture.
 - Open for the user, decided on the real app: the length bar in place of the zoom text, and the zoom and place a world opens at (now 1 pixel per block at the spawn point).
 - The remote `origin` is set; the user pushes.
 
@@ -125,7 +125,14 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**M7**, by the task list in `research/m7-iso.md`. State on 2026-12-23, 06:30: T1 to T5 are on `main` (region files, regions on the GPU, the mended walk, 774 tests). On branch `m7` (worktree `.claude/worktrees/agent-a1785f00e320d7b17`): T6 (lamps in region scenes, quick light by day and night), the quick light in the preview; a coder merges the tile maker (T7, branch `m7-tiles`) into it. On branch `m7-gui` (worktree `.claude/worktrees/m6t11-gui`) a coder builds the tab "Isometric" (T8). Then: review of both, full suite, `main`, and T9, the proof (the town from four sides against the CPU tracer).
+**The user tries M6 and M7** (`cargo run --release -p gui`): what is wrong or unclear becomes the next tasks. All tasks of M7 (`research/m7-iso.md`) are done; the proof is decision 165. After the user's word both milestones are accepted, and a release can be planned.
+
+Known and open, for that talk:
+- Bright pink blocks: shapes without a model (decision 101); the user's screenshots are needed. They stand out in the preview and the isometric view.
+- White and yellow speckles after 64 samples in lamp-lit places and on water: more samples, or a filter, would be a task of its own.
+- The isometric view: no picture can be saved from the window yet (`chunkray iso` does it); a first visit to a place takes 6 to 13 s.
+- The Nether's isometric view keeps its roof until "Hide above" is set.
+- Not proven: see the M6 list below; for M7 a graphics card with less memory, and worlds much larger than 179 regions.
 
 Test builds fill the disk (60 GB in one night): give coders `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0`, and `cargo clean --profile dev` in idle worktrees.
 
@@ -346,3 +353,7 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M7 T1 to T3 (branch `m7`) | `ce10fed`, `c1ca10d`, `58e3fe6`, `5beca2a` | whole overworld 74 MB, loaded in 0.56 s, 0 lost pixels on nine areas |
 | M7 T4 regions on the GPU | `39a8a55`, `39840e1`, `f427346` | 0 pixels different from the one-box scene; the whole town in 14 ms |
 | M7 T5 fault in the GPU walk | `6c0d4f4` | wrong pixels against the CPU 1.3 to 0.02%; 774 tests, 0 failed |
+| M7 T6 light | `d9267f5`, `63f1506`, `76f24db` | quick light 3 to 10 ms, within 10% of the finished picture by day |
+| M7 T7 tile maker | `0b5a10d`, `412c6e0`, `f4a28d5`, `4a814c4`, `cbca315`, `007ad22` | a view in 0.7 to 1.7 s from the cache; no seams; memory below its budget |
+| M7 T8 tab Isometric | `064e598`, `779ed33`, `75487d2` | frames 95% within 5.3 ms; window equals the command in all pixels |
+| M7 T9 proof | see `git log` | 7.4 million pixels from four sides: 0 missing; the window equals the command in 4.7 million pixels; 792 tests, 0 failed |
