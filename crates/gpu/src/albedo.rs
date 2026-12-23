@@ -29,6 +29,8 @@ pub struct GpuScene {
     quick_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
     pub(crate) words: wgpu::Buffer,
     pub(crate) pages: [wgpu::Buffer; 4],
+    /// The word of `words` where the sky's pictures begin; 0 without them.
+    pub(crate) sky_at: u32,
     /// The page size of the pool, which every pipeline of the walk is built for.
     pub(crate) page_shift: u32,
     pub(crate) atlas: wgpu::TextureView,
@@ -150,7 +152,14 @@ impl GpuScene {
         if packed.pool_pages.len() > trace::MAX_PAGES {
             return Err("the brick pool needs more than 4 pages".to_string());
         }
-        let words_bytes = packed.words.len() as u64 * 4;
+        // The sky's pictures follow the tables in the same buffer, which is bound already.
+        let words_len = packed.words.len() + packed.sky_pictures.len();
+        let words_bytes = words_len as u64 * 4;
+        let sky_at = if packed.sky_pictures.is_empty() {
+            0
+        } else {
+            u32::try_from(packed.words.len()).map_err(|_| "the tables are too long")?
+        };
         let page_bytes = packed.pool_pages.iter().map(|p| p.len() as u64 * 4);
         let page_bytes = page_bytes.max().unwrap_or(0);
         let pool_bytes: u64 = packed.pool_pages.iter().map(|p| p.len() as u64 * 4).sum();
@@ -180,29 +189,36 @@ impl GpuScene {
         // The card may run out of memory: that is caught here instead of ending the program. A
         // failed buffer cannot be mapped, which is why `create_buffer_init` is not used.
         let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let storage = |label: &str, contents: &[u32]| -> Result<wgpu::Buffer, String> {
+        let storage = |label: &str, parts: &[&[u32]]| -> Result<wgpu::Buffer, String> {
+            let len: usize = parts.iter().map(|p| p.len()).sum();
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
-                size: contents.len() as u64 * 4,
+                size: len as u64 * 4,
                 usage: wgpu::BufferUsages::STORAGE,
                 mapped_at_creation: true,
             });
-            buffer
+            let mut view = buffer
                 .get_mapped_range_mut(..)
-                .map_err(|e| format!("cannot fill the {label} buffer: {e}"))?
-                .slice(..)
-                .copy_from_slice(bytemuck::cast_slice(contents));
+                .map_err(|e| format!("cannot fill the {label} buffer: {e}"))?;
+            let mut at = 0;
+            for part in parts {
+                let end = at + part.len() * 4;
+                view.slice(at..end)
+                    .copy_from_slice(bytemuck::cast_slice(part));
+                at = end;
+            }
+            drop(view);
             buffer.unmap();
             Ok(buffer)
         };
         // A small buffer stands in for each page the pool does not have.
         let page = |i: usize| match packed.pool_pages.get(i) {
-            Some(p) if !p.is_empty() => storage("pool page", p),
-            _ => storage("no pool page", &[0; 4]),
+            Some(p) if !p.is_empty() => storage("pool page", &[p]),
+            _ => storage("no pool page", &[&[0; 4]]),
         };
         let buffers = (|| {
             Ok::<_, String>((
-                storage("words", &packed.words)?,
+                storage("words", &[&packed.words, &packed.sky_pictures])?,
                 [page(0)?, page(1)?, page(2)?, page(3)?],
             ))
         })();
@@ -257,6 +273,7 @@ impl GpuScene {
             quick_pipeline: std::sync::OnceLock::new(),
             words,
             pages,
+            sky_at,
             page_shift,
             atlas,
             box_min,
@@ -433,6 +450,7 @@ impl private::Sealed for GpuScene {
             pages: &self.pages,
             atlas: &self.atlas,
             aims: self.aims(),
+            sky_at: self.sky_at,
             view: &self.view_pipelines,
         }
     }

@@ -257,6 +257,8 @@ pub struct Packed {
     pub faces: usize,
     /// Emitter cells packed.
     pub emitters: usize,
+    /// The words of [`crate::sky_pictures`]; empty without the pictures.
+    pub sky_pictures: Vec<u32>,
 }
 
 impl Packed {
@@ -609,6 +611,7 @@ impl Tracer<'_> {
             parts: self.models.iter().map(|m| m.parts.len()).sum(),
             faces: sections[SEC_FACES].len() / FACE_WORDS,
             emitters: ix.emitters.len(),
+            sky_pictures: self.sky_pictures.clone(),
         })
     }
 

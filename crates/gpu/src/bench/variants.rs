@@ -397,7 +397,13 @@ pub fn variant_sums(
             contents: bytemuck::bytes_of(camera),
             usage: U::UNIFORM,
         });
-    let params = light_params(path, seed, (0, 2), aimed && scene.emitters > 0)?;
+    let params = light_params(
+        path,
+        seed,
+        (0, 2),
+        aimed && scene.emitters > 0,
+        scene.sky_at,
+    )?;
     let light = scene
         .device
         .create_buffer_init(&wgpu::util::BufferInitDescriptor {

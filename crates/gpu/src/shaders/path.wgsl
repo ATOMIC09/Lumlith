@@ -535,11 +535,15 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         if found.kind == 0u {
             let md = found.d;
             if bounce == 0u || specular {
-                // The sky as seen, and the sun's disc, white; a mirrored ray sees the same as a
-                // camera ray.
-                var s = sky_radiance(md.y) * light.consts.w;
-                if sun_up && dot(md, sun) >= light.consts.x {
+                // The sky as seen; a mirrored ray sees the same as a camera ray. Parallel rays
+                // see the plain sky and the sun's disc, white.
+                var s: vec3<f32>;
+                if cam.ortho == 0u {
+                    s = seen_sky(md);
+                } else if sun_up && dot(md, sun) >= light.consts.x {
                     s = vec3<f32>(1.0);
+                } else {
+                    s = sky_radiance(md.y) * light.consts.w;
                 }
                 if bounce == 0u {
                     sum = s;
@@ -547,7 +551,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
                     sum += throughput * s;
                 }
             } else {
-                // Light from the sky is grey: the seen gradient's luminance.
+                // Light from the sky is grey: the plain sky's luminance.
                 let s = light.consts.z * sky_luminance(md.y) * light.consts.w;
                 sum += throughput * s;
             }
@@ -603,7 +607,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
             }
             if lit > 0.0 {
                 let w = SUN_OVER_PI * cos_l * lit;
-                sum += throughput * hit.albedo * w;
+                sum += throughput * hit.albedo * w * light.sun_colour;
             }
         }
         if bounce == light.depth {

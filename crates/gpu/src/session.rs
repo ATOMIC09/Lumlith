@@ -126,6 +126,8 @@ pub struct PathSession {
     path: trace::PathSettings,
     seed: u64,
     aim: bool,
+    /// Where the scene's sky pictures are, see [`crate::path::light_params`].
+    sky_at: u32,
     /// Samples every pixel has.
     done: u32,
     /// The first row the pass in progress has not covered; 0 between passes.
@@ -187,6 +189,7 @@ impl PathSession {
         Ok(PathSession {
             queue: bound.queue.clone(),
             aim: bound.aims,
+            sky_at: bound.sky_at,
             device,
             pipeline,
             bind_group,
@@ -210,7 +213,9 @@ impl PathSession {
     /// session, showing the same blocks.
     pub fn rebind(&mut self, scene: &impl Traceable) {
         let buffers = [&self.camera, &self.sums, &self.flags, &self.light];
-        self.bind_group = bind(&scene.bound(), &self.pipeline, buffers);
+        let bound = scene.bound();
+        self.bind_group = bind(&bound, &self.pipeline, buffers);
+        self.sky_at = bound.sky_at;
     }
 
     /// Samples every pixel has.
@@ -265,7 +270,8 @@ impl PathSession {
             .done
             .checked_add(samples)
             .ok_or("too many samples per pixel")?;
-        let mut params = light_params(&self.path, self.seed, (self.done, sample_end), self.aim)?;
+        let samples_of = (self.done, sample_end);
+        let mut params = light_params(&self.path, self.seed, samples_of, self.aim, self.sky_at)?;
         params.row0 = first;
         self.queue
             .write_buffer(&self.light, 0, bytemuck::bytes_of(&params));

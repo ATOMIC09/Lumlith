@@ -146,7 +146,7 @@ mod tests {
         assert!((offset(135, 90.0, 0.0, 32.0).length() - 32.0).abs() < 1e-3);
         assert!((offset(135, 90.0, -40.0, 32.0).length() - 32.0).abs() < 1e-3);
         assert!(!night(0.0) && !night(6000.0) && !night(12000.0));
-        assert!(night(12100.0) && night(18000.0) && night(23900.0));
+        assert!(!night(12700.0) && night(12900.0) && night(18000.0) && night(23000.0));
     }
 
     #[test]

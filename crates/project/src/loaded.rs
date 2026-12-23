@@ -6,7 +6,7 @@ use bedrock::entities::BlockBox;
 use bedrock::font::Font;
 use bedrock::maps;
 use bedrock::models;
-use bedrock::packs::read_latest;
+use bedrock::packs::{PackStack, read_latest};
 use bedrock::scene_cells::BedrockCells;
 use bedrock::tints::BiomeTints;
 use blocks::Registry;
@@ -25,6 +25,7 @@ pub struct LoadedScene {
     tint_colours: TintColours,
     columns: Option<(ColumnTints, usize)>,
     stats: BuildStats,
+    sky_pictures: Vec<u32>,
     details: DetailCounts,
     missing: BTreeMap<String, usize>,
 }
@@ -136,6 +137,7 @@ impl LoadedScene {
             drop_aside((scene, columns));
             return Ok(None);
         }
+        let sky_pictures = sky_pictures(stack);
         state.set_loaded();
         Ok(Some(LoadedScene {
             scene,
@@ -144,6 +146,7 @@ impl LoadedScene {
             tint_colours,
             columns,
             stats,
+            sky_pictures,
             details: counts,
             missing: found.missing,
         }))
@@ -156,7 +159,8 @@ impl LoadedScene {
             &self.registry,
             &self.atlas.atlas,
             &self.tint_colours,
-        );
+        )
+        .with_sky_pictures(self.sky_pictures.clone());
         match &self.columns {
             Some((grid, _)) => tracer.with_column_tints(grid.clone()),
             None => tracer,
@@ -207,6 +211,29 @@ impl LoadedScene {
     pub fn stats(&self) -> &BuildStats {
         &self.stats
     }
+}
+
+/// The game's pictures of the sun and of the full moon, as the tracer takes them; a picture that
+/// is not there or not square is left out.
+fn sky_pictures(stack: &PackStack) -> Vec<u32> {
+    let sun = stack.image("textures/environment/sun").ok();
+    let sun = sun.as_ref().filter(|i| i.width == i.height);
+    // Four phases across and two down; the first is the full moon.
+    let moon = stack.image("textures/environment/moon_phases").ok();
+    let full = moon.and_then(|i| {
+        let side = i.width / 4;
+        let rows = i.pixels.chunks_exact(i.width as usize * 4);
+        let full: Vec<u8> = rows
+            .take(side as usize)
+            .flat_map(|row| &row[..side as usize * 4])
+            .copied()
+            .collect();
+        (i.height == 2 * side).then_some((side, full))
+    });
+    trace::sky_pictures(
+        sun.map(|i| (i.width, &i.pixels[..])),
+        full.as_ref().map(|(side, rgba)| (*side, &rgba[..])),
+    )
 }
 
 #[cfg(test)]

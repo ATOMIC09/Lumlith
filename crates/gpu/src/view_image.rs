@@ -393,7 +393,7 @@ impl ViewImage {
         };
         // The sum is this picture now: refining starts over.
         self.refining = Refining::default();
-        quick.write_light(&self.queue, path, bound.aims, &part, flat)?;
+        quick.write_light(&self.queue, path, bound.aims, &part, flat, bound.sky_at)?;
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
         self.write_steps(path.tone);
@@ -485,7 +485,7 @@ impl ViewImage {
         };
         let bound = scene.bound();
         let pipeline = scene.quick_pipeline()?;
-        quick.write_light(&self.queue, path, bound.aims, &part, flat)?;
+        quick.write_light(&self.queue, path, bound.aims, &part, flat, bound.sky_at)?;
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
         let group = quick.bind_group(&bound, pipeline, &self.camera);
