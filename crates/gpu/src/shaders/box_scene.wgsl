@@ -66,6 +66,11 @@ var<private> o_edata: u32;
 var<private> a_grid: vec3<i32>;
 var<private> o_near: u32;
 var<private> o_list: u32;
+// The reach lists of the path shader (section 8): the offsets per brick, and where the list after
+// them starts, counted from `o_list`; `has_reach` is false when the section is empty.
+var<private> o_reach: u32;
+var<private> o_reach_list: u32;
+var<private> has_reach: bool;
 
 fn init_aim() {
     o_emit = words[14u];
@@ -74,6 +79,25 @@ fn init_aim() {
     a_grid = vec3<i32>(i32(words[o_emit + 1u]), i32(words[o_emit + 2u]), i32(words[o_emit + 3u]));
     o_near = o_emit + 5u + 4u * n;
     o_list = o_near + u32(a_grid.x * a_grid.y * a_grid.z) + 1u;
+    o_reach = words[18u];
+    has_reach = words[19u] != 0u;
+    o_reach_list = o_reach + u32(g_grid.x * g_grid.y * g_grid.z) + 1u - o_list;
+}
+
+// `Tracer::place_of`: the brick of a point, the path shader's place of it.
+fn path_place(point: vec3<f32>) -> vec3<i32> {
+    let b = vec3<i32>(floor(clamp(point / 8.0, vec3<f32>(-1e6), vec3<f32>(1e6))));
+    return clamp(b, vec3<i32>(0), g_grid - vec3<i32>(1));
+}
+
+// `Reach::candidates`: the emitters whose light reaches brick `b` are the entries `x` to `y` of the
+// list, as `list_emitter` numbers them.
+fn path_range(b: vec3<i32>) -> vec2<u32> {
+    if !has_reach {
+        return vec2<u32>(0u);
+    }
+    let r = o_reach + u32((b.y * g_grid.z + b.z) * g_grid.x + b.x);
+    return vec2<u32>(o_reach_list + words[r], o_reach_list + words[r + 1u]);
 }
 
 // `Tracer::region_of` (and `EmitterIndex::region_of`): the region of a point, given relative to the

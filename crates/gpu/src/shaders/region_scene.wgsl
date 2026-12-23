@@ -138,6 +138,16 @@ fn candidate_range(cube: vec3<i32>) -> vec2<u32> {
     return vec2<u32>(words[at], words[at + 1u]);
 }
 
+// The path shader's two questions: the place of a point and the range of its list. Regions have no
+// lists by reach: the path takes all emitters of the cubes around, as quick light does.
+fn path_place(point: vec3<f32>) -> vec3<i32> {
+    return region_of(point);
+}
+
+fn path_range(cube: vec3<i32>) -> vec2<u32> {
+    return candidate_range(cube);
+}
+
 // The word of the emitter of list entry `k`: 4 words, its cell x, y, z (from the place's corner)
 // and its model.
 fn list_emitter(k: u32) -> u32 {

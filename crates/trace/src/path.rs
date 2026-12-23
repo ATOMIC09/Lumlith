@@ -11,7 +11,7 @@ use crate::walk::MAX_PARTIAL;
 use crate::{Camera, Hit, Settings, Spot, Tracer, Unwatched, Watch};
 
 /// How far (in blocks) a ray starts from the surface it leaves, along the surface normal.
-const OFFSET: f64 = 1e-3;
+pub(crate) const OFFSET: f64 = 1e-3;
 
 /// What a path render adds to [`Settings`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -49,7 +49,7 @@ fn unit(a: V3) -> V3 {
 }
 
 /// Two unit vectors that with `n` (a unit vector) make a right-handed frame.
-fn frame(n: V3) -> (V3, V3) {
+pub(crate) fn frame(n: V3) -> (V3, V3) {
     let sign = 1f64.copysign(n[2]);
     let a = -1.0 / (sign + n[2]);
     let b = n[0] * n[1] * a;
@@ -76,7 +76,7 @@ struct Light {
 
 /// Two uniform values in [0, 1) for one use at one bounce of a sample; a pure function of its
 /// inputs. `key` identifies the seed, the pixel and the sample.
-fn random(key: u64, bounce: u32, usage: u32) -> (f64, f64) {
+pub(crate) fn random(key: u64, bounce: u32, usage: u32) -> (f64, f64) {
     let counter = (u64::from(bounce) << 8) | u64::from(usage);
     let h = mix(key ^ counter.wrapping_mul(0x9e37_79b9_7f4a_7c15));
     let unit = |bits: u64| (bits & 0xff_ffff) as f64 / (1u64 << 24) as f64;
@@ -191,8 +191,9 @@ fn radiance(
     let mut fallback = false;
     // True while the path has only been mirrored since the camera or a diffuse bounce.
     let mut specular = false;
-    // The region of the point the last bounce ray left from, when aimed rays are on.
-    let mut from: Option<([i64; 3], V3, V3)> = None;
+    // The brick, the point and the shading normal the last bounce ray left from, when aimed rays
+    // are on.
+    let mut from: Option<(usize, V3, V3)> = None;
     let aims = tracer.aims();
     for bounce in 0..=light.depth {
         // Only the camera ray (bounce 0) counts for the see-through statistic.
@@ -248,9 +249,10 @@ fn radiance(
                 // Weighted against the aimed ray from the last hit, which can reach the same
                 // point (the weights of the two sum to 1).
                 let mut w = 1.0;
-                if let Some((region, from_point, from_shade)) = from {
+                if let Some((place, from_point, from_shade)) = from {
                     let cos_e = -dot(hit.normal.map(f64::from), seg_dir);
-                    let p_a = tracer.aim_density(from_point, region, hit.spot.cell, hit.t, cos_e);
+                    let cell = hit.spot.cell;
+                    let p_a = tracer.aim_density(from_point, place, from_shade, cell, hit.t, cos_e);
                     let p_b = dot(from_shade, seg_dir).max(0.0) / std::f64::consts::PI;
                     if p_a > 0.0 {
                         w = p_b / (p_a + p_b);
@@ -296,11 +298,11 @@ fn radiance(
         if aims {
             // One ray at a nearby emitter; it takes the place of the bounce ray's chance of
             // meeting one, so it is not sent where no bounce ray follows.
-            let region = tracer.region_of(point);
-            from = Some((region, point, shade));
+            let place = tracer.place_of(point);
+            from = Some((place, point, shade));
             let (c1, c2) = random(key, bounce, 2);
             let (c3, c4) = random(key, bounce, 3);
-            let w = tracer.aim(point, region, shade, skip_here, [c1, c2, c3, c4]) as f32;
+            let w = tracer.aim(point, place, shade, skip_here, [c1, c2, c3, c4]) as f32;
             if w > 0.0 {
                 for k in 0..3 {
                     sum[k] += throughput[k] * hit.albedo[k] * w;
@@ -368,6 +370,11 @@ pub fn render_path_watched(
         day: day_factor(sun[1]),
     };
     let gain = path.exposure.exp2();
+    // The lamp lists of the aimed rays are made here, with all cores, before the threads of the
+    // render ask for them.
+    if tracer.aims() {
+        tracer.reach();
+    }
     let started = Instant::now();
     let out = in_pool(settings.threads, || {
         draw_with(camera, settings.samples, watch, |x, y| {

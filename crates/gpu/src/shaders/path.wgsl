@@ -2,7 +2,8 @@
 // (`pixel`, `radiance`, `first_stop`) with the sky of `sky.rs`, `day_factor` of `emitter.rs` and
 // `transmittance` of `walk.rs`; every function names its CPU original. The walk is in `walk.wgsl`,
 // which is placed before this file with a scene file. The aimed emitter rays are a port of `aim.rs`
-// (`aim`, `aim_density`, `candidate_weight`); the scene file says where the emitters are. The camera,
+// (`aim`, `aim_density`, `candidate_weight`); the scene file says where the emitters are, the place
+// of a point (`path_place`) and the range of the list of that place (`path_range`). The camera,
 // the light of the render and the seen sky are in `light.wgsl`, placed before this file.
 // All maths is f32.
 
@@ -123,12 +124,18 @@ fn transmittance(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: ve
 const AIM_TOLERANCE: f32 = 2e-3;
 const PI: f32 = 3.141592653589793;
 
+// How far (in blocks) a lamp's middle may lie behind a surface before its weight is 0 (`BEHIND`).
+const AIM_BEHIND: f32 = 0.87;
+
 // `Tracer::candidate_weight`: the power of the emitter record at word `e` over the squared distance
-// to its cell centre (at least 1) from `rel`.
-fn candidate_weight(e: u32, rel: vec3<f32>) -> f32 {
+// to its cell centre (at least 1) from `rel`, times the share of the cosine towards that centre from
+// the shading normal `shade`; 0 behind the surface.
+fn candidate_weight(e: u32, rel: vec3<f32>, shade: vec3<f32>) -> f32 {
     let c = vec3<f32>(emitter_cell(e)) + vec3<f32>(0.5);
     let d = c - rel;
-    return pf(emit_record(words[e + 3u]), 3u) / max(dot(d, d), 1.0);
+    let d2 = dot(d, d);
+    let facing = clamp((dot(shade, d) + AIM_BEHIND) / max(sqrt(d2), AIM_BEHIND), 0.0, 1.0);
+    return pf(emit_record(words[e + 3u]), 3u) / max(d2, 1.0) * facing;
 }
 
 // `a` before `b` in cell order: y, then z, then x.
@@ -138,11 +145,11 @@ fn cell_before(a: vec3<i32>, b: vec3<i32>) -> bool {
     return a.x < b.x;
 }
 
-// `Tracer::aim_density`: the density per solid angle with which an aimed ray from `point` (in
-// `region`) would have gone along the direction to the emitter in `cell`, which it meets at distance
+// `Tracer::aim_density`: the density per solid angle with which an aimed ray from `point` (shading
+// normal `shade`, in `place`) would have gone along the direction to the emitter in `cell`, which it meets at distance
 // `dist` on a face with cosine `cos_e`; 0 when the emitter is not a candidate.
-fn aim_density(point: vec3<f32>, region: vec3<i32>, cell: vec3<i32>, dist: f32, cos_e: f32) -> f32 {
-    let range = candidate_range(region);
+fn aim_density(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, cell: vec3<i32>, dist: f32, cos_e: f32) -> f32 {
+    let range = path_range(place);
     let want = cell;
     var lo = range.x;
     var hi = range.y;
@@ -169,28 +176,28 @@ fn aim_density(point: vec3<f32>, region: vec3<i32>, cell: vec3<i32>, dist: f32, 
     var total = 0.0;
     // Ends: `k` counts up to `range.y`, a list end from our tables.
     for (var k = range.x; k < range.y; k++) {
-        total += candidate_weight(list_emitter(k), point);
+        total += candidate_weight(list_emitter(k), point, shade);
     }
     if total <= 0.0 {
         return 0.0;
     }
     let e = list_emitter(at);
     let area = pf(emit_record(words[e + 3u]), 2u);
-    return candidate_weight(e, point) / total * dist * dist / (area * cos_e);
+    return candidate_weight(e, point, shade) / total * dist * dist / (area * cos_e);
 }
 
 // `Tracer::aim`: the grey radiance factor of one aimed ray from `point` (shading normal `shade`, in
-// `region`) to a candidate emitter, for the light of the emitter chosen with `u`. The ray ignores the
+// `place`) to a candidate emitter, for the light of the emitter chosen with `u`. The ray ignores the
 // part `skip_cell`, `skip_part` when `skip_on`.
-fn aim(point: vec3<f32>, region: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip_cell: vec3<i32>, skip_part: u32, u: vec4<f32>) -> f32 {
-    let range = candidate_range(region);
+fn aim(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip_cell: vec3<i32>, skip_part: u32, u: vec4<f32>) -> f32 {
+    let range = path_range(place);
     if range.x == range.y {
         return 0.0;
     }
     var total = 0.0;
     // Ends: `k` counts up to `range.y`, a list end from our tables.
     for (var k = range.x; k < range.y; k++) {
-        total += candidate_weight(list_emitter(k), point);
+        total += candidate_weight(list_emitter(k), point, shade);
     }
     if total <= 0.0 {
         return 0.0;
@@ -199,17 +206,21 @@ fn aim(point: vec3<f32>, region: vec3<i32>, shade: vec3<f32>, skip_on: bool, ski
     let target_w = u.x * total;
     var acc = 0.0;
     var chosen = list_emitter(range.y - 1u);
-    var chosen_w = candidate_weight(chosen, point);
+    var chosen_w = candidate_weight(chosen, point, shade);
     // Ends: `k` counts up to `range.y`, a list end from our tables.
     for (var k = range.x; k < range.y; k++) {
         let e = list_emitter(k);
-        let w = candidate_weight(e, point);
+        let w = candidate_weight(e, point, shade);
         acc += w;
         if target_w < acc {
             chosen = e;
             chosen_w = w;
             break;
         }
+    }
+    // Rounding alone can leave the last one, which may have no weight.
+    if chosen_w <= 0.0 {
+        return 0.0;
     }
     let p_j = chosen_w / total;
     let cell = emitter_cell(chosen);
@@ -484,10 +495,10 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
     var fallback = false;
     // True while the path has only been mirrored since the camera or a diffuse bounce.
     var specular = false;
-    // The point, region and shading normal of the last diffuse bounce, when aimed rays are on
+    // The point, place and shading normal of the last diffuse bounce, when aimed rays are on
     // (`from` in path.rs).
     var from_on = false;
-    var from_region = vec3<i32>(0);
+    var from_place = vec3<i32>(0);
     var from_point = vec3<f32>(0.0);
     var from_shade = vec3<f32>(0.0);
     let aims = light.aim != 0u;
@@ -549,7 +560,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
                 var w = 1.0;
                 if from_on {
                     let cos_e = -dot(hit.normal, found.d);
-                    let p_a = aim_density(from_point, from_region, hit.cell, hit.t, cos_e);
+                    let p_a = aim_density(from_point, from_place, from_shade, hit.cell, hit.t, cos_e);
                     let p_b = max(dot(from_shade, found.d), 0.0) / PI;
                     if p_a > 0.0 {
                         w = p_b / (p_a + p_b);
@@ -592,14 +603,14 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         if aims {
             // One ray at a nearby emitter; it takes the place of the bounce ray's chance of meeting
             // one, so it is not sent where no bounce ray follows.
-            let region = region_of(point);
+            let place = path_place(point);
             from_on = true;
-            from_region = region;
+            from_place = place;
             from_point = point;
             from_shade = shade;
             let c12 = random(key, bounce, 2u);
             let c34 = random(key, bounce, 3u);
-            let w = aim(point, region, shade, up_plant, hit.cell, hit.part, vec4<f32>(c12, c34));
+            let w = aim(point, place, shade, up_plant, hit.cell, hit.part, vec4<f32>(c12, c34));
             if w > 0.0 {
                 sum += throughput * hit.albedo * w;
             }

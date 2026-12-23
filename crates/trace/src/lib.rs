@@ -12,6 +12,7 @@ mod emitter;
 mod icon;
 mod pack;
 mod path;
+mod reach;
 mod render;
 mod sky;
 mod walk;

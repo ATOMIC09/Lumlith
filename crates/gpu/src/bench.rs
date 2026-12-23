@@ -132,8 +132,8 @@ pub const COUNT_CHANGES: &[(&str, &str)] = &[
         "if range.x == range.y {\n        return 0.0;\n    }\n    var total = 0.0;\n    // Ends: `k` counts up to `range.y`, a list end from our tables.\n    for (var k = range.x; k < range.y; k++) {\n        b_add(8u);\n",
     ),
     (
-        "let e = list_emitter(k);\n        let w = candidate_weight(e, point);\n",
-        "b_add(8u);\n        let e = list_emitter(k);\n        let w = candidate_weight(e, point);\n",
+        "let e = list_emitter(k);\n        let w = candidate_weight(e, point, shade);\n",
+        "b_add(8u);\n        let e = list_emitter(k);\n        let w = candidate_weight(e, point, shade);\n",
     ),
     (
         "let mid = (lo + hi) / 2u;\n",

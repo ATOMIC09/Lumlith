@@ -2590,6 +2590,9 @@ fn words_text(
         tracer = tracer.with_column_tints(grid);
     }
     let started = Instant::now();
+    let reach_bytes = tracer.reach_list_bytes();
+    let reach_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let started = Instant::now();
     let packed = match tracer.pack() {
         Ok(p) => p,
         Err(e) => {
@@ -2615,6 +2618,8 @@ faces  {}
 emitters  {}
 fits_default_limits  {}
 unpack_equal  true
+reach_lists_ms  {reach_ms:.1}
+reach_lists_bytes  {reach_bytes}
 pack_ms  {pack_ms:.1}
 words_checksum  {:016x}
 ",

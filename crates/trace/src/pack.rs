@@ -12,11 +12,11 @@
 //!
 //! ```text
 //! 0                     magic 0x43525031
-//! 1                     section count (8)
-//! 2 + 2k, 3 + 2k        offset and length, in words from word 0, of section k (k = 0..8)
+//! 1                     section count (9)
+//! 2 + 2k, 3 + 2k        offset and length, in words from word 0, of section k (k = 0..9)
 //! ```
 //!
-//! The sections follow the header (18 words), in this order:
+//! The sections follow the header (20 words), in this order:
 //!
 //! ```text
 //! 0 scene (10 words)
@@ -80,6 +80,11 @@
 //!            (f32), emit power (f32)
 //!            then m emit faces of 3 words: part within the model, face (0 to 5 of Face::ALL, 6 for
 //!            a quad), area in blocks squared (f32)
+//! 8 reach lists (no words when the scene was packed without them, without aimed rays or without
+//!   emitters)
+//!     bricks + 1 offsets (bricks = grid x * y * z of section 0, ordered as the top grid; the
+//!     candidates of a path point in brick b are list[offset b .. offset b + 1])
+//!     then the list of emitter indices (into section 6), per brick in cell order
 //! ```
 //!
 //! # The brick pool
@@ -100,6 +105,7 @@ use scene::BRICK_CELLS;
 
 use crate::aim::{Emitter, EmitterIndex};
 use crate::compiled::{CFace, CGroup, CModel, CPart, CShape, EFace, Tex, model};
+use crate::reach::Reach;
 use crate::walk::Tracer;
 
 const MAGIC: u32 = 0x4352_5031;
@@ -107,7 +113,7 @@ const MAGIC: u32 = 0x4352_5031;
 const GROUPED: u32 = 1 << 31;
 /// The shape word of a group record.
 const GROUP_SHAPE: u32 = 3;
-const SECTIONS: usize = 8;
+const SECTIONS: usize = 9;
 /// Words of the header.
 pub const HEADER_WORDS: usize = 2 + 2 * SECTIONS;
 /// Words of the scene section.
@@ -127,6 +133,7 @@ const SEC_FACES: usize = 4;
 const SEC_COLUMNS: usize = 5;
 const SEC_EMITTERS: usize = 6;
 const SEC_EMIT_DATA: usize = 7;
+const SEC_REACH: usize = 8;
 
 /// The models, parts, faces and emit data sections of some models, as [`Tracer::pack`] writes
 /// them; the part and face numbers count from the first of these models.
@@ -249,7 +256,7 @@ pub struct Packed {
 }
 
 impl Packed {
-    /// The words of section `k` (0 to 7), or an error when the header is damaged.
+    /// The words of section `k` (0 to 8), or an error when the header is damaged.
     pub fn section(&self, k: usize) -> Result<&[u32], String> {
         section(&self.words, k)
     }
@@ -452,16 +459,27 @@ fn face_code(f: Option<Face>) -> u32 {
 }
 
 impl Tracer<'_> {
-    /// Packs the scene, models, atlas, column tints and emitters as words; see the module
-    /// documentation. The pages are as small as the scene allows (see [`page_shift`]). An error
-    /// when the scene is too large for any card.
+    /// Packs the scene, models, atlas, column tints, emitters and lamp lists as words; see the
+    /// module documentation. The pages are as small as the scene allows (see [`page_shift`]). An
+    /// error when the scene is too large for any card.
     pub fn pack(&self) -> Result<Packed, String> {
         self.pack_paged(page_shift(self.scene.pool().len() / BRICK_CELLS)?)
+    }
+
+    /// Like [`Tracer::pack`] without the lamp lists of the aimed rays, which take time to make,
+    /// for pictures that are not path traced.
+    pub fn pack_without_lists(&self) -> Result<Packed, String> {
+        let shift = page_shift(self.scene.pool().len() / BRICK_CELLS)?;
+        self.pack_with(shift, false)
     }
 
     /// Like [`Tracer::pack`] with pages of `2^shift` bricks, so that tests can compare page sizes.
     #[doc(hidden)]
     pub fn pack_paged(&self, shift: u32) -> Result<Packed, String> {
+        self.pack_with(shift, true)
+    }
+
+    fn pack_with(&self, shift: u32, lists: bool) -> Result<Packed, String> {
         let scene = self.scene;
         let stored = scene.pool().len() / BRICK_CELLS;
         let pages = stored.div_ceil(1 << shift);
@@ -522,6 +540,13 @@ impl Tracer<'_> {
         emit_data.extend(emit);
         emit_data.extend(emit_faces);
 
+        let mut reach = Vec::new();
+        if lists && self.aims() {
+            let r = self.reach();
+            reach.extend_from_slice(&r.offsets);
+            reach.extend_from_slice(&r.list);
+        }
+
         let sections: [Vec<u32>; SECTIONS] = [
             head,
             scene.top().to_vec(),
@@ -531,6 +556,7 @@ impl Tracer<'_> {
             columns,
             emitters,
             emit_data,
+            reach,
         ];
         let total = HEADER_WORDS + sections.iter().map(Vec::len).sum::<usize>();
         check_size("the word buffer", total * 4, MAX_PAGE_BYTES)?;
@@ -597,6 +623,10 @@ impl Tracer<'_> {
         }
         if u.emitters != self.emitters {
             return Err("the emitters differ".to_string());
+        }
+        // A scene packed without lists has none to compare.
+        if !u.reach.offsets.is_empty() && u.reach != *self.reach() {
+            return Err("the reach lists differ".to_string());
         }
         let expect = u.stored.div_ceil(1 << packed.page_shift);
         if packed.pool_pages.len() != expect {
@@ -665,6 +695,8 @@ pub struct Unpacked {
     pub columns: Option<ColumnTints>,
     /// The emitter cells and candidate lists.
     pub(crate) emitters: EmitterIndex,
+    /// The lamp lists of the aimed rays; empty when the words have none.
+    pub(crate) reach: Reach,
 }
 
 /// Rebuilds the tables from the words and pages.
@@ -818,6 +850,22 @@ fn unpack_tables(packed: &Packed) -> Result<Unpacked, String> {
             near.push(list[offsets[r] as usize..offsets[r + 1] as usize].to_vec());
         }
     }
+    let r = section(w, SEC_REACH)?;
+    let mut reach = Reach::default();
+    if !r.is_empty() {
+        let bricks = grid[0] * grid[1] * grid[2];
+        let offsets = r
+            .get(..bricks + 1)
+            .ok_or("the brick offsets lie outside the section")?;
+        let list = &r[bricks + 1..];
+        if offsets.windows(2).any(|o| o[0] > o[1]) || offsets[bricks] as usize != list.len() {
+            return Err("the reach lists have the wrong length".to_string());
+        }
+        reach = Reach {
+            offsets: offsets.to_vec(),
+            list: list.to_vec(),
+        };
+    }
     Ok(Unpacked {
         size,
         grid,
@@ -832,6 +880,7 @@ fn unpack_tables(packed: &Packed) -> Result<Unpacked, String> {
             grid: egrid,
             near,
         },
+        reach,
     })
 }
 
