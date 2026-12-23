@@ -271,7 +271,12 @@ fn outline(image: &RgbaImage) -> [Vec<Run>; 4] {
 
 /// The slab of a picture `size` wide or tall, centred on the origin with its front towards +z:
 /// a front, a back and the edges along the outline, a sixteenth of `size` thick.
-fn slab(face: &ModelFace, image: &RgbaImage, size: f32, material: Material) -> Vec<Part> {
+pub(super) fn slab(
+    face: &ModelFace,
+    image: &RgbaImage,
+    size: f32,
+    material: Material,
+) -> Vec<Part> {
     let (w, h) = (image.width as f32, image.height as f32);
     let pixel = size / w.max(h);
     let (left, top) = (-w * pixel / 2.0, h * pixel / 2.0);
@@ -322,7 +327,7 @@ pub(super) struct Images {
 }
 
 impl Images {
-    fn get(&mut self, key: &str, sources: &Sources<'_>) -> Option<&RgbaImage> {
+    pub(super) fn get(&mut self, key: &str, sources: &Sources<'_>) -> Option<&RgbaImage> {
         self.images
             .entry(key.to_string())
             .or_insert_with(|| (sources.image)(key))

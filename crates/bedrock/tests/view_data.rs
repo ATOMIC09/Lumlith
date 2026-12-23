@@ -446,6 +446,33 @@ fn armor_stands_look_as_in_the_3d_scene() {
     made.stands.push(stand([16.0, 15.5, 16.0], 135.0, 0, head));
     let pumpkin = [Some("carved_pumpkin"), None, None, None];
     made.stands.push(stand([3.5, 0.0, 9.5], 180.0, 1, pumpkin));
+    // Trims on both layers, one of them of the armor's own material.
+    let worn = ["diamond_helmet", "iron_chestplate", "golden_leggings"].map(Some);
+    let mut trims = stand([3.5, 0.0, 4.5], 45.0, 0, [worn[0], worn[1], worn[2], None]);
+    for (slot, pattern, material) in [
+        (0, "bolt", "copper"),
+        (1, "flow", "iron"),
+        (2, "vex", "gold"),
+    ] {
+        let trim = Some((pattern.to_string(), material.to_string()));
+        trims.armor[slot].as_mut().unwrap().trim = trim;
+    }
+    made.stands.push(trims);
+    // Mob heads of the new and the old names.
+    let head = [Some("creeper_head"), None, None, None];
+    made.stands.push(stand([6.5, 0.0, 4.5], -30.0, 4, head));
+    let mut old = stand([10.5, 0.0, 4.5], 90.0, 0, [Some("skull"), None, None, None]);
+    old.armor[0].as_mut().unwrap().damage = 2;
+    made.stands.push(old);
+    // A tool, a bow and a block.
+    let mut holds = stand([12.5, 0.0, 9.5], 90.0, 4, [None; 4]);
+    holds.main_hand = Some(item("iron_pickaxe", None));
+    holds.off_hand = Some(item("bow", None));
+    made.stands.push(holds);
+    let log = state("oak_log", &[("pillar_axis", PropValue::Str("y".into()))]);
+    let mut holds = stand([14.5, 0.0, 9.5], 0.0, 9, [None; 4]);
+    holds.main_hand = Some(item("oak_log", Some(log)));
+    made.stands.push(holds);
     // Into the cells of a block, a banner and water.
     made.stands.push(stand([8.5, 0.0, 9.5], 0.0, 0, [None; 4]));
     made.stands.sort_by(|a, b| a.pos[0].total_cmp(&b.pos[0]));
