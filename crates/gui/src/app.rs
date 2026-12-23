@@ -55,6 +55,8 @@ pub struct Begin {
     pub fonts: FontDefinitions,
     /// A script run.
     pub script: Option<Script>,
+    /// The program runs a script, which the window's end has to have finished.
+    pub scripted: bool,
     /// Where a script run's end is put.
     pub outcome: Outcome,
     /// When the program was started.
@@ -110,6 +112,8 @@ pub struct App {
     opener: Arc<Opener>,
     renders: Renders,
     close: CloseAsk,
+    /// The window was closed and nothing holds that back.
+    closing: bool,
     keys: Keys,
     /// A control had the focus before this frame's input.
     had_focus: bool,
@@ -193,6 +197,7 @@ impl App {
         let lasting = carry::Lasting {
             folders: begin.folders,
             fonts: begin.fonts,
+            scripted: begin.scripted,
             outcome: Arc::clone(&begin.outcome),
         };
         let mut app = App {
@@ -214,6 +219,7 @@ impl App {
             opener,
             renders,
             close: CloseAsk::default(),
+            closing: false,
             keys: Keys::default(),
             had_focus: false,
             last_input: None,
@@ -547,16 +553,12 @@ impl App {
     }
 }
 
-impl Drop for App {
-    /// The program waits for its map workers, which save their icon cache as they end, and for
-    /// the pictures still being written. The other workers get [`LEAVE_WAIT`]: one that the
-    /// graphics driver holds longer, building a pipeline, ends with the program.
-    /// A window whose device is lost, or ends in a panic, leaves the rest to the next one.
-    fn drop(&mut self) {
-        if self.card.lost() || std::thread::panicking() {
-            self.carry_out();
-            return;
-        }
+impl App {
+    /// Waits for what must be kept, and for nothing else: the map workers' icons and region
+    /// files, and the pictures and render files being written. The other workers get
+    /// [`LEAVE_WAIT`]: one that the graphics driver holds longer, building a pipeline, ends with
+    /// the program.
+    fn write_what_is_kept(&mut self) {
         if let Some(map) = self.map.take() {
             let (worker, preview, iso, ..) = map.close();
             self.leaving.push(worker);
@@ -568,9 +570,12 @@ impl Drop for App {
         self.leaving_isos.iter().for_each(IsoWorker::stop);
         self.leaving_previews.iter().for_each(PreviewWorker::stop);
         let until = Instant::now() + LEAVE_WAIT;
-        self.leaving.drain(..).for_each(MapWorker::join);
-        self.renders.close(until);
         let pause = Duration::from_millis(5);
+        // For the files only: letting go of what a map worker holds can take many seconds.
+        while !self.leaving.iter().all(MapWorker::saved) {
+            std::thread::sleep(pause);
+        }
+        self.renders.close(until);
         for worker in self.leaving_previews.drain(..) {
             // One that still has a picture to hand over is waited for.
             while !worker.ended() && (Instant::now() < until || save_picture::unwritten()) {
@@ -594,6 +599,18 @@ impl Drop for App {
     }
 }
 
+impl Drop for App {
+    /// A window that ends without having been closed still writes what must be kept.
+    /// A window whose device is lost, or ends in a panic, leaves the rest to the next one.
+    fn drop(&mut self) {
+        if self.card.lost() || std::thread::panicking() {
+            self.carry_out();
+            return;
+        }
+        self.write_what_is_kept();
+    }
+}
+
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.script.is_some() {
@@ -611,7 +628,21 @@ impl eframe::App for App {
         // The window goes at once; the workers end, and what is left is saved, with it hidden.
         if ctx.input(|i| i.viewport().close_requested()) && !self.close.asking() {
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            self.closing = true;
         }
+    }
+
+    /// The window was closed: once the files are written the program ends here, before the
+    /// graphics device and all that was loaded are taken apart. The system takes the memory back
+    /// in one go. eframe has nothing left to do that is used: without its `persistence` feature
+    /// it saves neither the window's place nor anything else.
+    fn on_exit(&mut self) {
+        // Not after an error of the window, and not on the way to a new window.
+        if !self.closing || self.card.lost() || std::thread::panicking() {
+            return;
+        }
+        self.write_what_is_kept();
+        crate::end(self.lasting.scripted, &self.outcome);
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {

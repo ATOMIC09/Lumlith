@@ -257,6 +257,10 @@ impl MapModels for BedrockMap<'_> {
             cache.save_aside();
         }
     }
+
+    fn save(&mut self) -> std::io::Result<()> {
+        self.save_icons()
+    }
 }
 
 /// The hash of the pixels (and size) of the image `key` as the atlas would take it; a fixed value

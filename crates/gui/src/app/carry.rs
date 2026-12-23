@@ -90,6 +90,7 @@ pub struct Old {
 pub(super) struct Lasting {
     pub(super) folders: Folders,
     pub(super) fonts: FontDefinitions,
+    pub(super) scripted: bool,
     pub(super) outcome: Outcome,
 }
 
@@ -196,6 +197,7 @@ impl App {
                 script.restart();
                 script
             }),
+            scripted: self.lasting.scripted,
             outcome: Arc::clone(&self.lasting.outcome),
             start: self.times.start,
         };

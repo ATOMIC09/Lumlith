@@ -298,6 +298,11 @@ impl<'a> RegionStore<'a> {
         self.models.save_aside();
     }
 
+    /// Writes what the models made and waits for it, see [`MapModels::save`].
+    pub fn save_models(&mut self) -> std::io::Result<()> {
+        self.models.save()
+    }
+
     fn read_tables(&mut self, region: RegionPos) -> Result<CutStore, WorldError> {
         CutStore::read(
             self.source,

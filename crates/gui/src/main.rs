@@ -21,6 +21,7 @@ mod iso_pick;
 mod iso_screen;
 mod iso_worker;
 mod layout;
+mod leave;
 mod light;
 mod look_hold;
 mod map_layers;
@@ -133,17 +134,35 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
         world: options.world.clone(),
         fonts,
         script,
+        scripted,
         outcome: Arc::clone(&outcome),
         start,
     };
     let slot: Slot = Arc::new(Mutex::new(Some(Carried { begin, old: None })));
     run_windows(&slot, options.adapter.as_deref(), scripted)?;
+    ran(scripted, &outcome)
+}
 
+/// How a run whose window has closed ended.
+fn ran(scripted: bool, outcome: &app::Outcome) -> Result<(), String> {
     if !scripted {
         return Ok(());
     }
     let ended = outcome.lock().ok().and_then(|mut o| o.take());
     ended.unwrap_or_else(|| Err("the window closed before the script ended".to_string()))
+}
+
+/// Ends the program at once, with the exit code [`main`] would give; nothing is dropped.
+fn end(scripted: bool, outcome: &app::Outcome) -> ! {
+    let code = match ran(scripted, outcome) {
+        Ok(()) => 0,
+        Err(e) => {
+            fail(&e);
+            1
+        }
+    };
+    let _ = std::io::stdout().flush();
+    leave::now(code)
 }
 
 /// Runs the window, and a new one after each loss of the graphics device.

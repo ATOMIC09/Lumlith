@@ -661,6 +661,15 @@ impl MapTiles<'_> {
         self.store.save_models_aside();
     }
 
+    /// Writes the last region file and the icons and waits for both, while the tiles still hold
+    /// all they have: a program that is ending need not wait for them to be let go of.
+    pub fn save(&mut self) -> Result<(), Error> {
+        self.store.flush().map_err(other)?;
+        self.store
+            .save_models()
+            .map_err(|e| Error::Other(format!("icon cache: {e}")))
+    }
+
     /// The RGBA bytes of a tile, row by row; alpha is 0 where nothing is drawn.
     pub fn read_tile(&self, tile: &gpu::MapTile) -> Result<Vec<u8>, Error> {
         self.painter.read_tile(tile).map_err(Error::Other)

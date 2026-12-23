@@ -46,6 +46,11 @@ pub trait MapModels: CellModels {
     /// Starts writing what was made and is kept for another run, without waiting for it.
     fn save_aside(&mut self) {}
 
+    /// Writes what was made and is kept for another run, and waits until it is written.
+    fn save(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+
     /// Where the numeric biome ids come from; `None` when the edition gives none.
     fn biome_source(&self) -> Option<&dyn BiomeSource> {
         None

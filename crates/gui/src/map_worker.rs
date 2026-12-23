@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
@@ -173,6 +174,8 @@ struct Request {
 struct Shared {
     request: Mutex<Request>,
     changed: Condvar,
+    /// Something of this worker's may still have to be written: the program must not end.
+    unsaved: AtomicBool,
 }
 
 impl Shared {
@@ -216,6 +219,8 @@ impl MapWorker {
         let (send, receive) = channel();
         let held = Arc::clone(&shared);
         let thread = std::thread::spawn(move || {
+            // Dropped last, however the thread ends.
+            let _done = Done(Arc::clone(&held));
             // Dropped in reverse order: the channel closes, then the window is woken, so that
             // it notices a thread that ended without a word.
             let _wake = Wake(ctx.clone());
@@ -269,6 +274,12 @@ impl MapWorker {
         self.shared.change(|r| r.stop = true);
     }
 
+    /// True once all that the worker has to keep is in its files; after [`MapWorker::stop`]
+    /// that stays so, though the thread may still be letting go of what it holds.
+    pub fn saved(&self) -> bool {
+        !self.shared.unsaved.load(Ordering::SeqCst)
+    }
+
     /// True once the thread has ended.
     pub fn ended(&self) -> bool {
         self.thread.is_finished()
@@ -277,6 +288,17 @@ impl MapWorker {
     /// Waits for the thread.
     pub fn join(self) {
         let _ = self.thread.join();
+    }
+}
+
+/// Says on the thread's end that nothing more will be written.
+struct Done(Arc<Shared>);
+
+impl Drop for Done {
+    fn drop(&mut self) {
+        // A picture nobody will make now must not be waited for.
+        self.0.change(|r| r.pictures.clear());
+        self.0.unsaved.store(false, Ordering::SeqCst);
     }
 }
 
@@ -338,169 +360,190 @@ fn work(
             gpu,
             &settings,
             |tiles| {
-                let mut of = first;
-                let mut wanted: Vec<TileKey> = Vec::new();
-                // The finished tiles sent, each with the number of its step.
-                let mut finished: Vec<(u64, TileKey)> = Vec::new();
-                let (mut dragging, mut keep) = (false, None);
-                // Regions painted at this height whose heights the window has not been told.
-                let mut untold: Vec<RegionPos> = Vec::new();
-                let mut busy = false;
-                // The number of the request being worked on.
-                let mut number = 0;
-                // The regions whose heights the window has at this height, and whether the light
-                // has changed since the view was last complete: they are painted again only.
-                let mut told: HashSet<RegionPos> = HashSet::new();
-                let mut relit = false;
-                let mut light_keep = None;
-                // The scans counted when the height was set.
-                let mut scanned = 0;
-                loop {
-                    let mut heard = false;
-                    let mut next = of;
-                    let (mut name, mut pictures) = (None, Vec::new());
-                    // False to leave this maker: stop, or another dimension is asked for.
-                    let go_on = shared.wait_for(|r| {
-                        let other = r.want.as_ref().is_some_and(|w| w.of.dim != of.dim);
-                        if r.stop || (r.new && other) {
-                            return Some(false);
-                        }
-                        if std::mem::take(&mut r.new)
-                            && let Some(w) = &r.want
-                        {
-                            heard = true;
-                            number = r.number;
-                            next = w.of;
-                            if next == of {
-                                // The window may have asked before it had these.
-                                finished.retain(|f| f.0 > r.seen);
-                            } else {
-                                finished.clear();
+                let mut serve = || -> Result<(MapOf, bool), project::Error> {
+                    let mut of = first;
+                    let mut wanted: Vec<TileKey> = Vec::new();
+                    // The finished tiles sent, each with the number of its step.
+                    let mut finished: Vec<(u64, TileKey)> = Vec::new();
+                    let (mut dragging, mut keep) = (false, None);
+                    // Regions painted at this height whose heights the window has not been told.
+                    let mut untold: Vec<RegionPos> = Vec::new();
+                    let mut busy = false;
+                    // The number of the request being worked on.
+                    let mut number = 0;
+                    // The regions whose heights the window has at this height, and whether the light
+                    // has changed since the view was last complete: they are painted again only.
+                    let mut told: HashSet<RegionPos> = HashSet::new();
+                    let mut relit = false;
+                    let mut light_keep = None;
+                    // The scans counted when the height was set.
+                    let mut scanned = 0;
+                    loop {
+                        let mut heard = false;
+                        let mut next = of;
+                        let (mut name, mut pictures) = (None, Vec::new());
+                        // False to leave this maker: stop, or another dimension is asked for.
+                        let go_on = shared.wait_for(|r| {
+                            let other = r.want.as_ref().is_some_and(|w| w.of.dim != of.dim);
+                            if r.stop || (r.new && other) {
+                                // A picture asked for just before the end is still made.
+                                if r.stop {
+                                    pictures = std::mem::take(&mut r.pictures);
+                                }
+                                return Some(false);
                             }
-                            wanted.clone_from(&w.tiles);
-                            wanted.retain(|k| finished.iter().all(|f| f.1 != *k));
-                            (dragging, keep) = (w.dragging, w.keep.clone());
-                            light_keep.clone_from(&w.light_keep);
-                        }
-                        name = r.name.take_if(|a| (a.dim, a.cut) == (next.dim, next.cut));
-                        pictures = std::mem::take(&mut r.pictures);
-                        let asked = name.is_some() || !pictures.is_empty();
-                        (heard || busy || asked).then_some(true)
-                    });
-                    if !go_on {
-                        return Ok((of, tiles.stats().scanned > scanned));
-                    }
-                    if next.cut != of.cut {
-                        if tiles.stats().scanned > scanned {
-                            prune(world, of);
-                        }
-                        scanned = tiles.stats().scanned;
-                        untold.clear();
-                        told.clear();
-                        tiles.set_cut(next.cut);
-                    }
-                    relit |= next.light != of.light;
-                    of = next;
-                    // Answered between the steps; a question alone is no reason for a step.
-                    let asked = name.is_some() || !pictures.is_empty();
-                    for picture in pictures {
-                        save_picture::compose(picture, |tile| {
-                            tiles.read_tile(tile).map_err(|e| e.to_string())
+                            if std::mem::take(&mut r.new)
+                                && let Some(w) = &r.want
+                            {
+                                heard = true;
+                                number = r.number;
+                                next = w.of;
+                                if next == of {
+                                    // The window may have asked before it had these.
+                                    finished.retain(|f| f.0 > r.seen);
+                                } else {
+                                    finished.clear();
+                                }
+                                wanted.clone_from(&w.tiles);
+                                wanted.retain(|k| finished.iter().all(|f| f.1 != *k));
+                                (dragging, keep) = (w.dragging, w.keep.clone());
+                                light_keep.clone_from(&w.light_keep);
+                            }
+                            name = r.name.take_if(|a| (a.dim, a.cut) == (next.dim, next.cut));
+                            pictures = std::mem::take(&mut r.pictures);
+                            let asked = name.is_some() || !pictures.is_empty();
+                            (heard || busy || asked).then_some(true)
                         });
-                    }
-                    if let Some(ask) = name {
-                        let cells = tiles.column(ask.at[0], ask.at[1]);
-                        let text = cells.and_then(|c| block_name::of_cells(&c));
-                        if send.send(Message::Name { ask, text }).is_err() {
+                        if !go_on {
+                            for picture in pictures {
+                                save_picture::compose(picture, |tile| {
+                                    tiles.read_tile(tile).map_err(|e| e.to_string())
+                                });
+                            }
+                            return Ok((of, tiles.stats().scanned > scanned));
+                        }
+                        if next.cut != of.cut {
+                            if tiles.stats().scanned > scanned {
+                                prune(world, of);
+                            }
+                            scanned = tiles.stats().scanned;
+                            untold.clear();
+                            told.clear();
+                            tiles.set_cut(next.cut);
+                        }
+                        relit |= next.light != of.light;
+                        of = next;
+                        // Answered between the steps; a question alone is no reason for a step.
+                        let asked = name.is_some() || !pictures.is_empty();
+                        for picture in pictures {
+                            save_picture::compose(picture, |tile| {
+                                tiles.read_tile(tile).map_err(|e| e.to_string())
+                            });
+                        }
+                        if let Some(ask) = name {
+                            let cells = tiles.column(ask.at[0], ask.at[1]);
+                            let text = cells.and_then(|c| block_name::of_cells(&c));
+                            if send.send(Message::Name { ask, text }).is_err() {
+                                return Ok((of, false));
+                            }
+                            ctx.request_repaint();
+                        }
+                        if asked && !heard && !busy {
+                            continue;
+                        }
+                        // The wanted tiles are all at the view's level.
+                        level = wanted.first().map_or(level, |k| k.level);
+                        tiles.keep_uploaded(light_keep.as_deref().unwrap_or_default());
+                        tiles.set_shade(of.light.shade(level))?;
+                        tiles.set_dragging(dragging);
+                        tiles.keep_runs(keep.as_ref().map(|_| RUN_LIMIT));
+                        tiles.keep_runs_of(keep.as_deref().unwrap_or_default());
+                        let held = tiles.runs_bytes();
+                        // From the first step on there may be icons and a region file to write.
+                        shared.unsaved.store(true, Ordering::SeqCst);
+                        let step = tiles.step(&wanted, PAINT_FOR)?;
+                        let states: Vec<_> = wanted
+                            .iter()
+                            .map(|&k| {
+                                let whole = tiles.whole(k);
+                                (k, tiles.take(k), whole)
+                            })
+                            .collect();
+                        sent += 1;
+                        // A taken tile would be made again if it stayed wanted.
+                        wanted.clear();
+                        for (key, tile, _) in &states {
+                            match tile {
+                                Tile::Finished(_) => finished.push((sent, *key)),
+                                _ => wanted.push(*key),
+                            }
+                        }
+                        // Heights are not read while the height moves: it would take longer than
+                        // the picture.
+                        for &r in &step.painted {
+                            if !(relit && light_keep.is_some() && told.contains(&r))
+                                && !untold.contains(&r)
+                            {
+                                untold.push(r);
+                            }
+                        }
+                        let mut tops = Vec::new();
+                        if !dragging {
+                            let now = untold.len().min(TOLD.max(step.painted.len()));
+                            for r in untold.drain(..now) {
+                                if tiles.tops(r).is_none() {
+                                    tiles.recall(r)?;
+                                }
+                                if let (Some(tops_of), Some(floors)) =
+                                    (tiles.tops(r), tiles.floors(r))
+                                {
+                                    let heights = RegionHeights {
+                                        tops: tops_of,
+                                        floors,
+                                    };
+                                    told.insert(r);
+                                    tops.push((r, heights));
+                                }
+                            }
+                        }
+                        // While dragging, only a step that got somewhere is followed by another.
+                        let got_on = !step.painted.is_empty()
+                            || step.runs_lacking > 0
+                            || tiles.runs_bytes() != held;
+                        busy = got_on || (!dragging && (!wanted.is_empty() || !untold.is_empty()));
+                        relit &= step.missing > 0;
+                        let done = !dragging && wanted.is_empty() && untold.is_empty();
+                        let message = Message::Step {
+                            of,
+                            tiles: states,
+                            tops,
+                            missing: step.missing,
+                            undrawn: step.undrawn,
+                            runs_lacking: step.runs_lacking,
+                            answered: done.then_some(number),
+                        };
+                        if send.send(message).is_err() {
                             return Ok((of, false));
                         }
                         ctx.request_repaint();
-                    }
-                    if asked && !heard && !busy {
-                        continue;
-                    }
-                    // The wanted tiles are all at the view's level.
-                    level = wanted.first().map_or(level, |k| k.level);
-                    tiles.keep_uploaded(light_keep.as_deref().unwrap_or_default());
-                    tiles.set_shade(of.light.shade(level))?;
-                    tiles.set_dragging(dragging);
-                    tiles.keep_runs(keep.as_ref().map(|_| RUN_LIMIT));
-                    tiles.keep_runs_of(keep.as_deref().unwrap_or_default());
-                    let held = tiles.runs_bytes();
-                    let step = tiles.step(&wanted, PAINT_FOR)?;
-                    let states: Vec<_> = wanted
-                        .iter()
-                        .map(|&k| {
-                            let whole = tiles.whole(k);
-                            (k, tiles.take(k), whole)
-                        })
-                        .collect();
-                    sent += 1;
-                    // A taken tile would be made again if it stayed wanted.
-                    wanted.clear();
-                    for (key, tile, _) in &states {
-                        match tile {
-                            Tile::Finished(_) => finished.push((sent, *key)),
-                            _ => wanted.push(*key),
+                        // The view is painted: the new icons are written now, on a thread of
+                        // their own, so that a program that is ended has not to make them again.
+                        if done {
+                            tiles.save_icons_aside();
                         }
                     }
-                    // Heights are not read while the height moves: it would take longer than
-                    // the picture.
-                    for &r in &step.painted {
-                        if !(relit && light_keep.is_some() && told.contains(&r))
-                            && !untold.contains(&r)
-                        {
-                            untold.push(r);
-                        }
-                    }
-                    let mut tops = Vec::new();
-                    if !dragging {
-                        let now = untold.len().min(TOLD.max(step.painted.len()));
-                        for r in untold.drain(..now) {
-                            if tiles.tops(r).is_none() {
-                                tiles.recall(r)?;
-                            }
-                            if let (Some(tops_of), Some(floors)) = (tiles.tops(r), tiles.floors(r))
-                            {
-                                let heights = RegionHeights {
-                                    tops: tops_of,
-                                    floors,
-                                };
-                                told.insert(r);
-                                tops.push((r, heights));
-                            }
-                        }
-                    }
-                    // While dragging, only a step that got somewhere is followed by another.
-                    let got_on = !step.painted.is_empty()
-                        || step.runs_lacking > 0
-                        || tiles.runs_bytes() != held;
-                    busy = got_on || (!dragging && (!wanted.is_empty() || !untold.is_empty()));
-                    relit &= step.missing > 0;
-                    let done = !dragging && wanted.is_empty() && untold.is_empty();
-                    let message = Message::Step {
-                        of,
-                        tiles: states,
-                        tops,
-                        missing: step.missing,
-                        undrawn: step.undrawn,
-                        runs_lacking: step.runs_lacking,
-                        answered: done.then_some(number),
-                    };
-                    if send.send(message).is_err() {
-                        return Ok((of, false));
-                    }
-                    ctx.request_repaint();
-                    // The view is painted: the new icons are written now, on a thread of
-                    // their own, so that a program that is ended has not to make them again.
-                    if done {
-                        tiles.save_icons_aside();
-                    }
+                };
+                let done = serve();
+                // A save that fails is tried once more as the maker ends.
+                if tiles.save().is_ok() {
+                    shared.unsaved.store(false, Ordering::SeqCst);
                 }
+                done
             },
         )
-        .and_then(|done: Result<(MapOf, bool), project::Error>| done)
-        .map_err(|e| e.to_string())?;
+        .and_then(|done: Result<(MapOf, bool), project::Error>| done);
+        shared.unsaved.store(false, Ordering::SeqCst);
+        let last = last.map_err(|e| e.to_string())?;
         if last.1 {
             prune(world, last.0);
         }
