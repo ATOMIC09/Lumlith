@@ -124,16 +124,18 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**State when the chat was compacted (2026-12-23, about 22:30).** M6 and M7 are accepted. Nothing is running and nothing is half done: the two coders for I1 to I4 were stopped seconds after their start, because the user wanted to compact first ("before doing anything next"). Both lanes are clean and at `main`.
+**State (2026-12-23, late): I1 to I5 are being built, one report at the end (decisions 212 and 214). The go is given.** M6 and M7 are accepted.
 
-1. **First, the user's new remark: "I found something weird at the sign in the SmallNickBigTown world."** Not looked at yet, no details given. Ask which sign (X Y Z from the status bar), in which view, and for a screenshot beside the game. The town copy is `big-town2`; `chunkray entities <world> --kind Sign` lists the texts; signs are drawn by `details` and `font`, in the flat views through `view_data`.
-2. **Then I1 to I4 of `plan.md` in one run, one report at the end (decision 212). The user chose this list; its go is given.** The finished prompts are in the main folder, git-ignored: `out/prompts/i1-i2.md` (lane A) and `out/prompts/i3-i4.md` (lane B). Hand them to two new `coder` agents as they are, only with the present commit in place of `2ae93c0`.
+1. **I5 comes from the user's remark about signs in SmallNickBigTown** (five screenshots beside the game): text wider than a sign was cut off, the game goes on in the next line. The exact rule is decision 214. It is built first, in lane A.
+2. The prompts are in the main folder, git-ignored: `out/prompts/i5.md`, then `out/prompts/i1-i2.md` (lane A) and `out/prompts/i3-i4.md` (lane B). If the coders are gone, look at the branches for what is committed and hand the rest to new `coder` agents.
+
+For the user to check after the build: the hanging signs at 211, 71, 70 (ten `=` in a line: 60 pixels, taken as fitting) and 223, 84, 301 (a Thai line of 60.5).
 
 Facts found for them: the lit redstone torch's image has a ring of red pixels around the head, which the game shows as thin plates in the planes of the four sides, on repeaters too; `Lectern` has `hasBook` and `book` (9 in big-town2), `EnchantTable` has `rott`, their book has an image but no shape file; which sherd is which side is decision 213. For the user to check after the build: the pot at 177, 69, 76 (flow in front, guster behind), the shape of the books.
 
 | Lane | Folder, branch | Tasks |
 | --- | --- | --- |
-| A | `.claude/worktrees/m6t11-gui`, `i-books` | I1, I2 |
+| A | `.claude/worktrees/m6t11-gui`, `i-books` | I5, I1, I2 |
 | B | `.claude/worktrees/m7-pages`, `i-pots` | I3, I4 |
 
 Both raise the cache formats to map 14 and isometric regions 11. Join as below ("Review and join"). After that the state before this list:

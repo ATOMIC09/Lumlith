@@ -375,7 +375,7 @@ The user's remarks and their causes are in `handoff.md`.
 | H5 | Preview: field of view, saved in the scene | the queue's picture equals the command's with the same angle |
 | H6 | Isometric view: a turn is a short motion instead of a jump | frames within 16 ms during the turn; the picture at rest unchanged |
 
-## Missing details: I1 to I4 (agreed 2026-12-23, decision 212)
+## Missing details: I1 to I5 (agreed 2026-12-23, decisions 212 and 214)
 
 | Task | What | Acceptance |
 | --- | --- | --- |
@@ -383,5 +383,6 @@ The user's remarks and their causes are in `handoff.md`.
 | I2 | Books on lecterns (`hasBook`) and on enchanting tables, in 3D, on the map and in the isometric view | the 9 lecterns with books of big-town2; the user's eye for the shape |
 | I3 | Decorated pots: the pictures of their sherds and the neck above the body, in all three views | the pot at 177, 69, 76 and trial chamber pots; big-town2 has 1,864, 403 with pictures |
 | I4 | Armor stands on the map and in the isometric view | the same models as in 3D, cell by cell; the first scan of big-town at most 5% slower |
+| I5 | Sign text goes on in the next line where it is wider than the sign, as decision 214 says, instead of being cut off. Built first | the same line breaks as in the game on the eight hanging and thirteen wall signs the user photographed in big-town2 |
 
 Left out: maps on shelves. No test world has one, so there is nothing to check it against; it waits for a game screenshot.
