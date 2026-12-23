@@ -1147,3 +1147,80 @@ fn a_store_gives_what_the_loader_gives() {
         assert_eq!(store.stats().read, 0);
     }
 }
+
+/// Every kind of rule in one chunk: caps, media, plants over floors and air, waterlogging,
+/// cells in contact.
+fn mixed() -> Blocks {
+    let mut w = Blocks::default();
+    // Ten water cells with air between them over a floor.
+    w.put(0, 1, 0, "stone");
+    for i in 0..10 {
+        w.put(0, 3 + 2 * i, 0, "water");
+    }
+    // Deep water, glass on glass, and plants on and above floors.
+    w.put(1, 2, 0, "stone");
+    for y in 3..20 {
+        w.put(1, y, 0, "water");
+    }
+    for y in 4..9 {
+        w.put(2, y, 0, "glass");
+    }
+    for y in 0..3 {
+        w.put(2, y, 0, "stone");
+    }
+    w.put(3, 4, 0, "stone");
+    for y in 5..8 {
+        w.put(3, y, 0, "plant");
+    }
+    w.put(3, 30, 0, "plant");
+    // Waterlogged plants and glass, under water and under air.
+    w.put(4, 1, 0, "stone");
+    for y in 2..7 {
+        w.put(4, y, 0, "plant");
+        w.put1(4, y, 0, "water");
+    }
+    w.put(4, 7, 0, "water");
+    w.put(5, 1, 0, "grass");
+    for y in 2..15 {
+        w.put(5, y, 0, "glass");
+        w.put1(5, y, 0, "water");
+    }
+    // Twelve waterlogged cells in a row, past the cap, and no floor under them.
+    for y in 1..30 {
+        w.put(6, y, 0, "glass");
+        if y % 3 != 0 {
+            w.put1(6, y, 0, "water");
+        }
+    }
+    w
+}
+
+#[test]
+fn runs_and_kept_chunks_give_the_scan_of_every_cut() {
+    let w = mixed();
+    let mut models = TestModels::new();
+    models.biomes = Some(HeightBiomes);
+    let mut table = ClassTable::new();
+    let kept =
+        crate::CutStore::read(&w, Dimension::Overworld, (0, 0), &models, &mut table).unwrap();
+    let runs = crate::CutRuns::build(&kept, &mut models, &mut table).unwrap();
+    for cut in -2..34 {
+        let want = scan_region(
+            &w,
+            Dimension::Overworld,
+            crate::ScanStart::Cut(cut),
+            0,
+            0,
+            &mut models,
+            &mut ClassTable::new(),
+        )
+        .unwrap();
+        let from_kept = kept.columns(cut, &models.rules, &table).unwrap().unwrap();
+        for got in [runs.columns(cut), from_kept] {
+            assert_eq!(got.checksum(), want.checksum(), "cut {cut}");
+            assert_eq!(got.palette, want.palette, "cut {cut}");
+            assert_eq!(got.layers, want.layers, "cut {cut}");
+            assert_eq!(got.biomes, want.biomes, "cut {cut}");
+        }
+    }
+}

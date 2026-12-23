@@ -29,6 +29,7 @@ use world::{BlockState, Chunk, ChunkPos, Dimension, WorldSource};
 mod bench;
 mod columns;
 mod compare;
+mod cutbench;
 mod flatmap;
 mod isocheck;
 mod isodraw;
@@ -50,7 +51,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--no-aim] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -152,7 +153,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         iso-check: --pixels-per-block is 1, 2, 4, 8 or 16 (default 1), --out a folder for
                         the pictures
   --region <rx> <rz>    columns: scan this region only (default: every region of the dimension); prints the layer
-                        counts of the map's columns and a checksum; --probe <x> <z> prints one column's layers
+                        counts of the map's columns and a checksum; --probe <x> <z> prints one column's layers;
+                        --bench cuts measures instead (memory and time of new height cuts from kept regions)
                         render writes a PNG (default out/render.png) and prints its checksum
                         biomes: the id table, one row per numeric biome id (default: out/biomes-<world>-<dim>.tsv);
                         tints: the table of all biomes (default: out/tints.tsv)
@@ -603,7 +605,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--gpu" if matches!(command, Command::Render | Command::Map | Command::IsoCheck) => {
                 opts.gpu = true;
             }
-            "--bench" if command == Command::Render => {
+            "--bench" if matches!(command, Command::Render | Command::Columns) => {
                 opts.bench = Some(iter.next()?.to_string());
             }
             "--compare" if matches!(command, Command::Render | Command::Map) => {
@@ -2057,6 +2059,17 @@ fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
         return Err("--threads must be at least 1".to_string());
     }
     let dim = opts.dim.unwrap_or(Dimension::Overworld);
+    if let Some(what) = opts.bench.as_deref() {
+        if what != "cuts" {
+            return Err("--bench of columns must be cuts".to_string());
+        }
+        let biome_tints = packs.load_tints().map_err(error_text)?;
+        let biomes = opened.biomes();
+        let biomes = biomes.as_ref().map(|b| b as &dyn BiomeSource);
+        return map::with_threads(opts.threads, || {
+            cutbench::run(source, opened.bedrock(), stack, &biome_tints, biomes, dim)
+        })?;
+    }
     let request = columns::Request {
         dim,
         region: opts.region,

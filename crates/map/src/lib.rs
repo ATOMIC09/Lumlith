@@ -5,6 +5,7 @@
 
 mod biome_map;
 mod cache;
+mod cuts;
 mod draw;
 mod flat;
 mod icon_cache;
@@ -21,6 +22,7 @@ pub use cache::{
     FORMAT_VERSION, Reader, RegionCache, decode, encode, open, put_state, put_varint, seal,
     write_atomic,
 };
+pub use cuts::{CutRuns, CutStore};
 pub use draw::{
     Canvas, Empty, Top, column_colour, column_is_empty, column_texels, column_texels_shaded,
     flag_columns, from_linear, palette_looks, palette_tops, region_shaded_colours,

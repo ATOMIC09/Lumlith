@@ -153,6 +153,29 @@ impl Store {
         self.chunks[(cz * SIDE + cx) as usize].as_ref()
     }
 
+    /// The bytes of memory the chunks take, about.
+    pub fn bytes(&self) -> usize {
+        let layer = |l: &Layer| {
+            l.palette.len() * 4
+                + match &l.indices {
+                    Indices::Uniform => 0,
+                    Indices::Bytes(b) => b.len(),
+                    Indices::Words(w) => w.len() * 2,
+                }
+        };
+        let chunk = |c: &ChunkData| {
+            c.sections.len() * size_of::<Option<Section>>()
+                + c.sections
+                    .iter()
+                    .flatten()
+                    .flat_map(|s| s.layers.iter().flatten())
+                    .map(layer)
+                    .sum::<usize>()
+        };
+        self.chunks.len() * size_of::<Option<ChunkData>>()
+            + self.chunks.iter().flatten().map(chunk).sum::<usize>()
+    }
+
     /// True when the world has the chunk of block column (x, z).
     pub fn has_chunk(&self, x: i32, z: i32) -> bool {
         self.chunk(x, z).is_some()

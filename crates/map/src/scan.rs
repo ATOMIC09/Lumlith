@@ -50,7 +50,7 @@ pub trait MapModels: CellModels {
 }
 
 /// The numeric biome ids of one chunk.
-pub trait BiomeGrid: Send {
+pub trait BiomeGrid: Send + Sync {
     /// The id at the local column (`x`, `z`) in 0..16 and block height `y`; `None` when the chunk
     /// has none there.
     fn id_at(&self, x: usize, y: i32, z: usize) -> Option<i32>;
@@ -354,7 +354,7 @@ fn cmp_state(a: &BlockState, b: &BlockState) -> Ordering {
 }
 
 /// The stable order of palette entries: states and properties, then context.
-fn cmp_entry(a: &PaletteEntry, b: &PaletteEntry) -> Ordering {
+pub(crate) fn cmp_entry(a: &PaletteEntry, b: &PaletteEntry) -> Ordering {
     cmp_state(&a.layer0, &b.layer0)
         .then_with(|| match (&a.layer1, &b.layer1) {
             (None, None) => Ordering::Equal,
@@ -402,7 +402,7 @@ struct Col {
 }
 
 /// What a pass over the columns reads.
-struct View<'a> {
+pub(crate) struct View<'a> {
     store: &'a Store,
     states: &'a [BlockState],
     needs: &'a [bool],
@@ -410,9 +410,20 @@ struct View<'a> {
     entries: &'a HashMap<u128, Entry, KeyBuild>,
 }
 
-impl View<'_> {
+impl<'a> View<'a> {
+    /// The view of `store` with what `classes` holds.
+    pub(crate) fn new(store: &'a Store, classes: &'a ClassTable, rules: &'a dyn CellRules) -> Self {
+        View {
+            store,
+            states: &classes.states,
+            needs: &classes.needs,
+            rules,
+            entries: &classes.entries,
+        }
+    }
+
     /// The key of the cell at (x, y, z), 0 for air. With `drop1`, layer 1 is left out.
-    fn key(&self, x: i32, y: i32, z: i32, drop1: bool) -> u128 {
+    pub(crate) fn key(&self, x: i32, y: i32, z: i32, drop1: bool) -> u128 {
         let [a0, a1] = self.store.ids(x, y, z);
         if a0 == 0 && a1 == 0 {
             return 0;
@@ -440,6 +451,71 @@ impl View<'_> {
     fn state(&self, id: u32) -> Option<&BlockState> {
         (id != 0).then(|| &self.states[id as usize])
     }
+}
+
+/// Every column of the region (rx, rz) at its first y.
+fn start_columns(store: &Store, start: ScanStart, rx: i32, rz: i32) -> Vec<Col> {
+    let (ox, oz) = (rx * REGION_BLOCKS as i32, rz * REGION_BLOCKS as i32);
+    (0..REGION_COLUMNS)
+        .into_par_iter()
+        .map(|i| {
+            let (x, z) = (
+                ox + (i % REGION_BLOCKS) as i32,
+                oz + (i / REGION_BLOCKS) as i32,
+            );
+            let span = store.span(x, z);
+            let bottom = span.map_or(0, |s| s.1);
+            // Below the bottom, the column ends at once with no layer.
+            let y = span
+                .and_then(|s| start_y(store, x, z, s, start))
+                .unwrap_or(bottom - 1);
+            Col {
+                x,
+                z,
+                y,
+                bottom,
+                state: if store.has_chunk(x, z) {
+                    State::Running
+                } else {
+                    State::Missing
+                },
+                above_model: u32::MAX,
+                above_media: 0,
+                layers: [(0, 0); MAX_LAYERS],
+                n: 0,
+                kept: 0,
+                capped: false,
+                dropped: 0,
+                need: 0,
+                top: None,
+            }
+        })
+        .collect()
+}
+
+/// Goes on with every running column.
+fn pass(cols: &mut [Col], view: &View<'_>) {
+    cols.par_iter_mut()
+        .filter(|c| c.state == State::Running)
+        .for_each(|c| run(c, view));
+}
+
+/// The columns of a kept region from `start`, when every cell key it meets is in `classes`;
+/// `None` when one is not.
+pub(crate) fn kept_columns(
+    store: &Store,
+    grids: &[Option<Box<dyn BiomeGrid>>],
+    start: ScanStart,
+    (rx, rz): (i32, i32),
+    rules: &dyn CellRules,
+    classes: &ClassTable,
+) -> Result<Option<RegionColumns>, WorldError> {
+    let mut cols = start_columns(store, start, rx, rz);
+    pass(&mut cols, &View::new(store, classes, rules));
+    if cols.iter().any(|c| c.state == State::Running) {
+        return Ok(None);
+    }
+    assemble(rx, rz, &cols, grids, classes, ScanStats::default()).map(Some)
 }
 
 /// Goes on with a column until it finishes or meets a key that is not in the table.
@@ -585,58 +661,12 @@ pub fn scan_region(
     let store = Store::read(source, dim, rx, rz, classes, models.rules())?;
     stats.read = started.elapsed();
 
-    let (ox, oz) = (rx * REGION_BLOCKS as i32, rz * REGION_BLOCKS as i32);
-    let mut cols: Vec<Col> = (0..REGION_COLUMNS)
-        .into_par_iter()
-        .map(|i| {
-            let (x, z) = (
-                ox + (i % REGION_BLOCKS) as i32,
-                oz + (i / REGION_BLOCKS) as i32,
-            );
-            let span = store.span(x, z);
-            let bottom = span.map_or(0, |s| s.1);
-            // Below the bottom, the column ends at once with no layer.
-            let y = span
-                .and_then(|s| start_y(&store, x, z, s, start))
-                .unwrap_or(bottom - 1);
-            Col {
-                x,
-                z,
-                y,
-                bottom,
-                state: if store.has_chunk(x, z) {
-                    State::Running
-                } else {
-                    State::Missing
-                },
-                above_model: u32::MAX,
-                above_media: 0,
-                layers: [(0, 0); MAX_LAYERS],
-                n: 0,
-                kept: 0,
-                capped: false,
-                dropped: 0,
-                need: 0,
-                top: None,
-            }
-        })
-        .collect();
+    let mut cols = start_columns(&store, start, rx, rz);
 
     loop {
         stats.rounds += 1;
         let started = Instant::now();
-        {
-            let view = View {
-                store: &store,
-                states: &classes.states,
-                needs: &classes.needs,
-                rules: models.rules(),
-                entries: &classes.entries,
-            };
-            cols.par_iter_mut()
-                .filter(|c| c.state == State::Running)
-                .for_each(|c| run(c, &view));
-        }
+        pass(&mut cols, &View::new(&store, classes, models.rules()));
         stats.scan += started.elapsed();
 
         let mut wanted: Vec<u128> = cols
@@ -658,7 +688,7 @@ pub fn scan_region(
 }
 
 /// The biomes of the chunks of region (rx, rz), z-major; all `None` without a source.
-fn read_biomes(
+pub(crate) fn read_biomes(
     source: Option<&dyn BiomeSource>,
     dim: Dimension,
     rx: i32,
