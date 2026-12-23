@@ -142,7 +142,7 @@ Facts found for them: the lit redstone torch's image has a ring of red pixels ar
 | --- | --- | --- |
 | A | `.claude/worktrees/m6t11-gui`, `j-close` | K2: closing froze the window (decision 219, prompt `out/prompts/k2.md`; the recording is `out/check/freeze/caught-close.txt`) |
 | B | `.claude/worktrees/m7-pages`, `i-stands` | I6 (prompt `out/prompts/i6.md`) |
-| C | `.claude/worktrees/agent-a1785f00e320d7b17`, `j-noise` | J1, then J2, J3 (prompt `out/prompts/j1.md`; references and `err.py` in `out/check/noise/`) |
+| C | `.claude/worktrees/agent-a1785f00e320d7b17`, `j-noise` | J1 done (`3fd7756`, decision 225); now J1b and K3 (prompt `out/prompts/j1b-k3.md`; references and `err.py` in `out/check/noise/`), then J2, J3 |
 | D | `.claude/worktrees/agent-a3103e66df79f6562`, `j-cut` | K1: done and reviewed (`c40dee0`), to be joined with K2 |
 
 J, K and L run beside I (decision 215) and are joined after it.
