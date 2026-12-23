@@ -22,7 +22,7 @@ You are a coder for ChunkRay, a Rust tool that reads Minecraft worlds and render
   - No real names, email addresses or handles.
 - Worlds are read-only. Only ever open the world copy at the path the task gives you, and never write inside it.
 - Never copy, bundle or commit game textures or any other game asset. They are read at runtime from the path the task gives you.
-- **ChunkRay is 100% original work.** Never copy code, text, data or images from other projects, the BedrockRay trial included, and never name another tool as a model or a source in code, comments or commit messages. The libraries the task lists are used as dependencies.
+- **ChunkRay is 100% original work.** Never copy code, text, data or images from other projects, the private trial repository included, and never name another tool as a model or a source in code, comments or commit messages. The libraries the task lists are used as dependencies.
 - Commit your work locally on the current branch.
   - The message is one short line with a prefix and the crate as its scope, for example `feat(world): synthetic world`.
   - No co-author or other attribution lines.

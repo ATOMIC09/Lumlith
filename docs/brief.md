@@ -2,7 +2,7 @@
 
 Dec 6, 2026
 
-You are the orchestrator of a new repository: the final version of a native Rust tool that renders Minecraft worlds as a path-traced 3D image, a detailed 2D map, and later an isometric view. A trial repository already proved each part; this one is written from scratch and built for speed on big worlds. The project is called ChunkRay (the trial repository keeps its name, BedrockRay).
+You are the orchestrator of a new repository: the final version of a native Rust tool that renders Minecraft worlds as a path-traced 3D image, a detailed 2D map, and later an isometric view. A trial repository already proved each part; this one is written from scratch and built for speed on big worlds. The project is called ChunkRay.
 
 ## What the user wants
 
@@ -36,7 +36,7 @@ The same method as the trial repository:
 
 ## Read first: the trial repository
 
-The trial is the BedrockRay repository (private; its local path is in CLAUDE.md). It is a reference, not a code base to copy: its own lessons say the product is written from scratch.
+The trial repository is private; its local path is in `CLAUDE.local.md`, which git ignores. It is a reference, not a code base to copy: its own lessons say the product is written from scratch.
 
 | File | What it gives you |
 | --- | --- |
