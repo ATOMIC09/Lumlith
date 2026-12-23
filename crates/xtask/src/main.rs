@@ -1,6 +1,7 @@
 //! Tasks for making a release; never part of one.
 
 mod licences;
+mod pe;
 mod release;
 mod search;
 mod zip;

@@ -19,6 +19,8 @@ const FILE_NAMES: [&str; 6] = [
     "NOTICE",
     "UNLICENSE",
 ];
+/// Folders of a crate that are not built into the programs.
+const NOT_BUILT: [&str; 4] = ["tests", "test", "examples", "benches"];
 /// Where the list is written, under the workspace.
 pub const FILE: &str = "out/release/THIRD-PARTY-LICENCES.txt";
 
@@ -28,6 +30,7 @@ struct Library {
     name: String,
     version: String,
     licence: String,
+    authors: Vec<String>,
     folder: PathBuf,
     /// A licence file the crate names itself.
     named_file: Option<String>,
@@ -63,13 +66,22 @@ pub fn write(workspace: &Workspace) -> Result<(), String> {
     let libraries = libraries(&workspace.metadata)?;
     let mut texts = Texts::default();
     let mut without = Vec::new();
+    // The plain text of BSL-1.0, for a crate that brings none.
+    let mut boost = None;
     for library in &libraries {
-        let files = licence_files(&library.folder, library.named_file.as_deref())
+        let mut files = licence_files(&library.folder, library.named_file.as_deref())
             .map_err(|e| format!("cannot read the licence files of {}: {e}", library.name))?;
+        // Of a choice of licences, the GPL is never the one taken here, so its text stays out.
+        if offers_without_gpl(&library.licence) {
+            files.retain(|(file, _)| !file.to_ascii_uppercase().contains("GPL"));
+        }
         if files.is_empty() {
             without.push(library);
         }
         for (file, text) in files {
+            if boost.is_none() && plain_boost(&text) {
+                boost = Some(text.clone());
+            }
             texts.add(
                 format!("{} {} ({file})", library.name, library.version),
                 &text,
@@ -77,6 +89,40 @@ pub fn write(workspace: &Workspace) -> Result<(), String> {
         }
     }
     let rust = std_library(&mut texts)?;
+
+    // A crate without a file goes under the plain text of a licence it offers.
+    let apache = sysroot()?.join("share/doc/rust/licenses/Apache-2.0.txt");
+    let apache = std::fs::read_to_string(apache)
+        .map_err(|e| format!("cannot read the toolchain's Apache-2.0 text: {e}"))?;
+    let mut used = HashMap::new();
+    for library in &without {
+        let chosen = used_licence(&library.licence).and_then(|licence| {
+            let text = match licence {
+                "Apache-2.0" => Some(&apache),
+                _ => boost.as_ref(),
+            };
+            Some((licence, text?))
+        });
+        let Some((licence, text)) = chosen else {
+            return Err(format!(
+                "{} {} has no licence file, and there is no standard text for '{}'",
+                library.name, library.version, library.licence
+            ));
+        };
+        let authors = if library.authors.is_empty() {
+            String::new()
+        } else {
+            format!(", authors: {}", library.authors.join(", "))
+        };
+        texts.add(
+            format!(
+                "{} {}{authors} (no licence file; used under {licence})",
+                library.name, library.version
+            ),
+            text,
+        );
+        used.insert((&library.name, &library.version), licence);
+    }
 
     let mut out = String::from(
         "ChunkRay contains the work of others: the libraries listed here and the Rust standard \
@@ -87,8 +133,11 @@ pub fn write(workspace: &Workspace) -> Result<(), String> {
         "Rust standard library, {rust}, MIT OR Apache-2.0, https://github.com/rust-lang/rust\n"
     );
     for l in &libraries {
+        let under = used
+            .get(&(&l.name, &l.version))
+            .map_or_else(String::new, |u| format!(" (used under {u})"));
         out += &format!(
-            "{}, {}, {}, https://crates.io/crates/{}/{}\n",
+            "{}, {}, {}{under}, https://crates.io/crates/{}/{}\n",
             l.name, l.version, l.licence, l.name, l.version
         );
     }
@@ -113,9 +162,47 @@ pub fn write(workspace: &Workspace) -> Result<(), String> {
     );
     println!("crates without a licence file: {}", without.len());
     for l in without {
-        println!("  {} {}: {}", l.name, l.version, l.licence);
+        let under = used[&(&l.name, &l.version)];
+        println!(
+            "  {} {}: {}, used under {under}",
+            l.name, l.version, l.licence
+        );
     }
     Ok(())
+}
+
+/// The licences an expression lets one choose from.
+fn choices(expression: &str) -> impl Iterator<Item = &str> {
+    expression
+        .split(" OR ")
+        .flat_map(|part| part.split('/'))
+        .map(str::trim)
+}
+
+/// The licence whose standard text stands for a missing file, if the crate offers one.
+fn used_licence(expression: &str) -> Option<&'static str> {
+    // With an `AND` more than one text is owed, which this does not do.
+    if expression.contains(" AND ") {
+        return None;
+    }
+    ["Apache-2.0", "BSL-1.0"]
+        .into_iter()
+        .find(|known| choices(expression).any(|c| c == *known))
+}
+
+/// True when there is a choice and part of it is not the GPL or a relative of it.
+fn offers_without_gpl(expression: &str) -> bool {
+    !expression.contains(" AND ")
+        && choices(expression).count() > 1
+        && choices(expression).any(|c| !c.contains("GPL"))
+}
+
+/// True for the Boost licence alone, with nobody's copyright line in it.
+fn plain_boost(text: &str) -> bool {
+    text.trim_start().starts_with("Boost Software License")
+        && !text
+            .lines()
+            .any(|l| l.trim_start().starts_with("Copyright"))
 }
 
 /// The crates outside the workspace that the programs need when they run, sorted.
@@ -169,6 +256,7 @@ fn libraries(metadata: &Value) -> Result<Vec<Library>, String> {
                     .as_str()
                     .unwrap_or("see its licence file")
                     .to_string(),
+                authors: list(&package["authors"]).iter().map(text).collect(),
                 folder: manifest.parent().ok_or("a crate has no folder")?.into(),
                 named_file: package["license_file"].as_str().map(str::to_string),
             };
@@ -184,32 +272,11 @@ fn libraries(metadata: &Value) -> Result<Vec<Library>, String> {
     Ok(found.into_values().collect())
 }
 
-/// The licence and notice files of a crate's folder as name and text, sorted by name.
+/// The licence and notice files of a crate's folder and of the built folders in it, as path and
+/// text, sorted by path.
 fn licence_files(folder: &Path, named: Option<&str>) -> std::io::Result<Vec<(String, String)>> {
-    let is_one = |name: &str| {
-        let upper = name.to_ascii_uppercase();
-        // A source file may be named after a licence.
-        !upper.ends_with(".RS") && FILE_NAMES.iter().any(|start| upper.starts_with(start))
-    };
     let mut paths = BTreeMap::new();
-    for entry in std::fs::read_dir(folder)? {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !is_one(&name) {
-            continue;
-        }
-        if entry.path().is_dir() {
-            for inner in std::fs::read_dir(entry.path())? {
-                let inner = inner?;
-                if inner.path().is_file() {
-                    let inner_name = inner.file_name().to_string_lossy().into_owned();
-                    paths.insert(format!("{name}/{inner_name}"), inner.path());
-                }
-            }
-        } else {
-            paths.insert(name, entry.path());
-        }
-    }
+    find_files(folder, "", &mut paths)?;
     if let Some(named) = named {
         paths.insert(named.to_string(), folder.join(named));
     }
@@ -220,6 +287,36 @@ fn licence_files(folder: &Path, named: Option<&str>) -> std::io::Result<Vec<(Str
             Ok((name, String::from_utf8_lossy(&bytes).into_owned()))
         })
         .collect()
+}
+
+/// Adds the licence files under `folder` to `paths`; `under` is its path in the crate.
+fn find_files(
+    folder: &Path,
+    under: &str,
+    paths: &mut BTreeMap<String, PathBuf>,
+) -> std::io::Result<()> {
+    // All that lies in a folder of licences is one.
+    let of_licences = |name: &str| {
+        let upper = name.to_ascii_uppercase();
+        upper == "LICENSES" || upper == "LICENCES"
+    };
+    let all = under.split('/').any(of_licences);
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let upper = name.to_ascii_uppercase();
+        if entry.path().is_dir() {
+            if !NOT_BUILT.contains(&name.as_str()) {
+                find_files(&entry.path(), &format!("{under}{name}/"), paths)?;
+            }
+        // A source file may be named after a licence.
+        } else if all
+            || !upper.ends_with(".RS") && FILE_NAMES.iter().any(|start| upper.starts_with(start))
+        {
+            paths.insert(format!("{under}{name}"), entry.path());
+        }
+    }
+    Ok(())
 }
 
 /// Adds the notices and licences of the standard library from the toolchain's folder, and
@@ -339,26 +436,54 @@ mod tests {
     #[test]
     fn files_of_a_made_up_crate() {
         let folder = std::env::temp_dir().join(format!("xtask-licences-{}", std::process::id()));
-        std::fs::create_dir_all(folder.join("LICENSES")).unwrap();
+        for sub in ["LICENSES", "src/spin", "tests"] {
+            std::fs::create_dir_all(folder.join(sub)).unwrap();
+        }
         for (file, text) in [
             ("LICENSE-MIT", "Copyright (c) A\nsame words"),
             ("notice.txt", "Copyright (c) A same  words"),
             ("LICENSES/x.txt", "another"),
             ("README.md", "not one"),
             ("license.rs", "not one"),
+            ("src/spin/LICENSE", "another"),
+            ("tests/COPYRIGHT", "not built"),
         ] {
             std::fs::write(folder.join(file), text).unwrap();
         }
         let files = licence_files(&folder, None).unwrap();
         std::fs::remove_dir_all(&folder).unwrap();
         let names: Vec<&str> = files.iter().map(|f| f.0.as_str()).collect();
-        assert_eq!(names, ["LICENSE-MIT", "LICENSES/x.txt", "notice.txt"]);
+        assert_eq!(
+            names,
+            [
+                "LICENSE-MIT",
+                "LICENSES/x.txt",
+                "notice.txt",
+                "src/spin/LICENSE"
+            ]
+        );
         let mut texts = Texts::default();
         for (name, text) in files {
             texts.add(name, &text);
         }
         assert_eq!(texts.all.len(), 2);
         assert_eq!(texts.all[0].1, ["LICENSE-MIT", "notice.txt"]);
+    }
+
+    #[test]
+    fn choice_of_licence() {
+        assert_eq!(used_licence("MIT OR Apache-2.0"), Some("Apache-2.0"));
+        assert_eq!(used_licence("MIT/Apache-2.0"), Some("Apache-2.0"));
+        assert_eq!(used_licence("BSL-1.0"), Some("BSL-1.0"));
+        assert_eq!(used_licence("MIT"), None);
+        assert_eq!(used_licence("Apache-2.0 AND MIT"), None);
+        assert!(offers_without_gpl("Apache-2.0 OR GPL-2.0-only"));
+        assert!(!offers_without_gpl("GPL-2.0-only"));
+        assert!(!offers_without_gpl("MIT"));
+        assert!(plain_boost(
+            "Boost Software License - Version 1.0\n\nPermission"
+        ));
+        assert!(!plain_boost("Boost Software License\nCopyright (c) A"));
     }
 
     #[test]

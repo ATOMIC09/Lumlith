@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{TARGET, Workspace, licences, search, sysroot, zip};
+use crate::{TARGET, Workspace, licences, pe, search, sysroot, zip};
 
 /// The build folder of its own, under the workspace.
 const TARGET_DIR: &str = "target/dist";
@@ -35,7 +35,9 @@ pub fn run(workspace: &Workspace) -> Result<(), String> {
     let root = &workspace.root;
     build(root)?;
     let built = root.join(TARGET_DIR).join(TARGET).join("release");
-    search_files(&PROGRAMS.map(|p| built.join(p)))?;
+    let programs = PROGRAMS.map(|p| built.join(p));
+    search_files(&programs)?;
+    check_imports(&programs)?;
 
     let version = workspace.metadata["packages"]
         .as_array()
@@ -92,6 +94,8 @@ fn build(root: &Path) -> Result<(), String> {
         .iter()
         .map(|(from, to)| format!("--remap-path-prefix={}={to}", from.display()))
         .collect();
+    // The C runtime goes into the programs: a clean Windows may not have its DLLs.
+    flags.push("-Ctarget-feature=+crt-static".to_string());
     // The program names its debug file without the folder.
     flags.push("-Clink-arg=/PDBALTPATH:%_PDB%".to_string());
 
@@ -117,7 +121,27 @@ fn home() -> Result<PathBuf, String> {
         .ok_or_else(|| "no home folder is set".to_string())
 }
 
-/// Fails if a file holds the user's folder name or home path.
+/// Fails if a program needs a DLL of the C runtime.
+fn check_imports(programs: &[PathBuf]) -> Result<(), String> {
+    let mut found = false;
+    for program in programs {
+        let name = program.file_name().unwrap_or_default().to_string_lossy();
+        let bytes = std::fs::read(program).map_err(|e| format!("cannot read {name}: {e}"))?;
+        let dlls =
+            pe::imports(&bytes).ok_or_else(|| format!("cannot read the imports of {name}"))?;
+        println!("{name} imports: {}", dlls.join(", "));
+        for dll in dlls.iter().filter(|d| pe::of_the_c_runtime(d)) {
+            eprintln!("{name} still needs {dll}");
+            found = true;
+        }
+    }
+    if found {
+        return Err("the programs need the C runtime's DLLs".to_string());
+    }
+    Ok(())
+}
+
+/// Fails if a file holds a path with the user's folder name in it, or the home path.
 pub fn search_files(files: &[PathBuf]) -> Result<(), String> {
     let home = home()?;
     let user = home
@@ -128,7 +152,9 @@ pub fn search_files(files: &[PathBuf]) -> Result<(), String> {
     let home = home.to_string_lossy().into_owned();
     // What is searched is not printed: the output may be passed on.
     let needles = [
-        ("the user's folder name", user),
+        // The name alone may be a common word, so it counts only as a part of a path.
+        ("the folder name between backslashes", format!("\\{user}\\")),
+        ("the folder name between slashes", format!("/{user}/")),
         ("the home path", home.replace('/', "\\")),
         (
             "the home path with forward slashes",
