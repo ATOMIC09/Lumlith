@@ -19,6 +19,12 @@ fn every_step() {
 }
 
 #[test]
+fn a_right_click() {
+    let steps = parse("rclick 3 4").unwrap();
+    assert_eq!(steps, [(1, Step::RightClick(pos2(3.0, 4.0)))]);
+}
+
+#[test]
 fn folder_steps() {
     let text = "hover a b\nunhover\ndrop a | b\nfocus\nexpect Open in\nvisible";
     let steps: Vec<Step> = parse(text).unwrap().into_iter().map(|s| s.1).collect();

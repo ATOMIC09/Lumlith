@@ -37,6 +37,10 @@ impl IsoScreen {
                 Answer::Pointer(of, hit) => self.pointer = Some((of, hit)),
                 Answer::Middle(of, uv, hit) => self.middle = Some((of, uv, hit)),
                 Answer::Tops(tops) => self.count(&tops),
+                Answer::Menu(hit) => {
+                    let at = self.menu_at.take();
+                    self.clicked = at.zip(hit).map(|(at, hit)| (at, hit.block));
+                }
             }
         }
         if let (Some(view), Some(of)) = (&self.view, self.of) {

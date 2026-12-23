@@ -67,6 +67,9 @@ impl MapScreen {
             self.enter_iso();
         }
         self.iso.input(ui, areas.main, self.bounds);
+        if let Some((at, block)) = self.iso.take_click() {
+            self.block_menu(at, block);
+        }
         self.iso_column(ui, areas.side, drawn);
         self.iso.status(ui, areas, self.bounds, drawn);
         let ground = Ground {

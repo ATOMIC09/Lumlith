@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use eframe::egui::{self, Color32, Event, Key, Rect, Sense, TextureId, pos2, vec2};
+use eframe::egui::{self, Color32, Event, Key, Pos2, Rect, Sense, TextureId, pos2, vec2};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use project::{JobState, SceneBox, SceneCamera, Sun};
@@ -87,6 +87,14 @@ pub struct PreviewScreen {
     fields: OutputFields,
     /// Samples of a pixel per second the resting preview reached.
     rate: Option<f64>,
+    /// The block the camera turns around.
+    around: Option<[i32; 3]>,
+    /// The picks asked so far.
+    picks: u64,
+    /// The pick not yet answered and where the right click was.
+    asked: Option<(u64, Pos2)>,
+    /// A right click with its block, for the menu.
+    clicked: Option<(Pos2, [i32; 3])>,
 }
 
 impl PreviewScreen {
@@ -119,12 +127,31 @@ impl PreviewScreen {
             time: None,
             fields: OutputFields::default(),
             rate: None,
+            around: None,
+            picks: 0,
+            asked: None,
+            clicked: None,
         }
     }
 
     /// Sets how many samples the preview goes to.
     pub fn set_samples(&mut self, samples: u32) {
         self.goal = Some(samples);
+    }
+
+    /// Turns the camera around a block from now on, or looks around freely again.
+    pub fn turn_around(&mut self, block: Option<[i32; 3]>) {
+        self.around = block;
+    }
+
+    /// The block the camera turns around.
+    pub fn turning(&self) -> Option<[i32; 3]> {
+        self.around
+    }
+
+    /// The place and block of a right click answered since the last call.
+    pub fn take_click(&mut self) -> Option<(Pos2, [i32; 3])> {
+        self.clicked.take()
     }
 
     /// Whether a field of the column is being edited.
@@ -147,6 +174,8 @@ impl PreviewScreen {
         self.error = None;
         self.sent = None;
         self.held.clear();
+        self.asked = None;
+        self.clicked = None;
         self.speed_until = 0.0;
         self.dragged_at = f64::NEG_INFINITY;
         self.sun_at = f64::NEG_INFINITY;
@@ -206,6 +235,11 @@ impl PreviewScreen {
                     self.samples = samples;
                     self.finished = done.then_some(serial);
                 }
+                Ok(Message::Picked { job, id, picked }) if Arc::ptr_eq(&job, &self.job) => {
+                    if let Some((_, at)) = self.asked.take_if(|asked| asked.0 == id) {
+                        self.clicked = picked.map(|p| (at, p.block));
+                    }
+                }
                 Ok(Message::Failed { job, error }) if Arc::ptr_eq(&job, &self.job) => {
                     self.drop_picture();
                     self.error = Some(error);
@@ -218,6 +252,7 @@ impl PreviewScreen {
                     self.error = Some(STOPPED.to_string());
                     // The next box gets a new worker.
                     self.worker = None;
+                    self.asked = None;
                 }
             }
         }
@@ -254,6 +289,9 @@ impl PreviewScreen {
             self.error = None;
             self.speed = fly::FIRST_SPEED;
             self.rate = None;
+            self.around = None;
+            self.asked = None;
+            self.clicked = None;
         }
 
         // First, so that this frame's picture is asked for with the time under the pointer.
@@ -315,6 +353,7 @@ impl PreviewScreen {
             drawn,
         ) {
             settings.camera = None;
+            self.around = None;
             scene = settings.scene(&self.world.named, of.0, of.1);
             ctx.request_repaint();
         }
@@ -381,6 +420,7 @@ impl PreviewScreen {
                 speed: self.speed,
                 until: self.speed_until,
                 now,
+                around: self.around,
             };
             plate.paint(ui, picture, drawn);
         } else {
@@ -397,7 +437,26 @@ impl PreviewScreen {
             }
             ctx.request_repaint_after_secs(0.05);
         }
-        moving || self.shown.is_none() || self.finished != Some(self.serial)
+        moving || self.shown.is_none() || self.finished != Some(self.serial) || self.asked.is_some()
+    }
+
+    /// Asks which block the picture shows at the window's point `at`.
+    fn pick(&mut self, at: Pos2, ppp: f32) {
+        let [left, top, width, height] = self.rect;
+        let x = (at.x * ppp).floor() - left as f32;
+        let y = (at.y * ppp).floor() - top as f32;
+        let inside = x >= 0.0 && y >= 0.0 && x < width as f32 && y < height as f32;
+        let shown = self.shown.as_ref();
+        // A picture of another size is about to be replaced.
+        let current = shown.is_some_and(|s| s.size == [width, height]);
+        if let Some((worker, _)) = &self.worker
+            && inside
+            && current
+        {
+            self.picks += 1;
+            worker.pick(self.picks, [x as u32, y as u32]);
+            self.asked = Some((self.picks, at));
+        }
     }
 
     /// Takes the keys, drags and the wheel; returns whether the camera counts as moving.
@@ -422,13 +481,25 @@ impl PreviewScreen {
             ctx.memory_mut(|m| m.surrender_focus(held));
         }
 
-        // The press frame's movement is from wherever the pointer was before.
-        if (response.dragged() || response.drag_stopped()) && !response.drag_started() {
+        // Nothing turns while the press may still be a click. The press frame's movement is from
+        // wherever the pointer was before.
+        let decided = ctx.input(|i| {
+            let p = &i.pointer;
+            p.is_decidedly_dragging() || (p.any_released() && !p.any_click())
+        });
+        if (response.dragged() || response.drag_stopped()) && !response.drag_started() && decided {
             let by = look_hold::movement(&ctx);
             if by != egui::Vec2::ZERO {
-                fly::look(camera, [by.x, by.y]);
+                match self.around {
+                    Some(block) => fly::turn_around(camera, fly::middle(block), [by.x, by.y]),
+                    None => fly::look(camera, [by.x, by.y]),
+                }
                 self.dragged_at = now;
             }
+        }
+        let (clicked, at) = ctx.input(|i| (i.pointer.secondary_clicked(), i.pointer.latest_pos()));
+        if let Some(at) = at.filter(|_| clicked && response.contains_pointer()) {
+            self.pick(at, ctx.pixels_per_point());
         }
         // Held for as long as this is called each frame; a mere click is not a drag.
         let holding = response.dragged() && look_hold::keep(&ctx);
@@ -474,6 +545,7 @@ impl PreviewScreen {
         });
         let keys = shift || !self.held.is_empty();
         if keys {
+            self.around = None;
             ctx.data_mut(|d| d.insert_temp(flown(), true));
             let step = fly::travel(
                 &self.held,
@@ -491,8 +563,13 @@ impl PreviewScreen {
         if holding || pointer.is_some_and(|p| area.contains(p)) {
             let notches = ctx.input(|i| wheel_levels(&mut self.wheel, &i.events));
             if notches != 0 {
-                self.speed = fly::turn_speed(self.speed, notches);
-                self.speed_until = now + SPEED_SHOWN;
+                if let Some(block) = self.around {
+                    fly::approach(camera, fly::middle(block), notches);
+                    self.dragged_at = now;
+                } else {
+                    self.speed = fly::turn_speed(self.speed, notches);
+                    self.speed_until = now + SPEED_SHOWN;
+                }
                 ctx.request_repaint();
             }
         }

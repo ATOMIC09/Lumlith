@@ -33,6 +33,8 @@ impl MapScreen {
         if tab == self.tab {
             return;
         }
+        self.menu.close();
+        self.pending = None;
         // The map takes over the place of the view that is left.
         if self.tab == Tab::Iso {
             self.finish_fields();

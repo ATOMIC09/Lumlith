@@ -5,6 +5,7 @@ use eframe::egui::{self, Align, Color32, CursorIcon, Rect, Sense, pos2, vec2};
 
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
+use crate::menu::coordinates;
 use crate::{text, theme};
 
 /// How to move, until a movement key was pressed once.
@@ -17,7 +18,8 @@ pub fn flown() -> egui::Id {
     egui::Id::unique("flown")
 }
 
-/// The plate at the bottom middle of the picture: the speed after the wheel, or else how to move.
+/// The plate at the bottom middle of the picture: the block turned around, the speed after the
+/// wheel, or else how to move.
 pub struct Plate {
     /// Blocks per second.
     pub speed: f64,
@@ -25,12 +27,16 @@ pub struct Plate {
     pub until: f64,
     /// The time now.
     pub now: f64,
+    /// The block the camera turns around, which is said instead for as long as it does.
+    pub around: Option<[i32; 3]>,
 }
 
 impl Plate {
     /// Paints the plate on `picture`, if there is something to say.
     pub fn paint(&self, ui: &egui::Ui, picture: Rect, drawn: &mut Vec<String>) {
-        let words = if self.now < self.until {
+        let words = if let Some(block) = self.around {
+            format!("Turning around {}", coordinates(block))
+        } else if self.now < self.until {
             ui.ctx()
                 .request_repaint_after_secs((self.until - self.now) as f32 + 0.01);
             speed_text(self.speed)

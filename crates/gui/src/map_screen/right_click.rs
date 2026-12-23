@@ -1,0 +1,326 @@
+//! The right click: the menu's entries for a block, what they do, and the wait for the heights of
+//! a box made from a block.
+
+use eframe::egui::{self, Color32, Pos2, Rect};
+use map::{MapLevel, TileKey};
+use world::RegionPos;
+
+use super::{MapScreen, blocks};
+use crate::areas::{Areas, message};
+use crate::column;
+use crate::map_worker::MapOf;
+use crate::menu::{Action, Entry, coordinates};
+use crate::opened::Tab;
+use crate::render_box::{BlockRect, RenderBox};
+
+/// The side of the box "Open 3D here" makes, in blocks.
+const HERE: i32 = 256;
+/// Said while the heights of a new box are read.
+const LOADING: &str = "Loading the box";
+
+/// What "Open 3D here" does to the box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Here {
+    /// The box has the block's column already.
+    Stays,
+    /// There is no box yet: this one is made.
+    New(BlockRect),
+    /// The box goes there.
+    Moved(BlockRect),
+}
+
+/// What happens to the box `held` for a click on the column (x, z).
+fn here(held: Option<BlockRect>, [x, z]: [i32; 2]) -> Here {
+    // A box of this size with the block in its middle.
+    let around = |[width, depth]: [i32; 2]| {
+        let min = [x.saturating_sub(width / 2), z.saturating_sub(depth / 2)];
+        BlockRect {
+            min,
+            max: [min[0].saturating_add(width), min[1].saturating_add(depth)],
+        }
+    };
+    let Some(held) = held else {
+        return Here::New(around([HERE; 2]));
+    };
+    let inside = (held.min[0]..held.max[0]).contains(&x) && (held.min[1]..held.max[1]).contains(&z);
+    if inside {
+        Here::Stays
+    } else {
+        Here::Moved(around(held.size()))
+    }
+}
+
+/// The entry that copies a block's coordinates.
+fn copy(block: [i32; 3]) -> Entry {
+    Entry {
+        label: "Copy coordinates",
+        note: Some(coordinates(block)),
+        action: Action::Copy(block),
+    }
+}
+
+/// The entries for a block of the map or the isometric view, shown cut above `cut` in a
+/// dimension with the heights `range`, with the box at `held`.
+fn block_entries(
+    block: [i32; 3],
+    cut: Option<i32>,
+    (min, max): (i32, i32),
+    held: Option<BlockRect>,
+) -> Vec<Entry> {
+    let [x, y, z] = block;
+    let entry = |label, action| Entry {
+        label,
+        note: None,
+        action,
+    };
+    let open = match here(held, [x, z]) {
+        Here::Moved(_) => "Move box here and open 3D",
+        Here::Stays | Here::New(_) => "Open 3D here",
+    };
+    let mut entries = vec![entry(open, Action::OpenHere(block))];
+    // Only a cut that changes what is shown.
+    if (y < max).then_some(y) != cut {
+        entries.push(entry("Hide above this block", Action::Cut(y)));
+    }
+    if y > min {
+        entries.push(entry("Hide this block and above", Action::Cut(y - 1)));
+    }
+    entries.push(copy(block));
+    entries
+}
+
+/// The entries for a block of the 3D picture; `turning` while the camera turns around one.
+fn picture_entries(block: [i32; 3], turning: bool) -> Vec<Entry> {
+    let (label, action) = if turning {
+        ("Look around freely", Action::LookFree)
+    } else {
+        ("Turn around this block", Action::TurnAround(block))
+    };
+    let turn = Entry {
+        label,
+        note: None,
+        action,
+    };
+    vec![turn, copy(block)]
+}
+
+impl MapScreen {
+    /// Takes the menu's input out of a frame's, before anything sees it.
+    pub fn menu_filter(&mut self, raw: &mut egui::RawInput) {
+        self.menu.filter(raw);
+    }
+
+    /// Closes the menu without acting.
+    pub fn close_menu(&mut self) {
+        self.menu.close();
+    }
+
+    /// Draws the menu over the screen.
+    pub fn paint_menu(&mut self, ctx: &egui::Context, drawn: &mut Vec<String>) {
+        self.menu.paint(ctx, drawn);
+    }
+
+    /// The text the menu asked to have on the clipboard since the last call.
+    pub fn take_copy(&mut self) -> Option<String> {
+        self.copy.take()
+    }
+
+    /// Does what the menu's chosen entry says.
+    pub(super) fn act(&mut self, ctx: &egui::Context) {
+        let Some(action) = self.menu.take() else {
+            return;
+        };
+        match action {
+            Action::OpenHere(block) => self.open_here(block),
+            Action::Cut(y) => {
+                self.finish_fields();
+                self.apply_cut(y);
+            }
+            Action::Copy(block) => self.copy = Some(coordinates(block)),
+            Action::TurnAround(block) => self.preview.turn_around(Some(block)),
+            Action::LookFree => self.preview.turn_around(None),
+        }
+        ctx.request_repaint();
+    }
+
+    /// Opens the menu for a block of the map or the isometric view.
+    pub(super) fn block_menu(&mut self, at: Pos2, block: [i32; 3]) {
+        let held = self.boxes.get(self.of.dim).map(|b| b.area);
+        let range = column::range(self.of.dim);
+        self.menu
+            .open(at, block_entries(block, self.of.cut, range, held));
+    }
+
+    /// Opens the menu for a block of the 3D picture.
+    pub(super) fn picture_menu(&mut self, at: Pos2, block: [i32; 3]) {
+        let turning = self.preview.turning().is_some();
+        self.menu.open(at, picture_entries(block, turning));
+    }
+
+    /// Opens the menu for the top block of the map's column under the pointer, if it has one.
+    pub(super) fn map_click(&mut self, response: &egui::Response, now: f64) {
+        let ctx = &response.ctx;
+        let (clicked, pointer) = ctx.input(|i| {
+            let p = &i.pointer;
+            (p.secondary_clicked(), p.latest_pos())
+        });
+        let (true, Some(at), Some(view)) = (clicked, pointer, &self.view) else {
+            return;
+        };
+        if !response.contains_pointer() || self.boxes.holding() {
+            return;
+        }
+        let ppp = ctx.pixels_per_point();
+        let pixel = [at.x * ppp - self.corner[0], at.y * ppp - self.corner[1]];
+        let [x, z] = view.block_at(pixel, now);
+        let region = RegionPos {
+            x: x.div_euclid(512),
+            z: z.div_euclid(512),
+        };
+        let tops = self.tops.get(self.of, region);
+        if let Some(y) = tops.and_then(|t| column::top_at(&t.tops, [x, z])) {
+            self.block_menu(at, [x, y, z]);
+        }
+    }
+
+    /// Shows a block in 3D: in the box that has it, or in a box made or moved for it.
+    fn open_here(&mut self, [x, _, z]: [i32; 3]) {
+        self.finish_fields();
+        let held = self.boxes.get(self.of.dim).map(|b| b.area);
+        let area = match here(held, [x, z]) {
+            Here::Stays => None,
+            Here::New(area) | Here::Moved(area) => Some(area),
+        };
+        // First: leaving a tab gives up a box still being read.
+        self.go_to(Tab::Preview);
+        self.pending = area.map(RenderBox::new);
+    }
+
+    /// Gets the heights of the box being made. Once all its regions are read, the box takes
+    /// its place and this is true; until then the preview's loading state is drawn.
+    pub(super) fn read_heights(
+        &mut self,
+        ui: &mut egui::Ui,
+        areas: &Areas,
+        drawn: &mut Vec<String>,
+    ) -> bool {
+        let Some(mut held) = self.pending else {
+            return true;
+        };
+        let of = self.of;
+        let uncut = MapOf { cut: None, ..of };
+        // At one block a pixel a tile is a region.
+        let level = MapLevel::ALL[4];
+        let tops = &mut self.tops;
+        let chunks = &self.chunks;
+        let missing: Vec<TileKey> = TileKey::touching(level, blocks(held.area))
+            .into_iter()
+            .filter(|key| {
+                let region = RegionPos { x: key.x, z: key.z };
+                let exists = chunks
+                    .iter()
+                    .any(|c| c.x.div_euclid(32) == region.x && c.z.div_euclid(32) == region.z);
+                exists
+                    && tops
+                        .get(uncut, region)
+                        .or_else(|| tops.get(of, region))
+                        .is_none()
+            })
+            .collect();
+        if missing.is_empty() {
+            held.follow(of.cut, column::range(of.dim), |region| {
+                tops.get(uncut, region).or_else(|| tops.get(of, region))
+            });
+            self.boxes.set(of.dim, held);
+            // The camera of another place would not see this one.
+            self.settings.entry(of.dim).or_default().camera = None;
+            self.pending = None;
+            return true;
+        }
+        let request = (of, missing);
+        if self.sent.as_ref() != Some(&request) {
+            self.worker.want(request.0, request.1.clone(), self.steps);
+            self.sent = Some(request);
+        }
+        let area: Rect = areas.main;
+        ui.painter().rect_filled(area, 0.0, Color32::BLACK);
+        message(ui, area, LOADING, crate::theme::QUIET);
+        drawn.push(LOADING.to_string());
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render_box::MOST;
+
+    fn rect(x0: i32, z0: i32, x1: i32, z1: i32) -> BlockRect {
+        BlockRect {
+            min: [x0, z0],
+            max: [x1, z1],
+        }
+    }
+
+    #[test]
+    fn a_box_is_made_around_the_block() {
+        assert_eq!(here(None, [12, -3]), Here::New(rect(-116, -131, 140, 125)));
+    }
+
+    #[test]
+    fn a_box_stays_for_a_block_inside_and_moves_for_one_outside() {
+        let held = Some(rect(0, 0, 100, 60));
+        for inside in [[0, 0], [99, 59], [50, 30]] {
+            assert_eq!(here(held, inside), Here::Stays, "{inside:?}");
+        }
+        assert_eq!(here(held, [100, 30]), Here::Moved(rect(50, 0, 150, 60)));
+        assert_eq!(here(held, [-1, -1]), Here::Moved(rect(-51, -31, 49, 29)));
+    }
+
+    #[test]
+    fn the_largest_box_at_its_edges() {
+        let held = Some(rect(0, 0, MOST, MOST));
+        assert_eq!(here(held, [MOST - 1, 0]), Here::Stays);
+        let moved = rect(MOST / 2, -1024, MOST / 2 + MOST, 1024);
+        assert_eq!(here(held, [MOST, 0]), Here::Moved(moved));
+    }
+
+    fn labels(entries: &[Entry]) -> Vec<&str> {
+        entries.iter().map(|e| e.label).collect()
+    }
+
+    #[test]
+    fn only_entries_that_can_act() {
+        let range = (-64, 319);
+        let all = block_entries([12, 64, -3], None, range, None);
+        assert_eq!(
+            labels(&all),
+            [
+                "Open 3D here",
+                "Hide above this block",
+                "Hide this block and above",
+                "Copy coordinates"
+            ]
+        );
+        assert_eq!(all[2].action, Action::Cut(63));
+        assert_eq!(all[3].note.as_deref(), Some("12 64 -3"));
+        let held = Some(rect(100, 100, 110, 110));
+        let at_cut = block_entries([12, 64, -3], Some(64), range, held);
+        assert_eq!(
+            labels(&at_cut),
+            [
+                "Move box here and open 3D",
+                "Hide this block and above",
+                "Copy coordinates"
+            ]
+        );
+        let highest = block_entries([0, 319, 0], None, range, None);
+        assert!(!labels(&highest).contains(&"Hide above this block"));
+        let lowest = block_entries([0, -64, 0], None, range, None);
+        assert!(!labels(&lowest).contains(&"Hide this block and above"));
+        assert_eq!(
+            labels(&picture_entries([0; 3], true)),
+            ["Look around freely", "Copy coordinates"]
+        );
+    }
+}

@@ -457,6 +457,22 @@ impl App {
         changing
     }
 
+    /// Draws the right click's menu and puts what it copied on the clipboard. A script run
+    /// prints that instead: the machine's clipboard is not the script's.
+    fn menu(&mut self, ctx: &egui::Context) {
+        let Some(map) = &mut self.map else {
+            return;
+        };
+        map.paint_menu(ctx, &mut self.drawn);
+        match map.take_copy() {
+            Some(text) if self.script.is_some() => {
+                let _ = writeln!(std::io::stdout(), "copied: {text}");
+            }
+            Some(text) => ctx.copy_text(text),
+            None => {}
+        }
+    }
+
     /// Tells the queue whether the window is in use, so that it keeps its GPU steps short.
     fn tell_in_use(&mut self, ctx: &egui::Context) {
         let since = self.last_input.map(|at| at.elapsed());
@@ -548,6 +564,12 @@ impl eframe::App for App {
         self.keys.take(ctx, raw, ours);
         // After Tab is taken: the question's filter would drop it.
         self.close.filter(raw);
+        if let Some(map) = &mut self.map {
+            if self.close.asking() {
+                map.close_menu();
+            }
+            map.menu_filter(raw);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -575,6 +597,7 @@ impl eframe::App for App {
             || self.pictures.pending() > 0
             || self.scanner.busy()
             || self.screen.is_opening();
+        self.menu(&ctx);
         // Whatever took the preview off the screen, or the pointer's button up.
         look_hold::sweep(&ctx);
         if self.close.asking() {

@@ -31,6 +31,58 @@ pub fn look(camera: &mut SceneCamera, by: [f32; 2]) {
         (camera.pitch + f64::from(by[1]) * LOOK_DEGREES).clamp(-PITCH_LIMIT, PITCH_LIMIT);
 }
 
+/// The share of the distance to the block turned around that a notch of the wheel covers.
+const CLOSER: f64 = 0.1;
+/// The least distance the wheel brings the eye to that block, in blocks.
+const NEAREST: f64 = 1.0;
+
+/// The middle of a block.
+pub fn middle(block: [i32; 3]) -> [f64; 3] {
+    block.map(|c| f64::from(c) + 0.5)
+}
+
+/// The unit vectors to the right, to the top and ahead of a camera, as the picture has them.
+fn axes(camera: &SceneCamera) -> [[f64; 3]; 3] {
+    let (sy, cy) = camera.yaw.to_radians().sin_cos();
+    let (sp, cp) = camera.pitch.to_radians().sin_cos();
+    [
+        [-cy, 0.0, -sy],
+        [-sy * sp, cp, cy * sp],
+        [-sy * cp, -sp, cy * cp],
+    ]
+}
+
+/// Turns the camera around `point`: the angles change as when looking, and the eye moves so
+/// that the point keeps its place in the picture and its distance.
+pub fn turn_around(camera: &mut SceneCamera, point: [f64; 3], by: [f32; 2]) {
+    let to = [0, 1, 2].map(|k| point[k] - camera.eye[k]);
+    // How far the point is to the right, up and ahead.
+    let parts = axes(camera).map(|axis| (0..3).map(|k| to[k] * axis[k]).sum::<f64>());
+    look(camera, by);
+    let new = axes(camera);
+    camera.eye = [0, 1, 2].map(|k| point[k] - (0..3).map(|a| parts[a] * new[a][k]).sum::<f64>());
+}
+
+/// Moves the eye along the line to `point` for `notches` of the wheel; positive is nearer.
+pub fn approach(camera: &mut SceneCamera, point: [f64; 3], notches: i32) {
+    let from = [0, 1, 2].map(|k| camera.eye[k] - point[k]);
+    let distance = from.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if distance == 0.0 {
+        return;
+    }
+    let share = if notches > 0 {
+        1.0 - CLOSER
+    } else {
+        1.0 + CLOSER
+    };
+    let mut wanted = distance * share.powi(notches.abs());
+    if notches > 0 {
+        // An eye already nearer stays where it is.
+        wanted = wanted.max(NEAREST.min(distance));
+    }
+    camera.eye = [0, 1, 2].map(|k| point[k] + from[k] * wanted / distance);
+}
+
 /// How far the held keys move a camera that looks along `yaw` and `pitch` in `seconds` of a
 /// frame at `speed`. Shift goes down and Ctrl makes it faster.
 pub fn travel(
@@ -112,6 +164,69 @@ mod tests {
         let dot = |a: [f64; 3]| a[0] * ahead[0] + a[1] * ahead[1] + a[2] * ahead[2];
         assert!(dot(before.right()) > 0.0);
         assert!(dot(before.up()) < 0.0);
+    }
+
+    /// Where a point is in a picture of 1920 x 1080 of the scene's camera, and its distance.
+    fn seen(scene: &SceneFile, point: [f64; 3]) -> ([f64; 2], f64) {
+        let mut camera = scene.camera();
+        (camera.width, camera.height) = (1920, 1080);
+        let to = [0, 1, 2].map(|k| point[k] - camera.eye[k]);
+        let dot = |a: [f64; 3]| a[0] * to[0] + a[1] * to[1] + a[2] * to[2];
+        let ahead = dot(camera.forward());
+        let half = (camera.fov.to_radians() / 2.0).tan();
+        let (tx, ty) = if camera.horizontal_fov {
+            (half, half * 1080.0 / 1920.0)
+        } else {
+            (half * 1920.0 / 1080.0, half)
+        };
+        let x = (dot(camera.right()) / ahead / tx + 1.0) * 960.0;
+        let y = (1.0 - dot(camera.up()) / ahead / ty) * 540.0;
+        ([x, y], length(to))
+    }
+
+    #[test]
+    fn a_turned_around_block_keeps_its_place_and_distance() {
+        let point = middle([20, 30, -4]);
+        let mut scene = scene(40.0, 25.0);
+        scene.camera.eye = [-3.0, 55.0, -30.0];
+        let (place, distance) = seen(&scene, point);
+        for by in [
+            [200.0, 0.0],
+            [0.0, 120.0],
+            [-333.0, -77.0],
+            [50.0, 9000.0],
+            [0.0, -9000.0],
+        ] {
+            let mut looked = scene.camera;
+            look(&mut looked, by);
+            turn_around(&mut scene.camera, point, by);
+            // The angles change as when looking, limits and all.
+            assert_eq!(
+                (scene.camera.yaw, scene.camera.pitch),
+                (looked.yaw, looked.pitch)
+            );
+            let (now, far) = seen(&scene, point);
+            assert!((now[0] - place[0]).abs() < 0.01, "{now:?} {place:?}");
+            assert!((now[1] - place[1]).abs() < 0.01, "{now:?} {place:?}");
+            assert!((far - distance).abs() < 1e-9);
+        }
+        assert_eq!(scene.camera.pitch, -89.0);
+    }
+
+    #[test]
+    fn the_wheel_nears_the_block_by_tenths() {
+        let point = [0.0, 0.0, 0.0];
+        let mut camera = scene(0.0, 0.0).camera;
+        camera.eye = [0.0, 0.0, -100.0];
+        approach(&mut camera, point, 1);
+        assert!(near(camera.eye, [0.0, 0.0, -90.0]));
+        approach(&mut camera, point, -2);
+        assert!(near(camera.eye, [0.0, 0.0, -108.9]));
+        approach(&mut camera, point, 1000);
+        assert!(near(camera.eye, [0.0, 0.0, -1.0]));
+        camera.eye = [0.0, 0.5, 0.0];
+        approach(&mut camera, point, 1);
+        assert!(near(camera.eye, [0.0, 0.5, 0.0]));
     }
 
     #[test]

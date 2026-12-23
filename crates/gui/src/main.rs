@@ -22,6 +22,7 @@ mod look_hold;
 mod map_layers;
 mod map_screen;
 mod map_worker;
+mod menu;
 mod number_field;
 mod open_file;
 mod opened;

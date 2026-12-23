@@ -16,6 +16,8 @@ pub struct Preview {
     biome: Option<String>,
     aimed: bool,
     view: View,
+    /// Built by the first pick.
+    pick: Option<gpu::PickPass>,
 }
 
 /// The image of one size and what was last set for it.
@@ -103,6 +105,7 @@ impl Preview {
             biome: scene.biome.clone(),
             aimed,
             view,
+            pick: None,
         }))
     }
 
@@ -170,6 +173,16 @@ impl Preview {
         self.view
             .image
             .draw_path(&self.view.session)
+            .map_err(Error::Other)
+    }
+
+    /// The block seen at `pixel` of the present view and its distance; `None` for the sky.
+    pub fn pick(&mut self, pixel: [u32; 2]) -> Result<Option<gpu::Picked>, Error> {
+        let pass = match &mut self.pick {
+            Some(pass) => pass,
+            empty => empty.insert(gpu::PickPass::new(&self.scene).map_err(Error::Other)?),
+        };
+        pass.pick(&self.scene, &self.view.camera, pixel)
             .map_err(Error::Other)
     }
 

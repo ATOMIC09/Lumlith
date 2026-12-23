@@ -54,6 +54,15 @@ pub enum Message {
         /// What to tell.
         error: String,
     },
+    /// The answer to a pick.
+    Picked {
+        /// The job of the box.
+        job: Arc<JobState>,
+        /// The number of the pick.
+        id: u64,
+        /// What the pixel shows; `None` for the sky.
+        picked: Option<gpu::Picked>,
+    },
 }
 
 /// Takes the present picture, scaled down.
@@ -72,6 +81,8 @@ struct Request {
     next: Option<Order>,
     /// Who waits for the present picture.
     snapshots: Vec<Snapshot>,
+    /// The newest pick not yet answered: its number and pixel.
+    pick: Option<(u64, [u32; 2])>,
     /// The preview is not on screen.
     resting: bool,
     stop: bool,
@@ -88,6 +99,7 @@ enum Next {
     Stop,
     Snapshot(Vec<Snapshot>),
     New(Box<Order>),
+    Pick(u64, [u32; 2]),
     /// More samples for the order in hand.
     More,
 }
@@ -111,6 +123,10 @@ impl Shared {
             }
             if let Some(order) = request.next.take() {
                 return Next::New(Box::new(order));
+            }
+            // After a new order, so that it asks about that view; before more samples.
+            if let Some((id, pixel)) = request.pick.take() {
+                return Next::Pick(id, pixel);
             }
             if busy && !request.resting {
                 return Next::More;
@@ -160,6 +176,11 @@ impl PreviewWorker {
         });
     }
 
+    /// Asks what a pixel of the picture shows; only the newest question counts.
+    pub fn pick(&self, id: u64, pixel: [u32; 2]) {
+        self.shared.change(|r| r.pick = Some((id, pixel)));
+    }
+
     /// Hands the present picture to `take`, on the worker's thread.
     pub fn snapshot(&self, take: Snapshot) {
         self.shared.change(|r| r.snapshots.push(take));
@@ -169,6 +190,7 @@ impl PreviewWorker {
     pub fn rest(&self) {
         self.shared.change(|r| {
             r.next = None;
+            r.pick = None;
             r.resting = true;
         });
     }
@@ -339,6 +361,19 @@ fn work(
                 true
             }
             Next::More => false,
+            Next::Pick(id, pixel) => {
+                if let Some(order) = &order {
+                    // A pick that fails opens no menu; drawing says what is wrong.
+                    let preview = drawer.preview.as_mut();
+                    let picked = preview.and_then(|p| p.pick(pixel).ok().flatten());
+                    let job = Arc::clone(&order.job);
+                    if send.send(Message::Picked { job, id, picked }).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
+                }
+                continue;
+            }
         };
         let Some(order) = &order else {
             continue;

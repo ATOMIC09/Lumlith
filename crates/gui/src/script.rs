@@ -43,6 +43,8 @@ pub enum Step {
     Move(Pos2),
     /// Clicks at a place.
     Click(Pos2),
+    /// Clicks there with the right button.
+    RightClick(Pos2),
     /// Turns the wheel; positive moves down the page.
     Scroll(f32),
     /// Drags with a button from one place to another in this many moves.
@@ -166,6 +168,7 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "wait" if rest.is_empty() => Some(Step::Wait),
         "move" => pair().map(|(x, y)| Step::Move(pos2(x, y))),
         "click" => pair().map(|(x, y)| Step::Click(pos2(x, y))),
+        "rclick" => pair().map(|(x, y)| Step::RightClick(pos2(x, y))),
         "scroll" => match numbers()?[..] {
             [points] => Some(Step::Scroll(points)),
             _ => None,
@@ -351,6 +354,14 @@ fn inputs(step: &Step) -> VecDeque<Input> {
                 button_event(*pos, PointerButton::Primary, true),
             ]),
             events(vec![button_event(*pos, PointerButton::Primary, false)]),
+        ]
+        .into(),
+        Step::RightClick(pos) => [
+            events(vec![
+                Event::PointerMoved(*pos),
+                button_event(*pos, PointerButton::Secondary, true),
+            ]),
+            events(vec![button_event(*pos, PointerButton::Secondary, false)]),
         ]
         .into(),
         Step::Scroll(points) => [events(vec![wheel(MouseWheelUnit::Point, -points)])].into(),
