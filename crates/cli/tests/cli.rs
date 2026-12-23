@@ -21,7 +21,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--side <yaw>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--side <yaw>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--top <y>] [--ceiling <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--no-clean] [--top <y>] [--ceiling <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -153,6 +153,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         iso: the same for the isometric view; --budget is the graphics memory in MB
                         (default 1536), --pan moves the view by that many pixels ten times, --compare
                         draws each tile again with all regions loaded and counts the pixels that differ
+  --no-clean            iso --tiles, with --samples: leave the noise in the tiles (the noise filter is on
+                        otherwise, and off with --compare)
   --gpu                 render: draw on the GPU; --mode albedo with --samples 1 (column tints and see-through
                         surfaces as on the CPU), prints gpu_upload_ms, gpu_render_ms and the checksum;
                         --mode path with all its options (aimed emitter rays as on the CPU unless --no-aim), finished on the CPU, prints

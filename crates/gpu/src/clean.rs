@@ -4,19 +4,11 @@
 
 use std::time::Instant;
 
-use crate::albedo::{GpuScene, build_entry_pipeline, limit_error};
+use crate::albedo::{build_entry_pipeline, limit_error};
 use crate::path::{LightParams, light_params};
-use crate::scene::shader_source;
+use crate::scene::Traceable;
 use crate::session::PathSession;
 
-/// The guides shader of one box.
-const GUIDES_WGSL: &str = shader_source!(
-    "box_scene.wgsl",
-    "light.wgsl",
-    "even.wgsl",
-    "path.wgsl",
-    "guides.wgsl"
-);
 /// The filter's passes.
 const CLEAN_WGSL: &str = include_str!("shaders/clean.wgsl");
 
@@ -29,7 +21,7 @@ const GUIDE_ROWS: u32 = 128;
 /// Bytes per window pixel of the guides and of a pixel between the passes.
 const GUIDE_BYTES: u64 = 32;
 const PIXEL_BYTES: u64 = 32;
-/// The distances between neighbours of the five rounds.
+/// The distances between neighbours of the rounds.
 const STEPS: [u32; 5] = [1, 2, 4, 8, 16];
 
 /// The uniform of a pass; matches `CleanU` in `clean.wgsl`.
@@ -44,7 +36,8 @@ struct CleanParams {
     step: u32,
     first: u32,
     end: u32,
-    pad: [u32; 3],
+    spread: u32,
+    pad: [u32; 2],
 }
 
 /// The milliseconds the last cleaning took.
@@ -99,26 +92,27 @@ impl Passes {
 
 /// The pipelines of the noise filter for one scene, built once.
 #[derive(Clone)]
-pub(crate) struct CleanPipelines {
+pub struct CleanPipelines {
     guides: wgpu::ComputePipeline,
     passes: Passes,
 }
 
 /// The pipelines of `scene`, built if they are not yet.
-fn pipelines(scene: &GpuScene) -> Result<CleanPipelines, String> {
-    if let Some(built) = scene.clean_pipelines.get() {
+fn pipelines(scene: &impl Traceable) -> Result<CleanPipelines, String> {
+    let bound = scene.bound();
+    if let Some(built) = bound.clean.get() {
         return Ok(built.clone());
     }
     let guides = build_entry_pipeline(
-        &scene.device,
+        bound.device,
         "guides",
-        GUIDES_WGSL,
+        bound.guides,
         "guides_main",
-        scene.page_shift,
+        bound.page_shift,
     )?;
-    let passes = Passes::new(&scene.device)?;
+    let passes = Passes::new(bound.device)?;
     let built = CleanPipelines { guides, passes };
-    Ok(scene.clean_pipelines.get_or_init(|| built).clone())
+    Ok(bound.clean.get_or_init(|| built).clone())
 }
 
 /// The passes of `clean.wgsl` and their buffers for windows of at most `window` rows.
@@ -136,6 +130,8 @@ struct Filter {
     /// The image rows a window writes, but for the last.
     band: u32,
     window: u32,
+    /// The rounds of the filter, 3 to 5.
+    rounds: usize,
 }
 
 /// The rows of the picture one window writes and reads.
@@ -230,6 +226,7 @@ impl Filter {
             height,
             band,
             window,
+            rounds: STEPS.len(),
         })
     }
 
@@ -253,7 +250,8 @@ impl Filter {
                 step,
                 first: window.first - window.top,
                 end: window.end - window.top,
-                pad: [0; 3],
+                spread: STEPS[self.rounds - 3],
+                pad: [0; 2],
             };
             self.queue
                 .write_buffer(buffer, 0, bytemuck::bytes_of(&params));
@@ -297,7 +295,7 @@ impl Filter {
         let around = |params, from, to| [(0, camera), (1, params), (4, guides), (5, from), (6, to)];
         pass(&passes.dots, &around(first, a, b), window.rows);
         pass(&passes.pool, &around(first, b, a), window.rows);
-        for (i, params) in self.params.iter().enumerate() {
+        for (i, params) in self.params.iter().take(self.rounds).enumerate() {
             let (from, to) = if i % 2 == 0 { (a, b) } else { (b, a) };
             pass(&passes.round, &around(params, from, to), window.rows);
         }
@@ -308,7 +306,7 @@ impl Filter {
                 (1, first),
                 (2, sums),
                 (4, guides),
-                (5, b),
+                (5, if self.rounds % 2 == 1 { b } else { a }),
                 (7, &self.out),
             ],
             window.end - window.first,
@@ -342,7 +340,7 @@ impl Filter {
     }
 }
 
-/// The noise filter for path sessions of one size on one box: its guides, buffers and result.
+/// The noise filter for path sessions of one size on one scene: its guides, buffers and result.
 pub struct Cleaner {
     filter: Filter,
     guides: wgpu::ComputePipeline,
@@ -353,10 +351,11 @@ pub struct Cleaner {
 
 impl Cleaner {
     /// A filter for pictures of `size` of `scene`.
-    pub fn new(scene: &GpuScene, size: [u32; 2]) -> Result<Cleaner, String> {
+    pub fn new(scene: &impl Traceable, size: [u32; 2]) -> Result<Cleaner, String> {
         let CleanPipelines { guides, passes } = pipelines(scene)?;
-        let filter = Filter::new(&scene.device, &scene.queue, passes, size, WINDOW_PIXELS)?;
-        let light = scene.device.create_buffer(&wgpu::BufferDescriptor {
+        let bound = scene.bound();
+        let filter = Filter::new(bound.device, bound.queue, passes, size, WINDOW_PIXELS)?;
+        let light = bound.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("guides light"),
             size: size_of::<LightParams>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -370,9 +369,24 @@ impl Cleaner {
         })
     }
 
+    /// Smooths in `rounds` rounds, 3 to 5 (the usual), which reach 14, 30 or 62 pixels.
+    pub fn set_rounds(&mut self, rounds: usize) {
+        self.filter.rounds = rounds.clamp(3, STEPS.len());
+    }
+
+    /// The bytes of the filter's buffers on the card.
+    pub fn card_bytes(&self) -> u64 {
+        let [a, b] = &self.filter.pixels;
+        self.filter.guides.size() + a.size() + b.size() + self.filter.out.size()
+    }
+
     /// Cleans what `session`, a session on `scene`, has now. In the middle of a pass each row has
     /// the samples it got; rows without a sample are not to be shown.
-    pub fn run(&mut self, scene: &GpuScene, session: &PathSession) -> Result<CleanTimes, String> {
+    pub fn run(
+        &mut self,
+        scene: &impl Traceable,
+        session: &PathSession,
+    ) -> Result<CleanTimes, String> {
         let [width, height] = [self.filter.width, self.filter.height];
         if session.size() != [width, height] {
             return Err("the session's image has another size".to_string());
@@ -413,24 +427,25 @@ impl Cleaner {
     /// The guides of the rows of `window`.
     fn draw_guides(
         &self,
-        scene: &GpuScene,
+        scene: &impl Traceable,
         session: &PathSession,
         window: Window,
     ) -> Result<(), String> {
         debug_assert!(window.rows <= self.filter.window);
         let device = &self.filter.device;
         let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+        let bound = scene.bound();
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("guides"),
             layout: &self.guides.get_bind_group_layout(0),
             entries: &[
                 entry(0, session.camera_buffer().as_entire_binding()),
-                entry(1, scene.words.as_entire_binding()),
-                entry(2, scene.pages[0].as_entire_binding()),
-                entry(3, scene.pages[1].as_entire_binding()),
-                entry(4, scene.pages[2].as_entire_binding()),
-                entry(5, scene.pages[3].as_entire_binding()),
-                entry(6, wgpu::BindingResource::TextureView(&scene.atlas)),
+                entry(1, bound.words.as_entire_binding()),
+                entry(2, bound.pages[0].as_entire_binding()),
+                entry(3, bound.pages[1].as_entire_binding()),
+                entry(4, bound.pages[2].as_entire_binding()),
+                entry(5, bound.pages[3].as_entire_binding()),
+                entry(6, wgpu::BindingResource::TextureView(bound.atlas)),
                 entry(9, self.light.as_entire_binding()),
                 entry(10, self.filter.guides.as_entire_binding()),
             ],
@@ -443,7 +458,7 @@ impl Cleaner {
                 session.seed(),
                 (window.top, window.rows),
                 false,
-                scene.sky_at,
+                bound.sky_at,
             )?;
             params.row0 = row;
             self.filter

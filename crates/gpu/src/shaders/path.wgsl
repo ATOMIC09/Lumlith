@@ -19,6 +19,16 @@ const TAU: f32 = 6.283185307179586;
 var<private> g_sample: u32;
 var<private> g_even_seed: u32;
 
+// The number that the noise of the pixel `gid` follows: `index`, its index in the image, or in a
+// part of a larger picture one of its place there.
+fn noise_index(index: u32, gid: vec2<u32>) -> u32 {
+    if cam.placed == 0u {
+        return index;
+    }
+    let at = vec2<u32>(vec2<i32>(cam.place_x, cam.place_y) + vec2<i32>(gid));
+    return at.y * 0x9e3779b9u + at.x;
+}
+
 // The seed of the even numbers of the pixel `index`: a function of the seed of the render too.
 fn pixel_seed(index: u32) -> u32 {
     let h = hash32(hash32(light.seed_lo ^ 0x6a09e667u) ^ light.seed_hi);
@@ -661,14 +671,15 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     init_aim();
     g_want_linear = true;
     let index = gid.y * cam.size.x + gid.x;
-    g_even_seed = pixel_seed(index);
+    let noise = noise_index(index, gid);
+    g_even_seed = pixel_seed(noise);
     var sum = vec3<f32>(sums[index * 3u], sums[index * 3u + 1u], sums[index * 3u + 2u]);
     // For the noise filter: the sum of the squared luminances of the samples, behind the flags.
     let m = cam.size.x * cam.size.y + index;
     var squares = bitcast<f32>(flags[m]);
     // Ends: `s` counts up to `light.s1`, fixed for the dispatch.
     for (var s = light.s0; s < light.s1; s++) {
-        let key = make_key(index, s);
+        let key = make_key(noise, s);
         g_sample = s;
         var px = f32(gid.x) + 0.5;
         var py = f32(gid.y) + 0.5;

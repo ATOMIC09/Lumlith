@@ -20,8 +20,10 @@ pub struct CameraParams {
     pub size: [u32; 2],
     /// 1 for parallel rays, else 0.
     pub ortho: u32,
-    /// Padding to 96 bytes.
-    pub pad: [u32; 3],
+    /// The place of the image's first pixel in a larger picture, see [`CameraParams::placed_at`].
+    pub place: [i32; 2],
+    /// 1 when the noise of a pixel follows its place in that picture, else 0.
+    pub placed: u32,
 }
 
 impl CameraParams {
@@ -54,7 +56,19 @@ impl CameraParams {
             step: [(2.0 * extent[0] / w) as f32, (2.0 * extent[1] / h) as f32],
             size: [camera.width, camera.height],
             ortho,
-            pad: [0; 3],
+            place: [0; 2],
+            placed: 0,
+        }
+    }
+
+    /// The camera of a part of a larger picture whose first pixel lies at `place` there: the noise
+    /// of a pixel then follows its place in that picture, so that parts that overlap, drawn with
+    /// one seed, have the same noise there.
+    pub fn placed_at(self, place: [i32; 2]) -> CameraParams {
+        CameraParams {
+            place,
+            placed: 1,
+            ..self
         }
     }
 }

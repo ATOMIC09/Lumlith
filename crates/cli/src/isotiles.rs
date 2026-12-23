@@ -35,6 +35,8 @@ pub struct Tiled {
     pub top: Option<i32>,
     /// The highest block rays meet, drawn from the regions of the uncut world.
     pub ceiling: Option<i32>,
+    /// Leave the noise in the tiles of path samples.
+    pub no_clean: bool,
 }
 
 /// The image on the plane: its left and top edge in pixels, and its size.
@@ -258,6 +260,8 @@ pub fn run(
         sun_turn: request.sun_turn,
         flat: request.flat,
         samples: request.samples,
+        // The check compares with unfiltered pictures.
+        clean: !(tiled.no_clean || tiled.compare),
         cache_dir: request.cache_dir.clone(),
         budget: tiled.budget_mb.map_or(ISO_BUDGET, |m| m << 20),
         threads: request.threads,
@@ -429,7 +433,11 @@ fn compare(
     let all = isoscan::positions(job.source, job.dim, None)?;
     let near: Vec<RegionPos> = all
         .iter()
-        .filter(|r| wanted.iter().any(|&k| plane.shows(k, **r, min_y, max_y)))
+        .filter(|r| {
+            wanted
+                .iter()
+                .any(|&k| plane.shows(k, 0.0, **r, min_y, max_y))
+        })
         .copied()
         .collect();
     let at: Vec<RegionPos> = all

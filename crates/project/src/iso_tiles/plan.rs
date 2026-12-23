@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use map::TileKey;
+use map::{TILE_PIXELS, TileKey};
 use world::RegionPos;
 
 use super::{FIRST_SAMPLES, IsoTiles, KEPT, Need, State};
@@ -109,6 +109,7 @@ impl IsoTiles {
         let shadow = shadow_reach(self.light().sun, roof);
         let mut needs = Vec::new();
         let room = self.room_for_sums();
+        let margin = f64::from(self.margin()) / TILE_PIXELS as f64;
         for &key in leaves {
             let Some(e) = self.entries.get(&key) else {
                 continue;
@@ -127,10 +128,12 @@ impl IsoTiles {
                 let known = self.scene.known.get(r);
                 known.map_or(max_y, |k| k.top).min(roof)
             };
+            // The filter's margin shows blocks of the tiles around.
+            let pad = margin * f64::from(key.level.tile_blocks());
             let view: Vec<RegionPos> = self
                 .existing
                 .iter()
-                .filter(|&&r| self.plane.shows(key, r, min_y, top(&r)))
+                .filter(|&&r| self.plane.shows(key, pad, r, min_y, top(&r)))
                 .copied()
                 .collect();
             let high = view.iter().map(top).max().unwrap_or(min_y);
@@ -141,7 +144,7 @@ impl IsoTiles {
                     !view.is_empty()
                         // Flat light has no shadows, lamps or bounced light.
                         && (view.contains(&r)
-                            || !self.flat && self.plane.lights(key, r, (min_y, high), shadow))
+                            || !self.flat && self.plane.lights(key, pad, r, (min_y, high), shadow))
                 })
                 .copied()
                 .collect();

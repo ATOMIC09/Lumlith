@@ -431,6 +431,7 @@ fn work(
             sun_turn: of.turn,
             flat: of.flat,
             samples: of.samples,
+            clean: true,
             cache_dir: cache_dir.clone(),
             budget: ISO_BUDGET,
             threads: Some(threads),

@@ -52,7 +52,9 @@ struct ViewParams {
     split: u32,
     above: f32,
     below: f32,
-    pad: [u32; 3],
+    /// The rows and columns of the sums left out on each side.
+    skip: u32,
+    pad: [u32; 2],
 }
 
 /// The pipelines of [`ViewImage`] of a scene, built if they are not yet.
@@ -284,7 +286,8 @@ impl ViewImage {
             split,
             above,
             below,
-            pad: [0; 3],
+            skip: 0,
+            pad: [0; 2],
         };
         self.queue
             .write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
@@ -337,6 +340,42 @@ impl ViewImage {
         cleaner: &Cleaner,
     ) -> Result<f64, String> {
         self.draw_session(session, cleaner.output())
+    }
+
+    /// [`ViewImage::draw_cleaned`] without a margin of `margin` pixels on each side, for a session
+    /// and cleaner that much larger than the image; only between the passes of the session.
+    pub fn draw_cleaned_part(
+        &mut self,
+        session: &PathSession,
+        cleaner: &Cleaner,
+        margin: u32,
+    ) -> Result<f64, String> {
+        self.check_size(
+            "session",
+            session.size().map(|s| s.saturating_sub(2 * margin)),
+        )?;
+        let (path, done) = (session.settings(), session.samples());
+        if done == 0 || session.next_row() != 0 {
+            return Err("the session has no whole pass to show".to_string());
+        }
+        if !path.exposure.is_finite() {
+            return Err("the exposure must be finite".to_string());
+        }
+        self.write_steps(path.tone);
+        let factor = trace::sample_scale(path.exposure.exp2(), done);
+        let params = ViewParams {
+            size: self.size,
+            split: 0,
+            above: factor,
+            below: factor,
+            skip: margin,
+            pad: [0; 2],
+        };
+        self.queue
+            .write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        self.finish_sums(&mut encoder, cleaner.output(), self.size[1]);
+        submit_and_wait(&self.device, &self.queue, encoder)
     }
 
     fn draw_session(&mut self, session: &PathSession, sums: &wgpu::Buffer) -> Result<f64, String> {

@@ -11,6 +11,10 @@ struct CameraU {
     step: vec2<f32>,
     size: vec2<u32>,
     ortho: u32,
+    // For a part of a larger picture: the place of its first pixel there, and 1 in `placed`.
+    place_x: i32,
+    place_y: i32,
+    placed: u32,
 }
 
 // The numbers of the seen sky, see `SeenSky` in sky.rs.

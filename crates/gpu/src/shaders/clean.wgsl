@@ -27,6 +27,8 @@ struct CleanU {
     // The window rows `finish` writes.
     first: u32,
     end: u32,
+    // The widest round whose own change is spread again: two rounds come after it.
+    spread: u32,
 }
 
 // A pixel between the passes: the light without texture and the variance of its luminance (below
@@ -285,7 +287,7 @@ fn smooth_round(@builtin(global_invocation_id) id: vec3<u32>) {
         result.cut = vec4<f32>(cut / near, 0.0);
         // What this round took from or gave to the pixel goes into the spread too, so that the
         // mean light stays; not of the widest rounds, whose changes would not be spread again.
-        if clean.step <= 4u {
+        if clean.step <= clean.spread {
             result.cut += vec4<f32>(px.light.xyz - result.light.xyz, 0.0);
         }
     }

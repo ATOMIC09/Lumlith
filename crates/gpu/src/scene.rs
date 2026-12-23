@@ -33,6 +33,11 @@ pub(crate) mod private {
         pub aims: bool,
         /// The word of `words` where the sky's pictures begin; 0 without them.
         pub sky_at: u32,
+        /// Where the noise filter's pipelines are kept once built, the source of the guides
+        /// shader of this scene, and the page size it is built for.
+        pub clean: &'a std::sync::OnceLock<crate::clean::CleanPipelines>,
+        pub guides: &'static str,
+        pub page_shift: u32,
         /// Where the pipelines of [`crate::ViewImage`] are kept once built.
         pub view: &'a std::sync::OnceLock<crate::view_image::ViewPipelines>,
     }

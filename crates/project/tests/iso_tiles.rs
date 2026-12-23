@@ -67,6 +67,7 @@ fn settings(samples: u32) -> IsoSettings {
         yaw: 45.0,
         light: trace::PathSettings::default(),
         samples,
+        clean: true,
         cache_dir: None,
         sun_turn: 0,
         flat: false,

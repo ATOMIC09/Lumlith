@@ -16,6 +16,14 @@ use crate::scene::{Traceable, private, shader_source};
 const ALBEDO_WGSL: &str = shader_source!("box_scene.wgsl", "albedo.wgsl");
 /// The quick light shader of one box.
 const QUICK_WGSL: &str = shader_source!("box_scene.wgsl", "light.wgsl", "quick.wgsl");
+/// The guides shader of one box, for the noise filter.
+const GUIDES_WGSL: &str = shader_source!(
+    "box_scene.wgsl",
+    "light.wgsl",
+    "even.wgsl",
+    "path.wgsl",
+    "guides.wgsl"
+);
 
 /// The tables of a tracer on the GPU, and the pipeline that draws them.
 pub struct GpuScene {
@@ -478,6 +486,9 @@ impl private::Sealed for GpuScene {
             aims: self.aims(),
             sky_at: self.sky_at,
             view: &self.view_pipelines,
+            clean: &self.clean_pipelines,
+            guides: GUIDES_WGSL,
+            page_shift: self.page_shift,
         }
     }
 

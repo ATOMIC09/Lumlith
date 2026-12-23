@@ -29,8 +29,8 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     init_tables();
     g_want_linear = true;
-    let index = gid.y * cam.size.x + gid.x;
-    g_even_seed = pixel_seed(index);
+    let noise = noise_index(gid.y * cam.size.x + gid.x, gid);
+    g_even_seed = pixel_seed(noise);
     var own = vec3<f32>(0.0);
     var albedo = vec3<f32>(0.0);
     var normal = vec3<f32>(0.0);
@@ -39,7 +39,7 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
     var through = false;
     // Ends: `s` counts up to `GUIDE_RAYS`.
     for (var s = 0u; s < GUIDE_RAYS; s++) {
-        let key = make_key(index, s);
+        let key = make_key(noise, s);
         var at = vec2<f32>(gid) + vec2<f32>(0.5);
         if s != 0u {
             at = vec2<f32>(gid) + even_point(s, hash32(g_even_seed + hash32((0xffffu << 8u) | 255u)));

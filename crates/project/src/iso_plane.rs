@@ -80,13 +80,20 @@ impl IsoPlane {
 
     /// The camera of a tile, its rays starting at height `y`.
     pub fn tile_camera(&self, key: TileKey, y: f64) -> Camera {
+        self.padded_camera(key, y, 0)
+    }
+
+    /// [`IsoPlane::tile_camera`] with `margin` more pixels on each side, those of the tiles around.
+    pub fn padded_camera(&self, key: TileKey, y: f64, margin: u32) -> Camera {
         let side = f64::from(key.level.tile_blocks());
         let centre = [
             (f64::from(key.x) + 0.5) * side,
             (f64::from(key.z) + 0.5) * side,
         ];
-        let pixels = TILE_PIXELS as u32;
-        let mut c = camera(self.yaw, [pixels, pixels], side);
+        let tile = TILE_PIXELS as u32;
+        let pixels = tile + 2 * margin;
+        let high = side * f64::from(pixels) / f64::from(tile);
+        let mut c = camera(self.yaw, [pixels, pixels], high);
         c.eye = self.at_height(centre, y);
         c
     }
@@ -118,11 +125,12 @@ impl IsoPlane {
         c
     }
 
-    /// The area of the plane a tile covers: left, top, right and bottom in blocks.
-    fn area(key: TileKey) -> [f64; 4] {
+    /// The area of the plane a tile covers with `pad` blocks around it: left, top, right and
+    /// bottom in blocks.
+    fn area(key: TileKey, pad: f64) -> [f64; 4] {
         let side = f64::from(key.level.tile_blocks());
         let [u, v] = [f64::from(key.x) * side, f64::from(key.z) * side];
-        [u, v, u + side, v + side]
+        [u - pad, v - pad, u + side + pad, v + side + pad]
     }
 
     /// The corners in the ground (x, z) of the columns that can show in `area` of the plane with
@@ -135,9 +143,10 @@ impl IsoPlane {
         })
     }
 
-    /// True when blocks of the region, which lie from height `low` to `top`, can show in the tile.
-    pub fn shows(&self, key: TileKey, region: RegionPos, low: i32, top: i32) -> bool {
-        self.sees(Self::area(key), region, low, top)
+    /// True when blocks of the region, which lie from height `low` to `top`, can show in the tile
+    /// or within `pad` blocks of it.
+    pub fn shows(&self, key: TileKey, pad: f64, region: RegionPos, low: i32, top: i32) -> bool {
+        self.sees(Self::area(key, pad), region, low, top)
     }
 
     /// The same for any area of the plane; the view has to look from a side.
@@ -146,16 +155,17 @@ impl IsoPlane {
         overlaps(&corners, self.axes(), region, 0.0)
     }
 
-    /// True when the region can light or shade what the tile shows: it lies within [`NEAR`] of it,
+    /// True when the region can light or shade what the tile and `pad` blocks around it show: it lies within [`NEAR`] of it,
     /// or towards the sun within the longest shadow. `low` and `high` bound what the tile shows.
     pub fn lights(
         &self,
         key: TileKey,
+        pad: f64,
         region: RegionPos,
         (low, high): (i32, i32),
         shadow: [f64; 2],
     ) -> bool {
-        let base = self.footprint(Self::area(key), f64::from(low), f64::from(high));
+        let base = self.footprint(Self::area(key, pad), f64::from(low), f64::from(high));
         let mut points = base.to_vec();
         points.extend(base.map(|p| [p[0] + shadow[0], p[1] + shadow[1]]));
         let mut axes = self.axes().to_vec();
@@ -262,9 +272,9 @@ mod tests {
             let region = RegionPos { x: 3, z: -2 };
             let inside = plane.to_plane([1800.0, 64.0, -700.0]);
             let at = inside.map(|v| (v / 512.0).floor() as i32);
-            assert!(plane.shows(key(at[0], at[1]), region, -64, 128));
-            assert!(!plane.shows(key(at[0] + 8, at[1]), region, -64, 128));
-            assert!(!plane.shows(key(at[0], at[1] + 8), region, -64, 128));
+            assert!(plane.shows(key(at[0], at[1]), 0.0, region, -64, 128));
+            assert!(!plane.shows(key(at[0] + 8, at[1]), 0.0, region, -64, 128));
+            assert!(!plane.shows(key(at[0], at[1] + 8), 0.0, region, -64, 128));
         }
     }
 
@@ -275,7 +285,7 @@ mod tests {
         let at = p.map(|v| (v / 512.0).floor() as i32);
         let tile = key(at[0], at[1]);
         for shadow in [[0.0, 0.0], [100.0, 0.0]] {
-            let lights = |x| plane.lights(tile, RegionPos { x, z: 0 }, (64, 70), shadow);
+            let lights = |x| plane.lights(tile, 0.0, RegionPos { x, z: 0 }, (64, 70), shadow);
             assert!(lights(0), "{shadow:?}");
             assert!(!lights(9), "{shadow:?}");
         }

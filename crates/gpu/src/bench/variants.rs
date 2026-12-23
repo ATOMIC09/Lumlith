@@ -238,7 +238,7 @@ const TILE_LEAD: (&str, &str) = (
 const TILE_SAME_RAY: Changes = &[
     TILE_LEAD,
     (
-        "let key = make_key(index, s);",
+        "let key = make_key(noise, s);",
         "let key = make_key(lead_index, s);",
     ),
     (
@@ -255,7 +255,7 @@ const TILE_SAME_RAY: Changes = &[
 const TILE_SAME_RANDOM: Changes = &[
     TILE_LEAD,
     (
-        "let key = make_key(index, s);",
+        "let key = make_key(noise, s);",
         "let key = make_key(lead_index, s);",
     ),
 ];

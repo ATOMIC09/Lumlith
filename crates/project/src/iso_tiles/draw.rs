@@ -7,13 +7,18 @@ use std::time::{Duration, Instant};
 use map::{TILE_PIXELS, TileKey};
 use world::RegionPos;
 
-use super::{FIRST_SAMPLES, IsoTiles, Need, SUM_BYTES, State, iso_tile_seed};
+use super::{CLEAN_AGAIN, FIRST_SAMPLES, IsoTiles, Need, ROUNDS, SUM_BYTES, State, iso_tile_seed};
 use crate::Error;
 
 /// The scene id of the cover of hidden bricks, as `IsoLibrary` makes them.
 pub(super) const COVER: u16 = 1;
 /// The least time between two drafts of one tile.
 const DRAFT_AGAIN: Duration = Duration::from_millis(150);
+
+/// The side of the sampled picture of a tile with `margin` pixels around it.
+fn session_side(margin: u32) -> u32 {
+    TILE_PIXELS as u32 + 2 * margin
+}
 
 /// The first picture of a tile, one ray per pixel.
 fn draw_quick(
@@ -75,6 +80,7 @@ impl IsoTiles {
         need: &Need,
         shown: &[RegionPos],
         missing: Option<&[RegionPos]>,
+        margin: u32,
     ) -> Result<gpu::CameraParams, Error> {
         // Rays see the tile's regions only, counted from a corner of their own, and start at
         // their highest block: the tile is the same whatever else is loaded.
@@ -103,7 +109,7 @@ impl IsoTiles {
             .min(self.roof());
         let ceiling = self.ceiling.map(|c| (c, COVER));
         self.scene.scene.set_ceiling(ceiling);
-        let camera = self.plane.tile_camera(need.key, f64::from(top));
+        let camera = self.plane.padded_camera(need.key, f64::from(top), margin);
         gpu::CameraParams::on_plane(&camera, self.scene.scene.corner(), top).map_err(Error::Other)
     }
 
@@ -140,7 +146,7 @@ impl IsoTiles {
                 .into_iter()
                 .filter(|r| need.view.contains(r))
                 .collect();
-            let camera = self.aim(need, &held, Some(&missing))?;
+            let camera = self.aim(need, &held, Some(&missing), 0)?;
             let (light, flat) = (self.light(), self.flat);
             let scene = &self.scene.scene;
             let Some(e) = self.entries.get_mut(&need.key) else {
@@ -167,9 +173,24 @@ impl IsoTiles {
     /// The first picture of a tile, one step of refining it, or one batch of its samples.
     pub(super) fn draw(&mut self, need: &Need, stale: &mut HashSet<TileKey>) -> Result<(), Error> {
         let key = need.key;
-        let camera = self.aim(need, &need.all, None)?;
         let (light, samples, rays) = (self.light(), self.samples(), self.rays());
         let flat = self.flat;
+        let waiting = |e: &super::Entry| e.state == State::Waiting;
+        // Samples to be filtered are taken with a margin around the tile.
+        let sampling = samples > 0 && self.entries.get(&key).is_some_and(|e| !waiting(e));
+        let filtered = sampling && self.clean;
+        let margin = if filtered { self.margin() } else { 0 };
+        let mut camera = self.aim(need, &need.all, None, margin)?;
+        let mut seed = iso_tile_seed(key);
+        if filtered {
+            // The noise follows the place on the plane, and is the same in a neighbour's margin.
+            let at = |k: i32| {
+                k.wrapping_mul(TILE_PIXELS as i32)
+                    .wrapping_sub(margin as i32)
+            };
+            camera = camera.placed_at([at(key.x), at(key.z)]);
+            seed = iso_tile_seed(TileKey { x: 0, z: 0, ..key });
+        }
         // Under a ceiling and with samples the last picture does not stay as it is.
         let rough = samples == 0
             && !flat
@@ -224,7 +245,7 @@ impl IsoTiles {
             let session = match &mut e.session {
                 Some(session) => session,
                 none => {
-                    let session = gpu::PathSession::new(scene, &camera, &light, iso_tile_seed(key))
+                    let session = gpu::PathSession::new(scene, &camera, &light, seed)
                         .map_err(Error::Other)?;
                     none.insert(session)
                 }
@@ -240,8 +261,49 @@ impl IsoTiles {
                 .add_timed(gpu::WINDOW_TARGET_SECONDS, until)
                 .map_err(Error::Other)?;
             e.samples = session.samples();
-            stale.insert(key);
             self.stats.batches += 1;
+            if !filtered {
+                stale.insert(key);
+            } else {
+                // Between passes only, and not for every one: the picture changes when the
+                // samples have doubled.
+                let full = e.samples >= samples;
+                let due = session.next_row() == 0
+                    && e.samples >= FIRST_SAMPLES.min(samples)
+                    && (full || e.samples >= e.cleaned.saturating_mul(CLEAN_AGAIN));
+                // A part of a far tile that gave up its image gets one for its last picture.
+                if due && (full || e.image.is_some()) {
+                    let cleaner = match &mut self.cleaner {
+                        Some(cleaner) => cleaner,
+                        none => {
+                            let side = session_side(margin);
+                            let mut cleaner =
+                                gpu::Cleaner::new(scene, [side; 2]).map_err(Error::Other)?;
+                            cleaner.set_rounds(ROUNDS);
+                            none.insert(cleaner)
+                        }
+                    };
+                    cleaner.run(scene, session).map_err(Error::Other)?;
+                    let image = match &mut e.image {
+                        Some(image) => image,
+                        none => {
+                            let side = TILE_PIXELS as u32;
+                            none.insert(
+                                gpu::ViewImage::new(scene, [side; 2]).map_err(Error::Other)?,
+                            )
+                        }
+                    };
+                    image
+                        .draw_cleaned_part(session, cleaner, margin)
+                        .map_err(Error::Other)?;
+                    e.cleaned = e.samples;
+                    e.changed = true;
+                    if full {
+                        e.state = State::Finished;
+                        e.session = None;
+                    }
+                }
+            }
         }
         self.account();
         Ok(())

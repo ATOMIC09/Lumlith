@@ -33,6 +33,12 @@ const LONGEST_WAIT: Duration = Duration::from_millis(10);
 const SHOWING: Duration = Duration::from_millis(5);
 /// The samples all wanted tiles get before any gets more.
 const FIRST_SAMPLES: u32 = 4;
+/// The pixels around a tile that are traced with it for the noise filter and then left out, and
+/// the filter's rounds, which reach about as far.
+const MARGIN: u32 = 16;
+const ROUNDS: usize = 3;
+/// A tile's picture is filtered again when it has this many times the samples of the last one.
+const CLEAN_AGAIN: u32 = 2;
 /// Finished tiles kept that nobody took or wants.
 const KEPT: usize = 64;
 /// The bytes of a tile's image (its texture and pixel words), and of its sums and flags.
@@ -57,6 +63,8 @@ pub struct IsoSettings {
     pub flat: bool,
     /// The samples of a finished tile; 0 draws quick pictures only.
     pub samples: u32,
+    /// Takes the noise out of the pictures of path samples.
+    pub clean: bool,
     /// Where region files are kept; `None` for no cache.
     pub cache_dir: Option<PathBuf>,
     /// The graphics memory to stay below, in bytes.
@@ -149,6 +157,8 @@ struct Entry {
     /// The sums of a tile being sampled.
     session: Option<gpu::PathSession>,
     samples: u32,
+    /// The samples of the filtered picture in `image`; 0 before the first.
+    cleaned: u32,
     /// For a far tile: how far each of its four parts is in `rgba`, and their samples.
     seen: [u8; 4],
     part_samples: [u32; 4],
@@ -189,6 +199,9 @@ pub struct IsoTiles {
     sun_turn: u16,
     flat: bool,
     samples: u32,
+    clean: bool,
+    /// The noise filter, made at its first use; all tiles share it.
+    cleaner: Option<gpu::Cleaner>,
     /// The rays per pixel of a finished tile without samples.
     rays: u32,
     budget: u64,
@@ -281,6 +294,8 @@ pub fn with_iso_tiles_unless<R>(
             sun_turn: settings.sun_turn,
             flat: settings.flat,
             samples: settings.samples,
+            clean: settings.clean,
+            cleaner: None,
             rays: gpu::QUICK_RAYS,
             budget: settings.budget,
             heights,
@@ -398,6 +413,24 @@ impl IsoTiles {
         } else {
             self.samples
         }
+    }
+
+    /// The pixels traced around a tile whose samples are filtered.
+    fn margin(&self) -> u32 {
+        if self.clean && self.samples() > 0 {
+            MARGIN
+        } else {
+            0
+        }
+    }
+
+    /// The bytes of the sums and flags of one tile being sampled.
+    fn sum_bytes(&self) -> u64 {
+        if self.margin() == 0 {
+            return SUM_BYTES;
+        }
+        let side = TILE_PIXELS as u64 + 2 * u64::from(self.margin());
+        side * side * 20
     }
 
     /// The rays per pixel of a finished tile without samples.
@@ -696,15 +729,17 @@ impl IsoTiles {
         self.samples() > 0 && !needs.iter().any(waiting)
     }
 
-    /// The bytes of the tiles' images and sums on the card.
+    /// The bytes of the tiles' images and sums on the card, and of the noise filter.
     fn tile_bytes(&self) -> u64 {
-        self.entries
+        let sums = self.sum_bytes();
+        let tiles: u64 = self
+            .entries
             .values()
             .map(|e| {
-                IMAGE_BYTES * u64::from(e.image.is_some())
-                    + SUM_BYTES * u64::from(e.session.is_some())
+                IMAGE_BYTES * u64::from(e.image.is_some()) + sums * u64::from(e.session.is_some())
             })
-            .sum()
+            .sum();
+        tiles + self.cleaner.as_ref().map_or(0, gpu::Cleaner::card_bytes)
     }
 
     fn account(&mut self) {

@@ -47,6 +47,13 @@ use crate::scene::{private, shader_source};
 const ALBEDO_WGSL: &str = shader_source!("region_scene.wgsl", "albedo.wgsl");
 const PATH_WGSL: &str = shader_source!("region_scene.wgsl", "light.wgsl", "even.wgsl", "path.wgsl");
 const QUICK_WGSL: &str = shader_source!("region_scene.wgsl", "light.wgsl", "quick.wgsl");
+const GUIDES_WGSL: &str = shader_source!(
+    "region_scene.wgsl",
+    "light.wgsl",
+    "even.wgsl",
+    "path.wgsl",
+    "guides.wgsl"
+);
 
 const HEADER_WORDS: u32 = 17;
 const UNIFORM: u32 = 1 << 31;
@@ -108,6 +115,8 @@ pub struct RegionScene {
     albedo: wgpu::ComputePipeline,
     path_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
     quick_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
+    /// The noise filter's pipelines, built on first use.
+    clean_pipelines: std::sync::OnceLock<crate::clean::CleanPipelines>,
     /// The pipelines of [`crate::ViewImage`], built on first use.
     view_pipelines: std::sync::OnceLock<crate::view_image::ViewPipelines>,
     words: Words,
@@ -174,6 +183,7 @@ impl RegionScene {
             albedo,
             path_pipeline: std::sync::OnceLock::new(),
             quick_pipeline: std::sync::OnceLock::new(),
+            clean_pipelines: std::sync::OnceLock::new(),
             view_pipelines: std::sync::OnceLock::new(),
             words,
             tables,
@@ -550,6 +560,9 @@ impl private::Sealed for RegionScene {
             sky_at: 0,
             aims: self.aimed && self.shown_lamps(),
             view: &self.view_pipelines,
+            clean: &self.clean_pipelines,
+            guides: GUIDES_WGSL,
+            page_shift: self.pool.page_shift,
         }
     }
 

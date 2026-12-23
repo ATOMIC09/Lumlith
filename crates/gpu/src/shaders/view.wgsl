@@ -9,6 +9,8 @@ struct ViewU {
     // `trace::sample_scale` for the two row parts, computed on the CPU.
     above: f32,
     below: f32,
+    // The rows and columns of the sums left out on each side.
+    skip: u32,
 }
 
 @group(0) @binding(0) var<uniform> view: ViewU;
@@ -56,7 +58,7 @@ fn path_image(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let factor = select(view.below, view.above, gid.y < view.split);
-    let i = (gid.y * view.size.x + gid.x) * 3u;
+    let i = ((gid.y + view.skip) * (view.size.x + 2u * view.skip) + gid.x + view.skip) * 3u;
     // A hole of a draft (`quick.wgsl`).
     if sums[i] < 0.0 {
         textureStore(image, gid.xy, vec4<f32>(0.0));
