@@ -374,3 +374,14 @@ The user's remarks and their causes are in `handoff.md`.
 | H4b | Map and isometric view: text on signs, items and maps in frames and on shelves | as H4a; the first scan of big-town at most 5% slower |
 | H5 | Preview: field of view, saved in the scene | the queue's picture equals the command's with the same angle |
 | H6 | Isometric view: a turn is a short motion instead of a jump | frames within 16 ms during the turn; the picture at rest unchanged |
+
+## Missing details: I1 to I4 (agreed 2026-12-23, decision 212)
+
+| Task | What | Acceptance |
+| --- | --- | --- |
+| I1 | The red ring around the head of lit redstone torches, on the floor, on walls, on repeaters and comparators: the red pixels of the torch image that lie outside the stick, one pixel wide in the plane of each side | beside `normal repeater.png` and `piston,redstone_torch (night).png` |
+| I2 | Books on lecterns (`hasBook`) and on enchanting tables, in 3D, on the map and in the isometric view | the 9 lecterns with books of big-town2; the user's eye for the shape |
+| I3 | Decorated pots: the pictures of their sherds and the neck above the body, in all three views | the pot at 177, 69, 76 and trial chamber pots; big-town2 has 1,864, 403 with pictures |
+| I4 | Armor stands on the map and in the isometric view | the same models as in 3D, cell by cell; the first scan of big-town at most 5% slower |
+
+Left out: maps on shelves. No test world has one, so there is nothing to check it against; it waits for a game screenshot.

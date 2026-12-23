@@ -124,6 +124,16 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
+**I1 to I4 of `plan.md` in one run, one report at the end (decision 212). The user's go is given.** M6 and M7 are accepted.
+
+| Lane | Folder, branch | Tasks |
+| --- | --- | --- |
+| A | `.claude/worktrees/m6t11-gui`, `i-books` | I1, I2 |
+| B | `.claude/worktrees/m7-pages`, `i-pots` | I3, I4 |
+
+Both raise the cache formats to map 14 and isometric regions 11. Join as below ("Review and join"). After that the state before this list:
+
+
 **The user tries the program a fourth time** (`target\release\chunkray-app.exe` in the main folder, built from `main`). H1 to H6 are done and in `main` (decisions 205 to 211). Wait for the user's word before anything else; their remarks become the next list. Still open from before: the user's word on M6 and M7.
 
 What to know of H1 to H6:
