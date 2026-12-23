@@ -38,6 +38,57 @@ static GPU_ROUNDS: AtomicU64 = AtomicU64::new(0);
 /// When the isometric view showed a new height under its ceiling, since the last mark.
 static HEIGHTS: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
 
+/// The share a script holds the isometric view's swing at.
+static SWING_HELD: Mutex<Option<f64>> = Mutex::new(None);
+
+/// When a picture of a swing reached the screen, with the number of its turn, since the last mark.
+static SWINGS: Mutex<Vec<(u64, Instant)>> = Mutex::new(Vec::new());
+
+/// Why turns were made without a swing, since the last mark.
+static AT_ONCE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The share of its way a swing is to be held at.
+pub fn swing_held() -> Option<f64> {
+    *SWING_HELD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Notes that a picture of the swing of turn `id` is on screen, for `mark`.
+pub fn swing_shown(id: u64) {
+    let mut shown = SWINGS.lock().unwrap_or_else(PoisonError::into_inner);
+    shown.push((id, Instant::now()));
+}
+
+/// Notes a turn without a swing, for `mark`.
+pub fn turned_at_once(why: &str) {
+    let mut all = AT_ONCE.lock().unwrap_or_else(PoisonError::into_inner);
+    all.push(why.to_string());
+}
+
+/// The lines `mark` prints of the turns: the pictures of swings and the time between them, and
+/// the turns made at once.
+fn swing_lines(label: &str, shown: Vec<(u64, Instant)>, at_once: Vec<String>) -> Vec<String> {
+    let mut lines: Vec<String> = at_once
+        .into_iter()
+        .map(|why| format!("mark {label}: turned at once, {why}"))
+        .collect();
+    let mut apart: Vec<Duration> = shown
+        .windows(2)
+        .filter(|w| w[0].0 == w[1].0)
+        .map(|w| w[1].1 - w[0].1)
+        .collect();
+    apart.sort_unstable();
+    let ms = |d: Option<&Duration>| d.map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+    if !shown.is_empty() {
+        lines.push(format!(
+            "mark {label}: {} swing pictures, apart median {:.1} ms, longest {:.1} ms",
+            shown.len(),
+            ms(apart.get(apart.len() / 2)),
+            ms(apart.last()),
+        ));
+    }
+    lines
+}
+
 /// Notes that all of the view shows another height, for `mark`.
 pub fn height_shown() {
     let mut heights = HEIGHTS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -127,6 +178,8 @@ pub enum Step {
     PathTrace(bool),
     /// Turns the isometric view's sun by this many degrees.
     SunTurn(u16),
+    /// Holds the isometric view's swing at this share of its way, or no longer.
+    Swing(Option<f64>),
     /// Does nothing for this long.
     Sleep(Duration),
     /// Saves a screenshot.
@@ -231,6 +284,14 @@ fn step(word: &str, rest: &str) -> Option<Step> {
             "on" => Some(Step::PathTrace(true)),
             "off" => Some(Step::PathTrace(false)),
             _ => None,
+        },
+        "swing" => match rest {
+            "off" => Some(Step::Swing(None)),
+            _ => rest
+                .parse()
+                .ok()
+                .filter(|s| (0.0..=1.0).contains(s))
+                .map(|s| Step::Swing(Some(s))),
         },
         "sunturn" => rest.parse().ok().map(|n: u16| Step::SunTurn(n % 360)),
         "sleep" => rest
@@ -488,6 +549,7 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         | Step::Samples(_)
         | Step::PathTrace(_)
         | Step::SunTurn(_)
+        | Step::Swing(_)
         | Step::Sleep(_)
         | Step::Fault(_)
         | Step::Close
@@ -760,6 +822,13 @@ impl Script {
                 if let Some(line) = ceiling_line(label, shown) {
                     let _ = writeln!(std::io::stdout(), "{line}");
                 }
+                let swings =
+                    std::mem::take(&mut *SWINGS.lock().unwrap_or_else(PoisonError::into_inner));
+                let at_once =
+                    std::mem::take(&mut *AT_ONCE.lock().unwrap_or_else(PoisonError::into_inner));
+                for line in swing_lines(label, swings, at_once) {
+                    let _ = writeln!(std::io::stdout(), "{line}");
+                }
                 let rounds = GPU_ROUNDS.swap(0, Ordering::Relaxed);
                 let _ = writeln!(std::io::stdout(), "mark {label}: {rounds} GPU rounds");
                 self.times.clear();
@@ -800,6 +869,10 @@ impl Script {
             }
             Step::SunTurn(degrees) => {
                 self.sun_turn = Some(*degrees);
+                Ok(true)
+            }
+            Step::Swing(held) => {
+                *SWING_HELD.lock().unwrap_or_else(PoisonError::into_inner) = *held;
                 Ok(true)
             }
             Step::Sleep(long) => Ok(spent >= *long),

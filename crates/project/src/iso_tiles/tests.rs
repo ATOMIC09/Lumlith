@@ -434,3 +434,94 @@ fn a_tile_of_one_side_regions_is_drawn_once_more() {
         .unwrap();
     }
 }
+
+#[test]
+fn the_picture_of_a_whole_view_lies_on_the_pixels_of_the_tiles() {
+    let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
+        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+        return;
+    };
+    let gpu = match gpu::Gpu::open(None) {
+        Ok(gpu) => gpu,
+        Err(e) if e.contains("no GPU adapter") => {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let folders = Folders {
+        packs_dir: Some(PathBuf::from(dir)),
+        ..Folders::default()
+    };
+    let packs = folders.open_packs().unwrap();
+    let tints = packs.load_tints().unwrap();
+    let opened = folders.open_world("synthetic:demo").unwrap();
+    let level = MapLevel::new(1, 4).unwrap();
+    let wanted: Vec<TileKey> = [(-1, -1), (0, -1), (-1, 0), (0, 0)]
+        .map(|(x, z)| TileKey { level, x, z })
+        .to_vec();
+    for (yaw, flat) in [(45.0, false), (315.0, true)] {
+        // Samples first: they ask for every side of the regions.
+        let settings = IsoSettings {
+            dim: Dimension::Overworld,
+            cut: None,
+            yaw,
+            light: trace::PathSettings::default(),
+            samples: 1,
+            cache_dir: None,
+            sun_turn: 0,
+            flat: false,
+            budget: ISO_BUDGET,
+            threads: None,
+        };
+        with_iso_tiles(&opened, &packs, &tints, &gpu, &settings, |tiles| {
+            finish(tiles, &wanted);
+            tiles.set_flat(flat);
+            tiles.set_rays(1);
+            tiles.set_samples(0);
+            finish(tiles, &wanted);
+            let parts = bytes(tiles, &wanted);
+            // The four tiles as one picture around the plane's origin.
+            let tile = map::TILE_PIXELS;
+            let view = IsoView {
+                yaw,
+                origin: [-(tile as f64); 2],
+                size: [2 * tile as u32; 2],
+                pixels_per_block: 4.0,
+            };
+            assert!(tiles.view_complete(&view));
+            let mut image = tiles.view_image(view.size).unwrap();
+            // The pixels of the whole picture that differ from the tiles, moved by `shift`.
+            let mut differ = |shift: f64| {
+                let moved = IsoView {
+                    origin: [view.origin[0] + shift, view.origin[1]],
+                    ..view
+                };
+                tiles.draw_view(&mut image, &moved).unwrap();
+                let whole = image.read().unwrap();
+                let mut differ = 0;
+                for (i, part) in parts.iter().enumerate() {
+                    let part = part.as_ref().expect("a tile without land");
+                    let [x, y] = [(i % 2) * tile, (i / 2) * tile];
+                    for row in 0..tile {
+                        let at = ((y + row) * 2 * tile + x) * 4;
+                        let these = whole[at..at + tile * 4].chunks(4);
+                        let those = part[row * tile * 4..(row + 1) * tile * 4].chunks(4);
+                        differ += these.zip(those).filter(|(a, b)| a != b).count();
+                    }
+                }
+                differ
+            };
+            // A ray that meets the edge of a texel may round to either side of it, as the two
+            // cameras count from other points: a few pixels in a hundred thousand.
+            let pixels = 4 * tile * tile;
+            let (same, shifted) = (differ(0.0), differ(1.0));
+            assert!(same < pixels / 5000, "yaw {yaw}: {same} pixels differ");
+            assert!(
+                shifted > pixels / 20,
+                "yaw {yaw}: {shifted} pixels, shifted"
+            );
+        })
+        .unwrap();
+    }
+}

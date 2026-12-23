@@ -27,6 +27,7 @@ mod keys;
 mod makers;
 mod picture;
 mod side;
+mod swing;
 #[cfg(test)]
 mod tests;
 
@@ -98,6 +99,7 @@ pub struct IsoScreen {
     /// The tile makers, and what shows under the ceiling while a height is chosen.
     makers: makers::Makers,
     cover: cover::Cover,
+    swing: swing::Swing,
     /// The top blocks of the regions the makers have loaded.
     tops: Arc<IsoTops>,
     picker: Option<Picker>,
@@ -161,6 +163,7 @@ impl IsoScreen {
             wheel: 0.0,
             makers: Default::default(),
             cover: Default::default(),
+            swing: Default::default(),
             tops: Default::default(),
             picker: None,
             shelf: Shelf::new(TILES),
@@ -238,6 +241,7 @@ impl IsoScreen {
         self.menu_at = None;
         self.clicked = None;
         self.progress.reset();
+        self.swing.drop_all();
         if let Some(of) = self.of {
             self.makers.rest(of);
         }
@@ -297,8 +301,13 @@ impl IsoScreen {
             return;
         };
         let focus = self.focus_now(view);
+        let before = view.clone();
+        let from = self.of.map(|of| of.seen_from(self.yaw));
         self.yaw = (self.yaw + by) % 360;
         self.centre_on(focus);
+        if let Some(from) = from {
+            self.swing_from(from, before, focus, by == 90);
+        }
     }
 
     /// The area on screen: its size in pixels and the part of `area` it covers.
@@ -455,8 +464,10 @@ impl IsoScreen {
         self.cover.clear();
         self.shelf.clear();
         self.drafts.clear();
+        self.swing.drop_all();
         let mut freed = self.shelf.take_freed();
         freed.extend(self.cover.take_freed());
+        freed.extend(self.swing.take_freed());
         (worker, freed)
     }
 }

@@ -20,6 +20,13 @@ impl IsoScreen {
         for message in messages {
             match message {
                 Message::Step { of, tiles, missing } => self.put(render, of, tiles, missing),
+                Message::Swing {
+                    id,
+                    image,
+                    share,
+                    last,
+                } => self.swung(render, id, image, share, last),
+                Message::Direct { id, why } => self.swing_refused(id, why),
                 Message::Failed(e) => self.error = Some(e),
             }
         }
@@ -49,6 +56,7 @@ impl IsoScreen {
         }
         freed.append(&mut self.shelf.take_freed());
         freed.append(&mut self.cover.take_freed());
+        freed.append(&mut self.swing.take_freed());
     }
 
     fn put(
@@ -134,7 +142,7 @@ impl IsoScreen {
 }
 
 /// The window's handle of a tile's texture.
-fn register(render: &RenderState, image: &gpu::SharedImage) -> TextureId {
+pub(super) fn register(render: &RenderState, image: &gpu::SharedImage) -> TextureId {
     render.renderer.write().register_native_texture(
         &render.device,
         image.view(),

@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use map::TileKey;
 
-use crate::iso_worker::{IsoOf, IsoWorker, Message};
+use crate::iso_worker::{IsoOf, IsoWorker, Message, SwingAsk};
 
 /// A request: what the tiles show, which, and whether quick pictures will do.
 pub type Want = (IsoOf, Vec<TileKey>, bool);
@@ -86,6 +86,40 @@ impl Makers {
         if let Some(maker) = &mut self.spare {
             maker.want(spare);
         }
+    }
+
+    /// Asks the main maker to swing to `want`; false when there is none.
+    pub fn swing(&mut self, want: Want, ask: SwingAsk) -> bool {
+        let Some(maker) = &mut self.main else {
+            return false;
+        };
+        maker.worker.swing(want.0, want.1.clone(), maker.steps, ask);
+        maker.sent = Some(want);
+        maker.held = false;
+        true
+    }
+
+    /// Lets the swing draw its next picture.
+    pub fn next_picture(&self) {
+        self.both().for_each(|m| m.worker.next_picture());
+    }
+
+    /// Holds the swing at a share of its way, or lets it go to its end.
+    pub fn hold_swing(&self, hold: Option<f64>) {
+        self.both().for_each(|m| m.worker.hold_swing(hold));
+    }
+
+    /// Ends the swing at its goal at once.
+    pub fn end_swing(&mut self) {
+        for maker in [&mut self.main, &mut self.spare].into_iter().flatten() {
+            maker.worker.end_swing();
+            // The next request is sent even if it is the last one again.
+            maker.sent = None;
+        }
+    }
+
+    fn both(&self) -> impl Iterator<Item = &Maker> {
+        [&self.main, &self.spare].into_iter().flatten()
     }
 
     /// Makes the main maker, which has the regions of the uncut picture `of`, the second one; a

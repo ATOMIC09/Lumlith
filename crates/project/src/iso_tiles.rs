@@ -13,6 +13,9 @@ use world::{Dimension, RegionPos, WorldSource};
 
 mod draw;
 mod plan;
+mod swing;
+
+pub use swing::IsoView;
 
 use crate::iso_loader::{LoadJob, Loader};
 use crate::iso_pick::IsoTops;
