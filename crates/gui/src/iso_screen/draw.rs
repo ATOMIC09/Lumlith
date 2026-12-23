@@ -122,6 +122,17 @@ impl IsoScreen {
             .collect();
         let complete = unfinished.is_empty();
         let too_dense = wanted.iter().any(|&k| self.too_large.contains(&(of, k)));
+        // A turn has the whole view while its pictures are drawn.
+        let busy = rendering || ground.dragged.is_some() || self.cover.on;
+        if self.swing_on(of, &unfinished, busy) {
+            let painter = ui.painter().with_clip_rect(clip);
+            let [r, g, b] = of.sky();
+            return self.paint_swing(ui, &painter, Color32::from_rgb(r, g, b));
+        }
+        let under_swing = self.swing_under();
+        let Some(view) = &self.view else {
+            return false;
+        };
         // A tile of the cut that has all its regions, however many rays it has so far.
         let whole: HashSet<TileKey> = wanted
             .iter()
@@ -167,6 +178,7 @@ impl IsoScreen {
             mesh.indices = vec![0, 1, 2, 0, 2, 3];
             painter.add(Shape::mesh(mesh));
         }
+        self.paint_under(&painter, view, now, ppp);
         let previous = self.shelf.previous().filter(|p| p.same_plane(&of));
         let mut order = draw_order(
             self.shelf.places(),
@@ -180,6 +192,8 @@ impl IsoScreen {
         drafts_below(&mut order, |place| self.drafts.contains(&place));
         for draw in order {
             match draw {
+                // The last picture of a turn shows where no tile is yet.
+                Draw::Blank(key) if under_swing && !self.shelf.finished((of, key)) => {}
                 Draw::Blank(key) => {
                     // A mesh has the same edges as the tile's picture.
                     let mut blank = Mesh::default();

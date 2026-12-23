@@ -118,6 +118,12 @@ impl IsoScene {
             .is_some_and(|h| h.sides == iso::ALL_SIDES)
     }
 
+    /// The regions on the card that hold all sides.
+    pub fn complete_regions(&self) -> impl Iterator<Item = RegionPos> + '_ {
+        let all = self.held.iter().filter(|h| h.1.sides == iso::ALL_SIDES);
+        all.map(|(&pos, _)| pos)
+    }
+
     /// The bytes on the card: pool pages, word buffer and atlas.
     pub fn card_bytes(&self) -> u64 {
         let s = self.scene.stats();

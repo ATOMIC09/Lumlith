@@ -8,12 +8,19 @@ use std::time::Duration;
 
 use eframe::egui;
 use map::TileKey;
-use project::{ISO_BUDGET, IsoSettings, IsoTile, IsoTiles, IsoTops, SceneBox, SceneFile, Sun};
+use project::{
+    ISO_BUDGET, IsoSettings, IsoTile, IsoTiles, IsoTops, IsoView, SceneBox, SceneFile, Sun,
+};
 use world::Dimension;
 
 use crate::map_worker::{MapPacks, SharedPacks};
 use crate::opening::World;
 use crate::script;
+
+mod swing;
+
+pub use swing::SwingAsk;
+use swing::{Frame, Running};
 
 /// How long one step draws; a new request is seen between steps.
 const STEP: Duration = Duration::from_millis(20);
@@ -67,6 +74,11 @@ impl IsoOf {
             turn: 0,
             flat: false,
         }
+    }
+
+    /// The same looked at from `yaw`.
+    pub fn seen_from(self, yaw: u16) -> IsoOf {
+        IsoOf { yaw, ..self }
     }
 
     /// The same with the sun turned by `degrees`.
@@ -156,6 +168,17 @@ pub enum Message {
         /// The regions the wanted tiles still lack.
         missing: usize,
     },
+    /// A picture of the swing `id`, drawn into the same texture as the ones before it.
+    Swing {
+        id: u64,
+        image: Arc<gpu::SharedImage>,
+        /// The share of the way it shows.
+        share: f64,
+        /// No more follow.
+        last: bool,
+    },
+    /// The swing `id` cannot be drawn; the view turns at once.
+    Direct { id: u64, why: &'static str },
     /// The worker ended with an error.
     Failed(String),
 }
@@ -175,6 +198,14 @@ struct Request {
     held: bool,
     /// The view is not on screen: nothing is to be drawn, also not once more.
     resting: bool,
+    /// The swing asked for with these tiles, until the worker has taken it.
+    swing: Option<SwingAsk>,
+    /// Goes up when the window has shown a picture of the swing and can take the next.
+    tick: u64,
+    /// The share a script holds the swing at.
+    hold: Option<f64>,
+    /// The swing is to draw the picture at its goal and end.
+    end_swing: bool,
     stop: bool,
 }
 
@@ -188,6 +219,12 @@ impl Shared {
     fn change(&self, change: impl FnOnce(&mut Request)) {
         change(&mut self.request.lock().unwrap_or_else(PoisonError::into_inner));
         self.changed.notify_all();
+    }
+
+    /// The tick, the hold and whether the swing is to end, as of now.
+    fn swing(&self) -> (u64, Option<f64>, bool) {
+        let mut r = self.request.lock().unwrap_or_else(PoisonError::into_inner);
+        (r.tick, r.hold, std::mem::take(&mut r.end_swing))
     }
 
     /// Sleeps until `ready` gives something.
@@ -250,6 +287,7 @@ impl IsoWorker {
     /// the worker only draws once more what it finished from regions that lacked sides.
     pub fn want(&self, of: IsoOf, tiles: Vec<TileKey>, quick: bool, seen: u64) {
         self.shared.change(|r| {
+            r.swing = None;
             r.of = Some(of);
             r.tiles = tiles;
             r.quick = quick;
@@ -257,6 +295,40 @@ impl IsoWorker {
             r.new = true;
             r.held = false;
             r.resting = false;
+        });
+    }
+
+    /// [`IsoWorker::want`] with the view swinging to the side of `of` first.
+    pub fn swing(&self, of: IsoOf, tiles: Vec<TileKey>, seen: u64, ask: SwingAsk) {
+        self.shared.change(|r| {
+            r.of = Some(of);
+            r.tiles = tiles;
+            r.quick = false;
+            r.seen = seen;
+            r.new = true;
+            r.held = false;
+            r.resting = false;
+            r.swing = Some(ask);
+            r.hold = ask.hold;
+            r.end_swing = false;
+        });
+    }
+
+    /// Lets the swing draw its next picture.
+    pub fn next_picture(&self) {
+        self.shared.change(|r| r.tick += 1);
+    }
+
+    /// Holds the swing at a share of its way, or lets it go to its end.
+    pub fn hold_swing(&self, hold: Option<f64>) {
+        self.shared.change(|r| r.hold = hold);
+    }
+
+    /// Ends the swing at its goal at once.
+    pub fn end_swing(&self) {
+        self.shared.change(|r| {
+            r.swing = None;
+            r.end_swing = true;
         });
     }
 
@@ -269,6 +341,7 @@ impl IsoWorker {
             r.seen = seen;
             r.new = true;
             r.resting = true;
+            r.swing = None;
         });
     }
 
@@ -282,6 +355,7 @@ impl IsoWorker {
             r.seen = seen;
             r.new = true;
             r.held = true;
+            r.swing = None;
         });
     }
 
@@ -393,17 +467,29 @@ fn serve(
     let mut finished: Vec<(u64, TileKey)> = Vec::new();
     // The picture last sent of each unfinished tile, so that it stays the same one.
     let mut held: HashMap<TileKey, Arc<gpu::SharedImage>> = HashMap::new();
+    // The swing being drawn, and the tick it last drew after.
+    let mut swing: Option<Running> = None;
+    let mut ticked = 0;
     loop {
+        let mut asked = None;
+        let mut ending = false;
         let mut tiles_budget = None;
         let mut held_back = false;
         let redraws = tiles.redraws();
         // `None` to leave this maker: stop, or one of another kind is asked for.
         let next = shared.wait_for(|r| {
             let other = r.of.is_some_and(|o| start_of(o) != start);
+            // The swing draws its last picture before anything else is done.
+            if !r.stop && r.end_swing && swing.is_some() {
+                return Some(Some(of));
+            }
             if r.stop || (r.new && other && !r.tiles.is_empty()) {
                 return Some(None);
             }
             if std::mem::take(&mut r.new) {
+                asked = r.swing.take();
+                // A request without one means the window has moved on.
+                ending = asked.is_none();
                 let now = r.of.filter(|_| !other).unwrap_or(of);
                 if now != of {
                     finished.clear();
@@ -424,6 +510,10 @@ fn serve(
                     wanted.clear();
                 }
                 return Some(Some(now));
+            }
+            if let Some(running) = &swing {
+                // Only the swing is drawn, one picture each time the window is ready.
+                return (r.tick != ticked || r.hold != running.hold).then_some(Some(of));
             }
             (!wanted.is_empty() || (redraws && !quick && !idle)).then_some(Some(of))
         });
@@ -452,6 +542,57 @@ fn serve(
         of = now;
         if held_back {
             tiles.pause();
+        }
+        if let Some(ask) = asked {
+            let view = |yaw: f64, origin: [i64; 2]| IsoView {
+                yaw,
+                origin: origin.map(|o| o as f64),
+                size: ask.size,
+                pixels_per_block: ask.pixels_per_block,
+            };
+            let to = f64::from(of.yaw);
+            // A swing that goes on starts from its own picture.
+            let start =
+                swing.is_some() || tiles.view_complete(&view(ask.from_yaw, ask.from_origin));
+            if start && tiles.view_complete(&view(to, ask.origin)) {
+                tiles.prepare(&wanted);
+                swing = Some(Running::new(tiles, &ask, to, swing.take())?);
+            } else {
+                swing = None;
+                let why = if start {
+                    "land of the new side is not loaded"
+                } else {
+                    "land in view is not loaded with all sides"
+                };
+                if send.send(Message::Direct { id: ask.id, why }).is_err() {
+                    return Ok(());
+                }
+                ctx.request_repaint();
+            }
+        }
+        if let Some(running) = &mut swing {
+            let (tick, hold, end) = shared.swing();
+            ticked = tick;
+            // A hold that is let go ends the swing.
+            let let_go = running.hold.is_some() && hold.is_none();
+            running.hold = hold;
+            script::gpu_round();
+            let Frame { image, share, last } = running.frame(tiles, ending || end || let_go)?;
+            let id = running.id;
+            let picture = Message::Swing {
+                id,
+                image,
+                share,
+                last,
+            };
+            if send.send(picture).is_err() {
+                return Ok(());
+            }
+            ctx.request_repaint();
+            if last {
+                swing = None;
+            }
+            continue;
         }
         let redraw = tiles.redraws() && !quick && !idle;
         if wanted.is_empty() && !redraw {

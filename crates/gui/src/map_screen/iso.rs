@@ -66,7 +66,7 @@ impl MapScreen {
         if !self.iso.entered() {
             self.enter_iso();
         }
-        self.iso.input(ui, areas.main, self.bounds);
+        self.iso.input(ui, areas.main, self.bounds, self.of.dim);
         let typing = self.editing();
         self.iso.keys(&ctx, self.of.dim, typing);
         if let Some((at, block)) = self.iso.take_click() {
@@ -75,7 +75,7 @@ impl MapScreen {
             self.block_menu(at, block);
         }
         self.iso_column(ui, areas.side, drawn);
-        self.iso.status(ui, areas, self.bounds, drawn);
+        self.iso.status(ui, areas, self.bounds, self.of.dim, drawn);
         // While the line is held the cut waits, also at the height it has already.
         let applied = self.of.cut.unwrap_or(column::range(self.of.dim).1);
         let held = self.cut.dragging().then_some(applied);

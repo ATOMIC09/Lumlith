@@ -111,7 +111,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Time of day strip and clock | Sets sun, shadows and lamps |
 | "Shading" | Off shows the plain colours with a fixed shade per side |
 | "Path tracing", off at the start | The light of a finished render; costs time and power, so only on request. One switch for this tab and Preview |
-| Turn left, the direction one looks to ("North-west"), turn right | Shows what stands behind; the word says how the picture lies against the map |
+| Turn left, the direction one looks to ("North-west"), turn right | Shows what stands behind; the word says how the picture lies against the map. The view swings round in 0.3 s, so that the eye can follow where each thing went |
 | Height scale with "Hide above" | Opens roofs; its value is the map's |
 | "This part is too dense for this zoom. Zoom in." | Says why a part stays empty |
 
@@ -123,6 +123,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Drag to look, W A S D to fly, E and Q for up and down, Ctrl for faster", until a movement key was used once | The keys cannot be guessed |
 | "Speed: 40 blocks per second", for a moment after the wheel | Shows what the wheel did |
 | Time of day strip and clock | Sets the sun; the colours show where night starts |
+| "Field of view", 30 to 110 degrees | How much of the scene the picture takes in; a wide angle for rooms, a narrow one for far buildings |
 | Size, Samples | What the render needs |
 | "About 8 s to render" | The user lowers size or samples when it is too long |
 | Add to queue | Starts or queues the render |

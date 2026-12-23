@@ -9,6 +9,7 @@ use project::{ISO_SAMPLES, IsoHit, IsoPlane, IsoTops};
 use world::Dimension;
 
 use crate::areas::Areas;
+use crate::column;
 use crate::iso_pick::{Ask, Picker};
 use crate::iso_worker::{IsoOf, IsoWorker};
 use crate::map_screen::{Progress, pixel_area, wheel_levels};
@@ -26,6 +27,7 @@ mod keys;
 mod makers;
 mod picture;
 mod side;
+mod swing;
 #[cfg(test)]
 mod tests;
 
@@ -97,6 +99,7 @@ pub struct IsoScreen {
     /// The tile makers, and what shows under the ceiling while a height is chosen.
     makers: makers::Makers,
     cover: cover::Cover,
+    swing: swing::Swing,
     /// The top blocks of the regions the makers have loaded.
     tops: Arc<IsoTops>,
     picker: Option<Picker>,
@@ -160,6 +163,7 @@ impl IsoScreen {
             wheel: 0.0,
             makers: Default::default(),
             cover: Default::default(),
+            swing: Default::default(),
             tops: Default::default(),
             picker: None,
             shelf: Shelf::new(TILES),
@@ -237,6 +241,7 @@ impl IsoScreen {
         self.menu_at = None;
         self.clicked = None;
         self.progress.reset();
+        self.swing.drop_all();
         if let Some(of) = self.of {
             self.makers.rest(of);
         }
@@ -296,8 +301,13 @@ impl IsoScreen {
             return;
         };
         let focus = self.focus_now(view);
+        let before = view.clone();
+        let from = self.of.map(|of| of.seen_from(self.yaw));
         self.yaw = (self.yaw + by) % 360;
         self.centre_on(focus);
+        if let Some(from) = from {
+            self.swing_from(from, before, focus, by == 90);
+        }
     }
 
     /// The area on screen: its size in pixels and the part of `area` it covers.
@@ -314,7 +324,7 @@ impl IsoScreen {
 
     /// Takes the place to show and the area's size, and lets the pointer move the view.
     /// Called before the side column, which may turn it.
-    pub fn input(&mut self, ui: &mut egui::Ui, area: Rect, bounds: [i32; 4]) {
+    pub fn input(&mut self, ui: &mut egui::Ui, area: Rect, bounds: [i32; 4], dim: Dimension) {
         let ctx = ui.ctx().clone();
         let ppp = ctx.pixels_per_point();
         let (size, _) = self.screen(ppp, area);
@@ -344,7 +354,7 @@ impl IsoScreen {
             }
         }
         let now = ctx.input(|i| i.time);
-        let around = plane_bounds(self.plane(), bounds);
+        let around = plane_bounds(self.plane(), bounds, column::range(dim));
         let Some(view) = &mut self.view else {
             return;
         };
@@ -399,6 +409,7 @@ impl IsoScreen {
         ui: &mut egui::Ui,
         areas: &Areas,
         bounds: [i32; 4],
+        dim: Dimension,
         drawn: &mut Vec<String>,
     ) {
         let ppp = ui.ctx().pixels_per_point();
@@ -433,7 +444,7 @@ impl IsoScreen {
                 z: hit.block[2],
             });
         let name = under.as_ref().and(self.name.clone());
-        let around = plane_bounds(self.plane(), bounds);
+        let around = plane_bounds(self.plane(), bounds, column::range(dim));
         let Some(view) = &mut self.view else {
             return;
         };
@@ -453,16 +464,23 @@ impl IsoScreen {
         self.cover.clear();
         self.shelf.clear();
         self.drafts.clear();
+        self.swing.drop_all();
         let mut freed = self.shelf.take_freed();
         freed.extend(self.cover.take_freed());
+        freed.extend(self.swing.take_freed());
         (worker, freed)
     }
 }
 
-/// The area of the plane that holds the ground of the block area `[x0, z0, x1, z1]`.
-fn plane_bounds(plane: IsoPlane, [x0, z0, x1, z1]: [i32; 4]) -> [i32; 4] {
-    let corners = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
-        .map(|(x, z)| plane.to_plane([f64::from(x), GROUND, f64::from(z)]));
+/// The area of the plane that holds all of the block area `[x0, z0, x1, z1]` between the
+/// lowest and the highest block, so that any block of the world can be put in the middle.
+fn plane_bounds(plane: IsoPlane, [x0, z0, x1, z1]: [i32; 4], (low, high): (i32, i32)) -> [i32; 4] {
+    let flat = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)];
+    // The highest block's top face is one above its height.
+    let corners: Vec<[f64; 2]> = [low, high + 1]
+        .into_iter()
+        .flat_map(|y| flat.map(|(x, z)| plane.to_plane([f64::from(x), f64::from(y), f64::from(z)])))
+        .collect();
     let least = [0, 1].map(|i| corners.iter().map(|c| c[i]).fold(f64::INFINITY, f64::min));
     let most = [0, 1].map(|i| {
         corners

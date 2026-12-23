@@ -8,6 +8,8 @@ use map::{TILE_PIXELS, TileKey};
 use trace::Camera;
 use world::RegionPos;
 
+use crate::IsoView;
+
 /// The pitch of the isometric view in degrees, looking down.
 pub const ISO_PITCH: f64 = 30.0;
 /// Regions whose blocks come this near to what a tile shows count, for their bounced light.
@@ -105,19 +107,29 @@ impl IsoPlane {
         (moved, edge.map(|e| e as i64))
     }
 
-    /// The corners in the ground (x, z) of the columns that can show in the tile with blocks from
-    /// height `low` to `high`.
-    fn footprint(&self, key: TileKey, low: f64, high: f64) -> [[f64; 2]; 4] {
+    /// The camera of a whole view, its rays starting at height `y`; its pixels are those of the
+    /// tiles when its origin is whole.
+    pub(crate) fn view_camera(&self, view: &IsoView, y: f64) -> Camera {
+        let scale = view.pixels_per_block;
+        let centre: [f64; 2] =
+            std::array::from_fn(|k| (view.origin[k] + f64::from(view.size[k]) / 2.0) / scale);
+        let mut c = camera(self.yaw, view.size, f64::from(view.size[1]) / scale);
+        c.eye = self.at_height(centre, y);
+        c
+    }
+
+    /// The area of the plane a tile covers: left, top, right and bottom in blocks.
+    fn area(key: TileKey) -> [f64; 4] {
         let side = f64::from(key.level.tile_blocks());
         let [u, v] = [f64::from(key.x) * side, f64::from(key.z) * side];
+        [u, v, u + side, v + side]
+    }
+
+    /// The corners in the ground (x, z) of the columns that can show in `area` of the plane with
+    /// blocks from height `low` to `high`.
+    fn footprint(&self, [u0, v0, u1, v1]: [f64; 4], low: f64, high: f64) -> [[f64; 2]; 4] {
         // Higher blocks show higher up, so the near edge comes from the highest.
-        [
-            (u, v + side, high),
-            (u + side, v + side, high),
-            (u, v, low),
-            (u + side, v, low),
-        ]
-        .map(|(u, v, y)| {
+        [(u0, v1, high), (u1, v1, high), (u0, v0, low), (u1, v0, low)].map(|(u, v, y)| {
             let p = self.at_height([u, v], y);
             [p[0], p[2]]
         })
@@ -125,7 +137,12 @@ impl IsoPlane {
 
     /// True when blocks of the region, which lie from height `low` to `top`, can show in the tile.
     pub fn shows(&self, key: TileKey, region: RegionPos, low: i32, top: i32) -> bool {
-        let corners = self.footprint(key, f64::from(low), f64::from(top));
+        self.sees(Self::area(key), region, low, top)
+    }
+
+    /// The same for any area of the plane; the view has to look from a side.
+    pub(crate) fn sees(&self, area: [f64; 4], region: RegionPos, low: i32, top: i32) -> bool {
+        let corners = self.footprint(area, f64::from(low), f64::from(top));
         overlaps(&corners, self.axes(), region, 0.0)
     }
 
@@ -138,7 +155,7 @@ impl IsoPlane {
         (low, high): (i32, i32),
         shadow: [f64; 2],
     ) -> bool {
-        let base = self.footprint(key, f64::from(low), f64::from(high));
+        let base = self.footprint(Self::area(key), f64::from(low), f64::from(high));
         let mut points = base.to_vec();
         points.extend(base.map(|p| [p[0] + shadow[0], p[1] + shadow[1]]));
         let mut axes = self.axes().to_vec();
