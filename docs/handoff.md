@@ -137,6 +137,10 @@ Facts found for them: the lit redstone torch's image has a ring of red pixels ar
 | --- | --- | --- |
 | A | `.claude/worktrees/m6t11-gui`, `i-books` | I5, I1, I2 |
 | B | `.claude/worktrees/m7-pages`, `i-pots` | I3, I4 |
+| C | `.claude/worktrees/agent-a1785f00e320d7b17`, `j-noise` | J1, then J2, J3 (prompt `out/prompts/j1.md`; references and `err.py` in `out/check/noise/`) |
+| D | `.claude/worktrees/agent-a3103e66df79f6562`, `j-cut` | K1 (prompt `out/prompts/k1.md`) |
+
+J, K and L run beside I (decision 215) and are joined after it.
 
 Both raise the cache formats to map 14 and isometric regions 11. Join as below ("Review and join"). After that the state before this list:
 
