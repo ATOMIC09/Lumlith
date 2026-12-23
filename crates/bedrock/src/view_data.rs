@@ -53,7 +53,7 @@ fn short(name: &str) -> &str {
 pub(crate) fn can_hold(state: &BlockState) -> bool {
     let name = short(&state.name);
     name == "bed"
-        || name == "flower_pot"
+        || matches!(name, "flower_pot" | "decorated_pot")
         || matches!(name, "frame" | "glow_frame")
         || name.ends_with("_banner")
         || name.ends_with("_shelf")
@@ -62,10 +62,11 @@ pub(crate) fn can_hold(state: &BlockState) -> bool {
         || sign_kind(name).is_some()
 }
 
-/// Where the parts of a block reach beyond its own cell, as a step in y: only banners do.
+/// Where the parts of a block reach beyond its own cell, as a step in y: banners and the necks of
+/// decorated pots do.
 pub(crate) fn reach_of(state: &BlockState) -> Option<i32> {
     match short(&state.name) {
-        "standing_banner" => Some(1),
+        "standing_banner" | "decorated_pot" => Some(1),
         "wall_banner" => Some(-1),
         _ => None,
     }
@@ -286,6 +287,14 @@ pub(crate) fn data_of(
             out.text("pot");
             out.state(plant);
         }
+        // Also without sherds: the block state shows no neck.
+        BlockEntityKind::DecoratedPot { sherds, .. } if name == "decorated_pot" => {
+            out.text("sherds");
+            out.num(sherds.len() as i64);
+            for sherd in sherds {
+                out.text(sherd);
+            }
+        }
         _ => return None,
     }
     Some(out.0)
@@ -369,6 +378,13 @@ fn read(value: &str) -> Option<(BlockEntityKind, Option<String>)> {
             id: "ShulkerBox".to_string(),
             facing: Some(data.num()?),
         }),
+        "sherds" => {
+            let count: u8 = data.num()?;
+            let sherds = (0..count)
+                .map(|_| data.text().map(str::to_string))
+                .collect::<Option<Vec<_>>>()?;
+            BlockEntityKind::DecoratedPot { sherds, item: None }
+        }
         "pot" => BlockEntityKind::FlowerPot {
             plant: Some(data.state()?),
         },
@@ -597,6 +613,13 @@ mod tests {
                     id: "ShulkerBox".into(),
                     facing: Some(5),
                 }),
+            ),
+            (
+                "decorated_pot",
+                BlockEntityKind::DecoratedPot {
+                    sherds: vec!["minecraft:brick".into(); 4],
+                    item: None,
+                },
             ),
             (
                 "flower_pot",

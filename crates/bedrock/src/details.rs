@@ -310,6 +310,10 @@ pub fn block_details<'a>(
                 }
                 detail
             }
+            BlockEntityKind::DecoratedPot { sherds, .. } => states
+                .iter()
+                .find(|s| short_name(s) == "decorated_pot")
+                .map(|s| pot::decorated(pos, sherds, s, model, sources)),
             BlockEntityKind::Shelf { items } => {
                 items::shelf(pos, items, states, sources, &mut images, &mut details)
             }

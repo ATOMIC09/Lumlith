@@ -298,6 +298,26 @@ fn every_kind_looks_as_in_the_3d_scene() {
         plant: Some(state("poppy", &[])),
     };
     made.add([2, 0, 10], state("flower_pot", &[]), Some(poppy));
+    // Decorated pots turned every way, one on another and under a block.
+    for (x, y, direction) in [(8, 0, 0), (10, 0, 1), (12, 15, 2), (12, 16, 3), (14, 0, 2)] {
+        let pot = state("decorated_pot", &[("direction", int(direction))]);
+        let name = |n: &str| format!("minecraft:{n}");
+        let sherds = if x == 14 {
+            vec![name("brick"); 4]
+        } else {
+            [
+                "guster_pottery_sherd",
+                "brick",
+                "angler_pottery_sherd",
+                "flow_pottery_sherd",
+            ]
+            .map(name)
+            .to_vec()
+        };
+        let kind = BlockEntityKind::DecoratedPot { sherds, item: None };
+        made.add([x, y, 12], pot, Some(kind));
+    }
+    made.add([14, 1, 12], state("stone", &[]), None);
     let chest = state("chest", &[("minecraft:cardinal_direction", text("south"))]);
     for (x, pair) in [(15, Some([16, 10])), (16, None)] {
         let kind = BlockEntityKind::Chest { pair, lead: true };
