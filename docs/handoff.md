@@ -132,6 +132,10 @@ What to know of H1 to H6:
 - The turn: `gui::iso_screen::swing` (window), `gui::iso_worker::swing` (angle, pace), `project::iso_tiles::swing` (pictures). Script steps `swing <share>` and `swing off`; `mark` prints the times between pictures, and why a turn was made at once.
 - Lanes: `.claude/worktrees/m7-pages` (`h-details`, the joined branch) and `.claude/worktrees/m6t11-gui` (`h-window`) are idle now.
 
+**Open fault: the window froze three times** (2026-12-23, 21:40 to 21:41), each time soon after a start, when the camera was moved in the preview of a box of about 512 x 512 in the town. The cause is not known. The next try did not freeze, so the user went on ("If the freeze happened again I will tell you").
+- Not the cause, as far as checked: map files being rebuilt (none was written in the last freeze), the shaders and `gpu` (unchanged since the second trial). Scripted runs with the same moves do not freeze, but they run without screen sync and without holding the real pointer; they need the step `visible`, or a hidden window gives 8 frames a second.
+- When it comes back: `python out/check/freeze/listen.py <folder of the exe and its .pdb> <out folder> ChunkRay <seconds>` waits for a frozen window without touching it and writes the call stacks of all threads twice (`stacks.py <pid> <folder>` does it at once). Git-ignored, main folder, tested on a fake frozen window. Ask the user to leave the window frozen for 15 s.
+
 Known and small, not mended:
 - Where land of the new side is not loaded, the last picture of a turn shows sky instead of the flat sheet of the land until the tiles come.
 - One column of `map-check` on `big-town2` differs (x 145, z 190: a mast tip of eight thin glass panes and rods); it was there before H4.
