@@ -66,7 +66,7 @@ impl Setup {
             shade: Some(MapShade {
                 azimuth: 315.0,
                 altitude: 55.0,
-                water_depth: true,
+                water_depth: 1.0,
             }),
             biome_colours: false,
             empty: map::Empty::Transparent,

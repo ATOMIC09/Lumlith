@@ -62,8 +62,8 @@ pub fn shadow_ray(sun: [f64; 3]) -> ShadowRay {
 pub struct ShadeOptions {
     /// The unit vector towards the sun (x east, y up, z south).
     pub sun: [f64; 3],
-    /// Darken water by its depth.
-    pub water_depth: bool,
+    /// How much water is darkened by its depth: 0 not at all, 1 fully.
+    pub water_depth: f32,
 }
 
 /// True when `h` is a real height.

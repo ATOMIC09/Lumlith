@@ -6,6 +6,7 @@ use world::RegionPos;
 use super::{MapScreen, blocks, points};
 use crate::box_view;
 use crate::column;
+use crate::light;
 use crate::map_worker::MapOf;
 use crate::render_box::{Boxes, part_at};
 use crate::status::{Under, status};
@@ -85,12 +86,17 @@ impl MapScreen {
             self.boxes.toggle();
             ui.ctx().request_repaint();
         }
+        let before = self.of;
+        let block = Rect::from_min_size(region.min, vec2(region.width(), light::HEIGHT));
+        region.min.y = block.bottom() + 24.0;
+        let held_sun = light::ui(ui, block, drawn);
+        self.light_ui(ui.ctx(), held_sun);
         let Some(view) = &self.view else {
             return;
         };
         let range = column::range(self.of.dim);
         let of = self.of;
-        let key = (view.area(), of, self.tops.version());
+        let key = (view.area(), of.unlit(), self.tops.version());
         // While the height moves the bars stay: the new heights are not read yet.
         let held_still = self.cut.changing()
             && self
@@ -116,17 +122,17 @@ impl MapScreen {
             && !self.boxes.changing()
         {
             let version = self.tops.version();
-            if self.followed != Some((*held, of, version)) {
+            if self.followed != Some((*held, of.unlit(), version)) {
                 let tops = &mut self.tops;
                 let uncut = MapOf { cut: None, ..of };
                 held.follow(of.cut, range, |region| {
                     tops.get(uncut, region).or_else(|| tops.get(of, region))
                 });
                 self.boxes.set(of.dim, *held);
-                self.followed = Some((*held, of, version));
+                self.followed = Some((*held, of.unlit(), version));
             }
         }
-        let before = held;
+        let held_before = held;
         let cut = self.cut.ui(
             ui,
             region,
@@ -139,8 +145,10 @@ impl MapScreen {
         );
         if self.cut.changing() {
             self.follow.start.get_or_insert(of);
+        } else if self.follow.lighting {
+            self.follow.start.get_or_insert(before);
         }
-        if held != before
+        if held != held_before
             && let Some(held) = held
         {
             self.boxes.set(of.dim, held);

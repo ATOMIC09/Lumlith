@@ -250,6 +250,7 @@ pub struct Tops {
 impl Tops {
     /// Takes the heights of a region.
     pub fn put(&mut self, of: MapOf, region: RegionPos, heights: RegionHeights) {
+        let of = of.unlit();
         self.held.retain(|(key, _)| *key != (of, region));
         if self.held.len() == TOPS {
             self.held.remove(0);
@@ -265,6 +266,7 @@ impl Tops {
 
     /// The heights of a region, if held.
     pub fn get(&mut self, of: MapOf, region: RegionPos) -> Option<RegionHeights> {
+        let of = of.unlit();
         let at = self.held.iter().position(|(key, _)| *key == (of, region))?;
         let entry = self.held.remove(at);
         let heights = entry.1.clone();
@@ -284,6 +286,7 @@ mod tests {
         MapOf {
             dim: Dimension::Overworld,
             cut,
+            light: Default::default(),
         }
     }
 

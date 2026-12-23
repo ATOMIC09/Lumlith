@@ -703,7 +703,7 @@ fn pillar_draw(shade: Option<crate::ShadeOptions>, pixels_per_block: usize) -> V
 fn closer_than_the_textures_is_the_16_pixel_picture_enlarged() {
     let shade = crate::ShadeOptions {
         sun: sun(270.0, 45.0),
-        water_depth: true,
+        water_depth: 1.0,
     };
     for shade in [None, Some(shade)] {
         let base = pillar_draw(shade, 16);
@@ -731,7 +731,7 @@ fn a_shaded_map_darkens_the_shadow_only() {
     let plain = shaded_draw(None);
     let shaded = shaded_draw(Some(crate::ShadeOptions {
         sun: sun(270.0, 45.0),
-        water_depth: true,
+        water_depth: 1.0,
     }));
     let px = |img: &[u8], x: usize, z: usize| img[(z * 16 + x) * 3..(z * 16 + x) * 3 + 3].to_vec();
     // The pillar is 4 blocks above the floor: its shadow covers x 9 to 11 of its row.
@@ -986,7 +986,7 @@ fn a_watched_map_is_the_same_map_and_can_be_cancelled() {
     let w = Floors([0, 32, 64].map(|x| ChunkPos { x, z: 0 }).to_vec());
     let shade = crate::ShadeOptions {
         sun: sun(270.0, 45.0),
-        water_depth: true,
+        water_depth: 1.0,
     };
     for (shade, column_tints, biome_colours) in [
         (None, false, false),
@@ -1099,7 +1099,7 @@ fn a_store_gives_what_the_loader_gives() {
     let w = Floors(chunks);
     let shade = crate::ShadeOptions {
         sun: sun(270.0, 45.0),
-        water_depth: true,
+        water_depth: 1.0,
     };
     let tinted_models = || {
         let mut m = TestModels::new();

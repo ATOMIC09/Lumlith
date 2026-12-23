@@ -181,15 +181,15 @@ pub fn column_colour(region: &RegionColumns, tops: &[Top], x: usize, z: usize) -
     acc.map(|c| c.round().clamp(0.0, 255.0) as u8)
 }
 
-/// The layers of a column composited at texel `t` of level `p`, over the sky, not rounded. With
-/// `water_depth`, a water layer is darker and more opaque the deeper it is (the y distance to
-/// the next layer, at most 8).
+/// The layers of a column composited at texel `t` of level `p`, over the sky, not rounded. A water
+/// layer is darker and more opaque the deeper it is (the y distance to the next layer, at most 8),
+/// by the strength `water_depth` from 0 (not at all) to 1.
 fn composite_texel(
     layers: &[Layer],
     looks: &[Arc<Look>],
     p: usize,
     t: usize,
-    water_depth: bool,
+    water_depth: f32,
     tint: Option<&ColumnTint>,
 ) -> [f32; 3] {
     let mut acc = [0f32; 3];
@@ -197,9 +197,17 @@ fn composite_texel(
     for (i, l) in layers.iter().enumerate() {
         let look = &looks[l.palette as usize];
         let (mut c, mut l_left) = look.texel(p, t, tint);
-        if water_depth && look.water {
+        if water_depth > 0.0 && look.water {
             let d = layers.get(i + 1).map_or(8, |n| (l.y - n.y).clamp(1, 8));
-            (c, l_left) = water_texel(c, l_left, d as u32);
+            let (deep, deep_left) = water_texel(c, l_left, d as u32);
+            if water_depth < 1.0 {
+                for (v, deep) in c.iter_mut().zip(deep) {
+                    *v += (deep - *v) * water_depth;
+                }
+                l_left += (deep_left - l_left) * water_depth;
+            } else {
+                (c, l_left) = (deep, deep_left);
+            }
         }
         for (a, v) in acc.iter_mut().zip(c) {
             *a += left * v;

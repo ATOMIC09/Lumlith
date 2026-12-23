@@ -33,8 +33,8 @@ pub struct MapShade {
     pub azimuth: f64,
     /// Degrees above the horizon, above 0 and at most 90.
     pub altitude: f64,
-    /// Darken water by its depth.
-    pub water_depth: bool,
+    /// How much water is darkened by its depth: 0 not at all, 1 fully.
+    pub water_depth: f32,
 }
 
 impl Default for MapShade {
@@ -43,7 +43,7 @@ impl Default for MapShade {
         MapShade {
             azimuth: 315.0,
             altitude: 55.0,
-            water_depth: true,
+            water_depth: 1.0,
         }
     }
 }

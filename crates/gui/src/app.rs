@@ -20,6 +20,7 @@ use crate::card::Card;
 use crate::close_ask::CloseAsk;
 use crate::focus::Keys;
 use crate::iso_worker::IsoWorker;
+use crate::light::Light;
 use crate::look_hold;
 use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
@@ -128,6 +129,8 @@ pub struct App {
     flown: bool,
     /// Path tracing is on, for the next window.
     path_tracing: bool,
+    /// The light of the map, as last seen, for the next window.
+    light: Light,
 }
 
 impl App {
@@ -221,6 +224,7 @@ impl App {
             window: None,
             flown: false,
             path_tracing: false,
+            light: Light::default(),
         };
         if let Some(old) = old {
             // The window was made where the old one was.

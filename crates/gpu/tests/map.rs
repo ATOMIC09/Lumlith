@@ -213,3 +213,16 @@ fn shaded_textured_map_matches() {
     check_shaded([505, 96, 515, 104], 1, 32, sun(120.0, 40.0, true));
     check_shaded([505, 96, 515, 104], 1, 64, sun(270.0, 25.0, true));
 }
+
+#[test]
+fn shaded_map_water_strengths_match() {
+    for water_depth in [0.0, 0.5, 1.0] {
+        let shade = map::ShadeOptions {
+            water_depth,
+            ..sun(270.0, 25.0, true)
+        };
+        check_shaded([480, 80, 560, 130], 1, 1, shade);
+        check_shaded([490, 60, 540, 140], 4, 1, shade);
+        check_shaded([500, 95, 525, 115], 1, 4, shade);
+    }
+}

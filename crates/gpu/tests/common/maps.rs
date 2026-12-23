@@ -225,7 +225,7 @@ pub fn shaded_region(rng: &mut Lcg, x: i32, z: i32) -> (RegionColumns, Vec<Arc<L
 pub fn sun(azimuth: f64, altitude: f64, water_depth: bool) -> map::ShadeOptions {
     map::ShadeOptions {
         sun: trace::sun_at_angles(azimuth, altitude),
-        water_depth,
+        water_depth: f32::from(u8::from(water_depth)),
     }
 }
 

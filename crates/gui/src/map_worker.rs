@@ -1,5 +1,6 @@
 //! The thread that makes the map tiles of an opened world, and the packs it needs.
 
+use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
@@ -7,10 +8,11 @@ use std::time::Duration;
 
 use bedrock::tints::BiomeTints;
 use eframe::egui;
-use map::TileKey;
-use project::{Folders, MapShade, Packs, Tile, TileSettings};
+use map::{MapLevel, TileKey};
+use project::{Folders, Packs, Tile, TileSettings};
 use world::{Dimension, RegionPos};
 
+use crate::light::Light;
 use crate::opening::World;
 use crate::shelf::RegionHeights;
 
@@ -34,6 +36,18 @@ pub struct MapOf {
     pub dim: Dimension,
     /// Blocks above this height are left out.
     pub cut: Option<i32>,
+    /// The sun and the water.
+    pub light: Light,
+}
+
+impl MapOf {
+    /// The same whatever the light: heights do not depend on it.
+    pub fn unlit(self) -> MapOf {
+        MapOf {
+            light: Light::default(),
+            ..self
+        }
+    }
 }
 
 /// The game's packs as the map uses them.
@@ -101,6 +115,8 @@ pub struct Want {
     pub dragging: bool,
     /// The tiles of the view, when the blocks under them are to be kept in memory.
     pub keep: Option<Vec<TileKey>>,
+    /// The tiles of the view, when their regions are to be kept on the card for a new light.
+    pub light_keep: Option<Vec<TileKey>>,
 }
 
 #[derive(Default)]
@@ -224,16 +240,19 @@ fn work(
     loop {
         let next = shared.wait_for(|r| match &r.want {
             _ if r.stop => Some(None),
-            Some(w) if !w.tiles.is_empty() || w.keep.is_some() => Some(Some(w.of)),
+            Some(w) if !w.tiles.is_empty() || w.keep.is_some() => {
+                let level = w.tiles.first().map_or(MapLevel::ONE, |k| k.level);
+                Some(Some((w.of, level)))
+            }
             _ => None,
         });
-        let Some(first) = next else {
+        let Some((first, mut level)) = next else {
             return Ok(());
         };
         let settings = TileSettings {
             dim: first.dim,
             start: project::scan_start(first.dim, first.cut),
-            shade: Some(MapShade::default()),
+            shade: first.light.shade(level),
             empty: map::Empty::Black,
             column_tints: true,
             tint_colours,
@@ -256,6 +275,11 @@ fn work(
                 // Regions painted at this height whose heights the window has not been told.
                 let mut untold: Vec<RegionPos> = Vec::new();
                 let mut busy = false;
+                // The regions whose heights the window has at this height, and whether the light
+                // has changed since the view was last complete: they are painted again only.
+                let mut told: HashSet<RegionPos> = HashSet::new();
+                let mut relit = false;
+                let mut light_keep = None;
                 // The scans counted when the height was set.
                 let mut scanned = 0;
                 loop {
@@ -281,21 +305,28 @@ fn work(
                             wanted.clone_from(&w.tiles);
                             wanted.retain(|k| finished.iter().all(|f| f.1 != *k));
                             (dragging, keep) = (w.dragging, w.keep.clone());
+                            light_keep.clone_from(&w.light_keep);
                         }
                         (heard || busy).then_some(true)
                     });
                     if !go_on {
                         return Ok((of, tiles.stats().scanned > scanned));
                     }
-                    if next != of {
+                    if next.cut != of.cut {
                         if tiles.stats().scanned > scanned {
                             prune(world, of);
                         }
                         scanned = tiles.stats().scanned;
-                        of = next;
                         untold.clear();
-                        tiles.set_cut(of.cut);
+                        told.clear();
+                        tiles.set_cut(next.cut);
                     }
+                    relit |= next.light != of.light;
+                    of = next;
+                    // The wanted tiles are all at the view's level.
+                    level = wanted.first().map_or(level, |k| k.level);
+                    tiles.keep_uploaded(light_keep.as_deref().unwrap_or_default());
+                    tiles.set_shade(of.light.shade(level))?;
                     tiles.set_dragging(dragging);
                     tiles.keep_runs(keep.as_ref().map(|_| RUN_LIMIT));
                     tiles.keep_runs_of(keep.as_deref().unwrap_or_default());
@@ -320,7 +351,7 @@ fn work(
                     // Heights are not read while the height moves: it would take longer than
                     // the picture.
                     for &r in &step.painted {
-                        if !untold.contains(&r) {
+                        if !(relit && told.contains(&r)) && !untold.contains(&r) {
                             untold.push(r);
                         }
                     }
@@ -337,6 +368,7 @@ fn work(
                                     tops: tops_of,
                                     floors,
                                 };
+                                told.insert(r);
                                 tops.push((r, heights));
                             }
                         }
@@ -346,6 +378,7 @@ fn work(
                         || step.runs_lacking > 0
                         || tiles.runs_bytes() != held;
                     busy = got_on || (!dragging && (!wanted.is_empty() || !untold.is_empty()));
+                    relit &= step.missing > 0;
                     let message = Message::Step {
                         of,
                         tiles: states,

@@ -245,6 +245,7 @@ impl MapScreen {
             tiles: missing,
             dragging: false,
             keep: None,
+            light_keep: None,
         };
         if self.sent.as_ref() != Some(&want) {
             self.worker.want(want.clone(), self.steps);

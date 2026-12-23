@@ -62,7 +62,7 @@ impl MapScreen {
                             )
                         });
                         // Without a use of the scale a part-made tile shows as ever.
-                        if whole && self.follow.keep.active() {
+                        if whole && (self.follow.keep.active() || self.follow.light_keep.active()) {
                             self.shelf.solid((at, key));
                         }
                     }
@@ -71,7 +71,8 @@ impl MapScreen {
                     }
                     if of.dim == self.of.dim && to.is_some() {
                         if undrawn == 0 {
-                            self.follow.reached(of.cut);
+                            self.follow.heights.reached(of.cut);
+                            self.follow.lights.reached(of.light);
                         }
                         if of == self.of || self.follow.start.is_some() {
                             self.progress.missing = Some(missing);

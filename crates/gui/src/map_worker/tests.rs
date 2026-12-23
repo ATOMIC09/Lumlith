@@ -15,10 +15,12 @@ fn want(cut: Option<i32>, tiles: &[TileKey], dragging: bool) -> Want {
         of: MapOf {
             dim: Dimension::Overworld,
             cut,
+            light: Light::default(),
         },
         tiles: tiles.to_vec(),
         dragging,
         keep: Some(tiles.to_vec()),
+        light_keep: None,
     }
 }
 

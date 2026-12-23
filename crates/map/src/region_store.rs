@@ -508,20 +508,41 @@ impl<'a> RegionStore<'a> {
             new.push(r);
         }
         if self.shaded {
-            for &r in &new {
-                self.resolve(r)?;
-            }
-            let held = &self.held;
-            let heights: Vec<(RegionPos, Vec<f32>)> = new
-                .par_iter()
-                .map(|&r| {
-                    let h = &held[&r];
-                    let looks = h.looks.as_ref().expect("just resolved");
-                    (r, region_heights(&h.columns, looks))
-                })
-                .collect();
-            self.heights.extend(heights);
+            self.find_heights(&new)?;
         }
+        Ok(())
+    }
+
+    /// From now on the regions carry height grids, those already held too.
+    pub fn shade(&mut self) -> Result<(), WorldError> {
+        if !self.shaded {
+            let held: Vec<RegionPos> = self.held.keys().copied().collect();
+            self.find_heights(&held)?;
+            self.shaded = true;
+        }
+        Ok(())
+    }
+
+    /// True when the regions carry height grids.
+    pub fn shaded(&self) -> bool {
+        self.shaded
+    }
+
+    /// Finds the heights of held regions, side by side.
+    fn find_heights(&mut self, regions: &[RegionPos]) -> Result<(), WorldError> {
+        for &r in regions {
+            self.resolve(r)?;
+        }
+        let held = &self.held;
+        let heights: Vec<(RegionPos, Vec<f32>)> = regions
+            .par_iter()
+            .map(|&r| {
+                let h = &held[&r];
+                let looks = h.looks.as_ref().expect("just resolved");
+                (r, region_heights(&h.columns, looks))
+            })
+            .collect();
+        self.heights.extend(heights);
         Ok(())
     }
 

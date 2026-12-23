@@ -29,6 +29,12 @@ pub struct MapRegion {
     looks: wgpu::Buffer,
     slopes: wgpu::Buffer,
     biomes: wgpu::Buffer,
+    /// The slope step pairs of the region, from which the table of another sun is made.
+    steps: Vec<(u32, u32)>,
+    /// The sun `slopes` was made for.
+    sun: Option<[f64; 3]>,
+    /// The region came with its height grid.
+    heights: bool,
 }
 
 impl MapRegion {
@@ -140,15 +146,41 @@ impl MapPainter {
         let texels = level.texels();
         let (looks, _) = look_buffer(&self.gpu, scene, texels)?;
         let biomes = biome_buffer(&self.gpu, scene)?;
+        let steps = scene.steps();
         Ok(MapRegion {
             position: scene.position(0),
             texels,
             tinted: scene.tinted(),
             batch: upload_batch(&self.gpu, scene, &[0]),
             looks,
-            slopes: slope_buffer(&self.gpu, scene, self.shade.as_ref()),
+            slopes: slope_buffer(&self.gpu, &steps, self.shade.as_ref()),
             biomes,
+            steps,
+            sun: self.shade.map(|s| s.sun),
+            heights: scene.has_heights(),
         })
+    }
+
+    /// Changes the shading of the paints to come. Regions uploaded before need
+    /// [`MapPainter::relight`].
+    pub fn set_shade(&mut self, shade: Option<ShadeOptions>) {
+        self.shade = shade;
+    }
+
+    /// Makes an uploaded region fit the painter's sun, without uploading it again; false when it
+    /// cannot be shaded for want of its height grid.
+    pub fn relight(&self, region: &mut MapRegion) -> bool {
+        let Some(shade) = self.shade else {
+            return true;
+        };
+        if !region.heights {
+            return false;
+        }
+        if region.sun != Some(shade.sun) {
+            region.slopes = slope_buffer(&self.gpu, &region.steps, Some(&shade));
+            region.sun = Some(shade.sun);
+        }
+        true
     }
 
     /// A new tile, transparent everywhere.

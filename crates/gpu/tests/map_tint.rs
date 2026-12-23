@@ -134,7 +134,7 @@ fn check(area: [i32; 4], n: usize, p: usize, shade: Option<map::ShadeOptions>) {
 fn sun(azimuth: f64, altitude: f64) -> Option<map::ShadeOptions> {
     Some(map::ShadeOptions {
         sun: trace::sun_at_angles(azimuth, altitude),
-        water_depth: true,
+        water_depth: 1.0,
     })
 }
 

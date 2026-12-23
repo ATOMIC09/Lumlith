@@ -48,7 +48,7 @@ impl Setup {
             shade: Some(MapShade {
                 azimuth: 315.0,
                 altitude: 55.0,
-                water_depth: true,
+                water_depth: 1.0,
             }),
             empty: map::Empty::Transparent,
             column_tints: true,
@@ -415,4 +415,98 @@ fn a_dragging_step_scans_nothing_and_paints_from_the_runs() {
         },
     )
     .unwrap();
+}
+
+/// The finished tiles of [`four`] of a map made for the light `shade`.
+fn new_light(setup: &Setup, gpu: &gpu::Gpu, view: &[TileKey], shade: Option<MapShade>) -> Vec<u8> {
+    let settings = TileSettings {
+        shade,
+        ..setup.settings()
+    };
+    with_map_tiles(
+        &setup.opened,
+        &setup.packs,
+        &setup.tints,
+        gpu,
+        &settings,
+        |tiles| {
+            finish(tiles, view);
+            joined(tiles, view)
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn tiles_after_a_new_light_are_those_of_a_new_map() {
+    let _guard = gpu::test_lock();
+    let (Some(setup), Some(gpu)) = (Setup::new(), device()) else {
+        return;
+    };
+    let usual = setup.settings().shade.unwrap();
+    let lights = [
+        Some(usual),
+        None,
+        Some(MapShade {
+            azimuth: 135.0,
+            altitude: 20.0,
+            ..usual
+        }),
+        Some(MapShade {
+            water_depth: 0.0,
+            ..usual
+        }),
+        Some(MapShade {
+            water_depth: 0.5,
+            ..usual
+        }),
+        Some(usual),
+    ];
+    for view in [four(1, 1), four(4, 1), four(1, 16)] {
+        let expected: Vec<Vec<u8>> = lights
+            .iter()
+            .map(|&l| new_light(&setup, &gpu, &view, l))
+            .collect();
+        assert!(expected[0] != expected[1] && expected[0] != expected[2]);
+        // From a map made with shading and from a plain one, with the regions kept and not.
+        for (start, kept) in [(lights[0], true), (lights[1], true), (lights[0], false)] {
+            let settings = TileSettings {
+                shade: start,
+                ..setup.settings()
+            };
+            with_map_tiles(
+                &setup.opened,
+                &setup.packs,
+                &setup.tints,
+                &gpu,
+                &settings,
+                |tiles| {
+                    finish(tiles, &view);
+                    if kept {
+                        tiles.keep_uploaded(&view);
+                    }
+                    for (&light, expected) in lights.iter().zip(&expected) {
+                        tiles.set_shade(light).unwrap();
+                        finish(tiles, &view);
+                        assert!(joined(tiles, &view) == *expected, "{light:?} {kept}");
+                    }
+                    if kept {
+                        // Once the regions are on the card, a new light only paints.
+                        let before = tiles.stats();
+                        for &light in &lights {
+                            tiles.set_shade(light).unwrap();
+                            let step = tiles.step(&view, Duration::ZERO).unwrap();
+                            assert_eq!(step.missing, 0, "{light:?}");
+                        }
+                        let after = tiles.stats();
+                        assert_eq!(
+                            (after.uploaded, after.read, after.scanned),
+                            (before.uploaded, before.read, before.scanned)
+                        );
+                    }
+                },
+            )
+            .unwrap();
+        }
+    }
 }

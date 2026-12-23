@@ -14,6 +14,7 @@ use crate::box_settings::BoxSettings;
 use crate::box_view;
 use crate::column::{self, Cut, Places};
 use crate::iso_screen::{IsoKept, IsoScreen};
+use crate::light;
 use crate::map_layers::{Draw, draw_order, shape_texture};
 use crate::map_worker::{MapOf, MapWorker, Message, SharedPacks, Want};
 use crate::menu::Menu;
@@ -147,7 +148,7 @@ impl MapScreen {
             ctx.clone(),
             kept.as_ref().map(|k| k.iso),
         );
-        let (worker, messages) = MapWorker::start(Arc::clone(&world), packs, gpu, ctx);
+        let (worker, messages) = MapWorker::start(Arc::clone(&world), packs, gpu, ctx.clone());
         let mut screen = MapScreen {
             world,
             name,
@@ -157,7 +158,11 @@ impl MapScreen {
             name_end: None,
             resume: None,
             followed: None,
-            of: MapOf { dim, cut: None },
+            of: MapOf {
+                dim,
+                cut: None,
+                light: light::current(&ctx),
+            },
             dims,
             cuts: HashMap::new(),
             places: Places::default(),
@@ -189,7 +194,10 @@ impl MapScreen {
             pending: None,
         };
         if let Some(kept) = kept.filter(|k| screen.dims.contains(&k.of.dim)) {
-            screen.of = kept.of;
+            screen.of = MapOf {
+                light: screen.of.light,
+                ..kept.of
+            };
             screen.cuts = kept.cuts;
             screen.places = kept.places;
             screen.boxes = kept.boxes;
@@ -264,6 +272,7 @@ impl MapScreen {
         self.of = MapOf {
             dim: to,
             cut: self.cuts.get(&to).copied().flatten(),
+            light: self.of.light,
         };
         self.load();
         self.shape = shape_texture(ctx, &self.chunks);
@@ -281,7 +290,7 @@ impl MapScreen {
     fn apply_cut(&mut self, y: i32) {
         let cut = (y < column::range(self.of.dim).1).then_some(y);
         if cut != self.of.cut && self.tab == Tab::Map {
-            self.follow.changed(cut);
+            self.follow.heights.changed(cut);
         }
         self.of.cut = cut;
     }
@@ -311,6 +320,7 @@ impl MapScreen {
     ) -> bool {
         let ctx = ui.ctx().clone();
         let ppp = ctx.pixels_per_point();
+        self.of.light = light::current(&ctx);
         let areas = Areas::of(below, ppp);
         let area = areas.main;
         areas.paint(ui.painter());
@@ -433,7 +443,7 @@ impl MapScreen {
         let Some(view) = &mut self.view else {
             return false;
         };
-        let changing = self.cut.changing();
+        let changing = self.cut.changing() || self.follow.lighting;
         if !changing && self.sent.as_ref().is_some_and(|s| s.of != self.of) {
             self.progress.reset();
         }
@@ -517,7 +527,7 @@ impl MapScreen {
             complete
         };
         self.progress.show(ui, bar, there, now);
-        moving || !complete || self.cut.waiting() || self.follow.building
+        moving || !complete || self.cut.waiting() || self.follow.building || self.follow.lighting
     }
 
     /// Whether parts of the map in view are still missing.
@@ -545,12 +555,13 @@ impl MapScreen {
         let held = self.boxes.get(self.of.dim);
         let held = held.map_or("none".to_string(), |b| box_text(b.scene_box()));
         Some(format!(
-            "map {} cut {cut} level {}/{} origin {x} {z} area {} {} {w} {h}\nbox {held}",
+            "map {} cut {cut} level {}/{} origin {x} {z} area {} {} {w} {h} {}\nbox {held}",
             project::dimension_name(self.of.dim),
             view.level().blocks_per_pixel(),
             view.level().pixels_per_block(),
             self.corner[0],
             self.corner[1],
+            self.of.light.line(),
         ))
     }
 }

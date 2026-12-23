@@ -19,8 +19,10 @@ use crate::{Error, MapShade, OpenWorld, Packs, other, scan_start};
 /// The tiles kept, over all levels; more only when more are wanted at once.
 pub const TILE_CACHE: usize = 256;
 
-/// The uploaded regions kept on the GPU.
+/// The uploaded regions kept on the GPU, besides those of [`MapTiles::keep_uploaded`].
 const UPLOADED: usize = 4;
+/// The most bytes of the regions [`MapTiles::keep_uploaded`] holds on the GPU.
+const KEPT_UPLOADED: u64 = 1 << 30;
 
 /// The most regions packed and uploaded side by side, when painting stops after a time and
 /// when it does not. The first is small: what is made ready and not painted is lost.
@@ -190,6 +192,10 @@ pub struct MapTiles<'a> {
     /// The regions on the GPU by position and pixels per block, the oldest first.
     uploaded: VecDeque<((RegionPos, usize), gpu::MapRegion)>,
     stats: TileStats,
+    /// The shading of the paints to come.
+    shade: Option<MapShade>,
+    /// The regions, with their texels per block, that stay on the GPU.
+    kept_uploaded: HashSet<(RegionPos, usize)>,
     dim: Dimension,
     start: ScanStart,
     /// The folder and world stamp of the cache files.
@@ -241,6 +247,8 @@ pub fn with_map_tiles<R: Send>(
             tiles: Cache::new(TILE_CACHE),
             uploaded: VecDeque::new(),
             stats: TileStats::default(),
+            shade: settings.shade,
+            kept_uploaded: HashSet::new(),
             dim: settings.dim,
             start: settings.start,
             cache: cache_files,
@@ -275,6 +283,62 @@ impl MapTiles<'_> {
             entry.remaining = existing(store, key);
             entry.undrawn.clone_from(&entry.remaining);
         }
+    }
+
+    /// Changes the light ([`None`] for the plain map): every tile is unfinished again and keeps
+    /// its old picture until it is painted over. Regions on the GPU are only painted again.
+    pub fn set_shade(&mut self, shade: Option<MapShade>) -> Result<(), Error> {
+        if shade == self.shade {
+            return Ok(());
+        }
+        self.shade = shade;
+        if shade.is_some() && !self.store.shaded() {
+            // What was uploaded so far has no heights.
+            self.store.shade().map_err(other)?;
+            self.uploaded.clear();
+        }
+        self.painter.set_shade(shade.map(shade_options));
+        let painter = &self.painter;
+        self.uploaded
+            .retain_mut(|(_, region)| painter.relight(region));
+        let store = &self.store;
+        for (key, entry) in self.tiles.iter_mut() {
+            entry.remaining = existing(store, key);
+            entry.undrawn.clone_from(&entry.remaining);
+        }
+        Ok(())
+    }
+
+    /// Keeps the regions of these tiles on the GPU once they are uploaded, as many as fit in
+    /// 1 GB, so that a new light only paints; empty to give them up.
+    pub fn keep_uploaded(&mut self, tiles: &[TileKey]) {
+        self.kept_uploaded = tiles
+            .iter()
+            .flat_map(|k| k.regions().into_iter().map(|r| (r, k.level.texels())))
+            .collect();
+        self.trim_uploaded();
+    }
+
+    /// Drops uploaded regions, the oldest first: all but those kept and [`UPLOADED`] others.
+    fn trim_uploaded(&mut self) {
+        let (mut bytes, mut others) = (0, 0);
+        let mut stays: Vec<bool> = self
+            .uploaded
+            .iter()
+            .rev()
+            .map(|(key, region)| {
+                if self.kept_uploaded.contains(key) && bytes + region.bytes() <= KEPT_UPLOADED {
+                    bytes += region.bytes();
+                    true
+                } else {
+                    others += 1;
+                    others <= UPLOADED
+                }
+            })
+            .collect();
+        // Asked from the oldest on, answered from the back.
+        self.uploaded
+            .retain(|_| stays.pop().expect("one answer for each"));
     }
 
     /// With a limit in bytes, keeps the runs of the wanted regions, from which a new cut is
@@ -341,16 +405,7 @@ impl MapTiles<'_> {
             },
         };
         // Regions still on the GPU need no load.
-        for region in self.lacked(wanted) {
-            if painting.used_up() {
-                break;
-            }
-            let started = Instant::now();
-            if self.paint_uploaded(region, wanted)? {
-                painting.spent += started.elapsed();
-                painting.painted.push(region);
-            }
-        }
+        self.paint_uploaded(wanted, &mut painting)?;
         if self.dragging {
             self.drag(wanted, &mut painting)?;
         } else {
@@ -503,25 +558,47 @@ impl MapTiles<'_> {
             .collect()
     }
 
-    /// Paints an uploaded region into the wanted tiles that lack it; true when there was one.
-    fn paint_uploaded(&mut self, region: RegionPos, wanted: &[TileKey]) -> Result<bool, Error> {
+    /// Paints the uploaded regions the wanted tiles lack: one by one until the time is used up,
+    /// or all at once while regions are kept, so that a new light is on screen together.
+    fn paint_uploaded(&mut self, wanted: &[TileKey], painting: &mut Painting) -> Result<(), Error> {
+        let together = !self.kept_uploaded.is_empty();
         let mut draws = Vec::new();
-        for ((position, texels), uploaded) in &self.uploaded {
-            if *position != region {
+        let mut started = Instant::now();
+        for region in self.lacked(wanted) {
+            if !together && painting.used_up() {
+                break;
+            }
+            let before = draws.len();
+            for ((position, texels), uploaded) in &self.uploaded {
+                if *position != region {
+                    continue;
+                }
+                let what = (region, *texels, uploaded);
+                queue(
+                    &self.painter,
+                    &mut self.tiles,
+                    what,
+                    wanted,
+                    false,
+                    &mut draws,
+                );
+            }
+            if draws.len() == before {
                 continue;
             }
-            let what = (region, *texels, uploaded);
-            queue(
-                &self.painter,
-                &mut self.tiles,
-                what,
-                wanted,
-                false,
-                &mut draws,
-            );
+            painting.painted.push(region);
+            if !together {
+                paint(&self.painter, &mut self.stats, &draws)?;
+                draws.clear();
+                painting.spent += started.elapsed();
+                started = Instant::now();
+            }
         }
-        paint(&self.painter, &mut self.stats, &draws)?;
-        Ok(!draws.is_empty())
+        if together && !draws.is_empty() {
+            paint(&self.painter, &mut self.stats, &draws)?;
+            painting.spent += started.elapsed();
+        }
+        Ok(())
     }
 
     /// The levels, one of each texel size, at which the wanted tiles lack a region; for a
@@ -664,11 +741,10 @@ impl MapTiles<'_> {
                     continue;
                 }
                 for (size, uploaded) in uploads {
-                    if self.uploaded.len() == UPLOADED {
-                        self.uploaded.pop_front();
-                    }
+                    self.uploaded.retain(|u| u.0 != (region, size));
                     self.uploaded.push_back(((region, size), uploaded));
                 }
+                self.trim_uploaded();
             }
         }
         Ok(())

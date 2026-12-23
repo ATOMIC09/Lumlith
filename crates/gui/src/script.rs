@@ -495,6 +495,8 @@ pub struct Script {
     pictures: Option<u32>,
     /// The heights that reached the screen since the last mark, with how long each took.
     heights: Vec<(Option<i32>, Duration)>,
+    /// How long each light that reached the screen since the last mark took.
+    lights: Vec<Duration>,
     /// What a step asks to be done to the device.
     fault: Option<Fault>,
 }
@@ -533,6 +535,7 @@ impl Script {
             marked: Instant::now(),
             pictures: None,
             heights: Vec::new(),
+            lights: Vec::new(),
             fault: None,
         }
     }
@@ -558,6 +561,7 @@ impl Script {
         self.marked = Instant::now();
         self.pictures = None;
         self.heights.clear();
+        self.lights.clear();
     }
 
     /// The pixels per point a window of this run has.
@@ -583,6 +587,11 @@ impl Script {
     /// Takes the heights that reached the map since the frame before.
     pub fn heights(&mut self, shown: Vec<(Option<i32>, Duration)>) {
         self.heights.extend(shown);
+    }
+
+    /// Takes the lights that reached the map since the frame before.
+    pub fn lights(&mut self, shown: Vec<Duration>) {
+        self.lights.extend(shown);
     }
 
     /// Replaces the window's input by that of the script.
@@ -705,6 +714,10 @@ impl Script {
                     let _ = writeln!(std::io::stdout(), "{line}");
                 }
                 self.heights.clear();
+                if let Some(line) = lights_line(label, since, &self.lights) {
+                    let _ = writeln!(std::io::stdout(), "{line}");
+                }
+                self.lights.clear();
                 let rounds = GPU_ROUNDS.swap(0, Ordering::Relaxed);
                 let _ = writeln!(std::io::stdout(), "mark {label}: {rounds} GPU rounds");
                 self.times.clear();
@@ -786,6 +799,21 @@ fn heights_line(label: &str, since: Duration, shown: &[(Option<i32>, Duration)])
          longest {:.1} ms",
         heights.len(),
         heights.len() as f64 / since.as_secs_f64().max(0.001),
+        ms(times.get(times.len() / 2)?),
+        ms(times.last()?),
+    ))
+}
+
+/// The line `mark` prints of the lights that reached the screen, if any did.
+fn lights_line(label: &str, since: Duration, shown: &[Duration]) -> Option<String> {
+    let mut times = shown.to_vec();
+    times.sort_unstable();
+    let ms = |d: &Duration| d.as_secs_f64() * 1000.0;
+    Some(format!(
+        "mark {label}: {} lights shown, {:.1} per second, from change to screen median {:.1} ms, \
+         longest {:.1} ms",
+        times.len(),
+        times.len() as f64 / since.as_secs_f64().max(0.001),
         ms(times.get(times.len() / 2)?),
         ms(times.last()?),
     ))

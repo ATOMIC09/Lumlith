@@ -20,7 +20,8 @@ struct Params {
     sun: vec4<f32>,
     // The shadow ray (map::shadow_ray): ux, uz, rise, and 1 when there is a shadow to test.
     ray: vec4<f32>,
-    // x: 1 when shading; y: 1 when water is darkened by depth; z: map::SHADOW (f32 bits).
+    // x: 1 when shading; y: how much water is darkened by depth, 0 to 1 (f32 bits); z:
+    // map::SHADOW (f32 bits).
     shade: vec4<u32>,
     // map::water_colour_factor of depth 1 to 8.
     water: array<vec4<f32>, 2>,
@@ -287,13 +288,24 @@ fn composite(col: u32, layer_base: u32, t: u32, tint: Tint) -> vec3<f32> {
     for (var i = 0u; i < count; i++) {
         let layer = layers[start + i];
         var texel = look_texel(layer.x & ~WATER_BIT, t, tint);
-        if (params.shade.y == 1u && (layer.x & WATER_BIT) != 0u) {
+        let strength = bitcast<f32>(params.shade.y);
+        if (strength > 0.0 && (layer.x & WATER_BIT) != 0u) {
             // The depth: the y distance to the next layer, 1 to 8; 8 for the last layer.
             var d = 8;
             if (i + 1u < count) {
                 d = clamp(bitcast<i32>(layer.y) - bitcast<i32>(layers[start + i + 1u].y), 1, 8);
             }
-            texel = water_texel(texel.xyz, texel.w, u32(d));
+            let deep = water_texel(texel.xyz, texel.w, u32(d));
+            if (strength < 1.0) {
+                texel += vec4<f32>(
+                    product(deep.x - texel.x, strength),
+                    product(deep.y - texel.y, strength),
+                    product(deep.z - texel.z, strength),
+                    product(deep.w - texel.w, strength),
+                );
+            } else {
+                texel = deep;
+            }
         }
         acc += vec3<f32>(
             product(left, texel.x),

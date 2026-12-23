@@ -18,6 +18,7 @@ mod iso_pick;
 mod iso_screen;
 mod iso_worker;
 mod layout;
+mod light;
 mod look_hold;
 mod map_layers;
 mod map_screen;

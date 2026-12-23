@@ -62,6 +62,7 @@ impl App {
         }
         if let Some(map) = &mut self.map {
             script.heights(map.take_heights());
+            script.lights(map.take_lights());
         }
         let path = switch::path_tracing(ctx);
         let map = self.map.as_ref().and_then(|m| m.line(&self.renders, path));

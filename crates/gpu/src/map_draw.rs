@@ -248,25 +248,12 @@ impl MapScene {
         self.too_many_steps = self.steps.len() > MAX_STEPS;
     }
 
-    /// The slope table of the shader for `sun`: the number of slots (a power of two; 0 when there
-    /// are too many pairs for a table), then per slot the bits of the west step, the north step
-    /// and `map::slope_factor` of them. An empty slot has `u32::MAX` for the west step.
-    fn slope_table(&self, sun: [f64; 3]) -> Vec<u32> {
-        if self.too_many_steps || self.steps.is_empty() {
-            return vec![0];
+    /// The pairs of slope steps the table of a sun is made for; none when there are too many.
+    pub(crate) fn steps(&self) -> Vec<(u32, u32)> {
+        if self.too_many_steps {
+            return Vec::new();
         }
-        let slots = (self.steps.len() * 2).next_power_of_two();
-        let mut words = vec![u32::MAX; 1 + slots * 3];
-        words[0] = slots as u32;
-        for &(a, b) in &self.steps {
-            let mut at = slope_slot(a, b, slots);
-            while words[1 + at * 3] != u32::MAX {
-                at = (at + 1) & (slots - 1);
-            }
-            let f = slope_factor(sun, f32::from_bits(a), f32::from_bits(b));
-            words[1 + at * 3..4 + at * 3].copy_from_slice(&[a, b, f.to_bits()]);
-        }
-        words
+        self.steps.iter().copied().collect()
     }
 
     fn add(
@@ -379,6 +366,27 @@ impl MapScene {
     }
 }
 
+/// The slope table of the shader for `sun` and the step pairs of a scene: the number of slots (a
+/// power of two; 0 without pairs), then per slot the bits of the west step, the north step and
+/// `map::slope_factor` of them. An empty slot has `u32::MAX` for the west step.
+fn slope_table(steps: &[(u32, u32)], sun: [f64; 3]) -> Vec<u32> {
+    if steps.is_empty() {
+        return vec![0];
+    }
+    let slots = (steps.len() * 2).next_power_of_two();
+    let mut words = vec![u32::MAX; 1 + slots * 3];
+    words[0] = slots as u32;
+    for &(a, b) in steps {
+        let mut at = slope_slot(a, b, slots);
+        while words[1 + at * 3] != u32::MAX {
+            at = (at + 1) & (slots - 1);
+        }
+        let f = slope_factor(sun, f32::from_bits(a), f32::from_bits(b));
+        words[1 + at * 3..4 + at * 3].copy_from_slice(&[a, b, f.to_bits()]);
+    }
+    words
+}
+
 /// Shader parameters; matches `Params` in `map.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -394,7 +402,8 @@ pub(crate) struct Params {
     pub(crate) sun: [f32; 4],
     /// The shadow ray (`map::shadow_ray`): ux, uz, rise, 1 when there is a shadow to test.
     pub(crate) ray: [f32; 4],
-    /// Shading on, water depth on, the shadow's share of light (f32 bits).
+    /// Shading on, the strength of the water depth (f32 bits), the shadow's share of light
+    /// (f32 bits).
     pub(crate) shade: [u32; 4],
     /// `map::water_colour_factor` of depth 1 to 8.
     pub(crate) water: [f32; 8],
@@ -577,14 +586,14 @@ pub(crate) fn biome_buffer(gpu: &Gpu, scene: &MapScene) -> Result<wgpu::Buffer, 
     ))
 }
 
-/// The slope table of the scene (empty without shading).
+/// The slope table of the step pairs (empty without shading).
 pub(crate) fn slope_buffer(
     gpu: &Gpu,
-    scene: &MapScene,
+    steps: &[(u32, u32)],
     shade: Option<&ShadeOptions>,
 ) -> wgpu::Buffer {
     let words = match shade {
-        Some(s) => scene.slope_table(s.sun),
+        Some(s) => slope_table(steps, s.sun),
         None => vec![0],
     };
     filled(
@@ -767,7 +776,7 @@ pub(crate) fn base_params(
             (
                 [s.sun[0] as f32, s.sun[1] as f32, s.sun[2] as f32],
                 [r.ux, r.uz, r.rise, f32::from(u8::from(r.active))],
-                [1, u32::from(s.water_depth), map::SHADOW.to_bits(), 0],
+                [1, s.water_depth.to_bits(), map::SHADOW.to_bits(), 0],
             )
         }
         None => ([0.0; 3], [0.0; 4], [0; 4]),
@@ -865,7 +874,7 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
         0
     };
     let biome_buf = biome_buffer(gpu, scene)?;
-    let slopes = slope_buffer(gpu, scene, request.shade.as_ref());
+    let slopes = slope_buffer(gpu, &scene.steps(), request.shade.as_ref());
     let table_buf = table_buffer(gpu);
     let params_buf = buffer(
         device,

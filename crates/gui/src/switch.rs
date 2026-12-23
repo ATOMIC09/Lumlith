@@ -26,8 +26,10 @@ pub fn ui(
     drawn: &mut Vec<String>,
 ) -> bool {
     let response = ui.interact(row, egui::Id::unique(("switch", label)), Sense::click());
-    focus::stop(ui.ctx(), region, response.id, row);
-    if response.hovered() {
+    if ui.is_enabled() {
+        focus::stop(ui.ctx(), region, response.id, row);
+    }
+    if response.hovered() && ui.is_enabled() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     let turned = response.clicked();

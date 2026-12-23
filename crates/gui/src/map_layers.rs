@@ -149,11 +149,13 @@ mod tests {
         let of = MapOf {
             dim: Dimension::Overworld,
             cut: None,
+            light: Default::default(),
         };
         let before = MapOf { cut: Some(1), ..of };
         let nether = MapOf {
             dim: Dimension::Nether,
             cut: None,
+            light: Default::default(),
         };
         let key = |level: usize, x| TileKey {
             level: MapLevel::ALL[level + 2],
@@ -205,6 +207,7 @@ mod tests {
         let of = MapOf {
             dim: Dimension::Overworld,
             cut: None,
+            light: Default::default(),
         };
         let before = MapOf { cut: Some(1), ..of };
         let key = |level: usize, x| TileKey {
