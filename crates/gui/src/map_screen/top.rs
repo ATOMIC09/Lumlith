@@ -58,6 +58,9 @@ impl MapScreen {
                 self.preview.rest();
             }
         }
+        if tab != Tab::Map {
+            self.end_follow();
+        }
         self.tab = tab;
     }
 

@@ -22,6 +22,8 @@ struct Held<S, T> {
     /// The tile and its texture; `None` where no region exists.
     tile: Option<(Arc<S>, T)>,
     finished: bool,
+    /// The picture shows every region of the tile, finished or not.
+    solid: bool,
     used: u64,
 }
 
@@ -57,6 +59,35 @@ impl<S, T: Copy, O: Copy + Eq + Hash> Shelf<S, T, O> {
         }
     }
 
+    /// Like [`Shelf::show`] while the height is being changed: the tiles of `start` stay as they
+    /// are, those of any other map on screen move on to the next.
+    pub fn follow(&mut self, of: O, start: O) {
+        let Some(current) = self.of.filter(|&c| c != of) else {
+            return self.show(of);
+        };
+        if current != start {
+            if of == start {
+                self.forget(current);
+            } else {
+                self.rename(current, of);
+            }
+        }
+        self.show(of);
+    }
+
+    /// Drops every tile of one map.
+    fn forget(&mut self, of: O) {
+        let freed = &mut self.freed;
+        self.tiles.retain(|place, held| {
+            if place.0 == of
+                && let Some((_, texture)) = held.tile.take()
+            {
+                freed.push(texture);
+            }
+            place.0 != of
+        });
+    }
+
     /// The map that was on screen before this one.
     pub fn previous(&self) -> Option<O> {
         self.previous
@@ -74,6 +105,7 @@ impl<S, T: Copy, O: Copy + Eq + Hash> Shelf<S, T, O> {
         let held = self.tiles.entry(place).or_insert(Held {
             tile: None,
             finished: false,
+            solid: false,
             used: self.clock,
         });
         // A late draft must not undo a finished tile.
@@ -86,6 +118,7 @@ impl<S, T: Copy, O: Copy + Eq + Hash> Shelf<S, T, O> {
             (None, None) => true,
             _ => false,
         };
+        held.solid = finished || (same && held.solid);
         if !same {
             let new = tile.map(|t| (Arc::clone(t), register(t)));
             if let Some((_, texture)) = std::mem::replace(&mut held.tile, new) {
@@ -97,6 +130,20 @@ impl<S, T: Copy, O: Copy + Eq + Hash> Shelf<S, T, O> {
     /// True when the tile needs no more work.
     pub fn finished(&self, place: Place<O>) -> bool {
         self.tiles.get(&place).is_some_and(|h| h.finished)
+    }
+
+    /// Notes that the held picture shows every region of its tile.
+    pub fn solid(&mut self, place: Place<O>) {
+        if let Some(held) = self.tiles.get_mut(&place) {
+            held.solid = true;
+        }
+    }
+
+    /// The places of the pictures with no region left out: what lies under their empty pixels
+    /// must not show.
+    pub fn solid_places(&self) -> impl Iterator<Item = Place<O>> + '_ {
+        let solid = self.tiles.iter().filter(|(_, h)| h.finished || h.solid);
+        solid.map(|(&place, _)| place)
     }
 
     /// The texture of a held tile.
@@ -302,6 +349,39 @@ mod tests {
         shelf.show(of(Some(5)));
         shelf.show(of(Some(5)));
         assert_eq!(shelf.previous(), Some(of(None)));
+    }
+
+    #[test]
+    fn the_pictures_a_drag_began_with_stay_held() {
+        let mut shelf = Shelf::<(), u32>::new(TILES);
+        let at = |cut, x| {
+            let level = MapLevel::ONE;
+            (of(cut), TileKey { level, x, z: 0 })
+        };
+        let start = of(None);
+        shelf.show(start);
+        put(&mut shelf, 0, 1);
+        // The first step: the start stays underneath.
+        shelf.follow(of(Some(9)), start);
+        assert_eq!(shelf.previous(), Some(start));
+        shelf.put(at(Some(9), 0), Some(&Arc::new(())), true, |_| 2);
+        // Further steps: the last picture moves along, unfinished.
+        shelf.follow(of(Some(8)), start);
+        assert_eq!(shelf.texture(at(Some(8), 0)), Some(2));
+        // Still a whole picture, so nothing shows through it.
+        assert!(shelf.solid_places().any(|p| p == at(Some(8), 0)));
+        assert!(!shelf.finished(at(Some(8), 0)));
+        assert_eq!(shelf.texture(at(Some(9), 0)), None);
+        assert_eq!(shelf.previous(), Some(start));
+        assert!(shelf.finished(place(0)) && shelf.texture(place(0)) == Some(1));
+        // Back at the start: there at once.
+        shelf.follow(start, start);
+        assert!(shelf.finished(place(0)) && shelf.texture(place(0)) == Some(1));
+        assert_eq!(shelf.take_freed(), [2]);
+        // And away again: nothing of the start moves.
+        shelf.follow(of(Some(7)), start);
+        assert_eq!(shelf.texture(place(0)), Some(1));
+        assert_eq!(shelf.previous(), Some(start));
     }
 
     #[test]

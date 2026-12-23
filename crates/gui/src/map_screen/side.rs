@@ -91,7 +91,13 @@ impl MapScreen {
         let range = column::range(self.of.dim);
         let of = self.of;
         let key = (view.area(), of, self.tops.version());
-        if self.heights.as_ref().is_none_or(|h| h.0 != key) {
+        // While the height moves the bars stay: the new heights are not read yet.
+        let held_still = self.cut.changing()
+            && self
+                .heights
+                .as_ref()
+                .is_some_and(|h| h.0.0 == key.0 && h.0.1.dim == of.dim);
+        if !held_still && self.heights.as_ref().is_none_or(|h| h.0 != key) {
             let tops = &mut self.tops;
             let uncut = MapOf { cut: None, ..of };
             let counts = column::heights(key.0, range, |region| {
@@ -121,9 +127,19 @@ impl MapScreen {
             }
         }
         let before = held;
-        let cut = self
-            .cut
-            .ui(ui, region, range, applied, counts, held.as_mut(), drawn);
+        let cut = self.cut.ui(
+            ui,
+            region,
+            range,
+            applied,
+            counts,
+            held.as_mut(),
+            true,
+            drawn,
+        );
+        if self.cut.changing() {
+            self.follow.start.get_or_insert(of);
+        }
         if held != before
             && let Some(held) = held
         {

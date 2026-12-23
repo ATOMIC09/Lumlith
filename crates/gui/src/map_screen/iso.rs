@@ -101,9 +101,10 @@ impl MapScreen {
         region = self.iso.controls(ui, region, drawn);
         let range = column::range(self.of.dim);
         let applied = self.of.cut.unwrap_or(range.1);
+        let counts = self.iso.counts();
         let cut = self
             .cut
-            .ui(ui, region, range, applied, self.iso.counts(), None, drawn);
+            .ui(ui, region, range, applied, counts, None, false, drawn);
         if let Some(y) = cut {
             self.apply_cut(y);
             ui.ctx().request_repaint();

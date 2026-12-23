@@ -22,6 +22,10 @@ pub const NO_PACKS: &str = "Minecraft's resource packs were not found, so the ma
 const PAINT_FOR: Duration = Duration::from_millis(50);
 /// The height-cut caches kept of a world.
 const CUT_CACHES: usize = 8;
+/// The most bytes of runs kept, from which a new height is painted without reading the world.
+const RUN_LIMIT: usize = 1 << 30;
+/// The regions whose heights are told after a drag, in one step.
+const TOLD: usize = 8;
 
 /// What is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -70,21 +74,38 @@ pub enum Message {
     Step {
         /// What the tiles show.
         of: MapOf,
-        /// Each wanted tile; a finished one now belongs to the window.
-        tiles: Vec<(TileKey, Tile)>,
-        /// The heights of the painted regions.
+        /// Each wanted tile; a finished one now belongs to the window. The flag says that it
+        /// shows every one of its regions at this height.
+        tiles: Vec<(TileKey, Tile, bool)>,
+        /// The heights of painted regions; none while the height is being changed.
         tops: Vec<(RegionPos, RegionHeights)>,
         /// The regions the wanted tiles still lack.
         missing: usize,
+        /// Of them, those some tile shows nothing of yet.
+        undrawn: usize,
+        /// The regions whose runs are still to be built.
+        runs_lacking: usize,
     },
     /// The worker ended with an error.
     Failed(String),
 }
 
+/// What the window asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Want {
+    /// The map.
+    pub of: MapOf,
+    /// The unfinished tiles, most urgent first.
+    pub tiles: Vec<TileKey>,
+    /// The height is being changed right now.
+    pub dragging: bool,
+    /// The tiles of the view, when the blocks under them are to be kept in memory.
+    pub keep: Option<Vec<TileKey>>,
+}
+
 #[derive(Default)]
 struct Request {
-    of: Option<MapOf>,
-    tiles: Vec<TileKey>,
+    want: Option<Want>,
     /// The steps the window had taken over when it asked.
     seen: u64,
     new: bool,
@@ -152,11 +173,10 @@ impl MapWorker {
         (MapWorker { shared, thread }, receive)
     }
 
-    /// Asks for these tiles, most urgent first; only the newest request counts.
-    pub fn want(&self, of: MapOf, tiles: Vec<TileKey>, seen: u64) {
+    /// Asks for this; only the newest request counts.
+    pub fn want(&self, want: Want, seen: u64) {
         self.shared.change(|r| {
-            r.of = Some(of);
-            r.tiles = tiles;
+            r.want = Some(want);
             r.seen = seen;
             r.new = true;
         });
@@ -202,17 +222,17 @@ fn work(
     let threads = cores.saturating_sub(2).max(1);
     let mut sent = 0;
     loop {
-        let next = shared.wait_for(|r| match r.of {
+        let next = shared.wait_for(|r| match &r.want {
             _ if r.stop => Some(None),
-            Some(of) if !r.tiles.is_empty() => Some(Some(of)),
+            Some(w) if !w.tiles.is_empty() || w.keep.is_some() => Some(Some(w.of)),
             _ => None,
         });
-        let Some(of) = next else {
+        let Some(first) = next else {
             return Ok(());
         };
         let settings = TileSettings {
-            dim: of.dim,
-            start: project::scan_start(of.dim, of.cut),
+            dim: first.dim,
+            start: project::scan_start(first.dim, first.cut),
             shade: Some(MapShade::default()),
             empty: map::Empty::Black,
             column_tints: true,
@@ -220,68 +240,141 @@ fn work(
             cache_dir: world.cache.clone(),
             threads: Some(threads),
         };
-        project::with_map_tiles(
+        // One maker for every height of the dimension, so that what it holds stays.
+        let last = project::with_map_tiles(
             &world.open,
             &packs.packs,
             &packs.tints,
             gpu,
             &settings,
             |tiles| {
+                let mut of = first;
                 let mut wanted: Vec<TileKey> = Vec::new();
                 // The finished tiles sent, each with the number of its step.
                 let mut finished: Vec<(u64, TileKey)> = Vec::new();
+                let (mut dragging, mut keep) = (false, None);
+                // Regions painted at this height whose heights the window has not been told.
+                let mut untold: Vec<RegionPos> = Vec::new();
+                let mut busy = false;
+                // The scans counted when the height was set.
+                let mut scanned = 0;
                 loop {
-                    // False to leave this map: stop, or another one is asked for.
+                    let mut heard = false;
+                    let mut next = of;
+                    // False to leave this maker: stop, or another dimension is asked for.
                     let go_on = shared.wait_for(|r| {
-                        if r.stop || (r.new && r.of != Some(of)) {
+                        let other = r.want.as_ref().is_some_and(|w| w.of.dim != of.dim);
+                        if r.stop || (r.new && other) {
                             return Some(false);
                         }
-                        if std::mem::take(&mut r.new) {
-                            // The window may have asked before it had these.
-                            finished.retain(|f| f.0 > r.seen);
-                            wanted.clone_from(&r.tiles);
+                        if std::mem::take(&mut r.new)
+                            && let Some(w) = &r.want
+                        {
+                            heard = true;
+                            next = w.of;
+                            if next == of {
+                                // The window may have asked before it had these.
+                                finished.retain(|f| f.0 > r.seen);
+                            } else {
+                                finished.clear();
+                            }
+                            wanted.clone_from(&w.tiles);
                             wanted.retain(|k| finished.iter().all(|f| f.1 != *k));
+                            (dragging, keep) = (w.dragging, w.keep.clone());
                         }
-                        (!wanted.is_empty()).then_some(true)
+                        (heard || busy).then_some(true)
                     });
                     if !go_on {
-                        return Ok(());
+                        return Ok((of, tiles.stats().scanned > scanned));
                     }
+                    if next != of {
+                        if tiles.stats().scanned > scanned {
+                            prune(world, of);
+                        }
+                        scanned = tiles.stats().scanned;
+                        of = next;
+                        untold.clear();
+                        tiles.set_cut(of.cut);
+                    }
+                    tiles.set_dragging(dragging);
+                    tiles.keep_runs(keep.as_ref().map(|_| RUN_LIMIT));
+                    tiles.keep_runs_of(keep.as_deref().unwrap_or_default());
+                    let held = tiles.runs_bytes();
                     let step = tiles.step(&wanted, PAINT_FOR)?;
-                    let states: Vec<_> = wanted.iter().map(|&k| (k, tiles.take(k))).collect();
+                    let states: Vec<_> = wanted
+                        .iter()
+                        .map(|&k| {
+                            let whole = tiles.whole(k);
+                            (k, tiles.take(k), whole)
+                        })
+                        .collect();
                     sent += 1;
                     // A taken tile would be made again if it stayed wanted.
                     wanted.clear();
-                    for (key, tile) in &states {
+                    for (key, tile, _) in &states {
                         match tile {
                             Tile::Finished(_) => finished.push((sent, *key)),
                             _ => wanted.push(*key),
                         }
                     }
+                    // Heights are not read while the height moves: it would take longer than
+                    // the picture.
+                    for &r in &step.painted {
+                        if !untold.contains(&r) {
+                            untold.push(r);
+                        }
+                    }
+                    let mut tops = Vec::new();
+                    if !dragging {
+                        let now = untold.len().min(TOLD.max(step.painted.len()));
+                        for r in untold.drain(..now) {
+                            if tiles.tops(r).is_none() {
+                                tiles.recall(r)?;
+                            }
+                            if let (Some(tops_of), Some(floors)) = (tiles.tops(r), tiles.floors(r))
+                            {
+                                let heights = RegionHeights {
+                                    tops: tops_of,
+                                    floors,
+                                };
+                                tops.push((r, heights));
+                            }
+                        }
+                    }
+                    // While dragging, only a step that got somewhere is followed by another.
+                    let got_on = !step.painted.is_empty()
+                        || step.runs_lacking > 0
+                        || tiles.runs_bytes() != held;
+                    busy = got_on || (!dragging && (!wanted.is_empty() || !untold.is_empty()));
                     let message = Message::Step {
                         of,
                         tiles: states,
-                        tops: step
-                            .painted
-                            .iter()
-                            .filter_map(|&r| {
-                                let (tops, floors) = (tiles.tops(r)?, tiles.floors(r)?);
-                                Some((r, RegionHeights { tops, floors }))
-                            })
-                            .collect(),
+                        tops,
                         missing: step.missing,
+                        undrawn: step.undrawn,
+                        runs_lacking: step.runs_lacking,
                     };
                     if send.send(message).is_err() {
-                        return Ok(());
+                        return Ok((of, false));
                     }
                     ctx.request_repaint();
                 }
             },
         )
-        .and_then(|done: Result<(), project::Error>| done)
+        .and_then(|done: Result<(MapOf, bool), project::Error>| done)
         .map_err(|e| e.to_string())?;
-        if let (Some(_), Some(cache)) = (of.cut, &world.cache) {
-            let _ = project::prune_cut_caches(cache, CUT_CACHES);
+        if last.1 {
+            prune(world, last.0);
         }
     }
 }
+
+/// Keeps the files of cut maps few, after some were written for `of`.
+fn prune(world: &World, of: MapOf) {
+    if let (Some(_), Some(cache)) = (of.cut, &world.cache) {
+        let _ = project::prune_cut_caches(cache, CUT_CACHES);
+    }
+}
+
+#[cfg(test)]
+mod tests;

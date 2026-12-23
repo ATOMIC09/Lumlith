@@ -60,6 +60,9 @@ impl App {
         if let Some(pictures) = self.map.as_mut().and_then(MapScreen::take_pictures) {
             script.pictured(pictures);
         }
+        if let Some(map) = &mut self.map {
+            script.heights(map.take_heights());
+        }
         let path = switch::path_tracing(ctx);
         let map = self.map.as_ref().and_then(|m| m.line(&self.renders, path));
         // A script waits for the queue too.

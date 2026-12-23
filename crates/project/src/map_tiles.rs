@@ -196,6 +196,8 @@ pub struct MapTiles<'a> {
     cache: Option<(PathBuf, Vec<u8>)>,
     /// Set by [`MapTiles::keep_runs`].
     runs: bool,
+    /// Set by [`MapTiles::keep_runs_of`].
+    runs_of: Vec<TileKey>,
     dragging: bool,
 }
 
@@ -243,6 +245,7 @@ pub fn with_map_tiles<R: Send>(
             start: settings.start,
             cache: cache_files,
             runs: false,
+            runs_of: Vec::new(),
             dragging: false,
         };
         let done = work(&mut tiles);
@@ -285,6 +288,13 @@ impl MapTiles<'_> {
         }
     }
 
+    /// The tiles whose regions' runs are kept, most urgent first; empty for those of the tiles
+    /// each step wants.
+    pub fn keep_runs_of(&mut self, tiles: &[TileKey]) {
+        self.runs_of.clear();
+        self.runs_of.extend_from_slice(tiles);
+    }
+
     /// The bytes of the runs held.
     pub fn runs_bytes(&self) -> usize {
         self.store.runs_bytes()
@@ -312,7 +322,12 @@ impl MapTiles<'_> {
             }
         });
         if self.runs {
-            let regions: Vec<RegionPos> = wanted.iter().flat_map(|k| k.regions()).collect();
+            let of = if self.runs_of.is_empty() {
+                wanted
+            } else {
+                &self.runs_of
+            };
+            let regions: Vec<RegionPos> = of.iter().flat_map(|k| k.regions()).collect();
             self.store.want_runs(&regions);
         }
         let scanned = self.store.stats().scanned;
@@ -351,8 +366,10 @@ impl MapTiles<'_> {
         }
         // A step with nothing to paint has time for the runs of one region.
         let idle = painting.painted.is_empty() && self.store.stats().scanned == scanned;
+        // While dragging, what shows nothing for want of runs does not wait for a rest.
+        let starved = self.dragging && !self.undrawn(wanted).is_empty();
         if self.runs
-            && idle
+            && (idle || starved)
             && let Some(region) = self.store.next_runs()
         {
             self.store.build_runs(region).map_err(other)?;
@@ -406,6 +423,19 @@ impl MapTiles<'_> {
             self.tiles.remove(&key);
         }
         tile
+    }
+
+    /// True when the tile shows every one of its regions at the cut set, if only as a draft;
+    /// also for a tile not held, as after [`MapTiles::take`] of a finished one.
+    pub fn whole(&self, key: TileKey) -> bool {
+        self.tiles.get(&key).is_none_or(|e| e.undrawn.is_empty())
+    }
+
+    /// Takes a region into memory from its runs or the cache, without a scan, so that
+    /// [`MapTiles::tops`] has it again.
+    pub fn recall(&mut self, region: RegionPos) -> Result<(), Error> {
+        self.store.advance(&[region], false).map_err(other)?;
+        Ok(())
     }
 
     /// For a held region the y of the top layer of each column (512 x 512, x fastest, then z),

@@ -3,18 +3,24 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use eframe::egui::{self, Align, Align2, CursorIcon, Pos2, Rect, Sense, Stroke, pos2, vec2};
+use eframe::egui::{self, Align, Align2, CursorIcon, Key, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use project::NO_TOP;
 use world::{Dimension, RegionPos};
 
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
+use crate::map_screen::wheel_levels;
 use crate::number_field;
 use crate::render_box::{Height, RenderBox};
 use crate::{pixels, text, theme};
 
 /// Seconds a height has to rest before the map changes.
 const REST: f64 = 0.25;
+/// Seconds after a notch of the wheel or an arrow key in which the height still counts as being
+/// changed.
+const SETTLE: f64 = 0.3;
+/// Seconds after the last use of the scale in which the blocks of the view stay in memory.
+const KEEP: f64 = 60.0;
 /// Width of the scale.
 const SCALE_WIDTH: f32 = 120.0;
 /// Room beside the scale that also takes hold of a line.
@@ -190,6 +196,74 @@ fn due(pending: &mut Option<Pending>, released: bool, now: f64) -> Option<i32> {
     }
 }
 
+/// The lines the wheel's events move the scale by, with what is left over in `sum`; up is
+/// positive, and with Shift a notch is ten.
+fn notches(sum: &mut f64, events: &[egui::Event], shift: bool) -> i32 {
+    let mut steps = 0;
+    for event in events {
+        let egui::Event::MouseWheel {
+            unit,
+            delta,
+            modifiers,
+            ..
+        } = event
+        else {
+            continue;
+        };
+        let shift = shift || modifiers.shift;
+        // Some systems turn a wheel with Shift to the side.
+        let turned = if shift && delta.y == 0.0 {
+            delta.x
+        } else {
+            delta.y
+        };
+        let whole = wheel_levels(
+            sum,
+            &[egui::Event::MouseWheel {
+                unit: *unit,
+                delta: vec2(0.0, turned),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: *modifiers,
+            }],
+        );
+        steps += whole * if shift { 10 } else { 1 };
+    }
+    steps
+}
+
+/// How long the blocks of the view are still to be kept after the scale was used.
+#[derive(Default)]
+pub struct Keep {
+    used: Option<f64>,
+}
+
+impl Keep {
+    /// Notes a use.
+    pub fn used(&mut self, now: f64) {
+        self.used = Some(now);
+    }
+
+    /// The seconds left, if any; after the time the use is forgotten.
+    pub fn left(&mut self, now: f64) -> Option<f64> {
+        let left = self.used.map(|at| KEEP - (now - at)).filter(|&l| l > 0.0);
+        if left.is_none() {
+            self.used = None;
+        }
+        left
+    }
+
+    /// Whether the scale has been used lately.
+    pub fn active(&self) -> bool {
+        self.used.is_some()
+    }
+
+    /// Gives the blocks up; true when they were kept.
+    pub fn drop_all(&mut self) -> bool {
+        self.used.take().is_some()
+    }
+}
+
 /// A line of the scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Line {
@@ -329,9 +403,34 @@ pub struct Cut {
     pending: Option<Pending>,
     press: Option<Press>,
     edit: Option<Edit>,
+    /// The wheel's movement that has not yet made a notch.
+    wheel: f64,
+    /// When the wheel or an arrow key last changed "Hide above".
+    nudged: Option<f64>,
+    changing: bool,
+    used: bool,
 }
 
 impl Cut {
+    /// Whether "Hide above" is being changed right now: its line held and moved, an arrow key
+    /// held, or the wheel or a key used a moment ago.
+    pub fn changing(&self) -> bool {
+        self.changing
+    }
+
+    /// Whether the last frame used the scale: the pointer over it, or "Hide above" held or
+    /// its field focused.
+    pub fn used(&self) -> bool {
+        self.used
+    }
+
+    /// Forgets what the pointer was doing, for a screen that leaves the scale.
+    pub fn rest(&mut self) {
+        self.nudged = None;
+        self.changing = false;
+        self.used = false;
+    }
+
     /// Whether a field is being edited.
     pub fn editing(&self) -> bool {
         self.edit.is_some()
@@ -377,7 +476,8 @@ impl Cut {
     }
 
     /// The scale in `region`, for a map that shows the height `applied` and with the box `held`,
-    /// whose heights it changes; returns the height the map is to show from now on.
+    /// whose heights it changes; returns the height the map is to show from now on. A map that
+    /// `follows` is told each new height at once, others after a rest or the release.
     #[allow(clippy::too_many_arguments)]
     pub fn ui(
         &mut self,
@@ -387,6 +487,7 @@ impl Cut {
         mut applied: i32,
         counts: &[u32],
         mut held: Option<&mut RenderBox>,
+        follows: bool,
         drawn: &mut Vec<String>,
     ) -> Option<i32> {
         let ctx = ui.ctx().clone();
@@ -401,6 +502,7 @@ impl Cut {
             ),
         );
         if scale.height() <= 0.0 {
+            self.rest();
             return None;
         }
         // Without a box its field has no place.
@@ -466,6 +568,43 @@ impl Cut {
             }
         }
         let released = !down && self.press.take().is_some_and(|p| p.line == Some(Line::Cut));
+
+        let over = grab.contains_pointer();
+        let (turned, pointer_at) = ctx.input(|i| {
+            let turned = if over {
+                notches(&mut self.wheel, &i.events, i.modifiers.shift)
+            } else {
+                0
+            };
+            (turned, i.pointer.hover_pos())
+        });
+        if turned != 0
+            && self.press.is_none()
+            && let Some(at) = pointer_at
+        {
+            if self.edit.is_some() {
+                apply = self.commit(range, held.as_deref_mut(), false);
+                applied = apply.unwrap_or(applied);
+                self.pending = None;
+            }
+            let shown = self.pending.map_or(applied, |p| p.y);
+            let boxed = held
+                .as_deref()
+                .map(|b| [line_at(b.top.y), line_at(b.bottom.y)]);
+            let line = held_line(at.y, line_at(shown), boxed).unwrap_or(Line::Cut);
+            match held.as_deref_mut() {
+                Some(held) if line != Line::Cut => {
+                    let y = slot(line, held).map_or(0, |s| s.y);
+                    set_line(line, held, y.saturating_add(turned), range);
+                }
+                _ => {
+                    let y = shown.saturating_add(turned).clamp(range.0, range.1);
+                    choose(&mut self.pending, y, applied, now);
+                    self.nudged = Some(now);
+                }
+            }
+            ctx.request_repaint();
+        }
 
         let shown = self.pending.map_or(applied, |p| p.y);
         let painter = ui.painter();
@@ -553,7 +692,28 @@ impl Cut {
             }
         }
 
-        if let Some(value) = due(&mut self.pending, released, now) {
+        let focused = ctx.memory(|m| {
+            let label = Line::Cut.label();
+            m.has_focus(egui::Id::unique(("cut field", label)))
+                || m.has_focus(egui::Id::unique(("cut edit", label)))
+        });
+        let arrow = focused
+            && ctx.input(|i| i.key_down(Key::ArrowUp) || i.key_down(Key::ArrowDown))
+            && self.nudged.is_some();
+        let pressed = self.press.as_ref();
+        let dragged = pressed.is_some_and(|p| p.line == Some(Line::Cut) && p.stirred);
+        let recent = self.nudged.is_some_and(|at| now - at < SETTLE);
+        if !recent && !arrow {
+            self.nudged = None;
+        }
+        self.changing = follows && (dragged || recent || arrow);
+        self.used = over || pressed.is_some_and(|p| p.line == Some(Line::Cut)) || focused;
+        if self.changing && !dragged {
+            // To notice when it is over.
+            ctx.request_repaint_after_secs(SETTLE as f32);
+        }
+
+        if let Some(value) = due(&mut self.pending, released || follows, now) {
             apply = Some(value);
         } else if let Some(pending) = self.pending {
             ctx.request_repaint_after_secs((REST - (now - pending.since)) as f32 + 0.01);
@@ -575,6 +735,7 @@ impl Cut {
             _ if line == Line::Cut => {
                 let since = ctx.input(|i| i.time);
                 self.pending = Some(Pending { y, since });
+                self.nudged = Some(since);
             }
             Some(held) => set_line(line, held, y, range),
             None => {}

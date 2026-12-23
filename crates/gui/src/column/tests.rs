@@ -222,3 +222,205 @@ fn dimensions_keep_their_places() {
     let mut from_end = Places::default();
     assert_eq!(from_end.go(End, [5.0, 5.0], Nether), [0.0, 0.0]);
 }
+
+/// A scale of one point a height, from the top at 22 down.
+struct Scale {
+    ctx: egui::Context,
+    cut: Cut,
+    applied: i32,
+    held: Option<RenderBox>,
+    follows: bool,
+    time: f64,
+}
+
+/// Where the middle of a height lies on the test's scale.
+fn on_scale(y: i32) -> Pos2 {
+    pos2(60.0, 22.5 + (319 - y) as f32)
+}
+
+impl Scale {
+    fn new(follows: bool) -> Scale {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts::system_fonts().unwrap());
+        let mut scale = Scale {
+            ctx,
+            cut: Cut::default(),
+            applied: 319,
+            held: None,
+            follows,
+            time: 1.0,
+        };
+        scale.frame(Vec::new());
+        scale
+    }
+
+    /// The height a frame with these events gives the map.
+    fn frame(&mut self, events: Vec<egui::Event>) -> Option<i32> {
+        self.time += 0.02;
+        let raw = egui::RawInput {
+            events,
+            time: Some(self.time),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 500.0))),
+            ..egui::RawInput::default()
+        };
+        let mut got = None;
+        let ctx = self.ctx.clone();
+        let mut output = ctx.run_ui(raw, |root| {
+            let region = Rect::from_min_size(Pos2::ZERO, vec2(260.0, 428.0));
+            let held = self.held.as_mut();
+            got = self.cut.ui(
+                root,
+                region,
+                OVERWORLD,
+                self.applied,
+                &[],
+                held,
+                self.follows,
+                &mut Vec::new(),
+            );
+        });
+        // Nothing is painted, so the font textures are not wanted.
+        output.textures_delta.clear();
+        self.applied = got.unwrap_or(self.applied);
+        got
+    }
+
+    fn point(&mut self, at: Pos2) -> Option<i32> {
+        self.frame(vec![egui::Event::PointerMoved(at)])
+    }
+
+    fn button(&mut self, at: Pos2, pressed: bool) -> Option<i32> {
+        self.frame(vec![
+            egui::Event::PointerMoved(at),
+            egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ])
+    }
+
+    fn wheel(&mut self, lines: f32, shift: bool) -> Option<i32> {
+        self.frame(vec![turn(lines, shift)])
+    }
+}
+
+fn turn(lines: f32, shift: bool) -> egui::Event {
+    egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: vec2(0.0, lines),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: if shift {
+            egui::Modifiers::SHIFT
+        } else {
+            egui::Modifiers::NONE
+        },
+    }
+}
+
+#[test]
+fn a_notch_is_one_height_and_ten_with_shift() {
+    let mut sum = 0.0;
+    assert_eq!(notches(&mut sum, &[turn(1.0, false)], false), 1);
+    assert_eq!(notches(&mut sum, &[turn(-1.0, true)], false), -10);
+    assert_eq!(notches(&mut sum, &[turn(-2.0, false)], true), -20);
+
+    let mut scale = Scale::new(true);
+    scale.point(on_scale(200));
+    assert_eq!(scale.wheel(1.0, false), None, "already at the highest");
+    assert_eq!(scale.wheel(-1.0, false), Some(318));
+    assert!(scale.cut.changing() && scale.cut.used());
+    assert_eq!(scale.wheel(-1.0, true), Some(308));
+    assert_eq!(scale.wheel(1.0, false), Some(309));
+    for _ in 0..50 {
+        scale.wheel(-1.0, true);
+    }
+    assert_eq!(scale.applied, -64);
+    // A moment later it is no longer being changed.
+    scale.time += 1.0;
+    scale.frame(Vec::new());
+    assert!(!scale.cut.changing() && scale.cut.used());
+    // Beside the scale the wheel does nothing to it.
+    scale.point(pos2(200.0, 200.0));
+    assert_eq!(scale.wheel(1.0, false), None);
+    assert!(!scale.cut.used());
+}
+
+#[test]
+fn the_wheel_moves_the_line_near_the_pointer() {
+    let mut scale = Scale::new(true);
+    scale.held = Some(boxed(100, 20));
+    scale.point(on_scale(103));
+    assert_eq!(scale.wheel(1.0, false), None);
+    scale.point(on_scale(17));
+    assert_eq!(scale.wheel(-1.0, true), None);
+    let held = scale.held.unwrap();
+    assert_eq!((held.top.y, held.bottom.y), (101, 10));
+    assert!(!scale.cut.changing(), "a box line is not the map's height");
+    // Away from all lines it is "Hide above".
+    scale.point(on_scale(200));
+    assert_eq!(scale.wheel(-1.0, false), Some(318));
+}
+
+#[test]
+fn a_drag_gives_each_height_once_and_at_once() {
+    let mut scale = Scale::new(true);
+    let mut got = Vec::new();
+    scale.point(on_scale(319));
+    got.extend(scale.button(on_scale(319), true));
+    for y in [300, 300, 290, 290, 250, 260] {
+        got.extend(scale.point(on_scale(y)));
+        assert!(scale.cut.changing());
+    }
+    got.extend(scale.button(on_scale(260), false));
+    got.extend(scale.frame(Vec::new()));
+    assert_eq!(got, [300, 290, 250, 260]);
+    assert!(!scale.cut.changing());
+}
+
+#[test]
+fn a_view_that_does_not_follow_waits_for_the_rest() {
+    let mut scale = Scale::new(false);
+    scale.point(on_scale(200));
+    assert_eq!(scale.wheel(-1.0, false), None);
+    assert_eq!(scale.wheel(-1.0, false), None);
+    scale.time += REST;
+    assert_eq!(scale.frame(Vec::new()), Some(317));
+    assert!(!scale.cut.changing());
+}
+
+#[test]
+fn the_wheel_over_the_scale_is_not_over_the_map() {
+    let below = Rect::from_min_size(pos2(0.0, 40.0), vec2(1280.0, 760.0));
+    let areas = crate::areas::Areas::of(below, 1.0);
+    let left = areas.side.shrink(theme::SIDE_PADDING).left() - GRAB;
+    assert!(left > areas.main.right());
+}
+
+#[test]
+fn a_held_arrow_key_follows_at_once() {
+    let mut scale = Scale::new(true);
+    let field = egui::Id::unique(("cut field", "Hide above"));
+    scale.ctx.memory_mut(|m| m.request_focus(field));
+    scale.frame(Vec::new());
+    let down = |pressed, repeat, modifiers| egui::Event::Key {
+        key: Key::ArrowDown,
+        physical_key: None,
+        pressed,
+        repeat,
+        modifiers,
+    };
+    let plain = egui::Modifiers::NONE;
+    assert_eq!(scale.frame(vec![down(true, false, plain)]), Some(318));
+    assert_eq!(scale.frame(vec![down(true, true, plain)]), Some(317));
+    let big = egui::Modifiers::SHIFT;
+    assert_eq!(scale.frame(vec![down(true, true, big)]), Some(307));
+    // Still held before the next repeat: still being changed.
+    scale.time += 2.0 * SETTLE;
+    assert_eq!(scale.frame(Vec::new()), None);
+    assert!(scale.cut.changing() && scale.cut.used());
+    scale.frame(vec![down(false, false, plain)]);
+    assert!(!scale.cut.changing());
+}

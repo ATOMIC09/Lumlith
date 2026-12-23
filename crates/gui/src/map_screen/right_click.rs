@@ -8,7 +8,7 @@ use world::RegionPos;
 use super::{MapScreen, blocks};
 use crate::areas::{Areas, message};
 use crate::column;
-use crate::map_worker::MapOf;
+use crate::map_worker::{MapOf, Want};
 use crate::menu::{Action, Entry, coordinates};
 use crate::opened::Tab;
 use crate::render_box::{BlockRect, RenderBox};
@@ -134,6 +134,9 @@ impl MapScreen {
             Action::OpenHere(block) => self.open_here(block),
             Action::Cut(y) => {
                 self.finish_fields();
+                if self.tab == Tab::Map {
+                    self.follow.keep.used(ctx.input(|i| i.time));
+                }
                 self.apply_cut(y);
             }
             Action::Copy(block) => self.copy = Some(coordinates(block)),
@@ -237,10 +240,15 @@ impl MapScreen {
             self.pending = None;
             return true;
         }
-        let request = (of, missing);
-        if self.sent.as_ref() != Some(&request) {
-            self.worker.want(request.0, request.1.clone(), self.steps);
-            self.sent = Some(request);
+        let want = Want {
+            of,
+            tiles: missing,
+            dragging: false,
+            keep: None,
+        };
+        if self.sent.as_ref() != Some(&want) {
+            self.worker.want(want.clone(), self.steps);
+            self.sent = Some(want);
         }
         let area: Rect = areas.main;
         ui.painter().rect_filled(area, 0.0, Color32::BLACK);

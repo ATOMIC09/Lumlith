@@ -15,7 +15,7 @@ use crate::box_view;
 use crate::column::{self, Cut, Places};
 use crate::iso_screen::{IsoKept, IsoScreen};
 use crate::map_layers::{Draw, draw_order, shape_texture};
-use crate::map_worker::{MapOf, MapWorker, Message, SharedPacks};
+use crate::map_worker::{MapOf, MapWorker, Message, SharedPacks, Want};
 use crate::menu::Menu;
 use crate::opened::{Tab, tabs};
 use crate::opening::World;
@@ -29,6 +29,7 @@ use crate::theme;
 use crate::view::MapView;
 
 mod flow;
+mod follow;
 mod iso;
 mod places;
 mod progress;
@@ -36,6 +37,7 @@ mod right_click;
 mod side;
 mod top;
 
+use follow::Follow;
 use places::{blocks, box_text, first_view, unseen_target};
 pub use places::{pixel_area, points, wheel_levels};
 pub use progress::Progress;
@@ -105,7 +107,9 @@ pub struct MapScreen {
     /// The steps taken over from the worker.
     steps: u64,
     /// The last request.
-    sent: Option<(MapOf, Vec<TileKey>)>,
+    sent: Option<Want>,
+    /// What following "Hide above" holds.
+    follow: Follow,
     error: Option<String>,
     progress: Progress,
     /// The area on screen in physical pixels: left and top.
@@ -176,6 +180,7 @@ impl MapScreen {
             messages,
             steps: 0,
             sent: None,
+            follow: Follow::default(),
             error: None,
             progress: Progress::default(),
             corner: [0.0; 2],
@@ -250,6 +255,7 @@ impl MapScreen {
     /// Goes to another dimension, at the matching place.
     fn switch(&mut self, ctx: &egui::Context, to: Dimension) {
         self.finish_fields();
+        self.end_follow();
         let Some(view) = &self.view else {
             return;
         };
@@ -273,7 +279,11 @@ impl MapScreen {
 
     /// Hides the blocks above `y`; the highest height of the dimension hides none.
     fn apply_cut(&mut self, y: i32) {
-        self.of.cut = (y < column::range(self.of.dim).1).then_some(y);
+        let cut = (y < column::range(self.of.dim).1).then_some(y);
+        if cut != self.of.cut && self.tab == Tab::Map {
+            self.follow.changed(cut);
+        }
+        self.of.cut = cut;
     }
 
     /// Ends the editing of the scale's fields, keeping what they hold.
@@ -423,11 +433,18 @@ impl MapScreen {
         let Some(view) = &mut self.view else {
             return false;
         };
-        if self.sent.as_ref().is_some_and(|s| s.0 != self.of) {
+        let changing = self.cut.changing();
+        if !changing && self.sent.as_ref().is_some_and(|s| s.of != self.of) {
             self.progress.reset();
         }
 
-        self.shelf.show(self.of);
+        match self.follow.start.filter(|s| s.dim == self.of.dim) {
+            Some(start) => self.shelf.follow(self.of, start),
+            None => self.shelf.show(self.of),
+        }
+        if !changing {
+            self.follow.start = None;
+        }
         let wanted = view.wanted(None);
         let unfinished: Vec<TileKey> = wanted
             .iter()
@@ -445,9 +462,23 @@ impl MapScreen {
         }
         // The same ground: another dimension's tiles would lie at unrelated places.
         let previous = self.shelf.previous().filter(|p| p.dim == self.of.dim);
+        // A mesh has the same edges as the tile's picture.
+        let black = |key| {
+            let mut mesh = egui::Mesh::default();
+            mesh.add_colored_rect(place(view.tile_rect(key, now)), Color32::BLACK);
+            painter.add(mesh);
+        };
+        // Under the pictures of the map before as well: their empty pixels are black.
+        if !complete {
+            for (_, key) in self.shelf.solid_places().filter(|p| Some(p.0) == previous) {
+                if key.level == view.level() {
+                    black(key);
+                }
+            }
+        }
         let order = draw_order(
             self.shelf.places(),
-            self.shelf.finished_places(),
+            self.shelf.solid_places(),
             self.of,
             previous,
             view,
@@ -456,12 +487,7 @@ impl MapScreen {
         );
         for draw in order {
             match draw {
-                Draw::Blank(key) => {
-                    // A mesh has the same edges as the tile's picture.
-                    let mut black = egui::Mesh::default();
-                    black.add_colored_rect(place(view.tile_rect(key, now)), Color32::BLACK);
-                    painter.add(black);
-                }
+                Draw::Blank(key) => black(key),
                 Draw::Tile(at) => {
                     if let Some(texture) = self.shelf.texture(at) {
                         let rect = place(view.tile_rect(at.1, now));
@@ -478,18 +504,20 @@ impl MapScreen {
             box_view::paint(&painter, clip, shape, area.size(), shade, drawn);
         }
 
-        let request = (self.of, unfinished);
-        if self.sent.as_ref() != Some(&request) {
-            self.worker.want(request.0, request.1.clone(), self.steps);
-            self.sent = Some(request);
-        }
-
-        self.progress.show(ui, bar, complete, now);
         let moving = view.moving(now);
         if moving {
             ctx.request_repaint();
         }
-        moving || !complete || self.cut.waiting()
+        self.ask(&ctx, unfinished, wanted);
+
+        // While the height moves, only what shows nothing of it counts as missing.
+        let there = if changing {
+            self.follow.undrawn == 0
+        } else {
+            complete
+        };
+        self.progress.show(ui, bar, there, now);
+        moving || !complete || self.cut.waiting() || self.follow.building
     }
 
     /// Whether parts of the map in view are still missing.

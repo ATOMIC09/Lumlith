@@ -472,7 +472,7 @@ fn inputs(step: &Step) -> VecDeque<Input> {
 pub struct Script {
     steps: VecDeque<(usize, Step)>,
     input: VecDeque<Input>,
-    /// Where the last `press` left the pointer.
+    /// Where the last `press` or `move` left the pointer.
     pressed: Pos2,
     held: Vec<PathBuf>,
     /// When the step in hand was begun.
@@ -493,6 +493,8 @@ pub struct Script {
     marked: Instant,
     /// The preview's finished pictures since the last mark, once it has been on screen.
     pictures: Option<u32>,
+    /// The heights that reached the screen since the last mark, with how long each took.
+    heights: Vec<(Option<i32>, Duration)>,
     /// What a step asks to be done to the device.
     fault: Option<Fault>,
 }
@@ -530,6 +532,7 @@ impl Script {
             times: Vec::new(),
             marked: Instant::now(),
             pictures: None,
+            heights: Vec::new(),
             fault: None,
         }
     }
@@ -554,6 +557,7 @@ impl Script {
         self.times.clear();
         self.marked = Instant::now();
         self.pictures = None;
+        self.heights.clear();
     }
 
     /// The pixels per point a window of this run has.
@@ -574,6 +578,11 @@ impl Script {
     /// Takes the pictures the preview finished since the frame before.
     pub fn pictured(&mut self, pictures: u32) {
         *self.pictures.get_or_insert(0) += pictures;
+    }
+
+    /// Takes the heights that reached the map since the frame before.
+    pub fn heights(&mut self, shown: Vec<(Option<i32>, Duration)>) {
+        self.heights.extend(shown);
     }
 
     /// Replaces the window's input by that of the script.
@@ -692,6 +701,10 @@ impl Script {
                         "mark {label}: {rate:.1} pictures per second"
                     );
                 }
+                if let Some(line) = heights_line(label, since, &self.heights) {
+                    let _ = writeln!(std::io::stdout(), "{line}");
+                }
+                self.heights.clear();
                 let rounds = GPU_ROUNDS.swap(0, Ordering::Relaxed);
                 let _ = writeln!(std::io::stdout(), "mark {label}: {rounds} GPU rounds");
                 self.times.clear();
@@ -749,7 +762,8 @@ impl Script {
                 Ok(true)
             }
             _ => {
-                if let Step::Press { to, .. } = step {
+                // A `release` lets go where the pointer was last put.
+                if let Step::Press { to, .. } | Step::Move(to) = step {
                     self.pressed = *to;
                 }
                 self.input = inputs(step);
@@ -757,6 +771,24 @@ impl Script {
             }
         }
     }
+}
+
+/// The line `mark` prints of the heights that reached the screen, if any did.
+fn heights_line(label: &str, since: Duration, shown: &[(Option<i32>, Duration)]) -> Option<String> {
+    let mut times: Vec<Duration> = shown.iter().map(|s| s.1).collect();
+    times.sort_unstable();
+    let mut heights: Vec<Option<i32>> = shown.iter().map(|s| s.0).collect();
+    heights.sort_unstable();
+    heights.dedup();
+    let ms = |d: &Duration| d.as_secs_f64() * 1000.0;
+    Some(format!(
+        "mark {label}: {} heights shown, {:.1} per second, from change to screen median {:.1} ms, \
+         longest {:.1} ms",
+        heights.len(),
+        heights.len() as f64 / since.as_secs_f64().max(0.001),
+        ms(times.get(times.len() / 2)?),
+        ms(times.last()?),
+    ))
 }
 
 /// The line `mark` prints.

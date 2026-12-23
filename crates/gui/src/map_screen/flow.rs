@@ -7,6 +7,7 @@ use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use project::Tile;
 
+use super::follow::home;
 use super::{Kept, MapScreen, STOPPED};
 use crate::iso_worker::IsoWorker;
 use crate::map_worker::{MapWorker, Message};
@@ -33,37 +34,61 @@ impl MapScreen {
                     tiles,
                     tops,
                     missing,
+                    undrawn,
+                    runs_lacking,
                 } => {
                     self.steps += 1;
-                    for (key, tile) in tiles {
+                    let to = home(of, self.of, self.follow.start);
+                    for (key, tile, whole) in tiles {
+                        let Some((at, own)) = to else {
+                            break;
+                        };
                         let (tile, finished) = match &tile {
                             Tile::Waiting => continue,
+                            // A picture with holes does not take the place of one without.
+                            Tile::Partly(_)
+                                if !whole && self.shelf.texture((at, key)).is_some() =>
+                            {
+                                continue;
+                            }
                             Tile::Partly(t) => (Some(t), false),
-                            Tile::Finished(t) => (t.as_ref(), true),
+                            Tile::Finished(t) => (t.as_ref(), own),
                         };
-                        self.shelf.put((of, key), tile, finished, |t| {
+                        self.shelf.put((at, key), tile, finished, |t| {
                             render.renderer.write().register_native_texture(
                                 &render.device,
                                 t.view(),
                                 wgpu::FilterMode::Nearest,
                             )
                         });
+                        // Without a use of the scale a part-made tile shows as ever.
+                        if whole && self.follow.keep.active() {
+                            self.shelf.solid((at, key));
+                        }
                     }
                     for (region, heights) in tops {
                         self.tops.put(of, region, heights);
                     }
-                    if of == self.of {
-                        self.progress.missing = Some(missing);
+                    if of.dim == self.of.dim && to.is_some() {
+                        if undrawn == 0 {
+                            self.follow.reached(of.cut);
+                        }
+                        if of == self.of || self.follow.start.is_some() {
+                            self.progress.missing = Some(missing);
+                            self.follow.undrawn = undrawn;
+                        }
                     }
+                    self.follow.building = runs_lacking > 0;
                 }
                 Message::Failed(e) => self.error = Some(e),
             }
         }
         if let Some(view) = &self.view {
-            let keep: Vec<Place> = view
-                .wanted(None)
-                .into_iter()
-                .map(|k| (self.of, k))
+            let wanted = view.wanted(None);
+            let start = self.follow.start.into_iter();
+            let keep: Vec<Place> = std::iter::once(self.of)
+                .chain(start)
+                .flat_map(|of| wanted.iter().map(move |&k| (of, k)))
                 .collect();
             self.shelf.trim(&keep);
         }
