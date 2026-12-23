@@ -123,7 +123,8 @@ impl IsoBlocks {
             if self.filled(cell) == Some(true) {
                 return Some(IsoHit {
                     block: cell,
-                    point: std::array::from_fn(|a| start[a] + step[a] * t),
+                    // Just inside, so that its column is that of the block.
+                    point: std::array::from_fn(|a| start[a] + step[a] * (t + 1e-6)),
                 });
             }
             let a = (0..3)
