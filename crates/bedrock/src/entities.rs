@@ -158,8 +158,26 @@ pub enum BlockEntityKind {
         /// The plant in the pot, if any.
         plant: Option<BlockState>,
     },
-    /// Any other block entity, by its `id`.
-    Other(String),
+    /// Any other block entity.
+    Other(OtherEntity),
+}
+
+/// A block entity without a variant of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OtherEntity {
+    /// Its `id`.
+    pub id: String,
+    /// The stored `facing` of a shulker box, numbered like `facing_direction`.
+    pub facing: Option<u8>,
+}
+
+impl From<&str> for OtherEntity {
+    fn from(id: &str) -> Self {
+        Self {
+            id: id.to_string(),
+            facing: None,
+        }
+    }
 }
 
 impl BlockEntityKind {
@@ -177,7 +195,7 @@ impl BlockEntityKind {
             Self::Skull { .. } => "Skull",
             Self::DecoratedPot { .. } => "DecoratedPot",
             Self::FlowerPot { .. } => "FlowerPot",
-            Self::Other(id) => id,
+            Self::Other(other) => &other.id,
         }
     }
 }
@@ -372,7 +390,12 @@ pub fn block_entity(tag: &Tag) -> Option<BlockEntity> {
                 .get("PlantBlock")
                 .and_then(|b| block_state_from_tag(b).ok()),
         },
-        other => BlockEntityKind::Other(other.to_string()),
+        other => BlockEntityKind::Other(OtherEntity {
+            id: other.to_string(),
+            facing: int(tag, "facing")
+                .filter(|_| other == "ShulkerBox")
+                .and_then(|f| u8::try_from(f).ok()),
+        }),
     };
     Some(BlockEntity { pos, kind })
 }

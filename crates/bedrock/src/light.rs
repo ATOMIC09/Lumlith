@@ -68,6 +68,9 @@ pub fn light_level(state: &BlockState) -> u8 {
     if name.ends_with("copper_lantern") {
         return 15;
     }
+    if name == "cauldron" {
+        return crate::models::cauldron_light(state);
+    }
     match name {
         "glowstone"
         | "sea_lantern"

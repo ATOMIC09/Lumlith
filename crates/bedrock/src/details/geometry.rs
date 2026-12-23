@@ -60,7 +60,7 @@ fn product(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
 
 /// One box of a bone.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Cube {
+pub(crate) struct Cube {
     pub origin: [f32; 3],
     pub size: [f32; 3],
     /// The top left corner of the box's unwrapped picture, in texture pixels.
@@ -73,7 +73,7 @@ pub(super) struct Cube {
 
 /// One bone; an unset field is taken from the parent geometry.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(super) struct Bone {
+pub(crate) struct Bone {
     /// The name in lower case.
     pub name: String,
     pub parent: Option<String>,
@@ -89,7 +89,7 @@ pub(super) struct Bone {
 
 /// A geometry with everything it inherits.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Geometry {
+pub(crate) struct Geometry {
     /// The size of the texture the `uv` of the cubes count in.
     pub texture: [f32; 2],
     pub bones: Vec<Bone>,
@@ -113,13 +113,13 @@ struct Raw {
 
 /// The geometries of the files added.
 #[derive(Debug, Default)]
-pub(super) struct Library {
+pub(crate) struct Library {
     raw: HashMap<String, Raw>,
 }
 
 impl Library {
     /// Adds a file of either format; a geometry replaces an earlier one of the same name.
-    pub(super) fn add(&mut self, file: &Value) {
+    pub(crate) fn add(&mut self, file: &Value) {
         let Some(map) = file.as_object() else {
             return;
         };
@@ -157,7 +157,7 @@ impl Library {
     }
 
     /// The geometry `name` with what it inherits; `None` when it or a parent is not there.
-    pub(super) fn resolve(&self, name: &str) -> Option<Geometry> {
+    pub(crate) fn resolve(&self, name: &str) -> Option<Geometry> {
         let mut chain = vec![self.raw.get(name)?];
         while let Some(parent) = &chain.last()?.parent {
             if chain.len() > MAX_DEPTH {
@@ -238,7 +238,7 @@ fn cube(value: &Value) -> Option<Cube> {
 
 /// One face of a cube.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct CubeFace {
+pub(crate) struct CubeFace {
     /// Top left, top right, bottom right and bottom left as seen from outside.
     pub corners: [[f32; 3]; 4],
     /// `u0 v0 u1 v1` of its picture in texture pixels; `u0` is the greater one when mirrored.
@@ -247,7 +247,7 @@ pub(super) struct CubeFace {
 
 /// The faces of `cube`, grown by its inflate or else `inflate`, unwrapped from its `uv`:
 /// front, its right side, its left side, back, top and bottom.
-pub(super) fn cube_faces(cube: &Cube, inflate: f32, mirror: bool) -> [CubeFace; 6] {
+pub(crate) fn cube_faces(cube: &Cube, inflate: f32, mirror: bool) -> [CubeFace; 6] {
     let by = cube.inflate.unwrap_or(inflate);
     let mirror = cube.mirror.unwrap_or(mirror);
     let [x0, y0, z0] = cube.origin.map(|v| v - by);

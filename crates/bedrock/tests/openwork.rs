@@ -119,3 +119,121 @@ fn old_slab_types_lead_to_blocks_of_the_game() {
         }
     }
 }
+
+/// The properties that name a side or a turn, for every block that needs one.
+fn sides() -> Vec<(String, PropValue)> {
+    let text = |s: &str| PropValue::Str(s.to_string());
+    [
+        ("facing_direction", PropValue::Int(2)),
+        ("ground_sign_direction", PropValue::Int(0)),
+        ("minecraft:facing_direction", text("north")),
+        ("orientation", text("north_up")),
+    ]
+    .map(|(name, value)| (name.to_string(), value))
+    .to_vec()
+}
+
+#[test]
+fn only_known_blocks_are_still_pink() {
+    let Some(stack) = stack() else {
+        return;
+    };
+    // Newer blocks that only the 1.26.50 and 1.26.70 packs list, without images in the game's
+    // packs.
+    let unreleased = [
+        "chiseled_packed_ice",
+        "chiseled_soulshale",
+        "ice_crystal",
+        "icicle",
+        "packed_ice_bricks",
+        "polished_calcite",
+        "polished_calcite_bricks",
+        "poplar_hanging_sign",
+        "poplar_standing_sign",
+        "poplar_wall_sign",
+        "red_shrub",
+        "shelf_mushroom",
+        "snow_bricks",
+    ];
+    let pink: Vec<&str> = stack
+        .blocks
+        .keys()
+        .map(String::as_str)
+        // Signs, frames, pistons and the like are built only from the side their state names.
+        .filter(|name| {
+            let pink = |state| build_model(&stack, &state).1.fallback;
+            pink(BlockState::new(*name, vec![])) && pink(BlockState::new(*name, sides()))
+        })
+        .collect();
+    assert_eq!(pink, unreleased);
+}
+
+#[test]
+fn the_images_of_the_small_shapes_are_in_the_packs() {
+    let Some(stack) = stack() else {
+        return;
+    };
+    let names = [
+        "composter",
+        "cauldron",
+        "brewing_stand",
+        "lectern",
+        "bell",
+        "anvil",
+        "chipped_anvil",
+        "damaged_anvil",
+        "grindstone",
+        "enchanting_table",
+        "lightning_rod",
+        "waxed_oxidized_lightning_rod",
+        "heavy_core",
+        "dragon_egg",
+        "conduit",
+        "portal",
+        "end_portal",
+        "end_gateway",
+        "undyed_shulker_box",
+        "light_gray_shulker_box",
+        "black_shulker_box",
+        "skeleton_skull",
+        "wither_skeleton_skull",
+        "zombie_head",
+        "creeper_head",
+        "player_head",
+        "piglin_head",
+        "dragon_head",
+    ];
+    // The states that show the images the default state does not.
+    let text = |s: &str| PropValue::Str(s.to_string());
+    let mut states: Vec<BlockState> = names
+        .iter()
+        .map(|name| BlockState::new(*name, vec![]))
+        .collect();
+    for (name, key, value) in [
+        ("composter", "composter_fill_level", PropValue::Int(3)),
+        ("composter", "composter_fill_level", PropValue::Int(8)),
+        ("lightning_rod", "powered_bit", PropValue::Bool(true)),
+    ] {
+        states.push(BlockState::new(name, vec![(key.to_string(), value)]));
+    }
+    for liquid in ["water", "lava", "powder_snow"] {
+        states.push(BlockState::new(
+            "cauldron",
+            vec![
+                ("cauldron_liquid".to_string(), text(liquid)),
+                ("fill_level".to_string(), PropValue::Int(6)),
+            ],
+        ));
+    }
+    let mut missing = Vec::new();
+    for state in states {
+        let (_, model) = build_model(&stack, &state);
+        assert!(!model.fallback, "{}", state.name);
+        for face in model.parts.iter().flat_map(|p| p.model_faces()) {
+            if stack.image(&face.image).is_err() {
+                missing.push((state.name.clone(), face.image.clone()));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{missing:?}");
+}

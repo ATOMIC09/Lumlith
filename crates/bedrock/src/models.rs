@@ -23,6 +23,7 @@
 mod bamboo;
 mod banner;
 mod beacon;
+mod bell;
 mod campfire;
 mod candle;
 mod chain;
@@ -34,20 +35,29 @@ mod dripleaf;
 mod end_portal_frame;
 mod fire;
 mod fronts;
+pub(crate) mod heads;
 mod item_frame;
 mod openwork;
+mod parts;
+mod portals;
+mod relics;
+mod remaining;
 mod sculk;
 mod shelf;
+pub(crate) mod shulker;
 mod signs;
 mod small;
 mod spawner;
 mod stonecutter;
 mod straw_bed;
 mod vault;
+mod vessels;
+mod workshop;
 
 pub(crate) use double_chest::{double_chest_half, is_double_chest};
 use signs::sign_model;
 pub(crate) use signs::{SIGN_THICK, SignKind, sign_kind, sign_turn, wall_turn};
+pub(crate) use vessels::cauldron_light;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -345,7 +355,7 @@ pub fn family_of(stack: &PackStack, name: &str) -> Family {
 pub struct Built {
     /// The family of the name.
     pub family: Family,
-    /// The model (the fallback when the family is not built yet or the textures failed).
+    /// The model (the fallback when nothing builds the name or the textures failed).
     pub model: Model,
     /// True when a state of a built family fell back because its textures failed to resolve.
     pub error: bool,
@@ -358,8 +368,19 @@ pub fn build_model(stack: &PackStack, state: &BlockState) -> (Family, Model) {
 
 /// The family and model of a state in the context `ctx` of [`context_of`].
 pub fn build_model_in(stack: &PackStack, state: &BlockState, ctx: u32) -> (Family, Model) {
-    let built = build_in(&|name| block_entry(stack, name), state, ctx);
+    let built = build_from(stack, state, ctx);
     (built.family, built.model)
+}
+
+/// [`build_in`] over the packs, with the shapes that come from the game's files.
+fn build_from(stack: &PackStack, state: &BlockState, ctx: u32) -> Built {
+    let mut built = build_in(&|name| block_entry(stack, name), state, ctx);
+    if heads::named(short_name(&state.name)) == Some(heads::Kind::Dragon)
+        && let Some(shape) = stack.dragon_head()
+    {
+        built.model = heads::dragon(shape, state);
+    }
+    built
 }
 
 /// Like [`build_model`] over any texture lookup, with the error flag.
@@ -379,14 +400,15 @@ pub fn build_in(
 ) -> Built {
     let mut built = build_plain(resolve, state, ctx);
     // A state that gives light makes all parts of its real model emit (a fallback never does).
-    // Campfires, beacons, lanterns and candle cakes are left alone: only some of their parts give
-    // light, and they set those themselves.
+    // Campfires, beacons, lanterns, candle cakes and cauldrons are left alone: only some of their
+    // parts give light, and they set those themselves.
     let level = crate::light::light_level(state);
     if level > 0
         && !built.model.fallback
         && !matches!(built.family, Family::Campfire | Family::Beacon)
         && !small::is_lantern(short_name(&state.name))
         && !short_name(&state.name).ends_with("candle_cake")
+        && short_name(&state.name) != "cauldron"
     {
         for part in &mut built.model.parts {
             part.material.emission = f32::from(level);
@@ -447,6 +469,9 @@ fn build_plain(
         }
         Family::Special if matches!(name, "farmland" | "grass_path") => {
             shaped(family, shaped_model(resolve, name, family, state, ctx))
+        }
+        Family::Special if remaining::handles(name) => {
+            shaped(family, remaining::model(resolve, name, state))
         }
         Family::Special if openwork::handles(name) => {
             shaped(family, openwork::model(resolve, name, state))
@@ -3028,6 +3053,13 @@ pub fn coverage_models(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     census: &Census,
 ) -> (Vec<StateRow>, Registry) {
+    coverage_built(&|state| build_with(resolve, state), census)
+}
+
+fn coverage_built(
+    build: &dyn Fn(&BlockState) -> Built,
+    census: &Census,
+) -> (Vec<StateRow>, Registry) {
     let mut registry = Registry::new();
     let rows = census
         .states
@@ -3035,7 +3067,7 @@ pub fn coverage_models(
         .map(|s| {
             let mut error = false;
             let model = registry.model(&s.state, |state| {
-                let built = build_with(resolve, state);
+                let built = build(state);
                 error = built.error;
                 (built.family, built.model)
             });
@@ -3339,7 +3371,7 @@ pub fn model_sheet(
     selection: &SheetSelection,
     limit: usize,
 ) -> Result<ModelSheet, String> {
-    let (rows, registry) = coverage_models(&|name| block_entry(stack, name), census);
+    let (rows, registry) = coverage_built(&|state| build_from(stack, state, 0), census);
     let load = |key: &str| {
         let image = stack.image(key).ok()?;
         Some(Texture {
@@ -4540,13 +4572,15 @@ mod tests {
     }
 
     #[test]
-    fn air_and_unbuilt_families() {
+    fn air_and_fallback_families() {
         let b = build_with(&|_| panic!("no lookup"), &st("air", vec![]));
         assert_eq!(b.family, Family::Air);
         assert!(b.model.parts.is_empty());
         assert!(!b.model.fallback);
-        let b = build(&st("cactus", vec![]), entry(IMAGES));
-        assert_eq!(b.family, Family::Special);
+        // An old slab of a type that has no new name.
+        let old = st("stone_block_slab", vec![("stone_slab_type", s("unknown"))]);
+        let b = build(&old, entry(IMAGES));
+        assert_eq!(b.family, Family::Slab);
         assert!(b.model.fallback);
         assert!(!b.error);
     }
@@ -4756,7 +4790,12 @@ mod tests {
             states: vec![
                 count("stone", 100, 0),
                 count("air", 500, 5),
-                count("cactus", 10, 1),
+                // An old slab of a type that has no new name.
+                StateCount {
+                    state: st("stone_block_slab", vec![("stone_slab_type", s("unknown"))]),
+                    layer0: 10,
+                    layer1: 1,
+                },
                 count("oak_leaves", 0, 3),
                 count("broken", 4, 0),
             ],
@@ -4785,7 +4824,7 @@ mod tests {
             fam,
             vec![
                 (Family::Cube, 2, 104, "mixed"),
-                (Family::Special, 1, 11, "fallback"),
+                (Family::Slab, 1, 11, "fallback"),
                 (Family::Leaves, 1, 3, "real"),
             ]
         );
@@ -4794,7 +4833,7 @@ mod tests {
             table_text(&rows),
             "state\tblocks\tfamily\tkind\n\
              minecraft:stone\t100\tcube\tmodel\n\
-             minecraft:cactus\t11\tspecial\tfallback\n\
+             minecraft:stone_block_slab[stone_slab_type=\"unknown\"]\t11\tslab\tfallback\n\
              minecraft:broken\t4\tcube\tfallback\n\
              minecraft:oak_leaves\t3\tleaves\tmodel\n"
         );
@@ -4986,8 +5025,6 @@ mod tests {
         assert_eq!(b.family, Family::Special);
         assert_eq!(max_of(part(&b)), [16.0, 15.0, 16.0]);
         assert_eq!(part(&b).material.opacity, Opacity::Opaque);
-        // Other special blocks are still fallback.
-        assert!(build(&st("conduit", vec![]), entry(IMAGES)).model.fallback);
     }
 
     #[test]
@@ -4999,10 +5036,15 @@ mod tests {
         };
         let pairs = vec![
             pair("stone", "water", 10),
-            pair("water", "conduit", 4),
+            // A name no pack has.
+            pair("water", "mystery", 4),
             pair("water", "water", 2),
         ];
-        let rows = pair_rows_with(&|_| Ok(entry(IMAGES)), &pairs);
+        let resolve = |name: &str| match name {
+            "mystery" => Err(TextureError::UnknownName),
+            _ => Ok(entry(IMAGES)),
+        };
+        let rows = pair_rows_with(&resolve, &pairs);
         let kinds: Vec<bool> = rows.iter().map(|r| r.fallback).collect();
         assert_eq!(kinds, vec![false, true, false]);
         let s = summarize_pairs(&rows);
@@ -5021,10 +5063,10 @@ mod tests {
             pairs_table_text(&rows),
             "layer0\tlayer1\tcells\tkind\n\
              minecraft:stone\tminecraft:water\t10\tmodel\n\
-             minecraft:water\tminecraft:conduit\t4\tfallback\n\
+             minecraft:water\tminecraft:mystery\t4\tfallback\n\
              minecraft:water\tminecraft:water\t2\tmodel\n"
         );
-        assert_eq!(rows, pair_rows_with(&|_| Ok(entry(IMAGES)), &pairs));
+        assert_eq!(rows, pair_rows_with(&resolve, &pairs));
     }
 
     #[test]

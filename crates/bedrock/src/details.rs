@@ -4,7 +4,8 @@
 
 mod banner;
 pub(crate) mod chest;
-mod geometry;
+pub(crate) mod geometry;
+mod heads;
 mod items;
 mod pot;
 mod stand;
@@ -314,6 +315,13 @@ pub fn block_details<'a>(
             BlockEntityKind::Shelf { items } => {
                 items::shelf(pos, items, states, sources, &mut images, &mut details)
             }
+            BlockEntityKind::Skull {
+                skull_type,
+                rotation,
+            } => heads::head(pos, (*skull_type, *rotation), states, model, sources),
+            BlockEntityKind::Other(other) => other
+                .facing
+                .and_then(|facing| heads::shulker(pos, facing, states, model)),
             _ => None,
         };
         details.list.extend(detail);

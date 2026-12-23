@@ -1,11 +1,14 @@
 //! The game's resource packs: pack order, `.brarchive` archives, the file index and the merged
 //! game JSON files (`blocks.json`, `terrain_texture.json`, `flipbook_textures.json`).
 
+use crate::details::geometry::Geometry;
+use crate::models::heads;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use rayon::prelude::*;
 use serde_json::Value;
@@ -359,6 +362,10 @@ pub struct PackStack {
     /// One message per archive that could not be read (such archives are skipped).
     pub archive_errors: Vec<String>,
     archive_paths: Vec<PathBuf>,
+    /// The packs folder, for the files that are not indexed.
+    dir: PathBuf,
+    /// Read on first use.
+    dragon_head: OnceLock<Option<Geometry>>,
 }
 
 /// The game's resource packs folder on this machine, if there is one.
@@ -534,6 +541,8 @@ impl PackStack {
             archives_read: 0,
             archive_errors: Vec::new(),
             archive_paths: Vec::new(),
+            dir: dir.to_path_buf(),
+            dragon_head: OnceLock::new(),
         };
         for index in 0..stack.packs.len() {
             let root = dir.join(&stack.packs[index].name);
@@ -620,6 +629,14 @@ impl PackStack {
             merge_flipbooks(&mut self.flipbooks, v).map_err(wrap)?;
         }
         Ok(())
+    }
+
+    /// The geometry of the dragon's head; `None` when the game's file does not have it.
+    pub(crate) fn dragon_head(&self) -> Option<&Geometry> {
+        let read = |path: &str| read_latest(&self.dir, self, path);
+        self.dragon_head
+            .get_or_init(|| heads::dragon_shape(&read))
+            .as_ref()
     }
 
     /// The bytes of the file with this key (for example `textures/blocks/stone`).

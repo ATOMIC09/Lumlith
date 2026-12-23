@@ -59,16 +59,16 @@ fn big_town_models() {
     };
     assert_eq!(totals(Family::Leaves), Some((29, 8_084_933, 0)));
     assert_eq!(totals(Family::Cube), Some((471, 1_628_772_187, 0)));
-    assert_eq!(s.real_blocks, 1_703_325_558);
+    assert_eq!(s.real_blocks, 1_703_326_304);
     let share = s.real_blocks as f64 * 100.0 / s.non_air_blocks as f64;
     assert_eq!(format!("{share:.2}"), "100.00");
     assert_eq!(totals(Family::Liquid).map(|t| t.1), Some(60_863_760));
     assert_eq!(totals(Family::Liquid), Some((62, 60_863_760, 0)));
     assert_eq!(totals(Family::SnowLayer), Some((9, 626_492, 0)));
     assert_eq!(totals(Family::Carpet), Some((55, 55_730, 0)));
-    // Path and farmland are real; the rest of Special is not, so the family is mixed.
-    let special = totals(Family::Special).unwrap();
-    assert!(special.2 > 0 && special.2 < special.0);
+    // Every block has a shape.
+    assert_eq!((s.fallback_states, s.fallback_blocks), (0, 0));
+    assert_eq!(totals(Family::Special).map(|t| t.2), Some(0));
     let blocks_of = |name: &str| -> u64 {
         rows.iter()
             .filter(|r| r.state.starts_with(&format!("minecraft:{name}")) && !r.fallback)
@@ -126,14 +126,6 @@ fn big_town_models() {
     assert_eq!(totals(Family::RedstoneGate), Some((39, 335, 0)));
     assert_eq!(totals(Family::Bed), Some((8, 1_390, 0)));
     assert_eq!(totals(Family::Chest), Some((12, 4_037, 0)));
-    // Only the rest of Special is still fallback.
-    let still_fallback: Vec<Family> = s
-        .families
-        .iter()
-        .filter(|f| f.fallback_states > 0)
-        .map(|f| f.family)
-        .collect();
-    assert_eq!(still_fallback, vec![Family::Special]);
     assert_eq!(totals(Family::Unknown), None);
     assert!(rows.iter().all(|r| r.family != Family::Unknown));
 
@@ -152,11 +144,9 @@ fn big_town_models() {
     assert_eq!(ps.pairs, pairs.len());
     assert_eq!(ps.real_pairs + ps.fallback_pairs, ps.pairs);
     assert_eq!(ps.real_cells + ps.fallback_cells, ps.cells);
-    // Plants in layer 1 are real, and so are the covers, rails, slabs, stairs, fences and panes
-    // that share a cell with water, and so are the attached shapes; the rest stay fallback until
-    // their shapes exist.
+    // Every pair is real.
     assert_eq!((ps.real_pairs, ps.real_cells), (411, 1_016_921));
-    assert!(ps.fallback_pairs > 0);
+    assert_eq!((ps.fallback_pairs, ps.fallback_cells), (0, 0));
     assert!(pairs.windows(2).all(|w| w[0].cells >= w[1].cells));
     let again = pair_rows(&stack, &census::pairs(&world, &dims).unwrap());
     assert_eq!(pairs_table_text(&pair_table), pairs_table_text(&again));
@@ -204,8 +194,8 @@ fn big_town_atlas() {
     }
 
     let s = summarize(&rows);
-    assert_eq!((s.fallback_states, s.fallback_blocks), (69, 746));
-    assert_eq!(fallback_table_text(&rows).lines().count(), 70);
+    assert_eq!((s.fallback_states, s.fallback_blocks), (0, 0));
+    assert_eq!(fallback_table_text(&rows).lines().count(), 1);
 
     // A second build gives the same bytes.
     let again = build_atlas(&stack, &keys);
