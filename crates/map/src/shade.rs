@@ -146,18 +146,21 @@ impl HeightGrid {
                 })
             })
             .collect();
+        // The columns of one row in the west, middle and east region: where they start in the
+        // region and how many they are.
+        let parts = [(REGION_BLOCKS - HALO, HALO), (0, REGION_BLOCKS), (0, HALO)];
         let mut max = NO_HEIGHT;
-        for zz in 0..n {
+        for (zz, row) in grid.data.chunks_mut(n).enumerate() {
             let z = grid.z0 + zz as i32;
             let (rz, lz) = (z.div_euclid(side) - region.z, z.rem_euclid(side) as usize);
-            for xx in 0..n {
-                let x = grid.x0 + xx as i32;
-                let (rx, lx) = (x.div_euclid(side) - region.x, x.rem_euclid(side) as usize);
-                if let Some(h) = near[((rz + 1) * 3 + rx + 1) as usize] {
-                    let v = h[lz * REGION_BLOCKS + lx];
-                    grid.data[zz * n + xx] = v;
-                    max = max.max(v);
+            let mut at = 0;
+            for (rx, &(from, len)) in parts.iter().enumerate() {
+                if let Some(h) = near[(rz + 1) as usize * 3 + rx] {
+                    let values = &h[lz * REGION_BLOCKS + from..][..len];
+                    row[at..at + len].copy_from_slice(values);
+                    max = values.iter().fold(max, |m, &v| m.max(v));
                 }
+                at += len;
             }
         }
         grid.max = max;

@@ -5,10 +5,12 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use rayon::prelude::*;
 use world::{Dimension, RegionPos, WorldError, WorldSource};
 
 use crate::REGION_BLOCKS;
 use crate::cache::RegionCache;
+use crate::cuts::{CutRuns, CutStore};
 use crate::draw::palette_looks;
 use crate::flat::{BATCH, LoadedRegion, read_cached};
 use crate::scan::{MapModels, RegionColumns, ScanStart, ScanStats, regions_of, scan_region};
@@ -25,6 +27,10 @@ pub struct StoreStats {
     pub read: u64,
     /// Regions scanned.
     pub scanned: u64,
+    /// Regions whose columns were cut from their runs.
+    pub cut: u64,
+    /// Time of those cuts.
+    pub cutting: Duration,
     /// Time of cache reads.
     pub load: Duration,
     /// Time of the scans.
@@ -38,8 +44,18 @@ pub struct StoreStats {
 pub struct Round {
     /// The wanted regions of the round that can be visited.
     pub ready: Vec<RegionPos>,
-    /// The region scanned in this round, when it is wanted but still lacks neighbours.
-    pub draft: Option<RegionPos>,
+    /// Wanted regions taken in by this round (cut from runs, or scanned) that still lack
+    /// neighbours.
+    pub drafts: Vec<RegionPos>,
+    /// The wanted regions this round was about, ready or not.
+    pub considered: Vec<RegionPos>,
+}
+
+/// The runs of a region.
+struct KeptRuns {
+    runs: CutRuns,
+    /// The last time the region was wanted.
+    used: u64,
 }
 
 /// A region in memory.
@@ -69,6 +85,14 @@ pub struct RegionStore<'a> {
     /// With tints: the biome ids of the held regions.
     biome_ids: BTreeMap<RegionPos, Vec<u16>>,
     round: u64,
+    runs: BTreeMap<RegionPos, KeptRuns>,
+    /// The bytes of every region whose runs were ever built, kept or not.
+    run_sizes: BTreeMap<RegionPos, usize>,
+    /// The most bytes of runs held.
+    run_limit: usize,
+    /// The regions whose runs are wanted now, most urgent first.
+    run_wanted: Vec<RegionPos>,
+    run_clock: u64,
     stats: StoreStats,
     /// The thread writing the cache file of the region scanned last, so that nothing waits for
     /// the compression.
@@ -103,9 +127,160 @@ impl<'a> RegionStore<'a> {
             heights: BTreeMap::new(),
             biome_ids: BTreeMap::new(),
             round: 0,
+            runs: BTreeMap::new(),
+            run_sizes: BTreeMap::new(),
+            run_limit: 0,
+            run_wanted: Vec::new(),
+            run_clock: 0,
             stats: StoreStats::default(),
             writer: None,
         })
+    }
+
+    /// Changes where the scans start; `cache` must have been made with `start`. The held
+    /// columns, heights and biome ids are dropped; the classes, icons and runs stay.
+    pub fn set_start(&mut self, start: ScanStart, cache: Option<RegionCache>) {
+        self.start = start;
+        self.cache = cache;
+        self.held.clear();
+        self.heights.clear();
+        self.biome_ids.clear();
+    }
+
+    /// Sets the most bytes of runs held, and drops those above it.
+    pub fn keep_runs(&mut self, limit: usize) {
+        self.run_limit = limit;
+        self.shrink_runs(0, None);
+    }
+
+    /// Frees all runs.
+    pub fn drop_runs(&mut self) {
+        self.run_limit = 0;
+        self.runs.clear();
+        self.run_wanted.clear();
+    }
+
+    /// The regions whose runs are wanted now, most urgent first; they are not dropped for
+    /// others.
+    pub fn want_runs(&mut self, wanted: &[RegionPos]) {
+        self.run_clock += 1;
+        let mut seen = BTreeSet::new();
+        self.run_wanted.clear();
+        for &r in wanted {
+            if !self.exists(r) || !seen.insert(r) {
+                continue;
+            }
+            self.run_wanted.push(r);
+            if let Some(kept) = self.runs.get_mut(&r) {
+                kept.used = self.run_clock;
+            }
+        }
+    }
+
+    /// True when the runs of `region` are held.
+    pub fn has_runs(&self, region: RegionPos) -> bool {
+        self.runs.contains_key(&region)
+    }
+
+    /// The bytes of the runs held.
+    pub fn runs_bytes(&self) -> usize {
+        self.runs.values().map(|k| k.runs.bytes()).sum()
+    }
+
+    /// The wanted regions without runs that have room for them, most urgent first.
+    fn lacking_runs(&self) -> impl Iterator<Item = RegionPos> + '_ {
+        // The bytes the runs of the wanted regions before the one looked at take, or will.
+        let mut before = 0;
+        // A region never built is taken to be as large as the others were.
+        let known = self.run_sizes.values().sum::<usize>() / self.run_sizes.len().max(1);
+        let guess = known.max(1);
+        self.run_wanted.iter().filter_map(move |&r| {
+            if let Some(kept) = self.runs.get(&r) {
+                before += kept.runs.bytes();
+                return None;
+            }
+            let size = self.run_sizes.get(&r).copied().unwrap_or(guess);
+            (before + size <= self.run_limit).then(|| {
+                before += size;
+                r
+            })
+        })
+    }
+
+    /// The wanted region whose runs should be built next.
+    pub fn next_runs(&self) -> Option<RegionPos> {
+        self.lacking_runs().next()
+    }
+
+    /// The number of wanted regions that lack runs and have room for them.
+    pub fn runs_lacking(&self) -> usize {
+        self.lacking_runs().count()
+    }
+
+    /// Reads `region` from the world and keeps its runs; false when the region does not exist
+    /// or the limit has no room for them beside the more urgent ones.
+    pub fn build_runs(&mut self, region: RegionPos) -> Result<bool, WorldError> {
+        if !self.exists(region) {
+            return Ok(false);
+        }
+        if self.runs.contains_key(&region) {
+            return Ok(true);
+        }
+        let kept = CutStore::read(
+            self.source,
+            self.dim,
+            (region.x, region.z),
+            &*self.models,
+            &mut self.classes,
+        )?;
+        let runs = CutRuns::build(&kept, &mut *self.models, &mut self.classes)?;
+        let bytes = runs.bytes();
+        self.run_sizes.insert(region, bytes);
+        if !self.shrink_runs(bytes, Some(region)) {
+            return Ok(false);
+        }
+        let used = self.run_clock;
+        self.runs.insert(region, KeptRuns { runs, used });
+        Ok(true)
+    }
+
+    /// Drops runs until `more` bytes fit beside the rest: first those not wanted now, the one
+    /// wanted longest ago first, then the least urgent of the wanted ones behind `coming`.
+    /// False, with nothing dropped, when that cannot make room.
+    fn shrink_runs(&mut self, more: usize, coming: Option<RegionPos>) -> bool {
+        let rank = |r: RegionPos| self.run_wanted.iter().position(|&w| w == r);
+        let first = coming.and_then(rank);
+        // The more urgent wanted ones stay.
+        let stays: usize = first.map_or(0, |n| {
+            self.run_wanted[..n]
+                .iter()
+                .filter_map(|r| self.runs.get(r))
+                .map(|k| k.runs.bytes())
+                .sum()
+        });
+        if coming.is_some() && stays + more > self.run_limit {
+            return false;
+        }
+        // The order of going: not wanted by age, then wanted from the back.
+        let mut order: Vec<(bool, u64, RegionPos)> = self
+            .runs
+            .iter()
+            .map(|(&r, k)| match rank(r) {
+                None => (false, k.used, r),
+                Some(n) => (true, (self.run_wanted.len() - n) as u64, r),
+            })
+            .collect();
+        order.sort_unstable();
+        let mut total = self.runs_bytes();
+        for (_, _, r) in order {
+            if total + more <= self.run_limit {
+                break;
+            }
+            if let Some(kept) = self.runs.remove(&r) {
+                total -= kept.runs.bytes();
+            }
+        }
+        total + more <= self.run_limit
     }
 
     /// True when the dimension has chunks in `region`.
@@ -158,10 +333,11 @@ impl<'a> RegionStore<'a> {
         std::iter::once(region).chain(near)
     }
 
-    /// One short round towards `wanted`, most urgent first: reads what the first regions of the
-    /// list need from the cache and, only when none of them is ready then, scans one region.
-    /// Regions that do not exist are left out.
-    pub fn advance(&mut self, wanted: &[RegionPos]) -> Result<Round, WorldError> {
+    /// One short round towards `wanted`, most urgent first. The first regions of the list and
+    /// what they need are taken from their runs, else from the cache; then, only when `scans` is
+    /// set and none of them is ready, one region is scanned. Regions that do not exist are left
+    /// out. Columns made from runs are not written to the cache.
+    pub fn advance(&mut self, wanted: &[RegionPos], scans: bool) -> Result<Round, WorldError> {
         // The wanted regions of this round, and all they need, most urgent first.
         let mut round: Vec<RegionPos> = Vec::new();
         let mut needed: Vec<RegionPos> = Vec::new();
@@ -190,10 +366,30 @@ impl<'a> RegionStore<'a> {
             }
         }
 
+        // Runs first; they do not cover a start under a roof.
+        let cut = match self.start {
+            ScanStart::Top => Some(i32::MAX),
+            ScanStart::Cut(y) => Some(y),
+            ScanStart::UnderRoof => None,
+        };
+        let mut new = Vec::new();
+        if let Some(cut) = cut {
+            let started = Instant::now();
+            let kept: Vec<&CutRuns> = missing
+                .iter()
+                .filter_map(|r| self.runs.get(r).map(|k| &k.runs))
+                .collect();
+            new = kept.par_iter().map(|k| Arc::new(k.columns(cut))).collect();
+            self.stats.cut += new.len() as u64;
+            self.stats.cutting += started.elapsed();
+            missing.retain(|r| !self.runs.contains_key(r));
+        }
+        // What is new and may be drawn as a draft.
+        let mut fresh: Vec<RegionPos> = new.iter().map(|c| c.region).collect();
+
         let started = Instant::now();
         let hits = read_cached(self.cache.as_ref(), self.dim, &missing, |_| false);
         self.stats.load += started.elapsed();
-        let mut new = Vec::new();
         let mut scan = None;
         for (&r, hit) in missing.iter().zip(hits) {
             match hit {
@@ -205,13 +401,11 @@ impl<'a> RegionStore<'a> {
             }
         }
         self.make_room(new.len());
-        for columns in new {
-            self.hold(columns)?;
-        }
+        self.hold(new)?;
 
         // Regions that are ready now are drawn first; they do not wait for a scan.
-        let mut draft = None;
-        if let Some(r) = scan.filter(|_| !round.iter().any(|&w| self.complete(w))) {
+        let wait = |_: &RegionPos| scans && !round.iter().any(|&w| self.complete(w));
+        if let Some(r) = scan.filter(wait) {
             let started = Instant::now();
             let columns = Arc::new(scan_region(
                 self.source,
@@ -226,21 +420,29 @@ impl<'a> RegionStore<'a> {
             self.stats.scan += started.elapsed();
             self.write(columns.clone())?;
             self.make_room(1);
-            self.hold(columns)?;
-            if wanted.contains(&r) && !self.complete(r) {
-                self.resolve(r)?;
-                draft = Some(r);
-            }
+            self.hold(vec![columns])?;
+            fresh.push(r);
         }
 
+        let mut drafts = Vec::new();
+        for r in fresh {
+            if wanted.contains(&r) && !self.complete(r) {
+                self.resolve(r)?;
+                drafts.push(r);
+            }
+        }
         let mut ready = Vec::new();
-        for w in round {
+        for &w in &round {
             if self.complete(w) {
                 self.resolve(w)?;
                 ready.push(w);
             }
         }
-        Ok(Round { ready, draft })
+        Ok(Round {
+            ready,
+            drafts,
+            considered: round,
+        })
     }
 
     /// Starts writing the cache file of `columns`, after the one before is written.
@@ -267,7 +469,7 @@ impl<'a> RegionStore<'a> {
     }
 
     /// True when all that `region` needs to be drawn is held.
-    fn complete(&self, region: RegionPos) -> bool {
+    pub fn complete(&self, region: RegionPos) -> bool {
         self.needs(region).all(|r| self.held.contains_key(&r))
     }
 
@@ -289,25 +491,47 @@ impl<'a> RegionStore<'a> {
         }
     }
 
-    /// Takes a loaded region in.
-    fn hold(&mut self, columns: Arc<RegionColumns>) -> Result<(), WorldError> {
-        let r = columns.region;
-        if self.tinted {
-            self.biome_ids.insert(r, columns.biomes.clone());
+    /// Takes loaded regions in; their heights are found in parallel.
+    fn hold(&mut self, loaded: Vec<Arc<RegionColumns>>) -> Result<(), WorldError> {
+        let mut new = Vec::with_capacity(loaded.len());
+        for columns in loaded {
+            let r = columns.region;
+            if self.tinted {
+                self.biome_ids.insert(r, columns.biomes.clone());
+            }
+            let held = Held {
+                columns,
+                looks: None,
+                used: self.round,
+            };
+            self.held.insert(r, held);
+            new.push(r);
         }
-        let held = Held {
-            columns,
-            looks: None,
-            used: self.round,
-        };
-        self.held.insert(r, held);
         if self.shaded {
-            self.resolve(r)?;
-            let held = &self.held[&r];
-            let looks = held.looks.as_ref().expect("just resolved");
-            self.heights.insert(r, region_heights(&held.columns, looks));
+            for &r in &new {
+                self.resolve(r)?;
+            }
+            let held = &self.held;
+            let heights: Vec<(RegionPos, Vec<f32>)> = new
+                .par_iter()
+                .map(|&r| {
+                    let h = &held[&r];
+                    let looks = h.looks.as_ref().expect("just resolved");
+                    (r, region_heights(&h.columns, looks))
+                })
+                .collect();
+            self.heights.extend(heights);
         }
         Ok(())
+    }
+
+    /// Makes a held region drawable as a draft; false when it is not held.
+    pub fn draft(&mut self, region: RegionPos) -> Result<bool, WorldError> {
+        if !self.held.contains_key(&region) {
+            return Ok(false);
+        }
+        self.resolve(region)?;
+        Ok(true)
     }
 
     /// Makes the looks of a held region, once.
@@ -345,24 +569,43 @@ impl<'a> RegionStore<'a> {
         region: RegionPos,
         visit: &mut dyn FnMut(&LoadedRegion<'_>, &dyn MapModels),
     ) -> bool {
-        let Some(held) = self.held.get(&region) else {
+        self.visit_drafts(&[region], &mut |loaded, models| visit(&loaded[0], models))
+    }
+
+    /// Hands several regions to one call of `visit`, in the order given, so that they can be
+    /// worked on side by side; each as [`RegionStore::visit_draft`] has it. False, without a
+    /// call, when one of them is not held or its looks are not resolved.
+    pub fn visit_drafts(
+        &self,
+        regions: &[RegionPos],
+        visit: &mut dyn FnMut(&[LoadedRegion<'_>], &dyn MapModels),
+    ) -> bool {
+        let found: Option<Vec<_>> = regions
+            .iter()
+            .map(|r| {
+                let held = self.held.get(r)?;
+                Some((*r, &held.columns, held.looks.as_ref()?))
+            })
+            .collect();
+        let Some(found) = found else {
             return false;
         };
-        let Some(looks) = &held.looks else {
-            return false;
-        };
-        let grid = self
-            .shaded
-            .then(|| HeightGrid::around(region, &self.heights));
-        visit(
-            &LoadedRegion {
-                columns: &held.columns,
+        let (shaded, heights) = (self.shaded, &self.heights);
+        let grids: Vec<Option<HeightGrid>> = found
+            .par_iter()
+            .map(|f| shaded.then(|| HeightGrid::around(f.0, heights)))
+            .collect();
+        let loaded: Vec<LoadedRegion<'_>> = found
+            .iter()
+            .zip(&grids)
+            .map(|(&(_, columns, looks), grid)| LoadedRegion {
+                columns,
                 looks,
                 grid: grid.as_ref(),
                 biome_ids: &self.biome_ids,
-            },
-            &*self.models,
-        );
+            })
+            .collect();
+        visit(&loaded, &*self.models);
         true
     }
 }

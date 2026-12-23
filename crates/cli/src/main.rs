@@ -30,6 +30,7 @@ mod bench;
 mod columns;
 mod compare;
 mod cutbench;
+mod cuttiles;
 mod flatmap;
 mod isocheck;
 mod isodraw;
@@ -2066,9 +2067,11 @@ fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
         let biome_tints = packs.load_tints().map_err(error_text)?;
         let biomes = opened.biomes();
         let biomes = biomes.as_ref().map(|b| b as &dyn BiomeSource);
-        return map::with_threads(opts.threads, || {
+        let kept = map::with_threads(opts.threads, || {
             cutbench::run(source, opened.bedrock(), stack, &biome_tints, biomes, dim)
-        })?;
+        })??;
+        let tiles = cuttiles::run(&opened, &packs, &biome_tints, dim, opts.threads)?;
+        return Ok(kept + &tiles);
     }
     let request = columns::Request {
         dim,

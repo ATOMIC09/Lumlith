@@ -1,6 +1,6 @@
 //! Tests with a hand-made world and hand-made models.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use blocks::atlas::AtlasBuilder;
 use blocks::surface::TintColours;
@@ -14,7 +14,10 @@ use world::{
     WorldSource,
 };
 
-use crate::{Class, ClassTable, MapModels, RegionColumns, scan_region, with_threads};
+use crate::{
+    Class, ClassTable, MapModels, REGION_BLOCKS, REGION_COLUMNS, RegionCache, RegionColumns,
+    scan_region, with_threads,
+};
 
 /// A world of blocks put by name at (x, y, z, layer), all in chunk (0, 0) of the overworld.
 #[derive(Default)]
@@ -1029,10 +1032,10 @@ fn drain(
     let mut rounds = 0;
     while !left.is_empty() {
         let scanned = store.stats().scanned;
-        let round = store.advance(&left).unwrap();
+        let round = store.advance(&left, true).unwrap();
         assert!(store.stats().scanned <= scanned + 1, "one scan per round");
         assert!(store.held() <= 64);
-        if let Some(r) = round.draft {
+        for &r in &round.drafts {
             assert!(left.contains(&r) && !round.ready.contains(&r), "{r:?}");
             assert!(!store.visit(r, &mut |_, _| panic!("a draft is not ready")));
             assert!(store.visit_draft(r, &mut |l, _| assert_eq!(l.columns.region, r)));
@@ -1118,25 +1121,25 @@ fn a_store_gives_what_the_loader_gives() {
         assert!(store.exists(at(0, 0)) && !store.exists(at(-1, 0)));
         // Regions that do not exist are left out.
         assert_eq!(
-            store.advance(&[at(-1, 0)]).unwrap(),
+            store.advance(&[at(-1, 0)], true).unwrap(),
             crate::Round::default()
         );
         let wanted: Vec<_> = expected.keys().copied().collect();
         // Cold: with neighbours to wait for, the first region comes as a draft.
-        let first = store.advance(&wanted).unwrap();
+        let first = store.advance(&wanted, true).unwrap();
         if shaded || tinted {
-            assert_eq!((first.ready, first.draft), (vec![], Some(wanted[0])));
+            assert_eq!((first.ready, first.drafts), (vec![], vec![wanted[0]]));
         } else {
-            assert_eq!((first.ready, first.draft), (vec![wanted[0]], None));
+            assert_eq!((first.ready, first.drafts), (vec![wanted[0]], vec![]));
         }
         // While a region is ready, nothing more is scanned.
-        let mut round = store.advance(&wanted).unwrap();
+        let mut round = store.advance(&wanted, true).unwrap();
         while round.ready.is_empty() {
-            round = store.advance(&wanted).unwrap();
+            round = store.advance(&wanted, true).unwrap();
         }
         let scanned = store.stats().scanned;
-        let again = store.advance(&wanted).unwrap();
-        assert_eq!((again.ready, again.draft), (round.ready, None));
+        let again = store.advance(&wanted, true).unwrap();
+        assert_eq!((again.ready, again.drafts), (round.ready, vec![]));
         assert_eq!(store.stats().scanned, scanned);
         drain(&mut store, &wanted, &expected);
         // Again from the start, after regions were dropped.
@@ -1223,4 +1226,190 @@ fn runs_and_kept_chunks_give_the_scan_of_every_cut() {
             assert_eq!(got.biomes, want.biomes, "cut {cut}");
         }
     }
+}
+
+/// The chunk of [`mixed`] at every listed position.
+struct Copies(Vec<ChunkPos>);
+
+impl WorldSource for Copies {
+    fn dimensions(&self) -> Vec<Dimension> {
+        vec![Dimension::Overworld]
+    }
+
+    fn chunks(&self, _: Dimension) -> Result<Vec<ChunkPos>, WorldError> {
+        Ok(self.0.clone())
+    }
+
+    fn read_chunk(&self, dim: Dimension, pos: ChunkPos) -> Result<Option<Chunk>, WorldError> {
+        if !self.0.contains(&pos) {
+            return Ok(None);
+        }
+        let chunk = mixed().read_chunk(dim, ChunkPos { x: 0, z: 0 })?;
+        Ok(chunk.map(|c| Chunk { pos, ..c }))
+    }
+
+    fn bounds(&self, _: Dimension) -> Result<Option<Bounds>, WorldError> {
+        Ok(None)
+    }
+}
+
+/// Three regions with one chunk each, all beside each other.
+fn three_regions() -> (Copies, [world::RegionPos; 3]) {
+    let at = |x, z| world::RegionPos { x, z };
+    let chunk = |x, z| ChunkPos { x, z };
+    (
+        Copies(vec![chunk(31, 31), chunk(32, 31), chunk(31, 32)]),
+        [at(0, 0), at(1, 0), at(0, 1)],
+    )
+}
+
+/// A store of `w`, shaded and tinted.
+fn cut_store<'a>(
+    w: &'a Copies,
+    models: &'a mut TestModels,
+    cache: Option<RegionCache>,
+    start: crate::ScanStart,
+) -> crate::RegionStore<'a> {
+    crate::RegionStore::new(w, models, cache, Dimension::Overworld, start, true, true).unwrap()
+}
+
+/// What a drawer gets of every region, without the palette numbers and scan counts.
+fn contents(store: &mut crate::RegionStore<'_>, wanted: &[world::RegionPos]) -> Vec<String> {
+    let mut left = wanted.to_vec();
+    let mut out = BTreeMap::new();
+    for _ in 0..100 {
+        for r in store.advance(&left, true).unwrap().ready {
+            store.visit(r, &mut |l, _| {
+                let c = l.columns;
+                let mut text = String::new();
+                for i in 0..REGION_COLUMNS {
+                    let (x, z) = (i % REGION_BLOCKS, i / REGION_BLOCKS);
+                    let column = c.column(x, z);
+                    if column.is_empty() && c.is_missing(x, z) {
+                        continue;
+                    }
+                    for layer in column {
+                        let entry = &c.palette[layer.palette as usize];
+                        text += &format!("{i} {} {entry:?};", layer.y);
+                    }
+                    text += &format!("{:?};", c.biome(x, z));
+                }
+                let grid = l.grid.unwrap();
+                let heights: Vec<u32> = grid.values().iter().map(|h| h.to_bits()).collect();
+                let ids = crate::region_biome_ids(r, l.biome_ids);
+                text += &format!("{heights:?} {ids:?} {}", grid.max_height());
+                out.insert(r, text);
+            });
+            left.retain(|&w| w != r);
+        }
+        if left.is_empty() {
+            return out.into_values().collect();
+        }
+    }
+    panic!("no progress: {left:?}");
+}
+
+#[test]
+fn a_store_with_a_new_start_gives_what_a_new_store_gives() {
+    use crate::ScanStart::{Cut, Top, UnderRoof};
+    let (w, wanted) = three_regions();
+    let models = || {
+        let mut m = TestModels::new();
+        m.biomes = Some(HeightBiomes);
+        m
+    };
+    for with_runs in [false, true] {
+        let mut kept_models = models();
+        let mut kept = cut_store(&w, &mut kept_models, None, Top);
+        if with_runs {
+            kept.keep_runs(usize::MAX);
+            kept.want_runs(&wanted);
+            while let Some(r) = kept.next_runs() {
+                assert!(kept.build_runs(r).unwrap());
+            }
+        }
+        for start in [Cut(6), Cut(3), Cut(40), Cut(-10), UnderRoof, Top, Cut(6)] {
+            let mut new_models = models();
+            let want = contents(&mut cut_store(&w, &mut new_models, None, start), &wanted);
+            let before = kept.stats();
+            kept.set_start(start, None);
+            assert_eq!(kept.held(), 0);
+            assert!(
+                contents(&mut kept, &wanted) == want,
+                "{start:?} {with_runs}"
+            );
+            let after = kept.stats();
+            // Under a roof the runs are not used.
+            let cut = with_runs && start != UnderRoof;
+            assert_eq!(after.cut - before.cut, if cut { 3 } else { 0 });
+            assert_eq!(after.scanned - before.scanned, if cut { 0 } else { 3 });
+        }
+    }
+}
+
+#[test]
+fn runs_stay_within_their_limit() {
+    let (w, [a, b, c]) = three_regions();
+    let mut models = TestModels::new();
+    let mut store = cut_store(&w, &mut models, None, crate::ScanStart::Top);
+    let none = world::RegionPos { x: 7, z: 7 };
+    store.keep_runs(usize::MAX);
+    assert!(!store.build_runs(none).unwrap());
+    assert!(store.build_runs(a).unwrap());
+    // The three regions have the same chunk, so their runs are as large.
+    let one = store.runs_bytes();
+    store.keep_runs(2 * one);
+    store.want_runs(&[a, b, c, none]);
+    assert_eq!((store.next_runs(), store.runs_lacking()), (Some(b), 1));
+    assert!(store.build_runs(b).unwrap());
+    // The least urgent gets none.
+    assert_eq!((store.next_runs(), store.runs_lacking()), (None, 0));
+    assert!(!store.build_runs(c).unwrap());
+    assert!(store.has_runs(a) && store.has_runs(b) && !store.has_runs(c));
+    // A region no longer wanted goes first.
+    store.want_runs(&[c, b]);
+    assert_eq!(store.next_runs(), Some(c));
+    assert!(store.build_runs(c).unwrap());
+    assert!(!store.has_runs(a) && store.has_runs(b) && store.has_runs(c));
+    // Of those not wanted, the one wanted longest ago.
+    store.want_runs(&[b]);
+    store.want_runs(&[a]);
+    assert!(store.build_runs(a).unwrap());
+    assert!(store.has_runs(a) && store.has_runs(b) && !store.has_runs(c));
+    // A smaller limit keeps the more urgent.
+    store.want_runs(&[b, a]);
+    store.keep_runs(one);
+    assert!(!store.has_runs(a) && store.has_runs(b));
+    assert_eq!(store.runs_bytes(), one);
+    store.drop_runs();
+    assert_eq!((store.runs_bytes(), store.runs_lacking()), (0, 0));
+}
+
+#[test]
+fn without_scans_a_store_scans_nothing_and_writes_nothing() {
+    let (w, wanted) = three_regions();
+    let dir = std::env::temp_dir().join(format!("chunkray-drag-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let start = crate::ScanStart::Cut(6);
+    let cache = RegionCache::new(&dir, vec![1], start);
+    let mut models = TestModels::new();
+    let mut store = cut_store(&w, &mut models, Some(cache), start);
+    let round = store.advance(&wanted, false).unwrap();
+    assert_eq!((round.ready, round.drafts), (vec![], vec![]));
+    assert_eq!(round.considered, wanted);
+    // With the runs of one region only, it is a draft.
+    store.keep_runs(usize::MAX);
+    assert!(store.build_runs(wanted[0]).unwrap());
+    let round = store.advance(&wanted, false).unwrap();
+    assert_eq!((round.ready, round.drafts), (vec![], vec![wanted[0]]));
+    assert!(store.visit_draft(wanted[0], &mut |_, _| {}));
+    // With all of them, every region is ready.
+    for r in wanted {
+        assert!(store.build_runs(r).unwrap());
+    }
+    let round = store.advance(&wanted, false).unwrap();
+    assert_eq!(round.ready, wanted);
+    store.flush().unwrap();
+    assert_eq!((store.stats().scanned, store.stats().cut), (0, 3));
+    assert!(!dir.exists());
 }

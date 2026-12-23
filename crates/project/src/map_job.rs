@@ -222,7 +222,7 @@ impl MapDrawing {
 }
 
 /// The colours of a biome as the GPU scene takes them.
-fn biome_colours(t: &TintColours) -> gpu::BiomeColours {
+pub(crate) fn biome_colours(t: &TintColours) -> gpu::BiomeColours {
     gpu::BiomeColours {
         grass: t.grass,
         foliage: t.foliage,
@@ -239,20 +239,29 @@ pub(crate) fn add_region(
     loaded: &map::LoadedRegion<'_>,
     models: &dyn MapModels,
 ) -> Result<(), String> {
-    if tinted {
+    let ids = tinted.then(|| map::region_biome_ids(loaded.columns.region, loaded.biome_ids));
+    let colours = |id: u16| models.biome_colours(id).map(|c| biome_colours(&c));
+    let tint = ids.as_deref().map(|ids| {
+        let input = gpu::TintInput {
+            ids,
+            colours: &colours,
+        };
+        (input, biome_colours(&models.default_colours()))
+    });
+    pack_region(scene, loaded, tint)
+}
+
+/// Adds a loaded region to the GPU scene; with tints, `tint` also has the colours of a column
+/// with no biome.
+pub(crate) fn pack_region(
+    scene: &mut gpu::MapScene,
+    loaded: &map::LoadedRegion<'_>,
+    tint: Option<(gpu::TintInput<'_>, gpu::BiomeColours)>,
+) -> Result<(), String> {
+    if let Some((input, default)) = tint {
         // The GPU blends the tints from the biome ids and their colours.
-        scene.set_default_colours(biome_colours(&models.default_colours()));
-        let ids = map::region_biome_ids(loaded.columns.region, loaded.biome_ids);
-        let colours = |id: u16| models.biome_colours(id).map(|c| biome_colours(&c));
-        return scene.add_tinted_region(
-            loaded.columns,
-            loaded.looks,
-            loaded.grid,
-            &gpu::TintInput {
-                ids: &ids,
-                colours: &colours,
-            },
-        );
+        scene.set_default_colours(default);
+        return scene.add_tinted_region(loaded.columns, loaded.looks, loaded.grid, &input);
     }
     match loaded.grid {
         Some(grid) => scene.add_shaded_region(loaded.columns, loaded.looks, grid),

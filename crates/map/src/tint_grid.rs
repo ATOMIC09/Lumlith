@@ -70,16 +70,24 @@ pub fn region_biome_ids(region: RegionPos, biomes: &BTreeMap<RegionPos, Vec<u16>
     let side = REGION_BLOCKS as i32;
     let m = TINT_MARGIN as i32;
     let (ox, oz) = (region.x * side, region.z * side);
+    // The columns of one row in the west, middle and east region.
+    let parts = [
+        (REGION_BLOCKS - TINT_MARGIN, TINT_MARGIN),
+        (0, REGION_BLOCKS),
+        (0, TINT_MARGIN),
+    ];
     let mut out = Vec::with_capacity(TINT_SIDE * TINT_SIDE);
     for z in oz - m..oz + side + m {
-        for x in ox - m..ox + side + m {
+        let lz = z.rem_euclid(side) as usize;
+        for (dx, &(from, len)) in (-1..=1).zip(&parts) {
             let at = RegionPos {
-                x: x.div_euclid(side),
+                x: ox.div_euclid(side) + dx,
                 z: z.div_euclid(side),
             };
-            out.push(biomes.get(&at).map_or(NO_BIOME, |b| {
-                b[z.rem_euclid(side) as usize * REGION_BLOCKS + x.rem_euclid(side) as usize]
-            }));
+            match biomes.get(&at) {
+                Some(b) => out.extend_from_slice(&b[lz * REGION_BLOCKS + from..][..len]),
+                None => out.resize(out.len() + len, NO_BIOME),
+            }
         }
     }
     out

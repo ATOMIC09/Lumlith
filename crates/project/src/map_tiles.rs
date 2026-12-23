@@ -9,17 +9,23 @@ use std::time::{Duration, Instant};
 
 use bedrock::tints::BiomeTints;
 use blocks::surface::TintColours;
-use map::{MapLevel, RegionStore, ScanStart, TileKey};
+use map::{MapLevel, RegionCache, RegionStore, ScanStart, TileKey};
+use rayon::prelude::*;
 use world::{Dimension, RegionPos};
 
-use crate::map_job::{Setup, add_region, shade_options, with_models};
-use crate::{Error, MapShade, OpenWorld, Packs, other};
+use crate::map_job::{Setup, biome_colours, pack_region, shade_options, with_models};
+use crate::{Error, MapShade, OpenWorld, Packs, other, scan_start};
 
 /// The tiles kept, over all levels; more only when more are wanted at once.
 pub const TILE_CACHE: usize = 256;
 
 /// The uploaded regions kept on the GPU.
 const UPLOADED: usize = 4;
+
+/// The most regions packed and uploaded side by side, when painting stops after a time and
+/// when it does not. The first is small: what is made ready and not painted is lost.
+const PACKED: usize = 4;
+const PACKED_ALL: usize = 16;
 
 /// The height [`MapTiles::tops`] and [`MapTiles::floors`] give where there are no layers.
 pub const NO_TOP: i16 = i16::MIN;
@@ -54,7 +60,8 @@ pub struct TileSettings {
 pub enum Tile {
     /// Nothing is painted, or the tile was never wanted or was dropped.
     Waiting,
-    /// Some of its regions are painted.
+    /// Some of its regions are painted; after [`MapTiles::set_cut`] the others may still show
+    /// the cut before.
     Partly(Arc<gpu::MapTile>),
     /// All of its regions are painted; no tile when no region exists there.
     Finished(Option<Arc<gpu::MapTile>>),
@@ -67,6 +74,12 @@ pub struct Step {
     pub missing: usize,
     /// The regions painted, final or draft, each once.
     pub painted: Vec<RegionPos>,
+    /// Of the missing regions, those some wanted tile shows nothing of yet, not even a draft of
+    /// the current cut.
+    pub undrawn: usize,
+    /// With [`MapTiles::keep_runs`]: the regions of the wanted tiles that still lack runs and
+    /// have room for them.
+    pub runs_lacking: usize,
 }
 
 /// What [`MapTiles`] has done so far.
@@ -78,6 +91,10 @@ pub struct TileStats {
     pub read: u64,
     /// Regions scanned.
     pub scanned: u64,
+    /// Regions cut from their runs.
+    pub cut: u64,
+    /// Time of those cuts.
+    pub cutting: Duration,
     /// Regions uploaded to the GPU.
     pub uploaded: u64,
     /// Paints of one region into one tile.
@@ -92,7 +109,7 @@ pub struct TileStats {
     pub upload: Duration,
     /// Time of the paints.
     pub paint: Duration,
-    /// The longest single paint.
+    /// The longest wait for paints submitted together.
     pub longest_paint: Duration,
 }
 
@@ -100,6 +117,8 @@ pub struct TileStats {
 struct Entry {
     /// The existing regions of the tile that are not painted yet.
     remaining: Vec<RegionPos>,
+    /// Of them, those not painted at all since the cut was set.
+    undrawn: Vec<RegionPos>,
     /// Made at the first paint.
     tile: Option<Arc<gpu::MapTile>>,
 }
@@ -153,6 +172,10 @@ impl<K: Copy + Eq + Hash, V> Cache<K, V> {
         self.entries.get_mut(key).map(|e| &mut e.1)
     }
 
+    fn iter_mut(&mut self) -> impl Iterator<Item = (K, &mut V)> {
+        self.entries.iter_mut().map(|(&k, e)| (k, &mut e.1))
+    }
+
     fn remove(&mut self, key: &K) {
         self.entries.remove(key);
     }
@@ -167,6 +190,13 @@ pub struct MapTiles<'a> {
     /// The regions on the GPU by position and pixels per block, the oldest first.
     uploaded: VecDeque<((RegionPos, usize), gpu::MapRegion)>,
     stats: TileStats,
+    dim: Dimension,
+    start: ScanStart,
+    /// The folder and world stamp of the cache files.
+    cache: Option<(PathBuf, Vec<u8>)>,
+    /// Set by [`MapTiles::keep_runs`].
+    runs: bool,
+    dragging: bool,
 }
 
 /// Sets up the models and caches of a map as a map job does, calls `work` with the tiles on the
@@ -181,6 +211,8 @@ pub fn with_map_tiles<R: Send>(
 ) -> Result<R, Error> {
     let tinted = settings.column_tints && opened.biomes().is_some();
     let source = opened.source();
+    // As the models set up their cache: none for a source without a stamp.
+    let cache_files = settings.cache_dir.clone().zip(source.stamp());
     let setup = Setup {
         start: settings.start,
         column_tints: settings.column_tints,
@@ -207,6 +239,11 @@ pub fn with_map_tiles<R: Send>(
             tiles: Cache::new(TILE_CACHE),
             uploaded: VecDeque::new(),
             stats: TileStats::default(),
+            dim: settings.dim,
+            start: settings.start,
+            cache: cache_files,
+            runs: false,
+            dragging: false,
         };
         let done = work(&mut tiles);
         tiles.store.flush().map_err(other)?;
@@ -216,55 +253,150 @@ pub fn with_map_tiles<R: Send>(
 }
 
 impl MapTiles<'_> {
+    /// Changes the height cut ([`None`] for none): every tile is unfinished again and keeps its
+    /// old picture until it is painted over. The runs stay.
+    pub fn set_cut(&mut self, cut: Option<i32>) {
+        let start = scan_start(self.dim, cut);
+        if start == self.start {
+            return;
+        }
+        self.start = start;
+        let cache = self
+            .cache
+            .as_ref()
+            .map(|(dir, stamp)| RegionCache::new(dir, stamp.clone(), start));
+        self.store.set_start(start, cache);
+        self.uploaded.clear();
+        let store = &self.store;
+        for (key, entry) in self.tiles.iter_mut() {
+            entry.remaining = existing(store, key);
+            entry.undrawn.clone_from(&entry.remaining);
+        }
+    }
+
+    /// With a limit in bytes, keeps the runs of the wanted regions, from which a new cut is
+    /// painted without reading the world: a [`MapTiles::step`] with nothing to paint builds
+    /// those of one region. `None` frees them.
+    pub fn keep_runs(&mut self, limit: Option<usize>) {
+        self.runs = limit.is_some();
+        match limit {
+            Some(bytes) => self.store.keep_runs(bytes),
+            None => self.store.drop_runs(),
+        }
+    }
+
+    /// The bytes of the runs held.
+    pub fn runs_bytes(&self) -> usize {
+        self.store.runs_bytes()
+    }
+
+    /// While set (the height is being dragged) a step scans nothing and paints all that the runs
+    /// and the cache give at once, as drafts where neighbours are missing.
+    pub fn set_dragging(&mut self, dragging: bool) {
+        self.dragging = dragging;
+    }
+
     /// One short round towards the tiles `wanted`, most urgent first. Painting stops after the
-    /// region that uses up `paint_for`; at least one is painted when one is ready. Another list
-    /// may be given each time: the tiles left out keep what they have.
+    /// region that uses up `paint_for`; at least one is painted when one is ready. While
+    /// dragging, `paint_for` is not used (see [`MapTiles::set_dragging`]). Another list may be
+    /// given each time: the tiles left out keep what they have.
     pub fn step(&mut self, wanted: &[TileKey], paint_for: Duration) -> Result<Step, Error> {
         self.stats.steps += 1;
         let store = &self.store;
-        self.tiles.want(wanted, |key| Entry {
-            remaining: key
-                .regions()
-                .into_iter()
-                .filter(|&r| store.exists(r))
-                .collect(),
-            tile: None,
+        self.tiles.want(wanted, |key| {
+            let remaining = existing(store, key);
+            Entry {
+                undrawn: remaining.clone(),
+                remaining,
+                tile: None,
+            }
         });
-        let mut painted = Vec::new();
-        let mut spent = Duration::ZERO;
-        let used_up =
-            |painted: &[RegionPos], spent: Duration| !painted.is_empty() && spent >= paint_for;
+        if self.runs {
+            let regions: Vec<RegionPos> = wanted.iter().flat_map(|k| k.regions()).collect();
+            self.store.want_runs(&regions);
+        }
+        let scanned = self.store.stats().scanned;
+        let mut painting = Painting {
+            painted: Vec::new(),
+            spent: Duration::ZERO,
+            limit: if self.dragging {
+                Duration::MAX
+            } else {
+                paint_for
+            },
+        };
         // Regions still on the GPU need no load.
         for region in self.lacked(wanted) {
-            if used_up(&painted, spent) {
+            if painting.used_up() {
                 break;
             }
             let started = Instant::now();
             if self.paint_uploaded(region, wanted)? {
-                spent += started.elapsed();
-                painted.push(region);
+                painting.spent += started.elapsed();
+                painting.painted.push(region);
             }
         }
-        let lacked = self.lacked(wanted);
-        if !lacked.is_empty() && !used_up(&painted, spent) {
-            let round = self.store.advance(&lacked).map_err(other)?;
-            let ready = round.ready.into_iter().map(|r| (r, false));
-            for (region, draft) in ready.chain(round.draft.map(|r| (r, true))) {
-                if used_up(&painted, spent) {
-                    break;
-                }
-                let started = Instant::now();
-                self.upload_and_paint(region, wanted, draft)?;
-                spent += started.elapsed();
-                if !painted.contains(&region) {
-                    painted.push(region);
-                }
+        if self.dragging {
+            self.drag(wanted, &mut painting)?;
+        } else {
+            let lacked = self.lacked(wanted);
+            if !lacked.is_empty() && !painting.used_up() {
+                let round = self.store.advance(&lacked, true).map_err(other)?;
+                let ready = round.ready.into_iter().map(|r| (r, false));
+                let regions: Vec<_> = ready
+                    .chain(round.drafts.into_iter().map(|r| (r, true)))
+                    .collect();
+                self.upload_and_paint(&regions, wanted, &mut painting)?;
             }
+        }
+        // A step with nothing to paint has time for the runs of one region.
+        let idle = painting.painted.is_empty() && self.store.stats().scanned == scanned;
+        if self.runs
+            && idle
+            && let Some(region) = self.store.next_runs()
+        {
+            self.store.build_runs(region).map_err(other)?;
         }
         Ok(Step {
             missing: self.lacked(wanted).len(),
-            painted,
+            painted: painting.painted,
+            undrawn: self.undrawn(wanted).len(),
+            runs_lacking: if self.runs {
+                self.store.runs_lacking()
+            } else {
+                0
+            },
         })
+    }
+
+    /// The painting of a step while dragging: round after round without scans, until every
+    /// region the tiles lack was tried.
+    fn drag(&mut self, wanted: &[TileKey], painting: &mut Painting) -> Result<(), Error> {
+        // What shows nothing yet comes first; a region that shows a draft is taken up again
+        // only when that needs no load.
+        let undrawn = self.undrawn(wanted);
+        let mut left = undrawn.clone();
+        left.extend(
+            self.lacked(wanted)
+                .into_iter()
+                .filter(|r| !undrawn.contains(r) && self.store.complete(*r)),
+        );
+        while !left.is_empty() {
+            let round = self.store.advance(&left, false).map_err(other)?;
+            if round.considered.is_empty() {
+                break;
+            }
+            let mut regions: Vec<(RegionPos, bool)> =
+                round.ready.iter().map(|&r| (r, false)).collect();
+            for &r in round.considered.iter().chain(&round.drafts) {
+                if !regions.iter().any(|x| x.0 == r) && self.store.draft(r).map_err(other)? {
+                    regions.push((r, true));
+                }
+            }
+            self.upload_and_paint(&regions, wanted, painting)?;
+            left.retain(|r| !round.considered.contains(r));
+        }
+        Ok(())
     }
 
     /// [`MapTiles::tile`] of `key`; a finished tile is dropped, as the caller now has it.
@@ -310,6 +442,8 @@ impl MapTiles<'_> {
         TileStats {
             read: store.read,
             scanned: store.scanned,
+            cut: store.cut,
+            cutting: store.cutting,
             load: store.load,
             scan: store.scan,
             resolve: store.resolve,
@@ -328,85 +462,209 @@ impl MapTiles<'_> {
             .collect()
     }
 
+    /// Like [`MapTiles::lacked`], those a tile shows nothing of yet.
+    fn undrawn(&self, wanted: &[TileKey]) -> Vec<RegionPos> {
+        let mut seen = HashSet::new();
+        wanted
+            .iter()
+            .filter_map(|key| self.tiles.get(key))
+            .flat_map(|e| e.undrawn.iter().copied())
+            .filter(|&r| seen.insert(r))
+            .collect()
+    }
+
     /// Paints an uploaded region into the wanted tiles that lack it; true when there was one.
     fn paint_uploaded(&mut self, region: RegionPos, wanted: &[TileKey]) -> Result<bool, Error> {
-        let mut any = false;
+        let mut draws = Vec::new();
         for ((position, pixels_per_block), uploaded) in &self.uploaded {
             if *position != region {
                 continue;
             }
-            any |= paint_into(
+            let what = (region, *pixels_per_block, uploaded);
+            queue(
                 &self.painter,
                 &mut self.tiles,
-                &mut self.stats,
-                (region, *pixels_per_block, uploaded),
+                what,
                 wanted,
                 false,
-            )?;
+                &mut draws,
+            );
         }
-        Ok(any)
+        paint(&self.painter, &mut self.stats, &draws)?;
+        Ok(!draws.is_empty())
     }
 
-    /// Uploads a region at each texel size the wanted tiles lack it at, and paints it. A draft,
-    /// of a region whose neighbours are not all there, is painted again later and not kept.
-    fn upload_and_paint(
-        &mut self,
-        region: RegionPos,
-        wanted: &[TileKey],
-        draft: bool,
-    ) -> Result<(), Error> {
-        // One level of each texel size lacking.
+    /// The levels, one of each texel size, at which the wanted tiles lack a region; for a
+    /// draft, only the tiles that show nothing of it.
+    fn levels(&self, region: RegionPos, wanted: &[TileKey], draft: bool) -> Vec<MapLevel> {
         let mut levels: Vec<MapLevel> = Vec::new();
         for key in wanted {
-            let lacks = self
-                .tiles
-                .get(key)
-                .is_some_and(|e| e.remaining.contains(&region));
+            let lacks = self.tiles.get(key).is_some_and(|e| {
+                let list = if draft { &e.undrawn } else { &e.remaining };
+                list.contains(&region)
+            });
             let size = key.level.pixels_per_block();
             if lacks && levels.iter().all(|l| l.pixels_per_block() != size) {
                 levels.push(key.level);
             }
         }
-        for level in levels {
+        levels
+    }
+
+    /// Packs each region and uploads it at each of its levels, the regions side by side.
+    fn prepare(
+        &self,
+        regions: &[(RegionPos, bool, Vec<MapLevel>)],
+    ) -> Result<Vec<Vec<(usize, gpu::MapRegion)>>, Error> {
+        let positions: Vec<RegionPos> = regions.iter().map(|r| r.0).collect();
+        let painter = &self.painter;
+        let tinted = self.tinted;
+        let mut ready = None;
+        self.store.visit_drafts(&positions, &mut |loaded, models| {
+            let ids: Vec<Option<Vec<u16>>> = loaded
+                .par_iter()
+                .map(|l| tinted.then(|| map::region_biome_ids(l.columns.region, l.biome_ids)))
+                .collect();
+            // The models are not shared between threads: the colours are looked up first.
+            let distinct: Vec<Vec<u16>> = ids
+                .par_iter()
+                .map(|ids| {
+                    let mut distinct = Vec::new();
+                    let mut seen = vec![false; 1 << 16];
+                    for &id in ids.iter().flatten() {
+                        if !std::mem::replace(&mut seen[usize::from(id)], true) {
+                            distinct.push(id);
+                        }
+                    }
+                    distinct
+                })
+                .collect();
+            let colours: HashMap<u16, Option<gpu::BiomeColours>> = distinct
+                .into_iter()
+                .flatten()
+                .map(|id| (id, models.biome_colours(id).map(|c| biome_colours(&c))))
+                .collect();
+            let default = biome_colours(&models.default_colours());
+            let uploaded: Result<Vec<_>, String> = loaded
+                .par_iter()
+                .zip(&ids)
+                .zip(regions)
+                .map(|((loaded, ids), (_, _, levels))| {
+                    let of = |id: u16| colours.get(&id).copied().flatten();
+                    let tint = ids
+                        .as_deref()
+                        .map(|ids| (gpu::TintInput { ids, colours: &of }, default));
+                    let mut scene = gpu::MapScene::new();
+                    pack_region(&mut scene, loaded, tint)?;
+                    levels
+                        .iter()
+                        .map(|&l| Ok((l.pixels_per_block(), painter.upload(&scene, l)?)))
+                        .collect::<Result<Vec<_>, String>>()
+                })
+                .collect();
+            ready = Some(uploaded);
+        });
+        ready
+            .ok_or_else(|| Error::Other("a ready region cannot be visited".to_string()))?
+            .map_err(Error::Other)
+    }
+
+    /// Uploads regions at each texel size the wanted tiles lack them at, and paints them, until
+    /// the time is used up. A draft, of a region whose neighbours are not all there, is painted
+    /// again later and not kept.
+    fn upload_and_paint(
+        &mut self,
+        regions: &[(RegionPos, bool)],
+        wanted: &[TileKey],
+        painting: &mut Painting,
+    ) -> Result<(), Error> {
+        let lacking: Vec<(RegionPos, bool, Vec<MapLevel>)> = regions
+            .iter()
+            .map(|&(r, draft)| (r, draft, self.levels(r, wanted, draft)))
+            .filter(|(_, _, levels)| !levels.is_empty())
+            .collect();
+        let group = if painting.limit == Duration::MAX {
+            PACKED_ALL
+        } else {
+            PACKED
+        };
+        // With a time limit the regions are painted one by one; without, a group at once.
+        let together = painting.limit == Duration::MAX;
+        for chunk in lacking.chunks(group) {
+            if painting.used_up() {
+                break;
+            }
             let started = Instant::now();
-            // Room is made first, so that no more regions are on the GPU than are kept.
-            if self.uploaded.len() == UPLOADED {
-                self.uploaded.pop_front();
+            let prepared = self.prepare(chunk)?;
+            let time = started.elapsed();
+            painting.spent += time;
+            self.stats.upload += time;
+            let mut draws = Vec::new();
+            for (&(region, draft, _), uploads) in chunk.iter().zip(&prepared) {
+                if painting.used_up() {
+                    break;
+                }
+                let started = Instant::now();
+                for (size, uploaded) in uploads {
+                    self.stats.uploaded += 1;
+                    let what = (region, *size, uploaded);
+                    queue(
+                        &self.painter,
+                        &mut self.tiles,
+                        what,
+                        wanted,
+                        draft,
+                        &mut draws,
+                    );
+                }
+                if !together {
+                    paint(&self.painter, &mut self.stats, &draws)?;
+                    draws.clear();
+                }
+                painting.spent += started.elapsed();
+                if !painting.painted.contains(&region) {
+                    painting.painted.push(region);
+                }
             }
-            let (painter, tinted) = (&self.painter, self.tinted);
-            let mut uploaded = None;
-            let mut upload = |loaded: &map::LoadedRegion<'_>, models: &dyn map::MapModels| {
-                let mut scene = gpu::MapScene::new();
-                uploaded = Some(
-                    add_region(&mut scene, tinted, loaded, models)
-                        .and_then(|()| painter.upload(&scene, level)),
-                );
-            };
-            if draft {
-                self.store.visit_draft(region, &mut upload);
-            } else {
-                self.store.visit(region, &mut upload);
-            }
-            let uploaded = uploaded
-                .ok_or_else(|| Error::Other("a ready region cannot be visited".to_string()))?
-                .map_err(Error::Other)?;
-            self.stats.uploaded += 1;
-            self.stats.upload += started.elapsed();
-            let size = level.pixels_per_block();
-            paint_into(
-                &self.painter,
-                &mut self.tiles,
-                &mut self.stats,
-                (region, size, &uploaded),
-                wanted,
-                draft,
-            )?;
-            if !draft {
-                self.uploaded.push_back(((region, size), uploaded));
+            paint(&self.painter, &mut self.stats, &draws)?;
+            drop(draws);
+            // The regions that are final stay on the GPU for the tiles to come.
+            for (&(region, draft, _), uploads) in chunk.iter().zip(prepared) {
+                if draft || !painting.painted.contains(&region) {
+                    continue;
+                }
+                for (size, uploaded) in uploads {
+                    if self.uploaded.len() == UPLOADED {
+                        self.uploaded.pop_front();
+                    }
+                    self.uploaded.push_back(((region, size), uploaded));
+                }
             }
         }
         Ok(())
     }
+}
+
+/// What a step has painted, and how long it may go on.
+struct Painting {
+    painted: Vec<RegionPos>,
+    spent: Duration,
+    limit: Duration,
+}
+
+impl Painting {
+    /// True when something is painted and the time is over.
+    fn used_up(&self) -> bool {
+        !self.painted.is_empty() && self.spent >= self.limit
+    }
+}
+
+/// The regions of a tile that exist.
+fn existing(store: &RegionStore<'_>, key: TileKey) -> Vec<RegionPos> {
+    key.regions()
+        .into_iter()
+        .filter(|&r| store.exists(r))
+        .collect()
 }
 
 /// The lowest height in each cell of the columns of a region, given x fastest, then z.
@@ -422,17 +680,20 @@ fn cell_floors(bottoms: impl Iterator<Item = Option<i32>>) -> Arc<[i16]> {
     floors.into_iter().map(|f| f.unwrap_or(NO_TOP)).collect()
 }
 
-/// Paints a region, uploaded for a texel size, into the wanted tiles of that size that lack it;
-/// they go on lacking it after a draft. True when there was such a tile.
-fn paint_into(
+/// One paint of an uploaded region into a tile.
+type Draw<'a> = (&'a gpu::MapRegion, TileKey, Arc<gpu::MapTile>);
+
+/// Adds to `draws` the paints of a region, uploaded for a texel size, into the wanted tiles of
+/// that size that lack it, and notes them as done; the tiles go on lacking it after a draft,
+/// which is painted only where nothing shows yet. The caller paints them ([`paint`]).
+fn queue<'a>(
     painter: &gpu::MapPainter,
     tiles: &mut Cache<TileKey, Entry>,
-    stats: &mut TileStats,
-    (region, pixels_per_block, uploaded): (RegionPos, usize, &gpu::MapRegion),
+    (region, pixels_per_block, uploaded): (RegionPos, usize, &'a gpu::MapRegion),
     wanted: &[TileKey],
     draft: bool,
-) -> Result<bool, Error> {
-    let mut any = false;
+    draws: &mut Vec<Draw<'a>>,
+) {
     for &key in wanted {
         if key.level.pixels_per_block() != pixels_per_block {
             continue;
@@ -440,23 +701,41 @@ fn paint_into(
         let Some(entry) = tiles.get_mut(&key) else {
             continue;
         };
-        if !entry.remaining.contains(&region) {
+        let list = if draft {
+            &entry.undrawn
+        } else {
+            &entry.remaining
+        };
+        if !list.contains(&region) {
             continue;
         }
         let tile = entry
             .tile
             .get_or_insert_with(|| Arc::new(painter.new_tile()));
-        let seconds = painter.paint(uploaded, key, tile).map_err(Error::Other)?;
-        let time = Duration::from_secs_f64(seconds);
-        stats.painted += 1;
-        stats.paint += time;
-        stats.longest_paint = stats.longest_paint.max(time);
-        any = true;
+        draws.push((uploaded, key, tile.clone()));
+        entry.undrawn.retain(|&r| r != region);
         if !draft {
             entry.remaining.retain(|&r| r != region);
         }
     }
-    Ok(any)
+}
+
+/// Paints the draws, waiting once for all of them.
+fn paint(
+    painter: &gpu::MapPainter,
+    stats: &mut TileStats,
+    draws: &[Draw<'_>],
+) -> Result<(), Error> {
+    if draws.is_empty() {
+        return Ok(());
+    }
+    let list: Vec<_> = draws.iter().map(|d| (d.0, d.1, &*d.2)).collect();
+    let seconds = painter.paint_all(&list).map_err(Error::Other)?;
+    let time = Duration::from_secs_f64(seconds);
+    stats.painted += draws.len() as u64;
+    stats.paint += time;
+    stats.longest_paint = stats.longest_paint.max(time);
+    Ok(())
 }
 
 #[cfg(test)]

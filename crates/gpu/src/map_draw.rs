@@ -221,6 +221,9 @@ impl MapScene {
     /// Notes the slope steps of the columns of the region `grid` is around.
     fn collect_steps(&mut self, grid: &HeightGrid) {
         let v = grid.values();
+        // The pair seen last in each slot: most columns repeat one, and skip the set. The pair
+        // of a flat column, (0, 0), is never looked up.
+        let mut last = [(0u32, 0u32); 256];
         for z in HALO..HALO + REGION_BLOCKS {
             for x in HALO..HALO + REGION_BLOCKS {
                 let at = z * GRID_SIDE + x;
@@ -232,7 +235,12 @@ impl MapScene {
                 let dz = height_step(v[at], v[at - GRID_SIDE]) + 0.0;
                 // A flat column has the factor 1 in any case.
                 if dx != 0.0 || dz != 0.0 {
-                    self.steps.insert((dx.to_bits(), dz.to_bits()));
+                    let pair = (dx.to_bits(), dz.to_bits());
+                    let slot = slope_slot(pair.0, pair.1, last.len());
+                    if last[slot] != pair {
+                        last[slot] = pair;
+                        self.steps.insert(pair);
+                    }
                 }
             }
         }
@@ -318,8 +326,13 @@ impl MapScene {
                 Ok(slot)
             };
             let mut slots = Vec::with_capacity(t.ids.len());
+            // Neighbouring columns mostly have the same biome.
+            let mut last = (NO_BIOME, NO_SLOT);
             for &id in t.ids {
-                slots.push(slot_of(id)?);
+                if id != last.0 {
+                    last = (id, slot_of(id)?);
+                }
+                slots.push(last.1);
             }
             // The side is even, so the slots make whole words.
             cols.extend(

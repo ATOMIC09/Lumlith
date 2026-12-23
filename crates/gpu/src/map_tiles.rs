@@ -172,6 +172,62 @@ impl MapPainter {
     /// Draws the region's part of the tile `key` into `tile`, leaving its other pixels, and waits
     /// for it; returns the seconds taken.
     pub fn paint(&self, region: &MapRegion, key: TileKey, tile: &MapTile) -> Result<f64, String> {
+        let _busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        let started = Instant::now();
+        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+        self.encode(
+            &mut encoder,
+            (region, key, tile),
+            &self.params,
+            &self.block_params,
+        )?;
+        self.run(encoder)?;
+        Ok(started.elapsed().as_secs_f64())
+    }
+
+    /// Like [`MapPainter::paint`] for several draws, in order, waiting once for all of them;
+    /// returns the seconds taken.
+    pub fn paint_all(&self, draws: &[(&MapRegion, TileKey, &MapTile)]) -> Result<f64, String> {
+        let _busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        let started = Instant::now();
+        let device = &self.gpu.device;
+        let uniform = || {
+            buffer(
+                device,
+                std::mem::size_of::<Params>() as u64,
+                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            )
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        for &draw in draws {
+            // Each draw has its own parameters: all are written before any of them runs.
+            self.encode(&mut encoder, draw, &uniform(), &uniform())?;
+        }
+        self.run(encoder)?;
+        Ok(started.elapsed().as_secs_f64())
+    }
+
+    /// Submits the commands and waits for them.
+    fn run(&self, encoder: wgpu::CommandEncoder) -> Result<(), String> {
+        let submission = self.gpu.queue.submit([encoder.finish()]);
+        self.gpu
+            .device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission),
+                timeout: None,
+            })
+            .map_err(|e| format!("GPU wait failed: {e}"))?;
+        Ok(())
+    }
+
+    /// Adds the commands of one draw, with its parameters written to the two buffers.
+    fn encode(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        (region, key, tile): (&MapRegion, TileKey, &MapTile),
+        params_buffer: &wgpu::Buffer,
+        block_buffer: &wgpu::Buffer,
+    ) -> Result<(), String> {
         let (n, p) = (key.level.blocks_per_pixel(), key.level.pixels_per_block());
         if p != region.pixels_per_block {
             return Err(format!(
@@ -202,8 +258,6 @@ impl MapPainter {
             )
         };
 
-        let _busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
-        let started = Instant::now();
         let device = &self.gpu.device;
         let params = Params {
             area,
@@ -212,7 +266,7 @@ impl MapPainter {
         };
         self.gpu
             .queue
-            .write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+            .write_buffer(params_buffer, 0, bytemuck::bytes_of(&params));
         let bind = |params: &wgpu::Buffer| {
             self.pipelines.bind(
                 device,
@@ -231,7 +285,7 @@ impl MapPainter {
                 ],
             )
         };
-        let group = bind(&self.params);
+        let group = bind(params_buffer);
         // Above one block per pixel: the region's columns at one block per pixel, into `out`.
         let blocks = (n > 1).then(|| {
             let side = map::REGION_BLOCKS;
@@ -242,11 +296,10 @@ impl MapPainter {
             };
             self.gpu
                 .queue
-                .write_buffer(&self.block_params, 0, bytemuck::bytes_of(&params));
-            (bind(&self.block_params), side.div_ceil(8) as u32)
+                .write_buffer(block_buffer, 0, bytemuck::bytes_of(&params));
+            (bind(block_buffer), side.div_ceil(8) as u32)
         });
         let groups = (drawn.0.div_ceil(8) as u32, drawn.1.div_ceil(8) as u32);
-        let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             let pl = &self.pipelines;
@@ -282,14 +335,7 @@ impl MapPainter {
             },
             extent(copied.0, copied.1),
         );
-        let submission = self.gpu.queue.submit([encoder.finish()]);
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: None,
-            })
-            .map_err(|e| format!("GPU wait failed: {e}"))?;
-        Ok(started.elapsed().as_secs_f64())
+        Ok(())
     }
 
     /// The RGBA bytes of a tile, row by row, for checks.

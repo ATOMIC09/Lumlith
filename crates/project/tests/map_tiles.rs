@@ -314,3 +314,105 @@ fn a_step_paints_one_region_without_paint_time_and_a_tile_is_taken_once() {
     )
     .unwrap();
 }
+
+/// The finished tiles of [`four`] of a map made for the height `cut`.
+fn new_tiles(setup: &Setup, gpu: &gpu::Gpu, view: &[TileKey], cut: Option<i32>) -> Vec<u8> {
+    let settings = TileSettings {
+        start: scan_start(Dimension::Overworld, cut),
+        ..setup.settings()
+    };
+    with_map_tiles(
+        &setup.opened,
+        &setup.packs,
+        &setup.tints,
+        gpu,
+        &settings,
+        |tiles| {
+            finish(tiles, view);
+            joined(tiles, view)
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn tiles_after_a_new_cut_are_those_of_a_new_map() {
+    let _guard = gpu::test_lock();
+    let (Some(setup), Some(gpu)) = (Setup::new(), device()) else {
+        return;
+    };
+    let cuts = [Some(63), Some(62), Some(66), None];
+    for view in [four(1, 1), four(4, 1), four(1, 16)] {
+        let expected: Vec<Vec<u8>> = cuts
+            .iter()
+            .map(|&c| new_tiles(&setup, &gpu, &view, c))
+            .collect();
+        assert!(expected[0] != expected[3]);
+        with_map_tiles(
+            &setup.opened,
+            &setup.packs,
+            &setup.tints,
+            &gpu,
+            &setup.settings(),
+            |tiles| {
+                finish(tiles, &view);
+                for runs in [None, Some(1 << 30)] {
+                    tiles.keep_runs(runs);
+                    for (&cut, expected) in cuts.iter().zip(&expected) {
+                        tiles.set_cut(cut);
+                        assert!(!matches!(tiles.tile(view[0]), Tile::Finished(_)));
+                        finish(tiles, &view);
+                        assert!(joined(tiles, &view) == *expected, "{cut:?} {runs:?}");
+                    }
+                }
+            },
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn a_dragging_step_scans_nothing_and_paints_from_the_runs() {
+    let _guard = gpu::test_lock();
+    let (Some(setup), Some(gpu)) = (Setup::new(), device()) else {
+        return;
+    };
+    let view = four(1, 1);
+    let expected = new_tiles(&setup, &gpu, &view, Some(63));
+    // The synthetic world has no stamp, so there are no cache files here: that a drag writes
+    // none is checked on the store (`map`).
+    with_map_tiles(
+        &setup.opened,
+        &setup.packs,
+        &setup.tints,
+        &gpu,
+        &setup.settings(),
+        |tiles| {
+            finish(tiles, &view);
+            tiles.set_dragging(true);
+            tiles.set_cut(Some(63));
+            let before = tiles.stats();
+            let step = tiles.step(&view, ALL).unwrap();
+            assert_eq!((step.painted.len(), step.undrawn, step.missing), (0, 4, 4));
+            // The steps with nothing to paint build the runs; then one step paints.
+            tiles.keep_runs(Some(1 << 30));
+            let mut steps = 0;
+            loop {
+                let step = tiles.step(&view, ALL).unwrap();
+                if step.missing == 0 && step.runs_lacking == 0 {
+                    break;
+                }
+                steps += 1;
+                assert!(steps < 100, "no progress");
+            }
+            assert!(joined(tiles, &view) == expected);
+            // Another height is painted in one step.
+            tiles.set_cut(Some(62));
+            let step = tiles.step(&view, Duration::ZERO).unwrap();
+            assert_eq!((step.painted.len(), step.undrawn, step.missing), (4, 0, 0));
+            assert!(tiles.tops(RegionPos { x: 0, z: 0 }).is_some());
+            assert_eq!(tiles.stats().scanned, before.scanned);
+        },
+    )
+    .unwrap();
+}
