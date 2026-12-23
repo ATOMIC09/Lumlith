@@ -177,6 +177,34 @@ fn model_named(name: &str) -> Model {
                 fallback: false,
             }
         }
+        // A sheet across its cell at z = 8 that lets part of the light through.
+        "t:pane" => {
+            let at = |x: f32, y: f32| [x, y, 8.0];
+            Model {
+                parts: vec![Part::quad(
+                    [at(0.0, 16.0), at(16.0, 16.0), at(16.0, 0.0), at(0.0, 0.0)],
+                    face("pane", Tint::None),
+                    plain(Opacity::Blend),
+                )],
+                fallback: false,
+            }
+        }
+        // Water with a level top at 14 sixteenths, which mirrors.
+        "t:still" => {
+            let mut m = plain(Opacity::Blend);
+            m.medium = Medium::Water;
+            m.ior = 1.33;
+            let mut faces = six(face("pane", Tint::None));
+            faces[1] = None;
+            model_of(
+                [Shape::Liquid {
+                    heights: [14.0; 4],
+                    flow: None,
+                    faces,
+                }],
+                m,
+            )
+        }
         _ => Model::air(),
     }
 }
@@ -195,7 +223,73 @@ pub fn atlas() -> Atlas {
     b.build(4)
 }
 
-const NAMES: [&str; 10] = [
+/// The alpha of the `pane` image of [`fog_atlas`].
+pub const PANE_ALPHA: u8 = 110;
+
+/// [`atlas`]'s pattern and a flat, partly see-through image named `pane`.
+pub fn fog_atlas() -> Atlas {
+    let mut b = AtlasBuilder::new();
+    let flat = |rgba: [u8; 4]| rgba.repeat(256);
+    b.add("pattern", 16, 16, flat([90, 60, 30, 255])).unwrap();
+    b.add("pane", 16, 16, flat([40, 90, 60, PANE_ALPHA]))
+        .unwrap();
+    b.build(4)
+}
+
+/// What stands before the wall of [`fog_scene_and_registry`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Before {
+    Nothing,
+    /// A pane at z = 8.5.
+    Pane,
+    /// Still water over the floor.
+    Water,
+}
+
+/// A 16 x 16 x 16 box with a wall of cubes at z = 15.
+pub fn fog_scene_and_registry(before: Before) -> (Scene, Registry) {
+    let mut indices = vec![0u16; 4096];
+    let mut put = |x: usize, y: usize, z: usize, id: u16| indices[(y << 8) | (z << 4) | x] = id;
+    for y in 0..16 {
+        for x in 0..16 {
+            // With water the wall starts above it, so that what goes down meets nothing.
+            if y > 0 || before != Before::Water {
+                put(x, y, 15, 1);
+            }
+            if before == Before::Pane {
+                put(x, y, 8, 10);
+            }
+        }
+    }
+    if before == Before::Water {
+        for z in 0..15 {
+            for x in 0..16 {
+                put(x, 0, z, 11);
+            }
+        }
+    }
+    let chunk = Chunk {
+        pos: ChunkPos { x: 0, z: 0 },
+        dimension: Dimension::Overworld,
+        sections: vec![Section {
+            y: 0,
+            layers: vec![SectionLayer {
+                palette: NAMES.iter().map(|n| BlockState::new(*n, vec![])).collect(),
+                indices,
+            }],
+        }],
+        biomes: Biomes {
+            palette: vec!["minecraft:plains".to_string()],
+            columns: vec![0; 256],
+        },
+    };
+    let bbox = RenderBox::new(Dimension::Overworld, [0, 0, 0], [16, 16, 16]).unwrap();
+    let mut cells = Cells(Registry::new());
+    let (scene, _) = scene::build(&Tiny(chunk), bbox, &mut cells).unwrap();
+    (scene, cells.0)
+}
+
+const NAMES: [&str; 12] = [
     "minecraft:air",
     "t:cube",
     "t:glass",
@@ -206,6 +300,8 @@ const NAMES: [&str; 10] = [
     "t:lamp",
     "t:cutout",
     "t:tall",
+    "t:pane",
+    "t:still",
 ];
 
 /// A 16 x 16 x 16 box: a floor, a uniform brick of cubes, and blocks of every kind on the floor.

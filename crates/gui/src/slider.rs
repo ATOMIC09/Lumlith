@@ -1,4 +1,4 @@
-//! The sliders of the preview's side column: brightness and field of view.
+//! The sliders of the preview's side column: brightness, field of view and fog.
 
 use eframe::egui::{self, Align, CursorIcon, Rect, Sense, pos2, vec2};
 
@@ -53,6 +53,57 @@ pub const FIELD_OF_VIEW: Slider = Slider {
     steps: [1, 10],
     written: |value| Some(format!("{}\u{b0}", value.round())),
 };
+
+/// The fog: 0 is off, then places from a full fog at [`FOG_FARTHEST`] blocks to one at
+/// [`FOG_NEAREST`], see [`fog_blocks`].
+pub const FOG: Slider = Slider {
+    id: "fog",
+    label: "Fog",
+    least: 0.0,
+    most: FOG_PLACES,
+    rest: 0.0,
+    per_unit: 1.0,
+    // Ten places halve or double the distance.
+    steps: [1, 10],
+    written: |place| Some(fog_text(place)),
+};
+
+/// The distances at the two ends of the fog slider, without "Off".
+const FOG_FARTHEST: f32 = 2048.0;
+const FOG_NEAREST: f32 = 64.0;
+/// The last place of the fog slider: five halvings of ten places each after place 1.
+const FOG_PLACES: f32 = 51.0;
+
+/// The distance of the full fog in blocks at `place` of [`FOG`]; 0 for no fog. Even steps are
+/// even factors.
+pub fn fog_blocks(place: f32) -> f32 {
+    if place < 1.0 {
+        return 0.0;
+    }
+    let share = (place.min(FOG_PLACES) - 1.0) / (FOG_PLACES - 1.0);
+    (FOG_FARTHEST * (FOG_NEAREST / FOG_FARTHEST).powf(share)).round()
+}
+
+/// The place of [`FOG`] whose distance is nearest to `blocks`.
+pub fn fog_place(blocks: f32) -> f32 {
+    if blocks <= 0.0 {
+        return 0.0;
+    }
+    let share = (blocks / FOG_FARTHEST).ln() / (FOG_NEAREST / FOG_FARTHEST).ln();
+    (1.0 + share * (FOG_PLACES - 1.0))
+        .round()
+        .clamp(1.0, FOG_PLACES)
+}
+
+/// What is written beside the fog slider.
+fn fog_text(place: f32) -> String {
+    let blocks = fog_blocks(place) as u32;
+    match blocks {
+        0 => "Off".to_string(),
+        1000.. => format!("{},{:03} blocks", blocks / 1000, blocks % 1000),
+        _ => format!("{blocks} blocks"),
+    }
+}
 
 impl Slider {
     /// `value` in least steps.
@@ -231,6 +282,26 @@ mod tests {
         assert_eq!(press(egui::Key::ArrowRight, false), 0.25);
         assert_eq!(press(egui::Key::ArrowRight, true), 1.25);
         assert_eq!(press(egui::Key::ArrowLeft, false), 1.0);
+    }
+
+    #[test]
+    fn the_fog_goes_from_off_over_2048_to_64_blocks_by_even_factors() {
+        assert_eq!(
+            [0.0, 1.0, 11.0, 51.0].map(fog_blocks),
+            [0.0, 2048.0, 1024.0, 64.0]
+        );
+        for place in 0..=51u8 {
+            let place = f32::from(place);
+            assert_eq!(fog_place(fog_blocks(place)), place);
+        }
+        assert_eq!(fog_place(5000.0), 1.0);
+        assert_eq!(fog_place(10.0), 51.0);
+        assert_eq!(FOG.keyed(0.0, (1, false)), 1.0);
+        assert_eq!(FOG.keyed(1.0, (1, true)), 11.0);
+        assert_eq!(fog_text(0.0), "Off");
+        assert_eq!(fog_text(1.0), "2,048 blocks");
+        assert_eq!(fog_text(11.0), "1,024 blocks");
+        assert_eq!(fog_text(51.0), "64 blocks");
     }
 
     #[test]

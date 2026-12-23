@@ -29,17 +29,20 @@ const ZENITH: [u8; 3] = [143, 183, 248];
 
 // The seen sky and the sunlight. All its numbers are here.
 
-/// The seen sky by the sun's altitude in degrees: the colour at the horizon and at the zenith,
-/// sRGB; linear between the rows.
-const SKY_ROWS: [(f64, [u8; 3], [u8; 3]); 6] = [
-    (-14.0, [10, 13, 23], [0, 0, 1]),
-    (-8.0, [34, 26, 40], [5, 8, 22]),
-    (-2.0, [104, 44, 32], [20, 30, 60]),
+/// The seen sky by the sun's altitude in degrees: the colour at the horizon, at the zenith and of
+/// the clouds, sRGB; linear between the rows.
+const SKY_ROWS: [SkyRow; 6] = [
+    (-14.0, [10, 13, 23], [0, 0, 1], [25, 25, 40]),
+    (-8.0, [34, 26, 40], [5, 8, 22], [42, 36, 50]),
+    (-2.0, [104, 44, 32], [20, 30, 60], [82, 60, 62]),
     // The sun's altitude at tick 12500, where these colours were measured.
-    (4.56, [169, 71, 18], [43, 64, 112]),
-    (11.0, [206, 168, 138], [94, 130, 208]),
-    (20.0, [170, 209, 254], [122, 168, 255]),
+    (4.56, [169, 71, 18], [43, 64, 112], [145, 108, 92]),
+    (11.0, [206, 168, 138], [94, 130, 208], [222, 200, 190]),
+    (20.0, [170, 209, 254], [122, 168, 255], [255, 255, 255]),
 ];
+
+/// The altitude and the three colours of one row of [`SKY_ROWS`].
+type SkyRow = (f64, [u8; 3], [u8; 3], [u8; 3]);
 
 /// The sunlight's colour by the sun's altitude in degrees, sRGB; linear between the rows, and
 /// used at a luminance of 1.
@@ -91,6 +94,35 @@ const STAR_GREY: (f32, f32) = (0.35, 0.5);
 
 /// The sun's altitude where the stars begin to show, and where they show fully.
 const STAR_FADE: (f64, f64) = (-4.0, -14.0);
+
+// The clouds: a flat layer of cells, seen where a ray meets no block. The shader has the same
+// numbers.
+
+/// The height of the clouds' under side; only an eye below it sees them.
+pub const CLOUD_BASE: f64 = 192.0;
+
+/// The height of the clouds' top side.
+const CLOUD_TOP: f64 = 196.0;
+
+/// The side of a cell of the clouds in blocks; one texel of their picture is one cell.
+const CLOUD_CELL: f64 = 16.0;
+
+/// The least alpha of a texel that is a cloud.
+const CLOUD_ALPHA_BORDER: u8 = 128;
+
+/// The factor on the clouds' colour of their under side and of the sides met going along z and
+/// along x (the last are the sides that run along z, facing east and west).
+const CLOUD_UNDER: f32 = 0.75;
+const CLOUD_SIDE_Z: f32 = 1.0;
+const CLOUD_SIDE_X: f32 = 0.92;
+
+/// How much of the sky a near cloud covers.
+const CLOUD_COVER: f64 = 0.70;
+
+/// The level distance up to which a cloud covers that much, and from which it covers nothing;
+/// linear between.
+const CLOUD_NEAR: f64 = 340.0;
+const CLOUD_FAR: f64 = 890.0;
 
 /// The words before the texels in the block of the sky's pictures.
 const PICTURE_HEADER: usize = 8;
@@ -217,6 +249,8 @@ pub struct SeenSky {
     /// The least and most grey of a star; then [`ZENITH_COT`] and the sine of
     /// [`FADE_DEGREES`].
     rest: [f32; 4],
+    /// The clouds' colour; then 1 when the clouds are shown.
+    cloud: [f32; 4],
 }
 
 type F3 = [f32; 3];
@@ -258,6 +292,7 @@ impl SeenSky {
         let height = altitude(sun);
         let horizon = between(&SKY_ROWS, height, |r| r.0, |r| r.1).map(|c| c as f32);
         let zenith = between(&SKY_ROWS, height, |r| r.0, |r| r.2).map(|c| c as f32);
+        let cloud = between(&SKY_ROWS, height, |r| r.0, |r| r.3).map(|c| c as f32);
         // `1 - sine of its altitude` of the sun and of the moon opposite it.
         let low = |y: f64| 1.0 - y.clamp(0.0, 1.0);
         let (sun_low, moon_low) = (low(sun[1]), low(-sun[1]));
@@ -309,11 +344,18 @@ impl SeenSky {
                 ZENITH_COT,
                 FADE_DEGREES.to_radians().sin(),
             ],
+            cloud: [cloud[0], cloud[1], cloud[2], 0.0],
         }
     }
 
+    /// With the clouds of the pictures shown or not; they are not at first.
+    pub fn with_clouds(mut self, shown: bool) -> SeenSky {
+        self.cloud[3] = f32::from(u8::from(shown));
+        self
+    }
+
     /// The numbers in the order of `SeenSky` in `light.wgsl`.
-    pub fn to_array(&self) -> [[f32; 4]; 8] {
+    pub fn to_array(&self) -> [[f32; 4]; 9] {
         [
             self.horizon,
             self.zenith,
@@ -323,12 +365,30 @@ impl SeenSky {
             self.turn,
             self.grid,
             self.rest,
+            self.cloud,
         ]
     }
 
-    /// The linear light seen towards the unit vector `dir`, with the `pictures` of
-    /// [`sky_pictures`] (empty: none). `seen_sky` in `light.wgsl`.
-    pub fn seen(&self, dir: [f32; 3], pictures: &[u32]) -> [f32; 3] {
+    /// The linear light of the sky at the horizon and below it, with nothing standing in it: the
+    /// colour of the fog.
+    pub fn horizon_light(&self) -> [f32; 3] {
+        xyz(self.horizon).map(|c| decode(c.min(1.0)))
+    }
+
+    /// The linear light seen from `origin` (block coordinates) towards the unit vector `dir`,
+    /// with the `pictures` of [`sky_pictures`] (empty: none). `seen_sky` in `light.wgsl`.
+    pub fn seen(&self, origin: [f64; 3], dir: [f32; 3], pictures: &[u32]) -> [f32; 3] {
+        let mut colour = self.behind_clouds(dir, pictures).map(|c| c.min(1.0));
+        // The clouds are mixed over the sky in display values.
+        if let Some((cover, shade)) = self.cloud(origin, dir, pictures) {
+            colour =
+                std::array::from_fn(|k| colour[k] * (1.0 - cover) + self.cloud[k] * shade * cover);
+        }
+        colour.map(decode)
+    }
+
+    /// The display values towards `dir` without the clouds, not yet held at 1.
+    fn behind_clouds(&self, dir: [f32; 3], pictures: &[u32]) -> F3 {
         let head = |k: usize| pictures.get(k).copied().unwrap_or(0) as usize;
         let sun = xyz(self.sun);
         let (sun_at, moon_at) = (head(0), head(2));
@@ -383,7 +443,60 @@ impl SeenSky {
                 colour = colour.map(|c| c + grey);
             }
         }
-        colour.map(|c| decode(c.min(1.0)))
+        colour
+    }
+
+    /// The cloud a ray from `origin` along `dir` meets first: how much of the sky it covers and
+    /// the factor on the clouds' colour of the side it is met on.
+    fn cloud(&self, origin: [f64; 3], dir: [f32; 3], pictures: &[u32]) -> Option<(f32, f32)> {
+        let head = |k: usize| pictures.get(k).copied().unwrap_or(0) as usize;
+        let (first, side) = (head(4), head(5));
+        let d = dir.map(f64::from);
+        if self.cloud[3] == 0.0 || first == 0 || d[1] <= 0.0 || origin[1] >= CLOUD_BASE {
+            return None;
+        }
+        let level = d[0].hypot(d[2]);
+        let enter = (CLOUD_BASE - origin[1]) / d[1];
+        let mut leave = (CLOUD_TOP - origin[1]) / d[1];
+        if level > 0.0 {
+            leave = leave.min(CLOUD_FAR / level);
+        }
+        if enter > leave {
+            return None;
+        }
+        // Along x and z: the cell, the way it goes, where the ray leaves it and how far apart
+        // two borders lie on the ray.
+        let flat = [0, 2].map(|a| (origin[a], d[a]));
+        let mut cell = flat.map(|(o, d)| ((o + d * enter) / CLOUD_CELL).floor() as i64);
+        let step: [i64; 2] = flat.map(|(_, d)| if d < 0.0 { -1 } else { 1 });
+        let mut next: [f64; 2] = std::array::from_fn(|k| {
+            let (o, d) = flat[k];
+            if d == 0.0 {
+                return f64::INFINITY;
+            }
+            ((cell[k] + i64::from(d > 0.0)) as f64 * CLOUD_CELL - o) / d
+        });
+        let delta = flat.map(|(_, d)| CLOUD_CELL / d.abs());
+        let (mut t, mut shade) = (enter, CLOUD_UNDER);
+        loop {
+            // Column x, row z, repeated.
+            let [x, z] = cell.map(|c| c.rem_euclid(side as i64) as usize);
+            let at = z * side + x;
+            let word = pictures.get(first + at / 32).copied().unwrap_or(0);
+            if word >> (at % 32) & 1 != 0 {
+                let far = (CLOUD_FAR - level * t) / (CLOUD_FAR - CLOUD_NEAR);
+                return Some(((CLOUD_COVER * far.clamp(0.0, 1.0)) as f32, shade));
+            }
+            let k = usize::from(next[1] <= next[0]);
+            t = next[k];
+            // Ends: `t` grows by `delta` and `leave` is finite.
+            if t > leave {
+                return None;
+            }
+            cell[k] += step[k];
+            next[k] += delta[k];
+            shade = [CLOUD_SIDE_X, CLOUD_SIDE_Z][k];
+        }
     }
 
     /// Adds to `colour` the texel of a picture that stands towards `at`, a square facing the eye
@@ -480,21 +593,36 @@ impl SeenSky {
 
 /// The block of words of the sky's pictures, as the tracer and the shaders read it: a header of
 /// where each picture begins and its side (both 0: not there), then the texels, one word each
-/// (red, green, blue from the low byte). A picture is its side and `side * side * 4` RGBA bytes,
-/// rows from the top; one with another number of bytes is left out.
-pub fn sky_pictures(sun: Option<(u32, &[u8])>, moon: Option<(u32, &[u8])>) -> Vec<u32> {
+/// (red, green, blue from the low byte). The clouds (words 4 and 5) have one bit per texel, set
+/// where its alpha says cloud, from the low bit up. A picture is its side and `side * side * 4`
+/// RGBA bytes, rows from the top; one with another number of bytes is left out.
+pub fn sky_pictures(
+    sun: Option<(u32, &[u8])>,
+    moon: Option<(u32, &[u8])>,
+    clouds: Option<(u32, &[u8])>,
+) -> Vec<u32> {
+    let whole = |&(side, rgba): &(u32, &[u8])| {
+        side != 0 && rgba.len() as u64 == u64::from(side) * u64::from(side) * 4
+    };
     let mut words = vec![0; PICTURE_HEADER];
     for (k, picture) in [sun, moon].into_iter().enumerate() {
-        let Some((side, rgba)) = picture else {
+        let Some((side, rgba)) = picture.filter(whole) else {
             continue;
         };
-        if side == 0 || rgba.len() as u64 != u64::from(side) * u64::from(side) * 4 {
-            continue;
-        }
         words[2 * k] = words.len() as u32;
         words[2 * k + 1] = side;
         let texels = rgba.as_chunks::<4>().0.iter();
         words.extend(texels.map(|&[r, g, b, _]| u32::from_le_bytes([r, g, b, 0])));
+    }
+    if let Some((side, rgba)) = clouds.filter(whole) {
+        words[4] = words.len() as u32;
+        words[5] = side;
+        let texels = rgba.as_chunks::<4>().0.chunks(32);
+        words.extend(texels.map(|bits| {
+            let set =
+                |word, (k, t): (usize, &[u8; 4])| word | u32::from(t[3] >= CLOUD_ALPHA_BORDER) << k;
+            bits.iter().enumerate().fold(0, set)
+        }));
     }
     words
 }
@@ -615,7 +743,7 @@ mod tests {
         let sky = SeenSky::new(sun_at_angles(90.0, 4.56));
         let at = |degrees: f32| {
             let (s, c) = degrees.to_radians().sin_cos();
-            sky.seen([0.0, s, c], &[])
+            sky.seen([0.0; 3], [0.0, s, c], &[])
         };
         assert_eq!(at(90.0), at(64.0));
         assert_ne!(at(90.0), at(50.0));
@@ -625,15 +753,15 @@ mod tests {
     fn a_sun_on_the_horizon_fades_out_below_it() {
         // Dim, so that the sum does not reach white.
         let rgba = [60u8, 60, 60, 255];
-        let pictures = sky_pictures(Some((1, &rgba)), None);
+        let pictures = sky_pictures(Some((1, &rgba)), None, None);
         // A black sun, so that only what the white one adds is left.
-        let black = sky_pictures(Some((1, &[0, 0, 0, 255])), None);
+        let black = sky_pictures(Some((1, &[0, 0, 0, 255])), None, None);
         let sky = SeenSky::new(sun_at_angles(90.0, 0.0));
         // The green the sun adds towards this elevation.
         let added = |degrees: f32| {
             let (s, c) = degrees.to_radians().sin_cos();
             let dir = [c, s, 0.0];
-            sky.seen(dir, &pictures)[1] - sky.seen(dir, &black)[1]
+            sky.seen([0.0; 3], dir, &pictures)[1] - sky.seen([0.0; 3], dir, &black)[1]
         };
         assert!(added(0.0) > 0.2);
         assert!(added(-3.0) > 0.0 && added(-3.0) < added(0.0));
@@ -645,9 +773,9 @@ mod tests {
     fn marked(sun: [f64; 3], towards: [f32; 3]) -> [f32; 3] {
         let mut rgba = [0u8; 64];
         rgba[3 * 4] = 255;
-        let pictures = sky_pictures(Some((4, &rgba)), None);
+        let pictures = sky_pictures(Some((4, &rgba)), None, None);
         let sky = SeenSky::new(sun);
-        sky.seen(unit(towards), &pictures)
+        sky.seen([0.0; 3], unit(towards), &pictures)
     }
 
     #[test]
@@ -704,5 +832,83 @@ mod tests {
         let size = (a * a + a * b + b * b) / 3.0;
         let stars = f64::from(met) / n as f64 * 4.0 * PI / size;
         assert!((stars / STARS - 1.0).abs() < 0.1, "{stars}");
+    }
+
+    /// A picture of clouds of 4 x 4 cells with a cloud in column 1, row 2 only.
+    fn one_cloud() -> Vec<u32> {
+        let mut rgba = [1u8; 64];
+        rgba[(2 * 4 + 1) * 4 + 3] = 255;
+        sky_pictures(None, None, Some((4, &rgba)))
+    }
+
+    /// The cloud met straight up from above block (`x`, `z`), with its picture.
+    fn above(x: f64, z: f64) -> Option<(f32, f32)> {
+        let sky = SeenSky::new([0.0, 1.0, 0.0]).with_clouds(true);
+        sky.cloud([x, 0.0, z], [0.0, 1.0, 0.0], &one_cloud())
+    }
+
+    #[test]
+    fn a_texel_stands_over_its_block_also_for_negative_places() {
+        let met = Some((0.7, CLOUD_UNDER));
+        // Column 1 is x 16 to 32, row 2 is z 32 to 48, repeated every 64 blocks.
+        for (x, z) in [
+            (16.5, 32.5),
+            (31.5, 47.5),
+            (80.5, -31.5),
+            (-47.5, 96.5),
+            (-33.5, -17.5),
+        ] {
+            assert_eq!(above(x, z), met, "{x} {z}");
+        }
+        for (x, z) in [
+            (15.5, 32.5),
+            (32.5, 32.5),
+            (16.5, 31.5),
+            (16.5, 48.5),
+            (-16.5, -32.5),
+        ] {
+            assert_eq!(above(x, z), None, "{x} {z}");
+        }
+    }
+
+    #[test]
+    fn a_cloud_shows_the_side_it_is_met_on_and_fades_with_distance() {
+        let sky = SeenSky::new([0.0, 1.0, 0.0]).with_clouds(true);
+        let words = one_cloud();
+        // The ray rises 4 blocks over 80, so it is in the layer long enough to reach the side.
+        let met = |from: [f64; 3], towards: [f32; 3]| sky.cloud(from, unit(towards), &words);
+        let side = |from, towards| met(from, towards).map(|c| c.1);
+        // Into column 1 from the west at x = 16, into row 2 from the north at z = 32.
+        assert_eq!(
+            side([4.0, 191.0, 40.0], [1.0, 0.1, 0.0]),
+            Some(CLOUD_SIDE_X)
+        );
+        assert_eq!(
+            side([24.0, 191.0, 20.0], [0.0, 0.1, 1.0]),
+            Some(CLOUD_SIDE_Z)
+        );
+        // Level distances of 320, 615 and 896 blocks to under the cloud at x 24.
+        let cover = |away: f64| {
+            let up = (CLOUD_BASE / away) as f32;
+            met([24.0 - away, 0.0, 40.0], [1.0, up, 0.0]).map(|c| c.0)
+        };
+        assert!((cover(320.0).unwrap() - 0.7).abs() < 1e-6);
+        assert!((cover(615.0).unwrap() - 0.35).abs() < 0.01);
+        assert_eq!(cover(896.0), None);
+    }
+
+    #[test]
+    fn no_clouds_from_above_going_down_or_switched_off() {
+        let words = one_cloud();
+        let sky = SeenSky::new([0.0, 1.0, 0.0]);
+        let under = [24.0, 0.0, 40.0];
+        assert_eq!(sky.cloud(under, [0.0, 1.0, 0.0], &words), None);
+        let sky = sky.with_clouds(true);
+        assert!(sky.cloud(under, [0.0, 1.0, 0.0], &words).is_some());
+        assert_eq!(sky.cloud(under, [0.0, -1.0, 0.0], &words), None);
+        assert_eq!(
+            sky.cloud([24.0, 193.0, 40.0], [0.0, 1.0, 0.0], &words),
+            None
+        );
     }
 }

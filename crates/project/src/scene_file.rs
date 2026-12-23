@@ -131,6 +131,17 @@ pub struct SceneRender {
     /// Path traced pictures have their noise taken out; on in files that do not say.
     #[serde(default = "yes")]
     pub clean: bool,
+    /// The distance in blocks from which on nothing but fog is seen; left out or 0: no fog.
+    #[serde(default, skip_serializing_if = "no_fog")]
+    pub fog: f32,
+    /// The clouds are in the sky; on in files that do not say.
+    #[serde(default = "yes")]
+    pub clouds: bool,
+}
+
+/// True when the fog is not worth writing.
+fn no_fog(fog: &f32) -> bool {
+    *fog == 0.0
 }
 
 /// The value of a switch that older scene files do not have.
@@ -221,6 +232,8 @@ impl SceneFile {
                 tone: Tone::Shoulder,
                 aimed_rays: true,
                 clean: true,
+                fog: 0.0,
+                clouds: true,
             },
             biome: None,
         };
@@ -296,6 +309,9 @@ impl SceneFile {
         if !self.render.exposure.is_finite() {
             return fail("render.exposure must be a finite number".to_string());
         }
+        if !(self.render.fog.is_finite() && self.render.fog >= 0.0) {
+            return fail("render.fog must be a number of blocks, 0 or more".to_string());
+        }
         Ok(())
     }
 
@@ -343,6 +359,8 @@ impl SceneFile {
             sun,
             exposure: self.render.exposure,
             tone: self.render.tone,
+            fog: self.render.fog,
+            clouds: self.render.clouds,
         }
     }
 
@@ -526,6 +544,8 @@ mod tests {
                 tone: Tone::Shoulder,
                 aimed_rays: true,
                 clean: true,
+                fog: 0.0,
+                clouds: true,
             },
             biome: None,
         }
@@ -578,7 +598,8 @@ mod tests {
     "exposure": 0.0,
     "tone": "shoulder",
     "aimed_rays": true,
-    "clean": true
+    "clean": true,
+    "clouds": true
   },
   "biome": null
 }
@@ -591,10 +612,23 @@ mod tests {
     }
 
     #[test]
-    fn an_older_file_without_clean_has_it_on() {
-        let older = SAMPLE_TEXT.replace(",\n    \"clean\": true", "");
+    fn an_older_file_without_clean_or_clouds_has_them_on() {
+        let older = SAMPLE_TEXT.replace(",\n    \"clean\": true,\n    \"clouds\": true", "");
         assert_ne!(older, SAMPLE_TEXT);
-        assert!(SceneFile::from_text(&older).unwrap().render.clean);
+        let render = SceneFile::from_text(&older).unwrap().render;
+        assert!(render.clean && render.clouds);
+    }
+
+    #[test]
+    fn fog_is_kept_and_refused_below_zero() {
+        let mut scene = sample();
+        scene.render.fog = 300.0;
+        let text = scene.to_text().unwrap();
+        assert!(text.contains("\"fog\": 300.0"), "{text}");
+        assert_eq!(SceneFile::from_text(&text).unwrap(), scene);
+        assert_eq!(scene.path_settings().fog, 300.0);
+        scene.render.fog = -1.0;
+        assert!(scene.to_text().is_err());
     }
 
     #[test]
@@ -619,6 +653,7 @@ mod tests {
         other.render.tone = Tone::None;
         other.render.aimed_rays = false;
         other.render.clean = false;
+        other.render.clouds = false;
         other.biome = Some("swampland".to_string());
         let mut wide = sample();
         wide.dimension = Dimension::End;
