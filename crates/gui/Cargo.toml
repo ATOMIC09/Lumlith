@@ -19,3 +19,6 @@ jiff = "1.1.1"
 map = { path = "../map" }
 project = { path = "../project" }
 world = { path = "../world" }
+
+[build-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png"] }
