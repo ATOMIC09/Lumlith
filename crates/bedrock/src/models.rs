@@ -3,8 +3,8 @@
 //! stairs, snow layers, carpets, paths, farmland, plants, flat covers, rails, fences, walls, panes
 //! and bars, fence gates, torches, buttons, pressure plates, levers, tripwire hooks, doors,
 //! trapdoors, coral wall fans, campfires, fire, chains, sculk sensors and shriekers,
-//! stonecutters, end portal frames, daylight detectors, spawners and beacons). Newer groups have
-//! a module of their own under `models/`.
+//! stonecutters, end portal frames, daylight detectors, spawners, beacons, vaults, shelves, item
+//! frames, banners and straw beds). Newer groups have a module of their own under `models/`.
 //!
 //! Every other family gets the fallback model until its shapes are written.
 //!
@@ -19,15 +19,20 @@
 //! towards North). Rotations are clockwise as seen from outside the block. These are our own
 //! rules, checked on the model sheet (`chunkray models`).
 
+mod banner;
 mod beacon;
 mod campfire;
 mod chain;
 mod daylight;
 mod end_portal_frame;
 mod fire;
+mod item_frame;
 mod sculk;
+mod shelf;
 mod spawner;
 mod stonecutter;
+mod straw_bed;
+mod vault;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -132,8 +137,6 @@ const SPECIALS: &[&str] = &[
     "wither_skeleton_skull",
     "dragon_head",
     "decorated_pot",
-    "frame",
-    "glow_frame",
     "flower_pot",
     "lantern",
     "soul_lantern",
@@ -165,7 +168,6 @@ const SPECIALS: &[&str] = &[
     "lightning_rod",
     "heavy_core",
     "dragon_egg",
-    "vault",
     "big_dripleaf",
     "farmland",
     "grass_path",
@@ -264,7 +266,7 @@ pub fn rule_family(name: &str) -> Option<Family> {
         "unpowered_repeater" | "powered_repeater" | "unpowered_comparator" | "powered_comparator"
     ) {
         Family::RedstoneGate
-    } else if n == "bed" {
+    } else if matches!(n, "bed" | "straw_bed") {
         Family::Bed
     } else if n == "chest" || ends("_chest") {
         Family::Chest
@@ -289,9 +291,14 @@ pub fn rule_family(name: &str) -> Option<Family> {
         Family::Spawner
     } else if n == "beacon" {
         Family::Beacon
+    } else if n == "vault" {
+        Family::Vault
+    } else if ends("_shelf") {
+        Family::Shelf
+    } else if matches!(n, "frame" | "glow_frame") {
+        Family::ItemFrame
     } else if one_of(SPECIALS)
         || ends("candle")
-        || ends("_shelf")
         || (ends("_lantern") && n != "sea_lantern")
         || ends("lightning_rod")
         || ends("shulker_box")
@@ -438,6 +445,7 @@ fn build_plain(
         Family::FacingCube => shaped(family, facing_cube_model(resolve, name, state)),
         Family::Hopper => shaped(family, hopper_model(resolve, state)),
         Family::RedstoneGate => shaped(family, redstone_gate_model(resolve, name, state)),
+        Family::Bed if name == "straw_bed" => shaped(family, straw_bed::model(state)),
         Family::Bed => shaped(family, bed_model(state)),
         Family::Chest => shaped(family, chest_model(name, state)),
         Family::Campfire => shaped(family, campfire::model(resolve, name, state)),
@@ -455,8 +463,13 @@ fn build_plain(
             family,
             beacon::model(resolve, name, crate::light::light_level(state)),
         ),
-        // Banners are still fallback; the rest of the family is signs.
-        Family::SignBanner if !name.ends_with("banner") => shaped(family, sign_model(name, state)),
+        Family::Vault => shaped(family, vault::model(resolve, name, state)),
+        Family::Shelf => shaped(family, shelf::model(resolve, name, state)),
+        Family::ItemFrame => shaped(family, item_frame::model(resolve, name, state)),
+        Family::SignBanner if name.ends_with("banner") => {
+            shaped(family, banner::model(name, state))
+        }
+        Family::SignBanner => shaped(family, sign_model(name, state)),
         _ => ok(family, Model::fallback()),
     }
 }
@@ -4362,7 +4375,12 @@ mod tests {
             ("copper_lantern", Family::Special),
             ("red_shulker_box", Family::Special),
             ("zombie_head", Family::Special),
-            ("oak_shelf", Family::Special),
+            ("oak_shelf", Family::Shelf),
+            ("chiseled_bookshelf", Family::Cube),
+            ("vault", Family::Vault),
+            ("frame", Family::ItemFrame),
+            ("glow_frame", Family::ItemFrame),
+            ("straw_bed", Family::Bed),
             ("sea_lantern", Family::Cube),
             ("mangrove_roots", Family::Cube),
             ("dirt_with_roots", Family::Cube),
@@ -4416,8 +4434,8 @@ mod tests {
         assert_eq!(b.family, Family::Air);
         assert!(b.model.parts.is_empty());
         assert!(!b.model.fallback);
-        let b = build(&st("standing_banner", vec![]), entry(IMAGES));
-        assert_eq!(b.family, Family::SignBanner);
+        let b = build(&st("bamboo", vec![]), entry(IMAGES));
+        assert_eq!(b.family, Family::Special);
         assert!(b.model.fallback);
         assert!(!b.error);
     }
@@ -4627,7 +4645,7 @@ mod tests {
             states: vec![
                 count("stone", 100, 0),
                 count("air", 500, 5),
-                count("standing_banner", 10, 1),
+                count("bamboo", 10, 1),
                 count("oak_leaves", 0, 3),
                 count("broken", 4, 0),
             ],
@@ -4656,7 +4674,7 @@ mod tests {
             fam,
             vec![
                 (Family::Cube, 2, 104, "mixed"),
-                (Family::SignBanner, 1, 11, "fallback"),
+                (Family::Special, 1, 11, "fallback"),
                 (Family::Leaves, 1, 3, "real"),
             ]
         );
@@ -4665,7 +4683,7 @@ mod tests {
             table_text(&rows),
             "state\tblocks\tfamily\tkind\n\
              minecraft:stone\t100\tcube\tmodel\n\
-             minecraft:standing_banner\t11\tsign_banner\tfallback\n\
+             minecraft:bamboo\t11\tspecial\tfallback\n\
              minecraft:broken\t4\tcube\tfallback\n\
              minecraft:oak_leaves\t3\tleaves\tmodel\n"
         );

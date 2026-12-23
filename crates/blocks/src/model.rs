@@ -484,13 +484,19 @@ pub enum Family {
     Spawner,
     /// Beacons.
     Beacon,
+    /// Vaults.
+    Vault,
+    /// Shelves (not the chiseled bookshelf).
+    Shelf,
+    /// Item frames and glow item frames.
+    ItemFrame,
     Special,
     Unknown,
 }
 
 impl Family {
     /// Every family, in declaration order.
-    pub const ALL: [Family; 40] = [
+    pub const ALL: [Family; 43] = [
         Family::Air,
         Family::Cube,
         Family::Leaves,
@@ -529,6 +535,9 @@ impl Family {
         Family::DaylightDetector,
         Family::Spawner,
         Family::Beacon,
+        Family::Vault,
+        Family::Shelf,
+        Family::ItemFrame,
         Family::Special,
         Family::Unknown,
     ];
@@ -579,6 +588,9 @@ impl Family {
             Family::DaylightDetector => "daylight_detector",
             Family::Spawner => "spawner",
             Family::Beacon => "beacon",
+            Family::Vault => "vault",
+            Family::Shelf => "shelf",
+            Family::ItemFrame => "item_frame",
             Family::Special => "special",
             Family::Unknown => "unknown",
         }

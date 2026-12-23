@@ -80,6 +80,7 @@ fn light_table_names_with_real_models_emit() {
         "dragon_egg",
         "end_portal_frame",
         "brewing_stand",
+        "vault",
     ]
     .iter()
     .map(|n| state(n, &[]))

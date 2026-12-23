@@ -13,7 +13,7 @@ use crate::blockdata::{ResolvedBlock, TextureError};
 const TRIAL_STATES: i32 = 6;
 
 /// The corners of the side `face` of the cell, in the order of a quad seen from outside.
-fn side_corners(face: Face) -> [[f32; 3]; 4] {
+pub(super) fn side_corners(face: Face) -> [[f32; 3]; 4] {
     let (o, s) = (0.0, 16.0);
     match face {
         Face::South => [[o, s, s], [s, s, s], [s, o, s], [o, o, s]],

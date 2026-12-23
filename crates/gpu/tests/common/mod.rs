@@ -156,6 +156,27 @@ fn model_named(name: &str) -> Model {
                 fallback: false,
             }
         }
+        // A box and a quad that reach a block below and a block above their cell.
+        "t:tall" => {
+            let f = face("pattern", Tint::None);
+            let m = plain(Opacity::Opaque);
+            Model {
+                parts: vec![
+                    Part::boxed([2.0, -16.0, 2.0], [6.0, 32.0, 6.0], six(f.clone()), m),
+                    Part::quad(
+                        [
+                            [8.0, 32.0, 8.0],
+                            [16.0, 32.0, 8.0],
+                            [16.0, -16.0, 8.0],
+                            [8.0, -16.0, 8.0],
+                        ],
+                        f,
+                        m,
+                    ),
+                ],
+                fallback: false,
+            }
+        }
         _ => Model::air(),
     }
 }
@@ -174,7 +195,7 @@ pub fn atlas() -> Atlas {
     b.build(4)
 }
 
-const NAMES: [&str; 9] = [
+const NAMES: [&str; 10] = [
     "minecraft:air",
     "t:cube",
     "t:glass",
@@ -184,6 +205,7 @@ const NAMES: [&str; 9] = [
     "t:lava",
     "t:lamp",
     "t:cutout",
+    "t:tall",
 ];
 
 /// A 16 x 16 x 16 box: a floor, a uniform brick of cubes, and blocks of every kind on the floor.
@@ -236,6 +258,31 @@ pub fn scene_and_registry() -> (Scene, Registry) {
         sections: vec![Section {
             y: 0,
             layers: vec![layer],
+        }],
+        biomes: Biomes {
+            palette: vec!["minecraft:plains".to_string()],
+            columns: vec![0; 256],
+        },
+    };
+    let bbox = RenderBox::new(Dimension::Overworld, [0, 0, 0], [16, 16, 16]).unwrap();
+    let mut cells = Cells(Registry::new());
+    let (scene, _) = scene::build(&Tiny(chunk), bbox, &mut cells).unwrap();
+    (scene, cells.0)
+}
+
+/// An empty 16 x 16 x 16 box with one block, at (8, 8, 8), whose model reaches out of its cell.
+pub fn tall_scene_and_registry() -> (Scene, Registry) {
+    let mut indices = vec![0u16; 4096];
+    indices[(8 << 8) | (8 << 4) | 8] = 9;
+    let chunk = Chunk {
+        pos: ChunkPos { x: 0, z: 0 },
+        dimension: Dimension::Overworld,
+        sections: vec![Section {
+            y: 0,
+            layers: vec![SectionLayer {
+                palette: NAMES.iter().map(|n| BlockState::new(*n, vec![])).collect(),
+                indices,
+            }],
         }],
         biomes: Biomes {
             palette: vec!["minecraft:plains".to_string()],

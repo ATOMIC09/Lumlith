@@ -3,7 +3,10 @@
 mod common;
 
 use blocks::surface::TintColours;
-use common::{atlas, camera, column_tints, far_scene_and_registry, scene_and_registry};
+use common::{
+    atlas, camera, column_tints, far_scene_and_registry, scene_and_registry,
+    tall_scene_and_registry,
+};
 use trace::{Settings, Tracer};
 
 #[test]
@@ -135,4 +138,47 @@ fn the_page_size_does_not_change_the_image() {
             "pages of 2^{shift}"
         );
     }
+}
+
+#[test]
+fn parts_that_reach_out_of_their_cell_are_cut_off_on_both() {
+    let _guard = gpu::test_lock();
+    let (scene, registry) = tall_scene_and_registry();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let device = match gpu::Gpu::open(None) {
+        Ok(g) => g,
+        Err(e) if e.contains("no GPU adapter") => {
+            eprintln!("skipped: {e}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let on_gpu = gpu::GpuScene::new(&device, &tracer.pack().unwrap()).unwrap();
+    // A parallel view northwards, 8 blocks high: the block's cell is about 19 of the 150 rows.
+    let cam = camera([8.5, 8.5, 14.0], 180.0, 0.0, Some(8.0));
+    let cpu = trace::render(&tracer, &cam, &Settings::default()).unwrap();
+    let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+    let out = gpu::render_albedo(&on_gpu, &params).unwrap();
+    let width = cam.width as usize;
+    let rows: Vec<usize> = (0..cam.height as usize)
+        .filter(|&y| {
+            (0..width).any(|x| {
+                let p = (y * width + x) * 3;
+                cpu.image.rgb[p..p + 3] != trace::SKY
+            })
+        })
+        .collect();
+    // The parts are three cells high; only the middle one shows.
+    let span = rows.last().unwrap() - rows[0] + 1;
+    let block = f64::from(cam.height) / 8.0;
+    assert!((span as f64 - block).abs() <= 2.0, "{span} rows");
+    let off = cpu
+        .image
+        .rgb
+        .iter()
+        .zip(&out.rgb)
+        .filter(|(a, b)| a.abs_diff(**b) > 2)
+        .count();
+    assert_eq!(off, 0);
 }
