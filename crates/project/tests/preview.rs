@@ -57,6 +57,7 @@ fn job_bytes(
         mode: Mode::Path(scene.path_settings()),
         device: Device::Open(device.clone()),
         aimed: scene.render.aimed_rays,
+        clean: scene.render.clean,
         outputs: Outputs {
             png: png.clone(),
             depth: PngDepth::Eight,

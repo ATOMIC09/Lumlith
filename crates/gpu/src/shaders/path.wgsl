@@ -483,6 +483,18 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
     return Stop(0u, no_hit(), base, d, vec3<i32>(0), 0u);
 }
 
+// The sky as a camera ray or a mirrored ray meets it along `dir`; both see the same. Parallel
+// rays see the plain sky and the sun's disc, white.
+fn met_sky(dir: vec3<f32>) -> vec3<f32> {
+    if cam.ortho == 0u {
+        return seen_sky(dir);
+    }
+    if light.sun_up != 0u && dot(dir, light.sun.xyz) >= light.consts.x {
+        return vec3<f32>(1.0);
+    }
+    return sky_radiance(dir.y) * light.consts.w;
+}
+
 struct Radiance {
     sum: vec3<f32>,
     fallback: bool,
@@ -535,16 +547,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         if found.kind == 0u {
             let md = found.d;
             if bounce == 0u || specular {
-                // The sky as seen; a mirrored ray sees the same as a camera ray. Parallel rays
-                // see the plain sky and the sun's disc, white.
-                var s: vec3<f32>;
-                if cam.ortho == 0u {
-                    s = seen_sky(md);
-                } else if sun_up && dot(md, sun) >= light.consts.x {
-                    s = vec3<f32>(1.0);
-                } else {
-                    s = sky_radiance(md.y) * light.consts.w;
-                }
+                let s = met_sky(md);
                 if bounce == 0u {
                     sum = s;
                 } else {
@@ -660,6 +663,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let index = gid.y * cam.size.x + gid.x;
     g_even_seed = pixel_seed(index);
     var sum = vec3<f32>(sums[index * 3u], sums[index * 3u + 1u], sums[index * 3u + 2u]);
+    // For the noise filter: the sum of the squared luminances of the samples, behind the flags.
+    let m = cam.size.x * cam.size.y + index;
+    var squares = bitcast<f32>(flags[m]);
     // Ends: `s` counts up to `light.s1`, fixed for the dispatch.
     for (var s = light.s0; s < light.s1; s++) {
         let key = make_key(index, s);
@@ -677,7 +683,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             flags[index] = u32(r.fallback) | (u32(r.see) << 1u);
         }
         sum += r.sum;
+        let lum = dot(r.sum, vec3<f32>(0.2126, 0.7152, 0.0722));
+        squares += lum * lum;
     }
+    flags[m] = bitcast<u32>(squares);
     sums[index * 3u] = sum.x;
     sums[index * 3u + 1u] = sum.y;
     sums[index * 3u + 2u] = sum.z;

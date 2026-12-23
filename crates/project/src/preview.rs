@@ -27,6 +27,8 @@ pub struct Preview {
     view: View,
     /// Built by the first pick.
     pick: Option<gpu::PickPass>,
+    /// The scene asks for path traced pictures without noise.
+    clean: bool,
 }
 
 /// The image of one size and what was last set for it.
@@ -36,6 +38,8 @@ struct View {
     camera: gpu::CameraParams,
     path: PathSettings,
     seed: u64,
+    /// The noise filter, while its buffers are needed.
+    cleaner: Option<gpu::Cleaner>,
 }
 
 /// The camera, light and seed of `scene` for an image of `size`.
@@ -64,6 +68,7 @@ impl View {
             camera,
             path,
             seed,
+            cleaner: None,
         })
     }
 }
@@ -119,6 +124,7 @@ impl Preview {
             aimed,
             view,
             pick: None,
+            clean: scene.render.clean,
         }))
     }
 
@@ -140,6 +146,10 @@ impl Preview {
             return Err(Error::Other(
                 "the scene has another box, biome or aimed rays than the preview".to_string(),
             ));
+        }
+        self.clean = scene.render.clean;
+        if !self.clean {
+            self.view.cleaner = None;
         }
         if size != self.view.image.size() {
             self.view = View::new(&self.scene, scene, size)?;
@@ -253,12 +263,30 @@ impl Preview {
     }
 
     /// Draws the samples so far into the image; returns the seconds taken. Pixels without a sample
-    /// keep what they showed.
+    /// keep what they showed. With the noise filter, the picture shown is the filtered one.
     pub fn draw_path(&mut self) -> Result<f64, Error> {
-        self.view
-            .image
-            .draw_path(&self.view.session)
-            .map_err(Error::Other)
+        let view = &mut self.view;
+        if !self.clean {
+            return view.image.draw_path(&view.session).map_err(Error::Other);
+        }
+        let started = Instant::now();
+        let cleaner = match &mut view.cleaner {
+            Some(cleaner) => cleaner,
+            empty => empty
+                .insert(gpu::Cleaner::new(&self.scene, view.image.size()).map_err(Error::Other)?),
+        };
+        cleaner
+            .run(&self.scene, &view.session)
+            .map_err(Error::Other)?;
+        view.image
+            .draw_cleaned(&view.session, cleaner)
+            .map_err(Error::Other)?;
+        Ok(started.elapsed().as_secs_f64())
+    }
+
+    /// Frees the noise filter's buffers, for a view that is not path traced.
+    pub fn release_cleaner(&mut self) {
+        self.view.cleaner = None;
     }
 
     /// The block seen at `pixel` of the present view and its distance; `None` for the sky.

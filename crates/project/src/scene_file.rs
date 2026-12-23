@@ -128,6 +128,14 @@ pub struct SceneRender {
     pub tone: Tone,
     /// Aimed emitter rays.
     pub aimed_rays: bool,
+    /// Path traced pictures have their noise taken out; on in files that do not say.
+    #[serde(default = "yes")]
+    pub clean: bool,
+}
+
+/// The value of a switch that older scene files do not have.
+fn yes() -> bool {
+    true
 }
 
 /// What is rendered.
@@ -212,6 +220,7 @@ impl SceneFile {
                 exposure: 0.0,
                 tone: Tone::Shoulder,
                 aimed_rays: true,
+                clean: true,
             },
             biome: None,
         };
@@ -516,6 +525,7 @@ mod tests {
                 exposure: 0.0,
                 tone: Tone::Shoulder,
                 aimed_rays: true,
+                clean: true,
             },
             biome: None,
         }
@@ -567,7 +577,8 @@ mod tests {
     },
     "exposure": 0.0,
     "tone": "shoulder",
-    "aimed_rays": true
+    "aimed_rays": true,
+    "clean": true
   },
   "biome": null
 }
@@ -577,6 +588,13 @@ mod tests {
     fn text_of_a_file() {
         assert_eq!(sample().to_text().unwrap(), SAMPLE_TEXT);
         assert_eq!(SceneFile::from_text(SAMPLE_TEXT).unwrap(), sample());
+    }
+
+    #[test]
+    fn an_older_file_without_clean_has_it_on() {
+        let older = SAMPLE_TEXT.replace(",\n    \"clean\": true", "");
+        assert_ne!(older, SAMPLE_TEXT);
+        assert!(SceneFile::from_text(&older).unwrap().render.clean);
     }
 
     #[test]
@@ -600,6 +618,7 @@ mod tests {
         };
         other.render.tone = Tone::None;
         other.render.aimed_rays = false;
+        other.render.clean = false;
         other.biome = Some("swampland".to_string());
         let mut wide = sample();
         wide.dimension = Dimension::End;
