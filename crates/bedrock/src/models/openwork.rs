@@ -69,7 +69,7 @@ fn flat(corners: [[f32; 3]; 4], face: ModelFace) -> Part {
 }
 
 /// The two crossed planes of a plant inside the cell.
-fn planes(image: String) -> impl Iterator<Item = Part> {
+pub(super) fn planes(image: String) -> impl Iterator<Item = Part> {
     let material = Material {
         shade_up: true,
         ..Material::plain(Opacity::Cutout)
