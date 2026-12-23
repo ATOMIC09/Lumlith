@@ -8,6 +8,7 @@ pub mod blockdata;
 pub mod census;
 pub mod db;
 pub mod discover;
+pub mod entities;
 pub mod key;
 pub mod level;
 pub mod light;

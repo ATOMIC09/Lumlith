@@ -1,0 +1,186 @@
+# Block entities and armor stands in a Bedrock world
+
+What the database holds beyond blocks and biomes, as far as ChunkRay reads it. Checked on test
+worlds and on one large played world, all written by a recent game version. All names, texts and
+numbers in the examples are made up. See [bedrock-database.md](bedrock-database.md) for keys,
+records and NBT, and `crates/bedrock/src/entities.rs` for the reader.
+
+## Where they are
+
+| Data | Key | Value |
+|---|---|---|
+| Block entities of a chunk | chunk key, tag 49 | NBT compounds, one after another |
+| Entity list of a chunk | `digp`, x, z (Int32), then the dimension (Int32) if not the overworld | 8-byte ids, one after another; may be empty |
+| One entity | `actorprefix`, then the 8-byte id | one NBT compound |
+| Entities of older worlds | chunk key, tag 50 | NBT compounds (unproven: none of the checked worlds has this record) |
+
+In the large world a few ids are listed by a chunk without an entity record (counted as missing),
+and several hundred entity records are listed by no chunk. ChunkRay reads only listed ones. That
+the game ignores the others is unproven.
+
+## Block entities
+
+Every compound has `id` (String) and `x`, `y`, `z` (Int, the block's own position). Most also have
+`BlockEntityVersion`, and some `isMovable`. What the block state already says (facing, standing or
+on a wall, wood kind, occupied) is not repeated here.
+
+A record can be absent for a detail: the fields below marked optional are left out when there is
+nothing to store.
+
+### `Sign`, `HangingSign`
+
+```
+{id: "Sign", x: 4, y: 65, z: -9, IsWaxed: 0b,
+ FrontText: {Text: "North gate\nopen", SignTextColor: -5231066, IgnoreLighting: 1b,
+             HideGlowOutline: 0b, PersistFormatting: 1b, FilteredText: "", TextOwner: "0"},
+ BackText:  {Text: "", SignTextColor: -16777216, IgnoreLighting: 0b, ...}}
+```
+
+- `Text` is one string, lines separated by `\n`. It may hold any Unicode, and formatting codes (the
+  section sign and one character), which are kept as they are.
+- `SignTextColor` is ARGB as a signed Int.
+- `IgnoreLighting` 1 means glowing text (glow ink).
+- Older worlds are said to keep `Text`, `SignTextColor` and `IgnoreLighting` at the top level,
+  with one side only. ChunkRay reads that form; **unproven**, no checked world has it.
+
+Colours seen on signs dyed in the order of the colour list (without a dye: black):
+
+| Dye | ARGB | Dye | ARGB |
+|---|---|---|---|
+| white | `FFF0F0F0` | green | `FF5E7C16` |
+| light gray | `FF9D9D97` | cyan | `FF169C9C` |
+| gray | `FF474F52` | light blue | `FF3AB3DA` |
+| black | `FF000000` | blue | `FF3C44AA` |
+| brown | `FF835432` | purple | `FF8932B8` |
+| red | `FFB02E26` | magenta | `FFC74EBD` |
+| orange | `FFF9801D` | pink | `FFF38BAA` |
+| yellow | `FFFED83D` | | |
+| lime | `FF80C71F` | | |
+
+### `Banner`
+
+```
+{id: "Banner", x: 0, y: 70, z: 3, Base: 11, Type: 0,
+ Patterns: [{Pattern: "bs", Color: 0}, {Pattern: "mc", Color: 1}]}
+```
+
+- `Base` and each pattern's `Color` are dye numbers: **0 black**, 1 red, 2 green, 3 brown, 4 blue,
+  5 purple, 6 cyan, 7 light gray, 8 gray, 9 pink, 10 lime, 11 yellow, 12 light blue, 13 magenta,
+  14 orange, **15 white**. This is the reverse of the bed's numbering. The data shows that all of
+  0 to 15 occur and that the ominous banner stores 15; the name of each number is **unproven**
+  until a render is compared with the game.
+- `Type` 1 is the ominous banner; it has no `Patterns`.
+- `Patterns` is optional, lowest layer first. `Pattern` is a short code.
+
+### `Bed`
+
+```
+{id: "Bed", x: 1, y: 64, z: 1, color: 14b}
+```
+
+`color` (Byte): 0 white, 1 orange, 2 magenta, 3 light blue, 4 yellow, 5 lime, 6 pink, 7 gray,
+8 light gray, 9 cyan, 10 purple, 11 blue, 12 brown, 13 green, 14 red, 15 black. Checked against
+beds placed in the order of the colour list. Both halves of a bed have a record.
+
+### `ItemFrame`, `GlowItemFrame`
+
+```
+{id: "ItemFrame", x: 8, y: 66, z: 2, ItemDropChance: 1f, ItemRotation: 135f,
+ Item: {Name: "minecraft:compass", Count: 1b, Damage: 0s, WasPickedUp: 0b}}
+```
+
+- An empty frame has no `Item` and no `ItemRotation`.
+- `ItemRotation` (Float) is in degrees; steps of 45 were seen. Which way round it turns is
+  **unproven** here.
+
+### `Shelf`
+
+```
+{id: "Shelf", x: -5, y: 64, z: 12,
+ Items: [{Name: "", Count: 0b, Damage: 0s}, {Name: "minecraft:clock", Count: 1b, Damage: 0s},
+         {Name: "", Count: 0b, Damage: 0s}]}
+```
+
+Three slots; an empty slot has an empty `Name`. A shelf that never held anything has no `Items`.
+Which end of the shelf slot 0 is: **unproven**.
+
+### `Chest` (also trapped chests)
+
+```
+{id: "Chest", x: 20, y: 64, z: 7, pairx: 21, pairz: 7, pairlead: 1b, Items: [], Findable: 0b}
+```
+
+`pairx` and `pairz` are the other half of a double chest, `pairlead` marks the leading half. Often
+**only the leading half has these fields**, so a pair has to be found from either side by looking
+for the half that names the other. Where both have them, one leads.
+
+### `Skull`
+
+```
+{id: "Skull", x: 2, y: 71, z: 2, SkullType: 0b, Rotation: -45f}
+```
+
+`Rotation` (Float, degrees) turns a skull on the floor. `SkullType` -1, 0 and 5 were seen; the block
+name also says which head it is, so the number is not needed (its meaning is **unproven**).
+
+### `DecoratedPot`
+
+```
+{id: "DecoratedPot", x: 3, y: 60, z: 3, animation: 0b,
+ sherds: ["minecraft:brick", "minecraft:brick", "minecraft:brick", "minecraft:brick"],
+ item: {Name: "", Count: 0b, Damage: 0s}}
+```
+
+`sherds` is optional and has four item names, `minecraft:brick` for a plain side. Which entry is
+which side: **unproven**.
+
+### `FlowerPot`
+
+```
+{id: "FlowerPot", x: 6, y: 65, z: 6,
+ PlantBlock: {name: "minecraft:poppy", states: {}, version: 1}}
+```
+
+`PlantBlock` is a block state as in a sub-chunk palette; an empty pot has none.
+
+### Others
+
+`Barrel`, `Lectern`, `Campfire`, `Beacon`, `MobSpawner`, `PistonArm` and the rest are read with
+their `id` and position only.
+
+## Items
+
+`Name` (String), `Damage` (Short), `Count` (Byte), `WasPickedUp`; an empty slot is `{}` or has an
+empty `Name`. Optional:
+
+- `Block`: a block state (`name`, `states`, `version`), when the item is a block;
+- `tag.map_uuid` (Long): the map a filled map shows;
+- `tag.customColor` (Int, ARGB): dyed leather;
+- `tag.Trim`: `Pattern` and `Material` (Strings), armor trim;
+- `tag.ench`: a list of enchantments (`id`, `lvl`);
+- `tag.Damage` (Int): wear.
+
+## Armor stands
+
+One entity compound, among others:
+
+```
+{identifier: "minecraft:armor_stand", Pos: [10.5f, 64f, -3.5f], Rotation: [90f, 0f],
+ Armor: [{Name: "minecraft:golden_helmet", Count: 1b, Damage: 0s}, {}, {}, {}, {}],
+ Mainhand: [{}], Offhand: [{}], Pose: {PoseIndex: 0, LastSignal: 0}}
+```
+
+- `Pos` is the feet, in blocks. `Rotation` is yaw and pitch in degrees; that yaw 0 faces south, as
+  for other directions in the game, is **unproven**.
+- `Armor` is helmet, chestplate, leggings, boots, and a fifth entry that was always empty (its use
+  is **unproven**).
+- `Mainhand` and `Offhand` are lists of one item.
+- `Pose.PoseIndex` numbers the pose; 0 and 1 were seen. What each number looks like is
+  **unproven**.
+- No field for a small armor stand was found.
+
+## Old and new worlds
+
+All checked worlds use the forms above: `FrontText` and `BackText` on signs, entities under
+`digp` and `actorprefix`. The older forms (top-level sign text, tag 50) are handled by the reader
+but **unproven** against real data.

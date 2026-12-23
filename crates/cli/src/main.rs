@@ -29,6 +29,7 @@ use world::{BlockState, Chunk, ChunkPos, Dimension, WorldSource};
 mod bench;
 mod columns;
 mod compare;
+mod entitylist;
 mod flatmap;
 mod isocheck;
 mod isodraw;
@@ -44,6 +45,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray entities <world> [--dim overworld|nether|end|all] [--box <dim> <x0> <y0> <z0> <x1> <y1> <z1>] [--kind <k>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -64,7 +66,10 @@ usage: chunkray worlds [--worlds-dir <dir>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
-  --dim <dim>           census, blocks, models, biomes: the dimension to count (default: all)
+                        entities: counts block entities and armor stands by kind; with --box (max exclusive) or
+                        --kind it also prints one line per value
+  --kind <k>            entities: this kind only, by its stored id (such as Sign or Bed) or ArmorStand
+  --dim <dim>           census, blocks, models, biomes, entities: the dimension to count (default: all)
   --out <file>          census: the state count table (default: out/census-<world>-<dim>.tsv)
                         blocks: the texture table (default: out/textures-<world>-<dim>.tsv);
                         blocks also writes the model table out/blocks-<world>-<dim>.tsv,
@@ -213,6 +218,8 @@ struct Options {
     family: Option<String>,
     /// `--name` for `models`.
     name: Option<String>,
+    /// `--kind` for `entities`.
+    kind: Option<String>,
     /// `--limit` for `models`.
     limit: Option<usize>,
     /// `--box` for `scene`.
@@ -322,6 +329,7 @@ enum Command {
     Info,
     Census,
     Blocks,
+    Entities,
     Models,
     Attach,
     Neighbours,
@@ -414,6 +422,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                     command,
                     Command::Census
                         | Command::Blocks
+                        | Command::Entities
                         | Command::Models
                         | Command::Attach
                         | Command::Neighbours
@@ -507,7 +516,15 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--limit" if command == Command::Models => {
                 opts.limit = Some(iter.next()?.parse().ok()?);
             }
-            "--box" if matches!(command, Command::Scene | Command::Render | Command::Icons) => {
+            "--kind" if command == Command::Entities => {
+                opts.kind = Some(iter.next()?.to_string());
+            }
+            "--box"
+                if matches!(
+                    command,
+                    Command::Scene | Command::Render | Command::Icons | Command::Entities
+                ) =>
+            {
                 let dim = match *iter.next()? {
                     "overworld" => Dimension::Overworld,
                     "nether" => Dimension::Nether,
@@ -730,6 +747,12 @@ fn main() -> ExitCode {
         },
         ["blocks", rest @ ..] => match parse_options(rest, Command::Blocks) {
             Some(o) if o.positional.len() == 1 => blocks_command(&o.positional[0], &o),
+            _ => return usage_error(),
+        },
+        ["entities", rest @ ..] => match parse_options(rest, Command::Entities) {
+            Some(o) if o.positional.len() == 1 => {
+                entitylist::entities_command(&o.positional[0], &o)
+            }
             _ => return usage_error(),
         },
         ["models", rest @ ..] => match parse_options(rest, Command::Models) {

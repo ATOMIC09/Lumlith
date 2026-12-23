@@ -1,6 +1,6 @@
 //! A Bedrock world folder as a `WorldSource`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use rayon::prelude::*;
@@ -8,7 +8,10 @@ use world::{Biomes, Bounds, Chunk, ChunkPos, Dimension, WorldError, WorldSource}
 
 use crate::db::table::{Kind, Table};
 use crate::db::{Db, DbStats, Entry, Location};
-use crate::key::{ChunkKey, TAG_DATA_2D, TAG_DATA_3D, TAG_SUBCHUNK, TAG_VERSION, parse_chunk_key};
+use crate::key::{
+    ACTOR_PREFIX, ChunkKey, TAG_BLOCK_ENTITIES, TAG_DATA_2D, TAG_DATA_3D, TAG_ENTITIES,
+    TAG_SUBCHUNK, TAG_VERSION, parse_chunk_key, parse_entity_list_key,
+};
 use crate::level::LevelDat;
 use crate::nbt::Tag;
 use crate::subchunk::decode_subchunk;
@@ -27,6 +30,10 @@ pub struct ChunkRecords {
     pub data_2d: Option<Entry>,
     /// Sub-chunk records, sorted by index.
     pub subchunks: Vec<(i8, Entry)>,
+    /// The block entity record.
+    pub block_entities: Option<Entry>,
+    /// The entity record of older worlds.
+    pub entities: Option<Entry>,
     /// Count of other chunk-tag records.
     pub other: u32,
 }
@@ -67,6 +74,10 @@ pub struct BedrockWorld {
     db: Db,
     db_stats: DbStats,
     dims: [DimData; 3],
+    /// The records that list the entities of a chunk.
+    entity_lists: HashMap<(Dimension, ChunkPos), Entry>,
+    /// The records of single entities, by id.
+    actors: HashMap<[u8; 8], Entry>,
     /// `db/CURRENT` and the names and lengths of the other files of `db/`, read once at open.
     stamp: Option<Vec<u8>>,
     spawn: Option<[i32; 2]>,
@@ -127,8 +138,17 @@ impl BedrockWorld {
         let db = Db::open(&world_dir.join("db"))?;
         let (index, db_stats) = db.index()?;
         let mut dims: [DimData; 3] = Default::default();
+        let mut entity_lists = HashMap::new();
+        let mut actors = HashMap::new();
         for (key, entry) in index.iter() {
             let Some(k) = parse_chunk_key(key) else {
+                if let Some(at) = parse_entity_list_key(key) {
+                    entity_lists.insert(at, *entry);
+                } else if let Some(id) = key.strip_prefix(ACTOR_PREFIX)
+                    && let Ok(id) = <[u8; 8]>::try_from(id)
+                {
+                    actors.insert(id, *entry);
+                }
                 continue;
             };
             let data = &mut dims[dim_slot(k.dim)];
@@ -137,6 +157,8 @@ impl BedrockWorld {
                 (TAG_VERSION, _) => rec.version = Some(*entry),
                 (TAG_DATA_3D, _) => rec.data_3d = Some(*entry),
                 (TAG_DATA_2D, _) => rec.data_2d = Some(*entry),
+                (TAG_BLOCK_ENTITIES, _) => rec.block_entities = Some(*entry),
+                (TAG_ENTITIES, _) => rec.entities = Some(*entry),
                 (TAG_SUBCHUNK, Some(i)) => {
                     rec.subchunks.push((i, *entry));
                     data.index_range = Some(match data.index_range {
@@ -159,6 +181,8 @@ impl BedrockWorld {
             db,
             db_stats,
             dims,
+            entity_lists,
+            actors,
             stamp,
         })
     }
@@ -200,6 +224,24 @@ impl BedrockWorld {
     /// The records of one chunk, if it is listed.
     pub fn chunk_records(&self, dim: Dimension, pos: ChunkPos) -> Option<&ChunkRecords> {
         self.dims[dim_slot(dim)].chunks.get(&pos)
+    }
+
+    /// The listed chunks of a dimension with their records.
+    pub(crate) fn records_of(
+        &self,
+        dim: Dimension,
+    ) -> impl Iterator<Item = (&ChunkPos, &ChunkRecords)> {
+        self.dims[dim_slot(dim)].chunks.iter()
+    }
+
+    /// Every record that lists the entities of a chunk.
+    pub(crate) fn entity_lists(&self) -> impl Iterator<Item = ((Dimension, ChunkPos), Entry)> + '_ {
+        self.entity_lists.iter().map(|(at, e)| (*at, *e))
+    }
+
+    /// The record of one entity.
+    pub(crate) fn actor(&self, id: &[u8; 8]) -> Option<Entry> {
+        self.actors.get(id).copied()
     }
 
     /// The underlying database.
