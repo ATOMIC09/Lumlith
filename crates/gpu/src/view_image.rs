@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use crate::albedo::{bind_group, limit_error};
 use crate::camera::CameraParams;
+use crate::clean::Cleaner;
 use crate::quick::{PER_DISPATCH, Part, QuickBuffers, check_rays, flat_light};
 use crate::scene::{Traceable, private};
 use crate::session::PathSession;
@@ -326,6 +327,19 @@ impl ViewImage {
     /// does, and waits for it; returns the seconds taken. In the middle of a pass each row has the
     /// samples it got; pixels without a sample keep what they showed.
     pub fn draw_path(&mut self, session: &PathSession) -> Result<f64, String> {
+        self.draw_session(session, session.sums_buffer())
+    }
+
+    /// [`ViewImage::draw_path`] of the picture `cleaner` has made of the session's samples.
+    pub fn draw_cleaned(
+        &mut self,
+        session: &PathSession,
+        cleaner: &Cleaner,
+    ) -> Result<f64, String> {
+        self.draw_session(session, cleaner.output())
+    }
+
+    fn draw_session(&mut self, session: &PathSession, sums: &wgpu::Buffer) -> Result<f64, String> {
         self.check_size("session", session.size())?;
         let path = session.settings();
         if !path.exposure.is_finite() {
@@ -348,7 +362,7 @@ impl ViewImage {
         let factors = [above, done].map(|n| trace::sample_scale(gain, n));
         self.write_params(rows, split, factors);
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        self.finish_sums(&mut encoder, session.sums_buffer(), rows);
+        self.finish_sums(&mut encoder, sums, rows);
         submit_and_wait(&self.device, &self.queue, encoder)
     }
 

@@ -2,6 +2,7 @@
 //! stay on the GPU until they are read.
 
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use wgpu::util::DeviceExt;
@@ -136,6 +137,14 @@ pub struct PathSession {
     pass_samples: u32,
     batches: u32,
     planner: Planner,
+    /// A number of this session's present view, unlike that of any other.
+    view: u64,
+}
+
+/// A new number for a view of a session.
+fn new_view() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl PathSession {
@@ -184,7 +193,10 @@ impl PathSession {
             })
         };
         let sums = storage("sums", pixels * 12);
-        let flags = storage("flags", pixels * 4);
+        // Per pixel a word of flags and, behind them all, the sum of the squared luminances of
+        // its samples.
+        limit_error("the flag buffer", pixels * 8, max_buffer)?;
+        let flags = storage("flags", pixels * 8);
         let bind_group = bind(&bound, &pipeline, [&cam, &sums, &flags, &light]);
         Ok(PathSession {
             queue: bound.queue.clone(),
@@ -205,6 +217,7 @@ impl PathSession {
             pass_samples: 0,
             batches: 0,
             planner: Planner::new(height.div_ceil(STRIP) as usize),
+            view: new_view(),
         })
     }
 
@@ -246,6 +259,23 @@ impl PathSession {
     /// The sums on the GPU, three `f32` per pixel, rows from the top.
     pub(crate) fn sums_buffer(&self) -> &wgpu::Buffer {
         &self.sums
+    }
+
+    pub(crate) fn camera_buffer(&self) -> &wgpu::Buffer {
+        &self.camera
+    }
+
+    /// The flags and, behind them, the sums of squares (see `path.wgsl`).
+    pub(crate) fn flags_buffer(&self) -> &wgpu::Buffer {
+        &self.flags
+    }
+
+    pub(crate) fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    pub(crate) fn view(&self) -> u64 {
+        self.view
     }
 
     /// Adds the next batch and waits for it: `rows` rows (rounded up to a multiple of 8, cut at
@@ -462,6 +492,7 @@ impl PathSession {
         self.next_row = 0;
         self.batches = 0;
         self.planner.reset();
+        self.view = new_view();
         Ok(())
     }
 }

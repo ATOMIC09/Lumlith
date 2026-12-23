@@ -4,6 +4,7 @@ mod albedo;
 mod alloc;
 pub mod bench;
 mod camera;
+mod clean;
 #[cfg(test)]
 mod even;
 mod map_draw;
@@ -24,10 +25,12 @@ mod wait;
 
 pub use albedo::{AlbedoImage, GpuScene, render_albedo, time_albedo};
 pub use camera::CameraParams;
+pub use clean::{CleanTimes, Cleaner};
 pub use map_draw::{BiomeColours, MapImage, MapRequest, MapScene, TintInput, draw_map};
 pub use map_tiles::{MapPainter, MapRegion, MapTile};
 pub use path::{
-    PathSums, render_path, render_path_batched, render_path_paced, render_path_watched,
+    Cleaned, PathSums, render_path, render_path_batched, render_path_cleaned, render_path_paced,
+    render_path_watched,
 };
 pub use pick::{PickPass, Picked};
 pub use quick::{

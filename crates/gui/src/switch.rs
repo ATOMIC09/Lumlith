@@ -1,5 +1,5 @@
 //! A switch: a row with a label on the left and, at its right end, a track whose knob lies to
-//! the right when on. And the two settings that have one: shading and path tracing.
+//! the right when on. And the settings that have one: shading, path tracing and remove noise.
 
 use eframe::egui::{self, Align, CursorIcon, Rect, Sense, pos2, vec2};
 
@@ -15,6 +15,8 @@ const TRACK: egui::Vec2 = vec2(36.0, 20.0);
 const INSET: f32 = 3.0;
 /// What the path tracing switch says.
 const PATH_TRACING: &str = "Path tracing";
+/// What the remove noise switch says.
+const REMOVE_NOISE: &str = "Remove noise";
 /// What the shading switch says.
 const SHADING: &str = "Shading";
 
@@ -122,6 +124,13 @@ pub fn path_row(ui: &mut egui::Ui, row: Rect, drawn: &mut Vec<String>) -> bool {
         set_path_tracing(ui.ctx(), on);
     }
     on
+}
+
+/// The remove noise switch of the box in `row`, `keep` being its opposite.
+pub fn clean_row(ui: &mut egui::Ui, row: Rect, keep: &mut bool, drawn: &mut Vec<String>) {
+    let mut on = !*keep;
+    self::ui(ui, row, REMOVE_NOISE, &mut on, Region::Side, drawn);
+    *keep = !on;
 }
 
 #[cfg(test)]

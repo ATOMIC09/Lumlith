@@ -412,7 +412,7 @@ pub fn variant_sums(
             usage: U::UNIFORM,
         });
     let sums = buffer(scene, "sums", sum_bytes, U::STORAGE | U::COPY_SRC);
-    let flags = buffer(scene, "flags", (pixels * 4) as u64, U::STORAGE);
+    let flags = buffer(scene, "flags", (pixels * 8) as u64, U::STORAGE);
     let back = buffer(scene, "sums readback", sum_bytes, U::MAP_READ | U::COPY_DST);
     let group = bind_group(scene, pipeline, &cam, &sums, &flags, &light, None);
     let mut encoder = scene

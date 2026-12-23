@@ -18,6 +18,8 @@ pub struct BoxSettings {
     pub exposure: f32,
     /// The vertical field of view in degrees, once the user has set it.
     pub fov: Option<f64>,
+    /// The user has turned "Remove noise" off.
+    pub keep_noise: bool,
 }
 
 impl BoxSettings {
@@ -55,6 +57,7 @@ impl BoxSettings {
             scene.render.samples = samples;
         }
         scene.render.exposure = self.exposure;
+        scene.render.clean = !self.keep_noise;
         scene
     }
 }
@@ -75,6 +78,20 @@ mod tests {
         settings.exposure = 1.5;
         let saved = scene(&settings).to_text().unwrap();
         assert_eq!(SceneFile::from_text(&saved).unwrap().render.exposure, 1.5);
+    }
+
+    #[test]
+    fn remove_noise_goes_into_the_scene_and_its_file() {
+        let bounds = SceneBox {
+            min: [0, 0, 0],
+            max: [16, 16, 16],
+        };
+        let mut settings = BoxSettings::default();
+        let scene = |s: &BoxSettings| s.scene("w", Dimension::Overworld, bounds);
+        assert!(scene(&settings).render.clean);
+        settings.keep_noise = true;
+        let saved = scene(&settings).to_text().unwrap();
+        assert!(!SceneFile::from_text(&saved).unwrap().render.clean);
     }
 
     #[test]

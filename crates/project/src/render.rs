@@ -89,6 +89,8 @@ pub struct RenderJob {
     pub device: Device,
     /// Aimed emitter rays.
     pub aimed: bool,
+    /// Takes the noise out of the PNG of a path render on a GPU; the EXR keeps the light as it is.
+    pub clean: bool,
     /// The files to write.
     pub outputs: Outputs,
     /// The length of the GPU submissions of a path render.
@@ -124,6 +126,8 @@ pub struct RenderResult {
     pub rgb16: Option<Vec<u16>>,
     /// The linear light before exposure and tone; `None` for GPU albedo.
     pub linear: Option<Vec<f32>>,
+    /// The linear light of the picture without noise, and what the filter took.
+    pub cleaned: Option<(Vec<f32>, gpu::CleanTimes)>,
     /// FNV-1a 64 over the 8-bit values.
     pub checksum: u64,
     /// Samples per pixel.
@@ -219,6 +223,7 @@ impl RenderJob {
             render_time: r.stats.render_time,
             samples_per_second: r.stats.samples_per_second,
             gpu: None,
+            cleaned: None,
             image: r.image,
             rgb16: Some(r.rgb16),
             linear: Some(r.linear),
@@ -251,6 +256,7 @@ impl RenderJob {
         let see_through_pixels = drawn.see_through.iter().filter(|s| **s).count() as u64;
         Ok(Some(RenderResult {
             checksum: fnv1a(&drawn.rgb),
+            cleaned: None,
             samples: 1,
             emitter_cells: tracer.emitter_cells(),
             magenta_pixels: None,
@@ -296,26 +302,40 @@ impl RenderJob {
         let pipeline_ms = on_gpu.prepare_path().map_err(other)?;
         let params = gpu::CameraParams::new(&self.camera, on_gpu.box_min());
         let start = Instant::now();
-        let drawn = match self.pace {
-            Pace::Full => {
-                gpu::render_path_watched(&on_gpu, &params, &self.settings, path, None, state)
-                    .map(|sums| sums.map(|sums| (sums, None)))
-            }
-            Pace::Window => {
-                let in_use = state.in_use();
-                gpu::render_path_paced(&on_gpu, &params, &self.settings, path, in_use, state)
-                    .map(|sums| sums.map(|(sums, longest)| (sums, Some(longest * 1000.0))))
-            }
+        let in_use = (self.pace == Pace::Window).then(|| state.in_use());
+        let drawn = if self.clean {
+            let settings = &self.settings;
+            gpu::render_path_cleaned(&on_gpu, &params, settings, path, in_use, state)
+                .map(|drawn| drawn.map(|d| (d.sums, d.longest, Some((d.cleaned, d.times)))))
+        } else if let Some(in_use) = in_use {
+            gpu::render_path_paced(&on_gpu, &params, &self.settings, path, in_use, state)
+                .map(|sums| sums.map(|(sums, longest)| (sums, Some(longest), None)))
+        } else {
+            gpu::render_path_watched(&on_gpu, &params, &self.settings, path, None, state)
+                .map(|sums| sums.map(|sums| (sums, None, None)))
         }
         .map_err(Error::Other)?;
-        let Some((drawn, longest_ms)) = drawn else {
+        let Some((drawn, longest, cleaned)) = drawn else {
             return Ok(None);
         };
         let render_time = start.elapsed();
         let render_secs = render_time.as_secs_f64();
         let (width, height) = (drawn.width, drawn.height);
-        let finished = trace::finish_path(width, height, &drawn.sums, drawn.samples, path)
-            .map_err(Error::Other)?;
+        let finish = |sums: &[f32]| {
+            trace::finish_path(width, height, sums, drawn.samples, path).map_err(Error::Other)
+        };
+        let mut finished = finish(&drawn.sums)?;
+        // The picture is the cleaned one; the linear light stays as it was rendered.
+        let cleaned = match cleaned {
+            Some((sums, times)) => {
+                let clean = finish(&sums)?;
+                finished.image = clean.image;
+                finished.rgb16 = clean.rgb16;
+                finished.clipped = clean.clipped;
+                Some((clean.linear, times))
+            }
+            None => None,
+        };
         let pixels = width as usize * height as usize;
         let magenta = drawn.fallback.iter().filter(|f| **f).count() as u64;
         let see_through_pixels = drawn.see_through.iter().filter(|s| **s).count() as u64;
@@ -336,8 +356,9 @@ impl RenderJob {
                 pipeline_ms,
                 render_ms: render_secs * 1000.0,
                 batches: drawn.batches,
-                longest_ms,
+                longest_ms: longest.map(|s| s * 1000.0),
             }),
+            cleaned,
             image: finished.image,
             rgb16: Some(finished.rgb16),
             linear: Some(finished.linear),

@@ -62,6 +62,7 @@ pub(super) fn render(
         mode: scene.mode(),
         device: Device::Open(gpu.clone()),
         aimed: scene.render.aimed_rays,
+        clean: scene.render.clean,
         outputs: Outputs {
             png: parts.png.clone(),
             depth: scene.png_depth(),
