@@ -1,33 +1,53 @@
 //! The icon cache: the icons made for models, kept in one file so that a second run reads them
 //! instead of tracing them again.
 //!
-//! File: the magic, the format version, the length and the FNV-1a checksum of the payload, then
-//! the payload, compressed. A file that does not fit (other magic or version, a bad checksum,
-//! anything that does not parse) is ignored and rewritten.
+//! File: the magic and the format version, then chunks. A chunk is the length and the FNV-1a
+//! checksum of its packed bytes, then those bytes: some icons, compressed. A save only adds
+//! chunks at the end. Reading stops at a chunk that is cut off or damaged; what came before is
+//! kept, and the next save cuts the file back to it. A file of another format is started anew.
+//! Programs that share the file take turns with a lock on it.
 //!
 //! The key of an icon is a 64-bit FNV-1a hash of everything the icon is made from, see
 //! [`icon_key`].
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use blocks::surface::TintColours;
 use blocks::{Medium, Model, ModelFace, ModelId, Registry, Shape, Tint};
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
+use rayon::prelude::*;
 use trace::{Icon, IconLevel, IconTerm, SplitIcon, Vary};
 
 /// The first bytes of the file.
 const MAGIC: &[u8; 8] = b"CRICONS\0";
 /// The layout of the file; change it whenever the layout changes.
-const FORMAT_VERSION: u32 = 6;
+const FORMAT_VERSION: u32 = 7;
 /// The version of the icon maker; it is part of every key, so change it whenever the tracer or
 /// the icon code changes what an icon looks like.
 pub const ICON_MAKER_VERSION: u32 = 1;
-/// The most bytes a payload may unpack to; a guard against damaged files.
+/// The most bytes a chunk may unpack to; a guard against damaged files.
 const MAX_PAYLOAD: u64 = 1 << 30;
+/// The bytes before the first chunk: the magic and the version.
+const HEADER: u64 = 12;
+/// The bytes before the packed bytes of a chunk: their length and checksum.
+const CHUNK_HEAD: u64 = 16;
+/// About the most bytes a chunk unpacks to: a large save makes several, which are packed and
+/// unpacked side by side.
+const CHUNK_RAW: usize = 1 << 25;
+/// With more chunks than this the small ones are put together.
+const MOST_CHUNKS: usize = 64;
+/// A chunk with fewer packed bytes than this is small.
+const SMALL: u64 = 1 << 20;
+/// How long a lock another program holds is waited for.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
 
 /// FNV-1a 64 over `bytes`.
 fn fnv(bytes: &[u8]) -> u64 {
@@ -259,30 +279,351 @@ pub enum Cached {
     Split(Vec<SplitIcon>),
 }
 
+/// A chunk of the file: where it starts, and the length and checksum of its packed bytes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Chunk {
+    at: u64,
+    len: u64,
+    sum: u64,
+}
+
+impl Chunk {
+    fn end(&self) -> u64 {
+        self.at + CHUNK_HEAD + self.len
+    }
+}
+
+/// What is known of the chunks of the file, so that a save need not read them again.
+#[derive(Default)]
+struct Seen {
+    good: Vec<Chunk>,
+    /// A chunk with a right checksum whose icons cannot be read: it is cut off like a damaged one.
+    bad: Option<Chunk>,
+}
+
+/// One icon to be written.
+type Unsaved = (u64, Arc<Cached>);
+
+/// What the thread that writes in the background works on.
+#[derive(Default)]
+struct Queue {
+    waiting: Vec<Unsaved>,
+    running: bool,
+}
+
 /// The icons of a world folder, loaded from and saved to one file.
 pub struct IconCache {
     path: PathBuf,
-    entries: HashMap<u64, Cached>,
-    /// True when icons were made since the file was read or written.
-    dirty: bool,
+    entries: HashMap<u64, Arc<Cached>>,
+    /// The keys stored since the last save.
+    unsaved: Vec<u64>,
+    seen: Arc<Mutex<Seen>>,
+    queue: Arc<Mutex<Queue>>,
+    writer: Option<JoinHandle<()>>,
     /// Icons found in the cache.
     pub cached: usize,
     /// Icons made and stored.
     pub made: usize,
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Takes the lock on `file`, shared for reading; false when another program keeps it too long.
+fn lock_file(file: &File, shared: bool) -> bool {
+    let until = Instant::now() + LOCK_WAIT;
+    loop {
+        let taken = if shared {
+            file.try_lock_shared()
+        } else {
+            file.try_lock()
+        };
+        match taken {
+            Ok(()) => return true,
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
+/// The magic and the version.
+fn header() -> Vec<u8> {
+    let mut out = MAGIC.to_vec();
+    put_u32(&mut out, FORMAT_VERSION);
+    out
+}
+
+/// The chunks that lie whole in the bytes of a file, their checksums not yet looked at; none for
+/// another format.
+fn chunks_in(bytes: &[u8]) -> Vec<Chunk> {
+    let mut chunks = Vec::new();
+    if !bytes.starts_with(&header()) {
+        return chunks;
+    }
+    let mut at = HEADER;
+    let len = bytes.len() as u64;
+    while at + CHUNK_HEAD <= len {
+        let head = &bytes[at as usize..(at + CHUNK_HEAD) as usize];
+        let number = |i: usize| u64::from_le_bytes(head[i..i + 8].try_into().expect("8"));
+        let chunk = Chunk {
+            at,
+            len: number(0),
+            sum: number(8),
+        };
+        if chunk.len > len - at - CHUNK_HEAD {
+            break;
+        }
+        chunks.push(chunk);
+        at = chunk.end();
+    }
+    chunks
+}
+
+/// The packed bytes of a chunk in the bytes of its file.
+fn packed_of<'a>(bytes: &'a [u8], chunk: &Chunk) -> &'a [u8] {
+    &bytes[(chunk.at + CHUNK_HEAD) as usize..chunk.end() as usize]
+}
+
+/// The payload of a chunk; an error when it is damaged.
+fn unpack(bytes: &[u8], chunk: &Chunk) -> Result<Vec<u8>, String> {
+    let packed = packed_of(bytes, chunk);
+    if fnv(packed) != chunk.sum {
+        return Err("bad checksum".to_string());
+    }
+    let mut data = Vec::new();
+    ZlibDecoder::new(packed)
+        .take(MAX_PAYLOAD)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    Ok(data)
+}
+
+/// A chunk of `payload` as it is written: length, checksum, packed bytes.
+fn chunk_bytes(payload: &[u8]) -> Vec<u8> {
+    let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
+    z.write_all(payload).expect("writes to memory");
+    let packed = z.finish().expect("writes to memory");
+    let mut out = Vec::with_capacity(packed.len() + CHUNK_HEAD as usize);
+    out.extend_from_slice(&(packed.len() as u64).to_le_bytes());
+    out.extend_from_slice(&fnv(&packed).to_le_bytes());
+    out.extend_from_slice(&packed);
+    out
+}
+
+/// The end of the last good chunk of `file`, which is locked. A file of another format or with
+/// no whole header counts as empty (0).
+fn good_end(file: &mut File, seen: &mut Seen) -> std::io::Result<u64> {
+    let len = file.metadata()?.len();
+    let mut head = [0; HEADER as usize];
+    file.seek(SeekFrom::Start(0))?;
+    if len < HEADER || file.read_exact(&mut head).is_err() || head[..] != header()[..] {
+        seen.good.clear();
+        return Ok(0);
+    }
+    let mut at = HEADER;
+    let mut good = Vec::new();
+    while at + CHUNK_HEAD <= len {
+        let mut head = [0; CHUNK_HEAD as usize];
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut head)?;
+        let number = |i: usize| u64::from_le_bytes(head[i..i + 8].try_into().expect("8"));
+        let chunk = Chunk {
+            at,
+            len: number(0),
+            sum: number(8),
+        };
+        if chunk.len > len - at - CHUNK_HEAD || seen.bad == Some(chunk) {
+            break;
+        }
+        // Only a chunk not seen before is read: another program added it, or it is damaged.
+        if !seen.good.contains(&chunk) {
+            let mut packed = vec![0; chunk.len as usize];
+            file.read_exact(&mut packed)?;
+            if fnv(&packed) != chunk.sum {
+                break;
+            }
+        }
+        good.push(chunk);
+        at = chunk.end();
+    }
+    seen.good = good;
+    Ok(at)
+}
+
+/// Adds `icons` to the file `path` as one write after its last good chunk; returns the bytes
+/// written, or `None` when another program keeps the file locked.
+fn append(path: &Path, seen: &mut Seen, icons: &[Unsaved]) -> std::io::Result<Option<u64>> {
+    let chunks: Vec<Vec<u8>> = groups(icons)
+        .into_par_iter()
+        .map(|group| chunk_bytes(&payload(group)))
+        .collect();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    if !lock_file(&file, false) {
+        return Ok(None);
+    }
+    let mut end = good_end(&mut file, seen)?;
+    file.set_len(end)?;
+    let mut out = Vec::new();
+    if end == 0 {
+        out = header();
+        end = HEADER;
+    }
+    let mut at = end;
+    let mut added = Vec::new();
+    for c in &chunks {
+        let chunk = Chunk {
+            at,
+            len: c.len() as u64 - CHUNK_HEAD,
+            sum: u64::from_le_bytes(c[8..16].try_into().expect("8")),
+        };
+        at = chunk.end();
+        added.push(chunk);
+        out.extend_from_slice(c);
+    }
+    file.seek(SeekFrom::End(0))?;
+    file.write_all(&out)?;
+    seen.good.extend(added);
+    Ok(Some(out.len() as u64))
+}
+
+/// Puts the small chunks of the file together when it has more than [`MOST_CHUNKS`]; the file
+/// is replaced as a whole. Gives up without a word when anything is in the way.
+fn tidy(path: &Path, seen: &mut Seen) -> std::io::Result<()> {
+    if seen.good.len() <= MOST_CHUNKS {
+        return Ok(());
+    }
+    let mut file = File::options().read(true).write(true).open(path)?;
+    if !lock_file(&file, false) {
+        return Ok(());
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let chunks = chunks_in(&bytes);
+    let (small, large): (Vec<Chunk>, Vec<Chunk>) = chunks.into_iter().partition(|c| c.len < SMALL);
+    if small.len() < 2 {
+        return Ok(());
+    }
+    let mut out = header();
+    let mut good = Vec::new();
+    let mut add = |out: &mut Vec<u8>, chunk: &[u8]| {
+        good.push(Chunk {
+            at: out.len() as u64,
+            len: chunk.len() as u64 - CHUNK_HEAD,
+            sum: u64::from_le_bytes(chunk[8..16].try_into().expect("8")),
+        });
+        out.extend_from_slice(chunk);
+    };
+    for c in &large {
+        // Carried over as it is, unless it is damaged.
+        if fnv(packed_of(&bytes, c)) != c.sum {
+            return Ok(());
+        }
+        add(&mut out, &bytes[c.at as usize..c.end() as usize]);
+    }
+    // A payload is a count and then the icons one after the other: joining them adds the counts.
+    let (mut count, mut joined) = (0u32, vec![0; 4]);
+    for (i, c) in small.iter().enumerate() {
+        let Ok(data) = unpack(&bytes, c) else {
+            return Ok(());
+        };
+        let Some((n, icons)) = data.split_first_chunk::<4>() else {
+            return Ok(());
+        };
+        count += u32::from_le_bytes(*n);
+        joined.extend_from_slice(icons);
+        if joined.len() >= CHUNK_RAW || i + 1 == small.len() {
+            joined[..4].copy_from_slice(&count.to_le_bytes());
+            add(&mut out, &chunk_bytes(&joined));
+            (count, joined) = (0, vec![0; 4]);
+        }
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, &out)?;
+    // The lock on the old file is held until the new one is in its place.
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    seen.good = good;
+    Ok(())
+}
+
+/// Writes what waits in the queue until nothing does.
+fn write_waiting(path: &Path, seen: &Mutex<Seen>, queue: &Mutex<Queue>) {
+    loop {
+        let icons = {
+            let mut queue = lock(queue);
+            if queue.waiting.is_empty() {
+                queue.running = false;
+                return;
+            }
+            std::mem::take(&mut queue.waiting)
+        };
+        let mut seen = lock(seen);
+        if !matches!(append(path, &mut seen, &icons), Ok(Some(_))) {
+            // They wait for the next save, which tells what is wrong.
+            let mut queue = lock(queue);
+            queue.waiting.extend(icons);
+            queue.running = false;
+            return;
+        }
+        // Only tidiness: the file is good either way.
+        let _ = tidy(path, &mut seen);
+    }
+}
+
+/// The icons of the file's bytes, and what is known of its chunks.
+fn decode(bytes: &[u8]) -> (HashMap<u64, Arc<Cached>>, Seen) {
+    let chunks = chunks_in(bytes);
+    let read: Vec<Result<Vec<(u64, Cached)>, String>> = chunks
+        .par_iter()
+        .map(|c| entries_of(&unpack(bytes, c)?))
+        .collect();
+    let mut entries = HashMap::new();
+    let mut seen = Seen::default();
+    for (chunk, icons) in chunks.into_iter().zip(read) {
+        let Ok(icons) = icons else {
+            if fnv(packed_of(bytes, &chunk)) == chunk.sum {
+                seen.bad = Some(chunk);
+            }
+            break;
+        };
+        // The last one of a key counts.
+        entries.extend(icons.into_iter().map(|(k, v)| (k, Arc::new(v))));
+        seen.good.push(chunk);
+    }
+    (entries, seen)
+}
+
 impl IconCache {
     /// The cache in the file `path`; an empty one when the file is missing or unusable.
     pub fn open(path: impl Into<PathBuf>) -> IconCache {
         let path = path.into();
-        let entries = std::fs::read(&path)
-            .ok()
-            .and_then(|b| decode(&b).ok())
-            .unwrap_or_default();
+        let bytes = File::open(&path).ok().and_then(|mut file| {
+            let mut bytes = Vec::new();
+            (lock_file(&file, true) && file.read_to_end(&mut bytes).is_ok()).then_some(bytes)
+        });
+        let (entries, seen) = decode(&bytes.unwrap_or_default());
         IconCache {
             path,
             entries,
-            dirty: false,
+            unsaved: Vec::new(),
+            seen: Arc::new(Mutex::new(seen)),
+            queue: Arc::default(),
+            writer: None,
             cached: 0,
             made: 0,
         }
@@ -290,7 +631,7 @@ impl IconCache {
 
     /// The plain icon under `key`.
     pub fn plain(&mut self, key: u64) -> Option<Icon> {
-        match self.entries.get(&key) {
+        match self.entries.get(&key).map(|c| &**c) {
             Some(Cached::Plain(i)) => {
                 self.cached += 1;
                 Some(i.clone())
@@ -301,7 +642,7 @@ impl IconCache {
 
     /// The split icons under `key`.
     pub fn split(&mut self, key: u64) -> Option<Vec<SplitIcon>> {
-        match self.entries.get(&key) {
+        match self.entries.get(&key).map(|c| &**c) {
             Some(Cached::Split(i)) => {
                 self.cached += 1;
                 Some(i.clone())
@@ -313,8 +654,8 @@ impl IconCache {
     /// Stores a made icon.
     pub fn put(&mut self, key: u64, value: Cached) {
         self.made += 1;
-        self.dirty = true;
-        self.entries.insert(key, value);
+        self.unsaved.push(key);
+        self.entries.insert(key, Arc::new(value));
     }
 
     /// The number of icons held.
@@ -327,24 +668,55 @@ impl IconCache {
         self.entries.is_empty()
     }
 
-    /// Writes the file when icons were made since it was read or written; returns its size, or 0 when
-    /// nothing was written.
+    /// The icons stored since the last save, taken out.
+    fn take_unsaved(&mut self) -> Vec<Unsaved> {
+        let entries = &self.entries;
+        self.unsaved
+            .drain(..)
+            .map(|k| (k, Arc::clone(&entries[&k])))
+            .collect()
+    }
+
+    /// Writes the icons stored since the last save on a thread of its own, without waiting for
+    /// it; that thread also puts small chunks together when there are many.
+    pub fn save_aside(&mut self) {
+        let icons = self.take_unsaved();
+        let mut queue = lock(&self.queue);
+        queue.waiting.extend(icons);
+        // The second test is for a thread that ended in a panic.
+        let busy = queue.running && self.writer.as_ref().is_some_and(|w| !w.is_finished());
+        if busy || queue.waiting.is_empty() {
+            return;
+        }
+        queue.running = true;
+        drop(queue);
+        let (path, seen, queue) = (
+            self.path.clone(),
+            Arc::clone(&self.seen),
+            Arc::clone(&self.queue),
+        );
+        self.writer = Some(std::thread::spawn(move || {
+            write_waiting(&path, &seen, &queue)
+        }));
+    }
+
+    /// Waits for a write in the background, then adds the icons not yet written to the file;
+    /// returns the bytes written, or 0 when there was nothing to write or another program kept
+    /// the file locked.
     pub fn save(&mut self) -> std::io::Result<u64> {
-        if !self.dirty {
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+        let mut icons = std::mem::take(&mut lock(&self.queue).waiting);
+        icons.extend(self.take_unsaved());
+        if icons.is_empty() {
             return Ok(0);
         }
-        let bytes = encode(&self.entries);
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
+        let written = append(&self.path, &mut lock(&self.seen), &icons);
+        if !matches!(written, Ok(Some(_))) {
+            lock(&self.queue).waiting = icons;
         }
-        let mut tmp = self.path.clone().into_os_string();
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
-        std::fs::write(&tmp, &bytes)?;
-        std::fs::rename(&tmp, &self.path)?;
-        // What is on disk is now what is held.
-        self.dirty = false;
-        Ok(bytes.len() as u64)
+        Ok(written?.unwrap_or(0))
     }
 }
 
@@ -380,15 +752,42 @@ fn vary_byte(v: Vary) -> u8 {
     Vary::ALL.iter().position(|&k| k == v).expect("a kind") as u8
 }
 
-/// The payload of `entries`, in key order so that the same icons give the same bytes.
-fn payload(entries: &HashMap<u64, Cached>) -> Vec<u8> {
-    let mut keys: Vec<u64> = entries.keys().copied().collect();
-    keys.sort_unstable();
+/// About the bytes an icon takes in a payload.
+fn weight(cached: &Cached) -> usize {
+    let icon = |i: &Icon| i.levels.iter().map(|l| l.acc.len() * 16).sum::<usize>();
+    match cached {
+        Cached::Plain(i) => icon(i),
+        Cached::Split(v) => v
+            .iter()
+            .map(|s| {
+                let terms = s.terms.iter().flat_map(|t| &t.levels);
+                icon(&s.icon) + terms.map(|l| l.len() * 12).sum::<usize>()
+            })
+            .sum(),
+    }
+}
+
+/// `icons` cut into parts of about [`CHUNK_RAW`] bytes.
+fn groups(icons: &[Unsaved]) -> Vec<&[Unsaved]> {
     let mut out = Vec::new();
-    put_u32(&mut out, keys.len() as u32);
-    for k in keys {
+    let (mut from, mut bytes) = (0, 0);
+    for (i, (_, cached)) in icons.iter().enumerate() {
+        bytes += weight(cached);
+        if bytes >= CHUNK_RAW || i + 1 == icons.len() {
+            out.push(&icons[from..=i]);
+            (from, bytes) = (i + 1, 0);
+        }
+    }
+    out
+}
+
+/// The payload of `icons`: their number, then each with its key.
+fn payload(icons: &[Unsaved]) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_u32(&mut out, icons.len() as u32);
+    for (k, cached) in icons {
         out.extend_from_slice(&k.to_le_bytes());
-        match &entries[&k] {
+        match &**cached {
             Cached::Plain(i) => {
                 out.push(0);
                 put_icon(&mut out, i);
@@ -420,20 +819,6 @@ fn payload(entries: &HashMap<u64, Cached>) -> Vec<u8> {
             }
         }
     }
-    out
-}
-
-/// The bytes of the file for `entries`.
-fn encode(entries: &HashMap<u64, Cached>) -> Vec<u8> {
-    let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
-    z.write_all(&payload(entries)).expect("writes to memory");
-    let packed = z.finish().expect("writes to memory");
-    let mut out = Vec::with_capacity(packed.len() + 32);
-    out.extend_from_slice(MAGIC);
-    put_u32(&mut out, FORMAT_VERSION);
-    out.extend_from_slice(&(packed.len() as u64).to_le_bytes());
-    out.extend_from_slice(&fnv(&packed).to_le_bytes());
-    out.extend_from_slice(&packed);
     out
 }
 
@@ -510,32 +895,11 @@ impl Reader<'_> {
     }
 }
 
-/// The entries of a file's bytes.
-fn decode(bytes: &[u8]) -> Result<HashMap<u64, Cached>, String> {
-    let mut head = Reader { bytes, at: 0 };
-    if head.take(MAGIC.len())? != MAGIC {
-        return Err("not an icon cache".to_string());
-    }
-    if head.u32()? != FORMAT_VERSION {
-        return Err("another format version".to_string());
-    }
-    let len = head.u64()?;
-    let sum = head.u64()?;
-    let packed = &bytes[head.at..];
-    if packed.len() as u64 != len || fnv(packed) != sum {
-        return Err("bad length or checksum".to_string());
-    }
-    let mut data = Vec::new();
-    ZlibDecoder::new(packed)
-        .take(MAX_PAYLOAD)
-        .read_to_end(&mut data)
-        .map_err(|e| e.to_string())?;
-    let mut r = Reader {
-        bytes: &data,
-        at: 0,
-    };
+/// The icons of a payload, in its order.
+fn entries_of(data: &[u8]) -> Result<Vec<(u64, Cached)>, String> {
+    let mut r = Reader { bytes: data, at: 0 };
     let n = r.count(9)?;
-    let mut entries = HashMap::with_capacity(n);
+    let mut entries = Vec::with_capacity(n);
     for _ in 0..n {
         let key = r.u64()?;
         let value = match r.u8()? {
@@ -576,7 +940,7 @@ fn decode(bytes: &[u8]) -> Result<HashMap<u64, Cached>, String> {
             }
             _ => return Err("bad entry kind".to_string()),
         };
-        entries.insert(key, value);
+        entries.push((key, value));
     }
     if r.at != data.len() {
         return Err("data left over".to_string());
@@ -629,48 +993,168 @@ mod tests {
 
     /// Bit patterns of every float, to compare a NaN too.
     fn bits(c: &Cached) -> Vec<u8> {
-        let mut m = HashMap::new();
-        m.insert(1, c.clone());
-        payload(&m)
+        payload(&[(1, Arc::new(c.clone()))])
+    }
+
+    /// A folder of its own for one test, empty.
+    fn folder(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("chunkray-icons-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Stores one icon under each key and saves.
+    fn add(path: &Path, keys: &[u64]) {
+        let mut cache = IconCache::open(path);
+        for &k in keys {
+            cache.put(k, Cached::Plain(icon(k as f32)));
+        }
+        cache.save().unwrap();
+    }
+
+    fn keys(path: &Path) -> Vec<u64> {
+        let mut keys: Vec<u64> = IconCache::open(path).entries.keys().copied().collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    fn chunks(path: &Path) -> Vec<Chunk> {
+        chunks_in(&std::fs::read(path).unwrap())
     }
 
     #[test]
     fn icons_round_trip_bit_for_bit() {
-        let mut entries = HashMap::new();
-        entries.insert(7, Cached::Plain(icon(1.0)));
-        entries.insert(9, Cached::Split(vec![split(), SplitIcon::plain(icon(2.0))]));
-        let back = decode(&encode(&entries)).unwrap();
+        let dir = folder("round");
+        let path = dir.join("icons.bin");
+        let entries = [
+            (7, Cached::Plain(icon(1.0))),
+            (9, Cached::Split(vec![split(), SplitIcon::plain(icon(2.0))])),
+        ];
+        let mut cache = IconCache::open(&path);
+        for (k, v) in &entries {
+            cache.put(*k, v.clone());
+        }
+        cache.save().unwrap();
+        let back = IconCache::open(&path);
         assert_eq!(back.len(), 2);
         for (k, v) in &entries {
-            assert_eq!(bits(&back[k]), bits(v));
+            assert_eq!(bits(&back.entries[k]), bits(v));
         }
-        assert_eq!(back[&7], entries[&7]);
-        assert_eq!(encode(&back), encode(&entries));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn a_damaged_file_is_ignored() {
-        let mut entries = HashMap::new();
-        entries.insert(7, Cached::Plain(icon(1.0)));
-        let good = encode(&entries);
-        let mut flipped = good.clone();
-        *flipped.last_mut().unwrap() ^= 1;
-        assert!(decode(&flipped).is_err());
-        let mut old = good.clone();
-        old[MAGIC.len()] ^= 1;
-        assert!(decode(&old).is_err());
-        assert!(decode(&good[..good.len() - 3]).is_err());
-        assert!(decode(b"junk").is_err());
-
-        let dir = std::env::temp_dir().join(format!("chunkray-icons-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn a_save_adds_a_chunk_and_leaves_what_is_there() {
+        let dir = folder("add");
         let path = dir.join("icons.bin");
-        std::fs::write(&path, &flipped).unwrap();
         let mut cache = IconCache::open(&path);
-        assert!(cache.is_empty());
-        cache.put(5, Cached::Plain(icon(1.0)));
+        cache.put(1, Cached::Plain(icon(1.0)));
         cache.save().unwrap();
-        assert_eq!(IconCache::open(&path).len(), 1);
+        let first = std::fs::read(&path).unwrap();
+        assert_eq!(cache.save().unwrap(), 0);
+        cache.put(2, Cached::Plain(icon(2.0)));
+        cache.save_aside();
+        cache.save().unwrap();
+        assert!(std::fs::read(&path).unwrap().starts_with(&first));
+        assert_eq!(chunks(&path).len(), 2);
+        assert_eq!(keys(&path), [1, 2]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn two_that_share_a_file_keep_each_others_icons() {
+        let dir = folder("share");
+        let path = dir.join("icons.bin");
+        add(&path, &[1]);
+        let mut first = IconCache::open(&path);
+        add(&path, &[2]);
+        first.put(3, Cached::Plain(icon(3.0)));
+        first.save().unwrap();
+        assert_eq!(keys(&path), [1, 2, 3]);
+
+        // While another holds the lock, the save is given up and made later.
+        let held = File::open(&path).unwrap();
+        held.lock().unwrap();
+        first.put(4, Cached::Plain(icon(4.0)));
+        assert_eq!(first.save().unwrap(), 0);
+        drop(held);
+        assert!(first.save().unwrap() > 0);
+        assert_eq!(keys(&path), [1, 2, 3, 4]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_cut_off_or_damaged_chunk_ends_the_reading() {
+        let dir = folder("damaged");
+        let path = dir.join("icons.bin");
+        add(&path, &[1]);
+        add(&path, &[2]);
+        add(&path, &[3]);
+        let good = std::fs::read(&path).unwrap();
+        let at = chunks(&path);
+
+        // Cut off in the middle of the last chunk.
+        std::fs::write(&path, &good[..at[2].at as usize + 20]).unwrap();
+        assert_eq!(keys(&path), [1, 2]);
+        add(&path, &[4]);
+        assert_eq!(keys(&path), [1, 2, 4]);
+        assert_eq!(chunks(&path).len(), 3);
+
+        // A damaged chunk in the middle.
+        let mut flipped = good.clone();
+        flipped[at[1].end() as usize - 1] ^= 1;
+        std::fs::write(&path, &flipped).unwrap();
+        assert_eq!(keys(&path), [1]);
+        add(&path, &[5]);
+        assert_eq!(keys(&path), [1, 5]);
+
+        // A right checksum over bytes that are no icons.
+        let mut odd = good[..at[0].end() as usize].to_vec();
+        odd.extend(chunk_bytes(&[9, 0, 0, 0]));
+        std::fs::write(&path, &odd).unwrap();
+        assert_eq!(keys(&path), [1]);
+        add(&path, &[6]);
+        assert_eq!(keys(&path), [1, 6]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn another_format_is_started_anew() {
+        let dir = folder("format");
+        let path = dir.join("icons.bin");
+        add(&path, &[1]);
+        let mut old = std::fs::read(&path).unwrap();
+        old[MAGIC.len()] ^= 1;
+        for other in [&old[..], b"junk", b""] {
+            std::fs::write(&path, other).unwrap();
+            assert!(keys(&path).is_empty());
+            add(&path, &[5]);
+            assert_eq!(keys(&path), [5]);
+            assert_eq!(chunks(&path).len(), 1);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn many_small_chunks_are_put_together() {
+        let dir = folder("tidy");
+        let path = dir.join("icons.bin");
+        let many: Vec<u64> = (0..=MOST_CHUNKS as u64).collect();
+        many[1..].iter().for_each(|&k| add(&path, &[k]));
+        assert_eq!(chunks(&path).len(), MOST_CHUNKS);
+        let mut cache = IconCache::open(&path);
+        cache.put(0, Cached::Plain(icon(0.0)));
+        cache.save_aside();
+        cache.save().unwrap();
+        assert_eq!(chunks(&path).len(), 1);
+        assert_eq!(keys(&path), many);
+        // What it holds of the new file is right: the next save adds to it.
+        cache.put(100, Cached::Plain(icon(1.0)));
+        cache.save().unwrap();
+        assert_eq!(chunks(&path).len(), 2);
+        assert_eq!(keys(&path).len(), many.len() + 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

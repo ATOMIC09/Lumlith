@@ -43,6 +43,9 @@ pub trait MapModels: CellModels {
         TintColours::default()
     }
 
+    /// Starts writing what was made and is kept for another run, without waiting for it.
+    fn save_aside(&mut self) {}
+
     /// Where the numeric biome ids come from; `None` when the edition gives none.
     fn biome_source(&self) -> Option<&dyn BiomeSource> {
         None

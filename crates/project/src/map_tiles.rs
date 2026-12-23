@@ -539,6 +539,11 @@ impl MapTiles<'_> {
         }
     }
 
+    /// Starts writing the icons made since the last time to their file, without waiting for it.
+    pub fn save_icons_aside(&mut self) {
+        self.store.save_models_aside();
+    }
+
     /// The RGBA bytes of a tile, row by row; alpha is 0 where nothing is drawn.
     pub fn read_tile(&self, tile: &gpu::MapTile) -> Result<Vec<u8>, Error> {
         self.painter.read_tile(tile).map_err(Error::Other)
