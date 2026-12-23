@@ -21,6 +21,8 @@ const GUIDE_ROWS: u32 = 128;
 /// Bytes per window pixel of the guides and of a pixel between the passes.
 const GUIDE_BYTES: u64 = 32;
 const PIXEL_BYTES: u64 = 32;
+/// `most` of `clean.wgsl` as usual: more than any light, so that all that is cut comes back.
+const ALL_BACK: f32 = 1e30;
 /// The distances between neighbours of the rounds.
 const STEPS: [u32; 5] = [1, 2, 4, 8, 16];
 
@@ -37,7 +39,8 @@ struct CleanParams {
     first: u32,
     end: u32,
     spread: u32,
-    pad: [u32; 2],
+    most: f32,
+    pad: u32,
 }
 
 /// The milliseconds the last cleaning took.
@@ -132,6 +135,8 @@ struct Filter {
     window: u32,
     /// The rounds of the filter, 3 to 5.
     rounds: usize,
+    /// `most` of `clean.wgsl`.
+    most: f32,
 }
 
 /// The rows of the picture one window writes and reads.
@@ -227,6 +232,7 @@ impl Filter {
             band,
             window,
             rounds: STEPS.len(),
+            most: ALL_BACK,
         })
     }
 
@@ -251,7 +257,8 @@ impl Filter {
                 first: window.first - window.top,
                 end: window.end - window.top,
                 spread: STEPS[self.rounds - 3],
-                pad: [0; 2],
+                most: self.most,
+                pad: 0,
             };
             self.queue
                 .write_buffer(buffer, 0, bytemuck::bytes_of(&params));
@@ -372,6 +379,13 @@ impl Cleaner {
     /// Smooths in `rounds` rounds, 3 to 5 (the usual), which reach 14, 30 or 62 pixels.
     pub fn set_rounds(&mut self, rounds: usize) {
         self.filter.rounds = rounds.clamp(3, STEPS.len());
+    }
+
+    /// Gives a pixel back at most `most` times its own smoothed light of what was cut off dots
+    /// around it. Without this all of it comes back, which keeps the mean light but can show a
+    /// rare bright hit on a dark surface as a soft spot.
+    pub fn limit_given_back(&mut self, most: f32) {
+        self.filter.most = most;
     }
 
     /// The bytes of the filter's buffers on the card.

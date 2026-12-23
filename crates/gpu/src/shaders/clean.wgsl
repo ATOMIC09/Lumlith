@@ -29,6 +29,9 @@ struct CleanU {
     end: u32,
     // The widest round whose own change is spread again: two rounds come after it.
     spread: u32,
+    // The most of the light cut off dots and spread that `finish` gives back to a pixel, in that
+    // pixel's own smoothed light.
+    most: f32,
 }
 
 // A pixel between the passes: the light without texture and the variance of its luminance (below
@@ -312,7 +315,13 @@ fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let samples = f32(select(clean.below, clean.above, y < clean.split));
-    let value = guides[p * 2u].xyz + albedo_of(p) * (px.light.xyz + px.cut.xyz);
+    var back = px.cut.xyz;
+    let most = clean.most * max(dot(px.light.xyz, LUMA), 0.0);
+    let more = dot(back, LUMA);
+    if more > most {
+        back *= most / more;
+    }
+    let value = guides[p * 2u].xyz + albedo_of(p) * (px.light.xyz + back);
     let sum = max(value, vec3<f32>(0.0)) * samples;
     out[index] = sum.x;
     out[index + 1u] = sum.y;

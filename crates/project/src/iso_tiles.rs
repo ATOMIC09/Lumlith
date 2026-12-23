@@ -37,6 +37,9 @@ const FIRST_SAMPLES: u32 = 4;
 /// the filter's rounds, which reach about as far.
 const MARGIN: u32 = 16;
 const ROUNDS: usize = 3;
+/// The most light a pixel gets back of what the filter cut off dots, in its own smoothed light:
+/// the view is for looking around, where a place a little too dark is better than a soft spot.
+const GIVEN_BACK: f32 = 0.5;
 /// A tile's picture is filtered again when it has this many times the samples of the last one.
 const CLEAN_AGAIN: u32 = 2;
 /// Finished tiles kept that nobody took or wants.

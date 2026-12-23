@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use map::{TILE_PIXELS, TileKey};
 use world::RegionPos;
 
-use super::{CLEAN_AGAIN, FIRST_SAMPLES, IsoTiles, Need, ROUNDS, SUM_BYTES, State, iso_tile_seed};
+use super::{
+    CLEAN_AGAIN, FIRST_SAMPLES, GIVEN_BACK, IsoTiles, Need, ROUNDS, SUM_BYTES, State, iso_tile_seed,
+};
 use crate::Error;
 
 /// The scene id of the cover of hidden bricks, as `IsoLibrary` makes them.
@@ -280,6 +282,7 @@ impl IsoTiles {
                             let mut cleaner =
                                 gpu::Cleaner::new(scene, [side; 2]).map_err(Error::Other)?;
                             cleaner.set_rounds(ROUNDS);
+                            cleaner.limit_given_back(GIVEN_BACK);
                             none.insert(cleaner)
                         }
                     };
