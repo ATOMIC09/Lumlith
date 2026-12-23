@@ -7,12 +7,11 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use eframe::egui::{self, Color32, Event, Key, Pos2, Rect, Sense, TextureId, pos2, vec2};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
-use project::{JobState, SceneBox, SceneCamera, Sun};
+use project::{JobState, Lens, SceneBox, SceneCamera, Sun};
 use world::Dimension;
 
 use crate::areas::{Areas, message};
 use crate::box_settings::BoxSettings;
-use crate::brightness;
 use crate::fly;
 use crate::look_hold;
 use crate::map_screen::wheel_levels;
@@ -23,6 +22,7 @@ use crate::preview_column::{self, Aside};
 use crate::preview_parts::{Plate, flown, status};
 use crate::preview_worker::{Message, PreviewWorker, Want};
 use crate::save_picture::Take;
+use crate::slider::{BRIGHTNESS, FIELD_OF_VIEW};
 use crate::switch;
 use crate::time_strip;
 use crate::view_keys;
@@ -335,7 +335,19 @@ impl PreviewScreen {
         );
         let path = switch::path_row(ui, row, drawn);
         let row = row.translate(vec2(0.0, switch::HEIGHT));
-        settings.exposure = brightness::ui(ui, row, settings.exposure, drawn);
+        settings.exposure = BRIGHTNESS.ui(ui, row, settings.exposure, drawn);
+        let row = row.translate(vec2(0.0, switch::HEIGHT));
+        let fov = match scene.camera.lens {
+            Lens::Perspective { fov, .. } => fov as f32,
+            // The window makes no such scene.
+            Lens::Orthographic { .. } => 50.0,
+        };
+        let new = FIELD_OF_VIEW.ui(ui, row, fov, drawn);
+        if new != fov {
+            settings.set_fov(f64::from(new), scene.camera);
+            // Like a moving camera: quick light until the slider rests.
+            self.dragged_at = now;
+        }
 
         let column = preview_column::upper(
             ui,

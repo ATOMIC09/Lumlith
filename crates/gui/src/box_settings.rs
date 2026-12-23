@@ -1,6 +1,6 @@
 //! What belongs to a render box besides its area.
 
-use project::{SceneBox, SceneCamera, SceneFile, Sun};
+use project::{Axis, Lens, SceneBox, SceneCamera, SceneFile, Sun};
 use world::Dimension;
 
 /// The settings of the box of one dimension.
@@ -16,9 +16,17 @@ pub struct BoxSettings {
     pub samples: Option<u32>,
     /// The brightness in stops; 0 unless the user has moved it.
     pub exposure: f32,
+    /// The vertical field of view in degrees, once the user has set it.
+    pub fov: Option<f64>,
 }
 
 impl BoxSettings {
+    /// Sets the field of view; `camera`, the one on screen, keeps its eye and direction.
+    pub fn set_fov(&mut self, fov: f64, camera: SceneCamera) {
+        self.fov = Some(fov);
+        self.camera = Some(camera);
+    }
+
     /// The scene of the box `bounds` with these settings, of the world named `world`.
     pub fn scene(&self, world: &str, dimension: Dimension, bounds: SceneBox) -> SceneFile {
         let mut scene = SceneFile::for_box(world.to_string(), dimension, bounds);
@@ -27,11 +35,21 @@ impl BoxSettings {
         }
         if let Some([width, height]) = self.size {
             (scene.image.width, scene.image.height) = (width, height);
-            // A camera that was never moved sees the whole box at the new shape.
+        }
+        let lens = self.fov.map(|fov| Lens::Perspective {
+            fov,
+            axis: Axis::Vertical,
+        });
+        if let Some(lens) = lens {
+            scene.camera.lens = lens;
+        }
+        // A camera that was never moved sees the whole box at the new shape and angle.
+        if self.size.is_some() || lens.is_some() {
             scene.frame_box();
         }
         if let Some(camera) = self.camera {
             scene.camera = camera;
+            scene.camera.lens = lens.unwrap_or(camera.lens);
         }
         if let Some(samples) = self.samples {
             scene.render.samples = samples;
@@ -57,5 +75,41 @@ mod tests {
         settings.exposure = 1.5;
         let saved = scene(&settings).to_text().unwrap();
         assert_eq!(SceneFile::from_text(&saved).unwrap().render.exposure, 1.5);
+    }
+
+    #[test]
+    fn the_field_of_view_keeps_the_eye_and_goes_into_the_file() {
+        let bounds = SceneBox {
+            min: [0, 0, 0],
+            max: [64, 32, 64],
+        };
+        let mut settings = BoxSettings::default();
+        let scene = |s: &BoxSettings| s.scene("w", Dimension::Overworld, bounds);
+        let first = scene(&settings).camera;
+        settings.set_fov(110.0, first);
+        let wide = scene(&settings);
+        assert_eq!(wide.camera.eye, first.eye);
+        assert_eq!(
+            (wide.camera.yaw, wide.camera.pitch),
+            (first.yaw, first.pitch)
+        );
+        assert_eq!(wide.camera().fov, 110.0);
+        // The file, and so a queued render, has the same lens.
+        let read = SceneFile::from_text(&wide.to_text().unwrap()).unwrap();
+        assert_eq!(read.camera.lens, wide.camera.lens);
+        // The whole box again: the angle stays and the eye comes nearer.
+        settings.camera = None;
+        let whole = scene(&settings);
+        assert_eq!(whole.camera().fov, 110.0);
+        assert_ne!(whole.camera.eye, first.eye);
+        // A camera with a lens of its own keeps it while the slider was not moved.
+        settings.fov = None;
+        let mut own = first;
+        own.lens = Lens::Perspective {
+            fov: 104.0,
+            axis: Axis::Horizontal,
+        };
+        settings.camera = Some(own);
+        assert_eq!(scene(&settings).camera.lens, own.lens);
     }
 }

@@ -123,6 +123,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Drag to look, W A S D to fly, E and Q for up and down, Ctrl for faster", until a movement key was used once | The keys cannot be guessed |
 | "Speed: 40 blocks per second", for a moment after the wheel | Shows what the wheel did |
 | Time of day strip and clock | Sets the sun; the colours show where night starts |
+| "Field of view", 30 to 110 degrees | How much of the scene the picture takes in; a wide angle for rooms, a narrow one for far buildings |
 | Size, Samples | What the render needs |
 | "About 8 s to render" | The user lowers size or samples when it is too long |
 | Add to queue | Starts or queues the render |
