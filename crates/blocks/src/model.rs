@@ -472,13 +472,25 @@ pub enum Family {
     Fire,
     /// Chains.
     Chain,
+    /// Sculk sensors, calibrated sculk sensors and sculk shriekers.
+    Sculk,
+    /// Stonecutters.
+    Stonecutter,
+    /// End portal frames.
+    EndPortalFrame,
+    /// Daylight detectors, normal and inverted.
+    DaylightDetector,
+    /// Monster spawners and trial spawners.
+    Spawner,
+    /// Beacons.
+    Beacon,
     Special,
     Unknown,
 }
 
 impl Family {
     /// Every family, in declaration order.
-    pub const ALL: [Family; 34] = [
+    pub const ALL: [Family; 40] = [
         Family::Air,
         Family::Cube,
         Family::Leaves,
@@ -511,6 +523,12 @@ impl Family {
         Family::Campfire,
         Family::Fire,
         Family::Chain,
+        Family::Sculk,
+        Family::Stonecutter,
+        Family::EndPortalFrame,
+        Family::DaylightDetector,
+        Family::Spawner,
+        Family::Beacon,
         Family::Special,
         Family::Unknown,
     ];
@@ -555,6 +573,12 @@ impl Family {
             Family::Campfire => "campfire",
             Family::Fire => "fire",
             Family::Chain => "chain",
+            Family::Sculk => "sculk",
+            Family::Stonecutter => "stonecutter",
+            Family::EndPortalFrame => "end_portal_frame",
+            Family::DaylightDetector => "daylight_detector",
+            Family::Spawner => "spawner",
+            Family::Beacon => "beacon",
             Family::Special => "special",
             Family::Unknown => "unknown",
         }

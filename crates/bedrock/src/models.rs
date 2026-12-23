@@ -2,8 +2,9 @@
 //! the model of a state in the families that are built so far (cubes, leaves, liquids, slabs,
 //! stairs, snow layers, carpets, paths, farmland, plants, flat covers, rails, fences, walls, panes
 //! and bars, fence gates, torches, buttons, pressure plates, levers, tripwire hooks, doors,
-//! trapdoors, coral wall fans, campfires, fire and chains). Newer groups have a module of their
-//! own under `models/`.
+//! trapdoors, coral wall fans, campfires, fire, chains, sculk sensors and shriekers,
+//! stonecutters, end portal frames, daylight detectors, spawners and beacons). Newer groups have
+//! a module of their own under `models/`.
 //!
 //! Every other family gets the fallback model until its shapes are written.
 //!
@@ -18,9 +19,15 @@
 //! towards North). Rotations are clockwise as seen from outside the block. These are our own
 //! rules, checked on the model sheet (`chunkray models`).
 
+mod beacon;
 mod campfire;
 mod chain;
+mod daylight;
+mod end_portal_frame;
 mod fire;
+mod sculk;
+mod spawner;
+mod stonecutter;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -146,15 +153,11 @@ const SPECIALS: &[&str] = &[
     "damaged_anvil",
     "grindstone",
     "composter",
-    "end_portal_frame",
     "end_portal",
     "end_gateway",
     "portal",
-    "stonecutter_block",
     "enchanting_table",
     "cake",
-    "daylight_detector",
-    "daylight_detector_inverted",
     "unpowered_repeater",
     "powered_repeater",
     "unpowered_comparator",
@@ -162,14 +165,8 @@ const SPECIALS: &[&str] = &[
     "lightning_rod",
     "heavy_core",
     "dragon_egg",
-    "beacon",
     "vault",
-    "trial_spawner",
-    "mob_spawner",
     "big_dripleaf",
-    "sculk_sensor",
-    "calibrated_sculk_sensor",
-    "sculk_shrieker",
     "farmland",
     "grass_path",
     "chorus_plant",
@@ -277,6 +274,21 @@ pub fn rule_family(name: &str) -> Option<Family> {
         Family::Fire
     } else if n == "chain" || ends("_chain") {
         Family::Chain
+    } else if matches!(
+        n,
+        "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker"
+    ) {
+        Family::Sculk
+    } else if n == "stonecutter_block" {
+        Family::Stonecutter
+    } else if n == "end_portal_frame" {
+        Family::EndPortalFrame
+    } else if matches!(n, "daylight_detector" | "daylight_detector_inverted") {
+        Family::DaylightDetector
+    } else if matches!(n, "mob_spawner" | "trial_spawner") {
+        Family::Spawner
+    } else if n == "beacon" {
+        Family::Beacon
     } else if one_of(SPECIALS)
         || ends("candle")
         || ends("_shelf")
@@ -342,9 +354,13 @@ pub fn build_in(
 ) -> Built {
     let mut built = build_plain(resolve, state, ctx);
     // A state that gives light makes all parts of its real model emit (a fallback never does).
-    // A campfire is left alone: its logs give no light, so it sets its own parts.
+    // Campfires and beacons are left alone: only some of their parts give light, and they set
+    // those themselves.
     let level = crate::light::light_level(state);
-    if level > 0 && !built.model.fallback && built.family != Family::Campfire {
+    if level > 0
+        && !built.model.fallback
+        && !matches!(built.family, Family::Campfire | Family::Beacon)
+    {
         for part in &mut built.model.parts {
             part.material.emission = f32::from(level);
         }
@@ -427,6 +443,18 @@ fn build_plain(
         Family::Campfire => shaped(family, campfire::model(resolve, name, state)),
         Family::Fire => shaped(family, fire::model(resolve, name)),
         Family::Chain => shaped(family, chain::model(resolve, name, state)),
+        Family::Sculk if name == "sculk_shrieker" => {
+            shaped(family, sculk::shrieker(resolve, name, state))
+        }
+        Family::Sculk => shaped(family, sculk::sensor(resolve, name, state)),
+        Family::Stonecutter => shaped(family, stonecutter::model(resolve, name, state)),
+        Family::EndPortalFrame => shaped(family, end_portal_frame::model(resolve, name, state)),
+        Family::DaylightDetector => shaped(family, daylight::model(resolve, name)),
+        Family::Spawner => shaped(family, spawner::model(resolve, name, state)),
+        Family::Beacon => shaped(
+            family,
+            beacon::model(resolve, name, crate::light::light_level(state)),
+        ),
         // Banners are still fallback; the rest of the family is signs.
         Family::SignBanner if !name.ends_with("banner") => shaped(family, sign_model(name, state)),
         _ => ok(family, Model::fallback()),
@@ -3514,6 +3542,22 @@ fn slot_image(entry: &ResolvedBlock, slot: Face, i: usize) -> Option<String> {
             .image
             .clone(),
     )
+}
+
+/// The model of parts built facing north, turned to the state's `minecraft:cardinal_direction`.
+/// Boxes keep their images upright (see [`turn_model`]); quads take theirs with them.
+fn facing_model(parts: Vec<Part>, state: &BlockState) -> Option<Model> {
+    let front = str_property(state, "minecraft:cardinal_direction")
+        .and_then(face_named)
+        .unwrap_or(Face::North);
+    let turn = frame_turn((Face::North, Face::Up), (front, Face::Up))?;
+    let mut model = turn_model(parts_model(parts), &turn);
+    for part in &mut model.parts {
+        if let Shape::Quad { corners, .. } = &mut part.shape {
+            *corners = corners.map(|c| turn_by(&turn, c));
+        }
+    }
+    Some(model)
 }
 
 /// The model of an observer, dispenser, dropper or crafter. It is built with the front on the
@@ -9107,6 +9151,31 @@ mod test_support {
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.clone()))
                 .collect(),
+        }
+    }
+
+    /// Like [`resolve`], with `n` images per face, numbered from 0.
+    pub(super) fn resolve_variants(name: &str, n: usize) -> Result<ResolvedBlock, TextureError> {
+        let mut entry = resolve(name)?;
+        for face in &mut entry.textures.faces {
+            let first = face.variants[0].clone();
+            face.variants = (0..n)
+                .map(|i| TextureVariant {
+                    image: format!("{}_{i}", first.image),
+                    ..first.clone()
+                })
+                .collect();
+        }
+        Ok(entry)
+    }
+
+    /// The image of the face `side` of a box part, or of a quad part.
+    pub(super) fn image_of(part: &Part, side: Face) -> &str {
+        match &part.shape {
+            Shape::Box { faces, .. } | Shape::Liquid { faces, .. } => {
+                &faces[side.index()].as_ref().unwrap().image
+            }
+            Shape::Quad { face, .. } => &face.image,
         }
     }
 

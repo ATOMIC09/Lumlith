@@ -110,11 +110,12 @@ fn light_table_names_with_real_models_emit() {
             assert!(model.parts.iter().all(|p| p.material.emission == 0.0));
         } else {
             assert!(!model.parts.is_empty(), "{}", s.name);
-            // Of a campfire only the bed and the flames give light, not the logs.
-            let campfire = s.name.ends_with("campfire");
+            // Of a campfire only the bed and the flames give light, not the logs; of a beacon
+            // only the core.
+            let partly = s.name.ends_with("campfire") || s.name.ends_with("beacon");
             assert!(model.parts.iter().any(|p| p.material.emission > 0.0));
             for p in &model.parts {
-                if !(campfire && p.material.emission == 0.0) {
+                if !(partly && p.material.emission == 0.0) {
                     assert_eq!(p.material.emission, f32::from(level), "{}", s.name);
                 }
             }

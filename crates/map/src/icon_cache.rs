@@ -22,7 +22,7 @@ use trace::{Icon, IconLevel, IconTerm, SplitIcon, Vary};
 /// The first bytes of the file.
 const MAGIC: &[u8; 8] = b"CRICONS\0";
 /// The layout of the file; change it whenever the layout changes.
-const FORMAT_VERSION: u32 = 2;
+const FORMAT_VERSION: u32 = 3;
 /// The version of the icon maker; it is part of every key, so change it whenever the tracer or
 /// the icon code changes what an icon looks like.
 pub const ICON_MAKER_VERSION: u32 = 1;
