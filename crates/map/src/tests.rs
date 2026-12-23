@@ -1260,8 +1260,8 @@ fn runs_and_kept_chunks_give_the_scan_of_every_cut() {
     }
 }
 
-/// The chunk of [`mixed`] at every listed position.
-struct Copies(Vec<ChunkPos>);
+/// One chunk, such as that of [`mixed`], at every listed position.
+struct Copies(Vec<ChunkPos>, fn() -> Blocks);
 
 impl WorldSource for Copies {
     fn dimensions(&self) -> Vec<Dimension> {
@@ -1276,7 +1276,7 @@ impl WorldSource for Copies {
         if !self.0.contains(&pos) {
             return Ok(None);
         }
-        let chunk = mixed().read_chunk(dim, ChunkPos { x: 0, z: 0 })?;
+        let chunk = (self.1)().read_chunk(dim, ChunkPos { x: 0, z: 0 })?;
         Ok(chunk.map(|c| Chunk { pos, ..c }))
     }
 
@@ -1290,7 +1290,7 @@ fn three_regions() -> (Copies, [world::RegionPos; 3]) {
     let at = |x, z| world::RegionPos { x, z };
     let chunk = |x, z| ChunkPos { x, z };
     (
-        Copies(vec![chunk(31, 31), chunk(32, 31), chunk(31, 32)]),
+        Copies(vec![chunk(31, 31), chunk(32, 31), chunk(31, 32)], mixed),
         [at(0, 0), at(1, 0), at(0, 1)],
     )
 }
@@ -1444,4 +1444,79 @@ fn without_scans_a_store_scans_nothing_and_writes_nothing() {
     store.flush().unwrap();
     assert_eq!((store.stats().scanned, store.stats().cut), (0, 3));
     assert!(!dir.exists());
+}
+
+/// A column at every block of a chunk, of a height that changes along both axes; some of water.
+fn stairs() -> Blocks {
+    let mut w = Blocks::default();
+    for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+        for y in 0..(x + 2 * z) % 11 {
+            w.put(x, y, z, if (x * z) % 3 == 1 { "water" } else { "stone" });
+        }
+    }
+    w
+}
+
+#[test]
+fn a_thinned_column_is_the_one_near_the_middle_of_its_square() {
+    let (mut w, wanted) = three_regions();
+    w.1 = stairs;
+    let cut = crate::ScanStart::Cut(6);
+    let mut models = TestModels::new();
+    models.biomes = Some(HeightBiomes);
+    let mut store = cut_store(&w, &mut models, None, cut);
+    store.keep_runs(usize::MAX);
+    for r in wanted {
+        assert!(store.build_runs(r).unwrap());
+    }
+    let one = store.runs_bytes() / 3;
+    store.set_thin(4);
+    let thin = store.thinned(&[(0, 0)]).unwrap().pop().unwrap();
+    assert_eq!(thin.parts, wanted);
+    let grid = thin.grid.as_ref().unwrap();
+    let mut seen = 0;
+    for r in wanted {
+        let full = store.peek(r).unwrap();
+        let looks_of = |c: &crate::RegionColumns, x, z| {
+            let layers = c.column(x, z).iter();
+            let cells: Vec<_> = layers
+                .map(|l| (l.y, c.palette[l.palette as usize].clone()))
+                .collect();
+            (cells, c.biome(x, z), c.is_missing(x, z))
+        };
+        let (ox, oz) = (r.x as usize * 128, r.z as usize * 128);
+        for (z, x) in (0..128).flat_map(|z| (0..128).map(move |x| (z, x))) {
+            let want = looks_of(&full, 4 * x + 2, 4 * z + 2);
+            assert_eq!(looks_of(&thin.columns, ox + x, oz + z), want);
+            seen += usize::from(!want.0.is_empty());
+            if !want.0.is_empty() {
+                // Heights shrink as the other lengths do; a floor here is at most at y 6.
+                assert!(grid.get((ox + x) as i32, (oz + z) as i32) <= 7.0 / 4.0);
+            }
+        }
+    }
+    assert!(seen > 0);
+
+    // Without room for whole runs, thinned ones give the same columns.
+    let mut other_models = TestModels::new();
+    other_models.biomes = Some(HeightBiomes);
+    let mut small = cut_store(&w, &mut other_models, None, cut);
+    small.set_thin(4);
+    small.keep_runs(one - 1);
+    small.want_runs(&wanted);
+    while let Some(r) = small.next_runs() {
+        assert!(!small.build_runs(r).unwrap());
+    }
+    while let Some(r) = small.next_thin() {
+        small.build_thin(r).unwrap();
+    }
+    assert_eq!(small.runs_lacking(), 0);
+    assert!(small.runs_bytes() < one / 4);
+    let same = small.thinned(&[(0, 0)]).unwrap().pop().unwrap();
+    assert_eq!(same.columns.layers.len(), thin.columns.layers.len());
+    assert_eq!(same.columns.biomes, thin.columns.biomes);
+    assert_eq!(same.grid.unwrap().values(), grid.values());
+    // Another level drops them.
+    small.set_thin(2);
+    assert!(wanted.iter().all(|&r| !small.thin_ready(r)));
 }

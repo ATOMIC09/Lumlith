@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use world::RegionPos;
 
-use crate::scan::RegionColumns;
+use crate::scan::{Layer, PaletteEntry, RegionColumns};
 use crate::table::{Class, Look};
 use crate::{REGION_BLOCKS, REGION_COLUMNS};
 
@@ -77,7 +77,11 @@ pub fn column_height(region: &RegionColumns, looks: &[Arc<Look>], x: usize, z: u
     if region.is_missing(x, z) {
         return NO_HEIGHT;
     }
-    let col = region.column(x, z);
+    layers_height(region.column(x, z), &region.palette, looks)
+}
+
+/// [`column_height`] of the layers of a column of a chunk the world has.
+pub(crate) fn layers_height(col: &[Layer], palette: &[PaletteEntry], looks: &[Arc<Look>]) -> f32 {
     for l in col {
         let look = &looks[l.palette as usize];
         if !look.tilted && look.cover >= 0.5 {
@@ -85,7 +89,7 @@ pub fn column_height(region: &RegionColumns, looks: &[Arc<Look>], x: usize, z: u
         }
     }
     for l in col {
-        if region.palette[l.palette as usize].class == Class::Floor {
+        if palette[l.palette as usize].class == Class::Floor {
             return l.y as f32 + looks[l.palette as usize].top;
         }
     }

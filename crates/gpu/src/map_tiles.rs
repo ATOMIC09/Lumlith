@@ -211,8 +211,8 @@ impl MapPainter {
         self.encode(
             &mut encoder,
             (region, key, tile),
-            &self.params,
-            &self.block_params,
+            (&self.params, &self.block_params),
+            None,
         )?;
         self.run(encoder)?;
         Ok(started.elapsed().as_secs_f64())
@@ -234,7 +234,39 @@ impl MapPainter {
         let mut encoder = device.create_command_encoder(&Default::default());
         for &draw in draws {
             // Each draw has its own parameters: all are written before any of them runs.
-            self.encode(&mut encoder, draw, &uniform(), &uniform())?;
+            self.encode(&mut encoder, draw, (&uniform(), &uniform()), None)?;
+        }
+        self.run(encoder)?;
+        Ok(started.elapsed().as_secs_f64())
+    }
+
+    /// Like [`MapPainter::paint_all`] at one block per pixel, but of each draw only the listed
+    /// parts of the tile, as `[x, y, width, height]` in pixels, are written.
+    pub fn paint_parts(
+        &self,
+        draws: &[(&MapRegion, TileKey, &MapTile, &[[usize; 4]])],
+    ) -> Result<f64, String> {
+        let _busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        let started = Instant::now();
+        let device = &self.gpu.device;
+        let uniform = || {
+            buffer(
+                device,
+                std::mem::size_of::<Params>() as u64,
+                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            )
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        for &(region, key, tile, parts) in draws {
+            if key.level != MapLevel::ONE {
+                return Err("parts are painted at one block per pixel only".to_string());
+            }
+            self.encode(
+                &mut encoder,
+                (region, key, tile),
+                (&uniform(), &uniform()),
+                Some(parts),
+            )?;
         }
         self.run(encoder)?;
         Ok(started.elapsed().as_secs_f64())
@@ -258,8 +290,8 @@ impl MapPainter {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         (region, key, tile): (&MapRegion, TileKey, &MapTile),
-        params_buffer: &wgpu::Buffer,
-        block_buffer: &wgpu::Buffer,
+        (params_buffer, block_buffer): (&wgpu::Buffer, &wgpu::Buffer),
+        parts: Option<&[[usize; 4]]>,
     ) -> Result<(), String> {
         let (n, p) = (key.level.blocks_per_pixel(), key.level.pixels_per_block());
         if key.level.texels() != region.texels {
@@ -352,23 +384,31 @@ impl MapPainter {
                 pass.dispatch_workgroups(groups.0, groups.1, 1);
             }
         }
-        encoder.copy_buffer_to_texture(
-            wgpu::TexelCopyBufferInfo {
-                buffer: &self.out,
-                layout: rows(drawn.0 * 4),
-            },
-            wgpu::TexelCopyTextureInfo {
-                texture: &tile.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: at.0 as u32,
-                    y: at.1 as u32,
-                    z: 0,
+        // All that was drawn, or the parts asked for (of an image as large as the tile).
+        let whole = [[at.0, at.1, copied.0, copied.1]];
+        for &[x, y, width, height] in parts.unwrap_or(&whole) {
+            let from = parts.map_or(0, |_| (y * TILE_PIXELS + x) * 4);
+            encoder.copy_buffer_to_texture(
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &self.out,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: from as u64,
+                        ..rows(drawn.0 * 4)
+                    },
                 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            extent(copied.0, copied.1),
-        );
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tile.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: x as u32,
+                        y: y as u32,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                extent(width, height),
+            );
+        }
         Ok(())
     }
 

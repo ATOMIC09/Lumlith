@@ -510,3 +510,37 @@ fn tiles_after_a_new_light_are_those_of_a_new_map() {
         }
     }
 }
+
+#[test]
+fn a_drag_zoomed_out_is_a_draft_and_the_release_is_exact() {
+    let _guard = gpu::test_lock();
+    let (Some(setup), Some(gpu)) = (Setup::new(), device()) else {
+        return;
+    };
+    for view in [four(2, 1), four(4, 1)] {
+        let expected = new_tiles(&setup, &gpu, &view, Some(63));
+        with_map_tiles(
+            &setup.opened,
+            &setup.packs,
+            &setup.tints,
+            &gpu,
+            &setup.settings(),
+            |tiles| {
+                finish(tiles, &view);
+                tiles.set_dragging(true);
+                tiles.keep_runs(Some(1 << 30));
+                while tiles.step(&view, ALL).unwrap().runs_lacking > 0 {}
+                tiles.set_cut(Some(63));
+                let step = tiles.step(&view, ALL).unwrap();
+                assert_eq!((step.painted.len(), step.undrawn, step.missing), (4, 0, 4));
+                assert!(matches!(tiles.tile(view[0]), Tile::Partly(_)));
+                // Nothing new to show: nothing is painted again.
+                assert!(tiles.step(&view, ALL).unwrap().painted.is_empty());
+                tiles.set_dragging(false);
+                finish(tiles, &view);
+                assert!(joined(tiles, &view) == expected);
+            },
+        )
+        .unwrap();
+    }
+}
