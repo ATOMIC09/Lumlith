@@ -170,13 +170,15 @@ fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(),
     let mut losses = Losses::default();
     let mut waiting = Waiting::default();
     let mut lost_before = false;
+    // Asked only when no window can be made without it, to keep its driver out otherwise.
+    let mut opengl = false;
     loop {
         let window = slot.lock().ok().and_then(|carried| {
             let old = carried.as_ref()?.old.as_ref()?;
             old.window
         });
         let card = Arc::new(Card::default());
-        let native = native_options(adapter, scripted, window, &card);
+        let native = native_options(adapter, opengl, scripted, window, &card);
         let (theirs, watched) = (Arc::clone(slot), Arc::clone(&card));
         let ran = catch_unwind(AssertUnwindSafe(|| {
             eframe::run_native(
@@ -185,6 +187,13 @@ fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(),
                 Box::new(move |cc| Ok(Box::new(app::App::new(cc, theirs, watched)?))),
             )
         }));
+        if !opengl && matches!(ran, Ok(Err(eframe::Error::Wgpu(_)))) {
+            opengl = true;
+            card.release();
+            continue;
+        }
+        // The next window starts without it again.
+        opengl = false;
         // A window that ends for the loss of its device leaves the slot filled.
         let left = slot.lock().is_ok_and(|carried| carried.is_some());
         match ran {
@@ -218,9 +227,10 @@ fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(),
     }
 }
 
-/// How a window and its device are made: the same way each time.
+/// How a window and its device are made: the same way each time, with or without OpenGL.
 fn native_options(
     adapter: Option<&str>,
+    opengl: bool,
     scripted: bool,
     window: Option<Geometry>,
     card: &Arc<Card>,
@@ -254,6 +264,12 @@ fn native_options(
 
     let adapter = adapter.map(str::to_string);
     let mut setup = WgpuSetupCreateNew::without_display_handle();
+    if !opengl {
+        setup
+            .instance_descriptor
+            .backends
+            .remove(eframe::wgpu::Backends::GL);
+    }
     setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
         gpu::choose_from(adapters, adapter.as_deref(), surface)
     }));

@@ -45,7 +45,7 @@ pub use session::{PathBatch, PathSession, WINDOW_TARGET_SECONDS};
 pub use view_image::{Refined, SharedImage, ViewImage};
 pub use wait::{wait, wait_mapped};
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 
 /// The smoke test shader.
 const SMOKE_WGSL: &str = include_str!("shaders/smoke.wgsl");
@@ -111,15 +111,42 @@ fn candidate(adapter: &wgpu::Adapter) -> Candidate {
     }
 }
 
-/// All adapters on all backends.
-pub fn list_adapters() -> Vec<wgpu::Adapter> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+// The instances live as long as the process and are never dropped: loading and unloading the
+// drivers' libraries again and again can crash when a driver's own thread still runs.
+
+/// Asks Vulkan, DirectX 12 and Metal.
+static MAIN: LazyLock<wgpu::Instance> = LazyLock::new(|| instance(wgpu::Backends::PRIMARY));
+/// Asks OpenGL. It is apart so that its driver is loaded only when it is asked.
+static OPENGL: LazyLock<wgpu::Instance> = LazyLock::new(|| instance(wgpu::Backends::GL));
+
+/// An instance for `backends`.
+fn instance(backends: wgpu::Backends) -> wgpu::Instance {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = backends;
+    wgpu::Instance::new(descriptor)
+}
+
+/// The adapters of one instance.
+fn adapters_of(instance: &wgpu::Instance) -> Vec<wgpu::Adapter> {
     pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
 }
 
-/// Chooses an adapter by the rule of [`pick`], with a clear error when none fits.
+/// All adapters on all backends.
+pub fn list_adapters() -> Vec<wgpu::Adapter> {
+    let mut adapters = adapters_of(&MAIN);
+    adapters.extend(adapters_of(&OPENGL));
+    adapters
+}
+
+/// Chooses an adapter by the rule of [`pick`], with a clear error when none fits. OpenGL is asked
+/// only when no other API has an adapter that fits.
 pub fn choose_adapter(name: Option<&str>) -> Result<wgpu::Adapter, String> {
-    choose_from(&list_adapters(), name, None)
+    let mut adapters = adapters_of(&MAIN);
+    if let Ok(adapter) = choose_from(&adapters, name, None) {
+        return Ok(adapter);
+    }
+    adapters.extend(adapters_of(&OPENGL));
+    choose_from(&adapters, name, None)
 }
 
 /// Like [`choose_adapter`] on the given adapters; with a surface, only one that can present to it.
