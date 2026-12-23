@@ -1,5 +1,6 @@
 //! The isometric view as tiles for a view that moves: regions are loaded by threads of their own,
-//! and the tiles are drawn in short steps, first a quick picture, then path samples.
+//! and the tiles are drawn in short steps, first a quick picture of one ray per pixel, then path
+//! samples, or without them the quick picture of more rays.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -44,7 +45,7 @@ pub struct IsoSettings {
     pub yaw: f64,
     /// The light, which holds the time of day.
     pub light: trace::PathSettings,
-    /// The samples of a finished tile; 0 draws the quick picture only.
+    /// The samples of a finished tile; 0 draws quick pictures only.
     pub samples: u32,
     /// Where region files are kept; `None` for no cache.
     pub cache_dir: Option<PathBuf>,
@@ -59,7 +60,7 @@ pub struct IsoSettings {
 pub enum IsoTile {
     /// Nothing is drawn, or the tile was never wanted or was dropped.
     Waiting,
-    /// The quick picture.
+    /// The quick picture, not yet the finished one.
     Quick(gpu::SharedImage),
     /// Path samples so far; in the middle of a pass some rows have more.
     Sampled(gpu::SharedImage, u32),
@@ -90,7 +91,7 @@ pub struct IsoStats {
     /// Regions put on the card, and taken off it.
     pub added: u64,
     pub removed: u64,
-    /// Tiles drawn with the quick picture.
+    /// Tiles drawn with their first quick picture.
     pub quick: u64,
     /// Batches of path samples.
     pub batches: u64,
@@ -160,6 +161,8 @@ pub struct IsoTiles {
     plane: IsoPlane,
     light: trace::PathSettings,
     samples: u32,
+    /// The rays per pixel of a finished tile without samples.
+    rays: u32,
     budget: u64,
     heights: (i32, i32),
     /// The regions the world has.
@@ -214,6 +217,7 @@ pub fn with_iso_tiles<R>(
             plane: IsoPlane::new(settings.yaw),
             light: settings.light,
             samples: settings.samples,
+            rays: gpu::QUICK_RAYS,
             budget: settings.budget,
             heights,
             existing,
@@ -265,7 +269,14 @@ impl IsoTiles {
         self.entries.clear();
     }
 
-    /// Changes the samples of a finished tile, 0 for the quick picture only; the tiles are
+    /// Changes the rays per pixel of a finished tile without samples, 1 to 256 (it starts at
+    /// [`gpu::QUICK_RAYS`]); the tiles are dropped, the regions stay.
+    pub fn set_rays(&mut self, rays: u32) {
+        self.rays = rays.clamp(1, 256);
+        self.entries.clear();
+    }
+
+    /// Changes the samples of a finished tile, 0 for quick pictures only; the tiles are
     /// dropped, the regions stay.
     pub fn set_samples(&mut self, samples: u32) {
         self.samples = samples;

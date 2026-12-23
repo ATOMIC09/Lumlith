@@ -39,6 +39,8 @@ pub struct Request {
     pub samples: u32,
     /// Quick light instead of albedo or samples.
     pub quick: bool,
+    /// The rays per pixel of quick light.
+    pub rays: u32,
     /// The time of day in ticks.
     pub time: f64,
     pub margin: i32,
@@ -292,7 +294,11 @@ pub fn run(
             quick = quick.min(image.draw_quick(&scene, &params, &path)?);
         }
         writeln!(text, "draw_quick_ms {:.2}", quick * 1000.0).unwrap();
-        gpu::render_quick(&scene, &params, &path)?
+        let started = Instant::now();
+        let rgb = gpu::render_quick_rays(&scene, &params, &path, request.rays)?;
+        let took = started.elapsed().as_secs_f64() * 1000.0;
+        writeln!(text, "rays {}  time_ms {took:.2}", request.rays).unwrap();
+        rgb
     } else if request.samples == 0 {
         gpu::render_albedo(&scene, &params)?.rgb
     } else {

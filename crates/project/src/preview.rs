@@ -1,6 +1,8 @@
 //! A scene held on the GPU and drawn into a texture, for a window that shows it while the view
 //! changes.
 
+use std::time::Instant;
+
 use bedrock::tints::BiomeTints;
 use trace::PathSettings;
 use world::Dimension;
@@ -8,9 +10,12 @@ use world::Dimension;
 use crate::queue_files::thumbnail;
 use crate::{Error, JobState, LoadedScene, OpenWorld, Packs, Picture, SceneBox, SceneFile};
 
-/// The pixels of the first batch that measures the speed: a whole image of an ordinary window,
-/// and short enough for the driver where the image is larger.
-const MEASURED_PIXELS: u32 = 1 << 20;
+/// The least seconds of one round that measures the speed of path tracing.
+const ROUND_SECONDS: f64 = 0.05;
+/// The most seconds the measurement takes.
+const MEASURING_SECONDS: f64 = 0.4;
+/// Two rounds in a row whose speeds are this near, as a share, end the measurement.
+const AGREEMENT: f64 = 0.1;
 
 /// The box of a scene file on the GPU, with the image and the path samples of its present view.
 pub struct Preview {
@@ -164,6 +169,15 @@ impl Preview {
             .map_err(Error::Other)
     }
 
+    /// Takes one short step from the quick picture towards the mean of [`gpu::QUICK_RAYS`] rays
+    /// per pixel; the image changes only where the answer says it is shown.
+    pub fn refine(&mut self) -> Result<gpu::Refined, Error> {
+        let view = &mut self.view;
+        view.image
+            .refine_quick(&self.scene, &view.camera, &view.path, gpu::QUICK_RAYS)
+            .map_err(Error::Other)
+    }
+
     /// Adds one batch of samples that takes about `target_seconds`, never past `until` samples per
     /// pixel; `false` when every pixel already has `until`.
     pub fn add(&mut self, target_seconds: f64, until: u32) -> Result<bool, Error> {
@@ -171,50 +185,67 @@ impl Preview {
         Ok(batch.map_err(Error::Other)?.is_some())
     }
 
-    /// Times about `seconds` of path samples of the present view and throws them away; gives
-    /// the samples of a pixel per second, `None` when no batch ran. Neither the image nor the
-    /// next samples change.
-    pub fn measure(&mut self, seconds: f64) -> Result<Option<f64>, Error> {
+    /// Times path samples of the present view and throws them away; gives the samples of a pixel
+    /// per second. Neither the image nor the next samples change. `None` when `stop`, asked
+    /// between two short batches, says to give up.
+    ///
+    /// A graphics card that rested is slow for some tenths of a second, so the speed is taken
+    /// from rounds of short batches until two in a row agree; if none do, from the fastest one,
+    /// as whatever else uses the card only slows a round down.
+    pub fn measure(&mut self, stop: impl Fn() -> bool) -> Result<Option<f64>, Error> {
         let view = &mut self.view;
         let [width, height] = view.image.size();
-        // Few large batches: each submission costs a few milliseconds whatever it holds, which
-        // the small batches that [`Preview::add`] starts with would mostly measure.
-        let mut rows = (MEASURED_PIXELS / width.max(1)).clamp(1, height);
-        let mut samples = 1;
-        let (mut spent, mut last) = (0.0, 0.0);
-        // The first batch also wakes a resting card: it counts only when no other one ran.
-        let (mut first, mut counted, mut done) = (None, 0.0, 0.0);
-        // Another batch only when one twice as long as the last still fits.
-        while spent + 2.0 * last < seconds {
-            let batch = view.session.add(rows, samples).map_err(Error::Other)?;
-            last = batch.seconds;
-            spent += last;
-            let traced = f64::from(width)
-                * f64::from(batch.rows.end - batch.rows.start)
-                * f64::from(batch.samples.end - batch.samples.start);
-            if first.is_none() {
-                first = Some(traced / last);
-            } else {
-                counted += last;
-                done += traced;
-            }
-            if 4.0 * last < seconds {
-                if rows < height {
-                    rows = rows.saturating_mul(2).min(height);
-                } else if view.session.next_row() == 0 {
-                    // Only between passes may the samples of one change.
-                    samples *= 2;
+        // The batches are sized here, each from the one before: the session's own sizing keeps
+        // the cost of the slowest batch for a whole pass, which a waking card would set.
+        let (mut rows, mut samples) = (64.min(height), 1);
+        let began = Instant::now();
+        let (mut rate, mut last) = (None, None::<f64>);
+        let mut over = false;
+        while !over {
+            let round = Instant::now();
+            let mut traced = 0.0;
+            // A round ends with a whole pass where it can, as rows differ in cost.
+            loop {
+                if stop() {
+                    over = true;
+                    rate = None;
+                    break;
+                }
+                let batch = view.session.add(rows, samples).map_err(Error::Other)?;
+                let done = f64::from(batch.rows.end - batch.rows.start) * f64::from(samples);
+                traced += f64::from(width) * done;
+                // The rows of one sample that fit in a batch; no more than twice the last
+                // one's, as rows differ in cost.
+                let fit = done * gpu::WINDOW_TARGET_SECONDS / batch.seconds.max(1e-6);
+                let fit = fit.min(2.0 * done);
+                rows = ((fit / f64::from(samples)) as u32).clamp(8.min(height), height);
+                // Only between passes may the samples of one change.
+                if view.session.next_row() == 0 {
+                    samples = ((fit / f64::from(height)) as u32).max(1);
+                    rows = ((fit / f64::from(samples)) as u32).clamp(8.min(height), height);
+                }
+                over = began.elapsed().as_secs_f64() >= MEASURING_SECONDS;
+                let long_enough = round.elapsed().as_secs_f64() >= ROUND_SECONDS;
+                if over || (long_enough && view.session.next_row() == 0) {
+                    let now = traced / round.elapsed().as_secs_f64();
+                    match last {
+                        Some(last) if (now - last).abs() <= AGREEMENT * now.max(last) => {
+                            rate = Some((now + last) / 2.0);
+                            over = true;
+                        }
+                        // A round cut off at once says less than the whole one before.
+                        Some(_) if !long_enough => {}
+                        _ => rate = Some(rate.map_or(now, |fastest: f64| fastest.max(now))),
+                    }
+                    last = Some(now);
+                    break;
                 }
             }
         }
         view.session
             .reset(&view.camera, &view.path, view.seed)
             .map_err(Error::Other)?;
-        Ok(if counted > 0.0 {
-            Some(done / counted)
-        } else {
-            first
-        })
+        Ok(rate)
     }
 
     /// Draws the samples so far into the image; returns the seconds taken. Pixels without a sample
@@ -316,11 +347,75 @@ mod tests {
         let mut measured = load();
         measured.draw_quick().unwrap();
         let quick = measured.image().read().unwrap();
-        let rate = measured.measure(0.05).unwrap().unwrap();
+        assert!(measured.measure(|| true).unwrap().is_none());
+        let rate = measured.measure(|| false).unwrap().unwrap();
         assert!(rate > 0.0);
         assert_eq!(measured.samples(), 0);
         assert!(measured.image().read().unwrap() == quick);
         assert!(sampled(&mut measured) == fresh);
+    }
+
+    /// Prints how far the town's quick picture of 1, 4 and 16 rays per pixel is from one of 256
+    /// (needs `CHUNKRAY_PACKS`, `CHUNKRAY_DATA` and a graphics card):
+    /// `cargo test --release -p project --lib smooth -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement"]
+    fn print_the_smoothness_of_the_preview() {
+        let (Some(packs), Some(data)) = (
+            std::env::var_os("CHUNKRAY_PACKS"),
+            std::env::var_os("CHUNKRAY_DATA"),
+        ) else {
+            eprintln!("CHUNKRAY_PACKS or CHUNKRAY_DATA is not set; skipping");
+            return;
+        };
+        let gpu = gpu::Gpu::open(None).unwrap();
+        let folders = Folders {
+            packs_dir: Some(PathBuf::from(packs)),
+            ..Folders::default()
+        };
+        let packs = folders.open_packs().unwrap();
+        let tints = packs.load_tints().unwrap();
+        let town = PathBuf::from(data).join("big-town");
+        let opened = folders.open_world(town.to_str().unwrap()).unwrap();
+        let bounds = SceneBox {
+            min: [-117, 25, -58],
+            max: [84, 90, 143],
+        };
+        let mut scene = SceneFile::for_box(String::new(), Dimension::Overworld, bounds);
+        scene.camera.eye = [189.4, 261.4, 248.4];
+        scene.camera.yaw = 135.0;
+        scene.camera.pitch = 35.0;
+        let state = JobState::default();
+        let loaded = Preview::load(&opened, &packs, &tints, &scene, &gpu, &state);
+        let mut preview = loaded.unwrap().unwrap();
+        preview.set_view(&scene, [1280, 720]).unwrap();
+        let mut picture = |rays| {
+            preview.draw_quick().unwrap();
+            let view = &mut preview.view;
+            // One ray is the quick draw itself.
+            let mut done = 1;
+            while done < rays {
+                done = view
+                    .image
+                    .refine_quick(&preview.scene, &view.camera, &view.path, rays)
+                    .unwrap()
+                    .rays;
+            }
+            view.image.read().unwrap()
+        };
+        let reference = picture(256);
+        for rays in [1, 4, 16] {
+            let got = picture(rays);
+            let off: u64 = got
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(reference.as_chunks::<4>().0)
+                .flat_map(|(a, b)| (0..3).map(move |c| u64::from(a[c].abs_diff(b[c]))))
+                .sum();
+            let mean = off as f64 / (1280.0 * 720.0 * 3.0);
+            println!("preview {rays} rays: mean difference to 256 rays {mean:.3}");
+        }
     }
 
     #[test]

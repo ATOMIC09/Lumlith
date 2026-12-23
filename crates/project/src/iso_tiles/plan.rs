@@ -105,7 +105,7 @@ impl IsoTiles {
             let phase = match e.state {
                 State::Waiting => 0,
                 // It cannot start yet, so its regions can wait.
-                State::Shown if e.session.is_none() && !room => 3,
+                State::Shown if self.samples > 0 && e.session.is_none() && !room => 3,
                 _ if e.samples < FIRST_SAMPLES => 1,
                 _ => 2,
             };

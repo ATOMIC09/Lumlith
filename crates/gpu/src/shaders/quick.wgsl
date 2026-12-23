@@ -1,11 +1,16 @@
-// Quick light: one ray per pixel centre, followed through see-through surfaces as `shoot` in
+// Quick light: rays through fixed places of each pixel (the centre when there is only one), followed through see-through surfaces as `shoot` in
 // `albedo.wgsl` does, each surface lit without chance: the sun by one shadow ray to its centre, the
 // sky as an ambient that depends on the way the face looks, and lamps showing their own glow. Where
 // the sky is dark, the ambient stays at a moonlight and the lamps near a surface light it, without
 // shadows. The walk is in `walk.wgsl` and the camera and light in `light.wgsl`, placed before this
 // file with a scene file, which also says where the lamps are.
 
+// The sum of the linear light of the sub-pictures of each pixel, three values per pixel.
 @group(0) @binding(7) var<storage, read_write> linear: array<f32>;
+// Where in its pixel each sub-picture of this dispatch sends its rays (`quick.rs`). The dispatch
+// adds the sub-pictures `light.s0` to `light.s1`, at most 16, to the sum, which starts anew at 0,
+// for the rows from `light.row0` on.
+@group(0) @binding(8) var<uniform> places: array<vec4<f32>, 16>;
 
 // The sky's light by day on a face that looks up, to the side and down, as the factor on its albedo.
 // An open upward face gets 0.25 from the sky in the path tracer (`SKY_IRRADIANCE`); faces also get
@@ -159,7 +164,8 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
 }
 
 @compute @workgroup_size(8, 8)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let gid = vec2<u32>(id.x, id.y + light.row0);
     if gid.x >= cam.size.x || gid.y >= cam.size.y {
         return;
     }
@@ -168,10 +174,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         init_aim();
     }
     g_want_linear = true;
-    let ray = camera_ray(f32(gid.x) + 0.5, f32(gid.y) + 0.5);
-    let c = quick_light(ray[0], ray[1]);
     let i = (gid.y * cam.size.x + gid.x) * 3u;
-    linear[i] = c.x;
-    linear[i + 1u] = c.y;
-    linear[i + 2u] = c.z;
+    var sum = vec3<f32>(0.0);
+    if light.s0 != 0u {
+        sum = vec3<f32>(linear[i], linear[i + 1u], linear[i + 2u]);
+    }
+    // Ends: `k` counts up to `light.s1 - light.s0`, fixed for the dispatch.
+    for (var k = 0u; k < light.s1 - light.s0; k++) {
+        let at = vec2<f32>(gid) + places[k].xy;
+        let ray = camera_ray(at.x, at.y);
+        sum += quick_light(ray[0], ray[1]);
+    }
+    linear[i] = sum.x;
+    linear[i + 1u] = sum.y;
+    linear[i + 2u] = sum.z;
 }

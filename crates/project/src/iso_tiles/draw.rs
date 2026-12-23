@@ -1,4 +1,5 @@
-//! Drawing: the next tile's quick picture or batch of samples, and far tiles from their parts.
+//! Drawing: the next tile's quick picture, step of refining or batch of samples, and far tiles from
+//! their parts.
 
 use std::collections::HashSet;
 
@@ -7,7 +8,7 @@ use map::{TILE_PIXELS, TileKey};
 use super::{FIRST_SAMPLES, IsoTiles, Need, SUM_BYTES, State, iso_tile_seed};
 use crate::Error;
 
-/// The quick picture of a tile: the one place to change for a better one.
+/// The first picture of a tile, one ray per pixel.
 fn draw_quick(
     image: &mut gpu::ViewImage,
     scene: &gpu::RegionScene,
@@ -22,7 +23,7 @@ fn draw_quick(
 
 impl IsoTiles {
     /// The tile to draw next: the first of the earliest phase that has all its regions. No tile
-    /// is sampled while another one lacks its quick picture.
+    /// is sampled or refined while another one lacks its first picture.
     pub(super) fn pick(&self, needs: &[Need]) -> Option<usize> {
         let open = |n: &Need| self.is_open(n.key);
         let phase_now = |n: &Need| match self.entries.get(&n.key) {
@@ -41,7 +42,7 @@ impl IsoTiles {
                     .entries
                     .get(&n.key)
                     .is_some_and(|e| e.session.is_some());
-                waiting || started || room
+                waiting || started || room || self.samples == 0
             })
             .filter(|(_, n)| n.all.iter().all(|&r| self.scene.holds(r)))
             .min_by_key(|(i, n)| (phase_now(n), *i))
@@ -55,7 +56,7 @@ impl IsoTiles {
             || self.entries.values().all(|e| e.session.is_none())
     }
 
-    /// The quick picture of a tile, or one batch of its samples.
+    /// The first picture of a tile, one step of refining it, or one batch of its samples.
     pub(super) fn draw(&mut self, need: &Need, stale: &mut HashSet<TileKey>) -> Result<(), Error> {
         let key = need.key;
         // Rays see the tile's regions only, counted from a corner of their own, and start at
@@ -76,7 +77,8 @@ impl IsoTiles {
         let camera = self.plane.tile_camera(key, f64::from(top));
         let camera = gpu::CameraParams::on_plane(&camera, self.scene.scene.corner(), top)
             .map_err(Error::Other)?;
-        let (light, samples, scene) = (self.light, self.samples, &self.scene.scene);
+        let (light, samples, rays) = (self.light, self.samples, self.rays);
+        let scene = &self.scene.scene;
         let Some(e) = self.entries.get_mut(&key) else {
             return Ok(());
         };
@@ -85,13 +87,32 @@ impl IsoTiles {
             let mut image = gpu::ViewImage::new(scene, [side; 2]).map_err(Error::Other)?;
             draw_quick(&mut image, scene, &camera, &light).map_err(Error::Other)?;
             e.image = Some(image);
-            e.state = if samples == 0 {
+            e.state = if samples == 0 && rays <= 1 {
                 State::Finished
             } else {
                 State::Shown
             };
             e.changed = true;
             self.stats.quick += 1;
+        } else if samples == 0 {
+            let image = match &mut e.image {
+                Some(image) => image,
+                // A part of a far tile gave its image up: it needs a picture again at once.
+                none => {
+                    let side = TILE_PIXELS as u32;
+                    let mut image = gpu::ViewImage::new(scene, [side; 2]).map_err(Error::Other)?;
+                    draw_quick(&mut image, scene, &camera, &light).map_err(Error::Other)?;
+                    none.insert(image)
+                }
+            };
+            let step = image
+                .refine_quick(scene, &camera, &light, rays)
+                .map_err(Error::Other)?;
+            if step.rays >= rays {
+                image.release_quick();
+                e.state = State::Finished;
+            }
+            e.changed |= step.shown;
         } else {
             let session = match &mut e.session {
                 Some(session) => session,

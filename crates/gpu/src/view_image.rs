@@ -5,9 +5,34 @@ use std::time::Instant;
 
 use crate::albedo::{bind_group, limit_error};
 use crate::camera::CameraParams;
-use crate::quick::QuickBuffers;
+use crate::quick::{PER_DISPATCH, Part, QuickBuffers, check_rays};
 use crate::scene::{Traceable, private};
 use crate::session::PathSession;
+
+/// The graphics time one step of refining a quick picture aims at.
+const REFINE_SECONDS: f64 = 0.008;
+
+/// The rays per pixel after which a refining quick picture is shown before it has all.
+const SHOWN_FIRST: u32 = 4;
+
+/// What one [`ViewImage::refine_quick`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refined {
+    /// The rays every pixel of the sum has.
+    pub rays: u32,
+    /// The texture now shows the mean of `rays` rays.
+    pub shown: bool,
+}
+
+/// How far the refining of a quick picture is.
+#[derive(Clone, Copy, Default)]
+struct Refining {
+    /// The sub-pictures every row has.
+    done: u32,
+    /// The first row the sub-picture in progress lacks, and its band of rows; 0 between them.
+    row: u32,
+    band: u32,
+}
 
 /// The shader that writes the texture.
 const VIEW_WGSL: &str = include_str!("shaders/view.wgsl");
@@ -89,6 +114,9 @@ pub struct ViewImage {
     tone: Option<trace::Tone>,
     /// The light and the linear picture of quick light, made at its first draw.
     quick: Option<QuickBuffers>,
+    refining: Refining,
+    /// The seconds one ray per pixel of the whole image last took, as far as known.
+    ray_seconds: f64,
 }
 
 fn entry(binding: u32, resource: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> {
@@ -198,6 +226,8 @@ impl ViewImage {
             steps,
             tone: None,
             quick: None,
+            refining: Refining::default(),
+            ray_seconds: 0.0,
             device,
         };
         // The new pixel words are zero, so this draws opaque black.
@@ -342,7 +372,14 @@ impl ViewImage {
         };
         let bound = scene.bound();
         let pipeline = scene.quick_pipeline()?;
-        quick.write_light(&self.queue, path, bound.aims)?;
+        let part = Part {
+            subs: 0..1,
+            of: 1,
+            rows: 0..self.size[1],
+        };
+        // The sum is this picture now: refining starts over.
+        self.refining = Refining::default();
+        quick.write_light(&self.queue, path, bound.aims, &part)?;
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
         self.write_steps(path.tone);
@@ -353,7 +390,95 @@ impl ViewImage {
         dispatch(&mut encoder, pipeline, &group, self.size);
         self.finish_sums(&mut encoder, &quick.linear, self.size[1]);
         self.quick = Some(quick);
-        submit_and_wait(&self.device, &self.queue, encoder)
+        let seconds = submit_and_wait(&self.device, &self.queue, encoder)?;
+        self.ray_seconds = seconds;
+        Ok(seconds)
+    }
+
+    /// Takes one short step from the picture of [`ViewImage::draw_quick`] towards the mean of
+    /// `rays` rays per pixel, and waits for it. The texture changes only when every pixel has 4
+    /// rays and when it has all `rays`; then it is what [`crate::render_quick_rays`] draws. The
+    /// scene, camera and light must be those of the last quick draw.
+    pub fn refine_quick(
+        &mut self,
+        scene: &impl Traceable,
+        camera: &CameraParams,
+        path: &trace::PathSettings,
+        rays: u32,
+    ) -> Result<Refined, String> {
+        self.check_size("camera", camera.size)?;
+        check_rays(rays)?;
+        let mut at = self.refining;
+        if at.done >= rays {
+            return Ok(Refined {
+                rays: at.done,
+                shown: false,
+            });
+        }
+        let quick = match self.quick.take() {
+            Some(quick) => quick,
+            None => {
+                // The sum went with the buffers.
+                at = Refining::default();
+                QuickBuffers::new(&self.device, self.size)?
+            }
+        };
+        let [width, height] = self.size;
+        let next = if at.done < SHOWN_FIRST {
+            SHOWN_FIRST.min(rays)
+        } else {
+            rays
+        };
+        // Several sub-pictures at once where they are cheap, a band of rows where one is dear.
+        let fits = REFINE_SECONDS / self.ray_seconds.max(1e-6);
+        let count = (fits as u32).clamp(1, (next - at.done).min(PER_DISPATCH));
+        if at.row == 0 {
+            at.band = if fits < 1.0 {
+                ((f64::from(height) * fits) as u32)
+                    .next_multiple_of(8)
+                    .max(8)
+            } else {
+                height
+            };
+        }
+        // Between the bands of a sub-picture, only it is added.
+        let count = if at.band < height { 1 } else { count };
+        let part = Part {
+            subs: at.done..at.done + count,
+            of: rays,
+            rows: at.row..at.row.saturating_add(at.band).min(height),
+        };
+        let bound = scene.bound();
+        let pipeline = scene.quick_pipeline()?;
+        quick.write_light(&self.queue, path, bound.aims, &part)?;
+        self.queue
+            .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
+        let group = quick.bind_group(&bound, pipeline, &self.camera);
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let rows = part.rows.end - part.rows.start;
+        dispatch(&mut encoder, pipeline, &group, [width, rows]);
+        let mut shown = false;
+        if part.rows.end == height {
+            at.done = part.subs.end;
+            at.row = 0;
+            shown = at.done == next;
+        } else {
+            at.row = part.rows.end;
+        }
+        if shown {
+            self.write_steps(path.tone);
+            let factor = trace::sample_scale(path.exposure.exp2(), at.done);
+            self.write_params(height, 0, [factor; 2]);
+            self.finish_sums(&mut encoder, &quick.linear, height);
+        }
+        self.quick = Some(quick);
+        let seconds = submit_and_wait(&self.device, &self.queue, encoder)?;
+        self.ray_seconds = seconds * f64::from(height) / f64::from(rows) / f64::from(count);
+        self.refining = at;
+        Ok(Refined {
+            rays: at.done,
+            shown,
+        })
     }
 
     /// Frees the buffers of quick light, for an image that keeps its picture; the next quick draw

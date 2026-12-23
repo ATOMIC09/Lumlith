@@ -27,13 +27,13 @@ pub use path::{
     PathSums, render_path, render_path_batched, render_path_paced, render_path_watched,
 };
 pub use pick::{PickPass, Picked};
-pub use quick::render_quick;
+pub use quick::{QUICK_RAYS, render_quick, render_quick_rays, render_quick_stepped};
 pub use region_atlas::Image;
 pub use region_data::PreparedRegion;
 pub use regions::{RegionScene, RegionStats};
 pub use scene::Traceable;
 pub use session::{PathBatch, PathSession, WINDOW_TARGET_SECONDS};
-pub use view_image::{SharedImage, ViewImage};
+pub use view_image::{Refined, SharedImage, ViewImage};
 
 use std::sync::{Mutex, MutexGuard};
 

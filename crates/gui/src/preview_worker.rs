@@ -15,10 +15,8 @@ use crate::script;
 
 /// The samples every pixel has before the path traced picture takes the quick light's place.
 const SAMPLES_TO_SHOW: u32 = 4;
-/// How long a view without path tracing rests before the speed of path tracing is measured.
-const BEFORE_MEASURING: Duration = Duration::from_millis(500);
-/// The most seconds of samples the measurement takes.
-const MEASURING: f64 = 0.1;
+/// How long a view without path tracing rests before its picture gets more rays per pixel.
+const BEFORE_REFINING: Duration = Duration::from_millis(150);
 
 /// What the window wants to see.
 #[derive(Clone, Debug, PartialEq)]
@@ -118,19 +116,38 @@ enum Next {
     Pick(u64, [u32; 2]),
     /// More samples for the order in hand.
     More,
-    /// The view has rested: the speed of path tracing is to be measured.
+    /// Work a view without path tracing gets once it rests.
+    Rest(Rest),
+}
+
+/// The work a view without path tracing gets once it rests.
+#[derive(Clone, Copy)]
+enum Rest {
+    /// A step towards the picture of all rays.
+    Refine,
+    /// The speed of path tracing is to be measured.
     Measure,
 }
 
 impl Shared {
+    /// True when something else is asked for, so that work for a resting view is to stop.
+    fn interrupted(&self) -> bool {
+        let request = self.request.lock().unwrap_or_else(PoisonError::into_inner);
+        request.next.is_some()
+            || request.pick.is_some()
+            || !request.snapshots.is_empty()
+            || request.stop
+            || request.resting
+    }
+
     fn change(&self, change: impl FnOnce(&mut Request)) {
         change(&mut self.request.lock().unwrap_or_else(PoisonError::into_inner));
         self.changed.notify_all();
     }
 
-    /// Sleeps until there is something to do; `busy` says whether samples are lacking, `measure`
-    /// when the speed is to be measured if nothing else comes first.
-    fn next(&self, busy: bool, measure: Option<Instant>) -> Next {
+    /// Sleeps until there is something to do; `busy` says whether samples are lacking, `later`
+    /// what a resting view gets when, if nothing else comes first.
+    fn next(&self, busy: bool, later: Option<(Instant, Rest)>) -> Next {
         let mut request = self.request.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             // Before all else: they ask for the picture as it is now.
@@ -150,10 +167,10 @@ impl Shared {
             if busy && !request.resting {
                 return Next::More;
             }
-            if let Some(at) = measure.filter(|_| !request.resting) {
+            if let Some((at, rest)) = later.filter(|_| !request.resting) {
                 let left = at.saturating_duration_since(Instant::now());
                 if left.is_zero() {
-                    return Next::Measure;
+                    return Next::Rest(rest);
                 }
                 let (woken, _) = self
                     .changed
@@ -263,6 +280,32 @@ struct Drawer {
     timed: (f64, u32),
     /// The view whose speed was measured last.
     measured: Option<ViewOf>,
+    /// The view whose quick light the image holds, when it was drawn without path tracing.
+    quick_of: Option<QuickOf>,
+    /// That quick light has all its rays.
+    refined: bool,
+}
+
+/// What a quick light picture shows; a request that differs in nothing of this keeps it.
+#[derive(PartialEq)]
+struct QuickOf {
+    /// The box's job, by its address.
+    job: *const JobState,
+    /// The scene, but for the samples, which quick light does not read.
+    scene: SceneFile,
+    size: [u32; 2],
+}
+
+impl QuickOf {
+    fn new(order: &Order) -> QuickOf {
+        let mut scene = order.want.scene.clone();
+        scene.render.samples = 1;
+        QuickOf {
+            job: Arc::as_ptr(&order.job),
+            scene,
+            size: order.want.size,
+        }
+    }
 }
 
 /// What the measured speed belongs to: the box's job, the camera, the sun and the size.
@@ -282,6 +325,7 @@ impl Drawer {
             // Dropped before the new box loads: it may hold a gigabyte of graphics memory.
             self.preview = None;
             self.sent = None;
+            self.quick_of = None;
             self.preview = Preview::load(
                 &world.open,
                 &packs.packs,
@@ -322,11 +366,17 @@ impl Drawer {
     }
 
     /// Measures the speed for the order's view; the samples it takes are not shown.
-    fn measure(&mut self, order: &Order) -> Result<Option<Message>, String> {
+    fn measure(&mut self, order: &Order, shared: &Shared) -> Result<Option<Message>, String> {
         let Some(preview) = &mut self.preview else {
             return Ok(None);
         };
-        let rate = preview.measure(MEASURING).map_err(|e| e.to_string())?;
+        let rate = preview
+            .measure(|| shared.interrupted())
+            .map_err(|e| e.to_string())?;
+        // Given up for something else: it is measured when the view rests again.
+        if rate.is_none() {
+            return Ok(None);
+        }
         let want = &order.want;
         let job = Arc::clone(&order.job);
         self.measured = Some((job, want.scene.camera, want.scene.render.sun, want.size));
@@ -352,16 +402,24 @@ impl Drawer {
         let paused = want.paused && !want.quick;
         let mut rate = None;
         let done = if !want.path {
-            preview.draw_quick().map_err(|e| e.to_string())?;
+            // Drawn anew only when it would differ: a refined picture stays as it is.
+            let of = QuickOf::new(order);
+            if self.path_shown || self.quick_of.as_ref() != Some(&of) {
+                preview.draw_quick().map_err(|e| e.to_string())?;
+                self.quick_of = Some(of);
+                self.refined = false;
+            }
             self.path_shown = false;
             true
         } else if want.quick || rested {
+            self.quick_of = None;
             preview.draw_quick().map_err(|e| e.to_string())?;
             self.path_shown = false;
             paused
         } else if paused {
             true
         } else {
+            self.quick_of = None;
             let began = Instant::now();
             let added = preview.samples() < want.samples
                 && preview
@@ -384,6 +442,35 @@ impl Drawer {
             }
             samples >= want.samples || !added
         };
+        // A picture still to be refined, or a speed still to be measured, keeps the request open,
+        // for a script's `wait`.
+        let done = done && self.settled(order);
+        let message = self.picture(order, done, rate);
+        // The quick light is one picture for each request, and while a render runs nothing
+        // follows it.
+        let more = want.path && !want.quick && !done && !want.paused;
+        Ok(message.map(|message| (message, more)))
+    }
+
+    /// Nothing is left for a resting view: no rays and no measurement.
+    fn settled(&self, order: &Order) -> bool {
+        self.rest_work(order).is_none()
+    }
+
+    /// What the order's view still gets once it rests.
+    fn rest_work(&self, order: &Order) -> Option<Rest> {
+        if !order.want.path && self.quick_of.is_some() && !self.refined {
+            Some(Rest::Refine)
+        } else if self.wants_measure(order) {
+            Some(Rest::Measure)
+        } else {
+            None
+        }
+    }
+
+    /// The message that the picture has been drawn.
+    fn picture(&mut self, order: &Order, done: bool, rate: Option<f64>) -> Option<Message> {
+        let preview = self.preview.as_ref()?;
         let size = preview.image().size();
         let has = self
             .sent
@@ -392,21 +479,33 @@ impl Drawer {
         let new = (!has).then(|| (preview.image().view().clone(), size));
         self.sent = Some((Arc::clone(&order.job), size));
         // The samples a picture without path tracing may have are not shown.
-        let samples = if want.path { preview.samples() } else { 0 };
-        // A speed still to be measured keeps the request open, for a script's `wait`.
-        let done = done && !self.wants_measure(order);
-        let message = Message::Picture {
+        let samples = if order.want.path {
+            preview.samples()
+        } else {
+            0
+        };
+        Some(Message::Picture {
             job: Arc::clone(&order.job),
             serial: order.serial,
             new,
             samples,
             done,
             rate,
+        })
+    }
+
+    /// One step of refining the resting picture; a message when the picture changed.
+    fn refine(&mut self, order: &Order) -> Result<Option<Message>, String> {
+        let Some(preview) = &mut self.preview else {
+            return Ok(None);
         };
-        // The quick light is one picture for each request, and while a render runs nothing
-        // follows it.
-        let more = want.path && !want.quick && !done && !want.paused;
-        Ok(Some((message, more)))
+        let step = preview.refine().map_err(|e| e.to_string())?;
+        self.refined = step.rays >= gpu::QUICK_RAYS;
+        if !step.shown {
+            return Ok(None);
+        }
+        let done = self.settled(order);
+        Ok(self.picture(order, done, None))
     }
 }
 
@@ -422,9 +521,9 @@ fn work(
     let mut drawer = Drawer::default();
     let mut order: Option<Box<Order>> = None;
     let mut busy = false;
-    let mut measure: Option<Instant> = None;
+    let mut later: Option<(Instant, Rest)> = None;
     loop {
-        let next = shared.next(busy, measure);
+        let next = shared.next(busy, later);
         if !matches!(next, Next::Stop) {
             script::gpu_round();
         }
@@ -445,14 +544,25 @@ fn work(
                 true
             }
             Next::More => false,
-            Next::Measure => {
-                measure = None;
+            Next::Rest(rest) => {
+                later = None;
                 if let Some(order) = &order {
-                    let message = drawer.measure(order).unwrap_or_else(|error| {
-                        drawer = Drawer::default();
-                        let job = Arc::clone(&order.job);
-                        Some(Message::Failed { job, error })
-                    });
+                    let message = match rest {
+                        Rest::Refine => drawer.refine(order),
+                        Rest::Measure => drawer.measure(order, shared),
+                    };
+                    let message = match message {
+                        // The next step follows at once, unless something else came.
+                        Ok(message) => {
+                            later = drawer.rest_work(order).map(|rest| (Instant::now(), rest));
+                            message
+                        }
+                        Err(error) => {
+                            drawer = Drawer::default();
+                            let job = Arc::clone(&order.job);
+                            Some(Message::Failed { job, error })
+                        }
+                    };
                     if let Some(message) = message {
                         if send.send(message).is_err() {
                             return;
@@ -486,8 +596,10 @@ fn work(
             drawer.draw(order, new)
         })();
         // A new request starts the rest anew.
-        measure = (drawn.is_ok() && drawer.wants_measure(order))
-            .then(|| Instant::now() + BEFORE_MEASURING);
+        later = drawer
+            .rest_work(order)
+            .filter(|_| drawn.is_ok())
+            .map(|rest| (Instant::now() + BEFORE_REFINING, rest));
         let message = match drawn {
             Ok(Some((message, more))) => {
                 busy = more;

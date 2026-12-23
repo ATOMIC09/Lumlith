@@ -1,5 +1,8 @@
-//! Quick light: one ray per pixel centre lit by the sun, an ambient sky (moonlight at night) and
-//! lamps, without noise (`shaders/quick.wgsl`).
+//! Quick light: rays lit by the sun, an ambient sky (moonlight at night) and lamps, without noise
+//! (`shaders/quick.wgsl`). One ray per pixel goes through its centre; more go through fixed places
+//! in it, the same every time.
+
+use std::ops::Range;
 
 use wgpu::util::DeviceExt;
 
@@ -7,9 +10,74 @@ use crate::camera::CameraParams;
 use crate::path::{LightParams, light_params};
 use crate::scene::{Traceable, private};
 
+/// The rays per pixel of a quick picture at rest.
+pub const QUICK_RAYS: u32 = 16;
+
+/// The most sub-pictures of one dispatch, as `places` in the shader holds.
+pub(crate) const PER_DISPATCH: u32 = 16;
+
+/// The most rays per pixel; more than [`QUICK_RAYS`] are for reference pictures.
+const MOST_RAYS: u32 = 256;
+
+/// The sixteenth of a pixel, across and down, of each of the 16 rays: every column and row of
+/// sixteenths once, four in every quarter of the pixel, no two close and on no regular lattice.
+/// The first four are a rotated grid of their own.
+const SPOTS: [[u32; 2]; 16] = [
+    [5, 1],
+    [14, 6],
+    [1, 9],
+    [10, 14],
+    [7, 7],
+    [12, 10],
+    [6, 13],
+    [11, 4],
+    [3, 5],
+    [15, 3],
+    [4, 8],
+    [9, 11],
+    [0, 12],
+    [8, 2],
+    [2, 0],
+    [13, 15],
+];
+
+/// Where in its pixel the ray of sub-picture `k` of `of` goes. Above 16 rays, each group of 16
+/// takes another place inside the sixteenths.
+fn place(k: u32, of: u32) -> [f32; 2] {
+    if of <= 1 {
+        return [0.5; 2];
+    }
+    let spot = SPOTS[k as usize % SPOTS.len()];
+    if of <= QUICK_RAYS {
+        return spot.map(|s| (s as f32 + 0.5) / 16.0);
+    }
+    let fine = SPOTS[(k / 16) as usize % SPOTS.len()];
+    [0, 1].map(|a| ((spot[a] * 16 + fine[a]) as f32 + 0.5) / 256.0)
+}
+
+/// Fails unless `rays` is a number of rays per pixel that can be drawn.
+pub(crate) fn check_rays(rays: u32) -> Result<(), String> {
+    if rays == 0 || rays > MOST_RAYS {
+        return Err(format!("the rays per pixel must be 1 to {MOST_RAYS}"));
+    }
+    Ok(())
+}
+
+/// The part of a quick picture one dispatch draws.
+pub(crate) struct Part {
+    /// The sub-pictures it adds, at most [`PER_DISPATCH`]; from 0 the sum starts anew.
+    pub subs: Range<u32>,
+    /// The rays per pixel of the whole picture.
+    pub of: u32,
+    /// The image rows, from a multiple of 8.
+    pub rows: Range<u32>,
+}
+
 /// What a quick light draw needs beside the scene and the camera.
 pub(crate) struct QuickBuffers {
     light: wgpu::Buffer,
+    /// The places in the pixel of the sub-pictures of a dispatch.
+    places: wgpu::Buffer,
     /// Three `f32` of linear light per pixel.
     pub linear: wgpu::Buffer,
 }
@@ -40,6 +108,11 @@ impl QuickBuffers {
                 size_of::<LightParams>() as u64,
                 wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             ),
+            places: buffer(
+                "quick places",
+                u64::from(PER_DISPATCH) * 16,
+                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            ),
             linear: buffer(
                 "quick picture",
                 bytes,
@@ -48,18 +121,29 @@ impl QuickBuffers {
         })
     }
 
-    /// Puts the sun of `path` on the card; with `lamps`, lamps light the surfaces near them.
+    /// Puts the sun of `path` and what `part` says on the card; with `lamps`, lamps light the
+    /// surfaces near them.
     pub fn write_light(
         &self,
         queue: &wgpu::Queue,
         path: &trace::PathSettings,
         lamps: bool,
+        part: &Part,
     ) -> Result<(), String> {
         if !path.exposure.is_finite() {
             return Err("the exposure must be finite".to_string());
         }
-        let light = light_params(path, 0, (0, 1), lamps)?;
+        // The quick shader reads no seed, only the sub-pictures and the first row.
+        let subs = (part.subs.start, part.subs.end);
+        let mut light = light_params(path, 0, subs, lamps)?;
+        light.row0 = part.rows.start;
         queue.write_buffer(&self.light, 0, bytemuck::bytes_of(&light));
+        let mut places = [[0.0f32; 4]; PER_DISPATCH as usize];
+        for (at, k) in places.iter_mut().zip(part.subs.clone()) {
+            let [x, y] = place(k, part.of);
+            *at = [x, y, 0.0, 0.0];
+        }
+        queue.write_buffer(&self.places, 0, bytemuck::cast_slice(&places));
         Ok(())
     }
 
@@ -85,6 +169,7 @@ impl QuickBuffers {
                 entry(5, bound.pages[3].as_entire_binding()),
                 entry(6, wgpu::BindingResource::TextureView(bound.atlas)),
                 entry(7, self.linear.as_entire_binding()),
+                entry(8, self.places.as_entire_binding()),
                 entry(9, self.light.as_entire_binding()),
             ],
         })
@@ -92,22 +177,47 @@ impl QuickBuffers {
 }
 
 /// Draws `camera` in quick light: the sun of `path`, an ambient sky and the glow of lamps, finished
-/// with its exposure and tone curve like path samples; `width * height * 3` RGB bytes. The same
-/// every time. `ViewImage::draw_quick` draws the same without a read-back.
+/// with its exposure and tone curve like path samples; `width * height * 3` RGB bytes. One ray per
+/// pixel, the same every time. `ViewImage::draw_quick` draws the same without a read-back.
 pub fn render_quick(
     scene: &impl Traceable,
     camera: &CameraParams,
     path: &trace::PathSettings,
 ) -> Result<Vec<u8>, String> {
+    render_quick_rays(scene, camera, path, 1)
+}
+
+/// [`render_quick`] with `rays` rays per pixel, whose linear light is averaged.
+/// `ViewImage::refine_quick` arrives at the same picture.
+pub fn render_quick_rays(
+    scene: &impl Traceable,
+    camera: &CameraParams,
+    path: &trace::PathSettings,
+    rays: u32,
+) -> Result<Vec<u8>, String> {
+    // One sub-picture for each submission, so that none runs long.
+    render_quick_stepped(scene, camera, path, rays, 1)
+}
+
+/// [`render_quick_rays`] with `step` sub-pictures (1 to 16) in each dispatch, for checks that the
+/// cut does not show in the picture.
+#[doc(hidden)]
+pub fn render_quick_stepped(
+    scene: &impl Traceable,
+    camera: &CameraParams,
+    path: &trace::PathSettings,
+    rays: u32,
+    step: u32,
+) -> Result<Vec<u8>, String> {
     let [width, height] = camera.size;
     if width == 0 || height == 0 {
         return Err("the size must not be zero".to_string());
     }
+    check_rays(rays)?;
     let bound = scene.bound();
     let device = bound.device;
     let pipeline = scene.quick_pipeline()?;
     let quick = QuickBuffers::new(device, camera.size)?;
-    quick.write_light(bound.queue, path, bound.aims)?;
     let cam = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("camera"),
         contents: bytemuck::bytes_of(camera),
@@ -121,15 +231,26 @@ pub fn render_quick(
         mapped_at_creation: false,
     });
     let group = quick.bind_group(&bound, pipeline, &cam);
-    let mut encoder = device.create_command_encoder(&Default::default());
-    {
-        let mut pass = encoder.begin_compute_pass(&Default::default());
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &group, &[]);
-        pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+    let step = step.clamp(1, PER_DISPATCH);
+    for k in (0..rays).step_by(step as usize) {
+        let part = Part {
+            subs: k..(k + step).min(rays),
+            of: rays,
+            rows: 0..height,
+        };
+        quick.write_light(bound.queue, path, bound.aims, &part)?;
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+        }
+        if k + step >= rays {
+            encoder.copy_buffer_to_buffer(&quick.linear, 0, &readback, 0, size);
+        }
+        bound.queue.submit([encoder.finish()]);
     }
-    encoder.copy_buffer_to_buffer(&quick.linear, 0, &readback, 0, size);
-    bound.queue.submit([encoder.finish()]);
 
     let (tx, rx) = std::sync::mpsc::channel();
     readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
@@ -148,7 +269,51 @@ pub fn render_quick(
     let linear: Vec<f32> = bytemuck::cast_slice(&view).to_vec();
     drop(view);
     readback.unmap();
-    Ok(trace::finish_path(width, height, &linear, 1, path)?
+    Ok(trace::finish_path(width, height, &linear, rays, path)?
         .image
         .rgb)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_places_are_spread_over_the_pixel() {
+        assert_eq!(place(0, 1), [0.5, 0.5]);
+        for of in [16, 256] {
+            let places: Vec<[f32; 2]> = (0..of).map(|k| place(k, of)).collect();
+            for quarter in 0..4 {
+                let inside = places
+                    .iter()
+                    .filter(|p| u32::from(p[0] >= 0.5) + 2 * u32::from(p[1] >= 0.5) == quarter);
+                assert_eq!(
+                    inside.count() as u32,
+                    of / 4,
+                    "{of} rays, quarter {quarter}"
+                );
+            }
+            // Every column and every row of an even cut holds one.
+            for axis in 0..2 {
+                let mut cells: Vec<u32> = places
+                    .iter()
+                    .map(|p| (p[axis] * of.min(16) as f32) as u32)
+                    .collect();
+                cells.sort_unstable();
+                cells.dedup();
+                assert_eq!(cells.len(), 16);
+            }
+        }
+        // The first four alone have one in each quarter, and no two share a column or a row.
+        let four: Vec<[u32; 2]> = SPOTS[..4].to_vec();
+        for axis in 0..2 {
+            let mut quarters: Vec<u32> = four.iter().map(|s| s[axis] / 4).collect();
+            quarters.sort_unstable();
+            assert_eq!(quarters, [0, 1, 2, 3]);
+            assert_eq!(four.iter().map(|s| s[axis] * 2 + 1).sum::<u32>(), 4 * 16);
+        }
+        let mut quadrants: Vec<[u32; 2]> = four.iter().map(|s| s.map(|v| v / 8)).collect();
+        quadrants.sort_unstable();
+        assert_eq!(quadrants, [[0, 0], [0, 1], [1, 0], [1, 1]]);
+    }
 }

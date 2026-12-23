@@ -160,6 +160,59 @@ fn quick_light_is_the_same_twice_and_in_box_and_regions() {
     assert!(rgb == want, "the texture differs");
 }
 
+/// The RGB bytes of an image.
+fn rgb_of(image: &gpu::ViewImage) -> Vec<u8> {
+    let rgba = image.read().unwrap();
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect()
+}
+
+#[test]
+fn refining_arrives_at_the_picture_of_all_rays() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let one = boxed(&device);
+    let cam = view(one.box_min());
+    let path = at_time(9000.0);
+    let centre = gpu::render_quick(&one, &cam, &path).unwrap();
+    assert!(gpu::render_quick_rays(&one, &cam, &path, 1).unwrap() == centre);
+    let all = gpu::render_quick_rays(&one, &cam, &path, 16).unwrap();
+    assert!(all != centre);
+    assert!(gpu::render_quick_rays(&one, &cam, &path, 16).unwrap() == all);
+    // All sub-pictures in one go, and in uneven cuts, as one at a time.
+    for step in [16, 5] {
+        let cut = gpu::render_quick_stepped(&one, &cam, &path, 16, step).unwrap();
+        assert!(cut == all, "{step} at once");
+    }
+
+    let mut image = gpu::ViewImage::new(&one, SIZE).unwrap();
+    for _ in 0..2 {
+        image.draw_quick(&one, &cam, &path).unwrap();
+        assert!(rgb_of(&image) == centre);
+        let mut shown = Vec::new();
+        loop {
+            let step = image.refine_quick(&one, &cam, &path, 16).unwrap();
+            if step.shown {
+                shown.push(step.rays);
+                let want = gpu::render_quick_rays(&one, &cam, &path, 16);
+                assert!(step.rays < 16 || rgb_of(&image) == want.unwrap());
+            }
+            if step.rays == 16 {
+                break;
+            }
+        }
+        assert_eq!(shown, [4, 16]);
+        assert!(rgb_of(&image) == all);
+        let after = image.refine_quick(&one, &cam, &path, 16).unwrap();
+        assert!(!after.shown);
+    }
+}
+
 /// sRGB byte to linear light.
 fn linear(v: u8) -> f64 {
     let c = f64::from(v) / 255.0;

@@ -55,7 +55,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--time <ticks>] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -99,7 +99,9 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --size <W>x<H>        render: the image size in pixels
   --mode <mode>         render: albedo, path or quick; albedo is the texture colour of the first surface, no lighting; path is
                         sunlit diffuse surfaces with sky light, shadows and bounced light; quick (GPU only,
-                        also with --scene) is one ray per pixel lit by the sun, sky and glow, without noise
+                        also with --scene) is lit by the sun, sky and glow, without noise: the mean of
+                        --samples rays per pixel, 1 to 16 (default 16); 1 goes through the pixel's centre
+  --rays <n>            iso, in quick light: rays per pixel, 1 to 16 (default 16)
   --depth <n>           render, path: bounces after the first hit (default 5)
   --time <ticks>        render, path: the sun's place, tick 0 rises in the east, 6000 overhead, 12000 sets
                         in the west (default 6000)
@@ -237,6 +239,8 @@ struct Options {
     samples: Option<u32>,
     /// `--samples quick` for `iso`.
     quick: bool,
+    /// `--rays` for `iso` in quick light.
+    rays: Option<u32>,
     seed: Option<u64>,
     threads: Option<usize>,
     /// `--depth`, `--time`, `--sun-azimuth`, `--sun-altitude` and `--exposure` for `render`.
@@ -347,6 +351,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
         dim_name: "all",
         ..Options::default()
     };
+    let quick_mode = args.windows(2).any(|w| w == ["--mode", "quick"]);
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         // The options that say how and where to draw may go with `--scene`; all others may not.
@@ -370,6 +375,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             && !with_scene.contains(arg)
             // Quick light is a way to draw, so it may go with a scene file.
             && !(*arg == "--mode" && iter.clone().next() == Some(&"quick"))
+            && !(*arg == "--samples" && quick_mode)
         {
             opts.set_by_scene = Some(arg.to_string());
         }
@@ -407,6 +413,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                     opts.samples = Some(value.parse().ok()?);
                 }
             }
+            "--rays" if command == Command::Iso => opts.rays = Some(iter.next()?.parse().ok()?),
             "--time" if command == Command::Iso => opts.time = Some(iter.next()?.parse().ok()?),
             "--gpu-regions" if command == Command::IsoCheck => opts.gpu_regions = true,
             "--dim"
@@ -1689,6 +1696,14 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
     Ok(text)
 }
 
+/// Fails unless `rays` rays per pixel of quick light can be asked for by `option`.
+fn check_rays(option: &str, rays: u32) -> Result<(), String> {
+    if !(1..=gpu::QUICK_RAYS).contains(&rays) {
+        return Err(format!("{option} must be 1 to {}", gpu::QUICK_RAYS));
+    }
+    Ok(())
+}
+
 /// `render --mode quick`: the view in quick light, on the GPU only.
 fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
     if !opts.gpu {
@@ -1697,6 +1712,9 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
     if opts.compare || opts.bench.is_some() || opts.exr.is_some() || opts.reference.is_some() {
         return Err("--mode quick takes no --compare, --bench, --exr or --reference".to_string());
     }
+    // A scene file's samples are those of path tracing: they do not count here.
+    let rays = opts.samples.unwrap_or(gpu::QUICK_RAYS);
+    check_rays("--samples", rays)?;
     let bbox = view.render_box().map_err(error_text)?;
     let packs = folders(opts).open_packs().map_err(error_text)?;
     let biome_tints = packs.load_tints().map_err(error_text)?;
@@ -1718,7 +1736,6 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
     let camera = view.camera();
     let params = gpu::CameraParams::new(&camera, scene.box_min());
     let path = view.path_settings();
-    let rgb = gpu::render_quick(&scene, &params, &path)?;
     let size = [camera.width, camera.height];
     let mut image = gpu::ViewImage::new(&scene, size)?;
     // The three ways a window draws this view, to compare: the fastest of five, after a first
@@ -1733,6 +1750,10 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
             (albedo, quick, sample) = (albedo.min(a), quick.min(q), sample.min(s));
         }
     }
+    // Timed with the shader built.
+    let started = Instant::now();
+    let rgb = gpu::render_quick_rays(&scene, &params, &path, rays)?;
+    let took = started.elapsed().as_secs_f64();
     let checksum = fnv(0xcbf2_9ce4_8422_2325, &rgb);
     let out = opts
         .out
@@ -1748,12 +1769,14 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
 draw_albedo_ms {:.2}
 draw_quick_ms {:.2}
 draw_one_sample_ms {:.2}
+rays {rays}  time_ms {:.2}
 checksum {checksum:016x}
 out  {}
 ",
         albedo * 1000.0,
         quick * 1000.0,
         sample * 1000.0,
+        took * 1000.0,
         out.display()
     ))
 }
@@ -2302,7 +2325,15 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
         }
         _ => return Err("the area or size is empty".to_string()),
     };
+    // Quick light: asked for, or what tiles without samples are drawn in.
+    let quick_light = opts.quick || (opts.tiles && opts.samples.unwrap_or(0) == 0);
+    if opts.rays.is_some() && !quick_light {
+        return Err("--rays goes with quick light".to_string());
+    }
+    let rays = opts.rays.unwrap_or(gpu::QUICK_RAYS);
+    check_rays("--rays", rays)?;
     let request = isodraw::Request {
+        rays,
         dim: opts.dim.unwrap_or(Dimension::Overworld),
         framing,
         yaw,

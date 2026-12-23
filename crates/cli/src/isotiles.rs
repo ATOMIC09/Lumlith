@@ -247,13 +247,14 @@ pub fn run(
     let mut text = String::new();
     writeln!(
         text,
-        "image {}x{}  plane_edge {} {}  yaw {}  pixels_per_block {ppb}  samples {}  tiles {}  budget_MB {}",
+        "image {}x{}  plane_edge {} {}  yaw {}  pixels_per_block {ppb}  samples {}  rays {}  tiles {}  budget_MB {}",
         view.size[0],
         view.size[1],
         view.edge[0],
         view.edge[1],
         request.yaw,
         request.samples,
+        request.rays,
         wanted.len(),
         settings.budget >> 20
     )
@@ -264,6 +265,7 @@ pub fn run(
     let mut sky = [0; 3];
     with_iso_tiles(opened, packs, biome_tints, &device, &settings, |tiles| {
         sky = tiles.sky();
+        tiles.set_rays(request.rays);
         let times = make(tiles, &wanted, &mut done)?;
         let s = tiles.stats();
         let secs = |t: Option<f64>| t.map_or("-".to_string(), |t| format!("{t:.3}"));
@@ -438,7 +440,7 @@ fn compare(
         let camera = plane.tile_camera(key, f64::from(top));
         let params = gpu::CameraParams::on_plane(&camera, scene.corner(), top)?;
         if request.samples == 0 {
-            return gpu::render_quick(scene, &params, &path);
+            return gpu::render_quick_rays(scene, &params, &path, request.rays);
         }
         let settings = trace::Settings {
             samples: request.samples,
