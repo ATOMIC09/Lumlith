@@ -1,9 +1,10 @@
 //! A render box of a world with everything a tracer needs, loaded once.
 
 use bedrock::atlas::{self, WorldAtlas};
-use bedrock::details::{self, DetailCounts, Details};
+use bedrock::details::{self, DetailCounts, Details, Sources};
 use bedrock::entities::BlockBox;
 use bedrock::font::Font;
+use bedrock::models;
 use bedrock::scene_cells::BedrockCells;
 use bedrock::tints::BiomeTints;
 use blocks::Registry;
@@ -49,7 +50,7 @@ impl LoadedScene {
         let Some((scene, stats)) = built.map_err(other)? else {
             return Ok(None);
         };
-        // What the block states do not say: bed colours, sign texts.
+        // What the block states do not say: bed colours, sign texts, banners, framed items.
         let found = match opened.bedrock() {
             Some(world) => {
                 let area = BlockBox {
@@ -58,13 +59,23 @@ impl LoadedScene {
                 };
                 let entities = world.block_entities(bbox.dim, &area);
                 let mut font = Font::from_packs(packs.dir(), stack);
+                let mut sources = Sources {
+                    font: &mut font,
+                    has_image: &|key| stack.files.contains_key(key),
+                    image: &|key| atlas::load_texture(stack, key).ok(),
+                    block_model: &|state| models::build_model(stack, state),
+                };
                 details::block_details(
                     &entities.values,
                     |[x, y, z]| {
+                        // Asked for partners of chests too, which may lie outside the box.
+                        if !bbox.contains(x, y, z) {
+                            return None;
+                        }
                         let id = scene.model_id(scene.cell(x, y, z))?;
                         Some((registry.states(id), registry.get(id)))
                     },
-                    &mut font,
+                    &mut sources,
                     || state.cancelled(),
                 )
             }
@@ -159,7 +170,7 @@ impl LoadedScene {
         self.columns.as_ref().map(|(_, count)| *count)
     }
 
-    /// How many details (bed colours, sign texts) are in the scene and how many were left out.
+    /// How many details (bed colours, sign texts, banners, items, chest halves) are in the scene and how many were left out.
     pub fn details(&self) -> DetailCounts {
         self.details
     }

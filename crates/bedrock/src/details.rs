@@ -1,15 +1,22 @@
 //! What single cells of a 3D scene show beyond their block state (the colour of a bed, the text
-//! of a sign), and the step that puts such parts into the scene.
+//! of a sign, a banner, the items in a frame or on a shelf, double chests), and the step that
+//! puts such parts into the scene.
+
+mod banner;
+mod chest;
+mod items;
+
+pub use items::{ItemPicture, item_picture};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use blocks::{Family, Material, Model, ModelFace, ModelId, Opacity, Part, Registry, Shape};
 use scene::{BRICK, BRICK_CELLS, Brick, Scene, SceneError};
-use world::{BlockState, PropValue};
+use world::BlockState;
 
 use crate::entities::{BlockEntity, BlockEntityKind, SignSide};
 use crate::font::{Font, TextPicture, TextStyle};
-use crate::models::{SIGN_THICK, SignKind, sign_kind, spin, wall_turn};
+use crate::models::{SIGN_THICK, SignKind, sign_kind, sign_turn, spin};
 use crate::packs::RgbaImage;
 
 /// How far (in 1/16 block) a part may graze a cell without being put into it.
@@ -62,6 +69,8 @@ pub struct Details {
     pub list: Vec<Detail>,
     /// The generated images by the key their faces name; equal images are stored once.
     pub images: BTreeMap<String, RgbaImage>,
+    /// Items of frames and shelves left out for want of a picture, by name.
+    pub missing: BTreeMap<String, usize>,
     keys: HashMap<ImageContent, String>,
 }
 
@@ -83,19 +92,11 @@ impl Details {
         let key = self
             .keys
             .entry((image.width, image.height, image.pixels.clone()))
-            .or_insert_with(|| format!("generated/text/{n}"))
+            .or_insert_with(|| format!("generated/details/{n}"))
             .clone();
         self.images.entry(key.clone()).or_insert(image);
         key
     }
-}
-
-fn property<'a>(state: &'a BlockState, name: &str) -> Option<&'a PropValue> {
-    state
-        .properties
-        .iter()
-        .find(|(k, _)| k == name)
-        .map(|(_, v)| v)
 }
 
 fn short_name(state: &BlockState) -> &str {
@@ -168,25 +169,6 @@ fn board(kind: SignKind) -> Board {
     }
 }
 
-/// The turn of a sign in sixteenths, as the block model is turned.
-fn sign_turn(kind: SignKind, state: &BlockState) -> Option<i32> {
-    let ground = match property(state, "ground_sign_direction") {
-        Some(PropValue::Int(n)) => *n,
-        _ => 0,
-    };
-    match kind {
-        SignKind::Standing => Some(ground),
-        SignKind::Wall => wall_turn(state),
-        SignKind::Hanging => {
-            if matches!(property(state, "attached_bit"), Some(PropValue::Bool(true))) {
-                Some(ground)
-            } else {
-                Some(wall_turn(state).unwrap_or(ground))
-            }
-        }
-    }
-}
-
 /// The quad that shows `picture` on the south side of a board whose south face is at z `face`.
 fn text_quad(at: &Board, face: f32, picture: &TextPicture, key: String, glow: bool) -> Part {
     let texel = at.pixel / 2.0;
@@ -250,36 +232,84 @@ fn sign(
     })
 }
 
+/// What the details are made with, beyond the block entities and the cells.
+pub struct Sources<'a> {
+    /// The font of sign texts.
+    pub font: &'a mut Font,
+    /// Whether the packs have an image of this key.
+    pub has_image: &'a dyn Fn(&str) -> bool,
+    /// The image of this key, one frame of an animated one.
+    pub image: &'a dyn Fn(&str) -> Option<RgbaImage>,
+    /// The model of a block state on its own.
+    pub block_model: &'a dyn Fn(&BlockState) -> (Family, Model),
+}
+
 /// The details of `entities`. `cell` gives the block states and the model of the scene's cell
 /// at a position, `None` for air and positions outside the scene. Stops early when `stop`
 /// says so.
 pub fn block_details<'a>(
     entities: &[BlockEntity],
     cell: impl Fn([i32; 3]) -> Option<(&'a [BlockState], &'a Model)>,
-    font: &mut Font,
+    sources: &mut Sources<'_>,
     stop: impl Fn() -> bool,
 ) -> Details {
     let mut details = Details::default();
+    let mut images = items::Images::default();
     for entity in entities {
         if stop() {
-            break;
+            return details;
         }
-        let Some((states, model)) = cell(entity.pos) else {
+        let pos = entity.pos;
+        let Some((states, model)) = cell(pos) else {
             continue;
         };
         let detail = match &entity.kind {
             BlockEntityKind::Bed { colour } => states
                 .iter()
                 .any(|s| short_name(s) == "bed")
-                .then(|| bed(entity.pos, *colour, model))
+                .then(|| bed(pos, *colour, model))
                 .flatten(),
             BlockEntityKind::Sign { front, back, .. } => states
                 .iter()
                 .find(|s| sign_kind(short_name(s)).is_some())
-                .and_then(|s| sign(entity.pos, [front, back], s, font, &mut details)),
+                .and_then(|s| sign(pos, [front, back], s, sources.font, &mut details)),
+            BlockEntityKind::Banner {
+                base,
+                ominous,
+                patterns,
+            } => states
+                .iter()
+                .any(|s| short_name(s).ends_with("_banner"))
+                .then(|| {
+                    let cloth = (*base, *ominous, patterns.as_slice());
+                    banner::banner(pos, cloth, model, sources, &mut details)
+                })
+                .flatten(),
+            BlockEntityKind::Frame {
+                glow,
+                item: Some(item),
+                rotation,
+            } => items::frame(
+                pos,
+                (*glow, item, *rotation),
+                states,
+                sources,
+                &mut images,
+                &mut details,
+            ),
+            BlockEntityKind::Shelf { items } => {
+                items::shelf(pos, items, states, sources, &mut images, &mut details)
+            }
             _ => None,
         };
         details.list.extend(detail);
+    }
+    // Both halves of a pair, also the one that records nothing.
+    for (pos, other) in chest::pairs(entities) {
+        if stop() {
+            break;
+        }
+        details.list.extend(chest::half(pos, other, &cell));
     }
     details
 }
@@ -450,6 +480,24 @@ mod tests {
     use super::*;
     use crate::font::tests::made_up;
     use blocks::Face;
+    use world::PropValue;
+
+    pub(super) fn no_blocks(_: &BlockState) -> (Family, Model) {
+        (Family::Unknown, Model::fallback())
+    }
+
+    pub(super) fn sources_with<'a>(
+        font: &'a mut Font,
+        image: &'a dyn Fn(&str) -> Option<RgbaImage>,
+        block_model: &'a dyn Fn(&BlockState) -> (Family, Model),
+    ) -> Sources<'a> {
+        Sources {
+            font,
+            has_image: &|_| true,
+            image,
+            block_model,
+        }
+    }
     use scene::RenderBox;
     use world::Dimension;
 
@@ -625,7 +673,7 @@ mod tests {
         let details = block_details(
             &entities,
             |_| Some((&states[..], &model)),
-            &mut made_up(),
+            &mut sources_with(&mut made_up(), &|_| None, &no_blocks),
             || false,
         );
         assert_eq!(details.list.len(), 2);

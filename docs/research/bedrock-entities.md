@@ -66,11 +66,13 @@ Colours seen on signs dyed in the order of the colour list (without a dye: black
 
 - `Base` and each pattern's `Color` are dye numbers: **0 black**, 1 red, 2 green, 3 brown, 4 blue,
   5 purple, 6 cyan, 7 light gray, 8 gray, 9 pink, 10 lime, 11 yellow, 12 light blue, 13 magenta,
-  14 orange, **15 white**. This is the reverse of the bed's numbering. The data shows that all of
-  0 to 15 occur and that the ominous banner stores 15; the name of each number is **unproven**
-  until a render is compared with the game.
+  14 orange, **15 white**. This is the reverse of the bed's numbering. Checked: a render of the
+  16 base colours placed in a row matches the game's picture of the same row.
 - `Type` 1 is the ominous banner; it has no `Patterns`.
-- `Patterns` is optional, lowest layer first. `Pattern` is a short code.
+- `Patterns` is optional, lowest layer first. `Pattern` is a short code; each one names an image
+  `textures/entity/banner/banner_<name>`, white with the pattern in its alpha. The codes and names
+  are listed in `crates/bedrock/src/details/banner.rs`; that every code gets its right image is
+  **unproven** against the game.
 
 ### `Bed`
 
@@ -90,8 +92,13 @@ beds placed in the order of the colour list. Both halves of a bed have a record.
 ```
 
 - An empty frame has no `Item` and no `ItemRotation`.
-- `ItemRotation` (Float) is in degrees; steps of 45 were seen. Which way round it turns is
-  **unproven** here.
+- `ItemRotation` (Float) is in degrees; steps of 45 were seen. The item turns clockwise as seen
+  from in front of the frame. At 0 the top of its picture is up on a wall, north on a floor and
+  south under a ceiling (checked against the game on frames placed by a player facing north;
+  whether another facing turns floor and ceiling frames is **unproven**).
+- A frame with a map has `item_frame_map_bit` in its block state. Such a map was seen with 135
+  stored in every frame of a wall of maps, so ChunkRay does not turn maps (**unproven** what the
+  game does with the number).
 
 ### `Shelf`
 
@@ -102,7 +109,7 @@ beds placed in the order of the colour list. Both halves of a bed have a record.
 ```
 
 Three slots; an empty slot has an empty `Name`. A shelf that never held anything has no `Items`.
-Which end of the shelf slot 0 is: **unproven**.
+Slot 0 is on the left of a viewer in front of the shelf.
 
 ### `Chest` (also trapped chests)
 
@@ -112,7 +119,8 @@ Which end of the shelf slot 0 is: **unproven**.
 
 `pairx` and `pairz` are the other half of a double chest, `pairlead` marks the leading half. Often
 **only the leading half has these fields**, so a pair has to be found from either side by looking
-for the half that names the other. Where both have them, one leads.
+for the half that names the other. Where both have them, one leads. The large chest is drawn from
+one 128 x 64 image (`textures/entity/chest/double_normal`, `trapped_double`, `copper_*_double`).
 
 ### `Skull`
 

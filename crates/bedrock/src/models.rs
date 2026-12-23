@@ -24,15 +24,21 @@ mod beacon;
 mod campfire;
 mod chain;
 mod daylight;
+mod double_chest;
 mod end_portal_frame;
 mod fire;
 mod item_frame;
 mod sculk;
 mod shelf;
+mod signs;
 mod spawner;
 mod stonecutter;
 mod straw_bed;
 mod vault;
+
+pub(crate) use double_chest::{double_chest_half, is_double_chest};
+use signs::sign_model;
+pub(crate) use signs::{SIGN_THICK, SignKind, sign_kind, sign_turn, wall_turn};
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -3282,6 +3288,16 @@ fn facing_in(state: &BlockState, table: &[Face; 6]) -> Option<Face> {
     }
 }
 
+/// The side an item frame looks to.
+pub(crate) fn frame_front(state: &BlockState) -> Option<Face> {
+    facing_in(state, &DROPPER_FACES)
+}
+
+/// The side `minecraft:cardinal_direction` names: the front of a chest or shelf.
+pub(crate) fn cardinal_front(state: &BlockState) -> Option<Face> {
+    str_property(state, "minecraft:cardinal_direction").and_then(face_named)
+}
+
 /// The side a piston or piston arm state faces.
 pub fn piston_facing(state: &BlockState) -> Option<Face> {
     facing_in(state, &PISTON_FACES)
@@ -4051,171 +4067,6 @@ fn chest_model(name: &str, state: &BlockState) -> Option<Model> {
         ),
     ];
     Some(spin(parts, 4 * at))
-}
-
-/// What a sign block name is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SignKind {
-    Standing,
-    Wall,
-    Hanging,
-}
-
-/// The kind of a sign block name and its wood (empty for oak).
-pub(crate) fn sign_kind(name: &str) -> Option<(SignKind, &str)> {
-    if name == "standing_sign" {
-        return Some((SignKind::Standing, ""));
-    }
-    if name == "wall_sign" {
-        return Some((SignKind::Wall, ""));
-    }
-    [
-        ("_standing_sign", SignKind::Standing),
-        ("_wall_sign", SignKind::Wall),
-        ("_hanging_sign", SignKind::Hanging),
-    ]
-    .into_iter()
-    .find_map(|(suffix, kind)| Some((kind, name.strip_suffix(suffix)?)))
-}
-
-/// The entity image of a sign of `wood` (empty for oak).
-fn sign_image(kind: SignKind, wood: &str) -> Option<String> {
-    let wood = if wood == "oak" { "" } else { wood };
-    if kind == SignKind::Hanging {
-        let wood = match wood {
-            "" => "oak",
-            "darkoak" => "dark_oak",
-            w => w,
-        };
-        return matches!(
-            wood,
-            "oak"
-                | "spruce"
-                | "birch"
-                | "jungle"
-                | "acacia"
-                | "dark_oak"
-                | "crimson"
-                | "warped"
-                | "mangrove"
-                | "cherry"
-                | "bamboo"
-                | "pale_oak"
-        )
-        .then(|| format!("textures/entity/{wood}_hanging_sign"));
-    }
-    Some(format!(
-        "textures/entity/{}",
-        match wood {
-            "" => "sign".to_string(),
-            "spruce" | "birch" | "jungle" | "acacia" | "darkoak" | "crimson" | "warped" => {
-                format!("sign_{wood}")
-            }
-            "mangrove" | "cherry" | "bamboo" | "pale_oak" => format!("{wood}_sign"),
-            _ => return None,
-        }
-    ))
-}
-
-const SIGN_SIZE: (f32, f32) = (64.0, 32.0);
-/// The game draws a sign at 2/3 of its image size: the board is this thick.
-pub(crate) const SIGN_THICK: f32 = 4.0 / 3.0;
-
-/// The turn of a wall sign or a hanging sign on a wall, in sixteenths: the face the sign looks
-/// at is named by `facing_direction` (2 north, 3 south, 4 west, 5 east); the sign stands against
-/// the opposite wall (checked with `chunkray attach`).
-pub(crate) fn wall_turn(state: &BlockState) -> Option<i32> {
-    let front = facing_in(state, &DROPPER_FACES)?;
-    Some(4 * TURN.iter().position(|f| *f == front)? as i32)
-}
-
-/// The model of a sign. Built with its front on the south, then turned.
-fn sign_model(name: &str, state: &BlockState) -> Option<Model> {
-    let (kind, wood) = sign_kind(name)?;
-    let key = sign_image(kind, wood)?;
-    let image = (key.as_str(), SIGN_SIZE);
-    let ground = int_property(state, "ground_sign_direction", 0);
-    let half = SIGN_THICK / 2.0;
-    match kind {
-        SignKind::Standing => {
-            // Board 16 x 8, post 4/3 wide, both centred on the cell.
-            let board = box_unwrap(0.0, 0.0, 24.0, 12.0, 2.0);
-            let board = Unwrap {
-                front: [2.0, 2.0, 26.0, 14.0],
-                ..board
-            };
-            let post = box_unwrap(0.0, 14.0, 2.0, 14.0, 2.0);
-            // The post is 8 px tall on screen against 9 1/3: its lowest 12 image rows show.
-            let post = Unwrap {
-                left: rows(post.left, 2.0, 14.0),
-                front: rows(post.front, 2.0, 14.0),
-                right: rows(post.right, 2.0, 14.0),
-                back: rows(post.back, 2.0, 14.0),
-                ..post
-            };
-            let frame = (Face::South, Face::Up);
-            let parts = vec![
-                entity_box(
-                    ([0.0, 8.0, 8.0 - half], [16.0, 16.0, 8.0 + half]),
-                    &board,
-                    image,
-                    frame,
-                    &|_| true,
-                ),
-                entity_box(
-                    ([8.0 - half, 0.0, 8.0 - half], [8.0 + half, 8.0, 8.0 + half]),
-                    &post,
-                    image,
-                    frame,
-                    &|face| face != Face::Up,
-                ),
-            ];
-            Some(spin(parts, ground))
-        }
-        SignKind::Wall => {
-            let board = box_unwrap(0.0, 0.0, 24.0, 12.0, 2.0);
-            let part = entity_box(
-                ([0.0, 4.0, 0.0], [16.0, 12.0, SIGN_THICK]),
-                &board,
-                image,
-                (Face::South, Face::Up),
-                // The back is against the wall.
-                &|face| face != Face::North,
-            );
-            Some(spin(vec![part], wall_turn(state)?))
-        }
-        SignKind::Hanging => {
-            let board = box_unwrap(0.0, 12.0, 14.0, 10.0, 2.0);
-            let mut parts = vec![entity_box(
-                ([1.0, 0.0, 7.0], [15.0, 10.0, 9.0]),
-                &board,
-                image,
-                (Face::South, Face::Up),
-                &|_| true,
-            )];
-            // Two chains to the top of the cell, flat in the board's plane.
-            for (x, u) in [(3.0, 0.0), (13.0, 6.0)] {
-                let (x0, x1) = (x - 1.5, x + 1.5);
-                parts.push(Part::quad(
-                    [
-                        [x0, 16.0, 8.0],
-                        [x1, 16.0, 8.0],
-                        [x1, 10.0, 8.0],
-                        [x0, 10.0, 8.0],
-                    ],
-                    entity_face(image.0, image.1, [u, 6.0, u + 3.0, 12.0], 0),
-                    Material::plain(Opacity::Cutout),
-                ));
-            }
-            let attached = bool_property(state, "attached_bit");
-            let turn = if attached {
-                ground
-            } else {
-                wall_turn(state).unwrap_or(ground)
-            };
-            Some(spin(parts, turn))
-        }
-    }
 }
 
 #[cfg(test)]
@@ -8781,6 +8632,7 @@ mod redstone_tests {
 
 #[cfg(test)]
 mod entity_tests {
+    use super::signs::sign_image;
     use super::*;
 
     fn state(name: &str, props: Vec<(&str, PropValue)>) -> BlockState {
@@ -9097,7 +8949,7 @@ mod entity_tests {
     }
 
     #[test]
-    fn hanging_sign_has_a_board_and_two_chains() {
+    fn hanging_sign_has_a_board_a_bar_and_two_chains() {
         let s = state(
             "cherry_hanging_sign",
             vec![
@@ -9116,7 +8968,7 @@ mod entity_tests {
             .count();
         // Facing west is a quarter turn: the board lies along z, and all parts are boxes or
         // quads inside the cell.
-        assert_eq!(quads, 2);
+        assert_eq!(quads, 4);
         let board = b
             .model
             .parts
