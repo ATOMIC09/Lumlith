@@ -63,6 +63,8 @@ fn another_number_of_samples_needs_no_region_again() {
         light: trace::PathSettings::default(),
         samples,
         cache_dir: None,
+        sun_turn: 0,
+        flat: false,
         budget: ISO_BUDGET,
         threads: None,
     };
@@ -137,6 +139,8 @@ fn print_the_smoothness_of_the_isometric_view() {
         },
         samples: 0,
         cache_dir: None,
+        sun_turn: 0,
+        flat: false,
         budget: ISO_BUDGET,
         threads: None,
     };
@@ -164,4 +168,103 @@ fn print_the_smoothness_of_the_isometric_view() {
         }
     })
     .unwrap();
+}
+
+#[test]
+fn flat_light_loads_no_region_again_and_fewer_at_first() {
+    let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
+        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+        return;
+    };
+    let gpu = match gpu::Gpu::open(None) {
+        Ok(gpu) => gpu,
+        Err(e) if e.contains("no GPU adapter") => {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let folders = Folders {
+        packs_dir: Some(PathBuf::from(dir)),
+        ..Folders::default()
+    };
+    let packs = folders.open_packs().unwrap();
+    let tints = packs.load_tints().unwrap();
+    let opened = folders.open_world("synthetic:demo").unwrap();
+    let level = MapLevel::new(1, 4).unwrap();
+    let wanted: Vec<TileKey> = [(-1, -1), (0, 0)]
+        .map(|(x, z)| TileKey { level, x, z })
+        .to_vec();
+    let settings = IsoSettings {
+        dim: Dimension::Overworld,
+        cut: None,
+        yaw: 45.0,
+        light: trace::PathSettings {
+            sun: trace::sun_at_time(9000.0),
+            ..trace::PathSettings::default()
+        },
+        sun_turn: 0,
+        flat: false,
+        samples: 0,
+        cache_dir: None,
+        budget: ISO_BUDGET,
+        threads: None,
+    };
+    with_iso_tiles(&opened, &packs, &tints, &gpu, &settings, |tiles| {
+        finish(tiles, &wanted);
+        let shaded = bytes(tiles, &wanted);
+        let held = regions(tiles);
+        tiles.set_flat(true);
+        finish(tiles, &wanted);
+        let flat = bytes(tiles, &wanted);
+        assert!(flat != shaded);
+        // Neither the time of day nor path samples change flat light.
+        tiles.set_samples(8);
+        tiles.set_light(trace::PathSettings {
+            sun: trace::sun_at_time(18000.0),
+            ..trace::PathSettings::default()
+        });
+        finish(tiles, &wanted);
+        assert!(bytes(tiles, &wanted) == flat);
+        assert_eq!(tiles.stats().batches, 0);
+        tiles.set_samples(0);
+        tiles.set_light(settings.light);
+        tiles.set_flat(false);
+        finish(tiles, &wanted);
+        assert!(bytes(tiles, &wanted) == shaded);
+        tiles.set_sun_turn(360);
+        finish(tiles, &wanted);
+        assert!(bytes(tiles, &wanted) == shaded);
+        tiles.set_sun_turn(90);
+        finish(tiles, &wanted);
+        assert!(bytes(tiles, &wanted) != shaded);
+        assert_eq!(regions(tiles), held);
+    })
+    .unwrap();
+
+    // Opened in flat light, only the regions that show are read.
+    let flat = IsoSettings {
+        flat: true,
+        ..settings.clone()
+    };
+    let read = |settings: &IsoSettings| {
+        with_iso_tiles(&opened, &packs, &tints, &gpu, settings, |tiles| {
+            finish(tiles, &wanted);
+            regions(tiles)[2]
+        })
+        .unwrap()
+    };
+    let (few, many) = (read(&flat), read(&settings));
+    println!("regions put on the card: {few} flat, {many} shaded");
+    assert!(few <= many);
+}
+
+#[test]
+fn a_turn_of_the_sun_keeps_its_height() {
+    let east = [0.6, 0.8, 0.0];
+    assert_eq!(turn_sun(east, 0), east);
+    assert_eq!(turn_sun(east, 360), east);
+    // Clockwise seen from above: east goes to south.
+    let south = turn_sun(east, 90);
+    assert!(south[0].abs() < 1e-12 && south[1] == 0.8 && (south[2] - 0.6).abs() < 1e-12);
 }

@@ -100,6 +100,8 @@ pub enum Step {
     Samples(u32),
     /// Turns path tracing on or off.
     PathTrace(bool),
+    /// Turns the isometric view's sun by this many degrees.
+    SunTurn(u16),
     /// Does nothing for this long.
     Sleep(Duration),
     /// Saves a screenshot.
@@ -205,6 +207,7 @@ fn step(word: &str, rest: &str) -> Option<Step> {
             "off" => Some(Step::PathTrace(false)),
             _ => None,
         },
+        "sunturn" => rest.parse().ok().map(|n: u16| Step::SunTurn(n % 360)),
         "sleep" => rest
             .parse()
             .ok()
@@ -459,6 +462,7 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         | Step::Mark(_)
         | Step::Samples(_)
         | Step::PathTrace(_)
+        | Step::SunTurn(_)
         | Step::Sleep(_)
         | Step::Fault(_)
         | Step::Close
@@ -482,6 +486,8 @@ pub struct Script {
     samples: Option<u32>,
     /// What a step asks the path tracing switch to be.
     path_tracing: Option<bool>,
+    /// The isometric view's sun turn, once a step has set it.
+    sun_turn: Option<u16>,
     /// The pixels per point of the run.
     scale: f32,
     /// Frames since `visible` showed the window.
@@ -523,6 +529,7 @@ impl Script {
             calm: 0,
             samples: None,
             path_tracing: None,
+            sun_turn: None,
             scale: 1.0,
             shown: 0,
             shot: None,
@@ -564,6 +571,11 @@ impl Script {
     /// How many samples the preview goes to, if a step has said.
     pub fn samples(&self) -> Option<u32> {
         self.samples
+    }
+
+    /// The degrees the isometric view's sun is turned, if a step has said.
+    pub fn sun_turn(&self) -> Option<u16> {
+        self.sun_turn
     }
 
     /// Takes a frame's time since the one before, and the time the window's thread spent on it.
@@ -728,6 +740,10 @@ impl Script {
             }
             Step::PathTrace(on) => {
                 self.path_tracing = Some(*on);
+                Ok(true)
+            }
+            Step::SunTurn(degrees) => {
+                self.sun_turn = Some(*degrees);
                 Ok(true)
             }
             Step::Sleep(long) => Ok(spent >= *long),

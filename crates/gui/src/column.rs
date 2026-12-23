@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::egui::{self, Align, Align2, CursorIcon, Pos2, Rect, Sense, Stroke, pos2, vec2};
+use map::MapLevel;
 use project::NO_TOP;
 use world::{Dimension, RegionPos};
 
@@ -659,9 +660,16 @@ pub struct Places {
     end: [f64; 2],
     /// The last dimension other than the End, and where.
     outside: Option<(Dimension, [f64; 2])>,
+    /// The zoom and the middle each dimension's map first showed.
+    homes: HashMap<Dimension, (MapLevel, [f64; 2])>,
 }
 
 impl Places {
+    /// Where the map of `dim` opened, which is `now` if it has not yet.
+    pub fn home(&mut self, dim: Dimension, now: (MapLevel, [f64; 2])) -> (MapLevel, [f64; 2]) {
+        *self.homes.entry(dim).or_insert(now)
+    }
+
     /// Leaves `from` at `centre` and returns where `to` is to be shown.
     pub fn go(&mut self, from: Dimension, centre: [f64; 2], to: Dimension) -> [f64; 2] {
         if from == Dimension::End {

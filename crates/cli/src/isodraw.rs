@@ -41,6 +41,10 @@ pub struct Request {
     pub quick: bool,
     /// The rays per pixel of quick light.
     pub rays: u32,
+    /// Flat light in place of the sun of `time`.
+    pub flat: bool,
+    /// The degrees the sun of `time` is turned.
+    pub sun_turn: u16,
     /// The time of day in ticks.
     pub time: f64,
     pub margin: i32,
@@ -282,10 +286,16 @@ pub fn run(
     writeln!(text, "draw_albedo_ms {:.2}", albedo * 1000.0).unwrap();
 
     let path = PathSettings {
-        sun: trace::sun_at_time(request.time),
+        sun: project::turn_sun(trace::sun_at_time(request.time), request.sun_turn),
         ..PathSettings::default()
     };
-    let rgb = if request.quick {
+    let rgb = if request.flat {
+        let started = Instant::now();
+        let rgb = gpu::render_flat_rays(&scene, &params, request.rays)?;
+        let took = started.elapsed().as_secs_f64() * 1000.0;
+        writeln!(text, "rays {}  time_ms {took:.2}", request.rays).unwrap();
+        rgb
+    } else if request.quick {
         // The first draw builds the shader; then the fastest of five.
         let mut image = gpu::ViewImage::new(&scene, [width, height])?;
         image.draw_quick(&scene, &params, &path)?;

@@ -55,7 +55,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -102,6 +102,9 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         also with --scene) is lit by the sun, sky and glow, without noise: the mean of
                         --samples rays per pixel, 1 to 16 (default 16); 1 goes through the pixel's centre
   --rays <n>            iso, in quick light: rays per pixel, 1 to 16 (default 16)
+  --flat                iso: flat light, the plain colours of the blocks with a fixed shade per side; no sun,
+                        shadow or night, and no samples
+  --sun-turn <degrees>  iso: turns the sun of --time by whole degrees, clockwise seen from above
   --depth <n>           render, path: bounces after the first hit (default 5)
   --time <ticks>        render, path: the sun's place, tick 0 rises in the east, 6000 overhead, 12000 sets
                         in the west (default 6000)
@@ -317,6 +320,10 @@ struct Options {
     gpu_regions: bool,
     /// `--center` for `iso`: the block column (x, z) in the middle of the picture.
     centre: Option<[i32; 2]>,
+    /// `--flat` for `iso`: flat light.
+    flat: bool,
+    /// `--sun-turn` for `iso`, in degrees.
+    sun_turn: Option<u16>,
 }
 
 /// The command a command line is parsed for; it decides which options are allowed.
@@ -415,6 +422,10 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             }
             "--rays" if command == Command::Iso => opts.rays = Some(iter.next()?.parse().ok()?),
             "--time" if command == Command::Iso => opts.time = Some(iter.next()?.parse().ok()?),
+            "--flat" if command == Command::Iso => opts.flat = true,
+            "--sun-turn" if command == Command::Iso => {
+                opts.sun_turn = Some(iter.next()?.parse().ok()?);
+            }
             "--gpu-regions" if command == Command::IsoCheck => opts.gpu_regions = true,
             "--dim"
                 if matches!(
@@ -2325,8 +2336,11 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
         }
         _ => return Err("the area or size is empty".to_string()),
     };
-    // Quick light: asked for, or what tiles without samples are drawn in.
-    let quick_light = opts.quick || (opts.tiles && opts.samples.unwrap_or(0) == 0);
+    if opts.flat && opts.samples.unwrap_or(0) > 0 {
+        return Err("--flat takes no samples".to_string());
+    }
+    // Quick light: asked for, flat, or what tiles without samples are drawn in.
+    let quick_light = opts.quick || opts.flat || (opts.tiles && opts.samples.unwrap_or(0) == 0);
     if opts.rays.is_some() && !quick_light {
         return Err("--rays goes with quick light".to_string());
     }
@@ -2340,6 +2354,8 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
         pixels_per_block,
         samples: opts.samples.unwrap_or(0),
         quick: opts.quick,
+        flat: opts.flat,
+        sun_turn: opts.sun_turn.unwrap_or(0) % 360,
         time: opts.time.unwrap_or(6000.0),
         margin: iso_margin(opts)?,
         cache_dir: opts.cache_dir.clone(),

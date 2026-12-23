@@ -92,7 +92,7 @@ impl IsoTiles {
     /// and one whose regions cannot fit is marked so.
     pub(super) fn plan(&mut self, leaves: &[TileKey]) -> Vec<Need> {
         let (min_y, max_y) = self.heights;
-        let shadow = shadow_reach(self.light.sun, max_y);
+        let shadow = shadow_reach(self.light().sun, max_y);
         let mut needs = Vec::new();
         let room = self.room_for_sums();
         for &key in leaves {
@@ -105,7 +105,7 @@ impl IsoTiles {
             let phase = match e.state {
                 State::Waiting => 0,
                 // It cannot start yet, so its regions can wait.
-                State::Shown if self.samples > 0 && e.session.is_none() && !room => 3,
+                State::Shown if self.samples() > 0 && e.session.is_none() && !room => 3,
                 _ if e.samples < FIRST_SAMPLES => 1,
                 _ => 2,
             };
@@ -122,7 +122,9 @@ impl IsoTiles {
                 .iter()
                 .filter(|&&r| {
                     !view.is_empty()
-                        && (view.contains(&r) || self.plane.lights(key, r, (min_y, high), shadow))
+                        // Flat light has no shadows, lamps or bounced light.
+                        && (view.contains(&r)
+                            || !self.flat && self.plane.lights(key, r, (min_y, high), shadow))
                 })
                 .copied()
                 .collect();

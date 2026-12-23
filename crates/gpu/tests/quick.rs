@@ -291,3 +291,91 @@ fn lamps_of_regions_are_aimed_at_as_those_of_a_box() {
     assert!(with == sums(&many, &cam, &night), "added back");
     assert_eq!(many.stats().lamps, regions(&device, 4).0.stats().lamps);
 }
+
+/// The test scene from straight along an axis, 16 pixels per block: albedo and flat light.
+fn flat_and_albedo(one: &gpu::GpuScene, yaw: f64, pitch: f64) -> (Vec<u8>, Vec<u8>) {
+    let aim = camera([0.0; 3], yaw, pitch, Some(16.0));
+    let forward = aim.forward();
+    // From well outside the box, at its middle.
+    let eye = std::array::from_fn(|a| 8.0 - forward[a] * 40.0);
+    let mut cam = camera(eye, yaw, pitch, Some(16.0));
+    (cam.width, cam.height) = (256, 256);
+    let cam = gpu::CameraParams::new(&cam, one.box_min());
+    let flat = gpu::render_flat_rays(one, &cam, 1).unwrap();
+    (flat, gpu::render_albedo(one, &cam).unwrap().rgb)
+}
+
+#[test]
+fn flat_light_shows_the_texels_with_a_factor_per_side() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let one = boxed(&device);
+
+    // From above: the very bytes of the texel (with its tint), as the map draws them. Liquids
+    // have sloped tops, and what shows through glass is mixed and rounded, so those are apart.
+    let (flat, albedo) = flat_and_albedo(&one, 0.0, 90.0);
+    let liquid = [[1, 4], [2, 4], [1, 5], [2, 5], [12, 12], [7, 1], [13, 12]];
+    let glass = [[1, 1], [4, 4], [5, 4], [4, 5], [5, 5], [12, 3], [13, 3]];
+    for (i, (a, b)) in flat.chunks(3).zip(albedo.chunks(3)).enumerate() {
+        // The picture's right is -x and its top +z.
+        let column = [(255 - i % 256) / 16, (255 - i / 256) / 16];
+        if glass.contains(&column) {
+            let near = a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 1);
+            assert!(near, "{column:?}: {a:?} {b:?}");
+        } else if !liquid.contains(&column) {
+            assert_eq!(a, b, "{column:?}");
+        }
+    }
+
+    // The other sides: the block of cubes at x, y and z 8 to 16 shows a whole side of its own.
+    // The eye looks north, south, west, east or up.
+    let views = [
+        (180.0, 0.0, 0.8),
+        (0.0, 0.0, 0.8),
+        (90.0, 0.0, 0.65),
+        (270.0, 0.0, 0.65),
+    ];
+    for (yaw, pitch, factor) in views {
+        let (flat, albedo) = flat_and_albedo(&one, yaw, pitch);
+        // The upper half of the picture is y 8 to 16; one half of it, across, is the cubes.
+        let halves: Vec<usize> = [0..128, 128..256]
+            .into_iter()
+            .map(|across| {
+                (0..128)
+                    .flat_map(|j| across.clone().map(move |i| (j * 256 + i) * 3))
+                    .filter(|&at| {
+                        (0..3).all(|c| {
+                            let want = (f64::from(albedo[at + c]) * factor).round();
+                            (f64::from(flat[at + c]) - want).abs() <= 1.0
+                        })
+                    })
+                    .count()
+            })
+            .collect();
+        assert!(halves.contains(&(128 * 128)), "yaw {yaw}: {halves:?}");
+    }
+    let (flat, albedo) = flat_and_albedo(&one, 0.0, -90.0);
+    for (a, b) in flat.chunks(3).zip(albedo.chunks(3)) {
+        // Every column has the floor, seen from below.
+        let near = (0..3).all(|c| (f64::from(a[c]) - f64::from(b[c]) * 0.5).abs() <= 1.0);
+        assert!(near, "{a:?} {b:?}");
+    }
+}
+
+#[test]
+fn flat_refining_arrives_at_the_picture_of_all_rays() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let one = boxed(&device);
+    let cam = view(one.box_min());
+    let all = gpu::render_flat_rays(&one, &cam, 16).unwrap();
+    let mut image = gpu::ViewImage::new(&one, SIZE).unwrap();
+    image.draw_flat(&one, &cam).unwrap();
+    assert!(rgb_of(&image) == gpu::render_flat_rays(&one, &cam, 1).unwrap());
+    while image.refine_flat(&one, &cam, 16).unwrap().rays < 16 {}
+    assert!(rgb_of(&image) == all);
+}

@@ -14,8 +14,13 @@ fn draw_quick(
     scene: &gpu::RegionScene,
     camera: &gpu::CameraParams,
     light: &trace::PathSettings,
+    flat: bool,
 ) -> Result<(), String> {
-    image.draw_quick(scene, camera, light)?;
+    if flat {
+        image.draw_flat(scene, camera)?;
+    } else {
+        image.draw_quick(scene, camera, light)?;
+    }
     // Many tiles keep their images; their memory is counted without these.
     image.release_quick();
     Ok(())
@@ -28,7 +33,7 @@ impl IsoTiles {
         let open = |n: &Need| self.is_open(n.key);
         let phase_now = |n: &Need| match self.entries.get(&n.key) {
             Some(e) if e.state == State::Waiting => 0,
-            Some(e) if e.samples < FIRST_SAMPLES.min(self.samples) => 1,
+            Some(e) if e.samples < FIRST_SAMPLES.min(self.samples()) => 1,
             _ => 2,
         };
         let waiting = needs.iter().any(|n| open(n) && phase_now(n) == 0);
@@ -42,7 +47,7 @@ impl IsoTiles {
                     .entries
                     .get(&n.key)
                     .is_some_and(|e| e.session.is_some());
-                waiting || started || room || self.samples == 0
+                waiting || started || room || self.samples() == 0
             })
             .filter(|(_, n)| n.all.iter().all(|&r| self.scene.holds(r)))
             .min_by_key(|(i, n)| (phase_now(n), *i))
@@ -77,7 +82,8 @@ impl IsoTiles {
         let camera = self.plane.tile_camera(key, f64::from(top));
         let camera = gpu::CameraParams::on_plane(&camera, self.scene.scene.corner(), top)
             .map_err(Error::Other)?;
-        let (light, samples, rays) = (self.light, self.samples, self.rays);
+        let (light, samples, rays) = (self.light(), self.samples(), self.rays);
+        let flat = self.flat;
         let scene = &self.scene.scene;
         let Some(e) = self.entries.get_mut(&key) else {
             return Ok(());
@@ -85,7 +91,7 @@ impl IsoTiles {
         if e.state == State::Waiting {
             let side = TILE_PIXELS as u32;
             let mut image = gpu::ViewImage::new(scene, [side; 2]).map_err(Error::Other)?;
-            draw_quick(&mut image, scene, &camera, &light).map_err(Error::Other)?;
+            draw_quick(&mut image, scene, &camera, &light, flat).map_err(Error::Other)?;
             e.image = Some(image);
             e.state = if samples == 0 && rays <= 1 {
                 State::Finished
@@ -101,13 +107,16 @@ impl IsoTiles {
                 none => {
                     let side = TILE_PIXELS as u32;
                     let mut image = gpu::ViewImage::new(scene, [side; 2]).map_err(Error::Other)?;
-                    draw_quick(&mut image, scene, &camera, &light).map_err(Error::Other)?;
+                    draw_quick(&mut image, scene, &camera, &light, flat).map_err(Error::Other)?;
                     none.insert(image)
                 }
             };
-            let step = image
-                .refine_quick(scene, &camera, &light, rays)
-                .map_err(Error::Other)?;
+            let step = if flat {
+                image.refine_flat(scene, &camera, rays)
+            } else {
+                image.refine_quick(scene, &camera, &light, rays)
+            };
+            let step = step.map_err(Error::Other)?;
             if step.rays >= rays {
                 image.release_quick();
                 e.state = State::Finished;
@@ -143,7 +152,7 @@ impl IsoTiles {
     /// Draws the sums of a sampled tile into its image, and ends them when they are full. A
     /// part of a far tile that gave up its image gets one again only for its last picture.
     pub(super) fn show_samples(&mut self, key: TileKey) -> Result<(), Error> {
-        let samples = self.samples;
+        let samples = self.samples();
         let scene = &self.scene.scene;
         let Some(e) = self.entries.get_mut(&key) else {
             return Ok(());

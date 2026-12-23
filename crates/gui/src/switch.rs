@@ -1,5 +1,5 @@
 //! A switch: a row with a label on the left and, at its right end, a track whose knob lies to
-//! the right when on. And the one setting that has one: path tracing.
+//! the right when on. And the two settings that have one: shading and path tracing.
 
 use eframe::egui::{self, Align, CursorIcon, Rect, Sense, pos2, vec2};
 
@@ -15,6 +15,8 @@ const TRACK: egui::Vec2 = vec2(36.0, 20.0);
 const INSET: f32 = 3.0;
 /// What the path tracing switch says.
 const PATH_TRACING: &str = "Path tracing";
+/// What the shading switch says.
+const SHADING: &str = "Shading";
 
 /// Draws the switch in `row`; a click, Space or Enter turns it over. True when it was turned.
 pub fn ui(
@@ -26,7 +28,10 @@ pub fn ui(
     drawn: &mut Vec<String>,
 ) -> bool {
     let response = ui.interact(row, egui::Id::unique(("switch", label)), Sense::click());
-    focus::stop(ui.ctx(), region, response.id, row);
+    // A dimmed one is not in the order of Tab.
+    if ui.is_enabled() {
+        focus::stop(ui.ctx(), region, response.id, row);
+    }
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -60,6 +65,30 @@ pub fn ui(
     let knob = Rect::from_min_size(pos2(x, track.top() + inset), vec2(side, side));
     painter.rect_filled(knob, side / 2.0, knob_fill);
     turned
+}
+
+/// Where it is kept, for this run of the program, whether shading is on.
+fn shading_id() -> egui::Id {
+    egui::Id::unique("shading")
+}
+
+/// Whether the isometric view is shaded; on until the user turns it off.
+pub fn shading(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(shading_id())).unwrap_or(true)
+}
+
+/// Turns shading on or off, in every world.
+pub fn set_shading(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(shading_id(), on));
+}
+
+/// The shading switch in `row`; returns whether it is on.
+pub fn shading_row(ui: &mut egui::Ui, row: Rect, drawn: &mut Vec<String>) -> bool {
+    let mut on = shading(ui.ctx());
+    if self::ui(ui, row, SHADING, &mut on, Region::Side, drawn) {
+        set_shading(ui.ctx(), on);
+    }
+    on
 }
 
 /// Where it is kept, for this run of the program, whether path tracing is on.
@@ -183,6 +212,14 @@ mod tests {
         assert!(window.on);
         window.press(Key::Enter);
         assert!(!window.on);
+    }
+
+    #[test]
+    fn shading_is_on_at_first() {
+        let ctx = egui::Context::default();
+        assert!(shading(&ctx));
+        set_shading(&ctx, false);
+        assert!(!shading(&ctx));
     }
 
     #[test]

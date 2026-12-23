@@ -245,3 +245,12 @@ fn a_click_releases_in_the_next_frame() {
     assert_eq!(inputs(&Step::Click(pos2(1.0, 1.0))).len(), 2);
     assert!(inputs(&Step::Wait).is_empty());
 }
+
+#[test]
+fn a_turn_of_the_sun() {
+    let steps = parse("sunturn 90\nsunturn 360\nsunturn 0").unwrap();
+    let turns: Vec<Step> = steps.into_iter().map(|s| s.1).collect();
+    assert_eq!(turns, [90, 0, 0].map(Step::SunTurn));
+    assert!(parse("sunturn -1").is_err());
+    assert!(parse("sunturn east").is_err());
+}

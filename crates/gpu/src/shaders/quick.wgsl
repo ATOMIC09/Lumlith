@@ -2,7 +2,8 @@
 // `albedo.wgsl` does, each surface lit without chance: the sun by one shadow ray to its centre, the
 // sky as an ambient that depends on the way the face looks, and lamps showing their own glow. Where
 // the sky is dark, the ambient stays at a moonlight and the lamps near a surface light it, without
-// shadows. The walk is in `walk.wgsl` and the camera and light in `light.wgsl`, placed before this
+// shadows. With flat light (`light.seed_lo` not 0; quick light reads no seed) there is no sun, sky
+// or lamp: each surface shows its texel times a fixed factor for the way it looks. The walk is in `walk.wgsl` and the camera and light in `light.wgsl`, placed before this
 // file with a scene file, which also says where the lamps are.
 
 // The sum of the linear light of the sub-pictures of each pixel, three values per pixel.
@@ -42,6 +43,39 @@ const LAMP_MOST: f32 = 1.0;
 const LAMP_LOOKS: u32 = 1024u;
 // The see-through surfaces a shadow ray passes; the next one blocks it.
 const SHADOW_CROSSINGS: u32 = 4u;
+// Flat light: the factor on the display values of a face that looks up, north or south, west or
+// east and down, so that the shape of a block can be read.
+const FLAT_UP: f32 = 1.0;
+const FLAT_NORTH: f32 = 0.8;
+const FLAT_WEST: f32 = 0.65;
+const FLAT_DOWN: f32 = 0.5;
+
+// The sRGB curve of `colour.rs`, both ways, between values of 0 to 1.
+fn encode(l: vec3<f32>) -> vec3<f32> {
+    let hi = 1.055 * pow(l, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
+    return select(hi, l * 12.92, l <= vec3<f32>(0.0031308));
+}
+
+fn decode(c: vec3<f32>) -> vec3<f32> {
+    let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+    return select(hi, c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+// The display (sRGB) value a surface has in flat light; a lamp and a fallback face as they are.
+fn flat_surface(hit: Hit) -> vec3<f32> {
+    let flags = words[hit.pword + 3u];
+    let rgb = vec3<f32>(vec3<u32>(hit.rgb & 255u, (hit.rgb >> 8u) & 255u, (hit.rgb >> 16u) & 255u)) / 255.0;
+    if (flags & 2u) != 0u {
+        return rgb;
+    }
+    var n = hit.normal;
+    if (flags & 1u) != 0u {
+        n = vec3<f32>(0.0, 1.0, 0.0);
+    }
+    let s = n * n;
+    let y = select(FLAT_DOWN, FLAT_UP, n.y > 0.0);
+    return rgb * (s.x * FLAT_WEST + s.y * y + s.z * FLAT_NORTH);
+}
 
 // The share of the sun that gets to `point`; the ray starts out ignoring the part (`cell`, `part`)
 // when `skip`.
@@ -98,8 +132,11 @@ fn lamp_light(point: vec3<f32>, shade: vec3<f32>) -> f32 {
     return min(sum * f32(step) * LAMP, LAMP_MOST);
 }
 
-// The light a surface met from `origin` along `dir` sends back.
+// The light a surface met from `origin` along `dir` sends back; in flat light, its display value.
 fn surface_light(hit: Hit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+    if light.seed_lo != 0u {
+        return flat_surface(hit);
+    }
     let flags = words[hit.pword + 3u];
     if (flags & 2u) != 0u {
         // A lamp: its texel as it is, as the path tracer sees it.
@@ -127,7 +164,8 @@ fn surface_light(hit: Hit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
 }
 
 // The light along a camera ray: the surfaces front to back, each adding its coverage of what is
-// left, until a full-coverage surface, `MAX_PARTIAL` partial ones or the sky.
+// left, until a full-coverage surface, `MAX_PARTIAL` partial ones or the sky. In flat light all of
+// this is in display values, as the map mixes see-through blocks.
 fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     var origin = start;
     var sum = vec3<f32>(0.0);
@@ -157,7 +195,9 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         skip_part = hit.part;
     }
     var sky = sky_radiance(dir.y) * light.consts.w;
-    if light.sun_up != 0u && dot(dir, light.sun.xyz) >= light.consts.x {
+    if light.seed_lo != 0u {
+        sky = encode(sky);
+    } else if light.sun_up != 0u && dot(dir, light.sun.xyz) >= light.consts.x {
         sky = vec3<f32>(1.0);
     }
     return sum + left * sky;
@@ -183,7 +223,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var k = 0u; k < light.s1 - light.s0; k++) {
         let at = vec2<f32>(gid) + places[k].xy;
         let ray = camera_ray(at.x, at.y);
-        sum += quick_light(ray[0], ray[1]);
+        var seen = quick_light(ray[0], ray[1]);
+        if light.seed_lo != 0u {
+            // The sum is of linear light in every light.
+            seen = decode(seen);
+        }
+        sum += seen;
     }
     linear[i] = sum.x;
     linear[i + 1u] = sum.y;

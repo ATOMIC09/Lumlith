@@ -29,6 +29,7 @@ use crate::theme;
 use crate::view::MapView;
 
 mod flow;
+mod home;
 mod iso;
 mod places;
 mod progress;
@@ -380,6 +381,7 @@ impl MapScreen {
             self.view = Some(view);
             self.shape = shape_texture(&ctx, &self.chunks);
         }
+        self.home_key(&ctx);
         let Some(view) = &mut self.view else {
             return false;
         };

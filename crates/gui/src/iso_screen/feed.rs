@@ -61,7 +61,11 @@ impl IsoScreen {
         // While the time changes, the picture of a moment ago is better than none. Tiles of
         // other samples keep their own place.
         let late = self.of.filter(|&now| {
-            now != of && now.same_plane(&of) && now.cut == of.cut && now.samples == of.samples
+            now != of
+                && now.same_plane(&of)
+                && now.cut == of.cut
+                && now.samples == of.samples
+                && now.flat == of.flat
         });
         for (key, drawn) in tiles {
             let (image, finished) = match &drawn {

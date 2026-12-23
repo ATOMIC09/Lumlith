@@ -68,6 +68,8 @@ fn settings(samples: u32) -> IsoSettings {
         light: trace::PathSettings::default(),
         samples,
         cache_dir: None,
+        sun_turn: 0,
+        flat: false,
         budget: ISO_BUDGET,
         threads: None,
     }

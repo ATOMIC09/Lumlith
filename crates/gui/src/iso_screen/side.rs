@@ -1,7 +1,7 @@
-//! The side column's parts of the isometric view: the time of day, the turning of the view and
-//! path tracing.
+//! The side column's parts of the isometric view: the time of day, the turning of the view,
+//! shading and path tracing.
 
-use eframe::egui::{self, Align, CursorIcon, Pos2, Rect, Sense, pos2, vec2};
+use eframe::egui::{self, Align, CursorIcon, Pos2, Rect, Sense, UiBuilder, pos2, vec2};
 
 use super::IsoScreen;
 use crate::focus::{self, Region};
@@ -25,8 +25,9 @@ fn looking(yaw: u16) -> &'static str {
 }
 
 impl IsoScreen {
-    /// The time of day strip, the turn row and the path tracing switch at the top of `region`;
-    /// returns the room below.
+    /// The time of day strip, the turn row and the switches for shading and path tracing at the
+    /// top of `region`; returns the room below. Without shading the time and path tracing change
+    /// nothing, so they are dimmed.
     pub fn controls(&mut self, ui: &mut egui::Ui, region: Rect, drawn: &mut Vec<String>) -> Rect {
         // The strip measures from the side column's edges.
         let side = Rect::from_min_max(
@@ -36,7 +37,13 @@ impl IsoScreen {
             ),
             pos2(region.right() + theme::SIDE_PADDING, region.bottom()),
         );
-        let strip = time_strip::ui(ui, side, &scene_at(self.ticks), drawn);
+        let shaded = switch::shading(ui.ctx());
+        let strip = time_strip::ui(
+            &mut dimmed(ui, side, shaded),
+            side,
+            &scene_at(self.ticks),
+            drawn,
+        );
         self.strip_held = strip.held;
         if let Some(ticks) = strip.picked {
             self.ticks = ticks;
@@ -71,11 +78,23 @@ impl IsoScreen {
             pos2(region.left(), row.bottom() + 12.0),
             vec2(region.width(), switch::HEIGHT),
         );
-        switch::path_row(ui, row, drawn);
+        // Read again after the click, so that the row below is dimmed at once.
+        let shaded = switch::shading_row(ui, row, drawn);
+        let row = row.translate(vec2(0.0, switch::HEIGHT));
+        switch::path_row(&mut dimmed(ui, row, shaded), row, drawn);
         let mut below = region;
         below.min.y = row.bottom() + 24.0;
         below
     }
+}
+
+/// A part of `ui` in `rect` whose controls are dimmed and do not react unless `enabled`.
+fn dimmed(ui: &mut egui::Ui, rect: Rect, enabled: bool) -> egui::Ui {
+    let mut part = ui.new_child(UiBuilder::new().max_rect(rect));
+    if !enabled {
+        part.disable();
+    }
+    part
 }
 
 /// A button with a quarter circle that ends in an arrow head; true when clicked.

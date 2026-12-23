@@ -236,6 +236,8 @@ pub fn run(
             sun: trace::sun_at_time(request.time),
             ..PathSettings::default()
         },
+        sun_turn: request.sun_turn,
+        flat: request.flat,
         samples: request.samples,
         cache_dir: request.cache_dir.clone(),
         budget: tiled.budget_mb.map_or(ISO_BUDGET, |m| m << 20),
@@ -433,12 +435,15 @@ fn compare(
     }
     let top = scene.top();
     let path = PathSettings {
-        sun: trace::sun_at_time(request.time),
+        sun: project::turn_sun(trace::sun_at_time(request.time), request.sun_turn),
         ..PathSettings::default()
     };
     let draw = |scene: &gpu::RegionScene, key: TileKey, top: i32| -> Result<Vec<u8>, String> {
         let camera = plane.tile_camera(key, f64::from(top));
         let params = gpu::CameraParams::on_plane(&camera, scene.corner(), top)?;
+        if request.flat {
+            return gpu::render_flat_rays(scene, &params, request.rays);
+        }
         if request.samples == 0 {
             return gpu::render_quick_rays(scene, &params, &path, request.rays);
         }

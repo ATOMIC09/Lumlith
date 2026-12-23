@@ -12,3 +12,15 @@ fn the_bounds_on_the_plane_hold_the_ground() {
         }
     }
 }
+
+#[test]
+fn a_turn_of_the_sun_and_shading_off_make_their_pictures() {
+    let at = |ticks, samples| IsoOf::new(Dimension::Overworld, None, 45, ticks, samples);
+    assert_eq!(at(9000.0, 0).turned(360), at(9000.0, 0).turned(0));
+    assert_eq!(at(9000.0, 0).turned(0), at(9000.0, 0));
+    assert_ne!(at(9000.0, 0).turned(90), at(9000.0, 0));
+    // Without shading the time, the turn and the samples are all the same picture.
+    let flat = at(9000.0, 64).turned(90).flat();
+    assert_eq!(flat, at(18000.0, 0).flat());
+    assert!(flat.same_plane(&at(9000.0, 64)) && flat != at(6000.0, 0));
+}

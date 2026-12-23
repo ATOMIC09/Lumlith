@@ -45,6 +45,11 @@ pub struct IsoSettings {
     pub yaw: f64,
     /// The light, which holds the time of day.
     pub light: trace::PathSettings,
+    /// The degrees the sun is turned from the direction of `light`, clockwise seen from above.
+    pub sun_turn: u16,
+    /// Flat light ([`gpu::flat_light`]) in place of `light`: the plain colours of the blocks. No
+    /// samples are taken then.
+    pub flat: bool,
     /// The samples of a finished tile; 0 draws quick pictures only.
     pub samples: u32,
     /// Where region files are kept; `None` for no cache.
@@ -159,7 +164,10 @@ pub struct IsoTiles {
     loader: Loader,
     scene: IsoScene,
     plane: IsoPlane,
-    light: trace::PathSettings,
+    /// The light and the turn of its sun as given; [`IsoTiles::light`] is what is drawn with.
+    given: trace::PathSettings,
+    sun_turn: u16,
+    flat: bool,
     samples: u32,
     /// The rays per pixel of a finished tile without samples.
     rays: u32,
@@ -215,7 +223,9 @@ pub fn with_iso_tiles<R>(
             loader: Loader::start(scope, job),
             scene,
             plane: IsoPlane::new(settings.yaw),
-            light: settings.light,
+            given: settings.light,
+            sun_turn: settings.sun_turn,
+            flat: settings.flat,
             samples: settings.samples,
             rays: gpu::QUICK_RAYS,
             budget: settings.budget,
@@ -238,6 +248,17 @@ pub fn iso_sky(light: &trace::PathSettings) -> [u8; 3] {
     // The settings were checked when the tiles drew with them; black for a broken one.
     trace::finish_path(1, 1, &seen, 1, light)
         .map_or([0; 3], |out| std::array::from_fn(|k| out.image.rgb[k]))
+}
+
+/// The direction towards the sun, turned by `degrees` around the upright axis, clockwise seen
+/// from above (east goes to south); its height stays.
+pub fn turn_sun([x, y, z]: [f64; 3], degrees: u16) -> [f64; 3] {
+    // A whole turn is not to change the last bits.
+    if degrees.is_multiple_of(360) {
+        return [x, y, z];
+    }
+    let (sin, cos) = f64::from(degrees % 360).to_radians().sin_cos();
+    [x * cos - z * sin, y, x * sin + z * cos]
 }
 
 /// The seed of a tile's samples, so that the noise does not repeat from tile to tile.
@@ -265,8 +286,37 @@ impl IsoTiles {
 
     /// Changes the light, such as the time of day; the tiles are dropped, the regions stay.
     pub fn set_light(&mut self, light: trace::PathSettings) {
-        self.light = light;
+        self.given = light;
         self.entries.clear();
+    }
+
+    /// Turns the sun by `degrees` from the direction of the light; the tiles are dropped, the
+    /// regions stay.
+    pub fn set_sun_turn(&mut self, degrees: u16) {
+        self.sun_turn = degrees;
+        self.entries.clear();
+    }
+
+    /// Changes between flat light and the light given; the tiles are dropped, the regions stay.
+    pub fn set_flat(&mut self, flat: bool) {
+        self.flat = flat;
+        self.entries.clear();
+    }
+
+    /// The light the tiles are drawn in.
+    fn light(&self) -> trace::PathSettings {
+        if self.flat {
+            return gpu::flat_light();
+        }
+        trace::PathSettings {
+            sun: turn_sun(self.given.sun, self.sun_turn),
+            ..self.given
+        }
+    }
+
+    /// The samples of a finished tile: none in flat light.
+    fn samples(&self) -> u32 {
+        if self.flat { 0 } else { self.samples }
     }
 
     /// Changes the rays per pixel of a finished tile without samples, 1 to 256 (it starts at
@@ -287,7 +337,7 @@ impl IsoTiles {
     /// tracer shows there, the same for every pixel as the rays are parallel. An empty tile is all
     /// of this colour.
     pub fn sky(&self) -> [u8; 3] {
-        iso_sky(&self.light)
+        iso_sky(&self.light())
     }
 
     /// The plane the tiles lie in.

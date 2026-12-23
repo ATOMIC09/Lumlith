@@ -10,7 +10,7 @@ use project::IsoPlane;
 use super::{GROUND, Ground, IsoScreen, SAMPLES, TOO_DENSE};
 use crate::areas::message;
 use crate::iso_pick::Ask;
-use crate::iso_worker::{IsoOf, IsoWorker, scene_at};
+use crate::iso_worker::{IsoOf, IsoWorker};
 use crate::map_layers::{Draw, draw_order};
 use crate::map_screen::points;
 use crate::switch;
@@ -53,12 +53,17 @@ impl IsoScreen {
         } else {
             0
         };
-        let of = IsoOf::new(ground.dim, ground.cut, self.yaw, self.ticks, samples);
+        let mut of =
+            IsoOf::new(ground.dim, ground.cut, self.yaw, self.ticks, samples).turned(self.sun_turn);
+        if !switch::shading(&ctx) {
+            of = of.flat();
+        }
         match self.of {
             // Only the light changed: the old picture stays until the new one is there.
             Some(old) if old != of && old.same_plane(&of) && old.cut == of.cut => {
-                // Tiles of other samples stay: they come back when the switch is turned again.
-                if old.samples == of.samples {
+                // Tiles of other samples or shading stay: they come back when the switch is
+                // turned again.
+                if old.samples == of.samples && old.flat == of.flat {
                     self.shelf.rename(old, of);
                 }
             }
@@ -85,7 +90,7 @@ impl IsoScreen {
         let too_dense = wanted.iter().any(|&k| self.too_large.contains(&(of, k)));
 
         let painter = ui.painter().with_clip_rect(clip);
-        let [r, g, b] = project::iso_sky(&scene_at(self.ticks).path_settings());
+        let [r, g, b] = of.sky();
         let sky = Color32::from_rgb(r, g, b);
         painter.rect_filled(clip, 0.0, sky);
         let place = |r| points(r, self.corner, ppp);
@@ -195,7 +200,7 @@ impl IsoScreen {
         let [w, h] = view.size();
         Some(format!(
             "iso {} cut {cut} yaw {} time {} level {}/{} origin {x} {z} area {} {} {w} {h} \
-             pathtrace {}",
+             pathtrace {}{}{}",
             project::dimension_name(of.dim()),
             of.yaw,
             self.ticks,
@@ -204,6 +209,12 @@ impl IsoScreen {
             self.corner[0],
             self.corner[1],
             if path { "on" } else { "off" },
+            if of.flat { " shading off" } else { "" },
+            if of.turn != 0 {
+                format!(" sunturn {}", of.turn)
+            } else {
+                String::new()
+            },
         ))
     }
 }

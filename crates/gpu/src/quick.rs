@@ -1,6 +1,9 @@
 //! Quick light: rays lit by the sun, an ambient sky (moonlight at night) and lamps, without noise
 //! (`shaders/quick.wgsl`). One ray per pixel goes through its centre; more go through fixed places
 //! in it, the same every time.
+//!
+//! Flat light has no sun, shadow or night: a surface shows its texel, shaded only by the way it
+//! looks, and a face that looks up shows the bytes of the texel itself.
 
 use std::ops::Range;
 
@@ -40,6 +43,17 @@ const SPOTS: [[u32; 2]; 16] = [
     [2, 0],
     [13, 15],
 ];
+
+/// What flat light is finished with, and the sky behind it: the sun of noon, no exposure and no
+/// tone curve.
+pub fn flat_light() -> trace::PathSettings {
+    trace::PathSettings {
+        sun: trace::sun_at_time(6000.0),
+        exposure: 0.0,
+        tone: trace::Tone::None,
+        ..trace::PathSettings::default()
+    }
+}
 
 /// Where in its pixel the ray of sub-picture `k` of `of` goes. Above 16 rays, each group of 16
 /// takes another place inside the sixteenths.
@@ -122,20 +136,21 @@ impl QuickBuffers {
     }
 
     /// Puts the sun of `path` and what `part` says on the card; with `lamps`, lamps light the
-    /// surfaces near them.
+    /// surfaces near them. `flat` asks for flat light, whose `path` is [`flat_light`].
     pub fn write_light(
         &self,
         queue: &wgpu::Queue,
         path: &trace::PathSettings,
         lamps: bool,
         part: &Part,
+        flat: bool,
     ) -> Result<(), String> {
         if !path.exposure.is_finite() {
             return Err("the exposure must be finite".to_string());
         }
-        // The quick shader reads no seed, only the sub-pictures and the first row.
+        // The quick shader reads no seed, so its low word says flat light.
         let subs = (part.subs.start, part.subs.end);
-        let mut light = light_params(path, 0, subs, lamps)?;
+        let mut light = light_params(path, u64::from(flat), subs, lamps)?;
         light.row0 = part.rows.start;
         queue.write_buffer(&self.light, 0, bytemuck::bytes_of(&light));
         let mut places = [[0.0f32; 4]; PER_DISPATCH as usize];
@@ -196,7 +211,16 @@ pub fn render_quick_rays(
     rays: u32,
 ) -> Result<Vec<u8>, String> {
     // One sub-picture for each submission, so that none runs long.
-    render_quick_stepped(scene, camera, path, rays, 1)
+    render_stepped(scene, camera, path, rays, 1, false)
+}
+
+/// [`render_quick_rays`] in flat light ([`flat_light`]).
+pub fn render_flat_rays(
+    scene: &impl Traceable,
+    camera: &CameraParams,
+    rays: u32,
+) -> Result<Vec<u8>, String> {
+    render_stepped(scene, camera, &flat_light(), rays, 1, true)
 }
 
 /// [`render_quick_rays`] with `step` sub-pictures (1 to 16) in each dispatch, for checks that the
@@ -208,6 +232,17 @@ pub fn render_quick_stepped(
     path: &trace::PathSettings,
     rays: u32,
     step: u32,
+) -> Result<Vec<u8>, String> {
+    render_stepped(scene, camera, path, rays, step, false)
+}
+
+fn render_stepped(
+    scene: &impl Traceable,
+    camera: &CameraParams,
+    path: &trace::PathSettings,
+    rays: u32,
+    step: u32,
+    flat: bool,
 ) -> Result<Vec<u8>, String> {
     let [width, height] = camera.size;
     if width == 0 || height == 0 {
@@ -238,7 +273,7 @@ pub fn render_quick_stepped(
             of: rays,
             rows: 0..height,
         };
-        quick.write_light(bound.queue, path, bound.aims, &part)?;
+        quick.write_light(bound.queue, path, bound.aims, &part, flat)?;
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());

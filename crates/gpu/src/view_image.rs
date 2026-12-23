@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use crate::albedo::{bind_group, limit_error};
 use crate::camera::CameraParams;
-use crate::quick::{PER_DISPATCH, Part, QuickBuffers, check_rays};
+use crate::quick::{PER_DISPATCH, Part, QuickBuffers, check_rays, flat_light};
 use crate::scene::{Traceable, private};
 use crate::session::PathSession;
 
@@ -365,6 +365,25 @@ impl ViewImage {
         camera: &CameraParams,
         path: &trace::PathSettings,
     ) -> Result<f64, String> {
+        self.draw_one_ray(scene, camera, path, false)
+    }
+
+    /// [`ViewImage::draw_quick`] in flat light ([`crate::flat_light`]).
+    pub fn draw_flat(
+        &mut self,
+        scene: &impl Traceable,
+        camera: &CameraParams,
+    ) -> Result<f64, String> {
+        self.draw_one_ray(scene, camera, &flat_light(), true)
+    }
+
+    fn draw_one_ray(
+        &mut self,
+        scene: &impl Traceable,
+        camera: &CameraParams,
+        path: &trace::PathSettings,
+        flat: bool,
+    ) -> Result<f64, String> {
         self.check_size("camera", camera.size)?;
         let quick = match self.quick.take() {
             Some(quick) => quick,
@@ -379,7 +398,7 @@ impl ViewImage {
         };
         // The sum is this picture now: refining starts over.
         self.refining = Refining::default();
-        quick.write_light(&self.queue, path, bound.aims, &part)?;
+        quick.write_light(&self.queue, path, bound.aims, &part, flat)?;
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
         self.write_steps(path.tone);
@@ -405,6 +424,27 @@ impl ViewImage {
         camera: &CameraParams,
         path: &trace::PathSettings,
         rays: u32,
+    ) -> Result<Refined, String> {
+        self.refine(scene, camera, path, rays, false)
+    }
+
+    /// [`ViewImage::refine_quick`] after [`ViewImage::draw_flat`].
+    pub fn refine_flat(
+        &mut self,
+        scene: &impl Traceable,
+        camera: &CameraParams,
+        rays: u32,
+    ) -> Result<Refined, String> {
+        self.refine(scene, camera, &flat_light(), rays, true)
+    }
+
+    fn refine(
+        &mut self,
+        scene: &impl Traceable,
+        camera: &CameraParams,
+        path: &trace::PathSettings,
+        rays: u32,
+        flat: bool,
     ) -> Result<Refined, String> {
         self.check_size("camera", camera.size)?;
         check_rays(rays)?;
@@ -450,7 +490,7 @@ impl ViewImage {
         };
         let bound = scene.bound();
         let pipeline = scene.quick_pipeline()?;
-        quick.write_light(&self.queue, path, bound.aims, &part)?;
+        quick.write_light(&self.queue, path, bound.aims, &part, flat)?;
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
         let group = quick.bind_group(&bound, pipeline, &self.camera);
