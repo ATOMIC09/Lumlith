@@ -124,7 +124,12 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**I1 to I4 of `plan.md` in one run, one report at the end (decision 212). The user's go is given.** M6 and M7 are accepted.
+**State when the chat was compacted (2026-12-23, about 22:30).** M6 and M7 are accepted. Nothing is running and nothing is half done: the two coders for I1 to I4 were stopped seconds after their start, because the user wanted to compact first ("before doing anything next"). Both lanes are clean and at `main`.
+
+1. **First, the user's new remark: "I found something weird at the sign in the SmallNickBigTown world."** Not looked at yet, no details given. Ask which sign (X Y Z from the status bar), in which view, and for a screenshot beside the game. The town copy is `big-town2`; `chunkray entities <world> --kind Sign` lists the texts; signs are drawn by `details` and `font`, in the flat views through `view_data`.
+2. **Then I1 to I4 of `plan.md` in one run, one report at the end (decision 212). The user chose this list; its go is given.** The finished prompts are in the main folder, git-ignored: `out/prompts/i1-i2.md` (lane A) and `out/prompts/i3-i4.md` (lane B). Hand them to two new `coder` agents as they are, only with the present commit in place of `2ae93c0`.
+
+Facts found for them: the lit redstone torch's image has a ring of red pixels around the head, which the game shows as thin plates in the planes of the four sides, on repeaters too; `Lectern` has `hasBook` and `book` (9 in big-town2), `EnchantTable` has `rott`, their book has an image but no shape file; which sherd is which side is decision 213. For the user to check after the build: the pot at 177, 69, 76 (flow in front, guster behind), the shape of the books.
 
 | Lane | Folder, branch | Tasks |
 | --- | --- | --- |
@@ -134,7 +139,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 Both raise the cache formats to map 14 and isometric regions 11. Join as below ("Review and join"). After that the state before this list:
 
 
-**The user tries the program a fourth time** (`target\release\chunkray-app.exe` in the main folder, built from `main`). H1 to H6 are done and in `main` (decisions 205 to 211). Wait for the user's word before anything else; their remarks become the next list. Still open from before: the user's word on M6 and M7.
+**The user tried the program a fourth time** (`target\release\chunkray-app.exe` in the main folder, built from `main`). H1 to H6 are done and in `main` (decisions 205 to 211). They went on to the next task, with the freeze below left open.
 
 What to know of H1 to H6:
 - What block entities hold reaches the map and the isometric view as properties of our own on the block states (`bedrock::view_data`, `bedrock::chest_halves::ViewSource`). A new kind of block with data needs a line in `can_hold`, `data_of` and `read` there, and new cache formats (now map 13, isometric regions 10).
@@ -154,7 +159,7 @@ Known and small, not mended:
 
 **Review and join, for the next list as for G and H.** Per lane: read the diff, repeat the checks, look at every picture. Join in one lane, then `bash out/check/pool.sh 5` (all tests, longest first; exit codes of 127 mean that nothing ran), clippy, fmt, `cargo deny check`, `map-check`, `iso-check`, a render with `--gpu --compare`, all manifests. Then `main` with `git merge --ff-only`, the release in the main folder (the user keeps the window closed meanwhile), the window once with a script, decisions, this file, one report.
 
-Helpers, git-ignored: `out/g2a/find.py` (lists cells by state), `out/check/maps.py` (map records), `out/check/sheet.py` (a sheet of the game's images of some blocks), `out/g1/fly2.txt` (window script: box, preview, flight), `out/new-blocks/new-blocks.png` (all new shapes with names, for the user); in `m6t11-gui` `out/h6/run.sh` and `out/h6b/` (times of the turn at ten sizes and zooms).
+Helpers, git-ignored: `out/check/rawbe.py <db folder> <id> <n>` (raw values of block entities), `out/check/pots.py` (which sides of pots face walls), `out/g2a/find.py` (lists cells by state), `out/check/maps.py` (map records), `out/check/sheet.py` (a sheet of the game's images of some blocks), `out/g1/fly2.txt` (window script: box, preview, flight), `out/new-blocks/new-blocks.png` (all new shapes with names, for the user); in `m6t11-gui` `out/h6/run.sh` and `out/h6b/` (times of the turn at ten sizes and zooms).
 
 Test world `big-town2` (`%USERPROFILE%\Documents\BedrockRayData`): a newer copy of the town, made from the program's own snapshot, with its manifest.
 
@@ -210,13 +215,13 @@ Check scripts, git-ignored, on the machine they were made on: `out/m6t7/check.sh
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/design.md, docs/decisions.md (newest: 204 to
-211), docs/method.md, docs/architecture.md and docs/brief.md.
+213), docs/method.md, docs/architecture.md and docs/brief.md.
 
-State: M0 to M5 are accepted. M6 (the window) and M7 (isometric view) are built, and so
-are my first remarks (F1 to F9), my second (G1 to G6) and my third (H1 to H6). M6 and M7
-wait for my word. I am trying the program again; my remarks come next.
+State: M0 to M7 are accepted, and my first remarks (F1 to F9), my second (G1 to G6) and my
+third (H1 to H6) are built. Go on as "Next task" in docs/handoff.md says: first my remark
+about a sign, then the missing details I1 to I4, for which my go is given.
 
-Wait for my go before each task.
+After I4 wait for my go before each task.
 
 For every coder task later:
 - Spawn the coder agent without showing me the prompt (decision 26).
