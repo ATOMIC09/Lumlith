@@ -82,7 +82,7 @@ pub enum Draw<O = MapOf> {
 /// by those of `previous`, a picture of the same ground that may lie underneath; while it is unfinished or gliding, then by those of other
 /// levels; each the farthest level first. Then comes the black under each finished tile of the
 /// map at the view's level, and last the tiles of that level.
-pub fn draw_order<O: Copy + Eq + Ord>(
+pub fn draw_order<O: Copy + Eq>(
     held: impl Iterator<Item = Place<O>>,
     finished: impl Iterator<Item = Place<O>>,
     of: O,

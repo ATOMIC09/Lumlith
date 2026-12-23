@@ -1,10 +1,12 @@
 //! The thread that says what the isometric view shows at a point, without anyone waiting for it.
 
+use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use eframe::egui;
 use project::{IsoBlocks, IsoHit, IsoPlane};
+use world::Dimension;
 
 use crate::iso_worker::{IsoOf, REGION_FILES};
 use crate::opening::World;
@@ -21,7 +23,8 @@ pub enum Ask {
 }
 
 impl Ask {
-    fn kind(&self) -> usize {
+    /// The place of its kind among the three.
+    pub fn kind(&self) -> usize {
         match self {
             Ask::Pointer(..) => 0,
             Ask::Middle(..) => 1,
@@ -38,6 +41,47 @@ pub enum Answer {
     Middle(IsoOf, [f64; 2], Option<IsoHit>),
     /// The top blocks found.
     Tops(Vec<i32>),
+}
+
+impl Answer {
+    /// The place of the kind of question answered.
+    pub fn kind(&self) -> usize {
+        match self {
+            Answer::Pointer(..) => 0,
+            Answer::Middle(..) => 1,
+            Answer::Tops(..) => 2,
+        }
+    }
+}
+
+/// The dimension and height cut of a set of region files.
+type Files = (Dimension, Option<i32>);
+
+/// The blocks of the files asked about last: the cut's and the uncut one's.
+#[derive(Default)]
+struct Held(Vec<(Files, Option<IsoBlocks>)>);
+
+impl Held {
+    fn get(
+        &mut self,
+        world: &World,
+        dir: Option<&Path>,
+        dim: Dimension,
+        cut: Option<i32>,
+    ) -> Option<&mut IsoBlocks> {
+        let at = match self.0.iter().position(|(files, _)| *files == (dim, cut)) {
+            Some(at) => at,
+            None => {
+                if self.0.len() == 2 {
+                    self.0.remove(0);
+                }
+                let new = dir.and_then(|d| IsoBlocks::new(&world.open, d, dim, cut));
+                self.0.push(((dim, cut), new));
+                self.0.len() - 1
+            }
+        };
+        self.0[at].1.as_mut()
+    }
 }
 
 #[derive(Default)]
@@ -66,8 +110,7 @@ impl Picker {
         let (send, answers) = channel();
         std::thread::spawn(move || {
             let dir = world.cache.as_ref().map(|c| c.join(REGION_FILES));
-            // The blocks of the last dimension and cut asked about.
-            let mut blocks: Option<(IsoOf, Option<IsoBlocks>)> = None;
+            let mut blocks = Held::default();
             loop {
                 let ask = {
                     let mut request = held.request.lock().unwrap_or_else(PoisonError::into_inner);
@@ -84,27 +127,25 @@ impl Picker {
                             .unwrap_or_else(PoisonError::into_inner);
                     }
                 };
-                let of = match &ask {
-                    Ask::Pointer(of, _) | Ask::Middle(of, _) | Ask::Tops(of, _) => *of,
+                let mut hit = |of: IsoOf, uv| {
+                    let found = blocks.get(&world, dir.as_deref(), of.dim(), of.cut);
+                    found.and_then(|b| b.hit(IsoPlane::new(f64::from(of.yaw)), uv))
                 };
-                let same = |held: &IsoOf| (held.dim(), held.cut) == (of.dim(), of.cut);
-                if !blocks.as_ref().is_some_and(|b| same(&b.0)) {
-                    let new = dir
-                        .as_deref()
-                        .and_then(|d| IsoBlocks::new(&world.open, d, of.dim(), of.cut));
-                    blocks = Some((of, new));
-                }
-                let found = blocks.as_mut().and_then(|b| b.1.as_mut());
-                let plane = IsoPlane::new(f64::from(of.yaw));
                 let answer = match ask {
-                    Ask::Pointer(of, uv) => {
-                        Answer::Pointer(of, found.and_then(|b| b.hit(plane, uv)))
-                    }
-                    Ask::Middle(of, uv) => {
-                        Answer::Middle(of, uv, found.and_then(|b| b.hit(plane, uv)))
-                    }
-                    Ask::Tops(_, columns) => {
-                        Answer::Tops(found.map_or_else(Vec::new, |b| b.tops(columns)))
+                    Ask::Pointer(of, uv) => Answer::Pointer(of, hit(of, uv)),
+                    Ask::Middle(of, uv) => Answer::Middle(of, uv, hit(of, uv)),
+                    // As on the map, the scale counts the blocks a cut hides too, where the
+                    // view has been uncut before.
+                    Ask::Tops(of, columns) => {
+                        let mut top = |cut| {
+                            let found = blocks.get(&world, dir.as_deref(), of.dim(), cut);
+                            found.map_or_else(Vec::new, |b| b.tops(columns.clone()))
+                        };
+                        let mut tops = top(None);
+                        if tops.is_empty() && of.cut.is_some() {
+                            tops = top(of.cut);
+                        }
+                        Answer::Tops(tops)
                     }
                 };
                 if send.send(answer).is_err() {

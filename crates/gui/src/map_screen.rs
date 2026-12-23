@@ -29,8 +29,8 @@ use crate::render_box::{Boxes, RenderBox};
 use crate::renders::Renders;
 use crate::save::Saved;
 use crate::shelf::{self, Place, Shelf, Tops};
-use crate::view::MapView;
 use crate::theme;
+use crate::view::MapView;
 
 mod iso;
 mod places;
@@ -38,8 +38,8 @@ mod progress;
 mod side;
 mod top;
 
-pub use places::{pixel_area, points, wheel_levels};
 use places::{blocks, box_text, first_view, unseen_target};
+pub use places::{pixel_area, points, wheel_levels};
 pub use progress::Progress;
 
 /// Said when the worker ends without a word.

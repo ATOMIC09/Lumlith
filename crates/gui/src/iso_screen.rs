@@ -15,7 +15,7 @@ use world::Dimension;
 use crate::areas::{Areas, message};
 use crate::column;
 use crate::iso_pick::{Answer, Ask, Picker};
-use crate::iso_worker::{Drawn, IsoOf, IsoWorker, Message};
+use crate::iso_worker::{Drawn, IsoOf, IsoWorker, Message, scene_at};
 use crate::map_layers::{Draw, draw_order};
 use crate::map_screen::{Progress, pixel_area, points, wheel_levels};
 use crate::map_worker::SharedPacks;
@@ -58,8 +58,6 @@ pub struct Ground<'a> {
     pub dim: Dimension,
     /// Its height cut.
     pub cut: Option<i32>,
-    /// The block area of its chunks.
-    pub bounds: [i32; 4],
     /// The shape of its chunks and the block area it covers.
     pub shape: Option<&'a (egui::TextureHandle, [i32; 4])>,
 }
@@ -102,8 +100,6 @@ pub struct IsoScreen {
     /// The time strip is being dragged.
     strip_held: bool,
     progress: Progress,
-    /// The sky of the time of day last drawn by the worker.
-    sky: Color32,
     error: Option<String>,
     /// The area on screen in physical pixels: left and top.
     corner: [f32; 2],
@@ -116,8 +112,8 @@ pub struct IsoScreen {
     /// What the heights of the scale were asked for, and the columns counted at each height.
     asked_tops: Option<(IsoOf, MapLevel, [i64; 2])>,
     counts: Vec<u32>,
-    /// The questions not yet answered.
-    open_asks: u8,
+    /// Which kinds of question await an answer: a newer one takes the place of an older one.
+    waiting: [bool; 3],
 }
 
 impl IsoScreen {
@@ -152,7 +148,6 @@ impl IsoScreen {
             sent: None,
             strip_held: false,
             progress: Progress::default(),
-            sky: theme::BACKGROUND,
             error: None,
             corner: [0.0; 2],
             asked_pointer: None,
@@ -161,7 +156,7 @@ impl IsoScreen {
             middle: None,
             asked_tops: None,
             counts: Vec::new(),
-            open_asks: 0,
+            waiting: [false; 3],
         }
     }
 
@@ -233,8 +228,7 @@ impl IsoScreen {
         }
         let plane = self.plane();
         let centre = view.centre();
-        let pixel =
-            view.level().blocks_per_pixel() as f64 / view.level().pixels_per_block() as f64;
+        let pixel = view.level().blocks_per_pixel() as f64 / view.level().pixels_per_block() as f64;
         let answer = self.middle.filter(|(of, uv, _)| {
             of.yaw == self.yaw
                 && (uv[0] - centre[0]).abs() <= pixel
@@ -357,20 +351,12 @@ impl IsoScreen {
                 }
             };
             match message {
-                Message::Step {
-                    of,
-                    tiles,
-                    missing,
-                    sky: [r, g, b],
-                } => {
-                    self.sky = Color32::from_rgb(r, g, b);
-                    self.put(render, of, tiles, missing);
-                }
+                Message::Step { of, tiles, missing } => self.put(render, of, tiles, missing),
                 Message::Failed(e) => self.error = Some(e),
             }
         }
         while let Some(answer) = self.picker.as_ref().and_then(Picker::answer) {
-            self.open_asks = self.open_asks.saturating_sub(1);
+            self.waiting[answer.kind()] = false;
             match answer {
                 Answer::Pointer(of, hit) => self.pointer = Some((of, hit)),
                 Answer::Middle(of, uv, hit) => self.middle = Some((of, uv, hit)),
@@ -441,8 +427,8 @@ impl IsoScreen {
         let picker = self
             .picker
             .get_or_insert_with(|| Picker::start(Arc::clone(&self.world), self.ctx.clone()));
+        self.waiting[ask.kind()] = true;
         picker.ask(ask);
-        self.open_asks = self.open_asks.saturating_add(1).min(3);
     }
 
     /// The status bar; its buttons zoom at the middle of the view.
@@ -555,14 +541,20 @@ impl IsoScreen {
         let too_dense = wanted.iter().any(|&k| self.too_large.contains(&(of, k)));
 
         let painter = ui.painter().with_clip_rect(clip);
-        let sky = self.sky;
+        let [r, g, b] = project::iso_sky(&scene_at(self.ticks).path_settings());
+        let sky = Color32::from_rgb(r, g, b);
         painter.rect_filled(clip, 0.0, sky);
         let place = |r| points(r, self.corner, ppp);
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         // Land still being read, as a flat sheet on the ground.
         if let Some((texture, [x0, z0, x1, z1])) = ground.shape {
             let mut mesh = Mesh::with_texture(texture.id());
-            let corners = [(x0, z0, 0, 0), (x1, z0, 1, 0), (x1, z1, 1, 1), (x0, z1, 0, 1)];
+            let corners = [
+                (x0, z0, 0, 0),
+                (x1, z0, 1, 0),
+                (x1, z1, 1, 1),
+                (x0, z1, 0, 1),
+            ];
             for (x, z, u, v) in corners {
                 let on_plane = plane.to_plane([f64::from(*x), GROUND, f64::from(*z)]);
                 let [px, py] = view.pixel_of(on_plane, now);
@@ -647,7 +639,7 @@ impl IsoScreen {
         if moving {
             ctx.request_repaint();
         }
-        moving || !complete || self.strip_held || self.open_asks > 0
+        moving || !complete || self.strip_held || self.waiting.contains(&true)
     }
 
     /// The line a script prints for a screenshot.

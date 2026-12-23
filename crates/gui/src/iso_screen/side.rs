@@ -99,8 +99,8 @@ fn turn_button(ui: &mut egui::Ui, rect: Rect, name: &str, counter: bool) -> bool
         stroke(painter, pair[0], pair[1], theme::TEXT);
     }
     // The head at the end that points down.
-    let end = at(4.0, 13.0);
-    for from in [at(1.0, 9.5), at(7.0, 9.5)] {
+    let end = at(4.0, 13.5);
+    for from in [at(0.0, 8.5), at(8.0, 8.5)] {
         stroke(painter, from, end, theme::TEXT);
     }
     response.clicked()

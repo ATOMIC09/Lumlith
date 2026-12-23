@@ -225,8 +225,9 @@ pub fn with_iso_tiles<R>(
     }))
 }
 
-/// The byte of the seen sky along the view's rays, which all look down at [`ISO_PITCH`].
-fn sky_byte(light: &trace::PathSettings) -> [u8; 3] {
+/// The sRGB colour of the sky where no land is, in this light: the byte seen along the view's
+/// rays, which all look down at [`ISO_PITCH`].
+pub fn iso_sky(light: &trace::PathSettings) -> [u8; 3] {
     let [x, y, z] = light.sun;
     let day = trace::day_factor(y / (x * x + y * y + z * z).sqrt());
     let seen = trace::sky_radiance(-ISO_PITCH.to_radians().sin()).map(|c| c * day);
@@ -268,7 +269,7 @@ impl IsoTiles {
     /// tracer shows there, the same for every pixel as the rays are parallel. An empty tile is all
     /// of this colour.
     pub fn sky(&self) -> [u8; 3] {
-        sky_byte(&self.light)
+        iso_sky(&self.light)
     }
 
     /// The plane the tiles lie in.

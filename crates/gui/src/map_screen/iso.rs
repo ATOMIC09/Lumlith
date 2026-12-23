@@ -72,7 +72,6 @@ impl MapScreen {
         let ground = Ground {
             dim: self.of.dim,
             cut: self.of.cut,
-            bounds: self.bounds,
             shape: self.shape.as_ref(),
         };
         let changing = self
@@ -99,15 +98,9 @@ impl MapScreen {
         region = self.iso.controls(ui, region, drawn);
         let range = column::range(self.of.dim);
         let applied = self.of.cut.unwrap_or(range.1);
-        let cut = self.cut.ui(
-            ui,
-            region,
-            range,
-            applied,
-            self.iso.counts(),
-            None,
-            drawn,
-        );
+        let cut = self
+            .cut
+            .ui(ui, region, range, applied, self.iso.counts(), None, drawn);
         if let Some(y) = cut {
             self.apply_cut(y);
             ui.ctx().request_repaint();

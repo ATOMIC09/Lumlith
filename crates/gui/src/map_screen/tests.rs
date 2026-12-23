@@ -1,6 +1,6 @@
 use eframe::egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, vec2};
 
-use super::places::{opening_centre, wheel_levels};
+use super::places::{opening_centre, share, wheel_levels};
 use super::*;
 
 fn wheel(unit: MouseWheelUnit, y: f32) -> Event {

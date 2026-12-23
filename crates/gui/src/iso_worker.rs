@@ -22,7 +22,7 @@ pub const REGION_FILES: &str = "iso";
 const CUT_CACHES: usize = 8;
 
 /// What an isometric picture shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct IsoOf {
     /// The dimension, as its place in [`DIMENSIONS`].
     dim: u8,
@@ -98,8 +98,6 @@ pub enum Message {
         tiles: Vec<(TileKey, Drawn)>,
         /// The regions the wanted tiles still lack.
         missing: usize,
-        /// The colour of the sky at this time of day.
-        sky: [u8; 3],
     },
     /// The worker ended with an error.
     Failed(String),
@@ -355,7 +353,6 @@ fn serve(
             of,
             tiles: states,
             missing: step.missing,
-            sky: tiles.sky(),
         };
         if send.send(message).is_err() {
             return Ok(());

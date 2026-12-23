@@ -36,7 +36,7 @@ pub struct Shelf<S, T, O = MapOf> {
     previous: Option<O>,
 }
 
-impl<S, T: Copy, O: Copy + Eq + Hash + Ord> Shelf<S, T, O> {
+impl<S, T: Copy, O: Copy + Eq + Hash> Shelf<S, T, O> {
     /// An empty shelf for `limit` tiles.
     pub fn new(limit: usize) -> Shelf<S, T, O> {
         Shelf {

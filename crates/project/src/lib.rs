@@ -39,8 +39,8 @@ pub use iso_pick::{IsoBlocks, IsoHit};
 pub use iso_plane::{ISO_PITCH, IsoPlane};
 pub use iso_regions::{IsoLibrary, IsoPrepared};
 pub use iso_tiles::{
-    ISO_BUDGET, ISO_SAMPLES, IsoSettings, IsoStats, IsoStep, IsoTile, IsoTiles, iso_tile_seed,
-    with_iso_tiles,
+    ISO_BUDGET, ISO_SAMPLES, IsoSettings, IsoStats, IsoStep, IsoTile, IsoTiles, iso_sky,
+    iso_tile_seed, with_iso_tiles,
 };
 pub use job::{JobState, Stage};
 pub use loaded::LoadedScene;
