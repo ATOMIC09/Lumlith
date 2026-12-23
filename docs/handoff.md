@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-23, second trial done: the user's new remarks are the list G1 to G6, all built; the third trial comes next)
+## State (2026-12-23, second trial done: the user's new remarks are the list G1 to G6, all built; the third trial done: H1 to H6 proposed)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -124,11 +124,19 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**The user tries the program for the third time** (`target\release\chunkray-app.exe` in the main folder). All their second remarks are built (G1 to G6 of `plan.md`, decisions 195 to 203, in `main`). After their word M6 and M7 are accepted.
+**H1 to H6 of `plan.md`, waiting for the user's go.** Open: whether "smooth isometric rotation" means a short motion between the four sides (proposed) or free turning to any angle.
 
-For the user's eye, because no game picture has settled it: places of candles and sea pickles, the side big dripleaves face, the long axis of anvils, end rods and bells on walls, the turn of heads, a half turn of glazed terracotta, doors with the hinge on the right.
+**The user's third remarks (2026-12-23), with the causes. Nothing is built yet.**
 
-To be proposed then, not approved yet: a first release; bed colours, signs, banners and items on the map and in the isometric view (chests now show how: a property of our own, decision 202); the red glow around lit redstone torches; books on lecterns, sherds on pots.
+1. 3D, a wall of maps shows the empty map picture: decided so in F8c. The pictures are in the world: records `map_<id>` with 128 x 128 RGBA texels (big-town copy: 5,765 records of 65 KB); the frame's item names the id (`map_uuid`, read already). The stored turns of one wall are 135 and 315: a map turns by a quarter per step of 45, so both are the same turn (to be proved with the user's game screenshot).
+2. Isometric view, panning stops too early: `plane_bounds` in `iso_screen.rs` takes the ground at y 63 (`GROUND`); the test world's ground is at y -61, which lies about 107 blocks further down on the screen.
+3. Isometric view and map, only red beds, no text, no items: these views read block states only; colours, text and items are in the block entities, which so far only 3D reads (known, decision 202 shows the way: a property of our own).
+4. Pitcher plant floats: its lower image has 5 empty rows at the bottom (`pitcher_crop_bottom_stage_4` is made for the crop on its pod); in the game both halves stand 5 px lower.
+5. Wishes: field of view in the preview (the scene file has it already, 50 degrees, no control); smooth turning of the isometric view.
+
+After the list: the user's word on M6 and M7. Still for the user's eye: places of candles and sea pickles, the side big dripleaves face, the long axis of anvils, end rods and bells on walls, the turn of heads, a half turn of glazed terracotta, doors with the hinge on the right.
+
+To be proposed later, not approved: a first release; the red glow around lit redstone torches; books on lecterns, sherds on pots.
 
 Names of the newest game version whose images are not in the game's packs yet stay pink (for example `chiseled_packed_ice`, `icicle`); no test world has them.
 
@@ -174,7 +182,7 @@ Read CLAUDE.md, then docs/handoff.md, docs/design.md, docs/decisions.md (newest:
 
 State: M0 to M5 are accepted. M6 (the window) and M7 (isometric view) are built, and so
 are all my first remarks (F1 to F9) and my second remarks (G1 to G6).
-I try the program now; M6 and M7 wait for my word.
+My third remarks are the list H1 to H6 in docs/plan.md; M6 and M7 wait for my word.
 
 Wait for my go before each task.
 

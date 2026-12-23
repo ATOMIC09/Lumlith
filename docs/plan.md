@@ -360,3 +360,17 @@ The user's remarks and their causes are in `handoff.md`.
 | G5b | Pink blocks 2: lanterns, candles, end rod, sea pickle, cocoa, cactus, scaffolding, flower pot, decorated pot | as G5a |
 | G5c | Pink blocks 3: the other names (composter, cauldron, lectern, portals, anvils, bell, brewing stand, heads, shulker boxes, lightning rods, ...) | 0 pink in big-town and the test worlds |
 | G6 | Large chests on the map and in the isometric view: the pairs are read with the regions | big-town: the same pairs as in 3D; opening a world not slower; caches are made again once |
+
+## After the third trial: H1 to H6 (proposed 2026-12-23, waiting for the user's go)
+
+The user's remarks and their causes are in `handoff.md`.
+
+| Task | What | Acceptance |
+| --- | --- | --- |
+| H1 | Isometric view: panning reaches every block of the world, at any height of its ground | scripted: the last row of the test world in the middle of the view, from all four sides |
+| H2 | Pitcher plants stand on the ground | render beside `pitcher plant.png` |
+| H3 | Maps in item frames show their picture, turned as in the game | the wall of maps beside the user's game screenshot; opening a preview not slower without maps |
+| H4a | Map and isometric view: beds and banners in their colours, heads and shulker boxes turned, plants in pots | the same models as in 3D, compared cell by cell |
+| H4b | Map and isometric view: text on signs, items and maps in frames and on shelves | as H4a; the first scan of big-town at most 5% slower |
+| H5 | Preview: field of view, saved in the scene | the queue's picture equals the command's with the same angle |
+| H6 | Isometric view: a turn is a short motion instead of a jump | frames within 16 ms during the turn; the picture at rest unchanged |
