@@ -334,7 +334,11 @@ impl PreviewScreen {
             ),
         );
         let path = switch::path_row(ui, row, drawn);
-        let row = row.translate(vec2(0.0, switch::HEIGHT));
+        let mut row = row.translate(vec2(0.0, switch::HEIGHT));
+        if path {
+            switch::clean_row(ui, row, &mut settings.keep_noise, drawn);
+            row = row.translate(vec2(0.0, switch::HEIGHT));
+        }
         settings.exposure = BRIGHTNESS.ui(ui, row, settings.exposure, drawn);
         let row = row.translate(vec2(0.0, switch::HEIGHT));
         let fov = match scene.camera.lens {

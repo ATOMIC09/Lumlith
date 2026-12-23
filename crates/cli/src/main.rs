@@ -52,8 +52,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--no-aim] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--clean] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--water-depth <0 to 1>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -180,6 +180,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         (default size 512x256, default out/gpu-test.png) and prints both checksums
   --no-aim              render, --mode path: no aimed emitter rays (on the CPU and the GPU); a bounce ray that meets
                         an emitter receives its light with weight 1
+  --clean               render, --mode path --gpu: take the noise out of the PNG and print the filter's
+                        times; the EXR keeps the light as rendered, --reference measures the cleaned light
   --reference <file>    render, --mode path: also print rms_vs_reference, the root mean square of the linear
                         difference (render minus reference) over all pixels and channels, against a linear EXR
                         written by --exr with the same view and size
@@ -274,6 +276,8 @@ struct Options {
     exr: Option<PathBuf>,
     /// `--no-aim` for `render`: no aimed emitter rays, on the CPU and the GPU.
     no_aim: bool,
+    /// `--clean` for `render`: the noise filter.
+    clean: bool,
     /// `--reference` for `render`: a linear EXR to compare the render with.
     reference: Option<PathBuf>,
     /// `--scene` for `render`: the scene file to draw.
@@ -645,6 +649,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.exr = Some(PathBuf::from(iter.next()?));
             }
             "--no-aim" if command == Command::Render => opts.no_aim = true,
+            "--clean" if command == Command::Render => opts.clean = true,
             "--reference" if command == Command::Render => {
                 opts.reference = Some(PathBuf::from(iter.next()?));
             }
@@ -1567,6 +1572,7 @@ fn scene_from_options(spec: &str, opts: &Options) -> Result<SceneFile, String> {
             exposure: opts.exposure.unwrap_or(0.0),
             tone,
             aimed_rays: !opts.no_aim,
+            clean: opts.clean,
         },
         biome: opts.biome.clone(),
     })
@@ -1637,6 +1643,9 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
             });
         }
     }
+    if opts.clean && !(path_mode && opts.gpu) {
+        return Err("--clean needs --mode path and --gpu".to_string());
+    }
     if let Some(what) = opts.bench.as_deref() {
         if !["counts", "times", "variants", "session"].contains(&what) {
             return Err("--bench must be counts, times, variants or session".to_string());
@@ -1703,6 +1712,7 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
             Device::Cpu
         },
         aimed,
+        clean: opts.clean,
         outputs: Outputs {
             png: opts
                 .out
@@ -1721,8 +1731,12 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
     let head = scene_lines(biome, &loaded, result.emitter_cells);
     let out_path = &job.outputs.png;
     let mut reference_line = String::new();
+    let cleaned = result.cleaned.as_ref();
     if let Some(file) = &opts.reference {
-        let linear = result.linear.as_deref().unwrap_or_default();
+        let linear = cleaned
+            .map(|(light, _)| light.as_slice())
+            .or(result.linear.as_deref())
+            .unwrap_or_default();
         let rms = compare::rms_vs_reference(file, camera.width, camera.height, linear)?;
         reference_line = format!("rms_vs_reference {rms:.6}\n");
     }
@@ -1731,7 +1745,23 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
         .save_scene
         .as_ref()
         .map_or(String::new(), |f| format!("scene_file  {}\n", f.display()));
-    let before_out = format!("{reference_line}{scene_line}");
+    let clean_lines = cleaned.map_or(String::new(), |(light, times)| {
+        let mean = |light: &[f32]| {
+            let lum = light.as_chunks::<3>().0.iter().map(|c| {
+                let c = c.map(f64::from);
+                0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+            });
+            lum.sum::<f64>() / (light.len() / 3).max(1) as f64
+        };
+        format!(
+            "mean_light {:.5} cleaned {:.5}\nguides_ms {:.1}\nfilter_ms {:.1}\n",
+            mean(result.linear.as_deref().unwrap_or_default()),
+            mean(light),
+            times.guides_ms,
+            times.filter_ms
+        )
+    });
+    let before_out = format!("{clean_lines}{reference_line}{scene_line}");
     let body = match &result.gpu {
         None => cpu_lines(&result, &before_out, out_path),
         Some(gpu) if path_mode => gpu_path_lines(&result, gpu, &before_out, out_path),
@@ -1766,8 +1796,15 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
     if !opts.gpu {
         return Err("quick light is drawn only on the GPU: the CPU cannot, add --gpu".to_string());
     }
-    if opts.compare || opts.bench.is_some() || opts.exr.is_some() || opts.reference.is_some() {
-        return Err("--mode quick takes no --compare, --bench, --exr or --reference".to_string());
+    if opts.compare
+        || opts.bench.is_some()
+        || opts.exr.is_some()
+        || opts.reference.is_some()
+        || opts.clean
+    {
+        return Err(
+            "--mode quick takes no --compare, --bench, --exr, --clean or --reference".to_string(),
+        );
     }
     // A scene file's samples are those of path tracing: they do not count here.
     let rays = opts.samples.unwrap_or(gpu::QUICK_RAYS);

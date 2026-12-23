@@ -18,6 +18,9 @@ use crate::script;
 const SAMPLES_TO_SHOW: u32 = 4;
 /// How long a view without path tracing rests before its picture gets more rays per pixel.
 const BEFORE_REFINING: Duration = Duration::from_millis(150);
+/// The least time between two pictures without noise while samples come in: the filter takes
+/// about as long as a batch of samples.
+const BETWEEN_CLEANED: Duration = Duration::from_millis(100);
 
 /// What the window wants to see.
 #[derive(Clone, Debug, PartialEq)]
@@ -296,6 +299,8 @@ struct Drawer {
     quick_of: Option<QuickOf>,
     /// That quick light has all its rays.
     refined: bool,
+    /// When the samples were last drawn into the image.
+    drawn_at: Option<Instant>,
 }
 
 /// What a quick light picture shows; a request that differs in nothing of this keeps it.
@@ -421,6 +426,7 @@ impl Drawer {
                 self.quick_of = Some(of);
                 self.refined = false;
             }
+            preview.release_cleaner();
             self.path_shown = false;
             true
         } else if want.quick || rested {
@@ -452,9 +458,18 @@ impl Drawer {
                     rate = Some(f64::from(samples - from) * pixels / seconds);
                 }
             }
-            if samples >= enough || lit {
+            let soon = want.scene.render.clean
+                && self.path_shown
+                && !new
+                && added
+                && samples < want.samples
+                && self
+                    .drawn_at
+                    .is_some_and(|at| at.elapsed() < BETWEEN_CLEANED);
+            if (samples >= enough || lit) && !soon {
                 preview.draw_path().map_err(|e| e.to_string())?;
                 self.path_shown = true;
+                self.drawn_at = Some(Instant::now());
             }
             samples >= want.samples || !added
         };

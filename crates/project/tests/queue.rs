@@ -220,6 +220,7 @@ fn job_png(setup: &Setup, scene: &SceneFile, dir: &Temp) -> Vec<u8> {
         mode: scene.mode(),
         device: Device::Open(setup.device.clone()),
         aimed: scene.render.aimed_rays,
+        clean: scene.render.clean,
         outputs: Outputs {
             png: png.clone(),
             depth: scene.png_depth(),

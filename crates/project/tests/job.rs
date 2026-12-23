@@ -71,6 +71,7 @@ fn job(dir: &Temp, device: Device, size: (u32, u32), samples: u32) -> RenderJob 
         }),
         device,
         aimed: true,
+        clean: false,
         outputs: Outputs {
             png: dir.0.join("img.png"),
             depth: PngDepth::Eight,
