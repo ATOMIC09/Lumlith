@@ -35,7 +35,8 @@ const SKY_ROWS: [(f64, [u8; 3], [u8; 3]); 6] = [
     (-14.0, [10, 13, 23], [0, 0, 1]),
     (-8.0, [34, 26, 40], [5, 8, 22]),
     (-2.0, [104, 44, 32], [20, 30, 60]),
-    (4.0, [169, 71, 18], [43, 64, 112]),
+    // The sun's altitude at tick 12500, where these colours were measured.
+    (4.56, [169, 71, 18], [43, 64, 112]),
     (11.0, [206, 168, 138], [94, 130, 208]),
     (20.0, [170, 209, 254], [122, 168, 255]),
 ];
@@ -52,8 +53,16 @@ const SUNLIGHT_ROWS: [(f64, [u8; 3]); 4] = [
 /// The altitude from which the sunlight has its full strength; it falls to nothing at 0.
 const SUNLIGHT_FULL_DEGREES: f64 = 5.0;
 
-/// The cotangent of the elevation from which the seen sky has the colour of the horizon.
+/// The cotangent of the elevation from which (and below) the seen sky has the colour of the
+/// horizon.
 const HORIZON_COT: f32 = 7.3;
+
+/// The cotangent of the elevation up from which it has the colour of the zenith; linear in the
+/// cotangent between the two.
+const ZENITH_COT: f32 = 0.5;
+
+/// The sun, the moon and the stars fade out from the horizon down to this many degrees below it.
+const FADE_DEGREES: f32 = 6.0;
 
 /// The side of the whole sun picture over its distance: this, plus the next number times
 /// `1 - sine of its altitude`. The bright core is a quarter of the picture.
@@ -205,8 +214,9 @@ pub struct SeenSky {
     /// The cells along a cube face, the chance of a star in a cell at a face's middle, the least
     /// and most width of a star in radians.
     grid: [f32; 4],
-    /// The least and most grey of a star; then 0, 0.
-    grey: [f32; 4],
+    /// The least and most grey of a star; then [`ZENITH_COT`] and the sine of
+    /// [`FADE_DEGREES`].
+    rest: [f32; 4],
 }
 
 type F3 = [f32; 3];
@@ -293,7 +303,12 @@ impl SeenSky {
                 STAR_WIDTH.0.to_radians(),
                 STAR_WIDTH.1.to_radians(),
             ],
-            grey: [STAR_GREY.0, STAR_GREY.1, 0.0, 0.0],
+            rest: [
+                STAR_GREY.0,
+                STAR_GREY.1,
+                ZENITH_COT,
+                FADE_DEGREES.to_radians().sin(),
+            ],
         }
     }
 
@@ -307,7 +322,7 @@ impl SeenSky {
             self.down,
             self.turn,
             self.grid,
-            self.grey,
+            self.rest,
         ]
     }
 
@@ -323,14 +338,19 @@ impl SeenSky {
             return [1.0; 3];
         }
         let y = dir[1];
+        let [_, _, zenith_cot, fade_sine] = self.rest;
         let t = if y > 0.0 {
-            ((1.0 - y * y).max(0.0).sqrt() / (y * self.horizon[3])).min(1.0)
+            let cot = (1.0 - y * y).max(0.0).sqrt() / y;
+            ((cot - zenith_cot) / (self.horizon[3] - zenith_cot)).clamp(0.0, 1.0)
         } else {
             1.0
         };
         let mut colour: F3 =
             std::array::from_fn(|k| self.zenith[k] + (self.horizon[k] - self.zenith[k]) * t);
-        if y >= 0.0 {
+        // What stands in the sky fades out below the horizon.
+        let low = (1.0 + y / fade_sine).clamp(0.0, 1.0);
+        let fade = low * low * (3.0 - 2.0 * low);
+        if fade > 0.0 {
             let down = xyz(self.down);
             let mut hidden = false;
             if sun_at != 0 {
@@ -340,7 +360,7 @@ impl SeenSky {
                     sun,
                     down,
                     self.sun[3],
-                    self.across[3],
+                    self.across[3] * fade,
                     picture,
                     &mut colour,
                 );
@@ -353,13 +373,13 @@ impl SeenSky {
                     moon,
                     down,
                     self.down[3],
-                    self.turn[2],
+                    self.turn[2] * fade,
                     picture,
                     &mut colour,
                 );
             }
             if self.zenith[3] > 0.0 && !hidden {
-                let grey = self.zenith[3] * self.star(dir);
+                let grey = self.zenith[3] * fade * self.star(dir);
                 colour = colour.map(|c| c + grey);
             }
         }
@@ -451,7 +471,7 @@ impl SeenSky {
         let (s, c) = (random(4) * std::f32::consts::FRAC_PI_2).sin_cos();
         let (x, y) = (dot(p, e1), dot(p, e2));
         if (x * c + y * s).abs() < 0.5 * width && (y * c - x * s).abs() < 0.5 * width {
-            self.grey[0] + (self.grey[1] - self.grey[0]) * random(5)
+            self.rest[0] + (self.rest[1] - self.rest[0]) * random(5)
         } else {
             0.0
         }
@@ -551,7 +571,7 @@ mod tests {
             }
             last = next;
         }
-        let at_4 = SeenSky::new(sun_at_angles(90.0, 4.0));
+        let at_4 = SeenSky::new(sun_at_angles(90.0, 4.56));
         for (c, v) in at_4.horizon.iter().zip([169.0, 71.0, 18.0]) {
             assert!((c * 255.0 - v).abs() < 0.01);
         }
@@ -588,6 +608,37 @@ mod tests {
         assert!(close(sun_at_angles(0.0, 0.0), [0.0, 0.0, -1.0]));
         assert!(close(sun_at_angles(90.0, 0.0), [1.0, 0.0, 0.0]));
         assert!(close(sun_at_angles(123.0, 90.0), [0.0, 1.0, 0.0]));
+    }
+
+    #[test]
+    fn the_zenith_colour_reaches_down_to_its_cotangent() {
+        let sky = SeenSky::new(sun_at_angles(90.0, 4.56));
+        let at = |degrees: f32| {
+            let (s, c) = degrees.to_radians().sin_cos();
+            sky.seen([0.0, s, c], &[])
+        };
+        assert_eq!(at(90.0), at(64.0));
+        assert_ne!(at(90.0), at(50.0));
+    }
+
+    #[test]
+    fn a_sun_on_the_horizon_fades_out_below_it() {
+        // Dim, so that the sum does not reach white.
+        let rgba = [60u8, 60, 60, 255];
+        let pictures = sky_pictures(Some((1, &rgba)), None);
+        // A black sun, so that only what the white one adds is left.
+        let black = sky_pictures(Some((1, &[0, 0, 0, 255])), None);
+        let sky = SeenSky::new(sun_at_angles(90.0, 0.0));
+        // The green the sun adds towards this elevation.
+        let added = |degrees: f32| {
+            let (s, c) = degrees.to_radians().sin_cos();
+            let dir = [c, s, 0.0];
+            sky.seen(dir, &pictures)[1] - sky.seen(dir, &black)[1]
+        };
+        assert!(added(0.0) > 0.2);
+        assert!(added(-3.0) > 0.0 && added(-3.0) < added(0.0));
+        assert!(added(-0.01) > 0.99 * added(0.01));
+        assert!(added(-6.5).abs() < 1e-6);
     }
 
     /// Where on the sky the red texel of a picture of 4 x 4 lies that is in column 3, row 0.

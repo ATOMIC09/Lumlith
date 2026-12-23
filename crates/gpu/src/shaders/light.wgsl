@@ -22,7 +22,9 @@ struct SeenSky {
     down: vec4<f32>,
     turn: vec4<f32>,
     grid: vec4<f32>,
-    grey: vec4<f32>,
+    // The least and most grey of a star, the cotangent of the elevation up from which the sky
+    // has its zenith colour (`ZENITH_COT`), and the sine of `FADE_DEGREES`.
+    rest: vec4<f32>,
 }
 
 // What a path render adds, fixed for the render (`Light` in path.rs), and the batch.
@@ -142,7 +144,7 @@ fn sky_star(dir: vec3<f32>) -> f32 {
     let x = dot(p, e1);
     let y = dot(p, e2);
     if abs(x * c + y * s) < 0.5 * width && abs(y * c - x * s) < 0.5 * width {
-        return light.seen.grey.x + (light.seen.grey.y - light.seen.grey.x) * sky_random(key, 5u);
+        return light.seen.rest.x + (light.seen.rest.y - light.seen.rest.x) * sky_random(key, 5u);
     }
     return 0.0;
 }
@@ -187,20 +189,25 @@ fn seen_sky(dir: vec3<f32>) -> vec3<f32> {
     let y = dir.y;
     var t = 1.0;
     if y > 0.0 {
-        t = min(sqrt(max(1.0 - y * y, 0.0)) / (y * light.seen.horizon.w), 1.0);
+        let cot = sqrt(max(1.0 - y * y, 0.0)) / y;
+        let zenith_cot = light.seen.rest.z;
+        t = clamp((cot - zenith_cot) / (light.seen.horizon.w - zenith_cot), 0.0, 1.0);
     }
     var colour = light.seen.zenith.xyz + (light.seen.horizon.xyz - light.seen.zenith.xyz) * t;
-    if y >= 0.0 {
+    // What stands in the sky fades out below the horizon.
+    let low = clamp(1.0 + y / light.seen.rest.w, 0.0, 1.0);
+    let fade = low * low * (3.0 - 2.0 * low);
+    if fade > 0.0 {
         let down = light.seen.down.xyz;
         var hidden = false;
         if sun_at != 0u {
-            let drawn = sky_square(dir, sun, down, light.seen.sun.w, light.seen.across.w, 0u, &colour);
+            let drawn = sky_square(dir, sun, down, light.seen.sun.w, light.seen.across.w * fade, 0u, &colour);
         }
         if moon_at != 0u {
-            hidden = sky_square(dir, -sun, -down, light.seen.down.w, light.seen.turn.z, 2u, &colour);
+            hidden = sky_square(dir, -sun, -down, light.seen.down.w, light.seen.turn.z * fade, 2u, &colour);
         }
         if light.seen.zenith.w > 0.0 && !hidden {
-            colour += vec3<f32>(light.seen.zenith.w * sky_star(dir));
+            colour += vec3<f32>(light.seen.zenith.w * fade * sky_star(dir));
         }
     }
     return decode(min(colour, vec3<f32>(1.0)));
