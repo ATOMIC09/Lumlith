@@ -25,10 +25,12 @@ mod beacon;
 mod campfire;
 mod candle;
 mod chain;
+mod chiseled_bookshelf;
 mod daylight;
 mod double_chest;
 mod end_portal_frame;
 mod fire;
+mod fronts;
 mod item_frame;
 mod openwork;
 mod sculk;
@@ -417,6 +419,12 @@ fn build_plain(
     };
     match family {
         Family::Air => ok(family, Model::air()),
+        Family::Cube if fronts::handles(name) => {
+            shaped(family, fronts::model(resolve, name, state))
+        }
+        Family::Cube if name == "chiseled_bookshelf" => {
+            shaped(family, chiseled_bookshelf::model(resolve, name, state))
+        }
         Family::Cube | Family::Leaves => {
             let entry = resolved.unwrap_or_else(|| resolve(name));
             match entry
@@ -523,9 +531,18 @@ fn property<'a>(state: &'a BlockState, key: &str) -> Option<&'a PropValue> {
 /// The side faces in the order a block turns: the front moves South, West, North, East.
 const TURN: [Face; 4] = [Face::South, Face::West, Face::North, Face::East];
 
+/// The place in [`TURN`] of the side that holds the front image in a cube's block entry.
+fn front_slot(name: &str) -> usize {
+    match name {
+        "loom" => 2,
+        "lit_furnace" | "lit_blast_furnace" | "lit_smoker" => 3,
+        _ => 0,
+    }
+}
+
 /// For each face of the model: the face of the entry whose texture goes there, and the
 /// clockwise rotation in degrees.
-fn orientation(state: &BlockState) -> [(Face, u16); 6] {
+fn orientation(name: &str, state: &BlockState) -> [(Face, u16); 6] {
     let mut map = Face::ALL.map(|f| (f, 0u16));
     match property(state, "pillar_axis") {
         // The y axis of the block lies along x: the entry's caps go on East and West, and its
@@ -565,12 +582,14 @@ fn orientation(state: &BlockState) -> [(Face, u16); 6] {
         (_, Some(PropValue::Int(n))) if (0..4).contains(n) => *n as usize,
         _ => 0,
     };
+    // The front goes to the side the state names, and the other sides with it.
+    let front = front_slot(name);
+    for i in 0..4 {
+        map[TURN[(i + turns) % 4].index()] = (TURN[(i + front) % 4], 0);
+    }
     if turns > 0 {
-        for (i, face) in TURN.into_iter().enumerate() {
-            map[TURN[(i + turns) % 4].index()] = (face, 0);
-        }
-        // Up and Down turn by the same angle. Down is seen from below, so its image turns the
-        // other way round.
+        // Up and Down turn by the same angle, whichever slot holds the front. Down is seen from
+        // below, so its image turns the other way round.
         let angle = 90 * turns as u16;
         map[Face::Up.index()] = (Face::Up, angle);
         map[Face::Down.index()] = (Face::Down, (360 - angle) % 360);
@@ -638,7 +657,7 @@ fn solid_model(
     entry: &ResolvedBlock,
 ) -> Option<Model> {
     let orient = if family == Family::Cube {
-        orientation(state)
+        orientation(name, state)
     } else {
         Face::ALL.map(|f| (f, 0u16))
     };
@@ -4342,6 +4361,43 @@ mod tests {
 
     fn names(list: &[(&str, u16)]) -> Vec<(String, u16)> {
         list.iter().map(|(n, r)| (n.to_string(), *r)).collect()
+    }
+
+    #[test]
+    fn a_turned_cube_takes_its_front_from_the_slot_of_the_block() {
+        for (name, property, value, front, side) in [
+            ("loom", "direction", PropValue::Int(0), "north", Face::South),
+            ("loom", "direction", PropValue::Int(1), "north", Face::West),
+            (
+                "lit_furnace",
+                "minecraft:cardinal_direction",
+                s("south"),
+                "east",
+                Face::South,
+            ),
+            (
+                "lit_smoker",
+                "minecraft:cardinal_direction",
+                s("north"),
+                "east",
+                Face::North,
+            ),
+            (
+                "furnace",
+                "minecraft:cardinal_direction",
+                s("east"),
+                "south",
+                Face::East,
+            ),
+        ] {
+            let b = build(&st(name, vec![(property, value)]), entry(IMAGES));
+            assert_eq!(shown(&b)[side.index()].0, front, "{name}");
+        }
+        // Top and bottom do not depend on the slot.
+        let props = || vec![("direction", PropValue::Int(1))];
+        let loom = shown(&build(&st("loom", props()), entry(IMAGES)));
+        let other = shown(&build(&st("carved_pumpkin", props()), entry(IMAGES)));
+        assert_eq!(loom[..2], other[..2]);
     }
 
     #[test]
