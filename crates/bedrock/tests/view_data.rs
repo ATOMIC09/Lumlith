@@ -304,6 +304,21 @@ fn every_kind_looks_as_in_the_3d_scene() {
         made.add([x, 0, 10], chest.clone(), Some(kind));
     }
 
+    for (x, side) in ["north", "south", "west", "east"].into_iter().enumerate() {
+        // Lecterns on a section border, so that the book reaches into the section above.
+        let desk = state("lectern", &[("minecraft:cardinal_direction", text(side))]);
+        let kind = BlockEntityKind::Lectern { book: true };
+        made.add([x as i32 * 2, 15, 12], desk, Some(kind));
+        let kind = BlockEntityKind::EnchantTable {
+            turn: x as f32 * 1.3 - 2.0,
+        };
+        made.add(
+            [x as i32 * 2, 15, 14],
+            state("enchanting_table", &[]),
+            Some(kind),
+        );
+    }
+
     made.entities
         .sort_by_key(|e| (e.pos[0], e.pos[2], e.pos[1]));
     let bbox = RenderBox::new(DIM, [0, 0, 0], [32, 48, 16]).unwrap();

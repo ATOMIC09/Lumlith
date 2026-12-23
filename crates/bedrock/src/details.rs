@@ -3,6 +3,7 @@
 //! step that puts such parts into the scene.
 
 mod banner;
+mod book;
 pub(crate) mod chest;
 pub(crate) mod geometry;
 mod heads;
@@ -317,6 +318,15 @@ pub fn block_details<'a>(
                 skull_type,
                 rotation,
             } => heads::head(pos, (*skull_type, *rotation), states, model, sources),
+            BlockEntityKind::Lectern { book: true } => states
+                .iter()
+                .find(|s| short_name(s) == "lectern")
+                .and_then(|s| book::lectern(pos, s, sources)),
+            BlockEntityKind::EnchantTable { turn } => states
+                .iter()
+                .any(|s| short_name(s) == "enchanting_table")
+                .then(|| book::table(pos, *turn, sources))
+                .flatten(),
             BlockEntityKind::Other(other) => other
                 .facing
                 .and_then(|facing| heads::shulker(pos, facing, states, model)),

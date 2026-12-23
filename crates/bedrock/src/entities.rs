@@ -158,6 +158,16 @@ pub enum BlockEntityKind {
         /// The plant in the pot, if any.
         plant: Option<BlockState>,
     },
+    /// A lectern.
+    Lectern {
+        /// Whether a book lies on it.
+        book: bool,
+    },
+    /// An enchanting table.
+    EnchantTable {
+        /// The turn of its book, in radians.
+        turn: f32,
+    },
     /// Any other block entity.
     Other(OtherEntity),
 }
@@ -195,6 +205,8 @@ impl BlockEntityKind {
             Self::Skull { .. } => "Skull",
             Self::DecoratedPot { .. } => "DecoratedPot",
             Self::FlowerPot { .. } => "FlowerPot",
+            Self::Lectern { .. } => "Lectern",
+            Self::EnchantTable { .. } => "EnchantTable",
             Self::Other(other) => &other.id,
         }
     }
@@ -389,6 +401,12 @@ pub fn block_entity(tag: &Tag) -> Option<BlockEntity> {
             plant: tag
                 .get("PlantBlock")
                 .and_then(|b| block_state_from_tag(b).ok()),
+        },
+        "Lectern" => BlockEntityKind::Lectern {
+            book: int(tag, "hasBook").is_some_and(|v| v != 0) && tag.get("book").is_some(),
+        },
+        "EnchantTable" => BlockEntityKind::EnchantTable {
+            turn: float(tag.get("rott")).unwrap_or(0.0),
         },
         other => BlockEntityKind::Other(OtherEntity {
             id: other.to_string(),

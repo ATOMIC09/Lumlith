@@ -121,6 +121,8 @@ fn content(kind: &BlockEntityKind) -> String {
         BlockEntityKind::FlowerPot { plant } => {
             plant.as_ref().map_or_else(|| "-".to_string(), state_text)
         }
+        BlockEntityKind::Lectern { book } => if *book { "book" } else { "" }.to_string(),
+        BlockEntityKind::EnchantTable { turn } => format!("turn {turn}"),
         BlockEntityKind::Other(_) => String::new(),
     }
 }

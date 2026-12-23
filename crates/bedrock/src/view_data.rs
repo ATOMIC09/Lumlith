@@ -54,6 +54,7 @@ pub(crate) fn can_hold(state: &BlockState) -> bool {
     let name = short(&state.name);
     name == "bed"
         || name == "flower_pot"
+        || matches!(name, "lectern" | "enchanting_table")
         || matches!(name, "frame" | "glow_frame")
         || name.ends_with("_banner")
         || name.ends_with("_shelf")
@@ -62,10 +63,10 @@ pub(crate) fn can_hold(state: &BlockState) -> bool {
         || sign_kind(name).is_some()
 }
 
-/// Where the parts of a block reach beyond its own cell, as a step in y: only banners do.
+/// Where the parts of a block reach beyond its own cell, as a step in y: banners and books do.
 pub(crate) fn reach_of(state: &BlockState) -> Option<i32> {
     match short(&state.name) {
-        "standing_banner" => Some(1),
+        "standing_banner" | "lectern" | "enchanting_table" => Some(1),
         "wall_banner" => Some(-1),
         _ => None,
     }
@@ -286,6 +287,11 @@ pub(crate) fn data_of(
             out.text("pot");
             out.state(plant);
         }
+        BlockEntityKind::Lectern { book: true } if name == "lectern" => out.text("lectern"),
+        BlockEntityKind::EnchantTable { turn } if name == "enchanting_table" => {
+            out.text("table");
+            out.num(turn.to_bits());
+        }
         _ => return None,
     }
     Some(out.0)
@@ -371,6 +377,10 @@ fn read(value: &str) -> Option<(BlockEntityKind, Option<String>)> {
         }),
         "pot" => BlockEntityKind::FlowerPot {
             plant: Some(data.state()?),
+        },
+        "lectern" => BlockEntityKind::Lectern { book: true },
+        "table" => BlockEntityKind::EnchantTable {
+            turn: f32::from_bits(data.num()?),
         },
         _ => return None,
     };
@@ -597,6 +607,11 @@ mod tests {
                     id: "ShulkerBox".into(),
                     facing: Some(5),
                 }),
+            ),
+            ("lectern", BlockEntityKind::Lectern { book: true }),
+            (
+                "enchanting_table",
+                BlockEntityKind::EnchantTable { turn: -1.25 },
             ),
             (
                 "flower_pot",
