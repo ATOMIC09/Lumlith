@@ -12,6 +12,13 @@ fn bool_of(state: &BlockState, key: &str) -> bool {
         .any(|(k, v)| k == key && *v == PropValue::Bool(true))
 }
 
+fn str_of<'a>(state: &'a BlockState, key: &str) -> Option<&'a str> {
+    state.properties.iter().find_map(|(k, v)| match v {
+        PropValue::Str(s) if k == key => Some(s.as_str()),
+        _ => None,
+    })
+}
+
 fn int_of(state: &BlockState, key: &str) -> Option<i32> {
     state.properties.iter().find_map(|(k, v)| match v {
         PropValue::Int(n) if k == key => Some(*n),
@@ -109,6 +116,14 @@ pub fn light_level(state: &BlockState) -> u8 {
             Some(2..=4) => 8,
             _ => 0,
         },
+        // A vault glows faintly, and more while it is open for a player.
+        "vault" => {
+            if str_of(state, "vault_state").is_none_or(|s| s == "inactive") {
+                6
+            } else {
+                12
+            }
+        }
         "magma" => 3,
         "brown_mushroom"
         | "sculk_sensor"
