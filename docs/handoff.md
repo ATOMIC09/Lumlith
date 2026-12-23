@@ -124,7 +124,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**State (2026-12-23, 23:30): I1 to I5 are done, in `main`, release built (decision 218); the user has the report. J1 (lane C) and K1 (lane D) are being built (decisions 215 to 217); their go is given.** M6 and M7 are accepted. When J1 and K1 come back: review, join, all tests, `main`, release, one report. Then J2 (filter, to be designed from what J1 leaves), J3.
+**State (2026-12-23, 23:30): I1 to I5 are done, in `main`, release built (decision 218); the user has the report. J1 (lane C), K1 (lane D) and K2 (lane A) are being built (decisions 215 to 217, 219); their go is given.** M6 and M7 are accepted. When they come back: review, join, all tests, `main`, release, one report. Then J2 (filter, to be designed from what J1 leaves), J3.
 
 Asked and not answered yet: which icon (`out/icon/ideas.png`: a ray on a block, b chunk with one lit block, c land; proposed: b), and whether pictures of the town may be in the public readme (no readable sign text). The rule allows only renders in git, so the icon is to be drawn by code.
 
@@ -138,8 +138,8 @@ Facts found for them: the lit redstone torch's image has a ring of red pixels ar
 
 | Lane | Folder, branch | Tasks |
 | --- | --- | --- |
-| A | `.claude/worktrees/m6t11-gui`, `i-books` | I5, I1, I2 |
-| B | `.claude/worktrees/m7-pages`, `i-pots` | I3, I4 |
+| A | `.claude/worktrees/m6t11-gui`, `j-close` | K2: closing froze the window (decision 219, prompt `out/prompts/k2.md`; the recording is `out/check/freeze/caught-close.txt`) |
+| B | `.claude/worktrees/m7-pages`, `i-pots` | idle (I3, I4 are in `main`) |
 | C | `.claude/worktrees/agent-a1785f00e320d7b17`, `j-noise` | J1, then J2, J3 (prompt `out/prompts/j1.md`; references and `err.py` in `out/check/noise/`) |
 | D | `.claude/worktrees/agent-a3103e66df79f6562`, `j-cut` | K1 (prompt `out/prompts/k1.md`) |
 
