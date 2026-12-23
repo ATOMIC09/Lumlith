@@ -410,7 +410,8 @@ impl Canvas {
             column_is_empty(region, lx, lz)
         }
     }
-    /// A black canvas for the block area, `p` pixels per block along a side (above 1).
+    /// A black canvas for the block area, `p` pixels per block along a side (above 1). Above 16
+    /// each texel of the 16-pixel picture fills a square of pixels.
     pub fn textured(area: [i32; 4], p: usize) -> Canvas {
         let w = (area[2] - area[0]).max(0) as usize * p;
         let h = (area[3] - area[1]).max(0) as usize * p;
@@ -428,16 +429,21 @@ impl Canvas {
         }
     }
 
-    /// Draws the part of a region that lies in the area from the icon levels of size `ppb`.
+    /// Texels of a block along a side: block textures have no more than 16.
+    fn texels(&self) -> usize {
+        self.ppb.min(16)
+    }
+
+    /// Draws the part of a region that lies in the area from the icon levels of its texel size.
     pub fn paint_textured(
         &mut self,
         region: &RegionColumns,
         looks: &[Arc<Look>],
         tints: Option<&[ColumnTint]>,
     ) {
-        let p = self.ppb;
+        let t = self.texels();
         self.paint_texels(region, &|x, z, out| {
-            column_texels(region, looks, (x, z, p), tints, out)
+            column_texels(region, looks, (x, z, t), tints, out)
         });
     }
 
@@ -449,16 +455,18 @@ impl Canvas {
         tints: Option<&[ColumnTint]>,
         (grid, shade): (&HeightGrid, &ShadeOptions),
     ) {
-        let p = self.ppb;
+        let t = self.texels();
         self.paint_texels(region, &|x, z, out| {
-            column_texels_shaded(region, looks, (x, z, p), tints, (grid, shade), out);
+            column_texels_shaded(region, looks, (x, z, t), tints, (grid, shade), out);
         });
     }
 
-    /// Draws the part of a region in the area; `texels` fills the `p * p` texels of the column
-    /// (x, z) inside the region.
+    /// Draws the part of a region in the area; `texels` fills the `t * t` texels of the column
+    /// (x, z) inside the region, `t` being [`Canvas::texels`].
     fn paint_texels(&mut self, region: &RegionColumns, texels_of: &ColumnTexels<'_>) {
-        let p = self.ppb;
+        let (p, t) = (self.ppb, self.texels());
+        // Pixels along a side of the square each texel fills.
+        let each = p / t;
         let [ax0, az0, ax1, az1] = self.area;
         let side = REGION_BLOCKS as i32;
         let (ox, oz) = (region.region.x * side, region.region.z * side);
@@ -488,7 +496,7 @@ impl Canvas {
                         column_is_empty(region, lx, lz)
                     };
                     if empty {
-                        texels[..p * p].fill(mode.colour());
+                        texels[..t * t].fill(mode.colour());
                     } else {
                         texels_of(lx, lz, &mut texels);
                     }
@@ -496,7 +504,8 @@ impl Canvas {
                     for j in 0..p {
                         for i in 0..p {
                             let at = (j * width + px0 + i) * 3;
-                            chunk[at..at + 3].copy_from_slice(&texels[j * p + i]);
+                            let texel = &texels[j / each * t + i / each];
+                            chunk[at..at + 3].copy_from_slice(texel);
                             filled[j * width + px0 + i] = !empty && !region.is_missing(lx, lz);
                         }
                     }

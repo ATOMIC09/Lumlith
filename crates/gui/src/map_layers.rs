@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn draws_the_old_below_the_new() {
-        let view = MapView::new(MapLevel::ALL[4], [0, 0], [100, 100]);
+        let view = MapView::new(MapLevel::ONE, [0, 0], [100, 100]);
         let of = MapOf {
             dim: Dimension::Overworld,
             cut: None,
@@ -156,7 +156,7 @@ mod tests {
             cut: None,
         };
         let key = |level: usize, x| TileKey {
-            level: MapLevel::ALL[level],
+            level: MapLevel::ALL[level + 2],
             x,
             z: 0,
         };
@@ -201,14 +201,14 @@ mod tests {
 
     #[test]
     fn black_lies_under_the_finished_tiles_of_the_view_level() {
-        let view = MapView::new(MapLevel::ALL[4], [0, 0], [100, 100]);
+        let view = MapView::new(MapLevel::ONE, [0, 0], [100, 100]);
         let of = MapOf {
             dim: Dimension::Overworld,
             cut: None,
         };
         let before = MapOf { cut: Some(1), ..of };
         let key = |level: usize, x| TileKey {
-            level: MapLevel::ALL[level],
+            level: MapLevel::ALL[level + 2],
             x,
             z: 0,
         };

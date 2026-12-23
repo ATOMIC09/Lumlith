@@ -6,7 +6,7 @@ use std::time::Duration;
 use bedrock::tints::BiomeTints;
 use blocks::Registry;
 use blocks::surface::TintColours;
-use map::{FlatMap, FlatRequest, MapModels, RegionCache, ScanStart};
+use map::{FlatMap, FlatRequest, MapLevel, MapModels, RegionCache, ScanStart};
 use trace::{Image, Watch};
 use world::{Dimension, WorldSource};
 
@@ -59,7 +59,8 @@ pub struct MapJob {
     pub area: Option<[i32; 4]>,
     /// Blocks per pixel along each side: 1, 2, 4, 8 or 16.
     pub blocks_per_pixel: usize,
-    /// Pixels per block along each side: 1, 2, 4, 8 or 16; above 1 only with one block per pixel.
+    /// Pixels per block along each side: 1, 2, 4, 8, 16, 32 or 64; above 1 only with one block
+    /// per pixel.
     pub pixels_per_block: usize,
     /// `None` for the plain map.
     pub shade: Option<MapShade>,
@@ -397,13 +398,7 @@ impl MapJob {
     /// Refuses a scale that cannot be drawn.
     fn check_scale(&self) -> Result<(), Error> {
         let (n, p) = (self.blocks_per_pixel, self.pixels_per_block);
-        if ![1, 2, 4, 8, 16].contains(&n) || ![1, 2, 4, 8, 16].contains(&p) || (n > 1 && p > 1) {
-            return Err(Error::Other(
-                "blocks per pixel and pixels per block must be 1, 2, 4, 8 or 16, and not both above 1"
-                    .to_string(),
-            ));
-        }
-        Ok(())
+        MapLevel::new(n, p).map(drop).map_err(Error::Other)
     }
 
     /// The area asked for, or the one of the whole dimension.

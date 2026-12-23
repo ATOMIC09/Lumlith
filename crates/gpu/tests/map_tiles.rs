@@ -125,7 +125,7 @@ fn paint_all(
     for &level in levels {
         let p = level.pixels_per_block();
         let mut upload = 0.0;
-        let held = uploaded.entry(p).or_insert_with(|| {
+        let held = uploaded.entry(level.texels()).or_insert_with(|| {
             (0..all.len())
                 .map(|i| {
                     let one = scene(all, &[i], kind, shade.is_some());
@@ -354,7 +354,7 @@ fn a_region_serves_many_tiles_and_errors_are_named() {
     let e = painter
         .paint(&held, key(level(1, 8), 0, 0), &tile)
         .unwrap_err();
-    assert!(e.contains("pixels per block"), "{e}");
+    assert!(e.contains("texels per block"), "{e}");
     assert!(painter.read_tile(&tile).unwrap().iter().all(|&b| b == 0));
     for members in [&[][..], &[1, 2][..]] {
         let e = painter

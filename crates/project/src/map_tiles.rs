@@ -476,11 +476,11 @@ impl MapTiles<'_> {
     /// Paints an uploaded region into the wanted tiles that lack it; true when there was one.
     fn paint_uploaded(&mut self, region: RegionPos, wanted: &[TileKey]) -> Result<bool, Error> {
         let mut draws = Vec::new();
-        for ((position, pixels_per_block), uploaded) in &self.uploaded {
+        for ((position, texels), uploaded) in &self.uploaded {
             if *position != region {
                 continue;
             }
-            let what = (region, *pixels_per_block, uploaded);
+            let what = (region, *texels, uploaded);
             queue(
                 &self.painter,
                 &mut self.tiles,
@@ -503,8 +503,8 @@ impl MapTiles<'_> {
                 let list = if draft { &e.undrawn } else { &e.remaining };
                 list.contains(&region)
             });
-            let size = key.level.pixels_per_block();
-            if lacks && levels.iter().all(|l| l.pixels_per_block() != size) {
+            let size = key.level.texels();
+            if lacks && levels.iter().all(|l| l.texels() != size) {
                 levels.push(key.level);
             }
         }
@@ -558,7 +558,7 @@ impl MapTiles<'_> {
                     pack_region(&mut scene, loaded, tint)?;
                     levels
                         .iter()
-                        .map(|&l| Ok((l.pixels_per_block(), painter.upload(&scene, l)?)))
+                        .map(|&l| Ok((l.texels(), painter.upload(&scene, l)?)))
                         .collect::<Result<Vec<_>, String>>()
                 })
                 .collect();
@@ -689,13 +689,13 @@ type Draw<'a> = (&'a gpu::MapRegion, TileKey, Arc<gpu::MapTile>);
 fn queue<'a>(
     painter: &gpu::MapPainter,
     tiles: &mut Cache<TileKey, Entry>,
-    (region, pixels_per_block, uploaded): (RegionPos, usize, &'a gpu::MapRegion),
+    (region, texels, uploaded): (RegionPos, usize, &'a gpu::MapRegion),
     wanted: &[TileKey],
     draft: bool,
     draws: &mut Vec<Draw<'a>>,
 ) {
     for &key in wanted {
-        if key.level.pixels_per_block() != pixels_per_block {
+        if key.level.texels() != texels {
             continue;
         }
         let Some(entry) = tiles.get_mut(&key) else {

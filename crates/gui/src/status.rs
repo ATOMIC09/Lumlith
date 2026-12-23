@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn says_the_length_at_every_level() {
         let got: Vec<String> = MapLevel::ALL.into_iter().map(length_text).collect();
-        let want = [8, 16, 32, 64, 128, 256, 512, 1024, 2048].map(|n| format!("{n} blocks"));
+        let want = [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048].map(|n| format!("{n} blocks"));
         assert_eq!(got, want);
     }
 }

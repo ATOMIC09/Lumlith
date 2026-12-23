@@ -98,6 +98,12 @@ fn textured_map_p16_matches() {
     check([505, 505, 525, 520], 1, 16, Empty::Sky);
 }
 
+#[test]
+fn textured_map_past_the_textures_matches() {
+    check([505, 505, 525, 520], 1, 32, Empty::Grey);
+    check([505, 505, 525, 520], 1, 64, Empty::Transparent);
+}
+
 /// The GPU's shaded map against the CPU canvas painted the same way.
 fn check_shaded(area: [i32; 4], n: usize, p: usize, shade: map::ShadeOptions) {
     let _guard = gpu::test_lock();
@@ -204,4 +210,6 @@ fn shaded_textured_map_matches() {
     check_shaded([500, 95, 525, 115], 1, 4, sun(270.0, 25.0, true));
     check_shaded([505, 96, 515, 104], 1, 16, sun(120.0, 40.0, true));
     check_shaded([505, 96, 515, 104], 1, 2, sun(10.0, 90.0, true));
+    check_shaded([505, 96, 515, 104], 1, 32, sun(120.0, 40.0, true));
+    check_shaded([505, 96, 515, 104], 1, 64, sun(270.0, 25.0, true));
 }

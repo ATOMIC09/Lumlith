@@ -69,7 +69,7 @@ pub(super) fn first_view(
         view.centre_on(centre);
         return view;
     }
-    let level = MapLevel::ALL[4];
+    let level = MapLevel::ONE;
     let centre = opening_centre(spawn, bounds, chunks, level, size);
     MapView::new(level, centre, size)
 }

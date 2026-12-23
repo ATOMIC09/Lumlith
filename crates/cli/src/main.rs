@@ -123,7 +123,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --blocks-per-pixel <n>
                         map: 1, 2, 4, 8 or 16 (default 1)
   --pixels-per-block <n>
-                        map: 1, 2, 4, 8 or 16 (default 1); draws the textures; not with --blocks-per-pixel above 1
+                        map: 1, 2, 4, 8, 16, 32 or 64 (default 1); draws the textures; not with --blocks-per-pixel above 1
   --shade               map: slope shading, sun shadows (up to 32 blocks) and water darkened by depth
   --biome-colours       map: one flat colour per numeric biome id, and a table of ids, names and columns
   --empty <mode>        map: colour of columns with no blocks and of missing chunks: black (default),
@@ -151,7 +151,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         with the biomes' tints; the area must lie on multiples of 8
   --margin <n>          iso-scan, iso-check: blocks read around a region or the area, for what rays meet before
                         they get there (default 32, rounded up to a multiple of 8)
-                        iso-check: --pixels-per-block is 1, 2, 4, 8 or 16 (default 1), --out a folder for
+                        iso-check: --pixels-per-block is 1 to 64, a power of two (default 1), --out a folder for
                         the pictures
   --region <rx> <rz>    columns: scan this region only (default: every region of the dimension); prints the layer
                         counts of the map's columns and a checksum; --probe <x> <z> prints one column's layers;
@@ -2260,8 +2260,8 @@ fn iso_check_command(spec: &str, opts: &Options) -> Result<String, String> {
         return Err("--threads must be at least 1".to_string());
     }
     let pixels_per_block = opts.pixels_per_block.unwrap_or(1);
-    if ![1, 2, 4, 8, 16].contains(&pixels_per_block) {
-        return Err("--pixels-per-block must be 1, 2, 4, 8 or 16".to_string());
+    if ![1, 2, 4, 8, 16, 32, 64].contains(&pixels_per_block) {
+        return Err("--pixels-per-block must be 1, 2, 4, 8, 16, 32 or 64".to_string());
     }
     let request = isocheck::Request {
         dim: opts.dim.unwrap_or(Dimension::Overworld),
@@ -2296,9 +2296,17 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
     if !isocheck::YAWS.contains(&yaw) {
         return Err("--yaw must be 45, 135, 225 or 315".to_string());
     }
+    let closest = if opts.pixels_per_block.is_some() {
+        64
+    } else {
+        16
+    };
     let n = opts.pixels_per_block.or(opts.blocks_per_pixel);
-    let n = n.filter(|n| [1, 2, 4, 8, 16].contains(n));
-    let n = n.ok_or("the pixels per block or blocks per pixel must be 1, 2, 4, 8 or 16")? as f64;
+    let n = n.filter(|n| n.is_power_of_two() && *n <= closest);
+    let n = n.ok_or(
+        "the pixels per block must be 1, 2, 4, 8, 16, 32 or 64, \
+         or the blocks per pixel 1, 2, 4, 8 or 16",
+    )? as f64;
     let pixels_per_block = if opts.pixels_per_block.is_some() {
         n
     } else {

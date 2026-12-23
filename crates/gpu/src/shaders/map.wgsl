@@ -1,4 +1,4 @@
-// The 2D map on the GPU: flat (n blocks per pixel) and textured (p pixels per block), one tint.
+// The 2D map on the GPU: flat (n blocks per pixel) and textured (p texels per block), one tint.
 // The CPU twin is in crates/map/src/draw.rs; each function names its original.
 // Every colour byte is made as the CPU makes it: the same f32 order of operations, the CPU's
 // own tables for the sRGB curves (no pow here) and a rounding that is Rust's f32::round.
@@ -8,12 +8,13 @@ struct Params {
     area: vec4<i32>,
     // image width, rows of this band, image row of the band's first row, regions in this batch.
     size: vec4<u32>,
-    // n (blocks per pixel), p (pixels per block), empty mode (0 sky, 1 black, 2 grey,
+    // n (blocks per pixel), p (texels per block, at most 16), empty mode (0 sky, 1 black, 2 grey,
     // 3 transparent), the byte value of the empty colour.
     mode: vec4<u32>,
     // x is always 0; the shader cannot know that (see `product`).
     zero: vec4<u32>,
-    // x: 1 when the columns are tinted from the biomes around them.
+    // x: 1 when the columns are tinted from the biomes around them. y: k, the pixels along a side
+    // of the square each texel fills (1 up to 16 pixels per block).
     tint: vec4<u32>,
     // The sun (x east, y up, z south) as f32, and 1 / p.
     sun: vec4<f32>,
@@ -457,8 +458,10 @@ fn paint(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let p = params.mode.y;
-    let gz = params.size.z + id.y;
-    let wx = params.area.x + i32(id.x / p);
+    // The texel under the pixel, counted from the area's corner.
+    let tx = id.x / params.tint.y;
+    let gz = (params.size.z + id.y) / params.tint.y;
+    let wx = params.area.x + i32(tx / p);
     let wz = params.area.y + i32(gz / p);
     for (var r = 0u; r < params.size.w; r++) {
         let reg = regions.items[r];
@@ -479,9 +482,9 @@ fn paint(@builtin(global_invocation_id) id: vec3<u32>) {
             // A missing chunk with Empty::Sky is black.
             px = 0u;
         } else {
-            let t = (gz % p) * p + id.x % p;
+            let t = (gz % p) * p + tx % p;
             // The texel's centre, as column_texels_shaded has it.
-            let fx = f32(wx) + (f32(id.x % p) + 0.5) * params.sun.w;
+            let fx = f32(wx) + (f32(tx % p) + 0.5) * params.sun.w;
             let fz = f32(wz) + (f32(gz % p) + 0.5) * params.sun.w;
             var tint = no_tint();
             if (params.tint.x == 1u) {

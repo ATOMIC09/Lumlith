@@ -241,7 +241,7 @@ mod tests {
     }
 
     fn place(x: i32) -> Place {
-        let level = MapLevel::ALL[4];
+        let level = MapLevel::ONE;
         (of(None), TileKey { level, x, z: 0 })
     }
 

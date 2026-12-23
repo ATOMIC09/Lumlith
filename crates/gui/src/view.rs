@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn zoom_glides_from_the_old_scale_to_the_new() {
-        let mut view = MapView::new(MapLevel::ALL[4], [0, 0], SIZE);
+        let mut view = MapView::new(MapLevel::ONE, [0, 0], SIZE);
         view.zoom(1, [10.0, 10.0], 0.0);
         assert_eq!(view.shown(0.0).scale, 1.0);
         let middle = view.shown(0.06).scale;
@@ -346,11 +346,20 @@ mod tests {
 
     #[test]
     fn zoom_is_held_at_the_ends() {
-        let mut view = MapView::new(MapLevel::ALL[4], [-5, 9], SIZE);
+        let mut view = MapView::new(MapLevel::ONE, [-5, 9], SIZE);
         view.zoom(100, [0.0, 0.0], 0.0);
         assert_eq!(view.level(), MapLevel::ALL[0]);
         view.zoom(i32::MIN, [0.0, 0.0], 1.0);
-        assert_eq!(view.level(), MapLevel::ALL[8]);
+        assert_eq!(view.level(), MapLevel::ALL[10]);
+    }
+
+    #[test]
+    fn the_wheel_reaches_two_levels_past_the_textures() {
+        let mut view = MapView::new(MapLevel::new(1, 16).unwrap(), [-5, 9], SIZE);
+        for (now, pixels) in [(1.0, 32), (2.0, 64), (3.0, 64)] {
+            view.zoom(1, [10.0, 10.0], now);
+            assert_eq!(view.level().pixels_per_block(), pixels);
+        }
     }
 
     #[test]
@@ -396,7 +405,7 @@ mod tests {
 
     #[test]
     fn drag_and_centre_on_end_a_motion() {
-        let mut view = MapView::new(MapLevel::ALL[4], [0, 0], SIZE);
+        let mut view = MapView::new(MapLevel::ONE, [0, 0], SIZE);
         view.zoom(1, [1.0, 1.0], 0.0);
         view.drag([1.0, 0.0]);
         assert!(!view.moving(0.01));

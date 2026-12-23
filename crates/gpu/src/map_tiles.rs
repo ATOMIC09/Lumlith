@@ -23,7 +23,7 @@ const TILE_BYTES: u64 = (TILE_ROW * TILE_PIXELS) as u64;
 /// One region on the GPU, for the painter that uploaded it.
 pub struct MapRegion {
     position: (i32, i32),
-    pixels_per_block: usize,
+    texels: usize,
     tinted: bool,
     batch: Batch,
     looks: wgpu::Buffer,
@@ -123,7 +123,8 @@ impl MapPainter {
         }
     }
 
-    /// Uploads a scene of exactly one region, with the looks at the texel size of `level`.
+    /// Uploads a scene of exactly one region, with the looks at the texel size of `level`; it
+    /// serves every level of that texel size.
     pub fn upload(&self, scene: &MapScene, level: MapLevel) -> Result<MapRegion, String> {
         if scene.regions() != 1 {
             return Err(format!(
@@ -136,12 +137,12 @@ impl MapPainter {
         }
         // Checks the region against the buffer limit.
         batches(scene, &[0])?;
-        let pixels_per_block = level.pixels_per_block();
-        let (looks, _) = look_buffer(&self.gpu, scene, pixels_per_block)?;
+        let texels = level.texels();
+        let (looks, _) = look_buffer(&self.gpu, scene, texels)?;
         let biomes = biome_buffer(&self.gpu, scene)?;
         Ok(MapRegion {
             position: scene.position(0),
-            pixels_per_block,
+            texels,
             tinted: scene.tinted(),
             batch: upload_batch(&self.gpu, scene, &[0]),
             looks,
@@ -229,10 +230,11 @@ impl MapPainter {
         block_buffer: &wgpu::Buffer,
     ) -> Result<(), String> {
         let (n, p) = (key.level.blocks_per_pixel(), key.level.pixels_per_block());
-        if p != region.pixels_per_block {
+        if key.level.texels() != region.texels {
             return Err(format!(
-                "the region was uploaded for {} pixels per block, not {p}",
-                region.pixels_per_block
+                "the region was uploaded for {} texels per block, not {}",
+                region.texels,
+                key.level.texels()
             ));
         }
         let (rx, rz) = region.position;

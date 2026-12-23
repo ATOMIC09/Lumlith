@@ -33,7 +33,7 @@ fn wheel_and_pinch_add_up_to_levels() {
 fn a_world_opens_at_its_spawn_or_nearest_chunk() {
     let chunks = [ChunkPos { x: 0, z: 0 }, ChunkPos { x: 9, z: 0 }];
     let bounds = [0, 0, 160, 16];
-    let level = MapLevel::ALL[4];
+    let level = MapLevel::ONE;
     let centre = |spawn| opening_centre(spawn, bounds, &chunks, level, [100, 100]);
     assert_eq!(centre(Some([5, 6])), [5, 6]);
     assert_eq!(centre(Some([100_000, 0])), [152, 8]);

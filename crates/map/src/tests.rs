@@ -668,6 +668,11 @@ fn water_depth_one_is_unchanged_and_eight_is_darker() {
 
 /// Draws chunk (0, 0): a stone floor at y 5 and a stone pillar up to y 9 at (8, 8).
 fn shaded_draw(shade: Option<crate::ShadeOptions>) -> Vec<u8> {
+    pillar_draw(shade, 1)
+}
+
+/// [`shaded_draw`] at `pixels_per_block`.
+fn pillar_draw(shade: Option<crate::ShadeOptions>, pixels_per_block: usize) -> Vec<u8> {
     let mut w = Blocks::default();
     for z in 0..16 {
         for x in 0..16 {
@@ -681,7 +686,7 @@ fn shaded_draw(shade: Option<crate::ShadeOptions>) -> Vec<u8> {
         dim: Dimension::Overworld,
         area: [0, 0, 16, 16],
         blocks_per_pixel: 1,
-        pixels_per_block: 1,
+        pixels_per_block,
         shade,
         biome_colours: false,
         column_tints: false,
@@ -692,6 +697,33 @@ fn shaded_draw(shade: Option<crate::ShadeOptions>) -> Vec<u8> {
     crate::draw_flat(&w, &request, &mut models, None)
         .unwrap()
         .rgb
+}
+
+#[test]
+fn closer_than_the_textures_is_the_16_pixel_picture_enlarged() {
+    let shade = crate::ShadeOptions {
+        sun: sun(270.0, 45.0),
+        water_depth: true,
+    };
+    for shade in [None, Some(shade)] {
+        let base = pillar_draw(shade, 16);
+        let (rows, _) = base.as_chunks::<{ 16 * 16 * 3 }>();
+        assert_eq!(rows.len(), 16 * 16);
+        for each in [2, 4] {
+            let mut want = Vec::new();
+            for row in rows {
+                let wide: Vec<u8> = row
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .flat_map(|px| px.repeat(each))
+                    .collect();
+                want.extend(wide.repeat(each));
+            }
+            let got = pillar_draw(shade, 16 * each);
+            assert!(got == want, "{each} times, shaded {}", shade.is_some());
+        }
+    }
 }
 
 #[test]

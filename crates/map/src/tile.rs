@@ -9,17 +9,24 @@ use crate::REGION_BLOCKS;
 pub const TILE_PIXELS: usize = 512;
 
 /// The number of levels.
-const LEVELS: u8 = 9;
+const LEVELS: u8 = 11;
 
 /// Where in [`MapLevel::ALL`] the level of one block per pixel and one pixel per block is.
-const UNIT: u8 = 4;
+const UNIT: u8 = 6;
 
-/// A zoom level of the map: blocks per pixel or pixels per block, a power of two up to 16.
+/// Texels along each side of a block texture: closer levels show each as a square of pixels.
+const TEXELS: usize = 16;
+
+/// A zoom level of the map: a power of two of blocks per pixel (up to 16) or of pixels per block
+/// (up to 64).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct MapLevel(u8);
 
 impl MapLevel {
-    /// All levels, from 16 pixels per block to 16 blocks per pixel.
+    /// The level of one pixel per block.
+    pub const ONE: MapLevel = MapLevel(UNIT);
+
+    /// All levels, from 64 pixels per block to 16 blocks per pixel.
     pub const ALL: [MapLevel; LEVELS as usize] = {
         let mut all = [MapLevel(0); LEVELS as usize];
         let mut i = 0;
@@ -30,7 +37,8 @@ impl MapLevel {
         all
     };
 
-    /// The level of these numbers: 1, 2, 4, 8 or 16 each, and not both above 1.
+    /// The level of these numbers: 1, 2, 4, 8 or 16 blocks per pixel, 1 to 64 pixels per block,
+    /// and not both above 1.
     pub fn new(blocks_per_pixel: usize, pixels_per_block: usize) -> Result<MapLevel, String> {
         MapLevel::ALL
             .into_iter()
@@ -38,8 +46,8 @@ impl MapLevel {
                 l.blocks_per_pixel() == blocks_per_pixel && l.pixels_per_block() == pixels_per_block
             })
             .ok_or_else(|| {
-                "blocks per pixel and pixels per block must be 1, 2, 4, 8 or 16, \
-                 and not both above 1"
+                "blocks per pixel must be 1, 2, 4, 8 or 16, pixels per block 1, 2, 4, 8, 16, \
+                 32 or 64, and not both above 1"
                     .to_string()
             })
     }
@@ -52,6 +60,11 @@ impl MapLevel {
     /// Pixels along each side of a block.
     pub fn pixels_per_block(self) -> usize {
         1 << UNIT.saturating_sub(self.0)
+    }
+
+    /// Texels of a block's picture along each side that are drawn at this level.
+    pub fn texels(self) -> usize {
+        self.pixels_per_block().min(TEXELS)
     }
 
     /// Blocks along each side of a tile.
@@ -109,7 +122,9 @@ mod tests {
     use super::*;
 
     /// (blocks per pixel, pixels per block, blocks per tile, regions per tile side).
-    const EXPECTED: [(usize, usize, i32, i32); 9] = [
+    const EXPECTED: [(usize, usize, i32, i32); 11] = [
+        (1, 64, 8, 1),
+        (1, 32, 16, 1),
         (1, 16, 32, 1),
         (1, 8, 64, 1),
         (1, 4, 128, 1),
@@ -130,7 +145,10 @@ mod tests {
             assert_eq!(MapLevel::new(n, p), Ok(*level));
         }
         assert!(MapLevel::ALL.is_sorted());
-        for (n, p) in [(2, 2), (3, 1), (1, 32), (32, 1), (0, 1), (1, 0)] {
+        assert_eq!(MapLevel::new(1, 1), Ok(MapLevel::ONE));
+        let texels = MapLevel::ALL.map(MapLevel::texels);
+        assert_eq!(texels, [16, 16, 16, 8, 4, 2, 1, 1, 1, 1, 1]);
+        for (n, p) in [(2, 2), (2, 64), (3, 1), (1, 128), (32, 1), (0, 1), (1, 0)] {
             assert!(MapLevel::new(n, p).is_err(), "{n} {p}");
         }
     }

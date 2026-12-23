@@ -1,4 +1,4 @@
-//! The 2D map on the GPU: the flat map (1 to 16 blocks per pixel) and the textured map (1 to 16
+//! The 2D map on the GPU: the flat map (1 to 16 blocks per pixel) and the textured map (1 to 64
 //! pixels per block) with one tint for the whole map, byte for byte what `map::Canvas` draws.
 
 use std::collections::{HashMap, HashSet};
@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use map::{
-    Empty, HALO, HeightGrid, Look, NO_BIOME, REGION_BLOCKS, REGION_COLUMNS, RegionColumns,
-    ShadeOptions, TINT_SIDE, from_linear, has_height, height_step, slope_factor, to_linear,
-    water_colour_factor,
+    Empty, HALO, HeightGrid, Look, MapLevel, NO_BIOME, REGION_BLOCKS, REGION_COLUMNS,
+    RegionColumns, ShadeOptions, TINT_SIDE, from_linear, has_height, height_step, slope_factor,
+    to_linear, water_colour_factor,
 };
 use trace::Vary;
 
@@ -30,7 +30,8 @@ pub struct MapRequest {
     pub area: [i32; 4],
     /// Blocks per pixel along each side: 1, 2, 4, 8 or 16.
     pub blocks_per_pixel: usize,
-    /// Pixels per block along each side: 1, 2, 4, 8 or 16; above 1 only with one block per pixel.
+    /// Pixels per block along each side: 1, 2, 4, 8, 16, 32 or 64; above 1 only with one block
+    /// per pixel.
     pub pixels_per_block: usize,
     /// What empty columns and missing chunks are drawn as.
     pub empty: Empty,
@@ -387,9 +388,9 @@ pub(crate) struct Params {
     pub(crate) mode: [u32; 4],
     /// Always 0; see `product` in the shader.
     pub(crate) zero: [u32; 4],
-    /// x: 1 when the columns are tinted.
+    /// x: 1 when the columns are tinted. y: pixels along a side of a texel.
     pub(crate) tint: [u32; 4],
-    /// The sun as f32, and 1 / p.
+    /// The sun as f32, and 1 / texels.
     pub(crate) sun: [f32; 4],
     /// The shadow ray (`map::shadow_ray`): ux, uz, rise, 1 when there is a shadow to test.
     pub(crate) ray: [f32; 4],
@@ -771,6 +772,8 @@ pub(crate) fn base_params(
         }
         None => ([0.0; 3], [0.0; 4], [0; 4]),
     };
+    // Block textures have 16 texels a side: closer, the shader divides the pixel's place down.
+    let texels = p.min(16);
     let mut water = [0f32; 8];
     for (d, w) in water.iter_mut().enumerate() {
         *w = water_colour_factor(d as u32 + 1);
@@ -778,10 +781,15 @@ pub(crate) fn base_params(
     Params {
         area: [0; 4],
         size: [0; 4],
-        mode: [n as u32, p as u32, empty_mode, empty.colour()[0].into()],
+        mode: [
+            n as u32,
+            texels as u32,
+            empty_mode,
+            empty.colour()[0].into(),
+        ],
         zero: [0; 4],
-        tint: [u32::from(tinted), 0, 0, 0],
-        sun: [sun[0], sun[1], sun[2], 1.0 / p as f32],
+        tint: [u32::from(tinted), (p / texels) as u32, 0, 0],
+        sun: [sun[0], sun[1], sun[2], 1.0 / texels as f32],
         ray,
         shade,
         water,
@@ -824,12 +832,7 @@ pub(crate) fn batches(scene: &MapScene, wanted: &[usize]) -> Result<Vec<Vec<usiz
 /// `map::Canvas` painted with the same regions in the same order.
 pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<MapImage, String> {
     let (n, p) = (request.blocks_per_pixel, request.pixels_per_block);
-    if ![1, 2, 4, 8, 16].contains(&n) || ![1, 2, 4, 8, 16].contains(&p) || (n > 1 && p > 1) {
-        return Err(
-            "blocks per pixel and pixels per block must be 1, 2, 4, 8 or 16, and not both above 1"
-                .to_string(),
-        );
-    }
+    let texels = MapLevel::new(n, p)?.texels();
     let [ax0, az0, ax1, az1] = request.area;
     if ax1 <= ax0 || az1 <= az0 {
         return Err("the area must have x1 > x0 and z1 > z0".to_string());
@@ -851,7 +854,7 @@ pub fn draw_map(gpu: &Gpu, request: &MapRequest, scene: &MapScene) -> Result<Map
     let mut upload = Duration::ZERO;
     let mut draw = Duration::ZERO;
     let started = Instant::now();
-    let (looks, look_bytes) = look_buffer(gpu, scene, p)?;
+    let (looks, look_bytes) = look_buffer(gpu, scene, texels)?;
     let tint_bytes: u64 = if scene.tinted {
         scene
             .regions
