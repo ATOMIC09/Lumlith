@@ -54,6 +54,8 @@ pub(crate) struct LightParams {
     aim: u32,
     /// The first image row of the batch.
     pub(crate) row0: u32,
+    /// The linear light of the fog, then the distance of the full fog (0: none).
+    fog: [f32; 4],
 }
 
 /// A path render on the GPU: the sums of the samples per pixel.
@@ -97,12 +99,13 @@ pub(crate) fn light_params(
     sky_at: u32,
 ) -> Result<LightParams, String> {
     let len = path.sun.iter().map(|c| c * c).sum::<f64>().sqrt();
-    if !(len.is_finite() && len > 0.0) || !path.exposure.is_finite() {
-        return Err("the sun direction and the exposure must be finite".to_string());
+    if !(len.is_finite() && len > 0.0) || !path.exposure.is_finite() || !path.fog.is_finite() {
+        return Err("the sun direction, the exposure and the fog must be finite".to_string());
     }
     let sun = path.sun.map(|c| c / len);
     let cos_radius = trace::SUN_RADIUS_DEGREES.to_radians().cos();
     let v4 = |c: [f32; 3]| [c[0], c[1], c[2], 0.0];
+    let [r, g, b] = trace::SeenSky::new(sun).horizon_light();
     Ok(LightParams {
         sun: [sun[0] as f32, sun[1] as f32, sun[2] as f32, 0.0],
         sky_horizon: v4(trace::sky_radiance(0.0)),
@@ -121,6 +124,7 @@ pub(crate) fn light_params(
         sun_up: u32::from(sun[1] >= 0.0),
         aim: u32::from(aim),
         row0: 0,
+        fog: [r, g, b, path.fog],
         sun_colour: trace::sun_light(sun),
         sky_at,
         seen: trace::SeenSky::new(sun).to_array(),

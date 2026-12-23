@@ -326,6 +326,12 @@ impl SeenSky {
         ]
     }
 
+    /// The linear light of the sky at the horizon and below it, with nothing standing in it: the
+    /// colour of the fog.
+    pub fn horizon_light(&self) -> [f32; 3] {
+        xyz(self.horizon).map(|c| decode(c.min(1.0)))
+    }
+
     /// The linear light seen towards the unit vector `dir`, with the `pictures` of
     /// [`sky_pictures`] (empty: none). `seen_sky` in `light.wgsl`.
     pub fn seen(&self, dir: [f32; 3], pictures: &[u32]) -> [f32; 3] {

@@ -413,7 +413,8 @@ fn aim(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip
 
 // What a ray met, see `Stop` in path.rs: kind 0 is `Miss` (`d` is the direction), 1 is `Hit` (the
 // hit, and the origin `o` and direction `d` of the last segment) and 2 is `Mirror` (the new origin
-// `o`, direction `d` and the surface left, `cell` and `part`).
+// `o`, direction `d` and the surface left, `cell` and `part`). `way` is the length of the whole
+// way from the ray's origin to the hit or the mirror.
 struct Stop {
     kind: u32,
     hit: Hit,
@@ -421,6 +422,7 @@ struct Stop {
     d: vec3<f32>,
     cell: vec3<i32>,
     part: u32,
+    way: f32,
 }
 
 // `first_stop`: the first surface a ray stops at. `see` is set when the ray met a partial surface
@@ -434,6 +436,8 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
     var travelled = 0.0;
     var start = origin;
     var crossed = 0u;
+    // The length of the segments before the one in hand.
+    var before = 0.0;
     // Ends: every pass returns or adds 1 to `crossed`; only that way, below `MAX_PARTIAL`, does it go on.
     loop {
         g_skip_on = sk_on;
@@ -445,7 +449,7 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
             *see = true;
         }
         if !hit.found {
-            return Stop(0u, hit, base, d, vec3<i32>(0), 0u);
+            return Stop(0u, hit, base, d, vec3<i32>(0), 0u, 0.0);
         }
         if hit.coverage < 1.0 {
             *see = true;
@@ -457,7 +461,8 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
                 let cos_i = clamp(-dot(d, n), 0.0, 1.0);
                 if random(key, bounce, 32u + crossed).x < schlick(ior, cos_i) {
                     let p = b0 + d0 * (travelled + hit.t);
-                    return Stop(2u, hit, p + n * OFFSET, reflect_dir(d, n), hit.cell, hit.part);
+                    let way = before + travelled + hit.t;
+                    return Stop(2u, hit, p + n * OFFSET, reflect_dir(d, n), hit.cell, hit.part, way);
                 }
             }
             if crossed < MAX_PARTIAL && random(key, bounce, 16u + crossed).x >= hit.coverage {
@@ -471,16 +476,17 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
                     // Into the water: a new segment from the hit point, bent.
                     base = start;
                     d = refract_dir(d, n, ior);
+                    before += travelled;
                     travelled = 0.0;
                 }
                 continue;
             }
         }
         hit.t += travelled;
-        return Stop(1u, hit, base, d, hit.cell, hit.part);
+        return Stop(1u, hit, base, d, hit.cell, hit.part, before + hit.t);
     }
     // Not reached: the loop returns.
-    return Stop(0u, no_hit(), base, d, vec3<i32>(0), 0u);
+    return Stop(0u, no_hit(), base, d, vec3<i32>(0), 0u, 0.0);
 }
 
 // The sky as a camera ray or a mirrored ray meets it along `dir`; both see the same. Parallel
@@ -516,6 +522,9 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
     var fallback = false;
     // True while the path has only been mirrored since the camera or a diffuse bounce.
     var specular = false;
+    // True until a surface has scattered the path, and the length of its way up to then.
+    var direct = true;
+    var way = 0.0;
     // The point, place and shading normal of the last diffuse bounce, when aimed rays are on
     // (`from` in path.rs).
     var from_on = false;
@@ -535,6 +544,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         }
         if found.kind == 2u {
             // A white mirror: no light is gathered here, the path just turns.
+            way += found.way;
             origin = found.o;
             dir = found.d;
             skip_on = true;
@@ -564,12 +574,22 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         if bounce == 0u {
             fallback = hit.fallback;
         }
+        // The first surface that scatters: what it and all behind it give is dimmed, and the
+        // fog's light stands for the rest.
+        if direct {
+            direct = false;
+            let f = fog_share(way + found.way);
+            if f > 0.0 {
+                sum += throughput * light.fog.xyz * f;
+                throughput *= 1.0 - f;
+            }
+        }
         let part_flags = words[hit.pword + 3u];
         if (part_flags & 2u) != 0u {
             // Seen: the texel as it is, nothing else. Cast: what a bounce ray from a surface
             // receives from this texel.
             if bounce == 0u {
-                sum = hit.albedo;
+                sum += throughput * hit.albedo;
             } else {
                 // Weighted against the aimed ray from the last hit, which can reach the same point
                 // (the weights of the two sum to 1).

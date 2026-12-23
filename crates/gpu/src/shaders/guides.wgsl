@@ -4,8 +4,8 @@
 // path meets them. In `light`, `s0` is the first image row of the window, `s1` its number of rows
 // and `row0` the first window row of the dispatch.
 
-// Two values per pixel of the window: the light seen without noise (sky and lamp texels) with the
-// distance of the surface, and the albedo of the surface (all 0 when every ray saw such light)
+// Two values per pixel of the window: the light seen without noise (sky, lamp texels and fog) with
+// the distance of the surface, and the albedo of the surface (all 0 when every ray saw such light)
 // with its normal.
 @group(0) @binding(10) var<storage, read_write> guides: array<vec4<f32>>;
 
@@ -36,6 +36,8 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
     var normal = vec3<f32>(0.0);
     var dist = 0.0;
     var surfaces = 0.0;
+    // The sum of the fog's shares of the rays that met something.
+    var veil = 0.0;
     var through = false;
     // Ends: `s` counts up to `GUIDE_RAYS`.
     for (var s = 0u; s < GUIDE_RAYS; s++) {
@@ -51,11 +53,14 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
         var skip_cell = vec3<i32>(0);
         var skip_part = 0u;
         var travelled = 0.0;
+        // The length of the way for the fog, as the path counts it.
+        var way = 0.0;
         // Ends: `bounce` counts up to `light.depth`, kept below the u32 maximum by the CPU.
         for (var bounce = 0u; bounce <= light.depth; bounce++) {
             let found = first_stop(origin, dir, skip_on, skip_cell, skip_part, key, bounce, &through);
             if found.kind == 2u {
                 travelled += distance(origin, found.o);
+                way += found.way;
                 origin = found.o;
                 dir = found.d;
                 skip_on = true;
@@ -69,19 +74,22 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
             }
             let hit = found.hit;
             let part_flags = words[hit.pword + 3u];
+            let f = fog_share(way + found.way);
+            veil += f;
             if (part_flags & 2u) != 0u {
-                if bounce == 0u {
-                    own += hit.albedo;
-                } else {
-                    own += vec3<f32>(pf(hit.pword, 6u) * hit.lum);
+                var glow = hit.albedo;
+                if bounce != 0u {
+                    glow = vec3<f32>(pf(hit.pword, 6u) * hit.lum);
                 }
+                own += glow * (1.0 - f) + light.fog.xyz * f;
                 break;
             }
             var n = hit.normal;
             if (part_flags & 1u) != 0u {
                 n = vec3<f32>(0.0, 1.0, 0.0);
             }
-            albedo += hit.albedo;
+            own += light.fog.xyz * f;
+            albedo += hit.albedo * (1.0 - f);
             normal += n;
             dist += travelled + distance(origin, found.o) + hit.t;
             surfaces += 1.0;
@@ -91,10 +99,10 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let count = f32(GUIDE_RAYS);
     // Behind a see-through surface chance decides what a ray meets, so that the own light and
     // the albedo of these few rays are noisy themselves: such a pixel's light is filtered as it
-    // is.
+    // is. The fog stays apart, as it has no noise: so these pixels keep the units of the others.
     if through && surfaces > 0.0 {
-        own = vec3<f32>(0.0);
-        albedo = vec3<f32>(count);
+        own = light.fog.xyz * veil;
+        albedo = vec3<f32>(count - veil);
     }
     let long = length(normal);
     var unit = vec3<f32>(0.0, 1.0, 0.0);

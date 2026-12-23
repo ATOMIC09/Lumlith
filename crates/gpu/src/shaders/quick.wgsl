@@ -189,6 +189,8 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     var skip = false;
     var skip_cell = vec3<i32>(0);
     var skip_part = 0u;
+    // The length of the way from the camera.
+    var way = 0.0;
     // Ends: `crossed` counts up to the fixed `MAX_PARTIAL`.
     for (var crossed = 0u; crossed < MAX_PARTIAL; crossed++) {
         g_skip_on = skip;
@@ -207,6 +209,11 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
             colour = hidden_light();
         } else {
             colour = surface_light(hit, origin, dir);
+        }
+        way += hit.t;
+        let f = fog_share(way);
+        if f > 0.0 {
+            colour = colour * (1.0 - f) + light.fog.xyz * f;
         }
         if hit.coverage >= 1.0 {
             return sum + left * colour;

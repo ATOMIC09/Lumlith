@@ -26,6 +26,8 @@ pub struct PathSettings {
     pub exposure: f32,
     /// How light above the display range is brought into it.
     pub tone: Tone,
+    /// The distance in blocks from which on nothing but fog is seen; 0 for no fog.
+    pub fog: f32,
 }
 
 impl Default for PathSettings {
@@ -35,8 +37,19 @@ impl Default for PathSettings {
             sun: crate::sun_at_time(6000.0),
             exposure: 0.0,
             tone: Tone::Shoulder,
+            fog: 0.0,
         }
     }
+}
+
+/// The share of fog of a point `distance` blocks from the camera, with nothing but fog from `end`
+/// blocks on (0: no fog). `fog_share` in `light.wgsl`.
+fn fog_share(distance: f32, end: f32) -> f32 {
+    if end <= 0.0 {
+        return 0.0;
+    }
+    let s = ((distance - 0.2 * end) / (0.8 * end)).clamp(0.0, 1.0);
+    s * s * (3.0 - 2.0 * s)
 }
 
 type V3 = [f64; 3];
@@ -78,6 +91,9 @@ struct Light {
     seen: SeenSky,
     /// The colour of the sunlight.
     sun_colour: [f32; 3],
+    /// The distance of the full fog (0: none) and the linear light of the fog.
+    fog: f32,
+    fog_colour: [f32; 3],
     /// Parallel rays see the plain sky.
     parallel: bool,
 }
@@ -116,11 +132,12 @@ fn refract(d: V3, n: V3, ior: f64) -> V3 {
 enum Stop {
     /// The ray left the scene, along this direction.
     Miss(V3),
-    /// A surface stopped it: the hit, and the origin and direction of the last segment (the hit
-    /// distance counts from that origin).
-    Hit(Hit, V3, V3),
-    /// A see-through surface mirrored it: the new origin, direction and the surface left.
-    Mirror(V3, V3, Spot),
+    /// A surface stopped it: the hit, the origin and direction of the last segment (the hit
+    /// distance counts from that origin) and the length of the whole way there.
+    Hit(Hit, V3, V3, f64),
+    /// A see-through surface mirrored it: the new origin, direction and the surface left, and the
+    /// length of the way to it.
+    Mirror(V3, V3, Spot, f64),
 }
 
 /// The first surface a ray stops at. A surface with coverage `c` below 1 stops it with chance
@@ -141,6 +158,8 @@ fn first_stop(
     let (mut base, mut dir, mut skip, mut travelled) = (origin, dir, skip, 0.0f64);
     let mut from = origin;
     let mut crossed = 0;
+    // The length of the segments before the one in hand.
+    let mut before = 0.0f64;
     loop {
         let (hit, skipped) = tracer.trace_counting(from, dir, skip);
         *see |= skipped > 0;
@@ -157,7 +176,8 @@ fn first_stop(
                 if random(key, bounce, 32 + crossed).0 < schlick(f64::from(hit.ior), cos_i) {
                     let p = at(travelled + hit.t);
                     let point = std::array::from_fn(|a| p[a] + n[a] * OFFSET);
-                    return Stop::Mirror(point, reflect(dir, n), hit.spot);
+                    let way = before + travelled + hit.t;
+                    return Stop::Mirror(point, reflect(dir, n), hit.spot, way);
                 }
             }
             if crossed < MAX_PARTIAL
@@ -171,13 +191,15 @@ fn first_stop(
                     // Into the water: a new segment from the hit point, bent.
                     base = from;
                     dir = refract(dir, n, f64::from(hit.ior));
+                    before += travelled;
                     travelled = 0.0;
                 }
                 continue;
             }
         }
         hit.t += travelled;
-        return Stop::Hit(hit, base, dir);
+        let way = before + hit.t;
+        return Stop::Hit(hit, base, dir, way);
     }
 }
 
@@ -199,6 +221,9 @@ fn radiance(
     let mut fallback = false;
     // True while the path has only been mirrored since the camera or a diffuse bounce.
     let mut specular = false;
+    // The length of the way from the camera while no surface has scattered the path, mirrors and
+    // see-through surfaces passed; `None` after that.
+    let mut way = Some(0.0f64);
     // The place, the point and the shading normal the last bounce ray left from, when aimed rays
     // are on.
     let mut from: Option<(usize, V3, V3)> = None;
@@ -209,8 +234,22 @@ fn radiance(
         let found = first_stop(tracer, origin, dir, skip, (key, bounce), &mut seen);
         see |= seen && bounce == 0;
         let (hit, seg_origin, seg_dir) = match found {
-            Stop::Hit(hit, o, d) => (hit, o, d),
-            Stop::Mirror(point, mirrored, spot) => {
+            Stop::Hit(hit, o, d, length) => {
+                // The first surface that scatters: what it and all behind it give is dimmed, and
+                // the fog's light stands for the rest.
+                if let Some(way) = way.take() {
+                    let f = fog_share((way + length) as f32, light.fog);
+                    if f > 0.0 {
+                        for k in 0..3 {
+                            sum[k] += throughput[k] * light.fog_colour[k] * f;
+                            throughput[k] *= 1.0 - f;
+                        }
+                    }
+                }
+                (hit, o, d)
+            }
+            Stop::Mirror(point, mirrored, spot, length) => {
+                way = way.map(|w| w + length);
                 // A white mirror: no light is gathered here, the path just turns.
                 origin = point;
                 dir = mirrored;
@@ -256,7 +295,9 @@ fn radiance(
             // Seen: the texel as it is, nothing else. Cast: what a bounce ray from a surface
             // receives from this texel.
             if bounce == 0 {
-                sum = hit.albedo;
+                for k in 0..3 {
+                    sum[k] += throughput[k] * hit.albedo[k];
+                }
             } else {
                 // Weighted against the aimed ray from the last hit, which can reach the same
                 // point (the weights of the two sum to 1).
@@ -366,8 +407,8 @@ pub fn render_path_watched(
         return Err("samples must be at least 1".to_string());
     }
     let len = dot(path.sun, path.sun).sqrt();
-    if !(len.is_finite() && len > 0.0) || !path.exposure.is_finite() {
-        return Err("the sun direction and the exposure must be finite".to_string());
+    if !(len.is_finite() && len > 0.0) || !path.exposure.is_finite() || !path.fog.is_finite() {
+        return Err("the sun direction, the exposure and the fog must be finite".to_string());
     }
     let sun = unit(path.sun);
     let (sun_t, sun_b) = frame(sun);
@@ -382,6 +423,8 @@ pub fn render_path_watched(
         day: day_factor(sun[1]),
         seen: SeenSky::new(sun),
         sun_colour: sun_light(sun),
+        fog: path.fog,
+        fog_colour: SeenSky::new(sun).horizon_light(),
         parallel: camera.ortho.is_some(),
     };
     let gain = path.exposure.exp2();

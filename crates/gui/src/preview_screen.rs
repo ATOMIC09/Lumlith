@@ -22,7 +22,7 @@ use crate::preview_column::{self, Aside};
 use crate::preview_parts::{Plate, flown, status};
 use crate::preview_worker::{Message, PreviewWorker, Want};
 use crate::save_picture::Take;
-use crate::slider::{BRIGHTNESS, FIELD_OF_VIEW};
+use crate::slider::{BRIGHTNESS, FIELD_OF_VIEW, FOG, fog_blocks, fog_place};
 use crate::switch;
 use crate::time_strip;
 use crate::view_keys;
@@ -350,6 +350,13 @@ impl PreviewScreen {
         if new != fov {
             settings.set_fov(f64::from(new), scene.camera);
             // Like a moving camera: quick light until the slider rests.
+            self.dragged_at = now;
+        }
+        let row = row.translate(vec2(0.0, switch::HEIGHT));
+        let place = fog_place(settings.fog);
+        let new = FOG.ui(ui, row, place, drawn);
+        if new != place {
+            settings.fog = fog_blocks(new);
             self.dragged_at = now;
         }
 

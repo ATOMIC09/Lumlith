@@ -52,6 +52,8 @@ struct LightU {
     aim: u32,
     // The first image row of the batch.
     row0: u32,
+    // The linear light of the fog, then the distance of the full fog (0: none).
+    fog: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> cam: CameraU;
@@ -61,6 +63,16 @@ struct LightU {
 const OFFSET: f32 = 1e-3;
 // `SUN_IRRADIANCE / PI`.
 const SUN_OVER_PI: f32 = 0.75;
+
+// `fog_share`: the share of fog of a point `distance` blocks from the camera.
+fn fog_share(distance: f32) -> f32 {
+    let end = light.fog.w;
+    if end <= 0.0 {
+        return 0.0;
+    }
+    let s = clamp((distance - 0.2 * end) / (0.8 * end), 0.0, 1.0);
+    return s * s * (3.0 - 2.0 * s);
+}
 
 // `sky_radiance`: the seen radiance of the sky in the direction with vertical component `y`.
 fn sky_radiance(y: f32) -> vec3<f32> {
