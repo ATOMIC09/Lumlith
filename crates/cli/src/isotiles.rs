@@ -81,6 +81,10 @@ type Tiles = HashMap<TileKey, Done>;
 /// When the tiles of one view came, in seconds, and what the steps took.
 #[derive(Default)]
 struct Times {
+    /// The first tile with something to see, a draft or more.
+    first_draft: Option<f64>,
+    /// Every tile has a draft or more.
+    all_drafts: Option<f64>,
     first_quick: Option<f64>,
     all_quick: Option<f64>,
     finished: f64,
@@ -99,6 +103,7 @@ fn make(tiles: &mut IsoTiles, wanted: &[TileKey], done: &mut Tiles) -> Result<Ti
         .copied()
         .collect();
     let mut shown = std::collections::HashSet::new();
+    let mut drafted = std::collections::HashSet::new();
     let all = lacking.len();
     while !lacking.is_empty() {
         let step = Instant::now();
@@ -108,9 +113,18 @@ fn make(tiles: &mut IsoTiles, wanted: &[TileKey], done: &mut Tiles) -> Result<Ti
         let now = started.elapsed().as_secs_f64();
         for key in got.changed {
             let tile = tiles.tile(key);
-            if !matches!(tile, IsoTile::Waiting) && shown.insert(key) {
-                // An empty tile is done, but it is no picture.
-                if !matches!(tile, IsoTile::Finished(None) | IsoTile::TooLarge) {
+            // An empty tile is done, but it is no picture.
+            let picture = !matches!(tile, IsoTile::Finished(None) | IsoTile::TooLarge);
+            if !matches!(tile, IsoTile::Waiting) && drafted.insert(key) {
+                if picture {
+                    times.first_draft.get_or_insert(now);
+                }
+                if drafted.len() == all {
+                    times.all_drafts = Some(now);
+                }
+            }
+            if !matches!(tile, IsoTile::Waiting | IsoTile::Draft(_)) && shown.insert(key) {
+                if picture {
                     times.first_quick.get_or_insert(now);
                 }
                 if shown.len() == all {
@@ -276,7 +290,9 @@ pub fn run(
         let secs = |t: Option<f64>| t.map_or("-".to_string(), |t| format!("{t:.3}"));
         writeln!(
             text,
-            "first_quick_s {}  all_quick_s {}  all_finished_s {:.3}  longest_step_ms {:.1}  steps {}",
+            "first_draft_s {}  all_drafts_s {}  first_quick_s {}  all_quick_s {}  all_finished_s {:.3}  longest_step_ms {:.1}  steps {}",
+            secs(times.first_draft),
+            secs(times.all_drafts),
             secs(times.first_quick),
             secs(times.all_quick),
             times.finished,

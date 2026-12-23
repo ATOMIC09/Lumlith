@@ -117,6 +117,8 @@ pub fn scene_at(ticks: f64) -> SceneFile {
 
 /// How far a tile is, and its picture.
 pub enum Drawn {
+    /// A picture of the regions there so far, transparent where one is missing.
+    Draft(Arc<gpu::SharedImage>),
     /// A picture that is not the last.
     Partly(Arc<gpu::SharedImage>),
     /// The last picture; `None` where no land is.
@@ -376,6 +378,12 @@ fn serve(
             match tiles.take(key) {
                 IsoTile::Waiting => {
                     waiting = true;
+                    left.push(key);
+                }
+                IsoTile::Draft(image) => {
+                    // It still lacks its picture.
+                    waiting = true;
+                    states.push((key, Drawn::Draft(same(image))));
                     left.push(key);
                 }
                 IsoTile::Quick(image) | IsoTile::Sampled(image, _) => {

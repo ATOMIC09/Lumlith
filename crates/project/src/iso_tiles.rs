@@ -65,6 +65,9 @@ pub struct IsoSettings {
 pub enum IsoTile {
     /// Nothing is drawn, or the tile was never wanted or was dropped.
     Waiting,
+    /// A picture of one ray per pixel from the regions that are there so far; transparent where
+    /// a missing one could show. Its texture changes as more regions come.
+    Draft(gpu::SharedImage),
     /// The quick picture, not yet the finished one.
     Quick(gpu::SharedImage),
     /// Path samples so far; in the middle of a pass some rows have more.
@@ -147,6 +150,12 @@ struct Entry {
     changed: bool,
     /// The step that last wanted it.
     used: u64,
+    /// The drafts drawn into `image` while waiting, and the regions that showed in the last one.
+    drafts: u32,
+    drafted: usize,
+    drafted_at: Option<Instant>,
+    /// For a far tile: the draft of each part that is in `rgba`.
+    part_drafts: [u32; 4],
 }
 
 /// The regions of one tile.
@@ -366,6 +375,7 @@ impl IsoTiles {
         };
         let image = e.image.as_ref().map(gpu::ViewImage::shared);
         match (e.state, image) {
+            (State::Waiting, Some(image)) if e.drafts > 0 => IsoTile::Draft(image),
             (State::Shown, Some(image)) if e.samples == 0 => IsoTile::Quick(image),
             (State::Shown, Some(image)) => IsoTile::Sampled(image, e.samples),
             (State::Finished, image) => IsoTile::Finished(image),
@@ -444,6 +454,8 @@ impl IsoTiles {
             last = started.elapsed();
             worked = true;
         }
+        // Drafts only in time that no tile with all its regions has a use for.
+        worked |= self.draft(&needs, deadline)?;
         for key in stale {
             self.show_samples(key)?;
         }

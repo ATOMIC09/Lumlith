@@ -57,6 +57,11 @@ fn path_image(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let factor = select(view.below, view.above, gid.y < view.split);
     let i = (gid.y * view.size.x + gid.x) * 3u;
+    // A hole of a draft (`quick.wgsl`).
+    if sums[i] < 0.0 {
+        textureStore(image, gid.xy, vec4<f32>(0.0));
+        return;
+    }
     let bytes = vec3<f32>(
         byte_of(sums[i] * factor),
         byte_of(sums[i + 1u] * factor),

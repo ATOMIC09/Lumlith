@@ -1,4 +1,5 @@
 use super::*;
+use crate::map_layers::Draw;
 
 #[test]
 fn the_bounds_on_the_plane_hold_the_ground() {
@@ -23,4 +24,18 @@ fn a_turn_of_the_sun_and_shading_off_make_their_pictures() {
     let flat = at(9000.0, 64).turned(90).flat();
     assert_eq!(flat, at(18000.0, 0).flat());
     assert!(flat.same_plane(&at(9000.0, 64)) && flat != at(6000.0, 0));
+}
+
+#[test]
+fn drafts_lie_under_all_else() {
+    let of = IsoOf::new(Dimension::Overworld, None, 45, 9000.0, 0);
+    let key = |x| TileKey {
+        level: MapLevel::new(1, 1).unwrap(),
+        x,
+        z: 0,
+    };
+    let tile = |x| Draw::Tile((of, key(x)));
+    let mut order = vec![tile(0), Draw::Blank(key(1)), tile(1), tile(2)];
+    draw::drafts_below(&mut order, |p| p.1 == key(2));
+    assert_eq!(order, [tile(2), tile(0), Draw::Blank(key(1)), tile(1)]);
 }

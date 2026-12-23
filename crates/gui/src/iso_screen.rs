@@ -94,6 +94,8 @@ pub struct IsoScreen {
     picker: Option<Picker>,
     shelf: Shelf<gpu::SharedImage, TextureId, IsoOf>,
     too_large: HashSet<Place<IsoOf>>,
+    /// The places whose picture on the shelf is a draft.
+    drafts: HashSet<Place<IsoOf>>,
     /// The picture last drawn.
     of: Option<IsoOf>,
     /// The steps taken over from the worker.
@@ -151,6 +153,7 @@ impl IsoScreen {
             worker: None,
             picker: None,
             shelf: Shelf::new(TILES),
+            drafts: HashSet::new(),
             too_large: HashSet::new(),
             of: None,
             steps: 0,
@@ -436,6 +439,7 @@ impl IsoScreen {
             worker
         });
         self.shelf.clear();
+        self.drafts.clear();
         (worker, self.shelf.take_freed())
     }
 }

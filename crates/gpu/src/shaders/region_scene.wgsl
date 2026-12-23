@@ -6,6 +6,8 @@
 var<private> o_table: u32;
 var<private> t_side: u32;
 var<private> g_lo: vec3<i32>;
+// The word of a place whose region exists but is not loaded yet (`RegionScene::show_draft`).
+const NOT_LOADED: u32 = 0xffffffffu;
 // The place asked last and its region's block (0 when there is no region there).
 var<private> cur_place: u32 = 0xffffffffu;
 var<private> cur_block: u32 = 0u;
@@ -44,6 +46,10 @@ fn region_block(place: vec2<u32>) -> u32 {
 // The top grid entry of brick `b`, which lies in the scene.
 fn brick_entry(b: vec3<i32>) -> u32 {
     let block = region_block(vec2<u32>(u32(b.x) >> 6u, u32(b.z) >> 6u));
+    if block == NOT_LOADED {
+        g_missing_y = min(g_missing_y, b.y * 8);
+        return 0u;
+    }
     if block == 0u {
         return 0u;
     }
@@ -53,7 +59,7 @@ fn brick_entry(b: vec3<i32>) -> u32 {
 // The word of the 5 tint words of the column of `cell`; 0 when there are none.
 fn column_tint_word(cell: vec3<i32>) -> u32 {
     let block = region_block(vec2<u32>(u32(cell.x) >> 9u, u32(cell.z) >> 9u));
-    if block == 0u {
+    if block == 0u || block == NOT_LOADED {
         return 0u;
     }
     let head = words[block];
@@ -97,7 +103,7 @@ fn candidate_range(cube: vec3<i32>) -> vec2<u32> {
     var block = 0u;
     if all(inside > vec2<i32>(0)) && all(inside < vec2<i32>(31)) {
         let region = region_block(place);
-        if region != 0u && words[region + 2u] != 0u {
+        if region != 0u && region != NOT_LOADED && words[region + 2u] != 0u {
             block = region + words[region + 2u];
         }
     } else {

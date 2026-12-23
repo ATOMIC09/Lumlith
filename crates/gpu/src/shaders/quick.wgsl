@@ -50,6 +50,12 @@ const FLAT_NORTH: f32 = 0.8;
 const FLAT_WEST: f32 = 0.65;
 const FLAT_DOWN: f32 = 0.5;
 
+// A region not loaded leaves a hole when a ray passes it less than this many blocks above what it
+// meets behind: something there could hide that. Higher up, nearly nothing could.
+const HOLE_ABOVE: f32 = 32.0;
+// Set when a ray of this pixel went through a region not loaded: the pixel is left transparent.
+var<private> g_hole: bool = false;
+
 // The sRGB curve of `colour.rs`, both ways, between values of 0 to 1.
 fn encode(l: vec3<f32>) -> vec3<f32> {
     let hi = 1.055 * pow(l, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
@@ -178,7 +184,11 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         g_skip_on = skip;
         g_skip_cell = skip_cell;
         g_skip_part = skip_part;
+        g_missing_y = NONE_MISSING;
         let hit = trace_counting(origin, dir);
+        if g_missing_y != NONE_MISSING && (!hit.found || f32(g_missing_y) < origin.y + dir.y * hit.t + HOLE_ABOVE) {
+            g_hole = true;
+        }
         if !hit.found {
             break;
         }
@@ -229,6 +239,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             seen = decode(seen);
         }
         sum += seen;
+    }
+    if g_hole {
+        // No light is below 0: `view.wgsl` draws this as transparent.
+        sum = vec3<f32>(-1.0);
     }
     linear[i] = sum.x;
     linear[i + 1u] = sum.y;

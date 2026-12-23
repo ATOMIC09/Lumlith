@@ -13,6 +13,7 @@ use crate::iso_pick::Ask;
 use crate::iso_worker::{IsoOf, IsoWorker};
 use crate::map_layers::{Draw, draw_order};
 use crate::map_screen::points;
+use crate::shelf::Place;
 use crate::switch;
 use crate::theme;
 use crate::view::MapView;
@@ -65,6 +66,12 @@ impl IsoScreen {
                 // turned again.
                 if old.samples == of.samples && old.flat == of.flat {
                     self.shelf.rename(old, of);
+                    let moved: Vec<_> =
+                        self.drafts.iter().filter(|p| p.0 == old).copied().collect();
+                    for place in moved {
+                        self.drafts.remove(&place);
+                        self.drafts.insert((of, place.1));
+                    }
                 }
             }
             Some(old) if old != of => {
@@ -118,7 +125,7 @@ impl IsoScreen {
             painter.add(Shape::mesh(mesh));
         }
         let previous = self.shelf.previous().filter(|p| p.same_plane(&of));
-        let order = draw_order(
+        let mut order = draw_order(
             self.shelf.places(),
             self.shelf.finished_places(),
             of,
@@ -127,6 +134,7 @@ impl IsoScreen {
             !complete,
             now,
         );
+        drafts_below(&mut order, |place| self.drafts.contains(&place));
         for draw in order {
             match draw {
                 Draw::Blank(key) => {
@@ -217,6 +225,11 @@ impl IsoScreen {
             },
         ))
     }
+}
+
+/// Puts the drafts under all else, so that they show only where there was nothing.
+pub(super) fn drafts_below(order: &mut [Draw<IsoOf>], draft: impl Fn(Place<IsoOf>) -> bool) {
+    order.sort_by_key(|d| !matches!(d, Draw::Tile(place) if draft(*place)));
 }
 
 /// The columns of the ground under points spread over the view.

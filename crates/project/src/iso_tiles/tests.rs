@@ -268,3 +268,81 @@ fn a_turn_of_the_sun_keeps_its_height() {
     let south = turn_sun(east, 90);
     assert!(south[0].abs() < 1e-12 && south[1] == 0.8 && (south[2] - 0.6).abs() < 1e-12);
 }
+
+#[test]
+fn what_shows_is_asked_for_first_and_nearest_the_middle() {
+    let region = |x| RegionPos { x, z: 0 };
+    // As the tiles list them: 1 and 4 only shade, the others show, the higher the nearer.
+    let mut wanted = [1, 0, 2, 4, 3].map(region);
+    plan::view_first(&mut wanted, |r| {
+        [0, 2, 3].contains(&r.x).then(|| 10 - r.x as u64)
+    });
+    assert_eq!(wanted, [3, 2, 0, 1, 4].map(region));
+}
+
+#[test]
+fn a_draft_has_holes_until_all_regions_are_there() {
+    let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
+        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+        return;
+    };
+    let gpu = match gpu::Gpu::open(None) {
+        Ok(gpu) => gpu,
+        Err(e) if e.contains("no GPU adapter") => {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let folders = Folders {
+        packs_dir: Some(PathBuf::from(dir)),
+        ..Folders::default()
+    };
+    let packs = folders.open_packs().unwrap();
+    let tints = packs.load_tints().unwrap();
+    let opened = folders.open_world("synthetic:demo").unwrap();
+    let level = MapLevel::new(1, 1).unwrap();
+    let wanted = [TileKey { level, x: 0, z: 0 }];
+    let key = wanted[0];
+    let settings = IsoSettings {
+        dim: Dimension::Overworld,
+        cut: None,
+        yaw: 45.0,
+        light: trace::PathSettings::default(),
+        sun_turn: 0,
+        flat: false,
+        samples: 0,
+        cache_dir: None,
+        budget: ISO_BUDGET,
+        threads: None,
+    };
+    with_iso_tiles(&opened, &packs, &tints, &gpu, &settings, |tiles| {
+        finish(tiles, &wanted);
+        let done = bytes(tiles, &wanted);
+        // All is drawn again, with one of the regions that show off the card.
+        tiles.set_rays(gpu::QUICK_RAYS);
+        let (leaves, _) = tiles.want(&wanted);
+        let needs = tiles.plan(&leaves);
+        assert!(needs[0].view.len() > 1, "a tile over two regions");
+        tiles.scene.remove(needs[0].view[0]);
+        let soon = || Instant::now() + Duration::from_secs(60);
+        assert!(tiles.draft(&needs, soon()).unwrap());
+        assert!(matches!(tiles.tile(key), IsoTile::Draft(_)));
+        // It is no picture yet.
+        assert!(tiles.read_tile(key).unwrap().is_none());
+        let draft = tiles.entries[&key].image.as_ref().unwrap().read().unwrap();
+        let alpha = |a: u8| draft.chunks(4).filter(|p| p[3] == a).count();
+        let (holes, there) = (alpha(0), alpha(255));
+        assert!(holes > 0 && there > 0, "{holes} holes, {there} there");
+        assert_eq!(holes + there, draft.len() / 4);
+        // Nothing new has come: no other draft.
+        assert!(!tiles.draft(&needs, soon()).unwrap());
+        finish(tiles, &wanted);
+        assert!(bytes(tiles, &wanted) == done);
+        // A finished tile gets no draft, whatever is missing later.
+        tiles.scene.remove(needs[0].view[0]);
+        assert!(!tiles.draft(&needs, soon()).unwrap());
+        assert!(matches!(tiles.tile(key), IsoTile::Finished(_)));
+    })
+    .unwrap();
+}
