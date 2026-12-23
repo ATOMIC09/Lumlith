@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-23, second trial done: the user's new remarks are the list G1 to G6, all built; the third trial done: H1 to H6 proposed)
+## State (2026-12-23, second trial done: the user's new remarks are the list G1 to G6, all built; the third trial done: H1 to H6 are being built)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -124,7 +124,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**H1 to H6 of `plan.md`, waiting for the user's go.** Open: whether "smooth isometric rotation" means a short motion between the four sides (proposed) or free turning to any angle.
+**H1 to H6 of `plan.md` in one run, no stops between tasks, one report at the end (decision 204).** Lanes: main folder on `main` (H2, H3), worktree `m6t11-gui` on `h-window` (H1, H5, then H6), worktree `m7-pages` on `h-details` (H4a, H4b).
 
 **The user's third remarks (2026-12-23), with the causes. Nothing is built yet.**
 

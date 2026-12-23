@@ -361,7 +361,7 @@ The user's remarks and their causes are in `handoff.md`.
 | G5c | Pink blocks 3: the other names (composter, cauldron, lectern, portals, anvils, bell, brewing stand, heads, shulker boxes, lightning rods, ...) | 0 pink in big-town and the test worlds |
 | G6 | Large chests on the map and in the isometric view: the pairs are read with the regions | big-town: the same pairs as in 3D; opening a world not slower; caches are made again once |
 
-## After the third trial: H1 to H6 (proposed 2026-12-23, waiting for the user's go)
+## After the third trial: H1 to H6 (agreed 2026-12-23, decision 204)
 
 The user's remarks and their causes are in `handoff.md`.
 
