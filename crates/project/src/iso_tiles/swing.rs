@@ -7,6 +7,7 @@ use map::TileKey;
 use world::RegionPos;
 
 use super::IsoTiles;
+use super::draw::COVER;
 use crate::Error;
 use crate::iso_plane::IsoPlane;
 
@@ -100,7 +101,10 @@ impl IsoTiles {
             .min(self.roof());
         let places: Vec<[i32; 2]> = shown.iter().map(|r| [r.x, r.z]).collect();
         self.scene.scene.show(origin, &places);
-        self.scene.scene.set_ceiling(None);
+        // At an angle between two sides, bricks that none of the four sees show. A ceiling at the
+        // highest block cuts nothing and has their covers shown grey, not black.
+        let highest = self.heights.1 - 1;
+        self.scene.scene.set_ceiling(Some((highest, COVER)));
         let camera = plane.view_camera(view, f64::from(top));
         let camera = gpu::CameraParams::on_plane(&camera, self.scene.scene.corner(), top)
             .map_err(Error::Other)?;

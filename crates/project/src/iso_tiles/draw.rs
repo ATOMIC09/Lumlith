@@ -11,7 +11,7 @@ use super::{FIRST_SAMPLES, IsoTiles, Need, SUM_BYTES, State, iso_tile_seed};
 use crate::Error;
 
 /// The scene id of the cover of hidden bricks, as `IsoLibrary` makes them.
-const COVER: u16 = 1;
+pub(super) const COVER: u16 = 1;
 /// The least time between two drafts of one tile.
 const DRAFT_AGAIN: Duration = Duration::from_millis(150);
 
