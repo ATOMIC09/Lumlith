@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-23, second trial done: the user's new remarks are the list G1 to G6, all built; the third trial done: H1 to H6 are being built)
+## State (2026-12-23, second trial done: the user's new remarks are the list G1 to G6, all built; the third trial done: H1 to H6, all built)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -124,41 +124,27 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**H1 to H6 of `plan.md` in one run, no stops between tasks, one report at the end (decision 204). The user's go is given; do not ask again.**
+**The user tries the program a fourth time** (`target\release\chunkray-app.exe` in the main folder, built from `main`). H1 to H6 are done and in `main` (decisions 205 to 211). Wait for the user's word before anything else; their remarks become the next list. Still open from before: the user's word on M6 and M7.
 
-**State when the chat was compacted (2026-12-23, evening).** Three coders were running, each in its own lane; look with `git log` and `git status` in each folder before anything else. A coder that is gone without a commit: read its uncommitted changes, then give the rest to a new one.
+What to know of H1 to H6:
+- What block entities hold reaches the map and the isometric view as properties of our own on the block states (`bedrock::view_data`, `bedrock::chest_halves::ViewSource`). A new kind of block with data needs a line in `can_hold`, `data_of` and `read` there, and new cache formats (now map 13, isometric regions 10).
+- Pictures of maps are named `world/map/<id>/<hash>` (`bedrock::maps`) and read from the world that is open; after it is closed the name gives nothing.
+- The turn: `gui::iso_screen::swing` (window), `gui::iso_worker::swing` (angle, pace), `project::iso_tiles::swing` (pictures). Script steps `swing <share>` and `swing off`; `mark` prints the times between pictures, and why a turn was made at once.
+- Lanes: `.claude/worktrees/m7-pages` (`h-details`, the joined branch) and `.claude/worktrees/m6t11-gui` (`h-window`) are idle now.
 
-| Lane | Folder, branch | Tasks | Commits to expect |
-| --- | --- | --- | --- |
-| A | main folder, `main` | H2, H3 | `fix(bedrock): pitcher plants stand on the ground`, `feat(bedrock): maps in frames show their picture` |
-| B | `.claude/worktrees/m6t11-gui`, `h-window` | H1, H5, then H6 (not started) | `fix(gui): the isometric view reaches the whole world`, `feat(gui): field of view in the preview` |
-| C | `.claude/worktrees/m7-pages`, `h-details` | H4a, H4b | two `feat` commits; cache formats map 12, isometric regions 9 |
+Known and small, not mended:
+- Where land of the new side is not loaded, the last picture of a turn shows sky instead of the flat sheet of the land until the tiles come.
+- One column of `map-check` on `big-town2` differs (x 145, z 190: a mast tip of eight thin glass panes and rods); it was there before H4.
+- Two windows started at the same moment with the same new cache folder: one said once that it could not write a cache file.
+- Not seen in a real world: a map in a frame on the floor, on the 2D map (no test world has one).
 
-What was asked of them:
-- H1: the pan bounds hold the corners at the lowest and highest y of the dimension, not at `GROUND` 63.
-- H2: the plant 5 px lower; the lowest 5 rows of the upper image go into the lower cell, because nothing is drawn outside a cell.
-- H3: read `map_<id>` (NBT, `colors` 128 x 128 RGBA), an image name of our own per world, map 16 x 16 edge to edge without the frame's border, a quarter turn per step of 45; the right turn is the one whose edges join.
-- H4: `ViewSource` marks cells with a property of our own that holds what `block_details` uses; parts that reach into another cell mark that cell too; the 3D scene keeps its way. Maps in frames must work there after the join with lane A.
-- H5: slider "Field of view", 30 to 110 degrees, default 50, under "Brightness", saved with the scene.
+**Review and join, for the next list as for G and H.** Per lane: read the diff, repeat the checks, look at every picture. Join in one lane, then `bash out/check/pool.sh 5` (all tests, longest first; exit codes of 127 mean that nothing ran), clippy, fmt, `cargo deny check`, `map-check`, `iso-check`, a render with `--gpu --compare`, all manifests. Then `main` with `git merge --ff-only`, the release in the main folder (the user keeps the window closed meanwhile), the window once with a script, decisions, this file, one report.
 
-**H6, design (for a coder in lane B after H1 and H5 are reviewed).** A click on a turn button, or Q and E, swings the view to the next side in about 0.3 s, slow at both ends, around the block in the middle.
-- During the motion each frame is one picture of the whole view at the angle in between, drawn on the graphics card from the regions already loaded, with the quick light (or the flat light when "Shading" is off) and one ray per pixel. `IsoPlane::new` takes any angle; `gpu::ViewImage::draw_quick` and `draw_flat` draw a view in 3 to 10 ms.
-- The regions of the new side start loading at the click. After the motion the tiles of the new side take over; until they are there the last frame of the motion stays under them, so nothing goes blank.
-- Another click during the motion goes on from the present angle. Panning or zooming ends the motion at its goal.
-- Bricks that only an angle in between would show may be missing for these 0.3 s.
-- Acceptance: frames within 16 ms during the turn on big-town at 1, 4 and 32 pixels per block; the picture at rest byte-identical to before; scripted screenshots in the middle of a turn, looked at; `docs/design.md` gets a line.
+Helpers, git-ignored: `out/g2a/find.py` (lists cells by state), `out/check/maps.py` (map records), `out/check/sheet.py` (a sheet of the game's images of some blocks), `out/g1/fly2.txt` (window script: box, preview, flight), `out/new-blocks/new-blocks.png` (all new shapes with names, for the user); in `m6t11-gui` `out/h6/run.sh` and `out/h6b/` (times of the turn at ten sizes and zooms).
 
-**Review and join (as for G1 to G6).**
-1. Per lane: read the diff, repeat the coder's checks, look at every picture. H3: the wall of maps of `big-town2` (x 161, y 69 to 72, z 168 to 180, 13 x 4 maps in glow frames) beside the user's game picture: green land, blue rivers, a town with pink trees on the left, one straight red-brown line across the full width. H4: beds in 16 colours, sign text and frames of `test-blocks5` in the isometric view and on the map, beside the 3D picture. H1: pan to the southern end of `test-blocks5`.
-2. Join in `m7-pages`: merge `main`, then `h-window`. Overlaps are most likely in `details/items.rs`, `packs.rs`, `loaded.rs` and the cache versions. Then check maps in frames in the isometric view.
-3. `bash out/check/pool.sh 5` (all tests, longest first, about 4 minutes after the build; exit codes of 127 mean that nothing ran), clippy, fmt, `cargo deny check`; `map-check`, `iso-check`, a render with `--gpu --compare`; drawing speed of the town before and after; all manifests, `big-town2.sha256` too.
-4. Move `main` with `git merge --ff-only`, build the release in the main folder (the user keeps the window closed meanwhile), start the window once with a script, log decisions 205 and following, update this file, commit, one report in plain words with what is not proven and a list to try in 2 minutes.
+Test world `big-town2` (`%USERPROFILE%\Documents\BedrockRayData`): a newer copy of the town, made from the program's own snapshot, with its manifest.
 
-Helpers, git-ignored: `out/g2a/find.py` (lists cells by state), `out/check/maps.py` (map records), `out/check/sheet.py` (a sheet of the game's images of some blocks: `sheet.py <packs folder> <out.png> <names>`), `out/g1/fly2.txt` (window script: box, preview, flight; "Draw box" is at 1440, 87 in a window of 1600 x 1000), `out/new-blocks/new-blocks.png` (all new shapes with names, for the user).
-
-Test world `big-town2` (new, `%USERPROFILE%\Documents\BedrockRayData`): a newer copy of the town, made from the program's own snapshot, with its manifest.
-
-**The user's third remarks (2026-12-23), with the causes.**
+**The user's third remarks (2026-12-23), with the causes.** All built.
 
 1. 3D, a wall of maps shows the empty map picture: decided so in F8c. The pictures are in the world: records `map_<id>` with 128 x 128 RGBA texels (big-town copy: 5,765 records of 65 KB); the frame's item names the id (`map_uuid`, read already). The stored turns of one wall are 135 and 315: a map turns by a quarter per step of 45, so both are the same turn (to be proved with the user's game screenshot).
 2. Isometric view, panning stops too early: `plane_bounds` in `iso_screen.rs` takes the ground at y 63 (`GROUND`); the test world's ground is at y -61, which lies about 107 blocks further down on the screen.
@@ -166,7 +152,7 @@ Test world `big-town2` (new, `%USERPROFILE%\Documents\BedrockRayData`): a newer 
 4. Pitcher plant floats: its lower image has 5 empty rows at the bottom (`pitcher_crop_bottom_stage_4` is made for the crop on its pod); in the game both halves stand 5 px lower.
 5. Wishes: field of view in the preview (the scene file has it already, 50 degrees, no control); smooth turning of the isometric view.
 
-After the list: the user's word on M6 and M7. Still for the user's eye: places of candles and sea pickles, the side big dripleaves face, the long axis of anvils, end rods and bells on walls, the turn of heads, a half turn of glazed terracotta, doors with the hinge on the right.
+Still for the user's eye: places of candles and sea pickles, the side big dripleaves face, the long axis of anvils, end rods and bells on walls, the turn of heads, a half turn of glazed terracotta, doors with the hinge on the right.
 
 To be proposed later, not approved: a first release; the red glow around lit redstone torches; books on lecterns, sherds on pots.
 
@@ -186,8 +172,8 @@ Known and open:
 - Path tracing still shows speckles after 64 samples at lamps and on water: more samples or a filter would be a task of its own.
 - "Hide above" on the map follows at 25 to 37 heights a second at 1 pixel per block, but only 3 to 4 at 4 blocks per pixel (about 80 regions are drawn anew).
 - A box that reaches out of the view follows only the heights that were on the screen once.
-- Signs, banners in colour, items and armor stands show in 3D only, not on the map and in the isometric view.
-- Not drawn: smoke, the content of maps, armor trims, items in the hands of armor stands, other creatures.
+- Armor stands show in 3D only, not on the map and in the isometric view.
+- Not drawn: smoke, maps on shelves, armor trims, items in the hands of armor stands, other creatures.
 - The Nether's isometric view keeps its roof until "Hide above" is set.
 - Not proven: a real mouse (above all the held pointer while looking), a real driver reset, less graphics memory, worlds much larger than 179 regions, Linux and macOS, a mouse over a remote desktop.
 
@@ -209,15 +195,14 @@ Window checks: `out/m6t9/session.sh <script> <cache dir>` runs `out/m6t9/<script
 Check scripts, git-ignored, on the machine they were made on: `out/m6t7/check.sh <exe> <name>` (16 maps through tiles against `out/m6t6/t6.exe`, with times; under a minute) and `out/m6t7/extra.sh <exe>` (cold, warm and no cache, one thread, wrong options); `out/m6t6/check.sh <exe> <name> [speed]` (view b and the town at 64 samples against `out/m6t5/final.exe`, the session bench, and three alternating speed runs; about a minute) and `out/m6t6/speed.sh` (longer speed runs); `out/m6t5/scene.sh <exe> <name>` (seven views from options and from the saved file, and wrong files; under a minute); in `out/m6t4` `review.sh <commit> <name>` builds a commit in `../cr-base`, compares 86 commands with the baseline (`regress.sh`, `same.sh`), runs the full suite in parallel groups, clippy, fmt, deny and the manifests (8 to 11 minutes).
 
 ```text
-Read CLAUDE.md, then docs/handoff.md, docs/design.md, docs/decisions.md (newest: 195 to
-204), docs/method.md, docs/architecture.md and docs/brief.md.
+Read CLAUDE.md, then docs/handoff.md, docs/design.md, docs/decisions.md (newest: 204 to
+211), docs/method.md, docs/architecture.md and docs/brief.md.
 
 State: M0 to M5 are accepted. M6 (the window) and M7 (isometric view) are built, and so
-are all my first remarks (F1 to F9) and my second remarks (G1 to G6).
-My third remarks are the list H1 to H6 in docs/plan.md: go on with them as "Next task" in
-docs/handoff.md says, my go is given. M6 and M7 wait for my word.
+are my first remarks (F1 to F9), my second (G1 to G6) and my third (H1 to H6). M6 and M7
+wait for my word. I am trying the program again; my remarks come next.
 
-After H6 wait for my go before each task.
+Wait for my go before each task.
 
 For every coder task later:
 - Spawn the coder agent without showing me the prompt (decision 26).
@@ -432,3 +417,9 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | G5 pink blocks | `2128166`, `e6e5a68`, `a43a5e2` | big-town 144,913 to 0 |
 | G6 large chests | `bab1951` | 398 pairs on the map and in the isometric view, as in 3D |
 | G1 to G6 joined | `a43a5e2` | 1,037 tests, 0 failed; map-check 0 off, iso-check equal, CPU and GPU 15 of 921,600 pixels apart; eight manifests unchanged |
+| H1 pan limit | `4357a88` | all four ends of the test world pass the middle of the view |
+| H5 field of view | `0040c2f` | 30 to 110 degrees; queue and command give the same bytes |
+| H2 pitcher plants | `d1ae03d` | seven plants stand on the grass, halves joined |
+| H3, H4c maps in frames | `2ccce56`, `e4b37c1` | the wall of 52 maps is one picture in 3D and in the isometric view, cold and warm |
+| H4 block data in the flat views | `000cf83`, `eec2f7e` | beds, signs, frames, shelves, banners as in 3D; `iso-check` equal true |
+| H6 swinging turn | `f384d11`, `615fd45`, `5612bde`, `b6620b7` | 7 to 18 ms between pictures; picture at rest unchanged |
