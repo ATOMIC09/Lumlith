@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-23, second trial done: the user's new remarks are the list G1 to G6, agreed; G1 is done, G2a is next)
+## State (2026-12-23, second trial done: the user's new remarks are the list G1 to G6, agreed; G1 and G2a are done, G2b to G6 run now)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -125,9 +125,9 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**G1 to G6 of `plan.md` (decision 195).** G1 is done (`d282e5d`); next is G2a, which waits for the user's go. Stop after each task until they say that the usage limit has reset, then all that is left runs at once. Pink blocks (G5) are built without screenshots.
+**G1 to G6 of `plan.md` (decision 195).** **The user gave the go for all of G2 to G6 in one run (2026-12-23, after the reset): no stops between tasks, one report at the end.** G1 (`d282e5d`) and G2a (`4398546`) are done. Lanes: main folder on `main` (G2b, G2c, G3), worktree `m6t11-gui` on `g-shapes` (G4, G5), worktree `m7-pages` on `g-chests` (G6). Pink blocks (G5) are built without screenshots.
 
-**The user's second remarks (2026-12-23), with the causes found in the code and in the block lists of the test copies. Only G1 is built.**
+**The user's second remarks (2026-12-23), with the causes found in the code and in the block lists of the test copies. G1 and G2a (points 1, 2, 7) are built.**
 
 1. Preview: Q and E to fly down and up. Done in G1; Space and Shift stay.
 2. Doors: the halves do not match. The game stores open or shut in the lower half only and the hinge in the upper half only (big-town: 130 open lower halves, 0 open upper ones; 450 hinge bits above, 0 below); `door_model` reads each half alone.
@@ -390,3 +390,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | M7 T8 tab Isometric | `064e598`, `779ed33`, `75487d2` | frames 95% within 5.3 ms; window equals the command in all pixels |
 | M7 T9 proof | see `git log` | 7.4 million pixels from four sides: 0 missing; the window equals the command in 4.7 million pixels; 792 tests, 0 failed |
 | G1 E and Q fly up and down | `d282e5d` | in the window E lifts the camera by 32 blocks and Q brings it back to the same place; both still turn the isometric view; `gui` tests for the keys pass; manifest unchanged. Script: `out/g1/fly2.txt` |
+| G2a doors and locked repeaters | `4398546` | 8 doors and 8 locked repeaters as in the game's screenshots; 980 tests, 0 failed; manifest unchanged |
