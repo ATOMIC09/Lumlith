@@ -20,14 +20,17 @@
 //! towards North). Rotations are clockwise as seen from outside the block. These are our own
 //! rules, checked on the model sheet (`chunkray models`).
 
+mod bamboo;
 mod banner;
 mod beacon;
 mod campfire;
 mod candle;
 mod chain;
 mod chiseled_bookshelf;
+mod chorus;
 mod daylight;
 mod double_chest;
+mod dripleaf;
 mod end_portal_frame;
 mod fire;
 mod fronts;
@@ -451,6 +454,15 @@ fn build_plain(
         Family::Special if small::handles(name) => {
             shaped(family, small::model(resolve, name, state))
         }
+        Family::Special if name == "bamboo" => shaped(family, bamboo::model(resolve, name, state)),
+        Family::Special if name == "chorus_plant" => {
+            shaped(family, chorus::plant(resolve, name, state, ctx))
+        }
+        Family::Special if name == "chorus_flower" => {
+            shaped(family, chorus::flower(resolve, name, state))
+        }
+        Family::Special if name == "big_dripleaf" => shaped(family, dripleaf::big(state)),
+        Family::Special if name == "small_dripleaf_block" => shaped(family, dripleaf::small(state)),
         Family::Slab => match upgrade_slab(state) {
             Some(slab) => shaped(family, slab_model(resolve, &slab)),
             // An old name or type that has no new name stays fallback; it is not a texture error.
@@ -1509,7 +1521,7 @@ pub fn computed_connections<'a>(
 }
 
 /// True for the states whose model depends on the neighbouring cells: stairs without a stored
-/// corner, fences and panes without stored connections, water and lava, piston bases, doors and
+/// corner, fences, panes and chorus plants without stored connections, water and lava, piston bases, doors and
 /// repeaters.
 pub fn needs_neighbours(state: &BlockState) -> bool {
     match rule_family(&state.name) {
@@ -1519,6 +1531,9 @@ pub fn needs_neighbours(state: &BlockState) -> bool {
         Some(Family::Piston) => piston_role(&state.name).is_some_and(|(arm, _)| !arm),
         Some(Family::Door) => true,
         Some(Family::RedstoneGate) => is_repeater(&state.name),
+        Some(Family::Special) => {
+            short_name(&state.name) == "chorus_plant" && !chorus::stored(state)
+        }
         _ => false,
     }
 }
@@ -1526,8 +1541,9 @@ pub fn needs_neighbours(state: &BlockState) -> bool {
 /// The context value of one state (0 when its neighbours change nothing): the corner of a stair
 /// without a stored one ([`Corner::index`]), the connections of a fence or pane without stored
 /// ones (bit 0 North, 1 South, 2 East, 3 West), for a liquid 1 when it is not full height and has
-/// the same liquid above, else its sloped corners (see [`liquid_corner_context`]), 1 for a piston base that is
-/// extended (see [`piston_extended`]), the open, hinge and direction of a door whose other half
+/// the same liquid above, else its sloped corners (see [`liquid_corner_context`]), 1 for a piston
+/// base that is extended (see [`piston_extended`]), the connections of a chorus plant without stored
+/// ones (bit `i` for side `i` of [`Face::ALL`]), the open, hinge and direction of a door whose other half
 /// is there (see [`door_context`]), or 1 for a locked repeater.
 ///
 /// `lookup(dx, dy, dz)` gives the cell at that offset from the state's own cell.
@@ -1546,6 +1562,8 @@ pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell
         Some(Family::Piston) => u32::from(piston_extended(state, lookup)),
         Some(Family::Door) => door_context(state, lookup),
         Some(Family::RedstoneGate) => u32::from(repeater_locked(state, lookup)),
+        // Only a chorus plant without stored connections gets here.
+        Some(Family::Special) => chorus::computed(lookup),
         _ => 0,
     }
 }
@@ -4527,7 +4545,7 @@ mod tests {
         assert_eq!(b.family, Family::Air);
         assert!(b.model.parts.is_empty());
         assert!(!b.model.fallback);
-        let b = build(&st("bamboo", vec![]), entry(IMAGES));
+        let b = build(&st("cactus", vec![]), entry(IMAGES));
         assert_eq!(b.family, Family::Special);
         assert!(b.model.fallback);
         assert!(!b.error);
@@ -4738,7 +4756,7 @@ mod tests {
             states: vec![
                 count("stone", 100, 0),
                 count("air", 500, 5),
-                count("bamboo", 10, 1),
+                count("cactus", 10, 1),
                 count("oak_leaves", 0, 3),
                 count("broken", 4, 0),
             ],
@@ -4776,7 +4794,7 @@ mod tests {
             table_text(&rows),
             "state\tblocks\tfamily\tkind\n\
              minecraft:stone\t100\tcube\tmodel\n\
-             minecraft:bamboo\t11\tspecial\tfallback\n\
+             minecraft:cactus\t11\tspecial\tfallback\n\
              minecraft:broken\t4\tcube\tfallback\n\
              minecraft:oak_leaves\t3\tleaves\tmodel\n"
         );
