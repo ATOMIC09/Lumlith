@@ -259,6 +259,11 @@ impl BedrockWorld {
         self.entity_lists.iter().map(|(at, e)| (*at, *e))
     }
 
+    /// The record that lists the entities of a chunk.
+    pub(crate) fn entity_list(&self, dim: Dimension, pos: ChunkPos) -> Option<Entry> {
+        self.entity_lists.get(&(dim, pos)).copied()
+    }
+
     /// The record of one entity.
     pub(crate) fn actor(&self, id: &[u8; 8]) -> Option<Entry> {
         self.actors.get(id).copied()

@@ -542,6 +542,36 @@ impl BedrockWorld {
         found.values
     }
 
+    /// The armor stands that the chunk at `pos` lists; they may stand just past its edge.
+    /// Records that cannot be read are skipped.
+    pub fn chunk_armor_stands(&self, dim: Dimension, pos: ChunkPos) -> Vec<ArmorStand> {
+        let mut found = Found::default();
+        let area = BlockBox::ALL;
+        if let Some(entry) = self.entity_list(dim, pos) {
+            let mut ids = Vec::new();
+            let _ = self
+                .db()
+                .with_value(&entity_list_key(dim, pos), &entry, |v| {
+                    ids.extend_from_slice(v.as_chunks::<8>().0);
+                });
+            for id in ids {
+                if let Some(entry) = self.actor(&id) {
+                    let key = [ACTOR_PREFIX, id.as_slice()].concat();
+                    let _ = self
+                        .db()
+                        .with_value(&key, &entry, |v| read_armor_stands(v, &area, &mut found));
+                }
+            }
+        }
+        if let Some(entry) = self.chunk_records(dim, pos).and_then(|r| r.entities) {
+            let key = chunk_key(dim, pos, TAG_ENTITIES);
+            let _ = self
+                .db()
+                .with_value(&key, &entry, |v| read_armor_stands(v, &area, &mut found));
+        }
+        found.values
+    }
+
     /// The armor stands of `dim` that stand in `area`.
     pub fn armor_stands(&self, dim: Dimension, area: &BlockBox) -> Found<ArmorStand> {
         // A chunk may list an entity that stands just past its edge, hence the margin.

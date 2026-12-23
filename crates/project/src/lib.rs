@@ -266,10 +266,10 @@ impl OpenWorld {
     }
 
     /// The world as the map and the isometric view read it: chests of a pair say which half they
-    /// are (see [`ViewSource`]).
-    pub fn view_source(&self) -> ViewSource<'_> {
+    /// are, and armor stands are built from `stack` (see [`ViewSource`]).
+    pub fn view_source<'a>(&'a self, stack: &'a PackStack) -> ViewSource<'a> {
         let entities = self.bedrock().map(|w| w as &dyn ChunkEntities);
-        ViewSource::new(self.source(), entities)
+        ViewSource::new(self.source(), entities).with_stands(stack)
     }
 
     /// The Bedrock world, if it is one.

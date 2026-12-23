@@ -149,7 +149,7 @@ pub fn run(
     let (min_y, max_y) = iso::heights(request.dim, None)?;
     let biomes = opened.biomes();
     let job = Job {
-        source: &opened.view_source(),
+        source: &opened.view_source(stack),
         stack,
         biomes: biomes.as_ref().map(|b| b as &dyn BiomeSource),
         dim: request.dim,

@@ -1,8 +1,9 @@
 //! For the views that read block states only: what block entities hold goes into the states, as
 //! properties of our own. The chests of a large chest get `chunkray:half`, which says which half
-//! they are; what other blocks show goes in as [`view_data`] says.
+//! they are; what other blocks and armor stands show goes in as [`view_data`] says.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use world::{
     BlockState, Bounds, Chunk, ChunkPos, Dimension, PropValue, Section, SectionLayer, WorldError,
@@ -10,10 +11,11 @@ use world::{
 };
 
 use crate::BedrockWorld;
-use crate::details::chest::{left_half, pairs};
-use crate::entities::BlockEntity;
+use crate::details::{self, chest::left_half, chest::pairs};
+use crate::entities::{ArmorStand, BlockBox, BlockEntity};
 use crate::maps;
 use crate::models::is_double_chest;
+use crate::packs::PackStack;
 use crate::view_data::{self, Source};
 
 /// The name of the property. It is never in a world's own states.
@@ -27,6 +29,11 @@ pub trait ChunkEntities: Sync + Send {
     /// The block entities whose block is in the chunk at `pos`.
     fn block_entities_of(&self, dim: Dimension, pos: ChunkPos) -> Vec<BlockEntity>;
 
+    /// The armor stands that belong to the chunk at `pos`; they may stand just past its edge.
+    fn armor_stands_of(&self, _dim: Dimension, _pos: ChunkPos) -> Vec<ArmorStand> {
+        Vec::new()
+    }
+
     /// The image name of the picture of a map, by its id.
     fn map_image(&self, _id: i64) -> Option<String> {
         None
@@ -38,21 +45,92 @@ impl ChunkEntities for BedrockWorld {
         self.chunk_block_entities(dim, pos)
     }
 
+    fn armor_stands_of(&self, dim: Dimension, pos: ChunkPos) -> Vec<ArmorStand> {
+        self.chunk_armor_stands(dim, pos)
+    }
+
     fn map_image(&self, id: i64) -> Option<String> {
         maps::map_image_name(self, id)
     }
 }
 
+/// The armor stands of chunks.
+type Listed = HashMap<(Dimension, ChunkPos), Arc<Vec<ArmorStand>>>;
+
 /// A world whose blocks carry what their block entities add; everything else is as in the world.
 pub struct ViewSource<'a> {
     world: &'a dyn WorldSource,
     entities: Option<&'a dyn ChunkEntities>,
+    /// The packs armor stands are built from; without them none are shown.
+    stands: Option<&'a PackStack>,
+    /// The stands of the chunks asked so far: each is asked for by its neighbours too.
+    listed: Mutex<Listed>,
 }
+
+/// How far (in blocks) from a chunk the foot of an armor stand may be for it to reach in; the
+/// 3D scene takes the same around its box.
+const STAND_REACH: i32 = 2;
 
 impl<'a> ViewSource<'a> {
     /// `world` with what `entities` tell; unchanged without them.
     pub fn new(world: &'a dyn WorldSource, entities: Option<&'a dyn ChunkEntities>) -> Self {
-        ViewSource { world, entities }
+        ViewSource {
+            world,
+            entities,
+            stands: None,
+            listed: Mutex::default(),
+        }
+    }
+
+    /// Also shows armor stands, built from `stack`.
+    pub fn with_stands(mut self, stack: &'a PackStack) -> Self {
+        self.stands = Some(stack);
+        self
+    }
+
+    /// The stands near enough to the chunk at `pos` to reach into it, in the order of the 3D
+    /// scene.
+    fn stands_near(
+        &self,
+        entities: &dyn ChunkEntities,
+        dim: Dimension,
+        pos: ChunkPos,
+    ) -> Vec<ArmorStand> {
+        let low = [pos.x * 16 - STAND_REACH, pos.z * 16 - STAND_REACH];
+        let near = BlockBox {
+            min: [low[0], i32::MIN, low[1]],
+            max: [
+                low[0] + 16 + 2 * STAND_REACH,
+                i32::MAX,
+                low[1] + 16 + 2 * STAND_REACH,
+            ],
+        };
+        let mut out = Vec::new();
+        for x in pos.x - 1..=pos.x + 1 {
+            for z in pos.z - 1..=pos.z + 1 {
+                let key = (dim, ChunkPos { x, z });
+                let listed = || self.listed.lock().unwrap_or_else(PoisonError::into_inner);
+                let known = listed().get(&key).cloned();
+                let stands = known.unwrap_or_else(|| {
+                    let read = Arc::new(entities.armor_stands_of(dim, key.1));
+                    listed().insert(key, Arc::clone(&read));
+                    read
+                });
+                let here = stands
+                    .iter()
+                    .filter(|s| near.contains(s.pos.map(|v| v.floor() as i32)));
+                out.extend(here.cloned());
+            }
+        }
+        out.sort_by(|a, b| {
+            let [a, b] = [a, b].map(|s| [s.pos[0], s.pos[2], s.pos[1]]);
+            a[0].total_cmp(&b[0])
+                .then(a[1].total_cmp(&b[1]))
+                .then(a[2].total_cmp(&b[2]))
+        });
+        // A stand listed by two chunks.
+        out.dedup();
+        out
     }
 }
 
@@ -205,10 +283,19 @@ impl ViewSource<'_> {
     ) -> Result<(), WorldError> {
         let chests = cells_of(chunk, is_chest);
         let holders = cells_of(chunk, view_data::can_hold);
-        if chests.is_empty() && holders.is_empty() {
+        let stands = match self.stands {
+            Some(stack) => Some((stack, self.stands_near(entities, dim, chunk.pos))),
+            None => None,
+        };
+        let stands = stands.filter(|(_, list)| !list.is_empty());
+        if chests.is_empty() && holders.is_empty() && stands.is_none() {
             return Ok(());
         }
-        let records = entities.block_entities_of(dim, chunk.pos);
+        let records = if chests.is_empty() && holders.is_empty() {
+            Vec::new()
+        } else {
+            entities.block_entities_of(dim, chunk.pos)
+        };
         let by_pos: HashMap<[i32; 3], &BlockEntity> = records.iter().map(|e| (e.pos, e)).collect();
 
         // By the cell reached into, in the order of the 3D scene: the block below comes first.
@@ -226,7 +313,8 @@ impl ViewSource<'_> {
             };
             if let Some(step) = view_data::reach_of(&state) {
                 let [x, y, z] = cell.pos;
-                reached.entry([x, y + step, z]).or_default().push(Source {
+                let at = reached.entry([x, y + step, z]).or_default();
+                at.push(Source::Block {
                     step,
                     state,
                     data: data.clone(),
@@ -238,9 +326,31 @@ impl ViewSource<'_> {
         if !chests.is_empty() {
             self.mark_chests(entities, dim, chunk, &chests, &records)?;
         }
+        if let Some((stack, list)) = stands {
+            for stand in &list {
+                let (cell, _) = details::stand_place(stand);
+                let data = view_data::stand_data(stand);
+                let parts = view_data::stand_parts(stack, &data);
+                let offsets: BTreeSet<[i32; 3]> = parts.iter().map(|(o, _)| *o).collect();
+                for offset in offsets {
+                    let pos: [i32; 3] = std::array::from_fn(|a| cell[a] + offset[a]);
+                    if (pos[0] >> 4, pos[2] >> 4) != (chunk.pos.x, chunk.pos.z) {
+                        continue;
+                    }
+                    reached.entry(pos).or_default().push(Source::Stand {
+                        offset,
+                        data: data.clone(),
+                    });
+                }
+            }
+        }
         // Last, as it may add sections, which would move the cells above.
         for (pos, mut sources) in reached {
-            sources.sort_by_key(|s| -s.step);
+            // The block below before the one above, then the stands in their order.
+            sources.sort_by_key(|s| match s {
+                Source::Block { step, .. } => (0, -step),
+                Source::Stand { .. } => (1, 0),
+            });
             mark_reach(chunk, pos, &sources);
         }
         Ok(())

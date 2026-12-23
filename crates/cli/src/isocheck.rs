@@ -167,7 +167,7 @@ pub fn cached_regions(
     let biomes = opened.biomes();
     let job = Job {
         side: None,
-        source: &opened.view_source(),
+        source: &opened.view_source(stack),
         stack,
         biomes: biomes.as_ref().map(|b| b as &dyn BiomeSource),
         dim: request.dim,
@@ -200,7 +200,7 @@ fn side_regions(
 ) -> Result<(Vec<Region>, usize), String> {
     let biomes = opened.biomes();
     let job = Job {
-        source: &opened.view_source(),
+        source: &opened.view_source(stack),
         stack,
         biomes: biomes.as_ref().map(|b| b as &dyn BiomeSource),
         dim: request.dim,
@@ -263,7 +263,7 @@ pub fn run(
     biome_tints: &BiomeTints,
     request: &Request,
 ) -> Result<String, String> {
-    let source: &dyn world::WorldSource = &opened.view_source();
+    let source: &dyn world::WorldSource = &opened.view_source(stack);
     // Without region files both pictures take the same tints, so the biome does not matter.
     let tints = biome_tints.colours("plains")?;
     let [x0, z0, x1, z1] = request.area;

@@ -13,6 +13,7 @@ mod stand;
 
 pub use items::{ItemPicture, item_picture};
 pub use stand::armor_stands;
+pub(crate) use stand::{StandFiles, Stands, place as stand_place};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
@@ -311,6 +312,10 @@ pub fn block_details<'a>(
                 }
                 detail
             }
+            BlockEntityKind::DecoratedPot { sherds, .. } => states
+                .iter()
+                .find(|s| short_name(s) == "decorated_pot")
+                .map(|s| pot::decorated(pos, sherds, s, model, sources)),
             BlockEntityKind::Shelf { items } => {
                 items::shelf(pos, items, states, sources, &mut images, &mut details)
             }

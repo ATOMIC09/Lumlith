@@ -4,31 +4,40 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use blocks::{Family, Model, Part};
 use world::{BlockState, PropValue};
 
 use crate::atlas::load_texture;
-use crate::details::{self, Sources, block_details};
-use crate::entities::{BannerPattern, BlockEntity, BlockEntityKind, Item, OtherEntity, SignSide};
+use crate::details::{self, Details, Sources, StandFiles, Stands, block_details, stand_place};
+use crate::entities::{
+    ArmorStand, BannerPattern, BlockEntity, BlockEntityKind, Item, OtherEntity, SignSide,
+};
 use crate::font::Font;
 use crate::models::{build_model, build_model_in, heads, sign_kind};
-use crate::packs::{PackStack, RgbaImage};
+use crate::packs::{PackStack, RgbaImage, read_latest};
 
 /// The property with the data of the block itself. It is never in a world's own states.
 pub const DATA: &str = "chunkray:data";
-/// The property with the blocks above and below whose parts reach into this cell.
+/// The property with the blocks and armor stands whose parts reach into this cell.
 pub const REACH: &str = "chunkray:reach";
 /// The name of an air cell that shows such parts. It holds no block: views give it no name and
 /// its neighbours take it for air.
 pub const AIR: &str = "chunkray:air";
 
-/// What the models of marked states share: the sign font and the pictures made for them.
+/// The parts of a stand, each with the cell it lies in, counted from the stand's cell.
+type StandParts = Arc<Vec<([i32; 3], Part)>>;
+
+/// What the models of marked states share: the sign font, the pictures made for them and the
+/// armor stands built so far.
 #[derive(Default)]
 pub(crate) struct ViewCache {
     font: Mutex<Option<Font>>,
     images: RwLock<HashMap<String, RgbaImage>>,
+    stand_files: OnceLock<StandFiles>,
+    /// By the data of the stand.
+    stands: RwLock<HashMap<String, StandParts>>,
 }
 
 impl ViewCache {
@@ -53,7 +62,7 @@ fn short(name: &str) -> &str {
 pub(crate) fn can_hold(state: &BlockState) -> bool {
     let name = short(&state.name);
     name == "bed"
-        || name == "flower_pot"
+        || matches!(name, "flower_pot" | "decorated_pot")
         || matches!(name, "lectern" | "enchanting_table")
         || matches!(name, "frame" | "glow_frame")
         || name.ends_with("_banner")
@@ -63,10 +72,11 @@ pub(crate) fn can_hold(state: &BlockState) -> bool {
         || sign_kind(name).is_some()
 }
 
-/// Where the parts of a block reach beyond its own cell, as a step in y: banners and books do.
+/// Where the parts of a block reach beyond its own cell, as a step in y: banners, books and the
+/// necks of decorated pots do.
 pub(crate) fn reach_of(state: &BlockState) -> Option<i32> {
     match short(&state.name) {
-        "standing_banner" | "lectern" | "enchanting_table" => Some(1),
+        "standing_banner" | "decorated_pot" | "lectern" | "enchanting_table" => Some(1),
         "wall_banner" => Some(-1),
         _ => None,
     }
@@ -292,6 +302,14 @@ pub(crate) fn data_of(
             out.text("table");
             out.num(turn.to_bits());
         }
+        // Also without sherds: the block state shows no neck.
+        BlockEntityKind::DecoratedPot { sherds, .. } if name == "decorated_pot" => {
+            out.text("sherds");
+            out.num(sherds.len() as i64);
+            for sherd in sherds {
+                out.text(sherd);
+            }
+        }
         _ => return None,
     }
     Some(out.0)
@@ -375,6 +393,13 @@ fn read(value: &str) -> Option<(BlockEntityKind, Option<String>)> {
             id: "ShulkerBox".to_string(),
             facing: Some(data.num()?),
         }),
+        "sherds" => {
+            let count: u8 = data.num()?;
+            let sherds = (0..count)
+                .map(|_| data.text().map(str::to_string))
+                .collect::<Option<Vec<_>>>()?;
+            BlockEntityKind::DecoratedPot { sherds, item: None }
+        }
         "pot" => BlockEntityKind::FlowerPot {
             plant: Some(data.state()?),
         },
@@ -387,24 +412,39 @@ fn read(value: &str) -> Option<(BlockEntityKind, Option<String>)> {
     data.0.is_empty().then_some((kind, map))
 }
 
-/// A block whose parts reach into another cell.
+/// Something whose parts reach into a cell.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Source {
-    /// The step in y from the block to the cell it reaches into.
-    pub(crate) step: i32,
-    /// Its state, without marks.
-    pub(crate) state: BlockState,
-    /// Its value of [`DATA`].
-    pub(crate) data: String,
+pub(crate) enum Source {
+    /// A block `step` in y from the cell, seen from the block: its state without marks and its
+    /// value of [`DATA`].
+    Block {
+        step: i32,
+        state: BlockState,
+        data: String,
+    },
+    /// An armor stand whose cell is `offset` before this one, and its [`stand_data`].
+    Stand { offset: [i32; 3], data: String },
 }
 
-/// The value of [`REACH`] for these blocks.
+/// The value of [`REACH`] for these sources.
 pub(crate) fn reach_value(sources: &[Source]) -> String {
     let mut out = Out::default();
     for source in sources {
-        out.num(source.step);
-        out.state(&source.state);
-        out.text(&source.data);
+        match source {
+            Source::Block { step, state, data } => {
+                out.num(0);
+                out.num(*step);
+                out.state(state);
+                out.text(data);
+            }
+            Source::Stand { offset, data } => {
+                out.num(1);
+                for v in offset {
+                    out.num(*v);
+                }
+                out.text(data);
+            }
+        }
     }
     out.0
 }
@@ -413,13 +453,148 @@ fn read_reach(value: &str) -> Option<Vec<Source>> {
     let mut data = In(value);
     let mut out = Vec::new();
     while !data.0.is_empty() {
-        out.push(Source {
-            step: data.num()?,
-            state: data.state()?,
-            data: data.text()?.to_string(),
+        out.push(if data.flag()? {
+            Source::Stand {
+                offset: [data.num()?, data.num()?, data.num()?],
+                data: data.text()?.to_string(),
+            }
+        } else {
+            Source::Block {
+                step: data.num()?,
+                state: data.state()?,
+                data: data.text()?.to_string(),
+            }
         });
     }
     Some(out)
+}
+
+/// All that the parts of a stand depend on: its place within its cell, its yaw, its pose and
+/// what it wears. What it holds in its hands is not drawn.
+pub(crate) fn stand_data(stand: &ArmorStand) -> String {
+    let mut out = Out::default();
+    for v in stand_place(stand).1 {
+        out.num(v.to_bits());
+    }
+    out.num(stand.yaw.to_bits());
+    out.num(stand.pose);
+    for slot in &stand.armor {
+        out.num(slot.is_some());
+        let Some(item) = slot else { continue };
+        out.text(&item.name);
+        out.num(item.custom_colour.is_some());
+        if let Some(colour) = item.custom_colour {
+            out.num(colour);
+        }
+    }
+    out.0
+}
+
+/// The stand [`stand_data`] stands for, without its position, and its place within its cell.
+fn read_stand(value: &str) -> Option<(ArmorStand, [f32; 3])> {
+    let mut data = In(value);
+    let mut float = || Some(f32::from_bits(data.num()?));
+    let at = [float()?, float()?, float()?];
+    let yaw = float()?;
+    let pose = data.num()?;
+    let mut armor = [None, None, None, None];
+    for slot in &mut armor {
+        if !data.flag()? {
+            continue;
+        }
+        let name = data.text()?.to_string();
+        let custom_colour = if data.flag()? {
+            Some(data.num()?)
+        } else {
+            None
+        };
+        *slot = Some(Item {
+            name,
+            damage: 0,
+            count: 1,
+            block: None,
+            map_id: None,
+            custom_colour,
+            trim: None,
+            enchanted: false,
+        });
+    }
+    let stand = ArmorStand {
+        pos: [0.0; 3],
+        yaw,
+        armor,
+        main_hand: None,
+        off_hand: None,
+        pose,
+    };
+    data.0.is_empty().then_some((stand, at))
+}
+
+/// What the parts of details are made with in a view; `map` is the image name of a framed map.
+fn with_sources<R>(
+    stack: &PackStack,
+    map: Option<String>,
+    build: impl FnOnce(&mut Sources<'_>) -> R,
+) -> R {
+    let mut font = stack
+        .view
+        .font
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let font = font.get_or_insert_with(|| Font::from_packs(stack.dir(), stack));
+    build(&mut Sources {
+        font,
+        has_image: &|key| stack.files.contains_key(key),
+        image: &|key| load_texture(stack, key).ok(),
+        map: &|_| map.clone(),
+        block_model: &|state| build_model(stack, state),
+    })
+}
+
+/// Keeps the pictures made for `details`, so that they can be read by their keys.
+fn keep_images(stack: &PackStack, details: &mut Details) {
+    if !details.images.is_empty() {
+        let mut images = stack
+            .view
+            .images
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        images.extend(std::mem::take(&mut details.images));
+    }
+}
+
+/// The parts of the stand of a [`stand_data`] value, cell by cell, built once. None for a value
+/// that cannot be read.
+pub(crate) fn stand_parts(stack: &PackStack, data: &str) -> StandParts {
+    let built = &stack.view.stands;
+    let known = built.read().unwrap_or_else(PoisonError::into_inner);
+    if let Some(parts) = known.get(data) {
+        return Arc::clone(parts);
+    }
+    drop(known);
+    let mut details = Details::default();
+    let parts = read_stand(data).and_then(|(stand, at)| {
+        let read = |path: &str| read_latest(stack.dir(), stack, path);
+        let files = stack
+            .view
+            .stand_files
+            .get_or_init(|| StandFiles::load(&read));
+        with_sources(stack, None, |sources| {
+            let mut stands = Stands::new(files, &read, sources)?;
+            Some(stands.parts(&stand, at, &mut details))
+        })
+    });
+    keep_images(stack, &mut details);
+    let parts = Arc::new(
+        parts
+            .iter()
+            .flatten()
+            .flat_map(details::spread)
+            .collect::<Vec<_>>(),
+    );
+    let mut known = built.write().unwrap_or_else(PoisonError::into_inner);
+    known.insert(data.to_string(), Arc::clone(&parts));
+    parts
 }
 
 /// Whether the state carries a mark that [`model`] reads.
@@ -443,35 +618,15 @@ fn detail_parts(
     let (kind, map) = read(data)?;
     let entity = BlockEntity { pos: [0; 3], kind };
     let states = [state.clone()];
-    let found = {
-        let mut font = stack
-            .view
-            .font
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let font = font.get_or_insert_with(|| Font::from_packs(stack.dir(), stack));
-        let mut sources = Sources {
-            font,
-            has_image: &|key| stack.files.contains_key(key),
-            image: &|key| load_texture(stack, key).ok(),
-            map: &|_| map.clone(),
-            block_model: &|state| build_model(stack, state),
-        };
+    let mut found = with_sources(stack, map, |sources| {
         block_details(
             std::slice::from_ref(&entity),
             |pos| (pos == [0; 3]).then_some((&states[..], model)),
-            &mut sources,
+            sources,
             || false,
         )
-    };
-    if !found.images.is_empty() {
-        let mut images = stack
-            .view
-            .images
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        images.extend(found.images);
-    }
+    });
+    keep_images(stack, &mut found);
     let detail = found.list.into_iter().next()?;
     let parts = detail
         .parts
@@ -500,18 +655,23 @@ pub(crate) fn model(stack: &PackStack, state: &BlockState, ctx: u32) -> (Family,
         build_model_in(stack, &plain, ctx)
     };
     let own = value(DATA).and_then(|data| detail_parts(stack, &plain, &model, data, 0));
-    // The order of the 3D scene: the block below, the cell's own, the block above.
+    // The order of the 3D scene: the block below, the cell's own, the block above, the stands.
     let sources = value(REACH).and_then(read_reach).unwrap_or_default();
-    let (mut below, mut above) = (Vec::new(), Vec::new());
+    let (mut below, mut above, mut stands) = (Vec::new(), Vec::new(), Vec::new());
     for source in sources {
-        let block = build_model(stack, &source.state).1;
-        let found = detail_parts(stack, &source.state, &block, &source.data, source.step);
-        let list = if source.step > 0 {
-            &mut below
-        } else {
-            &mut above
-        };
-        list.extend(found.into_iter().flat_map(|(_, parts)| parts));
+        match source {
+            Source::Block { step, state, data } => {
+                let block = build_model(stack, &state).1;
+                let found = detail_parts(stack, &state, &block, &data, step);
+                let list = if step > 0 { &mut below } else { &mut above };
+                list.extend(found.into_iter().flat_map(|(_, parts)| parts));
+            }
+            Source::Stand { offset, data } => {
+                let parts = stand_parts(stack, &data);
+                let here = parts.iter().filter(|(cell, _)| *cell == offset);
+                stands.extend(here.map(|(_, part)| part.clone()));
+            }
+        }
     }
     let (replace, own) = own.unwrap_or_default();
     if replace {
@@ -520,6 +680,7 @@ pub(crate) fn model(stack: &PackStack, state: &BlockState, ctx: u32) -> (Family,
     model.parts.extend(below);
     model.parts.extend(own);
     model.parts.extend(above);
+    model.parts.extend(stands);
     (family, model)
 }
 
@@ -614,6 +775,13 @@ mod tests {
                 BlockEntityKind::EnchantTable { turn: -1.25 },
             ),
             (
+                "decorated_pot",
+                BlockEntityKind::DecoratedPot {
+                    sherds: vec!["minecraft:brick".into(); 4],
+                    item: None,
+                },
+            ),
+            (
                 "flower_pot",
                 BlockEntityKind::FlowerPot {
                     plant: Some(state("poppy")),
@@ -664,14 +832,46 @@ mod tests {
             assert_eq!(read(bad), None, "{bad}");
             assert_eq!(read_reach(bad), None, "{bad}");
         }
-        let source = Source {
-            step: -1,
-            state: state("wall_banner"),
-            data: "d".into(),
+        let sources = vec![
+            Source::Block {
+                step: -1,
+                state: state("wall_banner"),
+                data: "d".into(),
+            },
+            Source::Stand {
+                offset: [-1, 2, 0],
+                data: "s".into(),
+            },
+        ];
+        assert_eq!(read_reach(&reach_value(&sources)), Some(sources));
+    }
+
+    #[test]
+    fn a_stand_is_read_back_without_its_position_and_hands() {
+        let mut leather = item("leather_boots", None, None);
+        leather.custom_colour = Some(0xFF12_3456);
+        let stand = ArmorStand {
+            pos: [-3.5, 70.25, 16.0],
+            yaw: -135.0,
+            armor: [
+                Some(item("dragon_head", None, None)),
+                None,
+                None,
+                Some(leather),
+            ],
+            main_hand: Some(item("stick", None, None)),
+            off_hand: None,
+            pose: 7,
         };
+        let value = stand_data(&stand);
+        let (read, at) = read_stand(&value).unwrap();
+        assert_eq!(at, [8.0, 4.0, 0.0]);
         assert_eq!(
-            read_reach(&reach_value(std::slice::from_ref(&source))),
-            Some(vec![source])
+            (read.yaw, read.pose, &read.armor),
+            (-135.0, 7, &stand.armor)
         );
+        for end in 0..value.len() {
+            assert!(read_stand(&value[..end]).is_none(), "{end}");
+        }
     }
 }

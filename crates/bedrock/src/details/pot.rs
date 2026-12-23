@@ -1,7 +1,8 @@
-//! The plant in a flower pot, which the pot's block entity names.
+//! What the block entities of the two pots add: the plant of a flower pot, and the pictures and
+//! the neck of a decorated pot.
 
-use blocks::{Face, Family, Material, ModelFace, Opacity, Part, Shape, cross};
-use world::BlockState;
+use blocks::{Face, Family, Material, Model, ModelFace, Opacity, Part, Shape, cross};
+use world::{BlockState, PropValue};
 
 use super::{Detail, Sources, short_name};
 
@@ -24,6 +25,103 @@ pub(super) fn plant(cell: [i32; 3], plant: &BlockState, sources: &Sources<'_>) -
         replace: false,
         parts,
     })
+}
+
+const PLAIN_SIDE: &str = "textures/blocks/decorated_pot_side";
+const BASE: &str = "textures/blocks/decorated_pot_base";
+
+/// The sides of the cell from the south, clockwise seen from above.
+const AROUND: [Face; 4] = [Face::South, Face::West, Face::North, Face::East];
+
+/// The decorated pot in `cell`: the body of `model` with the pictures of its sherds, and the neck.
+///
+/// `sherds` are item names: entry 0 is the back (away from the state's `direction`), 1 the left,
+/// 2 the right and 3 the front, left and right as seen by someone who looks at the front. Back
+/// and front are certain; left and right are assumed. A name without a picture (a brick) leaves
+/// its side plain.
+pub(super) fn decorated(
+    cell: [i32; 3],
+    sherds: &[String],
+    state: &BlockState,
+    model: &Model,
+    sources: &Sources<'_>,
+) -> Detail {
+    let front = state
+        .properties
+        .iter()
+        .find_map(|(n, v)| match v {
+            PropValue::Int(v) if n == "direction" => Some(v.rem_euclid(4) as usize),
+            _ => None,
+        })
+        .unwrap_or(0);
+    // Who looks at the front has the next side clockwise on the left.
+    let sides = [2, 1, 3, 0].map(|turn| AROUND[(front + turn) % 4]);
+    let pictures: Vec<(Face, String)> = sides
+        .into_iter()
+        .zip(sherds)
+        .filter_map(|(side, item)| {
+            let name = item.strip_prefix("minecraft:").unwrap_or(item);
+            let name = name.strip_suffix("_sherd")?;
+            let image = format!("textures/blocks/{name}_pattern");
+            (sources.has_image)(&image).then_some((side, image))
+        })
+        .collect();
+    // Without pictures the cell's own body stays and only the neck is added.
+    let replace = !pictures.is_empty();
+    let mut parts = Vec::new();
+    if replace {
+        parts.clone_from(&model.parts);
+        for part in &mut parts {
+            let Shape::Box { faces, .. } = &mut part.shape else {
+                continue;
+            };
+            for (side, image) in &pictures {
+                if let Some(face) = faces[side.index()].as_mut()
+                    && face.image == PLAIN_SIDE
+                {
+                    face.image.clone_from(image);
+                }
+            }
+        }
+    }
+    parts.extend(neck());
+    Detail {
+        cell,
+        replace,
+        parts,
+    }
+}
+
+/// The neck (6 wide, 1 high) and the rim on it (8 wide, 3 high) above the body. The top of the
+/// rim has the dark opening painted on it.
+fn neck() -> [Part; 2] {
+    // The base image is 32 texels wide: a `uv` unit is two of them.
+    let face = |uv| {
+        let mut face = ModelFace::new(BASE);
+        face.uv = uv;
+        Some(face)
+    };
+    let boxed = |half: f32, y: [f32; 2], v: [f32; 2], lids: bool| {
+        let faces = Face::ALL.map(|side| match side {
+            Face::Up => lids.then(|| face([4.0, 0.0, 8.0, 4.0])).flatten(),
+            Face::Down => lids.then(|| face([8.0, 0.0, 12.0, 4.0])).flatten(),
+            _ => {
+                let at = AROUND.iter().position(|&a| a == side).unwrap_or(0) as f32;
+                face([at * half, v[0], (at + 1.0) * half, v[1]])
+            }
+        });
+        let (min, max) = (8.0 - half, 8.0 + half);
+        Part::boxed(
+            [min, y[0], min],
+            [max, y[1], max],
+            faces,
+            Material::plain(Opacity::Opaque),
+        )
+    };
+    [
+        boxed(3.0, [16.0, 17.0], [5.5, 6.0], false),
+        boxed(4.0, [17.0, 20.0], [4.0, 5.5], true),
+    ]
 }
 
 /// A plant of two crossed planes, smaller and standing on the earth.
@@ -149,6 +247,41 @@ mod tests {
         let state = BlockState::new(format!("minecraft:{name}"), vec![]);
         let mut font = made_up();
         plant([0; 3], &state, &sources_with(&mut font, &|_| None, models))
+    }
+
+    #[test]
+    fn sherds_go_to_their_sides_and_every_pot_gets_its_neck() {
+        let mut font = made_up();
+        let sources = sources_with(&mut font, &|_| None, &no_blocks);
+        let body = Model::cube(
+            Face::ALL.map(|_| ModelFace::new(PLAIN_SIDE)),
+            Material::plain(Opacity::Opaque),
+        );
+        let sherds = ["back", "left", "right", "front"].map(|n| format!("minecraft:{n}_sherd"));
+        // Facing north, who looks at the front looks south and has the east on the left.
+        let state = BlockState::new(
+            "minecraft:decorated_pot",
+            vec![("direction".to_string(), PropValue::Int(2))],
+        );
+        let detail = decorated([0; 3], &sherds, &state, &body, &sources);
+        assert!(detail.replace);
+        assert_eq!(detail.parts.len(), 3);
+        let Shape::Box { faces, .. } = &detail.parts[0].shape else {
+            panic!("a box");
+        };
+        for (side, name) in [
+            (Face::South, "back"),
+            (Face::East, "left"),
+            (Face::West, "right"),
+            (Face::North, "front"),
+        ] {
+            let image = &faces[side.index()].as_ref().unwrap().image;
+            assert_eq!(*image, format!("textures/blocks/{name}_pattern"));
+        }
+        let bricks = vec!["minecraft:brick".to_string(); 4];
+        let plain = decorated([0; 3], &bricks, &state, &body, &sources);
+        assert!(!plain.replace);
+        assert_eq!(plain.parts, neck());
     }
 
     #[test]
