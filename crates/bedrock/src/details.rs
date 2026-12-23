@@ -164,8 +164,8 @@ fn board(kind: SignKind) -> Board {
             front: 9.0,
             back: 7.0,
             top: 10.0,
-            pixel: 0.22,
-            margin: 0.9,
+            pixel: 0.225,
+            margin: 0.85,
             width: 60,
         },
     }
