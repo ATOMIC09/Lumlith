@@ -85,7 +85,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Map, black where the world has nothing | The place to look around in |
 | Grey shape of the world, until its map is drawn over it | Tells land still being read from land that does not exist |
 | Accent line under the top bar, while parts in view are missing | Shows whether to wait: a cut that has not reached a roof yet looks like a finished map |
-| Back arrow; Map and Preview tabs, once there is a box | The only way between the screens |
+| Back arrow; tabs Map and Isometric, and Preview once there is a box | The only way between the screens |
 | Save scene (top bar, once there is a box; also on the preview) and where it was saved | Writes the scene file; the text helps to find it |
 | Draw box; "Drag on the map" while it waits | Starts a box; any other drag moves the map |
 | Box with eight handles and a grip | Resize and move; the map outside is darkened only while the box changes |
@@ -95,6 +95,18 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Hide above", "Box top" and "Box bottom": lines and fields on the scale | The height above which the map hides blocks, and the heights rendered; the fields take exact numbers |
 | X, Y and Z under the pointer | Finds a place by its coordinates; Y tells the height to cut at |
 | Minus, length bar, plus | For those without a wheel; the bar shows how long 8 to 2048 blocks are on the screen, which gives the size of things. In a narrow window the bar is left out, the buttons stay |
+
+**Isometric.** The map's screen with another picture: the world from above at an angle of 30 degrees, path traced. Pan, zoom, dimensions, status bar and accent line are the map's; the place is shared with it.
+
+| Part | Reason |
+| --- | --- |
+| The view | Shows walls, heights and light, which the map cannot; the place to find a view worth a render |
+| Grey sheet on the ground, until its picture is there | Tells land still being read from no land |
+| Sky colour where no land is | Belongs to the time of day |
+| Time of day strip and clock | Sets sun, shadows and lamps |
+| Turn left, the direction one looks to ("North-west"), turn right | Shows what stands behind; the word says how the picture lies against the map |
+| Height scale with "Hide above" | Opens roofs; its value is the map's |
+| "This part is too dense for this zoom. Zoom in." | Says why a part stays empty |
 
 **Preview.** The picture keeps the output's shape, as large as it fits; the controls of the render sit in the side column.
 

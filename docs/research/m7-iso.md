@@ -49,10 +49,10 @@ A tile at 1 pixel per block needs about 6 regions, at 4 blocks per pixel about 4
 | T2, T3 (done) | region files; `iso-check` from the cache, across region borders | whole overworld 74 MB, loaded in 0.56 s, the same bytes twice; 0 pixels different |
 | T4 (done) | regions on the GPU: add, remove, draw albedo and path samples; `chunkray iso` | 0 pixels different from the one-box scene; 33 regions at 1920 x 1080 in 15 ms, 74 regions in 14 ms; a region is prepared in 40 ms and added in 3 ms |
 | T5 (done) | a fault in the GPU walk, found by T4's check against the CPU (decision 160) | from 1.3% to 0.02% of the pixels |
-| T6 | lamps in region scenes (aimed rays); quick light: one picture without noise from sun, one shadow ray, sky and glow | equal to the one-box scene; next to 256 samples, looked at; time |
-| T7 | the tile maker | tiles joined equal `chunkray iso`; first picture and full picture, cold and warm; memory stays below the budget |
-| T8 | tab in the window | frames 16 ms (95%) while panning; screenshots |
-| T9 | proof: the town from four sides, then the user tries it | against the CPU tracer |
+| T6 (done) | lamps in region scenes (aimed rays); quick light: one picture without noise from sun, one shadow ray, sky and glow | equal to the one-box scene; next to 256 samples, looked at; time |
+| T7 (done) | the tile maker | tiles joined equal `chunkray iso`; first picture and full picture, cold and warm; memory stays below the budget |
+| T8 (done) | tab in the window | frames 16 ms (95%) while panning; screenshots |
+| T9 | proof: the town from four sides (done, decision 165), then the user tries it | against the CPU tracer |
 
 ## Open
 
