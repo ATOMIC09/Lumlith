@@ -106,7 +106,8 @@ impl MapScreen {
         drawn: &mut Vec<String>,
     ) {
         let ctx = ui.ctx().clone();
-        let scene = self.scene();
+        // The isometric view shows no box, so it has no scene to save.
+        let scene = self.scene().filter(|_| self.tab != Tab::Iso);
         // Only the last thing saved has a note, and only while it is what is on screen.
         let note = match (&self.saved, &self.saved_picture) {
             (Some(saved), _) => scene

@@ -34,7 +34,10 @@ impl IsoScreen {
         while let Some(answer) = self.picker.as_ref().and_then(Picker::answer) {
             self.waiting[answer.kind()] = false;
             match answer {
-                Answer::Pointer(of, hit) => self.pointer = Some((of, hit)),
+                Answer::Pointer(of, hit, name) => {
+                    self.pointer = Some((of, hit));
+                    self.name = name;
+                }
                 Answer::Middle(of, uv, hit) => self.middle = Some((of, uv, hit)),
                 Answer::Tops(tops) => self.count(&tops),
                 Answer::Menu(hit) => {
@@ -88,6 +91,9 @@ impl IsoScreen {
             }
             if late.is_none() && matches!(drawn, Drawn::TooLarge) {
                 self.too_large.insert(place);
+            }
+            if late.is_none() && !draft {
+                self.fresh.insert(place);
             }
             self.shelf.put(place, image, finished, |t| {
                 render.renderer.write().register_native_texture(

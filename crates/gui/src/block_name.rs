@@ -53,19 +53,26 @@ fn above_water(state: &BlockState) -> bool {
         })
 }
 
-/// The words for a column whose cells are given top first, each with its two layers: the top
-/// block, and what is seen under it where it can be seen through. `None` for an empty column.
-pub fn column_text<'a>(
+/// The ids of what the cells hold, in the order they are seen.
+fn blocks<'a>(
     cells: impl IntoIterator<Item = (&'a BlockState, Option<&'a BlockState>)>,
-) -> Option<String> {
-    let mut blocks = cells.into_iter().flat_map(|(block, second)| {
+) -> impl Iterator<Item = &'a str> {
+    cells.into_iter().flat_map(|(block, second)| {
         // A waterlogged block: the water lies over it.
         let water = second
             .map(|s| s.name.as_str())
             .filter(|&s| kind(s) == "water" && kind(&block.name) != "water")
             .filter(|_| !above_water(block));
         water.into_iter().chain([block.name.as_str()])
-    });
+    })
+}
+
+/// The words for a column whose cells are given top first, each with its two layers: the top
+/// block, and what is seen under it where it can be seen through. `None` for an empty column.
+pub fn column_text<'a>(
+    cells: impl IntoIterator<Item = (&'a BlockState, Option<&'a BlockState>)>,
+) -> Option<String> {
+    let mut blocks = blocks(cells);
     let top = blocks.next()?;
     let under = see_through(top)
         .then(|| blocks.find(|b| kind(b) != kind(top)))
@@ -79,6 +86,35 @@ pub fn column_text<'a>(
 /// [`column_text`] of the cells of a map column.
 pub fn of_cells(cells: &[PaletteEntry]) -> Option<String> {
     column_text(cells.iter().map(|c| (&c.layer0, c.layer1.as_ref())))
+}
+
+/// The cells a ray of the isometric view meets, the nearest first, as far as the name needs.
+#[derive(Default)]
+pub struct Ray(Vec<(BlockState, Option<BlockState>)>);
+
+impl Ray {
+    /// Takes the next cell of the ray; false once the name needs no more.
+    pub fn take(&mut self, block: &BlockState, second: Option<&BlockState>) -> bool {
+        // More of the same changes nothing, and deep water is many of them.
+        let same = |(a, b): &(BlockState, Option<BlockState>)| a == block && b.as_ref() == second;
+        if self.0.last().is_some_and(same) {
+            return true;
+        }
+        self.0.push((block.clone(), second.cloned()));
+        let mut blocks = blocks(self.cells());
+        blocks
+            .next()
+            .is_some_and(|top| see_through(top) && blocks.all(|b| kind(b) == kind(top)))
+    }
+
+    /// [`column_text`] of the cells taken.
+    pub fn text(&self) -> Option<String> {
+        column_text(self.cells())
+    }
+
+    fn cells(&self) -> impl Iterator<Item = (&BlockState, Option<&BlockState>)> {
+        self.0.iter().map(|(a, b)| (a, b.as_ref()))
+    }
 }
 
 /// The asking for the name under the pointer, without waiting for it.
@@ -228,6 +264,27 @@ mod tests {
         let water = state("water");
         let text = column_text([(&slab, Some(&water))]);
         assert_eq!(text.as_deref(), Some("Oak slab"));
+    }
+
+    #[test]
+    fn a_ray_is_followed_through_water_to_what_lies_under_it() {
+        let mut ray = Ray::default();
+        for _ in 0..3 {
+            assert!(ray.take(&state("water"), None));
+        }
+        assert!(!ray.take(&state("sand"), None));
+        assert_eq!(ray.text().as_deref(), Some("Water over Sand"));
+        let mut ray = Ray::default();
+        assert!(!ray.take(&state("stone"), None));
+        assert_eq!(ray.text().as_deref(), Some("Stone"));
+        let mut ray = Ray::default();
+        assert!(!ray.take(&state("seagrass"), Some(&state("water"))));
+        assert_eq!(ray.text().as_deref(), Some("Water over Seagrass"));
+        // Nothing under the water.
+        let mut ray = Ray::default();
+        assert!(ray.take(&state("water"), None));
+        assert_eq!(ray.text().as_deref(), Some("Water"));
+        assert_eq!(Ray::default().text(), None);
     }
 
     #[test]

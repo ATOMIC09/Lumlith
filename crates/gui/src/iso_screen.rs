@@ -16,12 +16,14 @@ use crate::map_screen::{Progress, pixel_area, wheel_levels};
 use crate::map_worker::SharedPacks;
 use crate::opening::World;
 use crate::shelf::{Place, Shelf};
-use crate::status::{Under, status};
+use crate::status::{Under, status_named};
 use crate::view::MapView;
 
+mod dial;
 mod draw;
 mod feed;
 mod keys;
+mod picture;
 mod side;
 #[cfg(test)]
 mod tests;
@@ -96,13 +98,15 @@ pub struct IsoScreen {
     too_large: HashSet<Place<IsoOf>>,
     /// The places whose picture on the shelf is a draft.
     drafts: HashSet<Place<IsoOf>>,
+    /// The places that have had a picture in their own light, not just one left from another.
+    fresh: HashSet<Place<IsoOf>>,
     /// The picture last drawn.
     of: Option<IsoOf>,
     /// The steps taken over from the worker.
     steps: u64,
     /// The last request.
     sent: Option<(IsoOf, Vec<TileKey>, bool)>,
-    /// The time strip is being dragged.
+    /// The time strip or the sun on the dial is being dragged.
     strip_held: bool,
     progress: Progress,
     error: Option<String>,
@@ -111,6 +115,8 @@ pub struct IsoScreen {
     /// The point last asked about under the pointer, and its answer.
     asked_pointer: Option<(IsoOf, [f64; 2])>,
     pointer: Option<(IsoOf, Option<IsoHit>)>,
+    /// The words for the block of that answer.
+    name: Option<String>,
     /// The same for the middle of the view.
     asked_middle: Option<(IsoOf, [f64; 2])>,
     middle: Option<(IsoOf, [f64; 2], Option<IsoHit>)>,
@@ -154,6 +160,7 @@ impl IsoScreen {
             picker: None,
             shelf: Shelf::new(TILES),
             drafts: HashSet::new(),
+            fresh: HashSet::new(),
             too_large: HashSet::new(),
             of: None,
             steps: 0,
@@ -164,6 +171,7 @@ impl IsoScreen {
             corner: [0.0; 2],
             asked_pointer: None,
             pointer: None,
+            name: None,
             asked_middle: None,
             middle: None,
             asked_tops: None,
@@ -418,11 +426,12 @@ impl IsoScreen {
                 y: Some(hit.block[1]),
                 z: hit.block[2],
             });
+        let name = under.as_ref().and(self.name.clone());
         let around = plane_bounds(self.plane(), bounds);
         let Some(view) = &mut self.view else {
             return;
         };
-        let steps = status(ui, areas.status, view.level(), under, drawn);
+        let steps = status_named(ui, areas.status, view.level(), under, name, drawn);
         if steps != 0 {
             let middle = view.size().map(|n| n as f32 / 2.0);
             view.zoom(steps, middle, now);

@@ -68,17 +68,6 @@ fn length_text(level: MapLevel) -> String {
     format!("{blocks} blocks")
 }
 
-/// [`status_named`] without a name.
-pub fn status(
-    ui: &mut egui::Ui,
-    rect: Rect,
-    level: MapLevel,
-    under: Option<Under>,
-    drawn: &mut Vec<String>,
-) -> i32 {
-    status_named(ui, rect, level, under, None, drawn)
-}
-
 /// Draws the bar in `rect`, with the name of the block under the pointer; returns the levels to go closer, negative for farther.
 pub fn status_named(
     ui: &mut egui::Ui,

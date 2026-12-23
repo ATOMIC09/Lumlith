@@ -1,4 +1,5 @@
-//! Saving what is shown as a PNG: the map from its tiles, the preview from its image.
+//! Saving what is shown as a PNG: the map and the isometric view from their tiles, the preview
+//! from its image.
 
 use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
@@ -8,6 +9,7 @@ use eframe::egui::{self, Event};
 use map::{MapLevel, TILE_PIXELS, TileKey};
 use project::{SceneFile, scene_file_name};
 
+use crate::iso_worker::IsoOf;
 use crate::map_worker::{MapOf, MapPicture};
 use crate::save::{NO_FOLDER, free_path};
 use crate::view_keys::{self, Press};
@@ -37,6 +39,17 @@ pub enum Of {
         /// The size in pixels.
         size: [u32; 2],
     },
+    /// The resting isometric view.
+    Iso {
+        /// What the tiles show.
+        of: IsoOf,
+        /// The zoom level.
+        level: MapLevel,
+        /// The top left corner in pixels of the level.
+        origin: [i64; 2],
+        /// The size in pixels.
+        size: [u32; 2],
+    },
     /// The preview.
     Preview {
         /// The box, the camera and the sun.
@@ -51,6 +64,7 @@ impl Of {
     fn kind(&self) -> &'static str {
         match self {
             Of::Map { .. } => "map",
+            Of::Iso { .. } => "isometric",
             Of::Preview { .. } => "3D",
         }
     }
@@ -117,7 +131,7 @@ where
 }
 
 /// Puts the drawn pixels of a tile's RGBA bytes where the view has them.
-fn place(rgb: &mut [u8], size: [u32; 2], origin: [i64; 2], key: TileKey, rgba: &[u8]) {
+pub fn place(rgb: &mut [u8], size: [u32; 2], origin: [i64; 2], key: TileKey, rgba: &[u8]) {
     let side = TILE_PIXELS as i64;
     let left = i64::from(key.x) * side - origin[0];
     let top = i64::from(key.z) * side - origin[1];
@@ -216,6 +230,13 @@ mod tests {
         assert_eq!(file_name("My World", "map", "t"), "My World map t.png");
         assert_eq!(file_name("a/b: c.", "3D", "t"), "a_b_ c 3D t.png");
         assert_eq!(file_name("", "map", "t"), "world map t.png");
+        let of = Of::Iso {
+            of: IsoOf::new(world::Dimension::Overworld, None, 135, 0.0, 0),
+            level: MapLevel::ONE,
+            origin: [0; 2],
+            size: [1; 2],
+        };
+        assert_eq!(file_name("w", of.kind(), "t"), "w isometric t.png");
     }
 
     #[test]

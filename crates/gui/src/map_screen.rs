@@ -387,7 +387,10 @@ impl MapScreen {
             self.picture_step(&ctx);
         }
         if self.tab == Tab::Iso {
-            return self.iso_ui(ui, &areas, bar, renders.unfinished(), drawn);
+            let changing = self.iso_ui(ui, &areas, bar, renders.unfinished(), drawn);
+            // After the view, so that the picture is of what it has just drawn.
+            self.save_ui(ui, bar, Some(tab_room), drawn);
+            return changing || self.picture_coming();
         }
         if self.tab == Tab::Preview && !self.read_heights(ui, &areas, drawn) {
             return true;

@@ -8,6 +8,7 @@ use eframe::egui;
 use project::{IsoBlocks, IsoHit, IsoPlane};
 use world::Dimension;
 
+use crate::block_name::Ray;
 use crate::iso_worker::{IsoOf, REGION_FILES};
 use crate::opening::World;
 
@@ -38,8 +39,8 @@ impl Ask {
 
 /// The answer to a question.
 pub enum Answer {
-    /// What the pointer question saw.
-    Pointer(IsoOf, Option<IsoHit>),
+    /// What the pointer question saw, and the words for it.
+    Pointer(IsoOf, Option<IsoHit>, Option<String>),
     /// What the middle question saw, with the point asked.
     Middle(IsoOf, [f64; 2], Option<IsoHit>),
     /// The top blocks found.
@@ -90,6 +91,15 @@ impl Held {
     }
 }
 
+/// The words for what is seen at `uv`, through water, glass and ice too.
+fn name_at(blocks: &mut IsoBlocks, of: IsoOf, uv: [f64; 2]) -> Option<String> {
+    let mut ray = Ray::default();
+    blocks.along(IsoPlane::new(f64::from(of.yaw)), uv, |block, second| {
+        ray.take(block, second)
+    });
+    ray.text()
+}
+
 #[derive(Default)]
 struct Request {
     asks: [Option<Ask>; 4],
@@ -138,7 +148,12 @@ impl Picker {
                     found.and_then(|b| b.hit(IsoPlane::new(f64::from(of.yaw)), uv))
                 };
                 let answer = match ask {
-                    Ask::Pointer(of, uv) => Answer::Pointer(of, hit(of, uv)),
+                    Ask::Pointer(of, uv) => {
+                        let seen = hit(of, uv);
+                        let found = blocks.get(&world, dir.as_deref(), of.dim(), of.cut);
+                        let name = seen.and(found).and_then(|b| name_at(b, of, uv));
+                        Answer::Pointer(of, seen, name)
+                    }
                     Ask::Middle(of, uv) => Answer::Middle(of, uv, hit(of, uv)),
                     Ask::Menu(of, uv) => Answer::Menu(hit(of, uv)),
                     // As on the map, the scale counts the blocks a cut hides too, where the

@@ -11,10 +11,10 @@ use crate::map_worker::MapPicture;
 use crate::opened::Tab;
 use crate::save_picture::{Of, Take};
 
-/// The longest a picture of the map waits for missing tiles.
+/// The longest a picture of tiles waits for missing ones.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-/// A picture of the map that waits for its tiles.
+/// A picture of the map or the isometric view that waits for its tiles.
 pub(super) struct Pending {
     of: Of,
     tiles: Vec<TileKey>,
@@ -41,13 +41,13 @@ impl MapScreen {
                 let scene = Box::new(self.scene()?);
                 Some(Of::Preview { scene, size })
             }
-            Tab::Iso => None,
+            Tab::Iso => self.iso.pictured(),
         }
     }
 
     /// Saves a picture of what is shown.
     pub(super) fn save_picture(&mut self, ctx: &egui::Context) {
-        // One picture of the map waits at a time.
+        // One picture of tiles waits at a time.
         if self.pending_picture.is_some() {
             return;
         }
@@ -56,16 +56,21 @@ impl MapScreen {
         };
         (self.saved, self.saved_picture) = (None, None);
         let time = file_time_now();
-        match (&of, &self.view) {
-            (Of::Map { .. }, Some(view)) => {
+        let tiles = match of {
+            Of::Map { .. } => self.view.as_ref().map(|view| view.wanted(None)),
+            Of::Iso { .. } => Some(self.iso.wanted()),
+            Of::Preview { .. } => None,
+        };
+        match tiles {
+            Some(tiles) => {
                 self.pending_picture = Some(Pending {
                     of,
-                    tiles: view.wanted(None),
+                    tiles,
                     until: Instant::now() + PATIENCE,
                     time,
                 });
             }
-            _ => {
+            None => {
                 let take = self.take_for(ctx, &time, of);
                 self.preview.save_picture(take);
             }
@@ -84,13 +89,11 @@ impl MapScreen {
         let Some(pending) = &self.pending_picture else {
             return;
         };
-        let Of::Map {
-            of, origin, size, ..
-        } = pending.of
-        else {
-            return;
+        let complete = match pending.of {
+            Of::Map { of, .. } => pending.tiles.iter().all(|&k| self.shelf.finished((of, k))),
+            Of::Iso { of, .. } => self.iso.picture_ready(of, &pending.tiles),
+            Of::Preview { .. } => return,
         };
-        let complete = pending.tiles.iter().all(|&k| self.shelf.finished((of, k)));
         let left = self.pictured().as_ref() != Some(&pending.of);
         if !(complete || left || Instant::now() >= pending.until) {
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -99,18 +102,30 @@ impl MapScreen {
         let Some(pending) = self.pending_picture.take() else {
             return;
         };
-        let tiles = pending
-            .tiles
-            .iter()
-            .filter_map(|&k| Some((k, self.shelf.made((of, k))?)))
-            .collect();
-        let take = self.take_for(ctx, &pending.time, pending.of);
-        self.worker.picture(MapPicture {
-            tiles,
-            origin,
-            size,
-            take,
-        });
+        let take = self.take_for(ctx, &pending.time, pending.of.clone());
+        match pending.of {
+            Of::Map {
+                of, origin, size, ..
+            } => {
+                let tiles = pending
+                    .tiles
+                    .iter()
+                    .filter_map(|&k| Some((k, self.shelf.made((of, k))?)))
+                    .collect();
+                self.worker.picture(MapPicture {
+                    tiles,
+                    origin,
+                    size,
+                    take,
+                });
+            }
+            Of::Iso {
+                of, origin, size, ..
+            } => self
+                .iso
+                .save_picture(of, origin, size, &pending.tiles, take),
+            Of::Preview { .. } => {}
+        }
     }
 
     /// Takes over the pictures that have reached their files.

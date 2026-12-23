@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use iso::{IsoCache, Region, RegionBrick};
-use world::{Dimension, RegionPos};
+use world::{BlockState, Dimension, RegionPos};
 
 use crate::{IsoPlane, OpenWorld};
 
@@ -77,7 +77,13 @@ impl IsoBlocks {
     }
 
     /// True when the cell is not air, and `None` when its region cannot be read.
-    fn filled(&mut self, [x, y, z]: [i32; 3]) -> Option<bool> {
+    fn filled(&mut self, cell: [i32; 3]) -> Option<bool> {
+        self.cell(cell).map(|cell| cell != 0)
+    }
+
+    /// What the cell holds: 0 for air or a hidden one, else one more than its place in the
+    /// palette of its region, which is then the one used last.
+    fn cell(&mut self, [x, y, z]: [i32; 3]) -> Option<u16> {
         let at = RegionPos {
             x: x.div_euclid(REGION),
             z: z.div_euclid(REGION),
@@ -88,15 +94,44 @@ impl IsoBlocks {
         let [bx, by, bz] = local.map(|v| (v / BRICK) as usize);
         let [cx, cy, cz] = local.map(|v| (v % BRICK) as usize);
         Some(match region.brick(bx, by, bz) {
-            RegionBrick::Empty | RegionBrick::Hidden => false,
-            RegionBrick::Uniform(cell) => cell != 0,
-            RegionBrick::Stored(cells) => cells[(cy << 6) | (cz << 3) | cx] != 0,
+            RegionBrick::Empty | RegionBrick::Hidden => 0,
+            RegionBrick::Uniform(cell) => cell,
+            RegionBrick::Stored(cells) => cells[(cy << 6) | (cz << 3) | cx],
         })
     }
 
     /// The first block on the ray through (u, v) of `plane`; `None` when there is none or a
     /// region on the way has no file.
     pub fn hit(&mut self, plane: IsoPlane, uv: [f64; 2]) -> Option<IsoHit> {
+        let mut found = None;
+        self.walk(plane, uv, |_, block, point| {
+            found = Some(IsoHit { block, point });
+            false
+        });
+        found
+    }
+
+    /// Gives `take` the states of both layers of each block on the ray through (u, v) of
+    /// `plane`, the nearest first, until it returns false.
+    pub fn along(
+        &mut self,
+        plane: IsoPlane,
+        uv: [f64; 2],
+        mut take: impl FnMut(&BlockState, Option<&BlockState>) -> bool,
+    ) {
+        self.walk(plane, uv, |entry, _, _| {
+            take(&entry.layer0, entry.layer1.as_ref())
+        });
+    }
+
+    /// Follows that ray and shows `visit` each block on it with its place and where the ray
+    /// enters it, until it returns false.
+    fn walk(
+        &mut self,
+        plane: IsoPlane,
+        uv: [f64; 2],
+        mut visit: impl FnMut(&iso::Entry, [i32; 3], [f64; 3]) -> bool,
+    ) {
         self.missing.clear();
         let (low, high) = self.heights;
         // Two points of the ray give its direction.
@@ -120,12 +155,13 @@ impl IsoBlocks {
         // A region without a file has nothing where the world has no land, so the ray goes on;
         // only when nothing is met is the answer unknown.
         while cell[1] >= low {
-            if self.filled(cell) == Some(true) {
-                return Some(IsoHit {
-                    block: cell,
-                    // Just inside, so that its column is that of the block.
-                    point: std::array::from_fn(|a| start[a] + step[a] * (t + 1e-6)),
-                });
+            let held = self.cell(cell).filter(|&c| c != 0);
+            if let Some((held, (_, region))) = held.zip(self.held.last()) {
+                // Just inside, so that its column is that of the block.
+                let point = std::array::from_fn(|a| start[a] + step[a] * (t + 1e-6));
+                if !visit(&region.palette()[usize::from(held) - 1], cell, point) {
+                    return;
+                }
             }
             let a = (0..3)
                 .min_by(|&a, &b| next[a].total_cmp(&next[b]))
@@ -134,7 +170,6 @@ impl IsoBlocks {
             cell[a] += way[a];
             next[a] += apart[a];
         }
-        None
     }
 
     /// The highest block of each column (x, z) that has one and a region file, in the order of

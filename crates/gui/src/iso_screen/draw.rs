@@ -65,6 +65,7 @@ impl IsoScreen {
                 // Tiles of other samples or shading stay: they come back when the switch is
                 // turned again.
                 if old.samples == of.samples && old.flat == of.flat {
+                    self.fresh.clear();
                     self.shelf.rename(old, of);
                     let moved: Vec<_> =
                         self.drafts.iter().filter(|p| p.0 == old).copied().collect();

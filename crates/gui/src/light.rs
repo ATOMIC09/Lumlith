@@ -11,7 +11,7 @@ use crate::{pixels, switch, theme};
 /// Height of the block of controls.
 pub const HEIGHT: f32 = 2.0 * switch::HEIGHT;
 /// Room between the dial and the switches.
-const GAP: f32 = 20.0;
+pub const GAP: f32 = 20.0;
 /// Radius of the sun's dot.
 const DOT: f32 = 4.0;
 /// The lowest sun of the dial, at its rim.
@@ -197,18 +197,22 @@ fn dial(ui: &mut egui::Ui, square: Rect, light: &mut Light) -> bool {
         *light = aimed(*light, at - centre, radius);
     }
 
-    let painter = ui.painter();
-    let line = pixels::width(ppp, 1.0);
+    paint(ui.painter(), centre, radius, dot_offset(*light, radius));
+    held
+}
+
+/// Draws a dial of `radius` with the sun at `sun` from its centre.
+pub fn paint(painter: &egui::Painter, centre: egui::Pos2, radius: f32, sun: Vec2) {
+    let line = pixels::width(painter.ctx().pixels_per_point(), 1.0);
     painter.circle(
         centre,
         radius,
         theme::BACKGROUND,
         Stroke::new(line, theme::BORDER),
     );
-    let sun = centre + dot_offset(*light, radius);
+    let sun = centre + sun;
     painter.line_segment([centre, sun], Stroke::new(line, theme::QUIET));
     painter.circle_filled(sun, DOT, theme::ACCENT);
-    held
 }
 
 #[cfg(test)]
