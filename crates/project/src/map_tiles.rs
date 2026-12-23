@@ -1,7 +1,7 @@
 //! The map as tiles for a view that moves: regions are loaded and painted in short steps, and
 //! the tiles are kept.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 
 use bedrock::tints::BiomeTints;
 use blocks::surface::TintColours;
-use map::{MapLevel, PaletteEntry, RegionCache, RegionColumns, RegionStore, ScanStart, TileKey};
+use map::{
+    LoadedRegion, MapLevel, MapModels, PaletteEntry, RegionCache, RegionColumns, RegionStore,
+    ScanStart, ThinRegion, TileKey,
+};
 use rayon::prelude::*;
 use world::{Dimension, RegionPos, WorldSource};
 
@@ -113,6 +116,16 @@ pub struct TileStats {
     pub paint: Duration,
     /// The longest wait for paints submitted together.
     pub longest_paint: Duration,
+}
+
+impl TileStats {
+    /// Counts `draws` paints that were waited for together.
+    fn note_paint(&mut self, draws: usize, seconds: f64) {
+        let time = Duration::from_secs_f64(seconds);
+        self.painted += draws as u64;
+        self.paint += time;
+        self.longest_paint = self.longest_paint.max(time);
+    }
 }
 
 /// A tile in the cache.
@@ -369,7 +382,8 @@ impl MapTiles<'_> {
     }
 
     /// While set (the height is being dragged) a step scans nothing and paints all that the runs
-    /// and the cache give at once, as drafts where neighbours are missing.
+    /// and the cache give at once, as drafts where neighbours are missing. Zoomed out, with
+    /// [`MapTiles::keep_runs`], it paints from the runs alone and takes one column per pixel.
     pub fn set_dragging(&mut self, dragging: bool) {
         self.dragging = dragging;
     }
@@ -389,6 +403,10 @@ impl MapTiles<'_> {
                 tile: None,
             }
         });
+        // One column per pixel is for the level of the view.
+        if let Some(key) = wanted.first() {
+            self.store.set_thin(key.level.blocks_per_pixel());
+        }
         if self.runs {
             let of = if self.runs_of.is_empty() {
                 wanted
@@ -411,7 +429,17 @@ impl MapTiles<'_> {
         // Regions still on the GPU need no load.
         self.paint_uploaded(wanted, &mut painting)?;
         if self.dragging {
-            self.drag(wanted, &mut painting)?;
+            // Zoomed out, the tiles of the view's level get one column per pixel.
+            let thin = self.runs && self.store.can_thin();
+            let level = wanted.first().map(|k| k.level);
+            if let Some(level) = level.filter(|_| thin) {
+                let (thinned, others): (Vec<TileKey>, Vec<TileKey>) =
+                    wanted.iter().partition(|k| k.level == level);
+                self.drag_thinned(&thinned, &mut painting)?;
+                self.drag(&others, &mut painting)?;
+            } else {
+                self.drag(wanted, &mut painting)?;
+            }
         } else {
             let lacked = self.lacked(wanted);
             if !lacked.is_empty() && !painting.used_up() {
@@ -427,11 +455,12 @@ impl MapTiles<'_> {
         let idle = painting.painted.is_empty() && self.store.stats().scanned == scanned;
         // While dragging, what shows nothing for want of runs does not wait for a rest.
         let starved = self.dragging && !self.undrawn(wanted).is_empty();
-        if self.runs
-            && (idle || starved)
-            && let Some(region) = self.store.next_runs()
-        {
-            self.store.build_runs(region).map_err(other)?;
+        if self.runs && (idle || starved) {
+            if let Some(region) = self.store.next_runs() {
+                self.store.build_runs(region).map_err(other)?;
+            } else if let Some(region) = self.store.next_thin() {
+                self.store.build_thin(region).map_err(other)?;
+            }
         }
         Ok(Step {
             missing: self.lacked(wanted).len(),
@@ -443,6 +472,94 @@ impl MapTiles<'_> {
                 0
             },
         })
+    }
+
+    /// The painting of a step while dragging zoomed out: one column per pixel from the runs, a
+    /// tile at a time as one region at one block per pixel. Only the parts of regions that are
+    /// not final and have runs are written; they count as drawn, never as finished.
+    fn drag_thinned(&mut self, wanted: &[TileKey], painting: &mut Painting) -> Result<(), Error> {
+        let store = &self.store;
+        // A tile is painted again only when it can show something new.
+        let keys: Vec<TileKey> = wanted
+            .iter()
+            .copied()
+            .filter(|k| {
+                self.tiles
+                    .get(k)
+                    .is_some_and(|e| e.undrawn.iter().any(|&r| store.thin_ready(r)))
+            })
+            .collect();
+        for chunk in keys.chunks(PACKED_ALL) {
+            let at: Vec<(i32, i32)> = chunk.iter().map(|k| (k.x, k.z)).collect();
+            let thinned = self.store.thinned(&at).map_err(other)?;
+            let started = Instant::now();
+            let uploaded = self.upload_thinned(&thinned)?;
+            self.stats.upload += started.elapsed();
+            self.stats.uploaded += uploaded.len() as u64;
+            let mut draws = Vec::new();
+            for ((&key, thin), region) in chunk.iter().zip(&thinned).zip(&uploaded) {
+                let Some(entry) = self.tiles.get_mut(&key) else {
+                    continue;
+                };
+                let n = key.level.blocks_per_pixel() as i32;
+                let side = REGION_SIDE / n as usize;
+                let mut parts = Vec::new();
+                for &r in entry.remaining.iter().filter(|r| thin.parts.contains(r)) {
+                    let (x, z) = ((r.x - key.x * n) as usize, (r.z - key.z * n) as usize);
+                    parts.push([x * side, z * side, side, side]);
+                    entry.undrawn.retain(|&u| u != r);
+                    if !painting.painted.contains(&r) {
+                        painting.painted.push(r);
+                    }
+                }
+                let tile = entry
+                    .tile
+                    .get_or_insert_with(|| Arc::new(self.painter.new_tile()));
+                let one = TileKey {
+                    level: MapLevel::ONE,
+                    ..key
+                };
+                draws.push((region, one, tile.clone(), parts));
+            }
+            let list: Vec<_> = draws
+                .iter()
+                .map(|d| (d.0, d.1, &*d.2, d.3.as_slice()))
+                .collect();
+            let seconds = self.painter.paint_parts(&list).map_err(Error::Other)?;
+            self.stats.note_paint(list.len(), seconds);
+        }
+        Ok(())
+    }
+
+    /// Packs and uploads thinned regions, side by side.
+    fn upload_thinned(&self, thinned: &[ThinRegion]) -> Result<Vec<gpu::MapRegion>, Error> {
+        let models = self.store.models();
+        let tinted = self.tinted;
+        let ids = thinned.iter().flat_map(|t| t.biome_ids.iter().copied());
+        let colours = colours_of(models, ids);
+        let default = biome_colours(&models.default_colours());
+        let painter = &self.painter;
+        let none = BTreeMap::new();
+        let uploaded: Result<Vec<_>, String> = thinned
+            .par_iter()
+            .map(|thin| {
+                let of = |id: u16| colours.get(&id).copied().flatten();
+                let tint = tinted.then(|| {
+                    let ids = thin.biome_ids.as_slice();
+                    (gpu::TintInput { ids, colours: &of }, default)
+                });
+                let loaded = LoadedRegion {
+                    columns: &thin.columns,
+                    looks: &thin.looks,
+                    grid: thin.grid.as_ref(),
+                    biome_ids: &none,
+                };
+                let mut scene = gpu::MapScene::new();
+                pack_region(&mut scene, &loaded, tint)?;
+                painter.upload(&scene, MapLevel::ONE)
+            })
+            .collect();
+        uploaded.map_err(Error::Other)
     }
 
     /// The painting of a step while dragging: round after round without scans, until every
@@ -655,25 +772,7 @@ impl MapTiles<'_> {
                 .par_iter()
                 .map(|l| tinted.then(|| map::region_biome_ids(l.columns.region, l.biome_ids)))
                 .collect();
-            // The models are not shared between threads: the colours are looked up first.
-            let distinct: Vec<Vec<u16>> = ids
-                .par_iter()
-                .map(|ids| {
-                    let mut distinct = Vec::new();
-                    let mut seen = vec![false; 1 << 16];
-                    for &id in ids.iter().flatten() {
-                        if !std::mem::replace(&mut seen[usize::from(id)], true) {
-                            distinct.push(id);
-                        }
-                    }
-                    distinct
-                })
-                .collect();
-            let colours: HashMap<u16, Option<gpu::BiomeColours>> = distinct
-                .into_iter()
-                .flatten()
-                .map(|id| (id, models.biome_colours(id).map(|c| biome_colours(&c))))
-                .collect();
+            let colours = colours_of(models, ids.iter().flatten().flatten().copied());
             let default = biome_colours(&models.default_colours());
             let uploaded: Result<Vec<_>, String> = loaded
                 .par_iter()
@@ -788,6 +887,18 @@ impl Painting {
     }
 }
 
+/// The colours of each biome id among `ids`. The models are not shared between threads, so this
+/// is done before the regions are packed side by side.
+fn colours_of(
+    models: &dyn MapModels,
+    ids: impl Iterator<Item = u16>,
+) -> HashMap<u16, Option<gpu::BiomeColours>> {
+    let mut seen = vec![false; 1 << 16];
+    ids.filter(|&id| !std::mem::replace(&mut seen[usize::from(id)], true))
+        .map(|id| (id, models.biome_colours(id).map(|c| biome_colours(&c))))
+        .collect()
+}
+
 /// The regions of a tile that exist.
 fn existing(store: &RegionStore<'_>, key: TileKey) -> Vec<RegionPos> {
     key.regions()
@@ -860,10 +971,7 @@ fn paint(
     }
     let list: Vec<_> = draws.iter().map(|d| (d.0, d.1, &*d.2)).collect();
     let seconds = painter.paint_all(&list).map_err(Error::Other)?;
-    let time = Duration::from_secs_f64(seconds);
-    stats.painted += draws.len() as u64;
-    stats.paint += time;
-    stats.longest_paint = stats.longest_paint.max(time);
+    stats.note_paint(draws.len(), seconds);
     Ok(())
 }
 

@@ -10,12 +10,13 @@ use world::{Dimension, RegionPos, WorldError, WorldSource};
 
 use crate::REGION_BLOCKS;
 use crate::cache::RegionCache;
-use crate::cuts::{CutRuns, CutStore};
+use crate::cuts::{Cut, CutRuns, CutStore};
 use crate::draw::palette_looks;
 use crate::flat::{BATCH, LoadedRegion, read_cached};
 use crate::scan::{MapModels, RegionColumns, ScanStart, ScanStats, regions_of, scan_region};
 use crate::shade::{HeightGrid, region_heights};
 use crate::table::{ClassTable, Look};
+use crate::thin::{self, Thin, ThinCut, ThinRegion};
 
 /// The most regions kept in memory.
 const KEPT: usize = 64;
@@ -94,6 +95,8 @@ pub struct RegionStore<'a> {
     run_wanted: Vec<RegionPos>,
     run_clock: u64,
     stats: StoreStats,
+    /// Runs and columns of one column per pixel, for [`RegionStore::thinned`].
+    thin: Thin,
     /// The thread writing the cache file of the region scanned last, so that nothing waits for
     /// the compression.
     writer: Option<JoinHandle<std::io::Result<u64>>>,
@@ -133,6 +136,7 @@ impl<'a> RegionStore<'a> {
             run_wanted: Vec::new(),
             run_clock: 0,
             stats: StoreStats::default(),
+            thin: Thin::default(),
             writer: None,
         })
     }
@@ -145,6 +149,7 @@ impl<'a> RegionStore<'a> {
         self.held.clear();
         self.heights.clear();
         self.biome_ids.clear();
+        self.thin.cut.clear();
     }
 
     /// Sets the most bytes of runs held, and drops those above it.
@@ -158,6 +163,10 @@ impl<'a> RegionStore<'a> {
         self.run_limit = 0;
         self.runs.clear();
         self.run_wanted.clear();
+        self.thin = Thin {
+            step: self.thin.step,
+            ..Thin::default()
+        };
     }
 
     /// The regions whose runs are wanted now, most urgent first; they are not dropped for
@@ -182,8 +191,13 @@ impl<'a> RegionStore<'a> {
         self.runs.contains_key(&region)
     }
 
-    /// The bytes of the runs held.
+    /// The bytes of the runs held, the thinned ones too.
     pub fn runs_bytes(&self) -> usize {
+        self.full_bytes() + self.thin.runs.values().map(CutRuns::bytes).sum::<usize>()
+    }
+
+    /// The bytes of the runs of whole regions, which the limit is for.
+    fn full_bytes(&self) -> usize {
         self.runs.values().map(|k| k.runs.bytes()).sum()
     }
 
@@ -212,9 +226,10 @@ impl<'a> RegionStore<'a> {
         self.lacking_runs().next()
     }
 
-    /// The number of wanted regions that lack runs and have room for them.
+    /// The number of wanted regions that lack runs and have room for them, the thinned runs of
+    /// those over the limit counted too.
     pub fn runs_lacking(&self) -> usize {
-        self.lacking_runs().count()
+        self.lacking_runs().count() + self.lacking_thin().count()
     }
 
     /// Reads `region` from the world and keeps its runs; false when the region does not exist
@@ -226,13 +241,7 @@ impl<'a> RegionStore<'a> {
         if self.runs.contains_key(&region) {
             return Ok(true);
         }
-        let kept = CutStore::read(
-            self.source,
-            self.dim,
-            (region.x, region.z),
-            &*self.models,
-            &mut self.classes,
-        )?;
+        let kept = self.read_tables(region)?;
         let runs = CutRuns::build(&kept, &mut *self.models, &mut self.classes)?;
         let bytes = runs.bytes();
         self.run_sizes.insert(region, bytes);
@@ -240,6 +249,7 @@ impl<'a> RegionStore<'a> {
             return Ok(false);
         }
         let used = self.run_clock;
+        self.thin.runs.remove(&region);
         self.runs.insert(region, KeptRuns { runs, used });
         Ok(true)
     }
@@ -271,7 +281,7 @@ impl<'a> RegionStore<'a> {
             })
             .collect();
         order.sort_unstable();
-        let mut total = self.runs_bytes();
+        let mut total = self.full_bytes();
         for (_, _, r) in order {
             if total + more <= self.run_limit {
                 break;
@@ -281,6 +291,148 @@ impl<'a> RegionStore<'a> {
             }
         }
         total + more <= self.run_limit
+    }
+
+    fn read_tables(&mut self, region: RegionPos) -> Result<CutStore, WorldError> {
+        CutStore::read(
+            self.source,
+            self.dim,
+            (region.x, region.z),
+            &*self.models,
+            &mut self.classes,
+        )
+    }
+
+    /// Sets the blocks per pixel of the thinned columns to come (a power of two; 1 for none).
+    /// Another number drops what was made for the one before.
+    pub fn set_thin(&mut self, n: usize) {
+        if n != self.thin.step {
+            self.thin = Thin {
+                step: n,
+                ..Thin::default()
+            };
+        }
+    }
+
+    /// True when [`RegionStore::thinned`] can give columns: more than one block per pixel and a
+    /// start that runs can be cut for.
+    pub fn can_thin(&self) -> bool {
+        self.thin.step > 1 && self.cut_height().is_some()
+    }
+
+    /// True when `region` has runs that [`RegionStore::thinned`] can cut.
+    pub fn thin_ready(&self, region: RegionPos) -> bool {
+        self.runs.contains_key(&region) || self.thin.runs.contains_key(&region)
+    }
+
+    /// The wanted regions over the limit of the runs that lack thinned runs, most urgent first;
+    /// none once those of the wanted regions take a quarter of the limit again.
+    fn lacking_thin(&self) -> impl Iterator<Item = RegionPos> + '_ {
+        let used: usize = self
+            .run_wanted
+            .iter()
+            .filter_map(|r| self.thin.runs.get(r))
+            .map(CutRuns::bytes)
+            .sum();
+        let open = self.thin.step > 1 && used < self.run_limit / 4;
+        let room: BTreeSet<RegionPos> = if open {
+            self.lacking_runs().collect()
+        } else {
+            BTreeSet::new()
+        };
+        self.run_wanted
+            .iter()
+            .copied()
+            .filter(move |r| open && !self.thin_ready(*r) && !room.contains(r))
+    }
+
+    /// The wanted region whose thinned runs should be built next, after [`RegionStore::next_runs`].
+    pub fn next_thin(&self) -> Option<RegionPos> {
+        self.lacking_thin().next()
+    }
+
+    /// Reads `region` from the world and keeps its thinned runs; nothing when it does not exist
+    /// or has runs.
+    pub fn build_thin(&mut self, region: RegionPos) -> Result<(), WorldError> {
+        if self.thin.step <= 1 || !self.exists(region) || self.thin_ready(region) {
+            return Ok(());
+        }
+        let kept = self.read_tables(region)?;
+        let runs =
+            CutRuns::build_thinned(&kept, &mut *self.models, &mut self.classes, self.thin.step)?;
+        // Those of regions out of view go first.
+        let held: usize = self.thin.runs.values().map(CutRuns::bytes).sum();
+        if held + runs.bytes() > self.run_limit / 4 {
+            let wanted: BTreeSet<RegionPos> = self.run_wanted.iter().copied().collect();
+            self.thin.runs.retain(|r, _| wanted.contains(r));
+        }
+        self.thin.runs.insert(region, runs);
+        Ok(())
+    }
+
+    /// For each tile position (in tiles of 512 x 512 pixels at the blocks per pixel of
+    /// [`RegionStore::set_thin`]) one column per pixel, cut where the scans start from the runs
+    /// of the regions that have them, put together as one region of columns; none without
+    /// [`RegionStore::can_thin`].
+    pub fn thinned(&mut self, tiles: &[(i32, i32)]) -> Result<Vec<ThinRegion>, WorldError> {
+        let Some(cut) = self.cut_height().filter(|_| self.can_thin()) else {
+            return Ok(Vec::new());
+        };
+        let n = self.thin.step;
+        // The regions that give a column to a tile or to its margin, not cut yet.
+        let needed: BTreeSet<RegionPos> = tiles
+            .iter()
+            .flat_map(|&t| thin::regions_around(t, n))
+            .filter(|r| !self.thin.cut.contains_key(r) && self.thin_ready(*r))
+            .collect();
+        let started = Instant::now();
+        let runs: Vec<(RegionPos, &CutRuns)> = needed
+            .iter()
+            .map(|r| {
+                let full = self.runs.get(r).map(|k| &k.runs);
+                (*r, full.unwrap_or_else(|| &self.thin.runs[r]))
+            })
+            .collect();
+        let cuts: Vec<(RegionPos, Cut)> = runs
+            .par_iter()
+            .map(|&(r, runs)| (r, runs.thinned(n, cut)))
+            .collect();
+        self.stats.cut += cuts.len() as u64;
+        self.stats.cutting += started.elapsed();
+        for (r, cut) in cuts {
+            let started = Instant::now();
+            let looks = palette_looks(
+                &mut self.classes,
+                &mut *self.models,
+                &cut.palette,
+                &mut ScanStats::default(),
+            )?;
+            self.stats.resolve += started.elapsed();
+            let cut = ThinCut::new(cut, looks, n);
+            self.thin.cut.insert(r, cut);
+        }
+        let (held, shaded, tinted) = (&self.thin.cut, self.shaded, self.tinted);
+        let started = Instant::now();
+        let joined = tiles
+            .par_iter()
+            .map(|&t| thin::join(t, n, held, shaded, tinted))
+            .collect();
+        self.stats.cutting += started.elapsed();
+        Ok(joined)
+    }
+
+    /// The models the store draws with.
+    pub fn models(&self) -> &dyn MapModels {
+        &*self.models
+    }
+
+    /// The height the runs are cut at for the start; `None` for a start they do not cover.
+    fn cut_height(&self) -> Option<i32> {
+        match self.start {
+            ScanStart::Top => Some(i32::MAX),
+            ScanStart::Cut(y) => Some(y),
+            ScanStart::UnderRoof => None,
+        }
     }
 
     /// True when the dimension has chunks in `region`.
@@ -314,11 +466,7 @@ impl<'a> RegionStore<'a> {
         if let Some(held) = self.held.get(&region) {
             return Some(Arc::clone(&held.columns));
         }
-        let cut = match self.start {
-            ScanStart::Top => Some(i32::MAX),
-            ScanStart::Cut(y) => Some(y),
-            ScanStart::UnderRoof => None,
-        };
+        let cut = self.cut_height();
         if let Some((cut, kept)) = cut.zip(self.runs.get(&region)) {
             return Some(Arc::new(kept.runs.columns(cut)));
         }
@@ -385,11 +533,7 @@ impl<'a> RegionStore<'a> {
         }
 
         // Runs first; they do not cover a start under a roof.
-        let cut = match self.start {
-            ScanStart::Top => Some(i32::MAX),
-            ScanStart::Cut(y) => Some(y),
-            ScanStart::UnderRoof => None,
-        };
+        let cut = self.cut_height();
         let mut new = Vec::new();
         if let Some(cut) = cut {
             let started = Instant::now();

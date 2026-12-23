@@ -14,7 +14,7 @@ use crate::scan::{
 };
 use crate::store::{REGION_CHUNKS, Store};
 use crate::table::{Class, ClassTable, KeyBuild, ModelInfo, unpack};
-use crate::{MAX_LAYERS, REGION_BLOCKS, REGION_COLUMNS};
+use crate::{MAX_LAYERS, REGION_BLOCKS};
 
 /// The chunk tables and biomes of a region, as the scan reads them.
 pub struct CutStore {
@@ -119,9 +119,11 @@ struct Row {
     missing: Vec<bool>,
 }
 
-/// The columns of a region as runs of equal cells from the top down, air left out.
+/// The columns of a region as runs of equal cells from the top down, air left out. Thinned runs
+/// hold only one column of each square of `step` x `step`, the one near its middle.
 pub struct CutRuns {
     region: RegionPos,
+    step: usize,
     /// All cell keys of the region, in the order of a scanned palette.
     palette: Vec<PaletteEntry>,
     rules: Vec<Rule>,
@@ -134,14 +136,24 @@ pub struct CutRuns {
     missing: Vec<bool>,
 }
 
-/// The cells of the row of columns `z` of a region.
-fn read_row(kept: &CutStore, view: &View<'_>, z: usize) -> Result<Row, WorldError> {
+/// Columns cut at a height, in rows: what a region's columns are made of.
+#[derive(Default)]
+pub(crate) struct Cut {
+    pub(crate) palette: Vec<PaletteEntry>,
+    pub(crate) counts: Vec<u8>,
+    pub(crate) missing: Vec<bool>,
+    pub(crate) layers: Vec<Layer>,
+    pub(crate) biomes: Vec<u16>,
+}
+
+/// The cells of the row of columns `z` of a region, every `step`th column of it.
+fn read_row(kept: &CutStore, view: &View<'_>, z: usize, step: usize) -> Result<Row, WorldError> {
     let store = &kept.store;
     let side = REGION_BLOCKS as i32;
     let (ox, wz) = (kept.region.0 * side, kept.region.1 * side + z as i32);
     let mut row = Row::default();
     let mut index: HashMap<Keys, u32> = HashMap::new();
-    for lx in 0..REGION_BLOCKS {
+    for lx in (step / 2..REGION_BLOCKS).step_by(step) {
         let x = ox + lx as i32;
         let (first_run, first_biome) = (row.runs.len(), row.biomes.len());
         row.missing.push(!store.has_chunk(x, wz));
@@ -214,11 +226,24 @@ impl CutRuns {
         models: &mut dyn MapModels,
         classes: &mut ClassTable,
     ) -> Result<CutRuns, WorldError> {
+        CutRuns::build_thinned(kept, models, classes, 1)
+    }
+
+    /// Like [`CutRuns::build`], for one column of each square of `step` x `step` only (`step` a
+    /// power of two): about 1 / `step` squared of the memory, and no other column is walked.
+    pub fn build_thinned(
+        kept: &CutStore,
+        models: &mut dyn MapModels,
+        classes: &mut ClassTable,
+        step: usize,
+    ) -> Result<CutRuns, WorldError> {
+        assert!(step.is_power_of_two() && step <= REGION_BLOCKS);
+        let side = REGION_BLOCKS / step;
         let rows: Vec<Row> = {
             let view = View::new(&kept.store, classes, models.rules());
-            (0..REGION_BLOCKS)
+            (0..side)
                 .into_par_iter()
-                .map(|z| read_row(kept, &view, z))
+                .map(|z| read_row(kept, &view, step / 2 + z * step, step))
                 .collect::<Result<_, _>>()?
         };
 
@@ -265,10 +290,10 @@ impl CutRuns {
         let mut of_cell: HashMap<Keys, u16> = HashMap::new();
         let total: usize = rows.iter().map(|r| r.runs.len()).sum();
         let mut runs = Vec::with_capacity(total);
-        let mut starts = Vec::with_capacity(REGION_COLUMNS + 1);
+        let mut starts = Vec::with_capacity(side * side + 1);
         let mut biomes = Vec::new();
-        let mut biome_starts = Vec::with_capacity(REGION_COLUMNS + 1);
-        let mut missing = Vec::with_capacity(REGION_COLUMNS);
+        let mut biome_starts = Vec::with_capacity(side * side + 1);
+        let mut missing = Vec::with_capacity(side * side);
         let (mut run_at, mut biome_at) = (0u32, 0u32);
         for row in rows {
             let mut local = Vec::with_capacity(row.keys.len());
@@ -311,6 +336,7 @@ impl CutRuns {
                 x: kept.region.0,
                 z: kept.region.1,
             },
+            step,
             palette: entries.into_iter().map(|e| e.0).collect(),
             rules,
             cells,
@@ -421,23 +447,48 @@ impl CutRuns {
     }
 
     /// The columns cut at block y `cut`, as [`crate::scan_region`] gives them (without
-    /// statistics).
+    /// statistics). Not for thinned runs.
     pub fn columns(&self, cut: i32) -> RegionColumns {
-        /// What one row of columns gives.
-        #[derive(Default)]
-        struct Found {
-            counts: Vec<u8>,
-            layers: Vec<Layer>,
-            biomes: Vec<u16>,
+        assert_eq!(self.step, 1, "thinned runs have not every column");
+        let cut = self.cut(cut, REGION_BLOCKS, |x, z| z * REGION_BLOCKS + x);
+        RegionColumns::from_parts(
+            self.region,
+            cut.palette,
+            cut.counts,
+            cut.missing,
+            cut.layers,
+            cut.biomes,
+            ScanStats::default(),
+        )
+        .expect("the parts fit")
+    }
+
+    /// The column near the middle of each square of `n` x `n` columns, cut at block y `cut`:
+    /// 512 / `n` rows of as many. `n` must be the step of thinned runs.
+    pub(crate) fn thinned(&self, n: usize, cut: i32) -> Cut {
+        assert!(self.step == 1 || self.step == n);
+        let side = REGION_BLOCKS / n;
+        if self.step == n {
+            self.cut(cut, side, |x, z| z * side + x)
+        } else {
+            self.cut(cut, side, |x, z| {
+                (n / 2 + z * n) * REGION_BLOCKS + n / 2 + x * n
+            })
         }
-        let rows: Vec<Found> = (0..REGION_BLOCKS)
+    }
+
+    /// Cuts `side` rows of `side` columns; `index` gives the column held for each.
+    fn cut(&self, cut: i32, side: usize, index: impl Fn(usize, usize) -> usize + Sync) -> Cut {
+        let rows: Vec<Cut> = (0..side)
             .into_par_iter()
             .map(|z| {
-                let mut found = Found::default();
-                for i in z * REGION_BLOCKS..(z + 1) * REGION_BLOCKS {
+                let mut found = Cut::default();
+                for x in 0..side {
+                    let i = index(x, z);
                     let before = found.layers.len();
                     let top = self.column(i, cut, &mut found.layers);
                     found.counts.push((found.layers.len() - before) as u8);
+                    found.missing.push(self.missing[i]);
                     let biomes = &self.biomes
                         [self.biome_starts[i] as usize..self.biome_starts[i + 1] as usize];
                     let id = top.and_then(|y| {
@@ -456,34 +507,27 @@ impl CutRuns {
             used[l.palette as usize] = true;
         }
         let mut new = vec![0u32; self.palette.len()];
-        let mut palette = Vec::new();
+        let mut out = Cut::default();
         for (i, entry) in self.palette.iter().enumerate() {
             if used[i] {
-                new[i] = palette.len() as u32;
-                palette.push(entry.clone());
+                new[i] = out.palette.len() as u32;
+                out.palette.push(entry.clone());
             }
         }
-        let total = rows.iter().map(|r| r.layers.len()).sum();
-        let mut counts = Vec::with_capacity(REGION_COLUMNS);
-        let mut layers = Vec::with_capacity(total);
-        let mut biomes = Vec::with_capacity(REGION_COLUMNS);
+        out.layers
+            .reserve_exact(rows.iter().map(|r| r.layers.len()).sum());
+        out.counts.reserve_exact(side * side);
+        out.missing.reserve_exact(side * side);
+        out.biomes.reserve_exact(side * side);
         for row in rows {
-            counts.extend(row.counts);
-            biomes.extend(row.biomes);
-            layers.extend(row.layers.into_iter().map(|l| Layer {
+            out.counts.extend(row.counts);
+            out.missing.extend(row.missing);
+            out.biomes.extend(row.biomes);
+            out.layers.extend(row.layers.into_iter().map(|l| Layer {
                 palette: new[l.palette as usize],
                 y: l.y,
             }));
         }
-        RegionColumns::from_parts(
-            self.region,
-            palette,
-            counts,
-            self.missing.clone(),
-            layers,
-            biomes,
-            ScanStats::default(),
-        )
-        .expect("the parts fit")
+        out
     }
 }
