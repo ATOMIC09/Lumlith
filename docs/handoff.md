@@ -124,10 +124,13 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**State (2026-12-23, late): I1 to I5 are being built, one report at the end (decisions 212 and 214). The go is given.** M6 and M7 are accepted.
+**State (2026-12-23, 23:30): I1 to I5 are done, in `main`, release built (decision 218); the user has the report. J1 (lane C) and K1 (lane D) are being built (decisions 215 to 217); their go is given.** M6 and M7 are accepted. When J1 and K1 come back: review, join, all tests, `main`, release, one report. Then J2 (filter, to be designed from what J1 leaves), J3.
 
-1. **I5 comes from the user's remark about signs in SmallNickBigTown** (five screenshots beside the game): text wider than a sign was cut off, the game goes on in the next line. The exact rule is decision 214. It is built first, in lane A.
-2. The prompts are in the main folder, git-ignored: `out/prompts/i5.md`, then `out/prompts/i1-i2.md` (lane A) and `out/prompts/i3-i4.md` (lane B). If the coders are gone, look at the branches for what is committed and hand the rest to new `coder` agents.
+Asked and not answered yet: which icon (`out/icon/ideas.png`: a ray on a block, b chunk with one lit block, c land; proposed: b), and whether pictures of the town may be in the public readme (no readable sign text). The rule allows only renders in git, so the icon is to be drawn by code.
+
+Lesson of the join: caches of a lane's own `out/` hold regions of that lane's code under the same format number; move them away before `map-check` on the joined state.
+
+Found and left: dragon heads (and other mob heads without a rule) worn by armor stands are not drawn, in no view; with armor trims and items in hands they are the next small list.
 
 For the user to check after the build: the hanging signs at 211, 71, 70 (ten `=` in a line: 60 pixels, taken as fitting) and 223, 84, 301 (a Thai line of 60.5).
 
@@ -155,6 +158,8 @@ What to know of H1 to H6:
 
 **Open fault: the window froze three times** (2026-12-23, 21:40 to 21:41), each time soon after a start, when the camera was moved in the preview of a box of about 512 x 512 in the town. The cause is not known. The next try did not freeze, so the user went on ("If the freeze happened again I will tell you").
 - Not the cause, as far as checked: map files being rebuilt (none was written in the last freeze), the shaders and `gpu` (unchanged since the second trial). Scripted runs with the same moves do not freeze, but they run without screen sync and without holding the real pointer; they need the step `visible`, or a hidden window gives 8 frames a second.
+- Also ruled out, with numbers (2026-12-23, late): the driver making the shaders anew on the first run of every new build (1.5 to 3.5 s once, but the window answers within 0.24 s meanwhile, also with all cores busy; the stalls of 1 to 1.5 s at the end of a run are the window closing); long steps on the card (at most 62 ms for the same box, with 12,113 or 60,202 lamps). `out/check/freeze/gaps.py <exe> <world> <script> <cache>` lists when a window does not answer.
+- A clue in the user's screenshot: the line "About ... s to render" is missing, so the worker had not finished `Preview::measure`; look at what the worker and the window share there.
 - When it comes back: `python out/check/freeze/listen.py <folder of the exe and its .pdb> <out folder> ChunkRay <seconds>` waits for a frozen window without touching it and writes the call stacks of all threads twice (`stacks.py <pid> <folder>` does it at once). Git-ignored, main folder, tested on a fake frozen window. Ask the user to leave the window frozen for 15 s.
 
 Known and small, not mended:
