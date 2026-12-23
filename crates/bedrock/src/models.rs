@@ -34,6 +34,7 @@ mod openwork;
 mod sculk;
 mod shelf;
 mod signs;
+mod small;
 mod spawner;
 mod stonecutter;
 mod straw_bed;
@@ -373,12 +374,14 @@ pub fn build_in(
 ) -> Built {
     let mut built = build_plain(resolve, state, ctx);
     // A state that gives light makes all parts of its real model emit (a fallback never does).
-    // Campfires and beacons are left alone: only some of their parts give light, and they set
-    // those themselves.
+    // Campfires, beacons, lanterns and candle cakes are left alone: only some of their parts give
+    // light, and they set those themselves.
     let level = crate::light::light_level(state);
     if level > 0
         && !built.model.fallback
         && !matches!(built.family, Family::Campfire | Family::Beacon)
+        && !small::is_lantern(short_name(&state.name))
+        && !short_name(&state.name).ends_with("candle_cake")
     {
         for part in &mut built.model.parts {
             part.material.emission = f32::from(level);
@@ -436,6 +439,9 @@ fn build_plain(
         }
         Family::Special if openwork::handles(name) => {
             shaped(family, openwork::model(resolve, name, state))
+        }
+        Family::Special if small::handles(name) => {
+            shaped(family, small::model(resolve, name, state))
         }
         Family::Slab => match upgrade_slab(state) {
             Some(slab) => shaped(family, slab_model(resolve, &slab)),
@@ -1040,10 +1046,11 @@ pub fn upgrade_slab(state: &BlockState) -> Option<BlockState> {
             }
             ("stone_slab_type_3", old_slab_name(name, kind))
         }
-        "stone_block_slab4" => {
+        "stone_block_slab4" | "double_stone_block_slab4" => {
             let kind = str_property(state, "stone_slab_type_4")?;
             let (_, new) = OLD_SLAB4_TYPES.iter().find(|(k, _)| *k == kind)?;
-            ("stone_slab_type_4", format!("minecraft:{new}"))
+            let material = new.trim_end_matches("_slab");
+            ("stone_slab_type_4", old_slab_name(name, material))
         }
         _ => return Some(state.clone()),
     };
@@ -4906,7 +4913,7 @@ mod tests {
         assert_eq!(max_of(part(&b)), [16.0, 15.0, 16.0]);
         assert_eq!(part(&b).material.opacity, Opacity::Opaque);
         // Other special blocks are still fallback.
-        assert!(build(&st("lantern", vec![]), entry(IMAGES)).model.fallback);
+        assert!(build(&st("conduit", vec![]), entry(IMAGES)).model.fallback);
     }
 
     #[test]
@@ -4918,7 +4925,7 @@ mod tests {
         };
         let pairs = vec![
             pair("stone", "water", 10),
-            pair("water", "lantern", 4),
+            pair("water", "conduit", 4),
             pair("water", "water", 2),
         ];
         let rows = pair_rows_with(&|_| Ok(entry(IMAGES)), &pairs);
@@ -4940,7 +4947,7 @@ mod tests {
             pairs_table_text(&rows),
             "layer0\tlayer1\tcells\tkind\n\
              minecraft:stone\tminecraft:water\t10\tmodel\n\
-             minecraft:water\tminecraft:lantern\t4\tfallback\n\
+             minecraft:water\tminecraft:conduit\t4\tfallback\n\
              minecraft:water\tminecraft:water\t2\tmodel\n"
         );
         assert_eq!(rows, pair_rows_with(&|_| Ok(entry(IMAGES)), &pairs));

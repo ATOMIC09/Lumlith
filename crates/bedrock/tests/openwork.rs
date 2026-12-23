@@ -94,7 +94,15 @@ fn old_slab_types_lead_to_blocks_of_the_game() {
         "granite",
         "polished_granite",
     ];
-    for (n, kinds) in [("2", second), ("3", third)] {
+    let fourth = [
+        "mossy_stone_brick",
+        "stone",
+        "smooth_quartz",
+        "cut_sandstone",
+        "cut_red_sandstone",
+    ];
+    let lists = [("2", &second[..]), ("3", &third[..]), ("4", &fourth[..])];
+    for (n, kinds) in lists {
         for prefix in ["", "double_"] {
             for kind in kinds {
                 let old = BlockState::new(

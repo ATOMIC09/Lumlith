@@ -218,7 +218,14 @@ fn cake(entry: &ResolvedBlock, name: &str, state: &BlockState) -> Option<Model> 
         Material::plain(Opacity::Opaque),
     )];
     if let Some(colour) = name.strip_suffix("_cake").filter(|_| name != "cake") {
-        parts.extend(candle(colour, bool_property(state, "lit"), [8.0, 8.0, 8.0]));
+        let lit = bool_property(state, "lit");
+        let mut wax = candle(colour, lit, [8.0, 8.0, 8.0], 6.0);
+        // Only the candle gives light, not the cake under it.
+        let level = f32::from(crate::light::light_level(state));
+        for part in &mut wax {
+            part.material.emission = level;
+        }
+        parts.extend(wax);
     }
     Some(parts_model(parts))
 }
@@ -275,10 +282,60 @@ fn dried_ghast(entry: &ResolvedBlock, state: &BlockState) -> Option<Model> {
     if images.iter().any(Option::is_none) {
         return None;
     }
-    let part = floor_box([3.0, 3.0], [13.0, 10.0, 13.0], |side| {
+    let mut parts = vec![floor_box([3.0, 3.0], [13.0, 10.0, 13.0], |side| {
         Some((images[side.index()].clone()?, [0.0, 0.0, 10.0, 10.0]))
-    });
-    facing_model(vec![part], state)
+    })];
+    parts.extend(tentacles(variant));
+    facing_model(parts, state)
+}
+
+/// The six flat legs of a dried ghast that looks north: two behind it and two on each side. Their
+/// image is 32 texels wide and holds the unwraps of boxes 2 x 1 x 3 at the left, one every 4 rows,
+/// and of boxes 3 x 1 x 2 beside them, one every 3 rows.
+fn tentacles(variant: usize) -> Vec<Part> {
+    let image = format!(
+        "textures/blocks/dried_ghast_state_{}_tentacles",
+        variant + 1
+    );
+    // A part of the image in texels as `uv`.
+    let half = |r: [f32; 4]| r.map(|v| v / 2.0);
+    let leg = |min: [f32; 2], max: [f32; 2], rects: [[f32; 4]; 6]| {
+        let mut part = floor_box(min, [max[0], 1.0, max[1]], |side| {
+            Some((image.clone(), half(rects[side.index()])))
+        });
+        part.material.opacity = Opacity::Opaque;
+        part
+    };
+    let back = |x: f32, v: f32| {
+        let rects = Face::ALL.map(|side| match side {
+            Face::Up => [3.0, v, 5.0, v + 3.0],
+            Face::Down => [5.0, v, 7.0, v + 3.0],
+            Face::West => [0.0, v + 3.0, 3.0, v + 4.0],
+            Face::North => [3.0, v + 3.0, 5.0, v + 4.0],
+            Face::East => [5.0, v + 3.0, 8.0, v + 4.0],
+            Face::South => [8.0, v + 3.0, 10.0, v + 4.0],
+        });
+        leg([x, 13.0], [x + 2.0, 16.0], rects)
+    };
+    let beside = |x: f32, z: f32, v: f32| {
+        let rects = Face::ALL.map(|side| match side {
+            Face::Up => [12.0, v, 15.0, v + 2.0],
+            Face::Down => [15.0, v, 18.0, v + 2.0],
+            Face::West => [10.0, v + 2.0, 12.0, v + 3.0],
+            Face::North => [12.0, v + 2.0, 15.0, v + 3.0],
+            Face::East => [15.0, v + 2.0, 17.0, v + 3.0],
+            Face::South => [17.0, v + 2.0, 20.0, v + 3.0],
+        });
+        leg([x, z], [x + 3.0, z + 2.0], rects)
+    };
+    vec![
+        back(5.0, 0.0),
+        back(9.0, 4.0),
+        beside(13.0, 5.0, 0.0),
+        beside(13.0, 9.0, 3.0),
+        beside(0.0, 5.0, 6.0),
+        beside(0.0, 9.0, 9.0),
+    ]
 }
 
 #[cfg(test)]
@@ -407,6 +464,11 @@ mod tests {
             assert_eq!(model.parts.len(), 4);
             assert_eq!(bounds(&model.parts[1]), ([7.0, 8.0, 7.0], [9.0, 14.0, 9.0]));
             assert_eq!(image_of(&model.parts[1], Face::North), image);
+            let level = if lit { 3.0 } else { 0.0 };
+            assert_eq!(model.parts[0].material.emission, 0.0);
+            for part in &model.parts[1..] {
+                assert_eq!(part.material.emission, level);
+            }
             assert_eq!(bounds(&model.parts[2]).1[1], 15.0);
         }
     }
@@ -450,6 +512,23 @@ mod tests {
             let part = &model.parts[0];
             assert_eq!(bounds(part), ([3.0, 0.0, 3.0], [13.0, 10.0, 13.0]));
             assert_eq!(image_of(part, front), "dried_ghast_south_3");
+            // Six legs on the ground, none in front.
+            assert_eq!(model.parts.len(), 7);
+            let (axis, edge) = match front {
+                Face::North => (2, 0.0),
+                Face::South => (2, 16.0),
+                Face::West => (0, 0.0),
+                _ => (0, 16.0),
+            };
+            for leg in &model.parts[1..] {
+                let (min, max) = bounds(leg);
+                assert_eq!((min[1], max[1]), (0.0, 1.0));
+                assert!(min[axis] != edge && max[axis] != edge, "{direction}");
+                assert_eq!(
+                    image_of(leg, Face::Up),
+                    "textures/blocks/dried_ghast_state_4_tentacles"
+                );
+            }
         }
     }
 }

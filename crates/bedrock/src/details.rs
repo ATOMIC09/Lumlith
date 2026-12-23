@@ -6,6 +6,7 @@ mod banner;
 pub(crate) mod chest;
 mod geometry;
 mod items;
+mod pot;
 mod stand;
 
 pub use items::{ItemPicture, item_picture};
@@ -72,8 +73,8 @@ pub struct Details {
     pub list: Vec<Detail>,
     /// The generated images by the key their faces name; equal images are stored once.
     pub images: BTreeMap<String, RgbaImage>,
-    /// What was left out: items of frames and shelves for want of a picture (by name), and what
-    /// of armor stands is not drawn.
+    /// What was left out: items of frames and shelves for want of a picture and plants of flower
+    /// pots without a rule (by name), and what of armor stands is not drawn.
     pub missing: BTreeMap<String, usize>,
     keys: HashMap<ImageContent, String>,
 }
@@ -301,6 +302,15 @@ pub fn block_details<'a>(
                 &mut images,
                 &mut details,
             ),
+            BlockEntityKind::FlowerPot { plant: Some(plant) }
+                if states.iter().any(|s| short_name(s) == "flower_pot") =>
+            {
+                let detail = pot::plant(pos, plant, sources);
+                if detail.is_none() {
+                    *details.missing.entry(plant.name.clone()).or_default() += 1;
+                }
+                detail
+            }
             BlockEntityKind::Shelf { items } => {
                 items::shelf(pos, items, states, sources, &mut images, &mut details)
             }

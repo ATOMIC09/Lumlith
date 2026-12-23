@@ -95,6 +95,8 @@ fn light_table_names_with_real_models_emit() {
     }
     states.push(state("white_candle", &candle));
     states.push(state("candle", &candle));
+    states.push(state("red_candle_cake", &lit));
+    states.push(state("waxed_copper_lantern", &[]));
     states.push(state("sea_pickle", &pickle));
     states.push(state(
         "glow_lichen",
@@ -112,8 +114,10 @@ fn light_table_names_with_real_models_emit() {
         } else {
             assert!(!model.parts.is_empty(), "{}", s.name);
             // Of a campfire only the bed and the flames give light, not the logs; of a beacon
-            // only the core.
-            let partly = s.name.ends_with("campfire") || s.name.ends_with("beacon");
+            // only the core; of a lantern not the chain, of a candle cake not the cake.
+            let partly = ["campfire", "beacon", "lantern", "candle_cake"]
+                .iter()
+                .any(|n| s.name.ends_with(n) && s.name != "sea_lantern");
             assert!(model.parts.iter().any(|p| p.material.emission > 0.0));
             for p in &model.parts {
                 if !(partly && p.material.emission == 0.0) {

@@ -49,6 +49,10 @@ pub fn light_level(state: &BlockState) -> u8 {
         }
         _ => {}
     }
+    // The one candle on a cake.
+    if name.ends_with("candle_cake") {
+        return if bool_of(state, "lit") { 3 } else { 0 };
+    }
     if name.ends_with("candle") {
         // One to four candles in a cell, 3 each.
         let candles = int_of(state, "candles").unwrap_or(0).clamp(0, 3) as u8 + 1;
@@ -60,6 +64,9 @@ pub fn light_level(state: &BlockState) -> u8 {
     }
     if name.starts_with("cave_vines") {
         return if name.contains("with_berries") { 14 } else { 0 };
+    }
+    if name.ends_with("copper_lantern") {
+        return 15;
     }
     match name {
         "glowstone"
@@ -170,6 +177,9 @@ mod tests {
         };
         assert_eq!(light_level(&candles(0)), 3);
         assert_eq!(light_level(&candles(3)), 12);
+        assert_eq!(light_level(&lit("red_candle_cake")), 3);
+        assert_eq!(light_level(&st("candle_cake", vec![])), 0);
+        assert_eq!(light_level(&st("waxed_copper_lantern", vec![])), 15);
         let camp = |out| st("campfire", vec![("extinguished", PropValue::Bool(out))]);
         assert_eq!(light_level(&camp(false)), 15);
         assert_eq!(light_level(&camp(true)), 0);
