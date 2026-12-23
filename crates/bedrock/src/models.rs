@@ -2087,6 +2087,59 @@ fn stick_part(image: &str, min: [f32; 3], max: [f32; 3], with_bottom: bool) -> P
     Part::boxed(min, max, faces, Material::plain(Opacity::Cutout))
 }
 
+/// The ring of red pixels around the head of a lit redstone torch whose stick is `min` to `max`;
+/// empty for any other image. Each side of the stick goes on as a sheet in its own plane with
+/// what the image shows left, right and above of it. Each piece is a flat box with one face, so
+/// that it can be turned or leaned like the stick before [`as_quads`] makes it a quad.
+fn red_ring(image: &str, min: [f32; 3], max: [f32; 3]) -> Vec<Part> {
+    if image != TORCH_ON {
+        return Vec::new();
+    }
+    let sides = [Face::North, Face::South, Face::West, Face::East];
+    // The image rectangles beside the head (two columns) and above it.
+    let pieces = [
+        [6.0, 5.0, 7.0, 9.0],
+        [9.0, 5.0, 10.0, 9.0],
+        [7.0, 5.0, 9.0, 6.0],
+    ];
+    sides
+        .into_iter()
+        .flat_map(|side| pieces.map(|uv| (side, uv)))
+        .map(|(side, uv)| {
+            // The axis the image columns run along, whether they run upwards on it, and the
+            // plane of the side on the other axis.
+            let (along, forward, across, plane) = match side {
+                Face::North => (0, false, 2, min[2]),
+                Face::South => (0, true, 2, max[2]),
+                Face::West => (2, true, 0, min[0]),
+                _ => (2, false, 0, max[0]),
+            };
+            let (mut low, mut high) = (min, max);
+            (low[across], high[across]) = (plane, plane);
+            // Column 7 and row 6 are the stick's first column and its top.
+            (low[along], high[along]) = if forward {
+                (min[along] + uv[0] - 7.0, min[along] + uv[2] - 7.0)
+            } else {
+                (max[along] - uv[2] + 7.0, max[along] - uv[0] + 7.0)
+            };
+            (low[1], high[1]) = (max[1] - (uv[3] - 6.0), max[1] - (uv[1] - 6.0));
+            let mut face = ModelFace::new(image);
+            face.uv = uv;
+            let mut faces: [Option<ModelFace>; 6] = Default::default();
+            faces[side.index()] = Some(face);
+            Part::boxed(low, high, faces, Material::plain(Opacity::Cutout))
+        })
+        .collect()
+}
+
+/// The faces of boxes as quads, turned by `angle` about `axis` through `pivot`.
+fn as_quads(boxes: &[Part], pivot: [f32; 3], axis: [f32; 3], angle: f32) -> Vec<Part> {
+    boxes
+        .iter()
+        .flat_map(|b| tilted_box(b, pivot, axis, angle))
+        .collect()
+}
+
 /// The model of a torch state: a 2 x 10 x 2 stick upright on the floor, or leaning 22.5 degrees
 /// away from its wall side with the middle of its bottom end on the wall at about y 3.1. Every face
 /// shows the part of the torch image where the torch is drawn.
@@ -2100,7 +2153,10 @@ fn torch_model(
     let side = torch_side(state);
     if side == Face::Down {
         let (min, max) = against(side, [0.0, 10.0], [7.0, 9.0], [7.0, 9.0]);
-        return Some(parts_model(vec![stick_part(&image, min, max, true)]));
+        let mut parts = vec![stick_part(&image, min, max, true)];
+        let ring = red_ring(&image, min, max);
+        parts.extend(as_quads(&ring, [8.0; 3], [0.0, 1.0, 0.0], 0.0));
+        return Some(parts_model(parts));
     }
     let (min, max) = against(side, [0.0, 2.0], [7.0, 9.0], [3.5, 13.5]);
     let stick = stick_part(&image, min, max, true);
@@ -2112,6 +2168,7 @@ fn torch_model(
         _ => ([0.0, 3.5, 8.0], [0.0, 0.0, 1.0], -TORCH_LEAN),
     };
     let mut parts = tilted_box(&stick, pivot, axis, angle);
+    parts.extend(as_quads(&red_ring(&image, min, max), pivot, axis, angle));
     // Push the stick into the wall until the middle of its bottom end, half its width times the
     // cosine of the lean out, is on the wall. A ray only meets what is inside the torch's own
     // cell, so the part in the wall is cut off at the wall plane.
@@ -4074,9 +4131,13 @@ fn redstone_gate_model(
         },
         Material::plain(Opacity::Opaque),
     );
-    let torch = |lit: bool, x: [f32; 2], z: [f32; 2], top: f32| {
+    // The rings of the lit torches, added after everything else.
+    let mut rings = Vec::new();
+    let mut torch = |lit: bool, x: [f32; 2], z: [f32; 2], top: f32| {
         let image = if lit { TORCH_ON } else { TORCH_OFF };
-        stick_part(image, [x[0], 2.0, z[0]], [x[1], top, z[1]], false)
+        let (min, max) = ([x[0], 2.0, z[0]], [x[1], top, z[1]]);
+        rings.extend(red_ring(image, min, max));
+        stick_part(image, min, max, false)
     };
     let mut parts = vec![slab];
     if comparator {
@@ -4102,7 +4163,12 @@ fn redstone_gate_model(
         }
     }
     let turn = front_turn(gate_output(state))?;
-    Some(turn_model(parts_model(parts), &turn))
+    let mut model = turn_model(parts_model(parts), &turn);
+    let rings = turn_model(parts_model(rings), &turn).parts;
+    model
+        .parts
+        .extend(as_quads(&rings, [8.0; 3], [0.0, 1.0, 0.0], 0.0));
+    Some(model)
 }
 
 // ---- Beds, chests and signs: boxes cut from the game's entity images ----
@@ -8616,17 +8682,49 @@ mod redstone_tests {
         build_in(&resolver, state, ctx)
     }
 
-    /// The box parts as (min, max, faces).
+    /// The box parts as (min, max, faces); the quads of a lit torch's ring are left out.
     #[allow(clippy::type_complexity)]
     fn boxes(b: &Built) -> Vec<([f32; 3], [f32; 3], &[Option<ModelFace>; 6])> {
         b.model
             .parts
             .iter()
-            .map(|p| match &p.shape {
-                Shape::Box { min, max, faces } => (*min, *max, faces),
-                Shape::Quad { .. } | Shape::Liquid { .. } => panic!("quad"),
+            .filter_map(|p| match &p.shape {
+                Shape::Box { min, max, faces } => Some((*min, *max, faces)),
+                Shape::Quad { .. } => None,
+                Shape::Liquid { .. } => panic!("liquid"),
             })
             .collect()
+    }
+
+    /// The lowest and highest corner of every quad.
+    fn quad_bounds(b: &Built) -> Vec<([f32; 3], [f32; 3])> {
+        b.model
+            .parts
+            .iter()
+            .filter_map(|p| match &p.shape {
+                Shape::Quad { corners, .. } => Some((
+                    std::array::from_fn(|k| corners.iter().map(|c| c[k]).fold(16.0, f32::min)),
+                    std::array::from_fn(|k| corners.iter().map(|c| c[k]).fold(0.0, f32::max)),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_lit_redstone_torches_have_a_ring() {
+        // A lit repeater: two torches, each with three pieces on four sides.
+        let lit = repeater("powered_repeater", "south", 0);
+        let ring = quad_bounds(&lit);
+        assert_eq!(ring.len(), 24);
+        // The north side of the fixed torch (stick x 7 to 9, y 2 to 7, z 2 to 4).
+        assert_eq!(ring[0], ([9.0, 4.0, 2.0], [10.0, 8.0, 2.0]));
+        assert_eq!(ring[1], ([6.0, 4.0, 2.0], [7.0, 8.0, 2.0]));
+        assert_eq!(ring[2], ([7.0, 7.0, 2.0], [9.0, 8.0, 2.0]));
+        assert!(quad_bounds(&repeater("unpowered_repeater", "south", 0)).is_empty());
+        // Turned with the gate: the output end is on the east side.
+        let turned = quad_bounds(&repeater("powered_repeater", "west", 0));
+        assert_eq!(turned[2], ([14.0, 7.0, 7.0], [14.0, 8.0, 9.0]));
     }
 
     fn image(faces: &[Option<ModelFace>; 6], face: Face) -> String {
