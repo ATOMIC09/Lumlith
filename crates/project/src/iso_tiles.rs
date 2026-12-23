@@ -218,6 +218,21 @@ pub fn with_iso_tiles<R>(
     settings: &IsoSettings,
     work: impl FnOnce(&mut IsoTiles) -> R,
 ) -> Result<R, Error> {
+    let done = with_iso_tiles_unless(opened, packs, biome_tints, gpu, settings, &|| false, work)?;
+    done.ok_or_else(|| Error::Other("nothing asked for a stop".to_string()))
+}
+
+/// Like [`with_iso_tiles`], but `None` without calling `work` when `stop` says yes while the
+/// device is being set up, which takes seconds on a first run.
+pub fn with_iso_tiles_unless<R>(
+    opened: &OpenWorld,
+    packs: &Packs,
+    biome_tints: &BiomeTints,
+    gpu: &gpu::Gpu,
+    settings: &IsoSettings,
+    stop: &dyn Fn() -> bool,
+    work: impl FnOnce(&mut IsoTiles) -> R,
+) -> Result<Option<R>, Error> {
     let heights = iso::heights(settings.dim, settings.cut).map_err(Error::Other)?;
     let source = &opened.view_source(packs.stack());
     let cache = match (&settings.cache_dir, source.stamp()) {
@@ -233,8 +248,17 @@ pub fn with_iso_tiles<R>(
     let side = side_of(settings.yaw)?;
     let scene = IsoScene::new(gpu, heights, settings.budget, side).map_err(Error::Other)?;
     // The pipelines take a moment to build; no step should wait for that.
+    if stop() {
+        return Ok(None);
+    }
     scene.scene.prepare_quick().map_err(Error::Other)?;
+    if stop() {
+        return Ok(None);
+    }
     scene.scene.prepare_path().map_err(Error::Other)?;
+    if stop() {
+        return Ok(None);
+    }
     gpu::ViewImage::new(&scene.scene, [1, 1]).map_err(Error::Other)?;
 
     let biomes = opened.biomes();
@@ -248,7 +272,7 @@ pub fn with_iso_tiles<R>(
         cache: cache.as_ref(),
         threads: settings.threads,
     };
-    Ok(std::thread::scope(|scope| {
+    Ok(Some(std::thread::scope(|scope| {
         let mut tiles = IsoTiles {
             loader: Loader::start(scope, job, side),
             scene,
@@ -271,7 +295,7 @@ pub fn with_iso_tiles<R>(
             stats: IsoStats::default(),
         };
         work(&mut tiles)
-    }))
+    })))
 }
 
 /// The direction of `yaw` as a bit.

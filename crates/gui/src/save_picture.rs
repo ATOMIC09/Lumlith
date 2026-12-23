@@ -3,6 +3,7 @@
 
 use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui::{self, Event};
@@ -24,6 +25,30 @@ pub struct Pixels {
 
 /// Gets the pixels of a picture, or why there are none, on a worker's thread.
 pub type Take = Box<dyn FnOnce(Result<Pixels, String>) + Send>;
+
+/// The pictures asked for that are not yet written.
+static UNWRITTEN: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts one of them, for as long as it lives.
+struct Unwritten;
+
+impl Unwritten {
+    fn new() -> Unwritten {
+        UNWRITTEN.fetch_add(1, Ordering::SeqCst);
+        Unwritten
+    }
+}
+
+impl Drop for Unwritten {
+    fn drop(&mut self) {
+        UNWRITTEN.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// True while a picture that was asked for is still to be written: the program must not end.
+pub fn unwritten() -> bool {
+    UNWRITTEN.load(Ordering::SeqCst) > 0
+}
 
 /// What a picture is of; its note is shown for as long as this is on screen.
 #[derive(Clone, Debug, PartialEq)]
@@ -194,8 +219,10 @@ impl Saves {
         let dir = dir.map(Path::to_path_buf);
         let name = file_name(world_name, of.kind(), time);
         let send = self.send.clone();
+        let unwritten = Unwritten::new();
         Box::new(move |pixels| {
             std::thread::spawn(move || {
+                let _unwritten = unwritten;
                 let file = dir.ok_or_else(|| NO_FOLDER.to_string()).and_then(|dir| {
                     let pixels = pixels?;
                     write_png(&dir, &name, pixels)

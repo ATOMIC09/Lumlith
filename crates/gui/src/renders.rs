@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use project::{
@@ -53,6 +53,11 @@ impl Renders {
     /// Says whether the window is in use.
     pub fn set_in_use(&self, in_use: bool) {
         self.queue.set_in_use(in_use);
+    }
+
+    /// Ends the queue as the program ends: see [`RenderQueue::close`].
+    pub fn close(&self, until: Instant) {
+        self.queue.close(until);
     }
 
     /// Whether a render is running or waiting.

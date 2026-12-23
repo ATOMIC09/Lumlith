@@ -41,7 +41,7 @@ pub use iso_plane::{ISO_PITCH, IsoPlane};
 pub use iso_regions::{IsoLibrary, IsoPrepared};
 pub use iso_tiles::{
     ISO_BUDGET, ISO_SAMPLES, IsoSettings, IsoStats, IsoStep, IsoTile, IsoTiles, IsoView, iso_sky,
-    iso_tile_seed, turn_sun, with_iso_tiles,
+    iso_tile_seed, turn_sun, with_iso_tiles, with_iso_tiles_unless,
 };
 pub use job::{JobState, Stage};
 pub use loaded::LoadedScene;

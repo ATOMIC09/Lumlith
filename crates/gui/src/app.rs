@@ -32,6 +32,7 @@ use crate::pictures::Pictures;
 use crate::preview_worker::PreviewWorker;
 use crate::queue_host::Host;
 use crate::renders::Renders;
+use crate::save_picture;
 use crate::scan::{Found, Item, Scanner};
 use crate::script::Script;
 use crate::theme;
@@ -77,6 +78,8 @@ struct Frames {
     count: u32,
 }
 
+/// How long the end of the program waits for the workers that write nothing that must be kept.
+const LEAVE_WAIT: Duration = Duration::from_millis(500);
 /// How long after the last input the window still counts as in use.
 const IN_USE: Duration = Duration::from_secs(1);
 
@@ -545,7 +548,9 @@ impl App {
 }
 
 impl Drop for App {
-    /// The program waits for its preview workers, and for its map workers, which save their icon cache as they end.
+    /// The program waits for its map workers, which save their icon cache as they end, and for
+    /// the pictures still being written. The other workers get [`LEAVE_WAIT`]: one that the
+    /// graphics driver holds longer, building a pipeline, ends with the program.
     /// A window whose device is lost, or ends in a panic, leaves the rest to the next one.
     fn drop(&mut self) {
         if self.card.lost() || std::thread::panicking() {
@@ -558,17 +563,33 @@ impl Drop for App {
             self.leaving_previews.extend(preview);
             self.leaving_isos.extend(iso);
         }
-        for worker in self.leaving.drain(..) {
-            worker.stop();
-            worker.join();
+        // All are told first, so that none goes on while another is waited for.
+        self.leaving.iter().for_each(MapWorker::stop);
+        self.leaving_isos.iter().for_each(IsoWorker::stop);
+        self.leaving_previews.iter().for_each(PreviewWorker::stop);
+        let until = Instant::now() + LEAVE_WAIT;
+        self.leaving.drain(..).for_each(MapWorker::join);
+        self.renders.close(until);
+        let pause = Duration::from_millis(5);
+        for worker in self.leaving_previews.drain(..) {
+            // One that still has a picture to hand over is waited for.
+            while !worker.ended() && (Instant::now() < until || save_picture::unwritten()) {
+                std::thread::sleep(pause);
+            }
+            if worker.ended() {
+                worker.join();
+            }
         }
         for worker in self.leaving_isos.drain(..) {
-            worker.stop();
-            worker.join();
+            while !worker.ended() && Instant::now() < until {
+                std::thread::sleep(pause);
+            }
+            if worker.ended() {
+                worker.join();
+            }
         }
-        for worker in self.leaving_previews.drain(..) {
-            worker.stop();
-            worker.join();
+        while save_picture::unwritten() {
+            std::thread::sleep(pause);
         }
     }
 }
@@ -587,6 +608,10 @@ impl eframe::App for App {
             return;
         }
         self.close.check(ctx, self.renders.unfinished());
+        // The window goes at once; the workers end, and what is left is saved, with it hidden.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.close.asking() {
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        }
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
