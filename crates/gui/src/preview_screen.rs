@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use eframe::egui::{self, Color32, CursorIcon, Event, Key, Rect, Sense, TextureId, pos2, vec2};
+use eframe::egui::{self, Color32, Event, Key, Pos2, Rect, Sense, TextureId, pos2, vec2};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use project::{JobState, SceneBox, SceneCamera, Sun};
@@ -13,6 +13,7 @@ use world::Dimension;
 use crate::areas::{Areas, message};
 use crate::box_settings::BoxSettings;
 use crate::fly;
+use crate::look_hold;
 use crate::map_screen::wheel_levels;
 use crate::map_worker::SharedPacks;
 use crate::opening::World;
@@ -20,6 +21,7 @@ use crate::output_fields::OutputFields;
 use crate::preview_column::{self, Aside};
 use crate::preview_parts::{Plate, flown, status};
 use crate::preview_worker::{Message, PreviewWorker, Want};
+use crate::switch;
 use crate::time_strip;
 use crate::{pixels, theme};
 
@@ -71,7 +73,7 @@ pub struct PreviewScreen {
     /// The movement keys held down, by their place on the keyboard.
     held: HashSet<Key>,
     /// Blocks per second.
-    speed: Option<f64>,
+    speed: f64,
     speed_until: f64,
     dragged_at: f64,
     /// When the sun was last changed.
@@ -86,6 +88,14 @@ pub struct PreviewScreen {
     fields: OutputFields,
     /// Samples of a pixel per second the resting preview reached.
     rate: Option<f64>,
+    /// The block the camera turns around.
+    around: Option<[i32; 3]>,
+    /// The picks asked so far.
+    picks: u64,
+    /// The pick not yet answered and where the right click was.
+    asked: Option<(u64, Pos2)>,
+    /// A right click with its block, for the menu.
+    clicked: Option<(Pos2, [i32; 3])>,
 }
 
 impl PreviewScreen {
@@ -108,7 +118,7 @@ impl PreviewScreen {
             freed: Vec::new(),
             goal: None,
             held: HashSet::new(),
-            speed: None,
+            speed: fly::FIRST_SPEED,
             speed_until: 0.0,
             dragged_at: f64::NEG_INFINITY,
             sun_at: f64::NEG_INFINITY,
@@ -118,12 +128,31 @@ impl PreviewScreen {
             time: None,
             fields: OutputFields::default(),
             rate: None,
+            around: None,
+            picks: 0,
+            asked: None,
+            clicked: None,
         }
     }
 
     /// Sets how many samples the preview goes to.
     pub fn set_samples(&mut self, samples: u32) {
         self.goal = Some(samples);
+    }
+
+    /// Turns the camera around a block from now on, or looks around freely again.
+    pub fn turn_around(&mut self, block: Option<[i32; 3]>) {
+        self.around = block;
+    }
+
+    /// The block the camera turns around.
+    pub fn turning(&self) -> Option<[i32; 3]> {
+        self.around
+    }
+
+    /// The place and block of a right click answered since the last call.
+    pub fn take_click(&mut self) -> Option<(Pos2, [i32; 3])> {
+        self.clicked.take()
     }
 
     /// Whether a field of the column is being edited.
@@ -146,6 +175,8 @@ impl PreviewScreen {
         self.error = None;
         self.sent = None;
         self.held.clear();
+        self.asked = None;
+        self.clicked = None;
         self.speed_until = 0.0;
         self.dragged_at = f64::NEG_INFINITY;
         self.sun_at = f64::NEG_INFINITY;
@@ -205,6 +236,17 @@ impl PreviewScreen {
                     self.samples = samples;
                     self.finished = done.then_some(serial);
                 }
+                Ok(Message::Rate { job, serial, rate })
+                    if Arc::ptr_eq(&job, &self.job) && self.of.is_some() =>
+                {
+                    self.rate = rate.or(self.rate);
+                    self.finished = Some(serial);
+                }
+                Ok(Message::Picked { job, id, picked }) if Arc::ptr_eq(&job, &self.job) => {
+                    if let Some((_, at)) = self.asked.take_if(|asked| asked.0 == id) {
+                        self.clicked = picked.map(|p| (at, p.block));
+                    }
+                }
                 Ok(Message::Failed { job, error }) if Arc::ptr_eq(&job, &self.job) => {
                     self.drop_picture();
                     self.error = Some(error);
@@ -217,6 +259,7 @@ impl PreviewScreen {
                     self.error = Some(STOPPED.to_string());
                     // The next box gets a new worker.
                     self.worker = None;
+                    self.asked = None;
                 }
             }
         }
@@ -251,10 +294,12 @@ impl PreviewScreen {
             self.samples = 0;
             self.finished = None;
             self.error = None;
-            self.speed = None;
+            self.speed = fly::FIRST_SPEED;
             self.rate = None;
+            self.around = None;
+            self.asked = None;
+            self.clicked = None;
         }
-        let speed = *self.speed.get_or_insert_with(|| fly::first_speed(of.1));
 
         // First, so that this frame's picture is asked for with the time under the pointer.
         let strip = time_strip::ui(ui, areas.side, &scene, drawn);
@@ -263,10 +308,22 @@ impl PreviewScreen {
             scene.render.sun = Sun::Time(ticks);
         }
 
+        let row = Rect::from_min_size(
+            pos2(
+                areas.side.left() + theme::SIDE_PADDING,
+                (strip.bottom + 12.0).round(),
+            ),
+            vec2(
+                areas.side.width() - 2.0 * theme::SIDE_PADDING,
+                switch::HEIGHT,
+            ),
+        );
+        let path = switch::path_row(ui, row, drawn);
+
         let column = preview_column::upper(
             ui,
             areas.side,
-            strip.bottom + 20.0,
+            row.bottom() + 12.0,
             &mut self.fields,
             settings,
             &scene,
@@ -299,7 +356,7 @@ impl PreviewScreen {
             size[1],
         ];
 
-        let moving = self.input(ui, area, size, speed, &mut scene.camera, settings, now);
+        let moving = self.input(ui, area, &mut scene.camera, settings, now);
         // The status bar first: its button moves the camera.
         let samples = self
             .goal
@@ -309,12 +366,13 @@ impl PreviewScreen {
         if status(
             ui,
             areas.status,
-            [self.samples, samples],
+            path.then_some([self.samples, samples]),
             paused,
             moved,
             drawn,
         ) {
             settings.camera = None;
+            self.around = None;
             scene = settings.scene(&self.world.named, of.0, of.1);
             ctx.request_repaint();
         }
@@ -349,7 +407,10 @@ impl PreviewScreen {
         let want = Want {
             scene,
             size,
-            quick: moving || dragging,
+            path,
+            // Without path tracing every picture is the quick light: nothing to draw anew when
+            // the camera comes to rest.
+            quick: path && (moving || dragging),
             samples,
             paused,
         };
@@ -378,9 +439,10 @@ impl PreviewScreen {
                 .with_clip_rect(area)
                 .image(shown.texture, rect, uv, Color32::WHITE);
             let plate = Plate {
-                speed: self.speed.unwrap_or(speed),
+                speed: self.speed,
                 until: self.speed_until,
                 now,
+                around: self.around,
             };
             plate.paint(ui, picture, drawn);
         } else {
@@ -397,23 +459,38 @@ impl PreviewScreen {
             }
             ctx.request_repaint_after_secs(0.05);
         }
-        moving || self.shown.is_none() || self.finished != Some(self.serial)
+        moving || self.shown.is_none() || self.finished != Some(self.serial) || self.asked.is_some()
+    }
+
+    /// Asks which block the picture shows at the window's point `at`.
+    fn pick(&mut self, at: Pos2, ppp: f32) {
+        let [left, top, width, height] = self.rect;
+        let x = (at.x * ppp).floor() - left as f32;
+        let y = (at.y * ppp).floor() - top as f32;
+        let inside = x >= 0.0 && y >= 0.0 && x < width as f32 && y < height as f32;
+        let shown = self.shown.as_ref();
+        // A picture of another size is about to be replaced.
+        let current = shown.is_some_and(|s| s.size == [width, height]);
+        if let Some((worker, _)) = &self.worker
+            && inside
+            && current
+        {
+            self.picks += 1;
+            worker.pick(self.picks, [x as u32, y as u32]);
+            self.asked = Some((self.picks, at));
+        }
     }
 
     /// Takes the keys, drags and the wheel; returns whether the camera counts as moving.
-    #[allow(clippy::too_many_arguments)]
     fn input(
         &mut self,
         ui: &mut egui::Ui,
         area: Rect,
-        size: [u32; 2],
-        speed: f64,
         camera: &mut SceneCamera,
         settings: &mut BoxSettings,
         now: f64,
     ) -> bool {
         let ctx = ui.ctx().clone();
-        let ppp = ctx.pixels_per_point();
         // Not in the order of Tab.
         let response = ui.interact(area, egui::Id::unique("preview"), Sense::DRAG);
         let before = *camera;
@@ -426,18 +503,28 @@ impl PreviewScreen {
             ctx.memory_mut(|m| m.surrender_focus(held));
         }
 
-        // The press frame's movement is from wherever the pointer was before.
-        if (response.dragged() || response.drag_stopped()) && !response.drag_started() {
-            let delta = ctx.input(|i| i.pointer.delta()) * ppp;
-            if delta != egui::Vec2::ZERO {
-                let degrees = fly::pixel_degrees(camera.lens, size);
-                fly::look(camera, [delta.x, delta.y], degrees);
+        // Nothing turns while the press may still be a click. The press frame's movement is from
+        // wherever the pointer was before.
+        let decided = ctx.input(|i| {
+            let p = &i.pointer;
+            p.is_decidedly_dragging() || (p.any_released() && !p.any_click())
+        });
+        if (response.dragged() || response.drag_stopped()) && !response.drag_started() && decided {
+            let by = look_hold::movement(&ctx);
+            if by != egui::Vec2::ZERO {
+                match self.around {
+                    Some(block) => fly::turn_around(camera, fly::middle(block), [by.x, by.y]),
+                    None => fly::look(camera, [by.x, by.y]),
+                }
                 self.dragged_at = now;
             }
         }
-        if response.dragged() {
-            ctx.set_cursor_icon(CursorIcon::Grabbing);
+        let (clicked, at) = ctx.input(|i| (i.pointer.secondary_clicked(), i.pointer.latest_pos()));
+        if let Some(at) = at.filter(|_| clicked && response.contains_pointer()) {
+            self.pick(at, ctx.pixels_per_point());
         }
+        // Held for as long as this is called each frame; a mere click is not a drag.
+        let holding = response.dragged() && look_hold::keep(&ctx);
 
         // While a field is edited the keys belong to it.
         let typing = self.fields.editing();
@@ -446,7 +533,7 @@ impl PreviewScreen {
         if focused {
             self.held.remove(&Key::Space);
         }
-        let (shift, seconds) = ctx.input(|i| {
+        let (shift, ctrl, seconds) = ctx.input(|i| {
             for event in &i.events {
                 match event {
                     Event::Key {
@@ -474,23 +561,37 @@ impl PreviewScreen {
             }
             (
                 i.focused && i.modifiers.shift && !typing && !focused,
+                i.focused && i.modifiers.ctrl && !typing,
                 f64::from(i.stable_dt),
             )
         });
         let keys = shift || !self.held.is_empty();
         if keys {
+            self.around = None;
             ctx.data_mut(|d| d.insert_temp(flown(), true));
-            let step = fly::travel(&self.held, shift, camera.yaw, speed, seconds);
+            let step = fly::travel(
+                &self.held,
+                [shift, ctrl],
+                [camera.yaw, camera.pitch],
+                self.speed,
+                seconds,
+            );
             camera.eye = [0, 1, 2].map(|k| camera.eye[k] + step[k]);
             ctx.request_repaint();
         }
 
         let pointer = ctx.input(|i| i.pointer.latest_pos());
-        if pointer.is_some_and(|p| area.contains(p)) {
+        // A held pointer is not where it seems to be.
+        if holding || pointer.is_some_and(|p| area.contains(p)) {
             let notches = ctx.input(|i| wheel_levels(&mut self.wheel, &i.events));
             if notches != 0 {
-                self.speed = Some(fly::turn_speed(speed, notches));
-                self.speed_until = now + SPEED_SHOWN;
+                if let Some(block) = self.around {
+                    fly::approach(camera, fly::middle(block), notches);
+                    self.dragged_at = now;
+                } else {
+                    self.speed = fly::turn_speed(self.speed, notches);
+                    self.speed_until = now + SPEED_SHOWN;
+                }
                 ctx.request_repaint();
             }
         }
@@ -506,15 +607,16 @@ impl PreviewScreen {
     }
 
     /// The lines a script prints for a screenshot.
-    pub fn line(&self) -> Option<String> {
+    pub fn line(&self, path: bool) -> Option<String> {
         let camera = self.camera?;
         let [left, top, width, height] = self.rect;
         let [x, y, z] = camera.eye;
         let time = self
             .time
             .map_or(String::new(), |ticks| format!("\ntime {ticks}"));
+        let path = if path { "on" } else { "off" };
         Some(format!(
-            "preview {left} {top} {width} {height} samples {}\ncamera {x} {y} {z} yaw {} pitch {}{time}",
+            "preview {left} {top} {width} {height} samples {} pathtrace {path}\ncamera {x} {y} {z} yaw {} pitch {}{time}",
             self.samples, camera.yaw, camera.pitch
         ))
     }

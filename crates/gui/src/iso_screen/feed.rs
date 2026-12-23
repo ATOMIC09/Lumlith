@@ -37,6 +37,10 @@ impl IsoScreen {
                 Answer::Pointer(of, hit) => self.pointer = Some((of, hit)),
                 Answer::Middle(of, uv, hit) => self.middle = Some((of, uv, hit)),
                 Answer::Tops(tops) => self.count(&tops),
+                Answer::Menu(hit) => {
+                    let at = self.menu_at.take();
+                    self.clicked = at.zip(hit).map(|(at, hit)| (at, hit.block));
+                }
             }
         }
         if let (Some(view), Some(of)) = (&self.view, self.of) {
@@ -54,10 +58,11 @@ impl IsoScreen {
         missing: usize,
     ) {
         self.steps += 1;
-        // While the time changes, the picture of a moment ago is better than none.
-        let late = self
-            .of
-            .filter(|&now| now != of && now.same_plane(&of) && now.cut == of.cut);
+        // While the time changes, the picture of a moment ago is better than none. Tiles of
+        // other samples keep their own place.
+        let late = self.of.filter(|&now| {
+            now != of && now.same_plane(&of) && now.cut == of.cut && now.samples == of.samples
+        });
         for (key, drawn) in tiles {
             let (image, finished) = match &drawn {
                 Drawn::Partly(image) => (Some(image), false),

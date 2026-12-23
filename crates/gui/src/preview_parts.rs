@@ -1,20 +1,25 @@
 //! What the preview writes: the plate on the picture and the status bar.
 
+use eframe::egui::text::LayoutJob;
 use eframe::egui::{self, Align, Color32, CursorIcon, Rect, Sense, pos2, vec2};
 
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
+use crate::menu::coordinates;
 use crate::{text, theme};
 
 /// How to move, until a movement key was pressed once.
-const HINT: &str = "Drag to look, W A S D to move, Space and Shift for up and down";
+const HINT: &str = "Drag to look, W A S D to fly, Space and Shift for up and down, Ctrl for faster";
+/// The comma after which the hint breaks on a narrow picture.
+const BREAK: &str = "to fly, ";
 
 /// Where it is kept, for this run of the program, that a movement key was pressed.
 pub fn flown() -> egui::Id {
     egui::Id::unique("flown")
 }
 
-/// The plate at the bottom middle of the picture: the speed after the wheel, or else how to move.
+/// The plate at the bottom middle of the picture: the block turned around, the speed after the
+/// wheel, or else how to move.
 pub struct Plate {
     /// Blocks per second.
     pub speed: f64,
@@ -22,12 +27,16 @@ pub struct Plate {
     pub until: f64,
     /// The time now.
     pub now: f64,
+    /// The block the camera turns around, which is said instead for as long as it does.
+    pub around: Option<[i32; 3]>,
 }
 
 impl Plate {
     /// Paints the plate on `picture`, if there is something to say.
     pub fn paint(&self, ui: &egui::Ui, picture: Rect, drawn: &mut Vec<String>) {
-        let words = if self.now < self.until {
+        let words = if let Some(block) = self.around {
+            format!("Turning around {}", coordinates(block))
+        } else if self.now < self.until {
             ui.ctx()
                 .request_repaint_after_secs((self.until - self.now) as f32 + 0.01);
             speed_text(self.speed)
@@ -37,7 +46,15 @@ impl Plate {
             return;
         };
         let painter = ui.painter().with_clip_rect(picture);
-        let galley = painter.layout_no_wrap(words.clone(), regular(14.0), theme::TEXT);
+        let lay = |words: String| {
+            let mut job = LayoutJob::simple(words, regular(14.0), theme::TEXT, f32::INFINITY);
+            job.halign = Align::Center;
+            painter.layout_job(job)
+        };
+        let mut galley = lay(words.clone());
+        if galley.size().x + 20.0 > picture.width() {
+            galley = lay(words.replace(BREAK, "to fly,\n"));
+        }
         let size = galley.size() + vec2(20.0, 12.0);
         let min = pos2(
             picture.center().x - size.x / 2.0,
@@ -45,18 +62,17 @@ impl Plate {
         );
         let plate = Rect::from_min_size(min.round(), size);
         painter.rect_filled(plate, 3.0, Color32::from_black_alpha(160));
-        let middle = pos2(plate.min.x + 10.0, plate.center().y);
-        text::galley(&painter, middle, Align::Min, galley, theme::TEXT);
+        text::galley(&painter, plate.center(), Align::Center, galley, theme::TEXT);
         drawn.push(words);
     }
 }
 
-/// The samples so far and their goal, or that a render holds them up, and the button that puts
-/// the first camera back; true when that is clicked.
+/// With path tracing, the samples so far and their goal or that a render holds them up; and the
+/// button that puts the first camera back, true when that is clicked.
 pub fn status(
     ui: &mut egui::Ui,
     bar: Rect,
-    [samples, goal]: [u32; 2],
+    path: Option<[u32; 2]>,
     paused: bool,
     moved: bool,
     drawn: &mut Vec<String>,
@@ -64,7 +80,7 @@ pub fn status(
     let middle = bar.center().y;
     let painter = ui.painter();
     let left = pos2(bar.left() + 16.0, middle);
-    if paused {
+    if path.is_some() && paused {
         let words = "Paused while a render runs";
         text::line(
             painter,
@@ -75,7 +91,7 @@ pub fn status(
             theme::QUIET,
         );
         drawn.push(words.to_string());
-    } else {
+    } else if let Some([samples, goal]) = path {
         // Fewer may be asked for than the picture has already.
         let value = format!("{} of {goal}", samples.min(goal));
         let name = text::line(
@@ -118,6 +134,10 @@ pub fn status(
 
 /// What the picture says after the wheel changed the speed.
 fn speed_text(speed: f64) -> String {
+    // Under one, a whole number would say nothing.
+    if speed < 0.95 {
+        return format!("Speed: {speed:.1} blocks per second");
+    }
     let speed = speed.round();
     let blocks = if speed == 1.0 { "block" } else { "blocks" };
     format!("Speed: {speed} {blocks} per second")
@@ -131,5 +151,8 @@ mod tests {
     fn says_the_speed() {
         assert_eq!(speed_text(40.0), "Speed: 40 blocks per second");
         assert_eq!(speed_text(1.2), "Speed: 1 block per second");
+        assert_eq!(speed_text(0.98), "Speed: 1 block per second");
+        assert_eq!(speed_text(0.512), "Speed: 0.5 blocks per second");
+        assert_eq!(speed_text(0.1), "Speed: 0.1 blocks per second");
     }
 }

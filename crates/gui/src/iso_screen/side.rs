@@ -1,4 +1,5 @@
-//! The side column's parts of the isometric view: the time of day and the turning of the view.
+//! The side column's parts of the isometric view: the time of day, the turning of the view and
+//! path tracing.
 
 use eframe::egui::{self, Align, CursorIcon, Pos2, Rect, Sense, pos2, vec2};
 
@@ -7,6 +8,7 @@ use crate::focus::{self, Region};
 use crate::fonts::regular;
 use crate::iso_worker::scene_at;
 use crate::status::stroke;
+use crate::switch;
 use crate::{pixels, text, theme, time_strip};
 
 /// Side of a turn button.
@@ -23,8 +25,8 @@ fn looking(yaw: u16) -> &'static str {
 }
 
 impl IsoScreen {
-    /// The time of day strip and the turn row at the top of `region`; returns the room below.
-    /// The strip and the turn row act on the sun and on how the picture lies against the map.
+    /// The time of day strip, the turn row and the path tracing switch at the top of `region`;
+    /// returns the room below.
     pub fn controls(&mut self, ui: &mut egui::Ui, region: Rect, drawn: &mut Vec<String>) -> Rect {
         // The strip measures from the side column's edges.
         let side = Rect::from_min_max(
@@ -65,6 +67,11 @@ impl IsoScreen {
             self.turn(90);
             ui.ctx().request_repaint();
         }
+        let row = Rect::from_min_size(
+            pos2(region.left(), row.bottom() + 12.0),
+            vec2(region.width(), switch::HEIGHT),
+        );
+        switch::path_row(ui, row, drawn);
         let mut below = region;
         below.min.y = row.bottom() + 24.0;
         below

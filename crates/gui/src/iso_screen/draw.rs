@@ -13,6 +13,7 @@ use crate::iso_pick::Ask;
 use crate::iso_worker::{IsoOf, IsoWorker, scene_at};
 use crate::map_layers::{Draw, draw_order};
 use crate::map_screen::points;
+use crate::switch;
 use crate::theme;
 use crate::view::MapView;
 
@@ -46,11 +47,20 @@ impl IsoScreen {
         if self.entering.is_some() {
             return true;
         }
-        let of = IsoOf::new(ground.dim, ground.cut, self.yaw, self.ticks, self.samples);
+        // Without samples a tile is done with its quick picture.
+        let samples = if switch::path_tracing(&ctx) {
+            self.samples
+        } else {
+            0
+        };
+        let of = IsoOf::new(ground.dim, ground.cut, self.yaw, self.ticks, samples);
         match self.of {
             // Only the light changed: the old picture stays until the new one is there.
             Some(old) if old != of && old.same_plane(&of) && old.cut == of.cut => {
-                self.shelf.rename(old, of);
+                // Tiles of other samples stay: they come back when the switch is turned again.
+                if old.samples == of.samples {
+                    self.shelf.rename(old, of);
+                }
             }
             Some(old) if old != of => {
                 self.progress.reset();
@@ -177,14 +187,15 @@ impl IsoScreen {
     }
 
     /// The line a script prints for a screenshot.
-    pub fn line(&self) -> Option<String> {
+    pub fn line(&self, path: bool) -> Option<String> {
         let view = self.view.as_ref()?;
         let of = self.of?;
         let cut = of.cut.map_or("none".to_string(), |y| y.to_string());
         let [x, z] = view.origin();
         let [w, h] = view.size();
         Some(format!(
-            "iso {} cut {cut} yaw {} time {} level {}/{} origin {x} {z} area {} {} {w} {h}",
+            "iso {} cut {cut} yaw {} time {} level {}/{} origin {x} {z} area {} {} {w} {h} \
+             pathtrace {}",
             project::dimension_name(of.dim()),
             of.yaw,
             self.ticks,
@@ -192,6 +203,7 @@ impl IsoScreen {
             view.level().pixels_per_block(),
             self.corner[0],
             self.corner[1],
+            if path { "on" } else { "off" },
         ))
     }
 }

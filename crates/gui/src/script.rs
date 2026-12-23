@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,16 @@ const CALM_FRAMES: u32 = 3;
 const SHOWN_FRAMES: u32 = 10;
 /// How long no step may finish before the program is stopped from outside its window.
 const STUCK_LIMIT: Duration = Duration::from_secs(90);
+/// The longest a `sleep` may be, well inside [`STUCK_LIMIT`].
+const MOST_SLEEP: f64 = 30.0;
+
+/// The rounds of GPU work the preview's and the isometric view's workers have started.
+static GPU_ROUNDS: AtomicU64 = AtomicU64::new(0);
+
+/// Counts a round of a worker's GPU work, for `mark`.
+pub fn gpu_round() {
+    GPU_ROUNDS.fetch_add(1, Ordering::Relaxed);
+}
 
 /// One line of a script.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +53,8 @@ pub enum Step {
     Move(Pos2),
     /// Clicks at a place.
     Click(Pos2),
+    /// Clicks there with the right button.
+    RightClick(Pos2),
     /// Turns the wheel; positive moves down the page.
     Scroll(f32),
     /// Drags with a button from one place to another in this many moves.
@@ -75,15 +87,21 @@ pub enum Step {
     Mark(String),
     /// Presses a key, `true` for with Shift.
     Key(Key, bool),
-    /// Holds a physical key, or else Shift, for this many frames.
+    /// Holds a physical key, Shift, Ctrl or several of them for this many frames.
     Hold {
-        /// The key; `None` for Shift.
+        /// The key; `None` for modifiers alone.
         key: Option<Key>,
+        /// Shift and Ctrl, held with it.
+        modifiers: Modifiers,
         /// The frames it is held.
         frames: u32,
     },
     /// Sets how many samples the preview goes to in this run.
     Samples(u32),
+    /// Turns path tracing on or off.
+    PathTrace(bool),
+    /// Does nothing for this long.
+    Sleep(Duration),
     /// Saves a screenshot.
     Shot(PathBuf),
     /// Holds folders over the window.
@@ -164,6 +182,7 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "wait" if rest.is_empty() => Some(Step::Wait),
         "move" => pair().map(|(x, y)| Step::Move(pos2(x, y))),
         "click" => pair().map(|(x, y)| Step::Click(pos2(x, y))),
+        "rclick" => pair().map(|(x, y)| Step::RightClick(pos2(x, y))),
         "scroll" => match numbers()?[..] {
             [points] => Some(Step::Scroll(points)),
             _ => None,
@@ -181,6 +200,16 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "key" => key(rest),
         "hold" => hold(rest),
         "samples" => rest.parse().ok().filter(|&n| n > 0).map(Step::Samples),
+        "pathtrace" => match rest {
+            "on" => Some(Step::PathTrace(true)),
+            "off" => Some(Step::PathTrace(false)),
+            _ => None,
+        },
+        "sleep" => rest
+            .parse()
+            .ok()
+            .filter(|&s: &f64| s > 0.0 && s <= MOST_SLEEP)
+            .map(|s| Step::Sleep(Duration::from_secs_f64(s))),
         "shot" if !rest.is_empty() => Some(Step::Shot(PathBuf::from(rest))),
         "hover" => paths(rest).map(Step::Hover),
         "unhover" if rest.is_empty() => Some(Step::Unhover),
@@ -204,16 +233,27 @@ fn key(rest: &str) -> Option<Step> {
     Key::from_name(name).map(|key| Step::Key(key, shift))
 }
 
-/// The step `hold <key> <frames>`.
+/// The step `hold [Shift+][Ctrl+]<key> <frames>`; `Shift` and `Ctrl` may also stand alone.
 fn hold(rest: &str) -> Option<Step> {
     let (name, frames) = rest.split_once(char::is_whitespace)?;
-    let key = match name {
-        "Shift" => None,
-        _ => Some(Key::from_name(name)?),
-    };
+    let mut key = None;
+    let mut modifiers = Modifiers::NONE;
+    for part in name.split('+') {
+        match part {
+            "Shift" => modifiers.shift = true,
+            "Ctrl" => modifiers.ctrl = true,
+            // One key besides them.
+            _ if key.is_none() => key = Some(Key::from_name(part)?),
+            _ => return None,
+        }
+    }
     let frames = frames.trim().parse().ok();
     let frames = frames.filter(|n| (1..=MOST_HELD).contains(n))?;
-    Some(Step::Hold { key, frames })
+    Some(Step::Hold {
+        key,
+        modifiers,
+        frames,
+    })
 }
 
 /// The step `drag <x0> <y0> <x1> <y1> <frames> [left|right|middle]`.
@@ -340,6 +380,14 @@ fn inputs(step: &Step) -> VecDeque<Input> {
             events(vec![button_event(*pos, PointerButton::Primary, false)]),
         ]
         .into(),
+        Step::RightClick(pos) => [
+            events(vec![
+                Event::PointerMoved(*pos),
+                button_event(*pos, PointerButton::Secondary, true),
+            ]),
+            events(vec![button_event(*pos, PointerButton::Secondary, false)]),
+        ]
+        .into(),
         Step::Scroll(points) => [events(vec![wheel(MouseWheelUnit::Point, -points)])].into(),
         Step::Drag {
             from,
@@ -361,21 +409,29 @@ fn inputs(step: &Step) -> VecDeque<Input> {
             events(vec![key(*k, false, *shift)]),
         ]
         .into(),
-        Step::Hold { key, frames } => {
-            let event = |pressed| match *key {
-                Some(key) => Event::Key {
+        Step::Hold {
+            key,
+            modifiers: with,
+            frames,
+        } => {
+            let event = |pressed| {
+                let mut all = Vec::new();
+                if *with != modifiers {
+                    let now = if pressed { *with } else { modifiers };
+                    all.push(Event::ModifiersChanged(now));
+                }
+                all.extend(key.map(|key| Event::Key {
                     key,
                     physical_key: Some(key),
                     pressed,
                     repeat: false,
-                    modifiers,
-                },
-                None if pressed => Event::ModifiersChanged(Modifiers::SHIFT),
-                None => Event::ModifiersChanged(modifiers),
+                    modifiers: *with,
+                }));
+                events(all)
             };
-            let mut all: VecDeque<Input> = [events(vec![event(true)])].into();
+            let mut all: VecDeque<Input> = [event(true)].into();
             all.extend((1..*frames).map(|_| Input::default()));
-            all.push_back(events(vec![event(false)]));
+            all.push_back(event(false));
             all
         }
         Step::Hover(paths) => [Input {
@@ -402,6 +458,8 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         | Step::Expect(_)
         | Step::Mark(_)
         | Step::Samples(_)
+        | Step::PathTrace(_)
+        | Step::Sleep(_)
         | Step::Fault(_)
         | Step::Close
         // Needs the place of the press, which the runner holds.
@@ -422,6 +480,8 @@ pub struct Script {
     calm: u32,
     /// The preview's samples, once a step has set them.
     samples: Option<u32>,
+    /// What a step asks the path tracing switch to be.
+    path_tracing: Option<bool>,
     /// The pixels per point of the run.
     scale: f32,
     /// Frames since `visible` showed the window.
@@ -462,6 +522,7 @@ impl Script {
             begun: None,
             calm: 0,
             samples: None,
+            path_tracing: None,
             scale: 1.0,
             shown: 0,
             shot: None,
@@ -476,6 +537,11 @@ impl Script {
     /// The trouble a step has asked for since the last call.
     pub fn take_fault(&mut self) -> Option<Fault> {
         self.fault.take()
+    }
+
+    /// The value of the path tracing switch a step has asked for since the last call.
+    pub fn take_path_tracing(&mut self) -> Option<bool> {
+        self.path_tracing.take()
     }
 
     /// Makes ready to go on in a new window; the step in hand starts again.
@@ -626,6 +692,8 @@ impl Script {
                         "mark {label}: {rate:.1} pictures per second"
                     );
                 }
+                let rounds = GPU_ROUNDS.swap(0, Ordering::Relaxed);
+                let _ = writeln!(std::io::stdout(), "mark {label}: {rounds} GPU rounds");
                 self.times.clear();
                 self.marked = Instant::now();
                 Ok(true)
@@ -658,6 +726,11 @@ impl Script {
                 self.samples = Some(*n);
                 Ok(true)
             }
+            Step::PathTrace(on) => {
+                self.path_tracing = Some(*on);
+                Ok(true)
+            }
+            Step::Sleep(long) => Ok(spent >= *long),
             Step::Fault(fault) => {
                 self.fault = Some(*fault);
                 Ok(true)

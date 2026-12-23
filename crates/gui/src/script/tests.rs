@@ -19,6 +19,12 @@ fn every_step() {
 }
 
 #[test]
+fn a_right_click() {
+    let steps = parse("rclick 3 4").unwrap();
+    assert_eq!(steps, [(1, Step::RightClick(pos2(3.0, 4.0)))]);
+}
+
+#[test]
 fn folder_steps() {
     let text = "hover a b\nunhover\ndrop a | b\nfocus\nexpect Open in\nvisible";
     let steps: Vec<Step> = parse(text).unwrap().into_iter().map(|s| s.1).collect();
@@ -139,10 +145,19 @@ fn preview_steps() {
     assert_eq!(steps, [Step::Scale(1.25), Step::Key(Key::Tab, true)]);
     let text = "hold W 3\nhold Shift 2\nsamples 64";
     let steps: Vec<Step> = parse(text).unwrap().into_iter().map(|s| s.1).collect();
-    let held = |key, frames| Step::Hold { key, frames };
+    let with = |key, modifiers, frames| Step::Hold {
+        key,
+        modifiers,
+        frames,
+    };
+    let held = |key, frames| with(key, Modifiers::NONE, frames);
     assert_eq!(
         steps,
-        [held(Some(Key::W), 3), held(None, 2), Step::Samples(64)]
+        [
+            held(Some(Key::W), 3),
+            with(None, Modifiers::SHIFT, 2),
+            Step::Samples(64)
+        ]
     );
     // A press, two frames with the key still down, then the release.
     let frames: Vec<usize> = inputs(&steps[0]).iter().map(|i| i.events.len()).collect();
@@ -153,6 +168,31 @@ fn preview_steps() {
         shift,
         [changed(Modifiers::SHIFT), vec![], changed(Modifiers::NONE)]
     );
+    // Ctrl with a key: both go down and come up together.
+    let steps = parse("hold Ctrl+W 30").unwrap();
+    assert_eq!(steps[0].1, with(Some(Key::W), Modifiers::CTRL, 30));
+    let frames = inputs(&steps[0].1);
+    assert_eq!(frames.len(), 31);
+    assert_eq!(
+        frames[0].events[0],
+        Event::ModifiersChanged(Modifiers::CTRL)
+    );
+    assert!(matches!(
+        frames[0].events[1],
+        Event::Key {
+            key: Key::W,
+            pressed: true,
+            ..
+        }
+    ));
+    assert_eq!(
+        frames[30].events[0],
+        Event::ModifiersChanged(Modifiers::NONE)
+    );
+    assert!(matches!(
+        frames[30].events[1],
+        Event::Key { pressed: false, .. }
+    ));
 }
 
 #[test]
@@ -171,6 +211,8 @@ fn mistakes_name_their_line() {
         "hold W",
         "hold Nope 3",
         "hold W 0",
+        "hold Ctrl+ 3",
+        "hold W+S 3",
         "samples 0",
         "shot",
         "hover",

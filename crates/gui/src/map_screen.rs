@@ -16,6 +16,7 @@ use crate::column::{self, Cut, Places};
 use crate::iso_screen::{IsoKept, IsoScreen};
 use crate::map_layers::{Draw, draw_order, shape_texture};
 use crate::map_worker::{MapOf, MapWorker, Message, SharedPacks};
+use crate::menu::Menu;
 use crate::opened::{Tab, tabs};
 use crate::opening::World;
 use crate::preview_column::Aside;
@@ -31,6 +32,7 @@ mod flow;
 mod iso;
 mod places;
 mod progress;
+mod right_click;
 mod side;
 mod top;
 
@@ -108,6 +110,12 @@ pub struct MapScreen {
     progress: Progress,
     /// The area on screen in physical pixels: left and top.
     corner: [f32; 2],
+    /// The menu of a right click.
+    menu: Menu,
+    /// The text for the clipboard.
+    copy: Option<String>,
+    /// A box made from a block, until its heights are read; the preview waits for it.
+    pending: Option<RenderBox>,
 }
 
 impl MapScreen {
@@ -171,6 +179,9 @@ impl MapScreen {
             error: None,
             progress: Progress::default(),
             corner: [0.0; 2],
+            menu: Menu::default(),
+            copy: None,
+            pending: None,
         };
         if let Some(kept) = kept.filter(|k| screen.dims.contains(&k.of.dim)) {
             screen.of = kept.of;
@@ -310,10 +321,11 @@ impl MapScreen {
             return false;
         }
 
-        if self.tab == Tab::Preview && self.finished_box().is_none() {
+        self.act(&ctx);
+        if self.tab == Tab::Preview && self.finished_box().is_none() && self.pending.is_none() {
             self.go_to(Tab::Map);
         }
-        let boxed = self.finished_box().is_some();
+        let boxed = self.finished_box().is_some() || self.pending.is_some();
         let (clicked, tab_room) = tabs(ui, bar, self.tab, boxed, drawn);
         self.name_end = Some(tab_room.left() - 16.0);
         if let Some(tab) = clicked {
@@ -322,6 +334,9 @@ impl MapScreen {
         }
         if self.tab == Tab::Iso {
             return self.iso_ui(ui, &areas, bar, renders.unfinished(), drawn);
+        }
+        if self.tab == Tab::Preview && !self.read_heights(ui, &areas, drawn) {
+            return true;
         }
         if self.tab == Tab::Preview
             && let Some(bounds) = self.finished_box()
@@ -334,6 +349,9 @@ impl MapScreen {
                 renders,
             };
             let changing = self.preview.ui(ui, &areas, bar, of, settings, aside, drawn);
+            if let Some((at, block)) = self.preview.take_click() {
+                self.picture_menu(at, block);
+            }
             // After the preview, so that the scene has this frame's camera.
             self.save_ui(ui, bar, Some(tab_room), drawn);
             return changing;
@@ -396,6 +414,7 @@ impl MapScreen {
             }
         }
         self.box_input(&response, clip, now);
+        self.map_click(&response, now);
 
         self.column_ui(ui, areas.side, drawn);
         self.status_ui(ui, areas.status, area, now, drawn);
@@ -483,12 +502,13 @@ impl MapScreen {
     }
 
     /// The lines a script prints for a screenshot.
-    pub fn line(&self, renders: &Renders) -> Option<String> {
+    pub fn line(&self, renders: &Renders, path: bool) -> Option<String> {
         if self.tab == Tab::Preview {
-            return self.preview.line().map(|line| line + &renders.lines());
+            let line = self.preview.line(path);
+            return line.map(|line| line + &renders.lines());
         }
         if self.tab == Tab::Iso {
-            return self.iso.line();
+            return self.iso.line(path);
         }
         let view = self.view.as_ref()?;
         let cut = self.of.cut.map_or("none".to_string(), |y| y.to_string());

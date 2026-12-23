@@ -19,6 +19,12 @@ fn wheel_and_pinch_add_up_to_levels() {
     let line = |y| wheel(MouseWheelUnit::Line, y);
     let point = |y| wheel(MouseWheelUnit::Point, y);
     assert_eq!(wheel_levels(&mut sum, &[line(1.0)]), 1);
+    // With Ctrl held egui zooms, but the wheel's own event still arrives and counts.
+    let mut with_ctrl = line(1.0);
+    if let Event::MouseWheel { modifiers, .. } = &mut with_ctrl {
+        *modifiers = Modifiers::CTRL;
+    }
+    assert_eq!(wheel_levels(&mut sum, &[with_ctrl]), 1);
     assert_eq!(wheel_levels(&mut sum, &[line(-1.0), line(-1.0)]), -2);
     assert_eq!(wheel_levels(&mut sum, &[point(20.0), point(20.0)]), 0);
     assert_eq!(wheel_levels(&mut sum, &[point(20.0)]), 1);

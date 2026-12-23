@@ -20,15 +20,18 @@ pub enum Ask {
     Middle(IsoOf, [f64; 2]),
     /// The top blocks of these columns, for the height scale.
     Tops(IsoOf, Vec<[i32; 2]>),
+    /// The block right clicked, at this point of the plane.
+    Menu(IsoOf, [f64; 2]),
 }
 
 impl Ask {
-    /// The place of its kind among the three.
+    /// The place of its kind among the four.
     pub fn kind(&self) -> usize {
         match self {
             Ask::Pointer(..) => 0,
             Ask::Middle(..) => 1,
             Ask::Tops(..) => 2,
+            Ask::Menu(..) => 3,
         }
     }
 }
@@ -41,6 +44,8 @@ pub enum Answer {
     Middle(IsoOf, [f64; 2], Option<IsoHit>),
     /// The top blocks found.
     Tops(Vec<i32>),
+    /// What the right click hit.
+    Menu(Option<IsoHit>),
 }
 
 impl Answer {
@@ -50,6 +55,7 @@ impl Answer {
             Answer::Pointer(..) => 0,
             Answer::Middle(..) => 1,
             Answer::Tops(..) => 2,
+            Answer::Menu(..) => 3,
         }
     }
 }
@@ -86,7 +92,7 @@ impl Held {
 
 #[derive(Default)]
 struct Request {
-    asks: [Option<Ask>; 3],
+    asks: [Option<Ask>; 4],
     stop: bool,
 }
 
@@ -134,6 +140,7 @@ impl Picker {
                 let answer = match ask {
                     Ask::Pointer(of, uv) => Answer::Pointer(of, hit(of, uv)),
                     Ask::Middle(of, uv) => Answer::Middle(of, uv, hit(of, uv)),
+                    Ask::Menu(of, uv) => Answer::Menu(hit(of, uv)),
                     // As on the map, the scale counts the blocks a cut hides too, where the
                     // view has been uncut before.
                     Ask::Tops(of, columns) => {

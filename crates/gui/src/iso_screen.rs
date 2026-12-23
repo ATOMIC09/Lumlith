@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-use eframe::egui::{self, CursorIcon, Rect, Sense, TextureId, pos2, vec2};
+use eframe::egui::{self, CursorIcon, Pos2, Rect, Sense, TextureId, pos2, vec2};
 use map::{MapLevel, TileKey};
 use project::{ISO_SAMPLES, IsoHit, IsoPlane};
 use world::Dimension;
@@ -109,7 +109,11 @@ pub struct IsoScreen {
     asked_tops: Option<(IsoOf, MapLevel, [i64; 2])>,
     counts: Vec<u32>,
     /// Which kinds of question await an answer: a newer one takes the place of an older one.
-    waiting: [bool; 3],
+    waiting: [bool; 4],
+    /// Where the right click was that awaits its block.
+    menu_at: Option<Pos2>,
+    /// That click with its block, for the menu.
+    clicked: Option<(Pos2, [i32; 3])>,
 }
 
 impl IsoScreen {
@@ -152,7 +156,9 @@ impl IsoScreen {
             middle: None,
             asked_tops: None,
             counts: Vec::new(),
-            waiting: [false; 3],
+            waiting: [false; 4],
+            menu_at: None,
+            clicked: None,
         }
     }
 
@@ -199,6 +205,8 @@ impl IsoScreen {
         self.entered = false;
         self.entering = None;
         self.strip_held = false;
+        self.menu_at = None;
+        self.clicked = None;
         self.progress.reset();
         if let (Some((worker, _)), Some(of)) = (&self.worker, self.of) {
             worker.want(of, Vec::new(), false, self.steps);
@@ -336,6 +344,20 @@ impl IsoScreen {
                 view.keep_near(around);
             }
         }
+        let clicked = ctx.input(|i| i.pointer.secondary_clicked());
+        if let Some(at) = pointer.filter(|_| clicked && response.contains_pointer())
+            && let Some(of) = self.of
+        {
+            let pixel = [at.x * ppp - self.corner[0], at.y * ppp - self.corner[1]];
+            let uv = view.point_at(pixel, now);
+            self.menu_at = Some(at);
+            self.ask(Ask::Menu(of, uv));
+        }
+    }
+
+    /// The place and block of a right click answered since the last call.
+    pub fn take_click(&mut self) -> Option<(Pos2, [i32; 3])> {
+        self.clicked.take()
     }
 
     /// The status bar; its buttons zoom at the middle of the view.

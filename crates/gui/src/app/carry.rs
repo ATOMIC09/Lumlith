@@ -19,6 +19,7 @@ use crate::opened::Tab;
 use crate::opening::{Opener, Screen, World};
 use crate::preview_parts::flown;
 use crate::queue_view::QueueView;
+use crate::switch;
 use crate::theme;
 use crate::wall::WallView;
 
@@ -70,6 +71,8 @@ pub struct Old {
     interrupted: bool,
     /// A movement key was pressed once.
     flown: bool,
+    /// The path tracing switch is on.
+    path_tracing: bool,
     /// How long the program took to show the names, and whether a script was told.
     times: (Option<Duration>, bool),
     /// Where the window was.
@@ -125,6 +128,7 @@ impl App {
         if old.flown {
             ctx.data_mut(|d| d.insert_temp(flown(), true));
         }
+        switch::set_path_tracing(ctx, old.path_tracing);
         let mut notice = RESET.to_string();
         if old.interrupted {
             notice.push_str(AGAIN);
@@ -199,6 +203,7 @@ impl App {
             view,
             interrupted: false,
             flown: self.flown,
+            path_tracing: self.path_tracing,
             times: (self.times.names, self.times.printed),
             window: self.window,
             since,
@@ -226,6 +231,7 @@ impl App {
             )
         });
         self.flown = ctx.data(|d| d.get_temp::<bool>(flown())).is_some();
+        self.path_tracing = switch::path_tracing(ctx);
         let Some(inner) = inner.filter(|_| !minimized) else {
             return;
         };

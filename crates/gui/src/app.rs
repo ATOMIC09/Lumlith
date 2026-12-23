@@ -20,6 +20,7 @@ use crate::card::Card;
 use crate::close_ask::CloseAsk;
 use crate::focus::Keys;
 use crate::iso_worker::IsoWorker;
+use crate::look_hold;
 use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
 use crate::opened::{held_folders, world_name, world_screen};
@@ -125,6 +126,8 @@ pub struct App {
     back: carry::Back,
     window: Option<Geometry>,
     flown: bool,
+    /// Path tracing is on, for the next window.
+    path_tracing: bool,
 }
 
 impl App {
@@ -150,6 +153,7 @@ impl App {
         cc.egui_ctx.set_fonts(begin.fonts.clone());
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         if let Some(script) = &begin.script {
+            look_hold::never(&cc.egui_ctx);
             // Whatever the screen's scale: the script's, or points equal pixels.
             cc.egui_ctx.set_pixels_per_point(script.scale());
         }
@@ -216,6 +220,7 @@ impl App {
             back: carry::Back::default(),
             window: None,
             flown: false,
+            path_tracing: false,
         };
         if let Some(old) = old {
             // The window was made where the old one was.
@@ -455,6 +460,22 @@ impl App {
         changing
     }
 
+    /// Draws the right click's menu and puts what it copied on the clipboard. A script run
+    /// prints that instead: the machine's clipboard is not the script's.
+    fn menu(&mut self, ctx: &egui::Context) {
+        let Some(map) = &mut self.map else {
+            return;
+        };
+        map.paint_menu(ctx, &mut self.drawn);
+        match map.take_copy() {
+            Some(text) if self.script.is_some() => {
+                let _ = writeln!(std::io::stdout(), "copied: {text}");
+            }
+            Some(text) => ctx.copy_text(text),
+            None => {}
+        }
+    }
+
     /// Tells the queue whether the window is in use, so that it keeps its GPU steps short.
     fn tell_in_use(&mut self, ctx: &egui::Context) {
         let since = self.last_input.map(|at| at.elapsed());
@@ -505,6 +526,9 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
         }
         // Here and not in `ui`, which a minimized window skips.
+        if self.card.lost() || ctx.input(|i| i.viewport().close_requested()) {
+            look_hold::release(ctx);
+        }
         if self.card.lost() {
             self.close.close(ctx);
             return;
@@ -517,6 +541,14 @@ impl eframe::App for App {
             script.feed(raw);
         }
         self.had_focus = ctx.memory(|m| m.focused()).is_some();
+        // Here too: a window that lost the focus may not be drawn again soon.
+        if raw
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::WindowFocused(false)))
+        {
+            look_hold::focus_lost(ctx);
+        }
         let used = raw.events.iter().any(|e| {
             matches!(
                 e,
@@ -535,6 +567,12 @@ impl eframe::App for App {
         self.keys.take(ctx, raw, ours);
         // After Tab is taken: the question's filter would drop it.
         self.close.filter(raw);
+        if let Some(map) = &mut self.map {
+            if self.close.asking() {
+                map.close_menu();
+            }
+            map.menu_filter(raw);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -562,6 +600,12 @@ impl eframe::App for App {
             || self.pictures.pending() > 0
             || self.scanner.busy()
             || self.screen.is_opening();
+        self.menu(&ctx);
+        // Whatever took the preview off the screen, or the pointer's button up.
+        look_hold::sweep(&ctx);
+        if self.close.asking() {
+            look_hold::release(&ctx);
+        }
         self.close.show(&ctx, &mut self.drawn);
         self.say_reset(&ctx);
         self.keys.finish(&ctx, self.close.asking());

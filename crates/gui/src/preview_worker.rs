@@ -3,17 +3,22 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use eframe::wgpu;
-use project::{JobState, Picture, Preview, SceneFile};
+use project::{JobState, Picture, Preview, SceneCamera, SceneFile, Sun};
 
 use crate::map_worker::{MapPacks, SharedPacks};
 use crate::opening::World;
+use crate::script;
 
 /// The samples every pixel has before the path traced picture takes the quick light's place.
 const SAMPLES_TO_SHOW: u32 = 4;
+/// How long a view without path tracing rests before the speed of path tracing is measured.
+const BEFORE_MEASURING: Duration = Duration::from_millis(500);
+/// The most seconds of samples the measurement takes.
+const MEASURING: f64 = 0.1;
 
 /// What the window wants to see.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,6 +27,8 @@ pub struct Want {
     pub scene: SceneFile,
     /// The picture's size in physical pixels.
     pub size: [u32; 2],
+    /// Path tracing is on; without it the quick light is the only picture.
+    pub path: bool,
     /// The camera moves or the time of day is dragged: only the quick light is drawn.
     pub quick: bool,
     /// The samples a resting picture goes to.
@@ -47,12 +54,30 @@ pub enum Message {
         /// Samples of a pixel per second the resting picture reached, once it is measured.
         rate: Option<f64>,
     },
+    /// The speed of path tracing has been measured for a view that is not path traced.
+    Rate {
+        /// The job of the box.
+        job: Arc<JobState>,
+        /// The number of the request.
+        serial: u64,
+        /// Samples of a pixel per second; `None` when nothing could be told.
+        rate: Option<f64>,
+    },
     /// The box could not be loaded or drawn.
     Failed {
         /// The job of the box.
         job: Arc<JobState>,
         /// What to tell.
         error: String,
+    },
+    /// The answer to a pick.
+    Picked {
+        /// The job of the box.
+        job: Arc<JobState>,
+        /// The number of the pick.
+        id: u64,
+        /// What the pixel shows; `None` for the sky.
+        picked: Option<gpu::Picked>,
     },
 }
 
@@ -72,6 +97,8 @@ struct Request {
     next: Option<Order>,
     /// Who waits for the present picture.
     snapshots: Vec<Snapshot>,
+    /// The newest pick not yet answered: its number and pixel.
+    pick: Option<(u64, [u32; 2])>,
     /// The preview is not on screen.
     resting: bool,
     stop: bool,
@@ -88,8 +115,11 @@ enum Next {
     Stop,
     Snapshot(Vec<Snapshot>),
     New(Box<Order>),
+    Pick(u64, [u32; 2]),
     /// More samples for the order in hand.
     More,
+    /// The view has rested: the speed of path tracing is to be measured.
+    Measure,
 }
 
 impl Shared {
@@ -98,8 +128,9 @@ impl Shared {
         self.changed.notify_all();
     }
 
-    /// Sleeps until there is something to do; `busy` says whether samples are lacking.
-    fn next(&self, busy: bool) -> Next {
+    /// Sleeps until there is something to do; `busy` says whether samples are lacking, `measure`
+    /// when the speed is to be measured if nothing else comes first.
+    fn next(&self, busy: bool, measure: Option<Instant>) -> Next {
         let mut request = self.request.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             // Before all else: they ask for the picture as it is now.
@@ -112,8 +143,24 @@ impl Shared {
             if let Some(order) = request.next.take() {
                 return Next::New(Box::new(order));
             }
+            // After a new order, so that it asks about that view; before more samples.
+            if let Some((id, pixel)) = request.pick.take() {
+                return Next::Pick(id, pixel);
+            }
             if busy && !request.resting {
                 return Next::More;
+            }
+            if let Some(at) = measure.filter(|_| !request.resting) {
+                let left = at.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Next::Measure;
+                }
+                let (woken, _) = self
+                    .changed
+                    .wait_timeout(request, left)
+                    .unwrap_or_else(PoisonError::into_inner);
+                request = woken;
+                continue;
             }
             request = self
                 .changed
@@ -160,6 +207,11 @@ impl PreviewWorker {
         });
     }
 
+    /// Asks what a pixel of the picture shows; only the newest question counts.
+    pub fn pick(&self, id: u64, pixel: [u32; 2]) {
+        self.shared.change(|r| r.pick = Some((id, pixel)));
+    }
+
     /// Hands the present picture to `take`, on the worker's thread.
     pub fn snapshot(&self, take: Snapshot) {
         self.shared.change(|r| r.snapshots.push(take));
@@ -169,6 +221,7 @@ impl PreviewWorker {
     pub fn rest(&self) {
         self.shared.change(|r| {
             r.next = None;
+            r.pick = None;
             r.resting = true;
         });
     }
@@ -208,7 +261,12 @@ struct Drawer {
     path_shown: bool,
     /// The seconds resting batches took since the order came, and the samples then.
     timed: (f64, u32),
+    /// The view whose speed was measured last.
+    measured: Option<ViewOf>,
 }
+
+/// What the measured speed belongs to: the box's job, the camera, the sun and the size.
+type ViewOf = (Arc<JobState>, SceneCamera, Sun, [u32; 2]);
 
 impl Drawer {
     /// Makes the preview fit the order; false if its loading was cancelled.
@@ -244,6 +302,41 @@ impl Drawer {
         Ok(true)
     }
 
+    /// Whether the speed of path tracing is still to be measured for this order's view: only
+    /// without path tracing, at rest, while no render runs, and when there are no samples that
+    /// have told it already.
+    fn wants_measure(&self, order: &Order) -> bool {
+        let want = &order.want;
+        let done = self
+            .measured
+            .as_ref()
+            .is_some_and(|(job, camera, sun, size)| {
+                Arc::ptr_eq(job, &order.job)
+                    && (*camera, *sun, *size)
+                        == (want.scene.camera, want.scene.render.sun, want.size)
+            });
+        !want.path
+            && !want.paused
+            && !done
+            && self.preview.as_ref().is_some_and(|p| p.samples() == 0)
+    }
+
+    /// Measures the speed for the order's view; the samples it takes are not shown.
+    fn measure(&mut self, order: &Order) -> Result<Option<Message>, String> {
+        let Some(preview) = &mut self.preview else {
+            return Ok(None);
+        };
+        let rate = preview.measure(MEASURING).map_err(|e| e.to_string())?;
+        let want = &order.want;
+        let job = Arc::clone(&order.job);
+        self.measured = Some((job, want.scene.camera, want.scene.render.sun, want.size));
+        Ok(Some(Message::Rate {
+            job: Arc::clone(&order.job),
+            serial: order.serial,
+            rate,
+        }))
+    }
+
     /// Draws once for the order; returns the message and whether more samples are lacking.
     fn draw(&mut self, order: &Order, new: bool) -> Result<Option<(Message, bool)>, String> {
         let Some(preview) = &mut self.preview else {
@@ -258,7 +351,11 @@ impl Drawer {
         // While a render runs a resting picture stays as it is.
         let paused = want.paused && !want.quick;
         let mut rate = None;
-        let done = if want.quick || rested {
+        let done = if !want.path {
+            preview.draw_quick().map_err(|e| e.to_string())?;
+            self.path_shown = false;
+            true
+        } else if want.quick || rested {
             preview.draw_quick().map_err(|e| e.to_string())?;
             self.path_shown = false;
             paused
@@ -294,17 +391,21 @@ impl Drawer {
             .is_some_and(|(job, had)| Arc::ptr_eq(job, &order.job) && *had == size);
         let new = (!has).then(|| (preview.image().view().clone(), size));
         self.sent = Some((Arc::clone(&order.job), size));
+        // The samples a picture without path tracing may have are not shown.
+        let samples = if want.path { preview.samples() } else { 0 };
+        // A speed still to be measured keeps the request open, for a script's `wait`.
+        let done = done && !self.wants_measure(order);
         let message = Message::Picture {
             job: Arc::clone(&order.job),
             serial: order.serial,
             new,
-            samples: preview.samples(),
+            samples,
             done,
             rate,
         };
         // The quick light is one picture for each request, and while a render runs nothing
         // follows it.
-        let more = !want.quick && !done && !want.paused;
+        let more = want.path && !want.quick && !done && !want.paused;
         Ok(Some((message, more)))
     }
 }
@@ -321,8 +422,13 @@ fn work(
     let mut drawer = Drawer::default();
     let mut order: Option<Box<Order>> = None;
     let mut busy = false;
+    let mut measure: Option<Instant> = None;
     loop {
-        let new = match shared.next(busy) {
+        let next = shared.next(busy, measure);
+        if !matches!(next, Next::Stop) {
+            script::gpu_round();
+        }
+        let new = match next {
             Next::Stop => return,
             Next::Snapshot(takers) => {
                 // Without a picture the rows stay without one.
@@ -339,6 +445,36 @@ fn work(
                 true
             }
             Next::More => false,
+            Next::Measure => {
+                measure = None;
+                if let Some(order) = &order {
+                    let message = drawer.measure(order).unwrap_or_else(|error| {
+                        drawer = Drawer::default();
+                        let job = Arc::clone(&order.job);
+                        Some(Message::Failed { job, error })
+                    });
+                    if let Some(message) = message {
+                        if send.send(message).is_err() {
+                            return;
+                        }
+                        ctx.request_repaint();
+                    }
+                }
+                continue;
+            }
+            Next::Pick(id, pixel) => {
+                if let Some(order) = &order {
+                    // A pick that fails opens no menu; drawing says what is wrong.
+                    let preview = drawer.preview.as_mut();
+                    let picked = preview.and_then(|p| p.pick(pixel).ok().flatten());
+                    let job = Arc::clone(&order.job);
+                    if send.send(Message::Picked { job, id, picked }).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
+                }
+                continue;
+            }
         };
         let Some(order) = &order else {
             continue;
@@ -349,6 +485,9 @@ fn work(
             }
             drawer.draw(order, new)
         })();
+        // A new request starts the rest anew.
+        measure = (drawn.is_ok() && drawer.wants_measure(order))
+            .then(|| Instant::now() + BEFORE_MEASURING);
         let message = match drawn {
             Ok(Some((message, more))) => {
                 busy = more;
