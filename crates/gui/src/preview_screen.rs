@@ -339,6 +339,12 @@ impl PreviewScreen {
             switch::clean_row(ui, row, &mut settings.keep_noise, drawn);
             row = row.translate(vec2(0.0, switch::HEIGHT));
         }
+        // Only the overworld has clouds.
+        if of.0 == Dimension::Overworld {
+            let above = scene.camera.eye[1] >= project::CLOUD_BASE;
+            switch::clouds_row(ui, row, &mut settings.no_clouds, above, drawn);
+            row = row.translate(vec2(0.0, switch::HEIGHT));
+        }
         settings.exposure = BRIGHTNESS.ui(ui, row, settings.exposure, drawn);
         let row = row.translate(vec2(0.0, switch::HEIGHT));
         let fov = match scene.camera.lens {

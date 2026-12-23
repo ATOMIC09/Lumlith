@@ -134,6 +134,9 @@ pub struct SceneRender {
     /// The distance in blocks from which on nothing but fog is seen; left out or 0: no fog.
     #[serde(default, skip_serializing_if = "no_fog")]
     pub fog: f32,
+    /// The clouds are in the sky; on in files that do not say.
+    #[serde(default = "yes")]
+    pub clouds: bool,
 }
 
 /// True when the fog is not worth writing.
@@ -230,6 +233,7 @@ impl SceneFile {
                 aimed_rays: true,
                 clean: true,
                 fog: 0.0,
+                clouds: true,
             },
             biome: None,
         };
@@ -356,6 +360,7 @@ impl SceneFile {
             exposure: self.render.exposure,
             tone: self.render.tone,
             fog: self.render.fog,
+            clouds: self.render.clouds,
         }
     }
 
@@ -540,6 +545,7 @@ mod tests {
                 aimed_rays: true,
                 clean: true,
                 fog: 0.0,
+                clouds: true,
             },
             biome: None,
         }
@@ -592,7 +598,8 @@ mod tests {
     "exposure": 0.0,
     "tone": "shoulder",
     "aimed_rays": true,
-    "clean": true
+    "clean": true,
+    "clouds": true
   },
   "biome": null
 }
@@ -605,10 +612,11 @@ mod tests {
     }
 
     #[test]
-    fn an_older_file_without_clean_has_it_on() {
-        let older = SAMPLE_TEXT.replace(",\n    \"clean\": true", "");
+    fn an_older_file_without_clean_or_clouds_has_them_on() {
+        let older = SAMPLE_TEXT.replace(",\n    \"clean\": true,\n    \"clouds\": true", "");
         assert_ne!(older, SAMPLE_TEXT);
-        assert!(SceneFile::from_text(&older).unwrap().render.clean);
+        let render = SceneFile::from_text(&older).unwrap().render;
+        assert!(render.clean && render.clouds);
     }
 
     #[test]
@@ -645,6 +653,7 @@ mod tests {
         other.render.tone = Tone::None;
         other.render.aimed_rays = false;
         other.render.clean = false;
+        other.render.clouds = false;
         other.biome = Some("swampland".to_string());
         let mut wide = sample();
         wide.dimension = Dimension::End;

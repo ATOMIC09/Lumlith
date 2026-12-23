@@ -52,8 +52,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--no-clean] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--no-clean] [--no-clouds] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--water-depth <0 to 1>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -180,6 +180,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --adapter <text>      gpu-info, gpu-test, render --gpu, map --gpu: the GPU whose name contains the text (default: the best real GPU)
                         gpu-test: runs a compute shader, compares its image with the CPU's, writes a PNG
                         (default size 512x256, default out/gpu-test.png) and prints both checksums
+  --no-clouds           render: no clouds in the sky; also without it there are none in the Nether and the End,
+                        with the camera above height 192 or with parallel rays
   --no-aim              render, --mode path: no aimed emitter rays (on the CPU and the GPU); a bounce ray that meets
                         an emitter receives its light with weight 1
   --clean               render, --mode path --gpu: take the noise out of the PNG and print the filter's
@@ -281,6 +283,8 @@ struct Options {
     exr: Option<PathBuf>,
     /// `--no-aim` for `render`: no aimed emitter rays, on the CPU and the GPU.
     no_aim: bool,
+    /// `--no-clouds` for `render`.
+    no_clouds: bool,
     /// `--clean` for `render`: the noise filter.
     clean: bool,
     /// `--no-clean` for `render`: not the noise filter, whatever the scene file says.
@@ -660,6 +664,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--no-aim" if command == Command::Render => opts.no_aim = true,
             "--clean" if command == Command::Render => opts.clean = true,
             "--no-clean" if command == Command::Render => opts.no_clean = true,
+            "--no-clouds" if command == Command::Render => opts.no_clouds = true,
             "--reference" if command == Command::Render => {
                 opts.reference = Some(PathBuf::from(iter.next()?));
             }
@@ -1591,6 +1596,7 @@ fn scene_from_options(spec: &str, opts: &Options) -> Result<SceneFile, String> {
             aimed_rays: !opts.no_aim,
             clean: opts.clean,
             fog,
+            clouds: true,
         },
         biome: opts.biome.clone(),
     })
@@ -1600,11 +1606,13 @@ fn scene_from_options(spec: &str, opts: &Options) -> Result<SceneFile, String> {
 ///
 /// Without a world, the view comes from the `--scene` file.
 fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> {
-    let view = match (spec, &opts.scene) {
+    let mut view = match (spec, &opts.scene) {
         (Some(spec), _) => scene_from_options(spec, opts)?,
         (None, Some(file)) => SceneFile::load(file).map_err(error_text)?,
         (None, None) => return Err("render needs a world or --scene".to_string()),
     };
+    // Also for a scene file; a saved scene keeps it.
+    view.render.clouds &= !opts.no_clouds;
     let camera = view.camera();
     camera.validate()?;
     if opts.mode.as_deref() == Some("quick") {

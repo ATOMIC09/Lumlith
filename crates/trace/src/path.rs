@@ -7,7 +7,8 @@ use crate::colour::{Tone, srgb_encode, tone_map};
 use crate::emitter::day_factor;
 use crate::render::{Image, Pixel, Render, RenderStats, draw_with, fnv1a, in_pool, jitter, mix};
 use crate::sky::{
-    SUN_IRRADIANCE, SUN_RADIUS_DEGREES, SeenSky, sky_k, sky_luminance, sky_radiance, sun_light,
+    CLOUD_BASE, SUN_IRRADIANCE, SUN_RADIUS_DEGREES, SeenSky, sky_k, sky_luminance, sky_radiance,
+    sun_light,
 };
 use crate::walk::MAX_PARTIAL;
 use crate::{Camera, Hit, Settings, Spot, Tracer, Unwatched, Watch};
@@ -28,6 +29,8 @@ pub struct PathSettings {
     pub tone: Tone,
     /// The distance in blocks from which on nothing but fog is seen; 0 for no fog.
     pub fog: f32,
+    /// The clouds are part of the seen sky (only with the camera below [`crate::CLOUD_BASE`]).
+    pub clouds: bool,
 }
 
 impl Default for PathSettings {
@@ -38,6 +41,7 @@ impl Default for PathSettings {
             exposure: 0.0,
             tone: Tone::Shoulder,
             fog: 0.0,
+            clouds: true,
         }
     }
 }
@@ -265,7 +269,7 @@ fn radiance(
                     let seen = if !light.parallel {
                         light
                             .seen
-                            .seen(dir.map(|c| c as f32), tracer.sky_pictures())
+                            .seen(origin, dir.map(|c| c as f32), tracer.sky_pictures())
                     } else if light.sun_up && dot(dir, light.sun) >= light.cos_radius {
                         [1.0; 3]
                     } else {
@@ -421,7 +425,7 @@ pub fn render_path_watched(
         k: sky_k(),
         sun_up: sun[1] >= 0.0,
         day: day_factor(sun[1]),
-        seen: SeenSky::new(sun),
+        seen: SeenSky::new(sun).with_clouds(path.clouds && camera.eye[1] < CLOUD_BASE),
         sun_colour: sun_light(sun),
         fog: path.fog,
         fog_colour: SeenSky::new(sun).horizon_light(),

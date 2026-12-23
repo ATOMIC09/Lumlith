@@ -489,11 +489,12 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
     return Stop(0u, no_hit(), base, d, vec3<i32>(0), 0u, 0.0);
 }
 
-// The sky as a camera ray or a mirrored ray meets it along `dir`; both see the same. Parallel
-// rays see the plain sky and the sun's disc, white.
-fn met_sky(dir: vec3<f32>) -> vec3<f32> {
+// The sky as a camera ray or a mirrored ray meets it, from `origin` (where the camera is or the
+// ray was mirrored) along `dir`; both see the same. Parallel rays see the plain sky and the sun's
+// disc, white.
+fn met_sky(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     if cam.ortho == 0u {
-        return seen_sky(dir);
+        return seen_sky(origin, dir);
     }
     if light.sun_up != 0u && dot(dir, light.sun.xyz) >= light.consts.x {
         return vec3<f32>(1.0);
@@ -557,7 +558,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         if found.kind == 0u {
             let md = found.d;
             if bounce == 0u || specular {
-                let s = met_sky(md);
+                let s = met_sky(origin, md);
                 if bounce == 0u {
                     sum = s;
                 } else {

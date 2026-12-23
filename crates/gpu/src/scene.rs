@@ -32,7 +32,7 @@ pub(crate) mod private {
         /// Aimed emitter rays are on and the scene has emitters.
         pub aims: bool,
         /// The word of `words` where the sky's pictures begin; 0 without them.
-        pub sky_at: u32,
+        pub sky_at: crate::path::SkyAt,
         /// Where the pipelines of [`crate::ViewImage`] are kept once built.
         pub view: &'a std::sync::OnceLock<crate::view_image::ViewPipelines>,
     }

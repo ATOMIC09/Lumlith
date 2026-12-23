@@ -1,5 +1,6 @@
 //! A switch: a row with a label on the left and, at its right end, a track whose knob lies to
-//! the right when on. And the settings that have one: shading, path tracing and remove noise.
+//! the right when on. And the settings that have one: shading, path tracing, remove noise and
+//! clouds.
 
 use eframe::egui::{self, Align, CursorIcon, Rect, Sense, pos2, vec2};
 
@@ -17,6 +18,10 @@ const INSET: f32 = 3.0;
 const PATH_TRACING: &str = "Path tracing";
 /// What the remove noise switch says.
 const REMOVE_NOISE: &str = "Remove noise";
+/// What the clouds switch says.
+const CLOUDS: &str = "Clouds";
+/// Said over the clouds switch while the camera is too high to see them.
+const TOO_HIGH: &str = "Fly below 192 to see the clouds";
 /// What the shading switch says.
 const SHADING: &str = "Shading";
 
@@ -131,6 +136,25 @@ pub fn clean_row(ui: &mut egui::Ui, row: Rect, keep: &mut bool, drawn: &mut Vec<
     let mut on = !*keep;
     self::ui(ui, row, REMOVE_NOISE, &mut on, Region::Side, drawn);
     *keep = !on;
+}
+
+/// The clouds switch of the box in `row`, `off` being its opposite; greyed when the camera is
+/// `above` the clouds.
+pub fn clouds_row(
+    ui: &mut egui::Ui,
+    row: Rect,
+    off: &mut bool,
+    above: bool,
+    drawn: &mut Vec<String>,
+) {
+    let mut on = !*off;
+    let mut part = dimmed(ui, row, !above);
+    self::ui(&mut part, row, CLOUDS, &mut on, Region::Side, drawn);
+    *off = !on;
+    if above {
+        ui.interact(row, egui::Id::unique("clouds hint"), Sense::hover())
+            .on_hover_text(TOO_HIGH);
+    }
 }
 
 #[cfg(test)]
