@@ -3,7 +3,7 @@
 //! step that puts such parts into the scene.
 
 mod banner;
-mod chest;
+pub(crate) mod chest;
 mod geometry;
 mod items;
 mod stand;

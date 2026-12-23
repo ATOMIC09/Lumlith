@@ -99,6 +99,7 @@ pub(crate) fn double_chest_half(name: &str, front: Face, left: bool) -> Option<M
 mod tests {
     use super::super::test_support::{bounds, image_of};
     use super::*;
+    use world::{BlockState, PropValue};
 
     #[test]
     fn halves_meet_on_every_front() {
@@ -119,6 +120,28 @@ mod tests {
                     "textures/entity/chest/double_normal"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_chest_state_marked_as_a_half_is_built_as_that_half() {
+        for (value, left) in [("left", true), ("right", false)] {
+            let state = BlockState::new(
+                "minecraft:chest",
+                vec![
+                    (
+                        "minecraft:cardinal_direction".into(),
+                        PropValue::Str("north".into()),
+                    ),
+                    (
+                        crate::chest_halves::HALF.into(),
+                        PropValue::Str(value.into()),
+                    ),
+                ],
+            );
+            let got = super::super::chest_model("chest", &state).unwrap();
+            let want = double_chest_half("chest", Face::North, left).unwrap();
+            assert_eq!(got.parts, want.parts);
         }
     }
 

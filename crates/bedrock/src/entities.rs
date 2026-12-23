@@ -483,6 +483,24 @@ impl BedrockWorld {
         found
     }
 
+    /// The block entities of one chunk; none when the record cannot be read.
+    pub fn chunk_block_entities(&self, dim: Dimension, pos: ChunkPos) -> Vec<BlockEntity> {
+        let mut found = Found::default();
+        let entry = self.chunk_records(dim, pos).and_then(|r| r.block_entities);
+        if let Some(entry) = entry {
+            let area = BlockBox {
+                min: [i32::MIN; 3],
+                max: [i32::MAX; 3],
+            };
+            let key = chunk_key(dim, pos, TAG_BLOCK_ENTITIES);
+            // A record that cannot be read leaves its chests single.
+            let _ = self
+                .db()
+                .with_value(&key, &entry, |v| read_block_entities(v, &area, &mut found));
+        }
+        found.values
+    }
+
     /// The armor stands of `dim` that stand in `area`.
     pub fn armor_stands(&self, dim: Dimension, area: &BlockBox) -> Found<ArmorStand> {
         // A chunk may list an entity that stands just past its edge, hence the margin.

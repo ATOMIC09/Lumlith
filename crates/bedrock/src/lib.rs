@@ -6,6 +6,7 @@ pub mod biome_names;
 pub mod biomes;
 pub mod blockdata;
 pub mod census;
+pub mod chest_halves;
 pub mod db;
 pub mod details;
 pub mod discover;

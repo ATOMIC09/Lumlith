@@ -10,7 +10,7 @@ use crate::entities::{BlockEntity, BlockEntityKind};
 use crate::models::{cardinal_front, double_chest_half, face_offset, is_double_chest};
 
 /// The other half of every chest of a pair, from whichever half records it.
-pub(super) fn pairs(entities: &[BlockEntity]) -> BTreeMap<[i32; 3], [i32; 3]> {
+pub(crate) fn pairs(entities: &[BlockEntity]) -> BTreeMap<[i32; 3], [i32; 3]> {
     let mut partner = BTreeMap::new();
     for entity in entities {
         let BlockEntityKind::Chest {
@@ -42,16 +42,18 @@ fn chest(states: &[BlockState]) -> Option<(&BlockState, &str)> {
     Some((state, kind))
 }
 
-/// The half of the large chest at `pos`, whose other half is at `other`. `cell` gives the block
-/// states of a cell of the scene; the other half may lie outside it.
-pub(super) fn half<'a>(
+/// The front of the chests of a pair and whether the one at `pos` is its left half, when the two
+/// make a large chest. `here` are the block states of `pos` and `there` those of `other`; `None`
+/// for a cell that is not known, which is taken to fit.
+pub(crate) fn left_half(
     pos: [i32; 3],
     other: [i32; 3],
-    cell: &impl Fn([i32; 3]) -> Option<(&'a [BlockState], &'a Model)>,
-) -> Option<Detail> {
-    let (state, kind) = chest(cell(pos)?.0)?;
+    here: &[BlockState],
+    there: Option<&[BlockState]>,
+) -> Option<(Face, bool)> {
+    let (state, kind) = chest(here)?;
     let front = cardinal_front(state)?;
-    if let Some((states, _)) = cell(other) {
+    if let Some(states) = there {
         let (there, other_kind) = chest(states)?;
         if other_kind != kind || cardinal_front(there) != Some(front) {
             return None;
@@ -69,6 +71,19 @@ pub(super) fn half<'a>(
         return None;
     };
     debug_assert!(!matches!(front, Face::Up | Face::Down));
+    Some((front, left))
+}
+
+/// The half of the large chest at `pos`, whose other half is at `other`. `cell` gives the block
+/// states of a cell of the scene; the other half may lie outside it.
+pub(super) fn half<'a>(
+    pos: [i32; 3],
+    other: [i32; 3],
+    cell: &impl Fn([i32; 3]) -> Option<(&'a [BlockState], &'a Model)>,
+) -> Option<Detail> {
+    let here = cell(pos)?.0;
+    let (front, left) = left_half(pos, other, here, cell(other).map(|c| c.0))?;
+    let (state, _) = chest(here)?;
     Some(Detail {
         cell: pos,
         replace: true,

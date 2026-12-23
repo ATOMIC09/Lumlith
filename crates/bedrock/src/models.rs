@@ -4141,6 +4141,10 @@ fn chest_model(name: &str, state: &BlockState) -> Option<Model> {
     let front = str_property(state, "minecraft:cardinal_direction")
         .and_then(face_named)
         .unwrap_or(Face::South);
+    // Set on the chests of a pair by the views that read block states only.
+    if let Some(half) = str_property(state, crate::chest_halves::HALF) {
+        return double_chest_half(name, front, half == crate::chest_halves::LEFT);
+    }
     let at = TURN.iter().position(|f| *f == front)? as i32;
     let frame = (Face::South, Face::Up);
     // The body is 10 px tall and the lid starts 1 px below its top; the body stops where the lid

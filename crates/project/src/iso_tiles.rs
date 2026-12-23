@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use bedrock::tints::BiomeTints;
 use map::{BiomeSource, TILE_PIXELS, TileKey};
-use world::{Dimension, RegionPos};
+use world::{Dimension, RegionPos, WorldSource};
 
 mod draw;
 mod plan;
@@ -216,7 +216,7 @@ pub fn with_iso_tiles<R>(
     work: impl FnOnce(&mut IsoTiles) -> R,
 ) -> Result<R, Error> {
     let heights = iso::heights(settings.dim, settings.cut).map_err(Error::Other)?;
-    let source = opened.source();
+    let source = &opened.view_source();
     let cache = match (&settings.cache_dir, source.stamp()) {
         (Some(dir), Some(stamp)) => Some(iso::IsoCache::new(dir, stamp, settings.cut, iso::MARGIN)),
         _ => None,

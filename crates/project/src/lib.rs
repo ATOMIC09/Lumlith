@@ -4,6 +4,7 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use bedrock::BedrockWorld;
+use bedrock::chest_halves::{ChunkEntities, ViewSource};
 pub use bedrock::discover::{WorldEntry, open_in_game};
 use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
 use bedrock::packs::{PackStack, default_packs_dir};
@@ -262,6 +263,13 @@ impl OpenWorld {
             Kind::Synthetic(w) => w,
             Kind::Bedrock(w, _) => w.as_ref(),
         }
+    }
+
+    /// The world as the map and the isometric view read it: chests of a pair say which half they
+    /// are (see [`ViewSource`]).
+    pub fn view_source(&self) -> ViewSource<'_> {
+        let entities = self.bedrock().map(|w| w as &dyn ChunkEntities);
+        ViewSource::new(self.source(), entities)
     }
 
     /// The Bedrock world, if it is one.

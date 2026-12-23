@@ -295,7 +295,7 @@ impl MapJob {
             return Ok(None);
         }
         state.set_stage(Stage::Regions);
-        let source = opened.source();
+        let source = &opened.view_source();
         let area = self.resolve_area(source)?;
         self.check_size(area)?;
         let request = FlatRequest {

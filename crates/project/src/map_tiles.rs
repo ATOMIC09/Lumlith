@@ -11,7 +11,7 @@ use bedrock::tints::BiomeTints;
 use blocks::surface::TintColours;
 use map::{MapLevel, PaletteEntry, RegionCache, RegionColumns, RegionStore, ScanStart, TileKey};
 use rayon::prelude::*;
-use world::{Dimension, RegionPos};
+use world::{Dimension, RegionPos, WorldSource};
 
 use crate::map_job::{Setup, biome_colours, pack_region, shade_options, with_models};
 use crate::{Error, MapShade, OpenWorld, Packs, other, scan_start};
@@ -220,7 +220,7 @@ pub fn with_map_tiles<R: Send>(
     work: impl FnOnce(&mut MapTiles<'_>) -> R + Send,
 ) -> Result<R, Error> {
     let tinted = settings.column_tints && opened.biomes().is_some();
-    let source = opened.source();
+    let source = &opened.view_source();
     // As the models set up their cache: none for a source without a stamp.
     let cache_files = settings.cache_dir.clone().zip(source.stamp());
     let setup = Setup {
