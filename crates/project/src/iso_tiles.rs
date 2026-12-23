@@ -373,7 +373,8 @@ impl IsoTiles {
         }
     }
 
-    /// Loads no more regions until the next step, so that another maker has the CPU.
+    /// Loads no more regions until the next step and gives up the scans that run, so that another
+    /// maker has the CPU.
     pub fn pause(&mut self) {
         self.loader.pause();
     }
@@ -518,7 +519,9 @@ impl IsoTiles {
         }
         self.account();
 
-        self.loader.want(self.requests(&needs), self.scene.complete);
+        let hurried = self.ceiling.is_some();
+        self.loader
+            .want(self.requests(&needs), self.scene.complete, hurried);
         let missing: HashSet<RegionPos> = needs
             .iter()
             .filter(|n| self.is_open(n.key))

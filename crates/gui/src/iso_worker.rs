@@ -259,8 +259,15 @@ impl IsoWorker {
 
     /// Stops drawing and loading until the next [`IsoWorker::want`].
     pub fn hold(&self, of: IsoOf, seen: u64) {
-        self.want(of, Vec::new(), false, seen);
-        self.shared.change(|r| r.held = true);
+        // In one change, so that the worker never sees the request without the hold.
+        self.shared.change(|r| {
+            r.of = Some(of);
+            r.tiles.clear();
+            r.quick = false;
+            r.seen = seen;
+            r.new = true;
+            r.held = true;
+        });
     }
 
     /// Takes less graphics memory from the next request on, as another maker runs beside it.

@@ -58,6 +58,8 @@ struct Queue {
     completing: usize,
     /// No reader takes another region until more is wanted.
     paused: bool,
+    /// The view follows the pointer: no region is finished for the other sides meanwhile.
+    hurried: bool,
 }
 
 /// A region for a reader to load.
@@ -73,6 +75,12 @@ struct Task {
 }
 
 impl Queue {
+    /// Gives a task up, so that its region can be taken again.
+    fn give_up(&mut self, task: Task) {
+        self.taken.remove(&task.pos);
+        self.completing -= usize::from(task.completion);
+    }
+
     /// The next thing to do: a wanted region, else, when none is missing, a partial one.
     /// Only `most` of those are finished at once, so that a new wanted region finds a reader.
     fn take(&mut self, most: usize) -> Option<Task> {
@@ -91,7 +99,7 @@ impl Queue {
                 completion: false,
                 again: self.partial.contains_key(&pos),
             }
-        } else if self.wanted.is_empty() && self.completing < most {
+        } else if self.wanted.is_empty() && !self.hurried && self.completing < most {
             let &pos = self.partial.keys().find(|p| !self.taken.contains(p))?;
             self.completing += 1;
             Task {
@@ -113,6 +121,10 @@ struct Shared {
     queue: Mutex<Queue>,
     changed: Condvar,
     stop: AtomicBool,
+    /// Counts the pauses: a scan that began before the last one gives up.
+    pauses: AtomicU64,
+    /// [`Queue::hurried`] for the scans that run, which do not take the lock.
+    hurried: AtomicBool,
     read: AtomicU64,
     scanned: AtomicU64,
 }
@@ -123,15 +135,16 @@ impl Shared {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The next region to load; waits for one, `None` to end.
-    fn next(&self, most: usize) -> Option<Task> {
+    /// The next region to load, with the pauses so far; waits for one, `None` to end.
+    fn next(&self, most: usize) -> Option<(Task, u64)> {
         let mut queue = self.queue();
         loop {
             if self.stop.load(Ordering::Relaxed) {
                 return None;
             }
             if let Some(task) = queue.take(most) {
-                return Some(task);
+                // Read under the lock, so that a pause after the take is noticed.
+                return Some((task, self.pauses.load(Ordering::Relaxed)));
             }
             queue = self
                 .changed
@@ -141,8 +154,14 @@ impl Shared {
     }
 }
 
-/// The region from the cache, or scanned for the task's sides; a complete one is stored.
-fn load(job: &LoadJob<'_>, shared: &Shared, task: Task) -> Result<Region, String> {
+/// The region from the cache, or scanned for the task's sides while `go` says yes; a complete one
+/// is stored.
+fn load(
+    job: &LoadJob<'_>,
+    shared: &Shared,
+    task: Task,
+    go: &(dyn Fn() -> bool + Sync),
+) -> Result<Region, String> {
     let pos = task.pos;
     if let Some((region, _)) = job.cache.and_then(|c| c.load(job.dim, pos)) {
         shared.read.fetch_add(1, Ordering::Relaxed);
@@ -163,7 +182,6 @@ fn load(job: &LoadJob<'_>, shared: &Shared, task: Task) -> Result<Region, String
         cut: job.cut,
         margin: iso::MARGIN,
     };
-    let go = || !shared.stop.load(Ordering::Relaxed);
     let directions: Vec<Direction> = DIRECTIONS
         .into_iter()
         .filter(|d| task.sides & d.bit() != 0)
@@ -175,7 +193,7 @@ fn load(job: &LoadJob<'_>, shared: &Shared, task: Task) -> Result<Region, String
         job.biomes,
         params,
         &directions,
-        &go,
+        go,
     )?;
     if let Some(cache) = job.cache.filter(|_| region.is_complete()) {
         cache
@@ -205,10 +223,21 @@ fn reader(
             return;
         }
     };
-    while let Some(task) = shared.next(most) {
-        let region = pool.install(|| load(&job, shared, task));
+    while let Some((task, pauses)) = shared.next(most) {
+        let go = || {
+            !shared.stop.load(Ordering::Relaxed)
+                && shared.pauses.load(Ordering::Relaxed) == pauses
+                && !(task.completion && shared.hurried.load(Ordering::Relaxed))
+        };
+        let region = pool.install(|| load(&job, shared, task, &go));
         if shared.stop.load(Ordering::Relaxed) {
             return;
+        }
+        // An error after a pause or in a hurry is the scan giving up.
+        if region.is_err() && !go() {
+            shared.queue().give_up(task);
+            shared.changed.notify_all();
+            continue;
         }
         if let Ok(region) = &region {
             let mut queue = shared.queue();
@@ -300,19 +329,23 @@ impl Loader {
     }
 
     /// What to load from now on, most urgent first, with all sides if `whole`. A region being
-    /// loaded is finished anyway.
-    pub fn want(&self, wanted: Vec<RegionPos>, whole: bool) {
+    /// loaded is finished anyway, unless `hurried` and it is only finished for the other sides:
+    /// none of those is started or gone on with then.
+    pub fn want(&self, wanted: Vec<RegionPos>, whole: bool, hurried: bool) {
         let mut queue = self.shared.queue();
         (queue.wanted, queue.whole) = (wanted, whole);
-        queue.paused = false;
+        (queue.paused, queue.hurried) = (false, hurried);
+        self.shared.hurried.store(hurried, Ordering::Relaxed);
         drop(queue);
         self.shared.changed.notify_all();
     }
 
-    /// Leaves the CPU to others until the next [`Loader::want`]; a region being loaded is
-    /// finished anyway.
+    /// Leaves the CPU to others until the next [`Loader::want`]: no region is started, and
+    /// running scans give up as soon as they look.
     pub fn pause(&self) {
-        self.shared.queue().paused = true;
+        let mut queue = self.shared.queue();
+        queue.paused = true;
+        self.shared.pauses.fetch_add(1, Ordering::Relaxed);
     }
 
     /// The next prepared region, waiting at most `wait`; its models must be added to the scene
@@ -362,6 +395,31 @@ impl Drop for Loader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_region_given_up_at_a_pause_is_taken_again() {
+        let a = RegionPos { x: 0, z: 0 };
+        let shared = Shared::default();
+        shared.queue().partial.insert(a, 1);
+        let (task, pauses) = shared.next(1).unwrap();
+        assert!(task.completion);
+        let loader = Loader {
+            shared: Arc::new(shared),
+            ready: None,
+        };
+        loader.pause();
+        let shared = &loader.shared;
+        assert_ne!(shared.pauses.load(Ordering::Relaxed), pauses);
+        assert!(shared.queue().take(1).is_none());
+        shared.queue().give_up(task);
+        loader.want(Vec::new(), false, true);
+        assert!(
+            shared.queue().take(1).is_none(),
+            "nothing is finished in a hurry"
+        );
+        loader.want(Vec::new(), false, false);
+        assert_eq!(shared.next(1).map(|(t, _)| t.pos), Some(a));
+    }
 
     #[test]
     fn partial_regions_are_finished_when_none_is_missing() {

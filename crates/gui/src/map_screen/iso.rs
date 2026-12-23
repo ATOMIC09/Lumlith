@@ -76,10 +76,13 @@ impl MapScreen {
         }
         self.iso_column(ui, areas.side, drawn);
         self.iso.status(ui, areas, self.bounds, drawn);
+        // While the line is held the cut waits, also at the height it has already.
+        let applied = self.of.cut.unwrap_or(column::range(self.of.dim).1);
+        let held = self.cut.dragging().then_some(applied);
         let ground = Ground {
             dim: self.of.dim,
             cut: self.of.cut,
-            dragged: self.cut.pending(),
+            dragged: self.cut.pending().or(held),
             shape: self.shape.as_ref(),
         };
         let changing = self
@@ -110,6 +113,8 @@ impl MapScreen {
         if over.is_some_and(|at| region.contains(at)) || self.cut.editing() {
             self.iso.use_scale(ui.ctx());
         }
+        // A rest in a drag does not start the scans of the cut: they would slow the drag on.
+        self.cut.wait_for_release();
         let cut = self
             .cut
             .ui(ui, region, range, applied, self.iso.counts(), None, drawn);

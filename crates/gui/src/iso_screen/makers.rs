@@ -18,6 +18,8 @@ struct Maker {
     steps: u64,
     /// The last request.
     sent: Option<Want>,
+    /// It was told to stop drawing and loading.
+    held: bool,
 }
 
 impl Maker {
@@ -27,6 +29,7 @@ impl Maker {
             messages,
             steps: 0,
             sent: None,
+            held: false,
         }
     }
 
@@ -35,6 +38,7 @@ impl Maker {
             let (of, tiles, quick) = want.clone();
             self.worker.want(of, tiles, quick, self.steps);
             self.sent = Some(want);
+            self.held = false;
         }
     }
 }
@@ -109,13 +113,16 @@ impl Makers {
         }
     }
 
-    /// Stops the main maker's drawing and loading, so that the second one has the machine.
+    /// Stops the main maker's drawing and loading, so that the second one has the machine. It
+    /// also has to be told when it has no tiles to draw, as it may still be finishing regions.
     pub fn hold_main(&mut self, of: IsoOf) {
         if let Some(maker) = &mut self.main
-            && maker.sent.as_ref().is_none_or(|sent| !sent.1.is_empty())
+            && !maker.held
         {
             maker.worker.hold(of, maker.steps);
-            maker.sent = Some((of, Vec::new(), false));
+            // The next request is sent even if it is the last one again.
+            maker.sent = None;
+            maker.held = true;
         }
     }
 
@@ -124,6 +131,7 @@ impl Makers {
         for maker in [&mut self.main, &mut self.spare].into_iter().flatten() {
             maker.worker.want(of, Vec::new(), false, maker.steps);
             maker.sent = None;
+            maker.held = false;
         }
     }
 
