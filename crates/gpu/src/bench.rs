@@ -382,7 +382,7 @@ pub fn count(
         sum_bytes,
         U::STORAGE | U::COPY_SRC | U::COPY_DST,
     );
-    let flags = buffer(scene, "flags", (pixels * 4) as u64, U::STORAGE);
+    let flags = buffer(scene, "flags", (pixels * 8) as u64, U::STORAGE);
     let bench = buffer(
         scene,
         "bench",
@@ -585,7 +585,7 @@ fn time_cases_with(
             usage: U::UNIFORM,
         });
     let sums = buffer(scene, "sums", sum_bytes, U::STORAGE);
-    let flags = buffer(scene, "flags", (pixels * 4) as u64, U::STORAGE);
+    let flags = buffer(scene, "flags", (pixels * 8) as u64, U::STORAGE);
 
     let dispatch = |p: &Prepared<'_>, batch: u32| -> Result<f64, String> {
         let aim = p.case.aimed && scene.emitters > 0;

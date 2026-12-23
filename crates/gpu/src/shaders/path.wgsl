@@ -656,6 +656,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let index = gid.y * cam.size.x + gid.x;
     g_even_seed = pixel_seed(index);
     var sum = vec3<f32>(sums[index * 3u], sums[index * 3u + 1u], sums[index * 3u + 2u]);
+    // For the noise filter: the sum of the squared luminances of the samples, behind the flags.
+    let m = cam.size.x * cam.size.y + index;
+    var squares = bitcast<f32>(flags[m]);
     // Ends: `s` counts up to `light.s1`, fixed for the dispatch.
     for (var s = light.s0; s < light.s1; s++) {
         let key = make_key(index, s);
@@ -673,7 +676,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             flags[index] = u32(r.fallback) | (u32(r.see) << 1u);
         }
         sum += r.sum;
+        let lum = dot(r.sum, vec3<f32>(0.2126, 0.7152, 0.0722));
+        squares += lum * lum;
     }
+    flags[m] = bitcast<u32>(squares);
     sums[index * 3u] = sum.x;
     sums[index * 3u + 1u] = sum.y;
     sums[index * 3u + 2u] = sum.z;

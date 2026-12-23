@@ -1,0 +1,111 @@
+// The guides of the noise filter (`clean.rs`): per pixel, what the first surface that scatters
+// light is, as the mean over rays jittered as the path's first samples are. Placed after
+// `path.wgsl`, whose `first_stop` it uses, so that see-through surfaces and mirrors are met as a
+// path meets them. In `light`, `s0` is the first image row of the window, `s1` its number of rows
+// and `row0` the first window row of the dispatch.
+
+// Two values per pixel of the window: the light seen without noise (sky and lamp texels) with the
+// distance of the surface, and the albedo of the surface (all 0 when every ray saw such light)
+// with its normal.
+@group(0) @binding(10) var<storage, read_write> guides: array<vec4<f32>>;
+
+const GUIDE_RAYS: u32 = 16u;
+
+// A unit vector as two numbers in [-1, 1], folded from an octahedron (`clean.wgsl` unfolds it).
+fn fold(n: vec3<f32>) -> vec2<f32> {
+    let p = n.xy / max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    if n.z >= 0.0 {
+        return p;
+    }
+    return (vec2<f32>(1.0) - abs(p.yx)) * select(vec2<f32>(-1.0), vec2<f32>(1.0), p >= vec2<f32>(0.0));
+}
+
+@compute @workgroup_size(8, 8)
+fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let row = id.y + light.row0;
+    let gid = vec2<u32>(id.x, row + light.s0);
+    if id.x >= cam.size.x || row >= light.s1 {
+        return;
+    }
+    init_tables();
+    g_want_linear = true;
+    let index = gid.y * cam.size.x + gid.x;
+    g_even_seed = pixel_seed(index);
+    var own = vec3<f32>(0.0);
+    var albedo = vec3<f32>(0.0);
+    var normal = vec3<f32>(0.0);
+    var dist = 0.0;
+    var surfaces = 0.0;
+    var through = false;
+    // Ends: `s` counts up to `GUIDE_RAYS`.
+    for (var s = 0u; s < GUIDE_RAYS; s++) {
+        let key = make_key(index, s);
+        var at = vec2<f32>(gid) + vec2<f32>(0.5);
+        if s != 0u {
+            at = vec2<f32>(gid) + even_point(s, hash32(g_even_seed + hash32((0xffffu << 8u) | 255u)));
+        }
+        let ray = camera_ray(at.x, at.y);
+        var origin = ray[0];
+        var dir = ray[1];
+        var skip_on = false;
+        var skip_cell = vec3<i32>(0);
+        var skip_part = 0u;
+        var travelled = 0.0;
+        // Ends: `bounce` counts up to `light.depth`, kept below the u32 maximum by the CPU.
+        for (var bounce = 0u; bounce <= light.depth; bounce++) {
+            let found = first_stop(origin, dir, skip_on, skip_cell, skip_part, key, bounce, &through);
+            if found.kind == 2u {
+                travelled += distance(origin, found.o);
+                origin = found.o;
+                dir = found.d;
+                skip_on = true;
+                skip_cell = found.cell;
+                skip_part = found.part;
+                continue;
+            }
+            if found.kind == 0u {
+                var sky = sky_radiance(found.d.y) * light.consts.w;
+                if light.sun_up != 0u && dot(found.d, light.sun.xyz) >= light.consts.x {
+                    sky = vec3<f32>(1.0);
+                }
+                own += sky;
+                break;
+            }
+            let hit = found.hit;
+            let part_flags = words[hit.pword + 3u];
+            if (part_flags & 2u) != 0u {
+                if bounce == 0u {
+                    own += hit.albedo;
+                } else {
+                    own += vec3<f32>(pf(hit.pword, 6u) * hit.lum);
+                }
+                break;
+            }
+            var n = hit.normal;
+            if (part_flags & 1u) != 0u {
+                n = vec3<f32>(0.0, 1.0, 0.0);
+            }
+            albedo += hit.albedo;
+            normal += n;
+            dist += travelled + distance(origin, found.o) + hit.t;
+            surfaces += 1.0;
+            break;
+        }
+    }
+    let count = f32(GUIDE_RAYS);
+    // Behind a see-through surface chance decides what a ray meets, so that the own light and
+    // the albedo of these few rays are noisy themselves: such a pixel's light is filtered as it
+    // is.
+    if through && surfaces > 0.0 {
+        own = vec3<f32>(0.0);
+        albedo = vec3<f32>(count);
+    }
+    let long = length(normal);
+    var unit = vec3<f32>(0.0, 1.0, 0.0);
+    if long > 1e-3 {
+        unit = normal / long;
+    }
+    let p = (row * cam.size.x + id.x) * 2u;
+    guides[p] = vec4<f32>(own / count, dist / max(surfaces, 1.0));
+    guides[p + 1u] = vec4<f32>(albedo / count, bitcast<f32>(pack2x16snorm(fold(unit))));
+}

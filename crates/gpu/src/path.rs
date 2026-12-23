@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use crate::albedo::{GpuScene, build_pipeline};
 use crate::camera::CameraParams;
+use crate::clean::{CleanTimes, Cleaner};
 use crate::scene::{Traceable, shader_source};
 use crate::session::{PathSession, WINDOW_TARGET_SECONDS};
 
@@ -165,16 +166,30 @@ pub fn render_path_watched(
         return Err("samples and the batch size must be at least 1".to_string());
     }
     let mut session = PathSession::new(scene, camera, path, settings.seed)?;
+    if !add_all(&mut session, settings.samples, fixed_batch, watch)? {
+        return Ok(None);
+    }
+    session.read().map(Some)
+}
+
+/// Adds samples up to `until` in long batches; `false` when `watch` cancelled.
+fn add_all(
+    session: &mut PathSession,
+    until: u32,
+    fixed_batch: Option<u32>,
+    watch: &dyn trace::Watch,
+) -> Result<bool, String> {
+    let [width, height] = session.size();
     let pixels = u64::from(width) * u64::from(height);
     let mut batch = fixed_batch.unwrap_or(1);
-    while session.samples() < settings.samples {
+    while session.samples() < until {
         if watch.cancelled() {
-            return Ok(None);
+            return Ok(false);
         }
-        let added = session.add(height, batch.min(settings.samples - session.samples()))?;
+        let added = session.add(height, batch.min(until - session.samples()))?;
         watch.progress(
             pixels * u64::from(session.samples()),
-            pixels * u64::from(settings.samples),
+            pixels * u64::from(until),
         );
         if fixed_batch.is_none() {
             // The next batch takes about the target time, at most twice as many samples as this
@@ -186,7 +201,7 @@ pub fn render_path_watched(
             batch = by_target.min(by_cap).min(done.saturating_mul(2)).max(1);
         }
     }
-    session.read().map(Some)
+    Ok(true)
 }
 
 /// Like [`render_path_watched`] for a device that a window draws with too: a batch takes about
@@ -202,13 +217,29 @@ pub fn render_path_paced(
     in_use: &AtomicBool,
     watch: &dyn trace::Watch,
 ) -> Result<Option<(PathSums, f64)>, String> {
-    let [width, height] = camera.size;
     if settings.samples == 0 {
         return Err("samples must be at least 1".to_string());
     }
     let mut session = PathSession::new(scene, camera, path, settings.seed)?;
+    let Some(mut longest) = add_paced(&mut session, settings.samples, in_use, watch)? else {
+        return Ok(None);
+    };
+    let (sums, read) = session.read_in_pieces(PIECE_BYTES)?;
+    longest = longest.max(read);
+    Ok(Some((sums, longest)))
+}
+
+/// Adds samples up to `until` in short batches; gives the longest one made while the window was in
+/// use, in seconds, or `None` when `watch` cancelled.
+fn add_paced(
+    session: &mut PathSession,
+    until: u32,
+    in_use: &AtomicBool,
+    watch: &dyn trace::Watch,
+) -> Result<Option<f64>, String> {
+    let [width, height] = session.size();
     let pixels = u64::from(width) * u64::from(height);
-    let total = pixels * u64::from(settings.samples);
+    let total = pixels * u64::from(until);
     let mut longest: f64 = 0.0;
     watch.progress(0, total);
     loop {
@@ -221,7 +252,7 @@ pub fn render_path_paced(
         } else {
             IDLE_TARGET_SECONDS
         };
-        let Some(batch) = session.add_timed(target, settings.samples)? else {
+        let Some(batch) = session.add_timed(target, until)? else {
             break;
         };
         if short {
@@ -230,6 +261,57 @@ pub fn render_path_paced(
         // Whole samples only: a pass in progress does not count.
         watch.progress(pixels * u64::from(session.samples()), total);
     }
-    let (sums, read) = session.read_in_pieces(PIECE_BYTES)?;
-    Ok(Some((sums, longest.max(read))))
+    Ok(Some(longest))
+}
+
+/// A path render with the noise filter's picture of it.
+pub struct Cleaned {
+    /// The samples, as without the filter.
+    pub sums: PathSums,
+    /// The cleaned picture, on the scale of the sums.
+    pub cleaned: Vec<f32>,
+    /// What the filter took.
+    pub times: CleanTimes,
+    /// The longest batch made while the window was in use or read-back piece, in seconds, of a
+    /// paced render.
+    pub longest: Option<f64>,
+}
+
+/// Like [`render_path_watched`], or [`render_path_paced`] with `in_use`, and then cleans the
+/// picture of noise on the card.
+pub fn render_path_cleaned(
+    scene: &GpuScene,
+    camera: &CameraParams,
+    settings: &trace::Settings,
+    path: &trace::PathSettings,
+    in_use: Option<&AtomicBool>,
+    watch: &dyn trace::Watch,
+) -> Result<Option<Cleaned>, String> {
+    if settings.samples == 0 {
+        return Err("samples must be at least 1".to_string());
+    }
+    let mut session = PathSession::new(scene, camera, path, settings.seed)?;
+    let (sums, longest) = match in_use {
+        Some(in_use) => {
+            let Some(longest) = add_paced(&mut session, settings.samples, in_use, watch)? else {
+                return Ok(None);
+            };
+            let (sums, read) = session.read_in_pieces(PIECE_BYTES)?;
+            (sums, Some(longest.max(read)))
+        }
+        None => {
+            if !add_all(&mut session, settings.samples, None, watch)? {
+                return Ok(None);
+            }
+            (session.read()?, None)
+        }
+    };
+    let mut cleaner = Cleaner::new(scene, camera.size)?;
+    let times = cleaner.run(scene, &session)?;
+    Ok(Some(Cleaned {
+        sums,
+        cleaned: cleaner.read()?,
+        times,
+        longest,
+    }))
 }

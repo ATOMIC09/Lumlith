@@ -27,6 +27,8 @@ pub struct GpuScene {
     /// The path pipeline, built on first use (see `GpuScene::prepare_path`).
     pub(crate) path_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
     quick_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
+    /// The noise filter's pipelines, built on first use.
+    pub(crate) clean_pipelines: std::sync::OnceLock<crate::clean::CleanPipelines>,
     pub(crate) words: wgpu::Buffer,
     pub(crate) pages: [wgpu::Buffer; 4],
     /// The page size of the pool, which every pipeline of the walk is built for.
@@ -72,12 +74,35 @@ pub(crate) fn production_checks() -> wgpu::ShaderRuntimeChecks {
     checks
 }
 
+/// Like [`build_pipeline`] with the entry point `entry`.
+pub(crate) fn build_entry_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    source: &str,
+    entry: &str,
+    page_shift: u32,
+) -> Result<wgpu::ComputePipeline, String> {
+    let checks = Some(production_checks());
+    compile(device, label, source, entry, page_shift, checks)
+}
+
 /// Like [`build_pipeline`] with `checks` as the shader's run-time checks; `None` for all of them
 /// (bench only).
 pub(crate) fn build_pipeline_with(
     device: &wgpu::Device,
     label: &str,
     source: &str,
+    page_shift: u32,
+    checks: Option<wgpu::ShaderRuntimeChecks>,
+) -> Result<wgpu::ComputePipeline, String> {
+    compile(device, label, source, "main", page_shift, checks)
+}
+
+fn compile(
+    device: &wgpu::Device,
+    label: &str,
+    source: &str,
+    entry: &str,
     page_shift: u32,
     checks: Option<wgpu::ShaderRuntimeChecks>,
 ) -> Result<wgpu::ComputePipeline, String> {
@@ -97,7 +122,7 @@ pub(crate) fn build_pipeline_with(
         label: Some(label),
         layout: None,
         module: &module,
-        entry_point: Some("main"),
+        entry_point: Some(entry),
         compilation_options: wgpu::PipelineCompilationOptions {
             constants: &[("PAGE_SHIFT", f64::from(page_shift))],
             ..Default::default()
@@ -255,6 +280,7 @@ impl GpuScene {
             view_pipelines: std::sync::OnceLock::new(),
             path_pipeline: std::sync::OnceLock::new(),
             quick_pipeline: std::sync::OnceLock::new(),
+            clean_pipelines: std::sync::OnceLock::new(),
             words,
             pages,
             page_shift,
@@ -469,6 +495,8 @@ mod tests {
             ("quick.wgsl", include_str!("shaders/quick.wgsl")),
             ("albedo.wgsl", include_str!("shaders/albedo.wgsl")),
             ("view.wgsl", include_str!("shaders/view.wgsl")),
+            ("guides.wgsl", include_str!("shaders/guides.wgsl")),
+            ("clean.wgsl", include_str!("shaders/clean.wgsl")),
         ];
         for (name, source) in files {
             // Only line comments are stripped below.
