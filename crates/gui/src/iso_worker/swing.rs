@@ -8,6 +8,37 @@ use project::{IsoPlane, IsoTiles, IsoView};
 /// How long a swing takes, from its first picture on.
 const LONG: Duration = Duration::from_millis(300);
 
+/// A half picture drawn in less than this shows that the card is fast enough for full ones.
+const FAST: f64 = 0.003;
+
+/// A full picture that takes longer than this sends the swing back to half ones.
+const SLOW: f64 = 0.014;
+
+/// How many pixels the pictures in the middle of a swing get, from how long they took so far.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pace {
+    /// Half ones, until one of them is fast.
+    Try,
+    Full,
+    /// Full ones were too slow: half ones for the rest of the swing.
+    Half,
+}
+
+impl Pace {
+    fn half(self) -> bool {
+        self != Pace::Full
+    }
+
+    /// The pace after a picture, half or full as this pace says, that took `seconds`.
+    fn after(self, seconds: f64) -> Pace {
+        match self {
+            Pace::Try if seconds < FAST => Pace::Full,
+            Pace::Full if seconds > SLOW => Pace::Half,
+            same => same,
+        }
+    }
+}
+
 /// What a swing is asked with; the angle it goes to is that of the picture asked for with it.
 #[derive(Clone, Copy, Debug)]
 pub struct SwingAsk {
@@ -98,13 +129,17 @@ impl Motion {
     }
 }
 
+/// An image the pictures are drawn into, and its texture for the window.
+type Target = (gpu::ViewImage, Arc<gpu::SharedImage>);
+
 /// A swing the worker draws.
 pub struct Running {
     pub id: u64,
     motion: Motion,
-    image: gpu::ViewImage,
-    /// The texture of `image`, for the window.
-    shared: Arc<gpu::SharedImage>,
+    size: [u32; 2],
+    /// The full image and the half one, each made when it is first drawn into.
+    images: [Option<Target>; 2],
+    pace: Pace,
     /// When the first picture was drawn.
     begun: Option<Instant>,
     /// The view of the last picture.
@@ -115,6 +150,8 @@ pub struct Running {
 /// One picture of a swing.
 pub struct Frame {
     pub image: Arc<gpu::SharedImage>,
+    /// It has half the pixels along each side, see [`IsoView::halved`].
+    pub half: bool,
     pub share: f64,
     /// No more follow.
     pub last: bool,
@@ -122,32 +159,21 @@ pub struct Frame {
 
 impl Running {
     /// Makes the swing of `ask` to the side `to`, going on from `old` if that still runs.
-    pub fn new(
-        tiles: &IsoTiles,
-        ask: &SwingAsk,
-        to: f64,
-        old: Option<Running>,
-    ) -> Result<Running, project::Error> {
+    pub fn new(ask: &SwingAsk, to: f64, old: Option<Running>) -> Running {
         let at_rest = (ask.from_yaw, ask.from_origin.map(|o| o as f64));
         let present = old.as_ref().and_then(|o| o.view);
         let from = present.map_or(at_rest, |v| (v.yaw, v.origin));
-        let (image, shared) = match old.filter(|o| o.image.size() == ask.size) {
-            Some(old) => (old.image, old.shared),
-            None => {
-                let image = tiles.view_image(ask.size)?;
-                let shared = Arc::new(image.shared());
-                (image, shared)
-            }
-        };
-        Ok(Running {
+        let images = old.filter(|o| o.size == ask.size).map(|o| o.images);
+        Running {
             id: ask.id,
             motion: Motion::new(from, to, ask),
-            image,
-            shared,
+            size: ask.size,
+            images: images.unwrap_or_default(),
+            pace: Pace::Try,
             begun: None,
             view: present,
             hold: ask.hold,
-        })
+        }
     }
 
     /// Draws the picture of this moment; the one at the goal with `end`.
@@ -160,13 +186,28 @@ impl Running {
             }),
         };
         let view = self.motion.at(share);
-        tiles.draw_view(&mut self.image, &view)?;
+        let last = end || (self.hold.is_none() && share >= 1.0);
+        // The last picture and a held one stay on screen: they are full.
+        let half = !last && self.hold.is_none() && self.pace.half();
+        let drawn = if half { view.halved() } else { view };
+        let target = &mut self.images[usize::from(half)];
+        let (image, shared) = match target {
+            Some(target) => target,
+            None => {
+                let image = tiles.view_image(drawn.size)?;
+                let shared = Arc::new(image.shared());
+                target.insert((image, shared))
+            }
+        };
+        let taken = tiles.draw_view(image, &drawn)?;
+        self.pace = self.pace.after(taken);
         self.view = Some(view);
         self.begun.get_or_insert_with(Instant::now);
         Ok(Frame {
-            image: Arc::clone(&self.shared),
+            image: Arc::clone(shared),
+            half,
             share,
-            last: end || (self.hold.is_none() && share >= 1.0),
+            last,
         })
     }
 }
@@ -196,6 +237,40 @@ mod tests {
     fn motion(from: f64, to: f64, clockwise: bool) -> Motion {
         let ask = ask(from, to, clockwise);
         Motion::new((from, ask.from_origin.map(|o| o as f64)), to, &ask)
+    }
+
+    #[test]
+    fn a_swing_changes_its_pixels_at_most_twice() {
+        let mut pace = Pace::Try;
+        assert!(pace.half());
+        // A card that rests keeps to half pictures.
+        pace = pace.after(0.02).after(FAST);
+        assert!(pace.half());
+        pace = pace.after(0.002);
+        assert!(!pace.half());
+        pace = pace.after(SLOW);
+        assert!(!pace.half());
+        pace = pace.after(0.015);
+        assert!(pace.half());
+        // No way back to full ones.
+        assert!(pace.after(0.001).half());
+    }
+
+    #[test]
+    fn a_half_view_covers_the_same_part_of_the_plane() {
+        let full = motion(135.0, 225.0, true).at(0.3);
+        let half = full.halved();
+        assert_eq!((half.yaw, half.size), (full.yaw, [401, 300]));
+        for k in 0..2 {
+            let edge = |v: IsoView| v.origin[k] / v.pixels_per_block;
+            assert_eq!(edge(half), edge(full));
+            let over = 2 * half.size[k] - full.size[k];
+            let long = |v: IsoView| f64::from(v.size[k]) / v.pixels_per_block;
+            assert_eq!(
+                long(half),
+                long(full) + f64::from(over) / full.pixels_per_block
+            );
+        }
     }
 
     #[test]

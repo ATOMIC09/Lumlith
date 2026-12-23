@@ -24,6 +24,19 @@ pub struct IsoView {
     pub pixels_per_block: f64,
 }
 
+impl IsoView {
+    /// The same part of the plane with half the pixels along each side; an odd size reaches half
+    /// a pixel of the result over the edge.
+    pub fn halved(&self) -> IsoView {
+        IsoView {
+            yaw: self.yaw,
+            origin: self.origin.map(|o| o / 2.0),
+            size: self.size.map(|s| s.div_ceil(2)),
+            pixels_per_block: self.pixels_per_block / 2.0,
+        }
+    }
+}
+
 impl IsoTiles {
     /// Whether every region that shows in `view`, which looks from a side, is on the card with
     /// all sides, so that the view can be left for another angle.
@@ -49,8 +62,8 @@ impl IsoTiles {
     }
 
     /// Draws all of `view` into `image` with one ray per pixel, in the light of the tiles. Only
-    /// regions that hold all sides show; the others are sky.
-    pub fn draw_view(&mut self, image: &mut gpu::ViewImage, view: &IsoView) -> Result<(), Error> {
+    /// regions that hold all sides show; the others are sky. Returns the seconds the card took.
+    pub fn draw_view(&mut self, image: &mut gpu::ViewImage, view: &IsoView) -> Result<f64, Error> {
         let plane = IsoPlane::new(view.yaw);
         let mut shown: Vec<RegionPos> = self.scene.complete_regions().collect();
         // The table's corner: that of the regions, or around the view when they are too many.
@@ -91,14 +104,12 @@ impl IsoTiles {
             .map_err(Error::Other)?;
         let light = self.light();
         let scene = &self.scene.scene;
-        if self.flat {
-            image.draw_flat(scene, &camera).map_err(Error::Other)?;
+        let taken = if self.flat {
+            image.draw_flat(scene, &camera)
         } else {
-            image
-                .draw_quick(scene, &camera, &light)
-                .map_err(Error::Other)?;
-        }
-        Ok(())
+            image.draw_quick(scene, &camera, &light)
+        };
+        taken.map_err(Error::Other)
     }
 
     /// Starts loading the regions of the tiles `wanted` without drawing or taking any: what is on

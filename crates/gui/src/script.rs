@@ -41,8 +41,9 @@ static HEIGHTS: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
 /// The share a script holds the isometric view's swing at.
 static SWING_HELD: Mutex<Option<f64>> = Mutex::new(None);
 
-/// When a picture of a swing reached the screen, with the number of its turn, since the last mark.
-static SWINGS: Mutex<Vec<(u64, Instant)>> = Mutex::new(Vec::new());
+/// When a picture of a swing reached the screen, with the number of its turn and whether it was
+/// a half one, since the last mark.
+static SWINGS: Mutex<Vec<(u64, Instant, bool)>> = Mutex::new(Vec::new());
 
 /// Why turns were made without a swing, since the last mark.
 static AT_ONCE: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -53,9 +54,9 @@ pub fn swing_held() -> Option<f64> {
 }
 
 /// Notes that a picture of the swing of turn `id` is on screen, for `mark`.
-pub fn swing_shown(id: u64) {
+pub fn swing_shown(id: u64, half: bool) {
     let mut shown = SWINGS.lock().unwrap_or_else(PoisonError::into_inner);
-    shown.push((id, Instant::now()));
+    shown.push((id, Instant::now(), half));
 }
 
 /// Notes a turn without a swing, for `mark`.
@@ -66,7 +67,7 @@ pub fn turned_at_once(why: &str) {
 
 /// The lines `mark` prints of the turns: the pictures of swings and the time between them, and
 /// the turns made at once.
-fn swing_lines(label: &str, shown: Vec<(u64, Instant)>, at_once: Vec<String>) -> Vec<String> {
+fn swing_lines(label: &str, shown: Vec<(u64, Instant, bool)>, at_once: Vec<String>) -> Vec<String> {
     let mut lines: Vec<String> = at_once
         .into_iter()
         .map(|why| format!("mark {label}: turned at once, {why}"))
@@ -80,8 +81,9 @@ fn swing_lines(label: &str, shown: Vec<(u64, Instant)>, at_once: Vec<String>) ->
     let ms = |d: Option<&Duration>| d.map_or(0.0, |d| d.as_secs_f64() * 1000.0);
     if !shown.is_empty() {
         lines.push(format!(
-            "mark {label}: {} swing pictures, apart median {:.1} ms, longest {:.1} ms",
+            "mark {label}: {} swing pictures, {} half, apart median {:.1} ms, longest {:.1} ms",
             shown.len(),
+            shown.iter().filter(|s| s.2).count(),
             ms(apart.get(apart.len() / 2)),
             ms(apart.last()),
         ));

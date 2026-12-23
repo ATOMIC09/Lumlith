@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Painter, Rect, TextureId, pos2};
 use eframe::egui_wgpu::RenderState;
+use eframe::wgpu;
 use map::{MapLevel, TileKey};
 
 use super::{IsoScreen, feed};
@@ -36,13 +37,27 @@ impl Rest {
     }
 }
 
-/// The picture of the swing, one texture that is drawn anew.
+/// The picture of the swing, a texture that is drawn anew.
 struct Picture {
     image: Arc<gpu::SharedImage>,
     texture: TextureId,
+    /// It has half the pixels along each side and is shown twice as large.
+    half: bool,
     /// The view it ends at, on whose pixels it lies when it is under the tiles.
     place: Rest,
     share: f64,
+}
+
+impl Picture {
+    /// The pixels of the view it is shown over: a half one of an odd size reaches one further.
+    fn covered(&self) -> [u32; 2] {
+        let size = self.place.size;
+        if self.half {
+            size.map(|s| s.div_ceil(2) * 2)
+        } else {
+            size
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -134,7 +149,7 @@ impl IsoScreen {
         &mut self,
         render: &RenderState,
         id: u64,
-        image: Arc<gpu::SharedImage>,
+        (image, half): (Arc<gpu::SharedImage>, bool),
         share: f64,
         last: bool,
     ) {
@@ -142,7 +157,8 @@ impl IsoScreen {
         let Some(turn) = swing.turn.as_mut().filter(|t| t.id == id) else {
             return;
         };
-        if turn.stage == Stage::Under {
+        // A turn ended at once still waits for its last picture, which may be in another texture.
+        if turn.stage == Stage::Under && !last {
             return;
         }
         turn.stage = if last { Stage::Under } else { Stage::Moving };
@@ -150,12 +166,18 @@ impl IsoScreen {
             Some(p) if p.image.view() == image.view() => p.texture,
             old => {
                 swing.freed.extend(old.map(|p| p.texture));
-                feed::register(render, &image)
+                let filter = if half {
+                    wgpu::FilterMode::Linear
+                } else {
+                    wgpu::FilterMode::Nearest
+                };
+                feed::register_filtered(render, &image, filter)
             }
         };
         swing.picture = Some(Picture {
             image,
             texture,
+            half,
             place: turn.goal.1,
             share,
         });
@@ -259,6 +281,12 @@ impl IsoScreen {
                             || (self.shelf.texture(at).is_some() && !self.drafts.contains(&at))
                     })
                 });
+                // The last picture, which lies under the tiles, counts for `mark` too.
+                if std::mem::take(&mut self.swing.fresh)
+                    && let Some(p) = &self.swing.picture
+                {
+                    script::swing_shown(turn.id, p.half);
+                }
                 if there || (of.dim(), of.yaw) != (turn.goal.0.dim(), turn.goal.0.yaw) {
                     self.swing.drop_all();
                 }
@@ -278,6 +306,7 @@ impl IsoScreen {
             return;
         };
         let scale = scale(p.place.level);
+        let [width, height] = p.covered();
         let corner = |right: u32, down: u32| {
             let at = [
                 (p.place.origin[0] + i64::from(right)) as f64 / scale,
@@ -286,7 +315,7 @@ impl IsoScreen {
             view.pixel_of(at, now)
         };
         let [x0, y0] = corner(0, 0);
-        let [x1, y1] = corner(p.place.size[0], p.place.size[1]);
+        let [x1, y1] = corner(width, height);
         let rect = points([x0, y0, x1, y1], self.corner, ppp);
         paint_picture(painter, rect, p.texture);
     }
@@ -301,7 +330,7 @@ impl IsoScreen {
         painter.rect_filled(painter.clip_rect(), 0.0, sky);
         if turn.stage == Stage::Moving {
             if let Some(p) = &self.swing.picture {
-                let [w, h] = p.place.size.map(f64::from);
+                let [w, h] = p.covered().map(f64::from);
                 paint_picture(
                     painter,
                     points([0.0, 0.0, w, h], self.corner, ppp),
@@ -327,7 +356,8 @@ impl IsoScreen {
             }
         }
         if std::mem::take(&mut self.swing.fresh) {
-            script::swing_shown(turn.id);
+            let half = self.swing.picture.as_ref().is_some_and(|p| p.half);
+            script::swing_shown(turn.id, half);
             if turn.stage == Stage::Moving && self.swing.hold.is_none() {
                 self.makers.next_picture();
             }

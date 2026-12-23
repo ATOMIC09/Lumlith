@@ -168,10 +168,12 @@ pub enum Message {
         /// The regions the wanted tiles still lack.
         missing: usize,
     },
-    /// A picture of the swing `id`, drawn into the same texture as the ones before it.
+    /// A picture of the swing `id`, drawn into the same texture as the ones before it of its size.
     Swing {
         id: u64,
         image: Arc<gpu::SharedImage>,
+        /// It has half the pixels along each side and goes into a texture of its own.
+        half: bool,
         /// The share of the way it shows.
         share: f64,
         /// No more follow.
@@ -556,7 +558,7 @@ fn serve(
                 swing.is_some() || tiles.view_complete(&view(ask.from_yaw, ask.from_origin));
             if start && tiles.view_complete(&view(to, ask.origin)) {
                 tiles.prepare(&wanted);
-                swing = Some(Running::new(tiles, &ask, to, swing.take())?);
+                swing = Some(Running::new(&ask, to, swing.take()));
             } else {
                 swing = None;
                 let why = if start {
@@ -577,11 +579,17 @@ fn serve(
             let let_go = running.hold.is_some() && hold.is_none();
             running.hold = hold;
             script::gpu_round();
-            let Frame { image, share, last } = running.frame(tiles, ending || end || let_go)?;
+            let Frame {
+                image,
+                half,
+                share,
+                last,
+            } = running.frame(tiles, ending || end || let_go)?;
             let id = running.id;
             let picture = Message::Swing {
                 id,
                 image,
+                half,
                 share,
                 last,
             };
