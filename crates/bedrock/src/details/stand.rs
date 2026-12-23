@@ -1,5 +1,5 @@
-//! Armor stands and what they wear, built from the game's geometry, animation and attachable
-//! files.
+//! Armor stands, what they wear and what they hold, built from the game's geometry, animation
+//! and attachable files.
 
 use std::collections::HashMap;
 
@@ -10,6 +10,7 @@ use world::{BlockState, PropValue};
 use super::geometry::{Affine, Bone, Geometry, Library, cube_faces};
 use super::{Detail, Details, Sources, items};
 use crate::entities::{ArmorStand, Item};
+use crate::models::heads;
 use crate::packs::{RgbaImage, parse_game_json};
 
 const STAND_GEOMETRY: &str = "geometry.armor_stand";
@@ -46,6 +47,20 @@ const LEATHER: u32 = 0xFFA0_6540;
 /// The side of a block worn on the head, in 1/16 block, and the height of its middle.
 const HEAD_BLOCK: f32 = 10.0;
 const HEAD_MIDDLE: f32 = 28.0;
+
+/// A head block is 8 wide; the middle of its box as built looking south, and of the dragon's
+/// skull, whose snout sticks out before it.
+const HEAD_WIDTH: f32 = 8.0;
+const HEAD_CENTRE: [f32; 3] = [8.0, 4.0, 8.0];
+const DRAGON_CENTRE: [f32; 3] = [8.0, 4.0, 4.5];
+
+/// The folder of the armor trims and of their colours.
+const TRIMS: &str = "textures/trims";
+
+/// The picture of a map in a hand: blank paper.
+const PAPER: &str = "textures/map/map_background";
+/// The side of a block in a hand, in 1/16 block.
+const HELD_BLOCK: f32 = 6.0;
 
 /// The turn of every bone the pose names.
 type Pose = HashMap<String, [Turn; 3]>;
@@ -98,6 +113,7 @@ pub(crate) struct Stands<'a, 's> {
     skin: RgbaImage,
     armor: HashMap<String, Option<Armor>>,
     images: HashMap<String, Option<RgbaImage>>,
+    held: items::Images,
 }
 
 fn json(read: &dyn Fn(&str) -> Option<Vec<u8>>, path: &str) -> Option<Value> {
@@ -263,6 +279,74 @@ fn dyed(image: &RgbaImage, colour: u32) -> RgbaImage {
     out
 }
 
+/// `armor` with a trim over it: each grey of `pattern` takes the colour that `colours` has at
+/// the place of that grey in `greys`, with the alpha of the pattern.
+fn trimmed(
+    armor: &RgbaImage,
+    pattern: &RgbaImage,
+    greys: &RgbaImage,
+    colours: &RgbaImage,
+) -> RgbaImage {
+    let width = armor.width.max(pattern.width);
+    let height = armor.height.max(pattern.height);
+    let texel = |image: &RgbaImage, x: u32, y: u32| {
+        let (x, y) = (x * image.width / width, y * image.height / height);
+        let at = (y * image.width + x) as usize * 4;
+        <[u8; 4]>::try_from(&image.pixels[at..at + 4]).unwrap_or_default()
+    };
+    let mut pixels = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            let under = texel(armor, x, y);
+            let [grey, _, _, alpha] = texel(pattern, x, y);
+            let nearest = greys.pixels.as_chunks::<4>().0.iter().enumerate();
+            let place = nearest.min_by_key(|(_, g)| g[0].abs_diff(grey));
+            let colour = place.and_then(|(i, _)| colours.pixels.as_chunks::<4>().0.get(i));
+            let Some(colour) = colour.filter(|_| alpha > 0) else {
+                pixels.extend(under);
+                continue;
+            };
+            // Where the armor shows nothing, the trim is all there is.
+            let over = if under[3] == 0 { 255 } else { u32::from(alpha) };
+            let mix = |a: u8, b: u8| {
+                ((u32::from(a) * over + u32::from(b) * (255 - over) + 127) / 255) as u8
+            };
+            pixels.extend([0, 1, 2].map(|c| mix(colour[c], under[c])));
+            pixels.push(under[3].max(alpha));
+        }
+    }
+    RgbaImage {
+        width,
+        height,
+        pixels,
+    }
+}
+
+/// Where a flat item is gripped, on a picture of 16 by 16 from its top left, how far the picture
+/// is turned clockwise, and its side in 1/16 block. At turn 0 its right points forward.
+fn grip(name: &str) -> ([f32; 2], f32, f32) {
+    let ends = [
+        "_sword",
+        "_pickaxe",
+        "_axe",
+        "_shovel",
+        "_hoe",
+        "_spear",
+        "_rod",
+        "_on_a_stick",
+    ];
+    let long = ["stick", "bamboo", "bone", "trident", "mace"];
+    if name == "bow" {
+        // Upright, its arc forward and its string towards the stand.
+        ([5.5, 5.5], 135.0, 13.0)
+    } else if long.contains(&name) || ends.iter().any(|end| name.ends_with(end)) {
+        // The pictures lie corner to corner: the handle in the hand, the blade up and forward.
+        ([3.0, 13.0], 15.0, 13.0)
+    } else {
+        ([5.0, 12.0], 0.0, 8.0)
+    }
+}
+
 fn count(details: &mut Details, what: impl Into<String>) {
     *details.missing.entry(what.into()).or_default() += 1;
 }
@@ -289,6 +373,7 @@ impl<'a, 's> Stands<'a, 's> {
             skin: (sources.image)(STAND_TEXTURE)?,
             armor: HashMap::new(),
             images: HashMap::new(),
+            held: items::Images::default(),
         })
     }
 
@@ -301,9 +386,6 @@ impl<'a, 's> Stands<'a, 's> {
     ) -> Vec<Part> {
         let shape = self.shape.clone();
         let skin = self.skin.clone();
-        for _ in stand.main_hand.iter().chain(&stand.off_hand) {
-            count(details, "item in a stand's hand");
-        }
         let animations = &self.files.animations;
         let named = usize::try_from(stand.pose)
             .ok()
@@ -327,7 +409,73 @@ impl<'a, 's> Stands<'a, 's> {
                 self.wear((slot, item), (&shape, &turns), &ground, &mut parts, details);
             }
         }
+        let hands = [
+            ("rightitem", -6.0, &stand.main_hand),
+            ("leftitem", 6.0, &stand.off_hand),
+        ];
+        for (bone, side, item) in hands {
+            let Some(item) = item else { continue };
+            // The hand is a little below and before the pivot of its item bone.
+            let pivot = shape.bone(bone).and_then(|b| b.pivot);
+            let [x, y, z] = pivot.unwrap_or([side, 15.0, 1.0]);
+            let hand = [x, y - 2.0, z - 1.0];
+            let at = placed(&shape, &turns, bone);
+            let Some(held) = self.held(item, hand) else {
+                count(details, format!("in a stand's hand: {}", item.name));
+                continue;
+            };
+            parts.extend(held.into_iter().map(|mut part| {
+                if let Shape::Quad { corners, .. } = &mut part.shape {
+                    *corners = corners.map(|c| ground.point(at.point(c)));
+                }
+                part
+            }));
+        }
         parts
+    }
+
+    /// The parts of an item in the hand at `hand` of the standing model; `None` when there is
+    /// nothing to show it with.
+    fn held(&mut self, item: &Item, hand: [f32; 3]) -> Option<Vec<Part>> {
+        let sources = self.sources;
+        let has = |key: &str| (sources.has_image)(key);
+        let face = match items::item_picture(item, &has, sources.block_model)? {
+            items::ItemPicture::Solid(mut parts) => {
+                let scale = HELD_BLOCK / 16.0;
+                for part in &mut parts {
+                    if let Shape::Quad { corners, .. } = &mut part.shape {
+                        // Its south to the front, a little before the hand.
+                        *corners = corners.map(|[x, y, z]| {
+                            [
+                                hand[0] + (x - 8.0) * scale,
+                                hand[1] + (y - 8.0) * scale,
+                                hand[2] - 2.0 - (z - 8.0) * scale,
+                            ]
+                        });
+                    }
+                }
+                return Some(parts);
+            }
+            items::ItemPicture::Flat(face) => *face,
+            items::ItemPicture::Map(_) => ModelFace::new(PAPER),
+        };
+        let name = item.name.strip_prefix("minecraft:").unwrap_or(&item.name);
+        let ([u, v], turn, size) = grip(name);
+        let image = self.held.get(&face.image, sources)?;
+        let mut parts = items::slab(&face, image, size, Material::plain(Opacity::Cutout));
+        let (sin, cos) = turn.to_radians().sin_cos();
+        let held = [(u / 16.0 - 0.5) * size, (0.5 - v / 16.0) * size];
+        for part in &mut parts {
+            if let Shape::Quad { corners, .. } = &mut part.shape {
+                // The plate stands along the arm, its thickness to the sides.
+                *corners = corners.map(|[x, y, z]| {
+                    let (x, y) = (x - held[0], y - held[1]);
+                    let (forward, up) = (x * cos + y * sin, y * cos - x * sin);
+                    [hand[0] + z, hand[1] + up, hand[2] - forward]
+                });
+            }
+        }
+        Some(parts)
     }
 
     fn image(&mut self, key: &str) -> Option<RgbaImage> {
@@ -369,7 +517,7 @@ impl<'a, 's> Stands<'a, 's> {
         details: &mut Details,
     ) {
         let name = item.name.strip_prefix("minecraft:").unwrap_or(&item.name);
-        if slot == 0 && name.ends_with("pumpkin") {
+        if slot == 0 && (name.ends_with("pumpkin") || heads::handles(name)) {
             if !self.head_block(item, (stand, pose), ground, parts) {
                 count(details, format!("on a stand's head: {name}"));
             }
@@ -383,6 +531,15 @@ impl<'a, 's> Stands<'a, 's> {
             if name.starts_with("leather_") {
                 image = dyed(&image, item.custom_colour.unwrap_or(LEATHER));
                 key = details.image_key(image.clone());
+            }
+            if let Some((pattern, material)) = &item.trim {
+                match self.trim(&image, (slot, name), (pattern, material)) {
+                    Some(with) => {
+                        image = with;
+                        key = details.image_key(image.clone());
+                    }
+                    None => count(details, format!("trim on a stand: {pattern} {material}")),
+                }
             }
             for bone in &geometry.bones {
                 let at = worn(stand, pose, &geometry, bone);
@@ -400,7 +557,30 @@ impl<'a, 's> Stands<'a, 's> {
         }
     }
 
-    /// A pumpkin on the head, its face to the front; false when it has no model.
+    /// The picture of an armor piece in slot `slot` with its trim; `None` when the packs lack
+    /// the pattern or the colours.
+    fn trim(
+        &mut self,
+        armor: &RgbaImage,
+        (slot, name): (usize, &str),
+        (pattern, material): (&str, &str),
+    ) -> Option<RgbaImage> {
+        let layer = if slot == 2 { "_leggings" } else { "" };
+        let pattern = self.image(&format!("{TRIMS}/{pattern}{layer}"))?;
+        let palette = format!("{TRIMS}/color_palettes");
+        let greys = self.image(&format!("{palette}/trim_palette"))?;
+        // A trim of the armor's own material is darker, so that it can be seen.
+        let own = name.split('_').next().unwrap_or(name);
+        let own = if own == "golden" { "gold" } else { own };
+        let darker = (own == material)
+            .then(|| self.image(&format!("{palette}/{material}_darker")))
+            .flatten();
+        let colours = darker.or_else(|| self.image(&format!("{palette}/{material}")))?;
+        Some(trimmed(armor, &pattern, &greys, &colours))
+    }
+
+    /// A pumpkin or a mob's head on the head, its face to the front; false when it has no
+    /// model.
     fn head_block(
         &self,
         item: &Item,
@@ -408,25 +588,45 @@ impl<'a, 's> Stands<'a, 's> {
         ground: &Ground,
         parts: &mut Vec<Part>,
     ) -> bool {
-        let front = (
-            "minecraft:cardinal_direction".to_string(),
-            PropValue::Str("south".to_string()),
-        );
-        let state = BlockState::new(item.name.clone(), vec![front]);
-        let (_, model) = (self.sources.block_model)(&state);
+        let name = item.name.strip_prefix("minecraft:").unwrap_or(&item.name);
+        let state = |block: &str, property: &str, value| {
+            BlockState::new(block, vec![(property.to_string(), value)])
+        };
+        let (model, centre, side) = if heads::handles(name) {
+            // The old name `skull` says the kind by its number.
+            let kind = heads::named(name).unwrap_or_else(|| heads::stored(item.damage as i8));
+            let up = |block: &str| state(block, "facing_direction", PropValue::Int(1));
+            if kind == heads::Kind::Dragon {
+                // The dragon's shape comes with the block model.
+                let dragon = up("minecraft:dragon_head");
+                let built = (self.sources.block_model)(&dragon).1;
+                if built.fallback {
+                    return false;
+                }
+                let model = heads::turned_to(built, &dragon, 0);
+                (model, DRAGON_CENTRE, HEAD_WIDTH)
+            } else {
+                let model = heads::model(kind, &up(&item.name), 0);
+                (model, HEAD_CENTRE, HEAD_WIDTH)
+            }
+        } else {
+            let front = PropValue::Str("south".to_string());
+            let state = state(&item.name, "minecraft:cardinal_direction", front);
+            ((self.sources.block_model)(&state).1, [8.0; 3], 16.0)
+        };
         if model.fallback || model.parts.is_empty() {
             return false;
         }
         let at = placed(stand, pose, "head");
-        let scale = HEAD_BLOCK / 16.0;
+        let scale = HEAD_BLOCK / side;
         for mut part in items::quads(&model) {
             if let Shape::Quad { corners, .. } = &mut part.shape {
                 // The block's south is the model's front.
                 *corners = corners.map(|[x, y, z]| {
                     ground.point(at.point([
-                        (x - 8.0) * scale,
-                        HEAD_MIDDLE + (y - 8.0) * scale,
-                        -(z - 8.0) * scale,
+                        (x - centre[0]) * scale,
+                        HEAD_MIDDLE + (y - centre[1]) * scale,
+                        -(z - centre[2]) * scale,
                     ]))
                 });
                 parts.push(part);
@@ -577,7 +777,6 @@ mod tests {
         };
         with.armor[0] = Some(item("leather_helmet"));
         with.armor[1] = Some(item("elytra"));
-        with.main_hand = Some(item("stick"));
         with.pose = 1;
         let details = built(&[with], &files);
         assert_eq!(details.list[0].parts.len(), 12);
@@ -587,12 +786,49 @@ mod tests {
         assert_eq!(image.pixels[..4], [200, 0, 0, 255]);
         assert_eq!(
             details.missing.keys().collect::<Vec<_>>(),
-            [
-                "armor stand in an unknown pose",
-                "armor: elytra",
-                "item in a stand's hand"
-            ]
+            ["armor stand in an unknown pose", "armor: elytra"]
         );
+    }
+
+    #[test]
+    fn a_trim_takes_the_colour_at_the_place_of_its_grey() {
+        let image = |pixels: &[[u8; 4]]| RgbaImage {
+            width: pixels.len() as u32,
+            height: 1,
+            pixels: pixels.concat(),
+        };
+        let armor = image(&[[1, 2, 3, 255], [1, 2, 3, 255], [0; 4]]);
+        let pattern = image(&[[0; 4], [64, 64, 64, 255], [224, 224, 224, 255]]);
+        let greys = image(&[[224, 224, 224, 255], [64, 64, 64, 255]]);
+        let colours = image(&[[10, 0, 0, 255], [0, 20, 0, 255]]);
+        assert_eq!(
+            trimmed(&armor, &pattern, &greys, &colours),
+            image(&[[1, 2, 3, 255], [0, 20, 0, 255], [10, 0, 0, 255]])
+        );
+    }
+
+    #[test]
+    fn hands_hold_the_picture_of_their_item_at_their_side() {
+        let mut with = stand(0.0);
+        with.main_hand = Some(Item {
+            name: "minecraft:iron_sword".to_string(),
+            custom_colour: None,
+            damage: 0,
+            count: 1,
+            block: None,
+            map_id: None,
+            trim: None,
+            enchanted: false,
+        });
+        with.off_hand = with.main_hand.clone();
+        let details = built(&[with], &files);
+        let parts = &details.list[0].parts[6..];
+        // The front and back of each plate come first, at the hands, 6 from the middle.
+        let (right, left) = parts.split_at(parts.len() / 2);
+        let middle = |p: &[Part]| (corners(&p[0])[0][0] + corners(&p[1])[0][0]) / 2.0;
+        assert!((middle(right) - (8.0 - 6.0)).abs() < 1e-4);
+        assert!((middle(left) - (8.0 + 6.0)).abs() < 1e-4);
+        assert!(details.missing.is_empty());
     }
 
     #[test]

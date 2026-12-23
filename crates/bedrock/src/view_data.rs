@@ -470,7 +470,7 @@ fn read_reach(value: &str) -> Option<Vec<Source>> {
 }
 
 /// All that the parts of a stand depend on: its place within its cell, its yaw, its pose and
-/// what it wears. What it holds in its hands is not drawn.
+/// what it wears and holds.
 pub(crate) fn stand_data(stand: &ArmorStand) -> String {
     let mut out = Out::default();
     for v in stand_place(stand).1 {
@@ -486,6 +486,16 @@ pub(crate) fn stand_data(stand: &ArmorStand) -> String {
         if let Some(colour) = item.custom_colour {
             out.num(colour);
         }
+        // The number of an old `skull`.
+        out.num(item.damage);
+        out.num(item.trim.is_some());
+        if let Some((pattern, material)) = &item.trim {
+            out.text(pattern);
+            out.text(material);
+        }
+    }
+    for hand in [&stand.main_hand, &stand.off_hand] {
+        out.item(hand.as_ref(), None);
     }
     out.0
 }
@@ -508,23 +518,31 @@ fn read_stand(value: &str) -> Option<(ArmorStand, [f32; 3])> {
         } else {
             None
         };
+        let damage = data.num()?;
+        let trim = if data.flag()? {
+            Some((data.text()?.to_string(), data.text()?.to_string()))
+        } else {
+            None
+        };
         *slot = Some(Item {
             name,
-            damage: 0,
+            damage,
             count: 1,
             block: None,
             map_id: None,
             custom_colour,
-            trim: None,
+            trim,
             enchanted: false,
         });
     }
+    let mut hand = || Some(data.item()?.map(|(item, _)| item));
+    let (main_hand, off_hand) = (hand()?, hand()?);
     let stand = ArmorStand {
         pos: [0.0; 3],
         yaw,
         armor,
-        main_hand: None,
-        off_hand: None,
+        main_hand,
+        off_hand,
         pose,
     };
     data.0.is_empty().then_some((stand, at))
@@ -847,9 +865,11 @@ mod tests {
     }
 
     #[test]
-    fn a_stand_is_read_back_without_its_position_and_hands() {
+    fn a_stand_is_read_back_without_its_position() {
         let mut leather = item("leather_boots", None, None);
         leather.custom_colour = Some(0xFF12_3456);
+        leather.trim = Some(("bolt".into(), "copper".into()));
+        let block = item("bamboo", None, Some(state("bamboo")));
         let stand = ArmorStand {
             pos: [-3.5, 70.25, 16.0],
             yaw: -135.0,
@@ -860,16 +880,14 @@ mod tests {
                 Some(leather),
             ],
             main_hand: Some(item("stick", None, None)),
-            off_hand: None,
+            off_hand: Some(block),
             pose: 7,
         };
         let value = stand_data(&stand);
         let (read, at) = read_stand(&value).unwrap();
         assert_eq!(at, [8.0, 4.0, 0.0]);
-        assert_eq!(
-            (read.yaw, read.pose, &read.armor),
-            (-135.0, 7, &stand.armor)
-        );
+        let pos = [0.0; 3];
+        assert_eq!(read, ArmorStand { pos, ..stand });
         for end in 0..value.len() {
             assert!(read_stand(&value[..end]).is_none(), "{end}");
         }
