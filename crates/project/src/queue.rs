@@ -51,6 +51,9 @@ pub struct RenderOrder {
     pub stem: String,
     /// A picture to show until there is a result.
     pub picture: Option<Arc<Picture>>,
+    /// The opened world the render reads, as it was then; `None` opens the scene's world when
+    /// the render starts.
+    pub world: Option<Arc<OpenWorld>>,
 }
 
 /// Where a render stands.

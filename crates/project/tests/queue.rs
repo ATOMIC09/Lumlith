@@ -160,6 +160,7 @@ impl Setup {
             folder: folder.to_path_buf(),
             stem: stem.to_string(),
             picture: None,
+            world: None,
         })
     }
 }
@@ -323,6 +324,38 @@ fn a_queued_test_world_gives_the_files_of_the_jobs() {
     (view.image.width, view.image.height) = (320, 180);
     view.render.samples = 16;
     check_files(&setup, &[view], "world");
+}
+
+#[test]
+fn a_render_reads_the_world_it_was_added_with() {
+    let _guard = gpu::test_lock();
+    let Some(setup) = setup() else {
+        return;
+    };
+    let dir = Temp::new("kept-world");
+    let held = Arc::new(setup.folders.open_world("synthetic:demo").unwrap());
+    let mut view = scene(4);
+    // The host would fail for this name: only the held world can serve.
+    view.world = "panic".to_string();
+    let order = |stem: &str, scene: SceneFile| RenderOrder {
+        scene,
+        name: stem.to_string(),
+        folder: dir.0.clone(),
+        stem: stem.to_string(),
+        picture: None,
+        world: Some(Arc::clone(&held)),
+    };
+    let first = setup.queue.add(order("a", view.clone()));
+    let waiting = setup.queue.add(order("b", view));
+    let kept = Arc::downgrade(&held);
+    drop(held);
+    assert!(kept.upgrade().is_some(), "the waiting render keeps it");
+    let rows = setup.finish();
+    for id in [first, waiting] {
+        let state = &row(&rows, id).state;
+        assert!(matches!(state, RenderState::Done { .. }), "{state:?}");
+    }
+    assert!(kept.upgrade().is_none(), "a finished render lets go");
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Snapshot copies of worlds, so the game's own files are never read directly.
 
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -12,6 +12,92 @@ use world::WorldError;
 const REPLACE_LIMIT: Duration = Duration::from_secs(5);
 /// The pause between two tries.
 const REPLACE_PAUSE: Duration = Duration::from_millis(50);
+/// The most copies of one world that can be held at once.
+const MOST_COPIES: u32 = 64;
+
+/// Keeps one snapshot folder from being replaced or removed for as long as it lives, also
+/// against other runs of the program.
+pub struct Hold {
+    _lock: File,
+}
+
+/// What a few files of a world say of the state it is in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Marks(Vec<(String, u64, SystemTime)>);
+
+/// The marks of the world in `world_dir`: size and time of `level.dat`, `db/CURRENT`, the
+/// newest manifest and the newest log. `None` when they cannot be read. Nothing is opened.
+pub fn marks(world_dir: &Path) -> Option<Marks> {
+    let db = world_dir.join("db");
+    // The newest of each kind, by its number.
+    let mut manifest: Option<(u64, String)> = None;
+    let mut log: Option<(u64, String)> = None;
+    for entry in fs::read_dir(&db).ok()? {
+        let Ok(name) = entry.ok()?.file_name().into_string() else {
+            continue;
+        };
+        let (kept, number) = if let Some(n) = name.strip_prefix("MANIFEST-") {
+            (&mut manifest, n)
+        } else if let Some(n) = name.strip_suffix(".log") {
+            (&mut log, n)
+        } else {
+            continue;
+        };
+        if let Ok(number) = number.parse::<u64>()
+            && kept.as_ref().is_none_or(|(most, _)| number > *most)
+        {
+            *kept = Some((number, name));
+        }
+    }
+    let mut files = vec!["level.dat".to_string(), "db/CURRENT".to_string()];
+    files.extend(
+        [manifest, log]
+            .into_iter()
+            .flatten()
+            .map(|(_, n)| format!("db/{n}")),
+    );
+    let marks = files.into_iter().map(|name| {
+        let meta = fs::metadata(world_dir.join(&name)).ok()?;
+        Some((name, meta.len(), meta.modified().ok()?))
+    });
+    marks.collect::<Option<_>>().map(Marks)
+}
+
+/// Locks the file at `path`; `None` when another holds it.
+fn lock(path: &Path) -> io::Result<Option<Hold>> {
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(Hold { _lock: file })),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// The folder name of the copy number `n` of the world `name`.
+fn copy_name(name: &str, n: u32) -> String {
+    if n == 1 {
+        name.to_string()
+    } else {
+        format!("{name}.copy{n}")
+    }
+}
+
+/// Removes the copies of `name` after number `kept` that nobody holds. Best effort.
+fn remove_spares(root: &Path, name: &str, kept: u32) {
+    for n in kept + 1..=MOST_COPIES {
+        let spare = copy_name(name, n);
+        let dir = root.join(&spare);
+        if dir.is_dir()
+            && let Ok(Some(_hold)) = lock(&root.join(format!("{spare}.lock")))
+        {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
 
 /// The default folder for the program's cached files, or `None` when the needed variable is not set.
 pub fn default_cache_root() -> Option<PathBuf> {
@@ -172,6 +258,15 @@ fn replace(tmp: &Path, dest: &Path, limit: Duration) -> Result<(), WorldError> {
 /// an older snapshot only when it is complete. Nothing in `world_dir` is
 /// written, renamed or deleted.
 pub fn snapshot_world(world_dir: &Path, snapshot_root: &Path) -> Result<PathBuf, WorldError> {
+    snapshot_held(world_dir, snapshot_root).map(|(dir, _)| dir)
+}
+
+/// [`snapshot_world`] for a copy that stays in use: while the returned hold lives, no later
+/// snapshot touches its folder, and one of the same world goes to `<folder name>.copy2` and on.
+pub fn snapshot_held(
+    world_dir: &Path,
+    snapshot_root: &Path,
+) -> Result<(PathBuf, Hold), WorldError> {
     snapshot_with(world_dir, snapshot_root, REPLACE_LIMIT, |_| {})
 }
 
@@ -181,7 +276,7 @@ fn snapshot_with(
     snapshot_root: &Path,
     limit: Duration,
     copied: impl FnOnce(&Path),
-) -> Result<PathBuf, WorldError> {
+) -> Result<(PathBuf, Hold), WorldError> {
     let world_real = world_dir.canonicalize()?;
     let root_real = resolve(snapshot_root)?;
     if root_real.starts_with(&world_real) || world_real.starts_with(&root_real) {
@@ -194,10 +289,20 @@ fn snapshot_with(
         .ok_or_else(|| WorldError::Unsupported("the world folder has no name".to_string()))?
         .to_string_lossy()
         .into_owned();
-    let tmp = root_real.join(format!("{name}.tmp"));
-    let dest = root_real.join(&name);
-
     fs::create_dir_all(&root_real)?;
+    let mut taken = None;
+    for n in 1..=MOST_COPIES {
+        let copy = copy_name(&name, n);
+        if let Some(hold) = lock(&root_real.join(format!("{copy}.lock")))? {
+            taken = Some((n, copy, hold));
+            break;
+        }
+    }
+    let Some((number, copy, hold)) = taken else {
+        return Err(WorldError::InUse("too many copies are held".to_string()));
+    };
+    let tmp = root_real.join(format!("{copy}.tmp"));
+    let dest = root_real.join(&copy);
     // A leftover from an earlier failed run.
     if tmp.exists() {
         fs::remove_dir_all(&tmp)?;
@@ -210,7 +315,8 @@ fn snapshot_with(
         let _ = fs::remove_dir_all(&tmp);
         return Err(e);
     }
-    Ok(dest)
+    remove_spares(&root_real, &name, number);
+    Ok((dest, hold))
 }
 
 #[cfg(test)]
@@ -387,7 +493,8 @@ mod tests {
         let copy = snapshot_with(&world, &root, REPLACE_LIMIT, |new| {
             released = Some(release_soon(hold(&new.join("db/000001.ldb"))));
         })
-        .unwrap();
+        .unwrap()
+        .0;
         released.unwrap().join().unwrap();
         assert_eq!(fs::read(copy.join("db/000001.ldb")).unwrap(), b"table");
         assert!(!root.join("abc.tmp").exists());
@@ -404,7 +511,7 @@ mod tests {
         let held = hold(&copy.join("db/000001.ldb"));
         let limit = Duration::from_millis(200);
         let start = Instant::now();
-        let err = snapshot_with(&world, &root, limit, |_| {}).unwrap_err();
+        let err = snapshot_with(&world, &root, limit, |_| {}).err().unwrap();
         assert!(start.elapsed() >= limit);
         assert!(matches!(err, WorldError::InUse(_)), "{err}");
         let text = err.to_string();
@@ -415,6 +522,55 @@ mod tests {
         );
         assert!(!root.join("abc.tmp").exists());
         drop(held);
+    }
+
+    #[test]
+    fn a_held_copy_is_left_alone() {
+        let tmp = Temp::new("snap-hold");
+        let world = tmp.0.join("worlds").join("abc");
+        fake_world(&world);
+        let root = tmp.0.join("snaps");
+        let (first, held) = snapshot_held(&world, &root).unwrap();
+        fs::write(world.join("db/000001.ldb"), b"newer").unwrap();
+        let (second, also) = snapshot_held(&world, &root).unwrap();
+        assert_eq!(second.file_name().unwrap(), "abc.copy2");
+        assert_eq!(fs::read(first.join("db/000001.ldb")).unwrap(), b"table");
+        assert_eq!(fs::read(second.join("db/000001.ldb")).unwrap(), b"newer");
+        // Once let go, the first folder is used again and the spare goes; a held one stays.
+        drop(held);
+        let (again, third) = snapshot_held(&world, &root).unwrap();
+        assert_eq!(again, first);
+        assert!(second.is_dir(), "still held");
+        drop((also, third));
+        snapshot_world(&world, &root).unwrap();
+        assert!(!second.exists());
+    }
+
+    #[test]
+    fn marks_tell_a_changed_world() {
+        let tmp = Temp::new("marks");
+        let world = tmp.0.join("abc");
+        fake_world(&world);
+        let then = marks(&world).unwrap();
+        assert_eq!(marks(&world), Some(then.clone()));
+        // Neither the lock file nor a table is looked at.
+        fs::write(world.join("db/LOCK"), b"x").unwrap();
+        assert_eq!(marks(&world), Some(then.clone()));
+        fs::write(world.join("level.dat"), b"level two").unwrap();
+        let second = marks(&world).unwrap();
+        assert_ne!(second, then);
+        // A new log, as while the world is being written, and then its growth.
+        fs::write(world.join("db/000003.log"), b"a").unwrap();
+        let third = marks(&world).unwrap();
+        assert_ne!(third, second);
+        fs::write(world.join("db/000003.log"), b"ab").unwrap();
+        assert_ne!(marks(&world).unwrap(), third);
+        fs::write(world.join("db/MANIFEST-000004"), b"m").unwrap();
+        assert_ne!(marks(&world).unwrap(), third);
+        // A missing file says nothing.
+        fs::remove_file(world.join("db/CURRENT")).unwrap();
+        assert_eq!(marks(&world), None);
+        assert_eq!(marks(&tmp.0.join("nope")), None);
     }
 
     #[test]

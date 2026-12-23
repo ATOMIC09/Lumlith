@@ -7,7 +7,7 @@ use bedrock::BedrockWorld;
 pub use bedrock::discover::{WorldEntry, open_in_game};
 use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
 use bedrock::packs::{PackStack, default_packs_dir};
-use bedrock::snapshot::{default_snapshot_dir, snapshot_world};
+use bedrock::snapshot::{Hold, Marks, default_snapshot_dir, marks, snapshot_held};
 use bedrock::tints::BiomeTints;
 use world::{Dimension, SyntheticWorld, WorldError, WorldSource};
 
@@ -175,24 +175,35 @@ impl Folders {
     /// A world inside a worlds folder is copied to the snapshot folder first.
     pub fn open_world(&self, spec: &str) -> Result<OpenWorld, Error> {
         if let Some(world) = SyntheticWorld::from_spec(spec) {
-            return Ok(OpenWorld(Kind::Synthetic(world)));
+            return Ok(OpenWorld {
+                kind: Kind::Synthetic(world),
+                origin: None,
+                _hold: None,
+            });
         }
         let dirs = self.worlds_dirs();
         let Some(dir) = find_world_dir(spec, &dirs) else {
             return Err(Error::NotAWorld(spec.to_string()));
         };
-        let (open_dir, copied) = if dirs.iter().any(|d| is_inside(&dir, d)) {
+        // Before the world is read, so that no later change is missed.
+        let origin = marks(&dir).map(|marks| (dir.clone(), marks));
+        let (open_dir, hold) = if dirs.iter().any(|d| is_inside(&dir, d)) {
             let root = self
                 .snapshot_dir
                 .clone()
                 .or_else(default_snapshot_dir)
                 .ok_or(Error::NoSnapshotFolder)?;
-            (snapshot_world(&dir, &root).map_err(world_error)?, true)
+            let (copy, hold) = snapshot_held(&dir, &root).map_err(world_error)?;
+            (copy, Some(hold))
         } else {
-            (dir, false)
+            (dir, None)
         };
         let world = BedrockWorld::open(&open_dir).map_err(world_error)?;
-        Ok(OpenWorld(Kind::Bedrock(Box::new(world), copied)))
+        Ok(OpenWorld {
+            kind: Kind::Bedrock(Box::new(world), hold.is_some()),
+            origin,
+            _hold: hold,
+        })
     }
 
     /// Opens the resource packs.
@@ -216,7 +227,22 @@ fn sort_newest_first(worlds: &mut [WorldEntry]) {
 }
 
 /// A world opened by [`Folders::open_world`].
-pub struct OpenWorld(Kind);
+pub struct OpenWorld {
+    kind: Kind,
+    /// The folder the world was read from and its marks then.
+    origin: Option<(PathBuf, Marks)>,
+    /// Keeps the snapshot copy while the world is read from it.
+    _hold: Option<Hold>,
+}
+
+impl fmt::Debug for OpenWorld {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let origin = self.origin.as_ref().map(|(dir, _)| dir);
+        f.debug_struct("OpenWorld")
+            .field("origin", &origin)
+            .finish_non_exhaustive()
+    }
+}
 
 enum Kind {
     Synthetic(SyntheticWorld),
@@ -232,7 +258,7 @@ impl OpenWorld {
 
     /// The world, whatever its kind.
     pub fn source(&self) -> &dyn WorldSource {
-        match &self.0 {
+        match &self.kind {
             Kind::Synthetic(w) => w,
             Kind::Bedrock(w, _) => w.as_ref(),
         }
@@ -240,15 +266,23 @@ impl OpenWorld {
 
     /// The Bedrock world, if it is one.
     pub fn bedrock(&self) -> Option<&BedrockWorld> {
-        match &self.0 {
+        match &self.kind {
             Kind::Synthetic(_) => None,
             Kind::Bedrock(w, _) => Some(w),
         }
     }
 
+    /// True when the world's folder differs from how it was when it was read and the game does
+    /// not have it open. A folder that cannot be read just now counts as unchanged.
+    pub fn changed_on_disk(&self) -> bool {
+        self.origin.as_ref().is_some_and(|(dir, then)| {
+            marks(dir).is_some_and(|now| now != *then) && !open_in_game(dir)
+        })
+    }
+
     /// True when the world is read from a snapshot copy.
     pub fn from_snapshot(&self) -> bool {
-        matches!(self.0, Kind::Bedrock(_, true))
+        matches!(self.kind, Kind::Bedrock(_, true))
     }
 }
 

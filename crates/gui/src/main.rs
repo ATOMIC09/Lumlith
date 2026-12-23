@@ -10,6 +10,7 @@ mod box_settings;
 mod box_view;
 mod brightness;
 mod card;
+mod changed;
 mod close_ask;
 mod column;
 mod dates;

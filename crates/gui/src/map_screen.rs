@@ -23,7 +23,7 @@ use crate::opened::{Tab, tabs};
 use crate::opening::World;
 use crate::preview_column::Aside;
 use crate::preview_screen::PreviewScreen;
-use crate::render_box::{Boxes, RenderBox};
+use crate::render_box::{BlockRect, Boxes, RenderBox};
 use crate::renders::Renders;
 use crate::save::Saved;
 use crate::save_picture::{SavedPicture, Saves};
@@ -223,6 +223,21 @@ impl MapScreen {
         screen
     }
 
+    /// After the world was read again: a box that lies outside the dimension's chunks is cut
+    /// to them, or dropped if nothing is left.
+    pub fn fit_boxes(&mut self) {
+        for &dim in &self.dims {
+            let Ok(Some(b)) = self.world.open.source().bounds(dim) else {
+                continue;
+            };
+            let bounds = BlockRect {
+                min: [b.min.x * 16, b.min.z * 16],
+                max: [(b.max.x + 1) * 16, (b.max.z + 1) * 16],
+            };
+            self.boxes.cut_to(dim, bounds);
+        }
+    }
+
     /// The tab on screen.
     pub fn tab(&self) -> Tab {
         self.tab
@@ -385,6 +400,7 @@ impl MapScreen {
                 name: &self.name,
                 folder: self.scenes_dir.as_deref(),
                 renders,
+                world: &self.world.open,
             };
             let changing = self.preview.ui(ui, &areas, bar, of, settings, aside, drawn);
             if let Some((at, block)) = self.preview.take_click() {

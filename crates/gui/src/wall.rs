@@ -268,7 +268,7 @@ impl WallView {
 }
 
 /// An accent part that runs along the lower edge of a tile; the length of the wait is unknown.
-fn progress(painter: &Painter, rect: Rect, now: f64) {
+pub(crate) fn progress(painter: &Painter, rect: Rect, now: f64) {
     let length = rect.width() * 0.3;
     let along = (now * 0.8).fract() as f32;
     let left = rect.left() - length + along * (rect.width() + length);

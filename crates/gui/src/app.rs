@@ -16,7 +16,9 @@ use project::Folders;
 use carry::Old;
 pub use carry::{Carried, Geometry, Slot};
 
+use crate::areas::Areas;
 use crate::card::Card;
+use crate::changed::Changed;
 use crate::close_ask::CloseAsk;
 use crate::focus::Keys;
 use crate::iso_worker::IsoWorker;
@@ -113,6 +115,10 @@ pub struct App {
     /// The texts of the last frame, for scripts.
     drawn: Vec<String>,
     frames: Option<Frames>,
+    /// Watches the opened world's folder and reads it again.
+    changed: Changed,
+    /// The next map is of a world that was read again.
+    reread: bool,
     /// When the frame before was begun, for a script's frame times.
     last_frame: Option<Instant>,
     script: Option<Script>,
@@ -208,6 +214,8 @@ impl App {
             last_input: None,
             drawn: Vec::new(),
             frames: None,
+            changed: Changed::new(&cc.egui_ctx),
+            reread: false,
             last_frame: None,
             script: begin.script,
             outcome: begin.outcome,
@@ -308,6 +316,9 @@ impl App {
             }
         }
         self.screen.poll();
+        if let Some((name, world)) = self.changed.poll() {
+            self.replace(name, world);
+        }
         if let (Screen::Opened { name, world }, None) = (&self.screen, &self.map) {
             self.map = Some(MapScreen::new(
                 Arc::clone(world),
@@ -318,6 +329,11 @@ impl App {
                 self.gpu.clone(),
                 ctx.clone(),
             ));
+            if std::mem::take(&mut self.reread)
+                && let Some(map) = &mut self.map
+            {
+                map.fit_boxes();
+            }
         }
         if let Some(map) = &mut self.map {
             if let Some(samples) = self.script.as_ref().and_then(Script::samples) {
@@ -399,21 +415,39 @@ impl App {
     /// Back to the wall; what the game has open may have changed meanwhile.
     fn go_back(&mut self) {
         self.screen.back();
-        if let Some(map) = self.map.take() {
-            let key = map.key().to_path_buf();
-            let (worker, preview, iso, textures, kept) = map.close();
-            if let Some(kept) = kept {
-                self.kept.insert(key, kept);
-            }
-            self.leaving.retain(|w| !w.ended());
-            self.leaving.push(worker);
-            self.leaving_previews.retain(|w| !w.ended());
-            self.leaving_previews.extend(preview);
-            self.leaving_isos.retain(|w| !w.ended());
-            self.leaving_isos.extend(iso);
-            self.freed.extend(textures);
-        }
+        self.close_map();
+        self.changed.forget();
         self.scanner.check(&self.items);
+    }
+
+    /// Ends the screen of the opened world, keeping how it was left.
+    fn close_map(&mut self) {
+        let Some(map) = self.map.take() else {
+            return;
+        };
+        let key = map.key().to_path_buf();
+        let (worker, preview, iso, textures, kept) = map.close();
+        if let Some(kept) = kept {
+            self.kept.insert(key, kept);
+        }
+        self.leaving.retain(|w| !w.ended());
+        self.leaving.push(worker);
+        self.leaving_previews.retain(|w| !w.ended());
+        self.leaving_previews.extend(preview);
+        self.leaving_isos.retain(|w| !w.ended());
+        self.leaving_isos.extend(iso);
+        self.freed.extend(textures);
+    }
+
+    /// Puts the world read again in the place of the one on screen, on the same tab.
+    fn replace(&mut self, name: String, world: Arc<World>) {
+        if !matches!(self.screen, Screen::Opened { .. }) {
+            return;
+        }
+        self.back.tab = self.map.as_ref().map(MapScreen::tab);
+        self.close_map();
+        self.screen = Screen::Opened { name, world };
+        self.reread = true;
     }
 
     /// Draws the screen in hand; true while something is still changing.
@@ -441,7 +475,16 @@ impl App {
             let end = self.map.as_ref().and_then(MapScreen::name_end);
             let end = end.unwrap_or(screen.bar.right() - 16.0);
             world_name(ui, screen.bar, &name, end, &mut self.drawn);
-            return changing;
+            let area = Areas::of(screen.below, ui.ctx().pixels_per_point()).main;
+            if self.changed.ui(ui, screen.bar, area, &mut self.drawn)
+                && let Screen::Opened { world, .. } = &self.screen
+            {
+                let spec = world.named.clone();
+                let opener = Arc::clone(&self.opener);
+                let answer = opening::again(opener, spec, ui.ctx().clone());
+                self.changed.reading(answer);
+            }
+            return changing || self.changed.busy();
         }
         let mark = match &self.screen {
             Screen::Opening { tile, .. } => Mark::Opening(tile),
@@ -597,6 +640,11 @@ impl eframe::App for App {
         }
         self.time_frame();
         self.take_over(&ctx);
+        let world = match &self.screen {
+            Screen::Opened { world, .. } => Some(&world.open),
+            _ => None,
+        };
+        self.changed.watch(&ctx, world);
         if !self.close.asking() {
             self.input(ui);
         }

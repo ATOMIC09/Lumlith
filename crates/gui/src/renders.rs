@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use eframe::egui;
 use project::{
-    Handover, RenderId, RenderOrder, RenderQueue, RenderRow, RenderState, SceneFile,
+    Handover, OpenWorld, RenderId, RenderOrder, RenderQueue, RenderRow, RenderState, SceneFile,
     scene_file_name,
 };
 
@@ -60,13 +60,14 @@ impl Renders {
         self.queue.busy() || self.queue.rows().iter().any(|row| unfinished(&row.state))
     }
 
-    /// Adds the view `scene` of the world named `world_name`, to be written into `folder`;
-    /// returns the queue, to give the row its picture later.
+    /// Adds the view `scene` of `world`, named `world_name`, to be written into `folder`; the
+    /// render reads the world as it is held now, whatever happens to it meanwhile. Returns the queue, to give the row its picture later.
     pub fn add(
         &self,
         scene: SceneFile,
         world_name: &str,
         folder: &Path,
+        world: Arc<OpenWorld>,
     ) -> (RenderId, Arc<RenderQueue>) {
         let name = scene_file_name(world_name, &file_time_now());
         let stem = name.strip_suffix(".json").unwrap_or(&name).to_string();
@@ -76,6 +77,7 @@ impl Renders {
             folder: folder.to_path_buf(),
             stem,
             picture: None,
+            world: Some(world),
         });
         (id, Arc::clone(&self.queue))
     }

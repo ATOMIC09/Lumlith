@@ -113,6 +113,7 @@ mod tests {
             folder: PathBuf::new(),
             stem: String::new(),
             picture: None,
+            world: None,
         }
     }
 

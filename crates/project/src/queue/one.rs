@@ -2,6 +2,7 @@
 
 use std::any::Any;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use trace::Watch;
@@ -48,7 +49,7 @@ pub(super) fn render(
     if state.cancelled() {
         return Ok(None);
     }
-    let Some(loaded) = load(host, scene, state)? else {
+    let Some(loaded) = load(host, order, state)? else {
         return Ok(None);
     };
     // Not the row's number: a render given up on a lost device may still hold its files.
@@ -121,18 +122,22 @@ fn check_size(scene: &SceneFile, gpu: &gpu::Gpu) -> Result<(), Error> {
     Ok(())
 }
 
-/// Opens the world and loads the scene, holding the world only for this long.
+/// Loads the scene from the order's world, or from one opened for only this long.
 fn load(
     host: &dyn QueueHost,
-    scene: &SceneFile,
+    order: &RenderOrder,
     state: &JobState,
 ) -> Result<Option<LoadedScene>, Error> {
+    let scene = &order.scene;
     let bbox = scene.render_box()?;
     let (packs, tints) = host.packs()?;
     let colours = tints
         .colours(scene.biome.as_deref().unwrap_or("plains"))
         .map_err(|e| Error::Other(format!("the scene's biome: {e}")))?;
-    let opened = host.open_world(&scene.world).map_err(world_sentence)?;
+    let opened = match &order.world {
+        Some(world) => Arc::clone(world),
+        None => host.open_world(&scene.world).map_err(world_sentence)?,
+    };
     // Without a biome each column takes its tint from the world's own biomes.
     let world_tints = scene.biome.is_none();
     LoadedScene::load(&opened, &packs, &tints, colours, world_tints, bbox, state)

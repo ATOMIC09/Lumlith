@@ -453,6 +453,21 @@ impl Boxes {
         self.held.insert(dim, held);
     }
 
+    /// Cuts the box of `dim` to `bounds`; one wholly outside is dropped.
+    pub fn cut_to(&mut self, dim: Dimension, bounds: BlockRect) {
+        let Some(held) = self.held.get_mut(&dim) else {
+            return;
+        };
+        let area = held.area;
+        let min = [0, 1].map(|i| area.min[i].max(bounds.min[i]));
+        let max = [0, 1].map(|i| area.max[i].min(bounds.max[i]));
+        if min[0] < max[0] && min[1] < max[1] {
+            held.area = BlockRect { min, max };
+        } else {
+            self.held.remove(&dim);
+        }
+    }
+
     /// Whether a new box is being drawn.
     pub fn drawing_new(&self) -> bool {
         let work = self.grab.as_ref().map(|g| g.work);
@@ -587,6 +602,29 @@ impl Boxes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_box_is_cut_only_where_it_lies_outside_the_world() {
+        let rect = |x0, z0, x1, z1| BlockRect {
+            min: [x0, z0],
+            max: [x1, z1],
+        };
+        let dim = Dimension::Overworld;
+        let bounds = rect(0, 0, 160, 160);
+        let after = |area| {
+            let mut boxes = Boxes::default();
+            boxes.set(dim, RenderBox::new(area));
+            boxes.cut_to(dim, bounds);
+            boxes.get(dim)
+        };
+        let inside = rect(10, 20, 30, 40);
+        assert_eq!(after(inside), Some(RenderBox::new(inside)));
+        assert_eq!(
+            after(rect(-16, 100, 48, 300)).map(|b| b.area),
+            Some(rect(0, 100, 48, 160))
+        );
+        assert_eq!(after(rect(160, 0, 200, 40)), None);
+    }
 
     const DIM: Dimension = Dimension::Overworld;
 

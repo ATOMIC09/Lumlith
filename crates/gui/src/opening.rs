@@ -41,8 +41,8 @@ pub struct World {
 /// The worlds held open anywhere in the program, by their keys.
 pub type Held = HashMap<PathBuf, Weak<OpenWorld>>;
 
-/// The one place that opens worlds, one at a time: a copy that is held cannot be made again, so
-/// whoever asks for a held world gets the same one.
+/// The one place that opens worlds, one at a time. Whoever asks for a held world gets the same
+/// one, until its folder has changed: then it is read again, into another copy.
 pub struct Opener {
     folders: Folders,
     held: Mutex<Held>,
@@ -62,12 +62,15 @@ impl Opener {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The world named by `spec`: the held one, or else a new one if the game does not have it.
+    /// The world named by `spec`: the held one if its folder is as it was, or else a new one if
+    /// the game does not have it.
     pub fn open(&self, held: &mut Held, spec: &str) -> Result<Arc<OpenWorld>, Error> {
         let dir = world_dir(&self.folders, spec);
         let key = world_key(dir.as_deref(), spec);
         held.retain(|_, world| world.strong_count() > 0);
-        if let Some(world) = held.get(&key).and_then(Weak::upgrade) {
+        if let Some(world) = held.get(&key).and_then(Weak::upgrade)
+            && !world.changed_on_disk()
+        {
             return Ok(world);
         }
         if dir.as_deref().is_some_and(project::open_in_game) {
@@ -205,6 +208,22 @@ pub fn start(opener: Arc<Opener>, spec: String, job: Job<Arc<World>>, ctx: egui:
             ctx.request_repaint();
         }
     });
+}
+
+/// Opens the world named by `spec` anew on a worker, while the one on screen stays.
+pub fn again(
+    opener: Arc<Opener>,
+    spec: String,
+    ctx: egui::Context,
+) -> Receiver<Answer<Arc<World>>> {
+    let (send, answer) = channel();
+    std::thread::spawn(move || {
+        let read = open(&opener, &mut opener.lock(), &spec);
+        // Nobody listens once the world is left.
+        let _ = send.send(read);
+        ctx.request_repaint();
+    });
+    answer
 }
 
 /// Checks that the game does not have the world, then opens it.
@@ -379,6 +398,57 @@ mod tests {
         drop(first);
         assert!(gone.upgrade().is_none());
         open();
+    }
+
+    #[test]
+    fn a_changed_world_is_read_anew_and_the_old_one_stays() {
+        let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
+            eprintln!("CHUNKRAY_DATA is not set; skipping");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("chunkray-gui-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let world = dir.join("worlds").join("w");
+        std::fs::create_dir_all(world.join("db")).unwrap();
+        let from = Path::new(&data).join("4-chunks");
+        std::fs::copy(from.join("level.dat"), world.join("level.dat")).unwrap();
+        for file in std::fs::read_dir(from.join("db")).unwrap() {
+            let file = file.unwrap();
+            std::fs::copy(file.path(), world.join("db").join(file.file_name())).unwrap();
+        }
+        let opener = Opener::new(Folders {
+            worlds_dir: Some(dir.join("worlds")),
+            snapshot_dir: Some(dir.join("snaps")),
+            ..Folders::default()
+        });
+        let open = || opener.open(&mut opener.lock(), "w").unwrap();
+        let first = open();
+        assert!(!first.changed_on_disk());
+        assert!(Arc::ptr_eq(&first, &open()));
+        // The game saved: the same bytes, a later time.
+        let level = std::fs::File::options()
+            .write(true)
+            .open(world.join("level.dat"))
+            .unwrap();
+        let later =
+            level.metadata().unwrap().modified().unwrap() + std::time::Duration::from_secs(60);
+        level.set_modified(later).unwrap();
+        drop(level);
+        assert!(first.changed_on_disk());
+        let second = open();
+        assert!(!Arc::ptr_eq(&first, &second) && !second.changed_on_disk());
+        // The old copy is still there for who holds it.
+        assert!(dir.join("snaps").join("w").is_dir());
+        assert!(dir.join("snaps").join("w.copy2").is_dir());
+        let chunks = |w: &OpenWorld| w.source().chunks(world::Dimension::Overworld).unwrap();
+        assert_eq!(chunks(&first), chunks(&second));
+        let chunk = chunks(&first)[0];
+        let read = first
+            .source()
+            .read_chunk(world::Dimension::Overworld, chunk);
+        assert!(read.unwrap().is_some(), "the old copy still reads");
+        drop((first, second));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use eframe::egui::{self, Align, Align2, CursorIcon, Rect, Sense, pos2, vec2};
-use project::{RenderId, RenderQueue, SceneFile};
+use project::{OpenWorld, RenderId, RenderQueue, SceneFile};
 
 use crate::box_settings::BoxSettings;
 use crate::focus::{self, Region};
@@ -24,6 +24,8 @@ pub struct Aside<'a> {
     pub folder: Option<&'a Path>,
     /// The queue.
     pub renders: &'a mut Renders,
+    /// The opened world, which a render holds on to.
+    pub world: &'a Arc<OpenWorld>,
 }
 
 /// What the column's upper part leaves and tells.
@@ -94,7 +96,8 @@ pub fn upper(
 /// Adds the view `scene` to the queue, if there is a folder for it.
 pub fn add(scene: &SceneFile, aside: &Aside<'_>) -> Option<(RenderId, Arc<RenderQueue>)> {
     let folder = aside.folder?;
-    Some(aside.renders.add(scene.clone(), aside.name, folder))
+    let world = Arc::clone(aside.world);
+    Some(aside.renders.add(scene.clone(), aside.name, folder, world))
 }
 
 /// The queue's rows from `top` to the column's end, or why nothing can be added.
