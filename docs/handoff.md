@@ -129,7 +129,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 | Lane | Folder, branch | Task, prompt | State |
 | --- | --- | --- | --- |
 | A | `.claude/worktrees/m6t11-gui`, `k-exit` | K2b: the program ends once its files are written (237), `k2b.md` | done (`477d0a1`), reviewed (241); the join lane; what is in it is in `main` |
-| B | `.claude/worktrees/m7-pages`, `j-fill` | J1c: fuller lamp lists | done, reviewed (244), merged into lane A |
+| B | `.claude/worktrees/m7-pages`, `j-iso` | J3b: the noise filter on isometric tiles (246), `j3b.md` (J1c is done, 244) | running; only joined if no seams show |
 | C | `.claude/worktrees/agent-a1785f00e320d7b17`, `s-sky` | S1 done (242); S2: clouds, `s2.md` | running; merges `j-clean` into `s-sky` on the way |
 | D | `.claude/worktrees/agent-a3103e66df79f6562`, `s-fog` | S3: fog, `s3.md` (J2 is done, 243) | running; merges `s-sky` at its end |
 
