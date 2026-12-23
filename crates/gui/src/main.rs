@@ -16,6 +16,7 @@ mod dates;
 mod fly;
 mod focus;
 mod fonts;
+mod icon;
 mod iso_pick;
 mod iso_screen;
 mod iso_worker;
@@ -42,6 +43,9 @@ mod queue_host;
 mod queue_view;
 mod render_box;
 mod renders;
+// The build script's writer of the icon and version details, here for its tests.
+#[cfg(test)]
+mod res;
 mod save;
 mod save_picture;
 mod scan;
@@ -77,6 +81,8 @@ const LEAST_SIZE: [f32; 2] = [800.0, 500.0];
 const NEXT_TRY: Duration = Duration::from_secs(1);
 /// Said when the program gives up.
 const TOO_OFTEN: &str = "The graphics card was reset too often, so ChunkRay has stopped.";
+/// The size of the window's icon; the system scales it down.
+const ICON_SIZE: u32 = 256;
 
 fn main() -> ExitCode {
     let start = Instant::now();
@@ -202,6 +208,11 @@ fn native_options(
 ) -> eframe::NativeOptions {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("ChunkRay")
+        .with_icon(egui::IconData {
+            rgba: icon::rgba(ICON_SIZE),
+            width: ICON_SIZE,
+            height: ICON_SIZE,
+        })
         .with_inner_size(FIRST_SIZE)
         .with_min_inner_size(LEAST_SIZE);
     if let Some(window) = window {
