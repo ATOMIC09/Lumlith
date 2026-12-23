@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-23, M6 and M7 built and proven, the user has not tried them yet)
+## State (2026-12-23, the user's first remarks on M6 and M7 are built: F1 to F9; the second trial comes next)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -125,23 +125,22 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**Finish the long build F1 to F8 (the user's go: decision 166; no new go needed for these steps).** Written 2026-12-23, 15:45. The user compacts the chat once F9b has ended; then go on here:
+**The user tries the program again** (`target\release\chunkray-app.exe` in the main folder, or `cargo run --release -p gui`). Their first remarks (list below) are all built: tasks F1 to F9 of `plan.md`, decisions 166 to 194, all merged into `main`. After their word M6 and M7 are accepted.
 
-1. F9b, the last coder task, on `fix-engine` (worktree `agent-a1785f00e320d7b17`): merge `b5afd13`, shadow fix `080dd6e` (tiles from one-side regions are drawn once more when the regions are complete). Its full test suite was running at 15:41 (854 passed, 0 failed so far). The chat was rewound while it ran, so its report does not arrive by itself: read the last message of the coder's log (session folder of Claude Code, `subagents/agent-a4a736ac761f31644.jsonl`), and its results in the worktree's `out/f9b` and `out/suite_run_869`. Another session may have gone on: look at `git log main fix-engine` before doing anything.
-   **Done** (16:00): F9b is finished and reviewed (973 tests, 0 failed; screens looked at; step 3 done, decision 193). Found in the review: "Open 3D here" can wait for ever (F9c, a coder is at work on `fix-engine`; script `out/est/c.txt`). Then steps 4 to 6.
-2. Own review: repeat the suite (`out/suite3.sh`), clippy, fmt, `cargo deny`, the eight world manifests; look at every screen (map, isometric, preview, small window), test the live cut, the menu, the dials, "Save picture", path tracing on and off.
-3. Check "About 8 s to render" on an idle machine against a real render (decision 179: it was up to several times too long under load).
-4. Merge `main` (documents) into `fix-engine`, move `main` to it (fast-forward), check the diff for private data, log a decision for F9b, build the release programs in the main folder. Never push.
-5. Clean the build folders of the worktrees no longer used (only files made in this run), stop the hourly timer if it still exists.
-6. Final report in plain language: one proof, what is not proven, a list to try in 5 minutes.
+To be proposed then, not approved yet:
+- shapes for the blocks that are still pink: bamboo, chorus plant and flower, dripleaves, lanterns, candles, flower pot, decorated pot, sea pickle, cocoa, cactus, scaffolding, end rod and small ones; each needs a screenshot from the user (or their word to build it from its texture alone);
+- a first release.
 
-After that the user tries it. Not approved yet, to be proposed then: shapes for the blocks that are still pink (bamboo, chorus plant and flower, dripleaves, lanterns, candles, flower pot, decorated pot, sea pickle, cocoa, cactus and small ones; each needs a screenshot from the user); then a first release.
+Known and open:
+- Path tracing still shows speckles after 64 samples at lamps and on water: more samples or a filter would be a task of its own.
+- "Hide above" on the map follows at 25 to 37 heights a second at 1 pixel per block, but only 3 to 4 at 4 blocks per pixel (about 80 regions are drawn anew).
+- A box that reaches out of the view follows only the heights that were on the screen once.
+- Signs, banners in colour, items and armor stands show in 3D only, not on the map and in the isometric view.
+- Not drawn: smoke, the content of maps, armor trims, items in the hands of armor stands, other creatures.
+- The Nether's isometric view keeps its roof until "Hide above" is set.
+- Not proven: a real mouse (above all the held pointer while looking), a real driver reset, less graphics memory, worlds much larger than 179 regions, Linux and macOS, a mouse over a remote desktop.
 
----
-
-**The user tries M6 and M7** (`cargo run --release -p gui`): what is wrong or unclear becomes the next tasks. All tasks of M7 (`research/m7-iso.md`) are done; the proof is decision 165. After the user's word both milestones are accepted, and a release can be planned.
-
-**The user's first remarks (2026-12-23), with the causes found in the code.** **The user approved the list (F1 to F8 in `plan.md`, decision 166) as one long build without stops: do not ask for a go again.** Branches: `fix-gui`, `fix-engine`, `fix-blocks`; `main` moves only to finished, tested work. Worktrees in that order: `m6t11-gui`, `agent-a1785f00e320d7b17`, `agent-a3103e66df79f6562` under `.claude/worktrees`. Done so far: F1a (`1b6389e`), F5a (`02c3fb1`), F7a (`928e633`), F1b (`6129318`), F2a (`acda8c7`), F7b (`2d227fb`), F5b (`3b7e82a`), F8a (`c0f1d29`, branch `fix-entities`, worktree `m7-pages`), F7c (`045f753`), F4 (`d0e49ea`), F8b (`98d53af`), F5c (`9b78c84`), F2c (`a60c87f`), F8c (`4e85393`), F3a (`adfd7e5`), F2b (`477b19e`, branch `fix-iso`), F3b (`e330bcf`), F8d (`7d2419b`), F6a (`f34608f`), F2d (`2d7ad3d`, `fix-iso` merged into `fix-gui`), F6b (`cd4fa36`, `819fa29`), F8e (`1eda058`; `fix-entities` is finished), F5d (`1674cc3`), F6c (`9fec76d`, `9175375`), F9a (`ddea786`, `f30c4bf`: `fix-gui` has everything but the last work of `fix-engine`), decisions 167 to 192. In work: F9b (on `fix-engine`): merge `fix-gui` into `fix-engine`, tiles from one-side regions are drawn once more when the regions are complete, the whole test suite, a look at every screen, move `main`; check the time estimate on an idle machine.
+**The user's first remarks (2026-12-23), with the causes found in the code.** **The user approved the list (F1 to F8 in `plan.md`, decision 166) as one long build without stops: do not ask for a go again.** **All done, in `main`**; the commits are named in decisions 167 to 194.
 
 1. Preview, camera: a drag turns the view the other way round than in the trial, W stays level, the first speed is a quarter of the box's longest side per second (128 blocks for a 512 box; the trial 8). Wanted: the trial's controls (right turns right, W along the view, 8 blocks per second, Ctrl 5 times faster, pointer held while looking).
 2. Path tracing uses the card all the time and brings noise. Wanted: a switch for it, on every view that uses it (Preview, Isometric); off shows the quick light and leaves the card idle at rest. Isometric, first visit: show each part as soon as it is read.
@@ -151,13 +150,6 @@ After that the user tries it. Not approved yet, to be proposed then: shapes for 
 6. In the trial's windows but not here: name of the block under the pointer, save the view as a picture, Home (back to the start), Q and E to turn, brightness. New: a menu on right click.
 7. In the trial's renders but not here: sign text with glow ink, banners, item frames and shelves with items, armor stands with armor; block entities and entities are not read yet.
 8. Pink blocks: the trial's screenshots already show sculk sensors, fire, campfires, spawners, vault, shelves, banners, item frames, end portal frame, stonecutter and beacon (about 19,000 of 175,000 pink blocks of big-town). The others wait for the user's screenshots.
-
-Known and open, for that talk:
-- Bright pink blocks: shapes without a model (decision 101); the user's screenshots are needed. They stand out in the preview and the isometric view.
-- White and yellow speckles after 64 samples in lamp-lit places and on water: more samples, or a filter, would be a task of its own.
-- The isometric view: no picture can be saved from the window yet (`chunkray iso` does it); a first visit to a place takes 6 to 13 s.
-- The Nether's isometric view keeps its roof until "Hide above" is set.
-- Not proven: see the M6 list below; for M7 a graphics card with less memory, and worlds much larger than 179 regions.
 
 Test builds fill the disk (60 GB in one night): give coders `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0`, and `cargo clean --profile dev` in idle worktrees.
 

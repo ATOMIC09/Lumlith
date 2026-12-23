@@ -326,7 +326,7 @@ Planned in detail when the milestone before is accepted. Known starting points:
 - **Before M5 (kept for history):** the GPU twins of `trace` (path and albedo, per-column tint, orthographic camera) and of the map's drawing (icons as a texture array with mips, per-region column textures, slope, shadow, water depth, tint split). Trial facts: its GPU tracer used its own 32-bit random numbers and was compared with the CPU by statistics at 256 samples (whole-image mean within 0.5%, 8 x 8 block means), exact for albedo; its GPU map equalled its CPU map to 1 of 255 in at most 535 of 4.2 million pixels. Speed items from M4: cache the split icons; read each region once in tinted map runs.
 - **M7:** the isometric view keeps only the surface shell of the world, cached per region.
 
-## After the first trial: F1 to F8 (approved 2026-12-23, decision 166)
+## After the first trial: F1 to F9 (approved 2026-12-23, decision 166; all done, decisions 167 to 194)
 
 The user's remarks and their causes are in `handoff.md`. No stops between tasks. Three lanes work side by side in worktrees of their own: window (`fix-gui`), engine (`fix-engine`), blocks (`fix-blocks`).
 
