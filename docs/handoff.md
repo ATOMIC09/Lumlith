@@ -128,10 +128,10 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 | Lane | Folder, branch | Task, prompt | State |
 | --- | --- | --- | --- |
-| A | `.claude/worktrees/m6t11-gui`, `k-exit` | K2b: the program ends once its files are written (237), `k2b.md` | done (`477d0a1`), reviewed (241); the join lane; what is in it is in `main` |
+| A | `.claude/worktrees/m6t11-gui`, `k-exit` | K2b: the program ends once its files are written (237), `k2b.md` | done (`477d0a1`), reviewed (241); the join lane: clouds and fog are merged in, not yet in `main`; all tests come once S4 and J3b are in |
 | B | `.claude/worktrees/m7-pages`, `j-iso` | J3b: the noise filter on isometric tiles (246), `j3b.md` (J1c is done, 244) | running; only joined if no seams show |
-| C | `.claude/worktrees/agent-a1785f00e320d7b17`, `s-sky` | S1 done (242); S2: clouds, `s2.md` | running; merges `j-clean` into `s-sky` on the way |
-| D | `.claude/worktrees/agent-a3103e66df79f6562`, `s-fog` | S3: fog, `s3.md` (J2 is done, 243) | running; merges `s-sky` at its end |
+| C | `.claude/worktrees/agent-a1785f00e320d7b17`, `s-sky` | S1 done (242); S2: clouds, `s2.md` | built, reviewed (247), last checks running |
+| D | `.claude/worktrees/agent-a3103e66df79f6562`, `s-fog` | S3: fog, `s3.md` | done, reviewed (248), clouds merged in; S4 (three small leftovers: text without comma, usage line, the load test that fails on a busy computer) running |
 
 **Night of 2026-12-24.** The user sleeps and left the work to go on; release matters (texts, address, what is published) are talked over with them in the morning. Nothing is pushed or published. The list:
 1. Done: L1, J1b, K3, then K2b, S1, J1c and J2 are in `main` (`f3f7ce5`; 1,118 tests, 0 failed; clippy, licences, map and isometric checks and manifests as before) and in the release build of 02:41.
