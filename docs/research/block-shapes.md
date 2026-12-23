@@ -2,6 +2,8 @@
 
 Design for the 46 names that were still pink on 2026-12-23. Sizes and image parts are read off the game's own images, sides are measured with `chunkray attach` on big-town. Units are 1/16 block, x east, y up, z south; image parts are `[u0, v0, u1, v1]` in texels. **Not proven** marks what no game picture has settled; the user compares one picture with the game afterwards.
 
+**Built on 2026-12-23 (decision 201).** Where the images said otherwise the code follows the images: bamboo caps at v 0 to 3 and 4 to 7, the big dripleaf's stem u 2 to 14, lectern post and desk lowered to fit the cell; the decorated pot has no neck, because the tracer draws nothing outside a cell.
+
 Rules for all: parts stay inside the cell unless the tracer allows more; faces on the cell side cull as other blocks do; a part is cut-out only when its image has holes there; light comes from `light.rs` (every part of the model gives it unless noted); a missing property counts as the first value named.
 
 ## G5a: plants of the big worlds

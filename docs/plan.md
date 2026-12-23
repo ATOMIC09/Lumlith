@@ -344,7 +344,7 @@ The user's remarks and their causes are in `handoff.md`. No stops between tasks.
 | F7 | blocks | shapes for the pink blocks the trial's screenshots show | 0 pink in the test worlds, renders beside the screenshots |
 | F8 | blocks | block entities and entities: sign text with glow ink, banners, items in frames and on shelves, armor stands | renders beside the screenshots |
 
-## After the second trial: G1 to G6 (agreed 2026-12-23, decision 195)
+## After the second trial: G1 to G6 (agreed 2026-12-23, decision 195; all done, decisions 195 to 203)
 
 The user's remarks and their causes are in `handoff.md`.
 

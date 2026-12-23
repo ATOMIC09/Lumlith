@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-23, second trial done: the user's new remarks are the list G1 to G6, agreed; G1 and G2a are done, G2b to G6 run now)
+## State (2026-12-23, second trial done: the user's new remarks are the list G1 to G6, all built; the third trial comes next)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -104,7 +104,6 @@ Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); th
 - S1 done (decision 154): the first look at a town view takes 2.7 s instead of 10.5 s, a render box of 1024 x 1024 loads in 4.7 s instead of 8.1 s.
 - In a window process single pixels can differ from the command in the last digit (decision 159): compare by counting pixels, not with `cmp`, when long window renders are checked.
 - Not proven for M6: a real driver reset, a real mouse, touchpad and keyboard, real drag and drop from the desktop, a world really open in the game, saving into the real documents folder, `Open` starting the system's viewer, Linux and macOS.
-- Bright pink blocks: shapes without a model; they wait for the user's screenshots (decision 101).
 - M7 is done (decisions 155, 160 to 165): the tab Isometric, the whole world from four sides, path traced, moved like the map; the quick light in the preview; a fault in the GPU walk mended that had spoiled up to 2% of the pixels of every GPU picture.
 - Open for the user, decided on the real app: the length bar in place of the zoom text, and the zoom and place a world opens at (now 1 pixel per block at the spawn point).
 - The remote `origin` is set; the user pushes.
@@ -125,20 +124,15 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**G1 to G6 of `plan.md` (decision 195).** **The user gave the go for all of G2 to G6 in one run (2026-12-23, after the reset): no stops between tasks, one report at the end.** G1, G2a, G2b, G2c are done on `main`; G4 (`e7e69c4`) is done on `g-shapes`, not merged yet. Lanes: main folder on `main` (G2b, G2c, G3), worktree `m6t11-gui` on `g-shapes` (G4, G5), worktree `m7-pages` on `g-chests` (G6). Pink blocks (G5) are built without screenshots.
+**The user tries the program for the third time** (`target\release\chunkray-app.exe` in the main folder). All their second remarks are built (G1 to G6 of `plan.md`, decisions 195 to 203, in `main`). After their word M6 and M7 are accepted.
 
-**The user's second remarks (2026-12-23), with the causes found in the code and in the block lists of the test copies. G1 and G2a (points 1, 2, 7) are built.**
+For the user's eye, because no game picture has settled it: places of candles and sea pickles, the side big dripleaves face, the long axis of anvils, end rods and bells on walls, the turn of heads, a half turn of glazed terracotta, doors with the hinge on the right.
 
-1. Preview: Q and E to fly down and up. Done in G1; Space and Shift stay.
-2. Doors: the halves do not match. The game stores open or shut in the lower half only and the hinge in the upper half only (big-town: 130 open lower halves, 0 open upper ones; 450 hinge bits above, 0 below); `door_model` reads each half alone.
-3. Wall torch: only its bottom edge touches the wall. In `torch.png` it goes about 1 px into the wall.
-4. Rails lie 1/16 above the ground, so the sun throws a shadow under them. Redstone wire lies at 1/64.
-5. Chiseled bookshelf: `books_stored` is not read, and the front is on the wrong side, because this block names its front `north` where most name it `south`. Same fault: loom (`north`), lit furnaces (`east`). Barrels and glazed terracotta are never turned: `facing_direction` is not read for cubes (big-town: 1,147 and 3,646 blocks).
-6. Black flower: `golden_dandelion` is in no plant list, so it becomes a full cube. Same fault: azaleas (20,483 in big-town), copper grates (36,133), eggs, frogspawn, candle cakes, pitcher crop, dried ghast, sulfur spike.
-7. Repeaters: the locked state is not in the block, it follows from the neighbour (`locked repeater.png`).
-8. Lava has flat tops: the corner rule is for water only (decision 76).
-9. Map and isometric view: large chests show as two single ones. The pairs are in the block entities, which only the 3D scene reads. Neighbours alone do not tell the pairs in a row of chests.
-10. Pink blocks: 46 names, 144,918 blocks in big-town; bamboo, chorus and dripleaves are 92% of them.
+To be proposed then, not approved yet: a first release; bed colours, signs, banners and items on the map and in the isometric view (chests now show how: a property of our own, decision 202); the red glow around lit redstone torches; books on lecterns, sherds on pots.
+
+Names of the newest game version whose images are not in the game's packs yet stay pink (for example `chiseled_packed_ice`, `icicle`); no test world has them.
+
+Tests: `bash out/check/pool.sh 5` in a checkout runs everything, longest first, in about 4 minutes after the build (git-ignored, on this machine).
 
 ### Before the second trial
 
@@ -146,7 +140,6 @@ The user wants more than one milestone done in one night, in two usage windows o
 **The user tries the program again** (`target\release\chunkray-app.exe` in the main folder, or `cargo run --release -p gui`). Their first remarks (list below) are all built: tasks F1 to F9 of `plan.md`, decisions 166 to 194, all merged into `main`. After their word M6 and M7 are accepted.
 
 To be proposed then, not approved yet:
-- shapes for the blocks that are still pink: bamboo, chorus plant and flower, dripleaves, lanterns, candles, flower pot, decorated pot, sea pickle, cocoa, cactus, scaffolding, end rod and small ones; each needs a screenshot from the user (or their word to build it from its texture alone);
 - a first release.
 
 Known and open:
@@ -176,12 +169,12 @@ Window checks: `out/m6t9/session.sh <script> <cache dir>` runs `out/m6t9/<script
 Check scripts, git-ignored, on the machine they were made on: `out/m6t7/check.sh <exe> <name>` (16 maps through tiles against `out/m6t6/t6.exe`, with times; under a minute) and `out/m6t7/extra.sh <exe>` (cold, warm and no cache, one thread, wrong options); `out/m6t6/check.sh <exe> <name> [speed]` (view b and the town at 64 samples against `out/m6t5/final.exe`, the session bench, and three alternating speed runs; about a minute) and `out/m6t6/speed.sh` (longer speed runs); `out/m6t5/scene.sh <exe> <name>` (seven views from options and from the saved file, and wrong files; under a minute); in `out/m6t4` `review.sh <commit> <name>` builds a commit in `../cr-base`, compares 86 commands with the baseline (`regress.sh`, `same.sh`), runs the full suite in parallel groups, clippy, fmt, deny and the manifests (8 to 11 minutes).
 
 ```text
-Read CLAUDE.md, then docs/handoff.md, docs/design.md, docs/decisions.md (newest: 152 to
-194), docs/method.md, docs/architecture.md and docs/brief.md.
+Read CLAUDE.md, then docs/handoff.md, docs/design.md, docs/decisions.md (newest: 195 to
+203), docs/method.md, docs/architecture.md and docs/brief.md.
 
 State: M0 to M5 are accepted. M6 (the window) and M7 (isometric view) are built, and so
-are all my first remarks (F1 to F9). My second remarks are the list G1 to G6 in
-docs/plan.md; M6 and M7 wait for my word.
+are all my first remarks (F1 to F9) and my second remarks (G1 to G6).
+I try the program now; M6 and M7 wait for my word.
 
 Wait for my go before each task.
 
@@ -393,3 +386,8 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | G2a doors and locked repeaters | `4398546` | 8 doors and 8 locked repeaters as in the game's screenshots; 980 tests, 0 failed; manifest unchanged |
 | G2b lava slopes | `65b3bd9` | the stream runs down without steps; CPU and GPU agree in all 2,040 picture parts at night; manifest unchanged |
 | G2c torches and rails | `cf085d3` | torch as in the game screenshot; no shadow gap under flat rails |
+| G3 fronts, books in shelves | `a3c14de` | shelves as in the game screenshot; barrels, looms, furnaces, terracotta turned |
+| G4 black cubes | `e7e69c4` | a test over the whole block table finds no opaque cube with holes |
+| G5 pink blocks | `2128166`, `e6e5a68`, `a43a5e2` | big-town 144,913 to 0 |
+| G6 large chests | `bab1951` | 398 pairs on the map and in the isometric view, as in 3D |
+| G1 to G6 joined | `a43a5e2` | 1,037 tests, 0 failed; map-check 0 off, iso-check equal, CPU and GPU 15 of 921,600 pixels apart; eight manifests unchanged |
