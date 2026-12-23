@@ -15,6 +15,7 @@ pub mod font;
 pub mod key;
 pub mod level;
 pub mod light;
+pub mod maps;
 pub mod models;
 pub mod nbt;
 pub mod neighbours;

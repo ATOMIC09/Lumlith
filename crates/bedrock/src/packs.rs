@@ -2,6 +2,7 @@
 //! game JSON files (`blocks.json`, `terrain_texture.json`, `flipbook_textures.json`).
 
 use crate::details::geometry::Geometry;
+use crate::maps;
 use crate::models::heads;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -702,6 +703,10 @@ impl PackStack {
 
     /// The image with this key (for example `textures/blocks/stone`), decoded to RGBA8.
     pub fn image(&self, key: &str) -> Result<RgbaImage, PackError> {
+        if key.starts_with(maps::PREFIX) {
+            return maps::named_picture(key)
+                .ok_or_else(|| PackError(format!("no map picture {key}")));
+        }
         let ext = &self
             .files
             .get(key)

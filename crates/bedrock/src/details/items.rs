@@ -11,7 +11,7 @@ use crate::entities::Item;
 use crate::models::{cardinal_front, face_offset, frame_front};
 use crate::packs::RgbaImage;
 
-/// The picture of a map whose content is not read.
+/// The picture of a map that has no readable record.
 const MAP: &str = "textures/map/map_background";
 
 /// The sizes, in 1/16 block, of a flat item and of a block in a frame and on a shelf.
@@ -32,8 +32,8 @@ pub enum ItemPicture {
     Flat(Box<ModelFace>),
     /// The model of the block the item is.
     Solid(Vec<Part>),
-    /// A map, plain.
-    Map,
+    /// A map, by the id of its record.
+    Map(Option<i64>),
 }
 
 /// The image file (under `textures/items/`) of the item names that do not match their own.
@@ -213,7 +213,7 @@ pub fn item_picture(
 ) -> Option<ItemPicture> {
     let name = item.name.strip_prefix("minecraft:").unwrap_or(&item.name);
     if name == "filled_map" {
-        return Some(ItemPicture::Map);
+        return Some(ItemPicture::Map(item.map_id));
     }
     if let Some(key) = image_keys(name).into_iter().find(|k| has_image(k)) {
         return Some(ItemPicture::Flat(Box::new(ModelFace::new(key))));
@@ -314,18 +314,31 @@ fn slab(face: &ModelFace, image: &RgbaImage, size: f32, material: Material) -> V
     parts
 }
 
-/// The images read so far, by key.
+/// The images read and the maps named so far.
 #[derive(Default)]
-pub(super) struct Images(HashMap<String, Option<RgbaImage>>);
+pub(super) struct Images {
+    images: HashMap<String, Option<RgbaImage>>,
+    maps: HashMap<i64, Option<String>>,
+}
 
 impl Images {
     fn get(&mut self, key: &str, sources: &Sources<'_>) -> Option<&RgbaImage> {
-        self.0
+        self.images
             .entry(key.to_string())
             .or_insert_with(|| (sources.image)(key))
             .as_ref()
     }
+
+    fn map(&mut self, id: i64, sources: &Sources<'_>) -> Option<String> {
+        self.maps
+            .entry(id)
+            .or_insert_with(|| (sources.map)(id))
+            .clone()
+    }
 }
+
+/// The parts of an item, half their depth and, for a map, its id.
+type Local = (Vec<Part>, f32, Option<Option<i64>>);
 
 /// The parts of `item` about the origin with their front towards +z, and half their depth.
 fn local(
@@ -334,7 +347,7 @@ fn local(
     glow: bool,
     sources: &Sources<'_>,
     images: &mut Images,
-) -> Option<(Vec<Part>, f32, bool)> {
+) -> Option<Local> {
     let has = |key: &str| (sources.has_image)(key);
     let mut material = Material::plain(Opacity::Cutout);
     if glow {
@@ -343,7 +356,7 @@ fn local(
     match item_picture(item, &has, sources.block_model)? {
         ItemPicture::Flat(face) => {
             let image = images.get(&face.image, sources)?;
-            Some((slab(&face, image, flat, material), flat / 32.0, false))
+            Some((slab(&face, image, flat, material), flat / 32.0, None))
         }
         ItemPicture::Solid(mut parts) => {
             for part in &mut parts {
@@ -352,9 +365,9 @@ fn local(
                     *corners = corners.map(|c| c.map(|v| (v - 8.0) * block / 16.0));
                 }
             }
-            Some((parts, block / 2.0, false))
+            Some((parts, block / 2.0, None))
         }
-        ItemPicture::Map => Some((Vec::new(), 0.0, true)),
+        ItemPicture::Map(id) => Some((Vec::new(), 0.0, Some(id))),
     }
 }
 
@@ -411,6 +424,12 @@ fn count_missing(item: &Item, details: &mut Details) {
     *details.missing.entry(item.name.clone()).or_default() += 1;
 }
 
+/// The clockwise degrees of a map's picture: a quarter turn for each step of 45 degrees.
+fn map_turn(rotation: f32) -> f32 {
+    let steps = (rotation / 45.0).round() as i32;
+    steps.rem_euclid(4) as f32 * 90.0
+}
+
 /// The item in a frame, `rotation` degrees turned.
 pub(super) fn frame(
     pos: [i32; 3],
@@ -428,12 +447,16 @@ pub(super) fn frame(
         count_missing(item, details);
         return None;
     };
-    let from_wall = if map {
+    let mut turned = rotation;
+    let from_wall = if let Some(id) = map {
         // A map covers the whole side of the block.
         let mut material = Material::plain(Opacity::Cutout);
         if glow {
             material.emission = GLOW_LEVEL;
         }
+        let picture = id.and_then(|id| images.map(id, sources));
+        // The paper alone stays upright.
+        turned = picture.as_ref().map_or(0.0, |_| map_turn(rotation));
         parts = vec![Part::quad(
             [
                 [-8.0, 8.0, 0.0],
@@ -441,15 +464,13 @@ pub(super) fn frame(
                 [8.0, -8.0, 0.0],
                 [-8.0, -8.0, 0.0],
             ],
-            ModelFace::new(MAP),
+            ModelFace::new(picture.as_deref().unwrap_or(MAP)),
             material,
         )];
         MAP_AT
     } else {
         PLATE + depth
     };
-    // Maps stay upright, so that maps side by side make one picture.
-    let turned = if map { 0.0 } else { rotation };
     Some(Detail {
         cell: pos,
         replace: false,
@@ -475,7 +496,7 @@ pub(super) fn shelf(
             count_missing(item, details);
             continue;
         };
-        if map {
+        if map.is_some() {
             let face = ModelFace::new(MAP);
             let Some(image) = images.get(MAP, sources) else {
                 count_missing(item, details);
@@ -611,6 +632,39 @@ mod tests {
     }
 
     #[test]
+    fn a_map_turns_a_quarter_for_each_step() {
+        let turns: Vec<f32> = (0..8).map(|s| map_turn(45.0 * s as f32)).collect();
+        assert_eq!(turns[4..], turns[..4]);
+        for step in 1..4 {
+            assert_eq!(turns[step], (turns[0] + 90.0 * step as f32) % 360.0);
+        }
+        assert_eq!(map_turn(135.0), map_turn(315.0));
+
+        let mut font = made_up();
+        let mut sources = sources_with(&mut font, &dot, &no_blocks);
+        sources.map = &|id| (id == 5).then(|| "world/map/5".to_string());
+        let states = [BlockState::new(
+            "minecraft:frame".to_string(),
+            vec![("facing_direction".to_string(), PropValue::Int(3))],
+        )];
+        for (id, image) in [(5, "world/map/5"), (6, MAP)] {
+            let mut map = item("filled_map");
+            map.map_id = Some(id);
+            let shown = frame(
+                [0; 3],
+                (false, &map, 135.0),
+                &states,
+                &sources,
+                &mut Images::default(),
+                &mut Details::default(),
+            )
+            .unwrap();
+            assert_eq!(shown.parts.len(), 1);
+            assert!(shown.parts[0].model_faces().all(|f| f.image == image));
+        }
+    }
+
+    #[test]
     fn pictures_on_a_wall_floor_and_ceiling_face_their_viewer() {
         for (front, right, up) in [
             (Face::South, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
@@ -676,7 +730,7 @@ mod tests {
         }
         assert_eq!(
             item_picture(&item("filled_map"), &|_| false, &no_blocks),
-            Some(ItemPicture::Map)
+            Some(ItemPicture::Map(None))
         );
         assert_eq!(item_picture(&item("skull"), &|_| false, &no_blocks), None);
     }
