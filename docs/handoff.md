@@ -158,15 +158,12 @@ Window checks: `out/m6t9/session.sh <script> <cache dir>` runs `out/m6t9/<script
 Check scripts, git-ignored, on the machine they were made on: `out/m6t7/check.sh <exe> <name>` (16 maps through tiles against `out/m6t6/t6.exe`, with times; under a minute) and `out/m6t7/extra.sh <exe>` (cold, warm and no cache, one thread, wrong options); `out/m6t6/check.sh <exe> <name> [speed]` (view b and the town at 64 samples against `out/m6t5/final.exe`, the session bench, and three alternating speed runs; about a minute) and `out/m6t6/speed.sh` (longer speed runs); `out/m6t5/scene.sh <exe> <name>` (seven views from options and from the saved file, and wrong files; under a minute); in `out/m6t4` `review.sh <commit> <name>` builds a commit in `../cr-base`, compares 86 commands with the baseline (`regress.sh`, `same.sh`), runs the full suite in parallel groups, clippy, fmt, deny and the manifests (8 to 11 minutes).
 
 ```text
-Read CLAUDE.md, then docs/handoff.md, docs/plan.md (M6 tasks), docs/design.md,
-docs/research/m6-app.md, docs/research/m6-town-speed.md, docs/decisions.md (newest: 115 to 151), docs/method.md,
-docs/architecture.md and docs/brief.md.
+Read CLAUDE.md, then docs/handoff.md, docs/design.md, docs/decisions.md (newest: 152 to
+194), docs/method.md, docs/architecture.md and docs/brief.md.
 
-State: M0 to M5 are built and accepted. The M6 plan (T1 to T13) is approved. T1 (the
-look, docs/design.md), T2 (wgpu 30), T3 and T3b (the town renders twice as fast), T4
-(crate project: worlds, render jobs, map jobs), T5 (scene files), T6 (path session),
-T7 (map tiles), T8 (window with the wall of worlds) T9 (map view) and T10 (render box) are done. Next
-is T11 (preview).
+State: M0 to M5 are accepted. M6 (the window) and M7 (isometric view) are built, and so
+are all my first remarks (F1 to F9). I try the program now: my remarks become the next
+list; then M6 and M7 are accepted.
 
 Wait for my go before each task.
 
