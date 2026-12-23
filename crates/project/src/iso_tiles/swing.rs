@@ -1,10 +1,13 @@
 //! A picture of a whole view at any angle, from the regions on the card that hold all sides: the
 //! frames of the view while it swings from one side to the next.
 
+use std::time::{Duration, Instant};
+
 use map::TileKey;
 use world::RegionPos;
 
 use super::IsoTiles;
+use super::draw::COVER;
 use crate::Error;
 use crate::iso_plane::IsoPlane;
 
@@ -22,6 +25,19 @@ pub struct IsoView {
     pub size: [u32; 2],
     /// The scale, in pixels per block.
     pub pixels_per_block: f64,
+}
+
+impl IsoView {
+    /// The same part of the plane with half the pixels along each side; an odd size reaches half
+    /// a pixel of the result over the edge.
+    pub fn halved(&self) -> IsoView {
+        IsoView {
+            yaw: self.yaw,
+            origin: self.origin.map(|o| o / 2.0),
+            size: self.size.map(|s| s.div_ceil(2)),
+            pixels_per_block: self.pixels_per_block / 2.0,
+        }
+    }
 }
 
 impl IsoTiles {
@@ -49,8 +65,8 @@ impl IsoTiles {
     }
 
     /// Draws all of `view` into `image` with one ray per pixel, in the light of the tiles. Only
-    /// regions that hold all sides show; the others are sky.
-    pub fn draw_view(&mut self, image: &mut gpu::ViewImage, view: &IsoView) -> Result<(), Error> {
+    /// regions that hold all sides show; the others are sky. Returns the seconds the card took.
+    pub fn draw_view(&mut self, image: &mut gpu::ViewImage, view: &IsoView) -> Result<f64, Error> {
         let plane = IsoPlane::new(view.yaw);
         let mut shown: Vec<RegionPos> = self.scene.complete_regions().collect();
         // The table's corner: that of the regions, or around the view when they are too many.
@@ -85,20 +101,21 @@ impl IsoTiles {
             .min(self.roof());
         let places: Vec<[i32; 2]> = shown.iter().map(|r| [r.x, r.z]).collect();
         self.scene.scene.show(origin, &places);
-        self.scene.scene.set_ceiling(None);
+        // At an angle between two sides, bricks that none of the four sees show. A ceiling at the
+        // highest block cuts nothing and has their covers shown grey, not black.
+        let highest = self.heights.1 - 1;
+        self.scene.scene.set_ceiling(Some((highest, COVER)));
         let camera = plane.view_camera(view, f64::from(top));
         let camera = gpu::CameraParams::on_plane(&camera, self.scene.scene.corner(), top)
             .map_err(Error::Other)?;
         let light = self.light();
         let scene = &self.scene.scene;
-        if self.flat {
-            image.draw_flat(scene, &camera).map_err(Error::Other)?;
+        let taken = if self.flat {
+            image.draw_flat(scene, &camera)
         } else {
-            image
-                .draw_quick(scene, &camera, &light)
-                .map_err(Error::Other)?;
-        }
-        Ok(())
+            image.draw_quick(scene, &camera, &light)
+        };
+        taken.map_err(Error::Other)
     }
 
     /// Starts loading the regions of the tiles `wanted` without drawing or taking any: what is on
@@ -108,5 +125,23 @@ impl IsoTiles {
         let needs = self.plan(&leaves);
         self.scene.complete = false;
         self.loader.want(self.requests(&needs), false, true);
+    }
+
+    /// Takes onto the card what has been loaded for the tiles `wanted`, for about `for_how_long`
+    /// at most: the threads that load stop when nobody takes their regions.
+    pub fn take_in(&mut self, wanted: &[TileKey], for_how_long: Duration) -> Result<(), Error> {
+        let deadline = Instant::now() + for_how_long;
+        let (leaves, _) = self.want(wanted);
+        let needs = self.plan(&leaves);
+        let ranks = self.ranks(&needs);
+        let mut taken = false;
+        while Instant::now() < deadline && self.receive(Duration::ZERO, &needs, &ranks)? {
+            taken = true;
+        }
+        if taken {
+            let needs = self.plan(&leaves);
+            self.loader.want(self.requests(&needs), false, true);
+        }
+        Ok(())
     }
 }

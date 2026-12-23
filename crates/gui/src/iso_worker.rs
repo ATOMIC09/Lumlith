@@ -22,6 +22,9 @@ mod swing;
 pub use swing::SwingAsk;
 use swing::{Frame, Running};
 
+/// How long regions are taken onto the card between two pictures of a swing.
+const TAKE_IN: Duration = Duration::from_millis(3);
+
 /// How long one step draws; a new request is seen between steps.
 const STEP: Duration = Duration::from_millis(20);
 /// How long a step under a ceiling may draw: all wanted tiles of one height are to come in one.
@@ -168,10 +171,12 @@ pub enum Message {
         /// The regions the wanted tiles still lack.
         missing: usize,
     },
-    /// A picture of the swing `id`, drawn into the same texture as the ones before it.
+    /// A picture of the swing `id`, drawn into the same texture as the ones before it of its size.
     Swing {
         id: u64,
         image: Arc<gpu::SharedImage>,
+        /// It has half the pixels along each side and goes into a texture of its own.
+        half: bool,
         /// The share of the way it shows.
         share: f64,
         /// No more follow.
@@ -551,19 +556,14 @@ fn serve(
                 pixels_per_block: ask.pixels_per_block,
             };
             let to = f64::from(of.yaw);
-            // A swing that goes on starts from its own picture.
-            let start =
-                swing.is_some() || tiles.view_complete(&view(ask.from_yaw, ask.from_origin));
-            if start && tiles.view_complete(&view(to, ask.origin)) {
+            // A swing that goes on starts from its own picture. Land of the new side that is
+            // not on the card yet is sky in the pictures, as at the angles in between.
+            if swing.is_some() || tiles.view_complete(&view(ask.from_yaw, ask.from_origin)) {
                 tiles.prepare(&wanted);
-                swing = Some(Running::new(tiles, &ask, to, swing.take())?);
+                swing = Some(Running::new(&ask, to, swing.take()));
             } else {
                 swing = None;
-                let why = if start {
-                    "land of the new side is not loaded"
-                } else {
-                    "land in view is not loaded with all sides"
-                };
+                let why = "land in view is not loaded with all sides";
                 if send.send(Message::Direct { id: ask.id, why }).is_err() {
                     return Ok(());
                 }
@@ -577,11 +577,17 @@ fn serve(
             let let_go = running.hold.is_some() && hold.is_none();
             running.hold = hold;
             script::gpu_round();
-            let Frame { image, share, last } = running.frame(tiles, ending || end || let_go)?;
+            let Frame {
+                image,
+                half,
+                share,
+                last,
+            } = running.frame(tiles, ending || end || let_go)?;
             let id = running.id;
             let picture = Message::Swing {
                 id,
                 image,
+                half,
                 share,
                 last,
             };
@@ -591,6 +597,10 @@ fn serve(
             ctx.request_repaint();
             if last {
                 swing = None;
+            } else {
+                // While the window shows the picture, so that the tiles of the new side are not
+                // loaded later than after a direct change.
+                tiles.take_in(&wanted, TAKE_IN)?;
             }
             continue;
         }

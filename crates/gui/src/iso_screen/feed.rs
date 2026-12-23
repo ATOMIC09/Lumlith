@@ -23,9 +23,10 @@ impl IsoScreen {
                 Message::Swing {
                     id,
                     image,
+                    half,
                     share,
                     last,
-                } => self.swung(render, id, image, share, last),
+                } => self.swung(render, id, (image, half), share, last),
                 Message::Direct { id, why } => self.swing_refused(id, why),
                 Message::Failed(e) => self.error = Some(e),
             }
@@ -143,9 +144,17 @@ impl IsoScreen {
 
 /// The window's handle of a tile's texture.
 pub(super) fn register(render: &RenderState, image: &gpu::SharedImage) -> TextureId {
-    render.renderer.write().register_native_texture(
-        &render.device,
-        image.view(),
-        wgpu::FilterMode::Nearest,
-    )
+    register_filtered(render, image, wgpu::FilterMode::Nearest)
+}
+
+/// [`register`] for a picture that is shown larger than it is.
+pub(super) fn register_filtered(
+    render: &RenderState,
+    image: &gpu::SharedImage,
+    filter: wgpu::FilterMode,
+) -> TextureId {
+    render
+        .renderer
+        .write()
+        .register_native_texture(&render.device, image.view(), filter)
 }
