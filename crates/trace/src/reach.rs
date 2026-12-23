@@ -3,6 +3,10 @@
 //! blocks together with the way a surface in it looks. The aimed rays of a path point are sent only
 //! at the emitters on the list of its place.
 //!
+//! The rays are few for a place, so chance leaves lamps out that one place beside it was lucky to
+//! get: a place where something arrives also takes what arrived, looking the same way, in the
+//! places beside it.
+//!
 //! A list that misses an emitter costs noise, not light: a bounce ray that meets an emitter that
 //! is not a candidate counts in full.
 //!
@@ -27,6 +31,9 @@ const LEAST_RAYS: usize = 64;
 const RAY_BUDGET: usize = 20_000_000;
 /// The most emitters of a brick's list.
 const MOST_LISTED: usize = 64;
+/// How much a ray that arrived in the place itself counts against one that arrived beside it, when
+/// a list is too long.
+const OWN_WEIGHT: u32 = 4;
 /// The seed of the rays, fixed so that the lists of a scene are always the same.
 const SEED: u64 = 0x4c41_4d50;
 
@@ -63,7 +70,7 @@ pub struct ReachStats {
     pub dropped: f64,
 }
 
-/// An emitter and how many of its rays arrived in a place.
+/// An emitter and how many of its rays arrived in a place (in [`together`], weighted by where).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Arrival {
     emitter: u32,
@@ -142,13 +149,23 @@ impl Reach {
                 *at += 1;
             }
         }
+        let brick_of_block: Vec<usize> = (0..bricks).filter(|&b| block_of[b] != u32::MAX).collect();
+        let arrived_at = |s: usize| &all[start[s]..start[s + 1]];
         let power = |e: u32| tracer.models[emitters[e as usize].model as usize].emit_power;
         let lists: Vec<(Vec<u32>, f64, f64)> = (0..blocks * SLOTS)
             .into_par_iter()
             .map(|s| {
-                let of_place = &all[start[s]..start[s + 1]];
-                let list = strongest(of_place, power);
+                let of_place = arrived_at(s);
                 let (mut total, mut dropped) = (0.0, 0.0);
+                // A place where no ray arrived is mostly air, or dark: it gets no list.
+                if of_place.is_empty() {
+                    return (Vec::new(), total, dropped);
+                }
+                let place = brick_of_block[s / SLOTS] * SLOTS + s % SLOTS;
+                let around = beside(place, grid)
+                    .filter(|&p| block_of[p / SLOTS] != u32::MAX)
+                    .map(|p| arrived_at(slot(p as u32)));
+                let list = strongest(&together(of_place, around), power);
                 for a in of_place {
                     let light = power(a.emitter) * f64::from(a.rays);
                     total += light;
@@ -187,6 +204,61 @@ impl Reach {
         stats.dropped = if total > 0.0 { dropped / total } else { 0.0 };
         Reach { words, stats }
     }
+}
+
+/// The places beside `place` that look the same way: one cell over along each axis, also in the
+/// next brick, as far as the grid of bricks goes.
+fn beside(place: usize, grid: [usize; 3]) -> impl Iterator<Item = usize> {
+    let brick = place / SLOTS;
+    let at = [
+        brick % grid[0],
+        brick / (grid[0] * grid[2]),
+        brick / grid[0] % grid[2],
+    ];
+    let cell = place % SLOTS / 6;
+    let within = [cell % CELLS, cell / (CELLS * CELLS), cell / CELLS % CELLS];
+    // In cells of places from the corner of the grid.
+    let here: [usize; 3] = std::array::from_fn(|a| at[a] * CELLS + within[a]);
+    (0..6).filter_map(move |side| {
+        let axis = side / 2;
+        let mut next = here;
+        next[axis] = if side % 2 == 0 {
+            next[axis].checked_sub(1)?
+        } else {
+            next[axis] + 1
+        };
+        if next[axis] >= grid[axis] * CELLS {
+            return None;
+        }
+        let [x, y, z] = next.map(|c| c / CELLS);
+        let [cx, cy, cz] = next.map(|c| c % CELLS);
+        let brick = (y * grid[2] + z) * grid[0] + x;
+        Some(brick * SLOTS + ((cy * CELLS + cz) * CELLS + cx) * 6 + place % 6)
+    })
+}
+
+/// What arrived in a place and in those around it, once per emitter and in their order. A ray of
+/// the place itself counts [`OWN_WEIGHT`], one from beside it 1.
+fn together<'a>(own: &[Arrival], around: impl Iterator<Item = &'a [Arrival]>) -> Vec<Arrival> {
+    let mut found: Vec<Arrival> = own
+        .iter()
+        .map(|a| Arrival {
+            rays: a.rays * OWN_WEIGHT,
+            ..*a
+        })
+        .collect();
+    for of_one in around {
+        found.extend_from_slice(of_one);
+    }
+    found.sort_unstable_by_key(|a| a.emitter);
+    found.dedup_by(|next, kept| {
+        let same = next.emitter == kept.emitter;
+        if same {
+            kept.rays += next.rays;
+        }
+        same
+    });
+    found
 }
 
 /// The at most [`MOST_LISTED`] emitters of `arrived` with the largest estimated light in the
@@ -417,7 +489,7 @@ mod tests {
 
     #[test]
     fn a_lamp_in_a_closed_room_is_on_no_list_outside() {
-        // A room in the first brick, and a floor outside it in the others.
+        // A room in the first brick, and a floor outside it, a cell or more away from it.
         let (scene, registry) = scene([24, 16, 16], |x, y, z| {
             if x < 8 && y < 8 && z < 8 {
                 if [x, y, z] == [3, 3, 3] {
@@ -427,7 +499,7 @@ mod tests {
                 } else {
                     AIR
                 }
-            } else if y == 0 {
+            } else if y == 0 && (x >= 12 || z >= 12) {
                 STONE
             } else {
                 AIR
@@ -439,7 +511,7 @@ mod tests {
     }
 
     #[test]
-    fn two_rooms_with_a_wall_between_have_their_own_lamps() {
+    fn two_rooms_share_their_lamps_only_beside_the_wall() {
         let (scene, registry) = scene([16, 8, 8], |x, y, z| {
             if [y, z] == [3, 3] && x % 8 == 3 {
                 LAMP
@@ -451,8 +523,37 @@ mod tests {
         });
         let atlas = atlas();
         let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
-        assert_eq!(bricks_of(&tracer, 0), [0]);
-        assert_eq!(bricks_of(&tracer, 1), [1]);
+        let floor = |x| {
+            tracer
+                .reach()
+                .candidates(tracer.place_of([x, 1.0, 2.5], [0.0, 1.0, 0.0]))
+        };
+        assert_eq!(floor(2.5), [0]);
+        assert_eq!(floor(6.5), [0, 1]);
+        assert_eq!(floor(9.5), [0, 1]);
+        assert_eq!(floor(13.5), [1]);
+    }
+
+    #[test]
+    fn the_places_beside_cross_into_the_next_brick() {
+        let grid = [2, 2, 3];
+        let at = |brick: usize, cell: usize| brick * SLOTS + cell * 6 + 3;
+        // The first cell of the first brick has three places beside it, all in its brick.
+        let found: Vec<usize> = beside(at(0, 0), grid).collect();
+        assert_eq!(found, [at(0, 1), at(0, 4), at(0, 2)]);
+        // Its far corner has three more in the next bricks along x, y and z.
+        let found: Vec<usize> = beside(at(0, 7), grid).collect();
+        let expect = [at(0, 6), at(1, 6), at(0, 3), at(6, 3), at(0, 5), at(2, 5)];
+        assert_eq!(found, expect);
+    }
+
+    #[test]
+    fn a_lamp_from_beside_joins_and_counts_less() {
+        let arrival = |emitter, rays| Arrival { emitter, rays };
+        let own = [arrival(5, 2)];
+        let (one, other) = ([arrival(2, 3), arrival(5, 1)], [arrival(2, 3)]);
+        let found = together(&own, [&one[..], &other[..]].into_iter());
+        assert_eq!(found, [arrival(2, 6), arrival(5, 2 * OWN_WEIGHT + 1)]);
     }
 
     #[test]
