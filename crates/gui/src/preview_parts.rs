@@ -1,5 +1,6 @@
 //! What the preview writes: the plate on the picture and the status bar.
 
+use eframe::egui::text::LayoutJob;
 use eframe::egui::{self, Align, Color32, CursorIcon, Rect, Sense, pos2, vec2};
 
 use crate::focus::{self, Region};
@@ -7,7 +8,9 @@ use crate::fonts::{regular, semibold};
 use crate::{text, theme};
 
 /// How to move, until a movement key was pressed once.
-const HINT: &str = "Drag to look, W A S D to move, Space and Shift for up and down";
+const HINT: &str = "Drag to look, W A S D to fly, Space and Shift for up and down, Ctrl for faster";
+/// The comma after which the hint breaks on a narrow picture.
+const BREAK: &str = "to fly, ";
 
 /// Where it is kept, for this run of the program, that a movement key was pressed.
 pub fn flown() -> egui::Id {
@@ -37,7 +40,15 @@ impl Plate {
             return;
         };
         let painter = ui.painter().with_clip_rect(picture);
-        let galley = painter.layout_no_wrap(words.clone(), regular(14.0), theme::TEXT);
+        let lay = |words: String| {
+            let mut job = LayoutJob::simple(words, regular(14.0), theme::TEXT, f32::INFINITY);
+            job.halign = Align::Center;
+            painter.layout_job(job)
+        };
+        let mut galley = lay(words.clone());
+        if galley.size().x + 20.0 > picture.width() {
+            galley = lay(words.replace(BREAK, "to fly,\n"));
+        }
         let size = galley.size() + vec2(20.0, 12.0);
         let min = pos2(
             picture.center().x - size.x / 2.0,
@@ -45,8 +56,7 @@ impl Plate {
         );
         let plate = Rect::from_min_size(min.round(), size);
         painter.rect_filled(plate, 3.0, Color32::from_black_alpha(160));
-        let middle = pos2(plate.min.x + 10.0, plate.center().y);
-        text::galley(&painter, middle, Align::Min, galley, theme::TEXT);
+        text::galley(&painter, plate.center(), Align::Center, galley, theme::TEXT);
         drawn.push(words);
     }
 }
@@ -118,6 +128,10 @@ pub fn status(
 
 /// What the picture says after the wheel changed the speed.
 fn speed_text(speed: f64) -> String {
+    // Under one, a whole number would say nothing.
+    if speed < 0.95 {
+        return format!("Speed: {speed:.1} blocks per second");
+    }
     let speed = speed.round();
     let blocks = if speed == 1.0 { "block" } else { "blocks" };
     format!("Speed: {speed} {blocks} per second")
@@ -131,5 +145,8 @@ mod tests {
     fn says_the_speed() {
         assert_eq!(speed_text(40.0), "Speed: 40 blocks per second");
         assert_eq!(speed_text(1.2), "Speed: 1 block per second");
+        assert_eq!(speed_text(0.98), "Speed: 1 block per second");
+        assert_eq!(speed_text(0.512), "Speed: 0.5 blocks per second");
+        assert_eq!(speed_text(0.1), "Speed: 0.1 blocks per second");
     }
 }

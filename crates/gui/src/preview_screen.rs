@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use eframe::egui::{self, Color32, CursorIcon, Event, Key, Rect, Sense, TextureId, pos2, vec2};
+use eframe::egui::{self, Color32, Event, Key, Rect, Sense, TextureId, pos2, vec2};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use project::{JobState, SceneBox, SceneCamera, Sun};
@@ -13,6 +13,7 @@ use world::Dimension;
 use crate::areas::{Areas, message};
 use crate::box_settings::BoxSettings;
 use crate::fly;
+use crate::look_hold;
 use crate::map_screen::wheel_levels;
 use crate::map_worker::SharedPacks;
 use crate::opening::World;
@@ -71,7 +72,7 @@ pub struct PreviewScreen {
     /// The movement keys held down, by their place on the keyboard.
     held: HashSet<Key>,
     /// Blocks per second.
-    speed: Option<f64>,
+    speed: f64,
     speed_until: f64,
     dragged_at: f64,
     /// When the sun was last changed.
@@ -108,7 +109,7 @@ impl PreviewScreen {
             freed: Vec::new(),
             goal: None,
             held: HashSet::new(),
-            speed: None,
+            speed: fly::FIRST_SPEED,
             speed_until: 0.0,
             dragged_at: f64::NEG_INFINITY,
             sun_at: f64::NEG_INFINITY,
@@ -251,10 +252,9 @@ impl PreviewScreen {
             self.samples = 0;
             self.finished = None;
             self.error = None;
-            self.speed = None;
+            self.speed = fly::FIRST_SPEED;
             self.rate = None;
         }
-        let speed = *self.speed.get_or_insert_with(|| fly::first_speed(of.1));
 
         // First, so that this frame's picture is asked for with the time under the pointer.
         let strip = time_strip::ui(ui, areas.side, &scene, drawn);
@@ -299,7 +299,7 @@ impl PreviewScreen {
             size[1],
         ];
 
-        let moving = self.input(ui, area, size, speed, &mut scene.camera, settings, now);
+        let moving = self.input(ui, area, &mut scene.camera, settings, now);
         // The status bar first: its button moves the camera.
         let samples = self
             .goal
@@ -378,7 +378,7 @@ impl PreviewScreen {
                 .with_clip_rect(area)
                 .image(shown.texture, rect, uv, Color32::WHITE);
             let plate = Plate {
-                speed: self.speed.unwrap_or(speed),
+                speed: self.speed,
                 until: self.speed_until,
                 now,
             };
@@ -401,19 +401,15 @@ impl PreviewScreen {
     }
 
     /// Takes the keys, drags and the wheel; returns whether the camera counts as moving.
-    #[allow(clippy::too_many_arguments)]
     fn input(
         &mut self,
         ui: &mut egui::Ui,
         area: Rect,
-        size: [u32; 2],
-        speed: f64,
         camera: &mut SceneCamera,
         settings: &mut BoxSettings,
         now: f64,
     ) -> bool {
         let ctx = ui.ctx().clone();
-        let ppp = ctx.pixels_per_point();
         // Not in the order of Tab.
         let response = ui.interact(area, egui::Id::unique("preview"), Sense::DRAG);
         let before = *camera;
@@ -428,16 +424,14 @@ impl PreviewScreen {
 
         // The press frame's movement is from wherever the pointer was before.
         if (response.dragged() || response.drag_stopped()) && !response.drag_started() {
-            let delta = ctx.input(|i| i.pointer.delta()) * ppp;
-            if delta != egui::Vec2::ZERO {
-                let degrees = fly::pixel_degrees(camera.lens, size);
-                fly::look(camera, [delta.x, delta.y], degrees);
+            let by = look_hold::movement(&ctx);
+            if by != egui::Vec2::ZERO {
+                fly::look(camera, [by.x, by.y]);
                 self.dragged_at = now;
             }
         }
-        if response.dragged() {
-            ctx.set_cursor_icon(CursorIcon::Grabbing);
-        }
+        // Held for as long as this is called each frame; a mere click is not a drag.
+        let holding = response.dragged() && look_hold::keep(&ctx);
 
         // While a field is edited the keys belong to it.
         let typing = self.fields.editing();
@@ -446,7 +440,7 @@ impl PreviewScreen {
         if focused {
             self.held.remove(&Key::Space);
         }
-        let (shift, seconds) = ctx.input(|i| {
+        let (shift, ctrl, seconds) = ctx.input(|i| {
             for event in &i.events {
                 match event {
                     Event::Key {
@@ -474,22 +468,30 @@ impl PreviewScreen {
             }
             (
                 i.focused && i.modifiers.shift && !typing && !focused,
+                i.focused && i.modifiers.ctrl && !typing,
                 f64::from(i.stable_dt),
             )
         });
         let keys = shift || !self.held.is_empty();
         if keys {
             ctx.data_mut(|d| d.insert_temp(flown(), true));
-            let step = fly::travel(&self.held, shift, camera.yaw, speed, seconds);
+            let step = fly::travel(
+                &self.held,
+                [shift, ctrl],
+                [camera.yaw, camera.pitch],
+                self.speed,
+                seconds,
+            );
             camera.eye = [0, 1, 2].map(|k| camera.eye[k] + step[k]);
             ctx.request_repaint();
         }
 
         let pointer = ctx.input(|i| i.pointer.latest_pos());
-        if pointer.is_some_and(|p| area.contains(p)) {
+        // A held pointer is not where it seems to be.
+        if holding || pointer.is_some_and(|p| area.contains(p)) {
             let notches = ctx.input(|i| wheel_levels(&mut self.wheel, &i.events));
             if notches != 0 {
-                self.speed = Some(fly::turn_speed(speed, notches));
+                self.speed = fly::turn_speed(self.speed, notches);
                 self.speed_until = now + SPEED_SHOWN;
                 ctx.request_repaint();
             }

@@ -75,10 +75,12 @@ pub enum Step {
     Mark(String),
     /// Presses a key, `true` for with Shift.
     Key(Key, bool),
-    /// Holds a physical key, or else Shift, for this many frames.
+    /// Holds a physical key, Shift, Ctrl or several of them for this many frames.
     Hold {
-        /// The key; `None` for Shift.
+        /// The key; `None` for modifiers alone.
         key: Option<Key>,
+        /// Shift and Ctrl, held with it.
+        modifiers: Modifiers,
         /// The frames it is held.
         frames: u32,
     },
@@ -204,16 +206,27 @@ fn key(rest: &str) -> Option<Step> {
     Key::from_name(name).map(|key| Step::Key(key, shift))
 }
 
-/// The step `hold <key> <frames>`.
+/// The step `hold [Shift+][Ctrl+]<key> <frames>`; `Shift` and `Ctrl` may also stand alone.
 fn hold(rest: &str) -> Option<Step> {
     let (name, frames) = rest.split_once(char::is_whitespace)?;
-    let key = match name {
-        "Shift" => None,
-        _ => Some(Key::from_name(name)?),
-    };
+    let mut key = None;
+    let mut modifiers = Modifiers::NONE;
+    for part in name.split('+') {
+        match part {
+            "Shift" => modifiers.shift = true,
+            "Ctrl" => modifiers.ctrl = true,
+            // One key besides them.
+            _ if key.is_none() => key = Some(Key::from_name(part)?),
+            _ => return None,
+        }
+    }
     let frames = frames.trim().parse().ok();
     let frames = frames.filter(|n| (1..=MOST_HELD).contains(n))?;
-    Some(Step::Hold { key, frames })
+    Some(Step::Hold {
+        key,
+        modifiers,
+        frames,
+    })
 }
 
 /// The step `drag <x0> <y0> <x1> <y1> <frames> [left|right|middle]`.
@@ -361,21 +374,29 @@ fn inputs(step: &Step) -> VecDeque<Input> {
             events(vec![key(*k, false, *shift)]),
         ]
         .into(),
-        Step::Hold { key, frames } => {
-            let event = |pressed| match *key {
-                Some(key) => Event::Key {
+        Step::Hold {
+            key,
+            modifiers: with,
+            frames,
+        } => {
+            let event = |pressed| {
+                let mut all = Vec::new();
+                if *with != modifiers {
+                    let now = if pressed { *with } else { modifiers };
+                    all.push(Event::ModifiersChanged(now));
+                }
+                all.extend(key.map(|key| Event::Key {
                     key,
                     physical_key: Some(key),
                     pressed,
                     repeat: false,
-                    modifiers,
-                },
-                None if pressed => Event::ModifiersChanged(Modifiers::SHIFT),
-                None => Event::ModifiersChanged(modifiers),
+                    modifiers: *with,
+                }));
+                events(all)
             };
-            let mut all: VecDeque<Input> = [events(vec![event(true)])].into();
+            let mut all: VecDeque<Input> = [event(true)].into();
             all.extend((1..*frames).map(|_| Input::default()));
-            all.push_back(events(vec![event(false)]));
+            all.push_back(event(false));
             all
         }
         Step::Hover(paths) => [Input {

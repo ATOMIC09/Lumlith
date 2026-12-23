@@ -20,6 +20,7 @@ use crate::card::Card;
 use crate::close_ask::CloseAsk;
 use crate::focus::Keys;
 use crate::iso_worker::IsoWorker;
+use crate::look_hold;
 use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
 use crate::opened::{held_folders, world_name, world_screen};
@@ -150,6 +151,7 @@ impl App {
         cc.egui_ctx.set_fonts(begin.fonts.clone());
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         if let Some(script) = &begin.script {
+            look_hold::never(&cc.egui_ctx);
             // Whatever the screen's scale: the script's, or points equal pixels.
             cc.egui_ctx.set_pixels_per_point(script.scale());
         }
@@ -505,6 +507,9 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
         }
         // Here and not in `ui`, which a minimized window skips.
+        if self.card.lost() || ctx.input(|i| i.viewport().close_requested()) {
+            look_hold::release(ctx);
+        }
         if self.card.lost() {
             self.close.close(ctx);
             return;
@@ -517,6 +522,14 @@ impl eframe::App for App {
             script.feed(raw);
         }
         self.had_focus = ctx.memory(|m| m.focused()).is_some();
+        // Here too: a window that lost the focus may not be drawn again soon.
+        if raw
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::WindowFocused(false)))
+        {
+            look_hold::focus_lost(ctx);
+        }
         let used = raw.events.iter().any(|e| {
             matches!(
                 e,
@@ -562,6 +575,11 @@ impl eframe::App for App {
             || self.pictures.pending() > 0
             || self.scanner.busy()
             || self.screen.is_opening();
+        // Whatever took the preview off the screen, or the pointer's button up.
+        look_hold::sweep(&ctx);
+        if self.close.asking() {
+            look_hold::release(&ctx);
+        }
         self.close.show(&ctx, &mut self.drawn);
         self.say_reset(&ctx);
         self.keys.finish(&ctx, self.close.asking());
