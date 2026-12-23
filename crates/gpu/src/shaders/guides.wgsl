@@ -64,7 +64,7 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
                 continue;
             }
             if found.kind == 0u {
-                own += met_sky(found.d);
+                own += met_sky(origin, found.d);
                 break;
             }
             let hit = found.hit;

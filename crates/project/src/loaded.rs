@@ -14,6 +14,7 @@ use blocks::surface::{ColumnTints, TintColours};
 use scene::{BuildStats, RenderBox, Scene, drop_aside};
 use std::collections::BTreeMap;
 use trace::{Tracer, Watch};
+use world::Dimension;
 
 use crate::{Error, JobState, OpenWorld, Packs, Stage, column_tints::column_tints_watched, other};
 
@@ -137,7 +138,7 @@ impl LoadedScene {
             drop_aside((scene, columns));
             return Ok(None);
         }
-        let sky_pictures = sky_pictures(stack);
+        let sky_pictures = sky_pictures(stack, bbox.dim);
         state.set_loaded();
         Ok(Some(LoadedScene {
             scene,
@@ -213,9 +214,13 @@ impl LoadedScene {
     }
 }
 
-/// The game's pictures of the sun and of the full moon, as the tracer takes them; a picture that
-/// is not there or not square is left out.
-fn sky_pictures(stack: &PackStack) -> Vec<u32> {
+/// The game's pictures of the sun, the full moon and (in the overworld) the clouds, as the tracer
+/// takes them; a picture that is not there or not square is left out.
+fn sky_pictures(stack: &PackStack, dim: Dimension) -> Vec<u32> {
+    let clouds = (dim == Dimension::Overworld)
+        .then(|| stack.image("textures/environment/clouds").ok())
+        .flatten();
+    let clouds = clouds.as_ref().filter(|i| i.width == i.height);
     let sun = stack.image("textures/environment/sun").ok();
     let sun = sun.as_ref().filter(|i| i.width == i.height);
     // Four phases across and two down; the first is the full moon.
@@ -233,6 +238,7 @@ fn sky_pictures(stack: &PackStack) -> Vec<u32> {
     trace::sky_pictures(
         sun.map(|i| (i.width, &i.pixels[..])),
         full.as_ref().map(|(side, rgba)| (*side, &rgba[..])),
+        clouds.map(|i| (i.width, &i.pixels[..])),
     )
 }
 
@@ -242,7 +248,6 @@ mod tests {
     use blocks::atlas::AtlasBuilder;
     use blocks::{Material, ModelFace, Opacity, Part};
     use trace::Camera;
-    use world::Dimension;
 
     #[test]
     fn a_detail_reaching_into_the_next_cell_shows_whole_on_cpu_and_gpu() {

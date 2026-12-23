@@ -9,7 +9,7 @@ use wgpu::util::DeviceExt;
 
 use crate::albedo::limit_error;
 use crate::camera::CameraParams;
-use crate::path::{PathSums, light_params};
+use crate::path::{PathSums, SkyAt, light_params};
 use crate::scene::Traceable;
 
 /// The time a batch of a window should take, in seconds: half of the 20 ms a window can wait
@@ -128,7 +128,7 @@ pub struct PathSession {
     seed: u64,
     aim: bool,
     /// Where the scene's sky pictures are, see [`crate::path::light_params`].
-    sky_at: u32,
+    sky_at: SkyAt,
     /// Samples every pixel has.
     done: u32,
     /// The first row the pass in progress has not covered; 0 between passes.

@@ -68,6 +68,7 @@ fn job(dir: &Temp, device: Device, size: (u32, u32), samples: u32) -> RenderJob 
             sun: trace::sun_at_time(6000.0),
             exposure: 0.0,
             tone: Tone::Shoulder,
+            clouds: true,
         }),
         device,
         aimed: true,

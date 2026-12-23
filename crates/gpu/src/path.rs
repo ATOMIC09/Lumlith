@@ -43,7 +43,9 @@ pub(crate) struct LightParams {
     /// The word of the scene's words where the sky's pictures begin; 0 without them.
     sky_at: u32,
     /// The sky as seen, see `trace::SeenSky`.
-    seen: [[f32; 4]; 8],
+    seen: [[f32; 4]; 9],
+    /// The box minimum, which the clouds need: they lie in block coordinates; then 0.
+    box_min: [i32; 4],
     seed: [u32; 2],
     /// The samples of the batch: `first` to `end` (exclusive).
     first: u32,
@@ -89,12 +91,21 @@ impl GpuScene {
     }
 }
 
+/// Where the sky's pictures and the box of a scene are.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SkyAt {
+    /// The word of the scene's words where the pictures begin; 0 without them.
+    pub word: u32,
+    /// The box minimum in block coordinates.
+    pub box_min: [i32; 3],
+}
+
 pub(crate) fn light_params(
     path: &trace::PathSettings,
     seed: u64,
     (first, end): (u32, u32),
     aim: bool,
-    sky_at: u32,
+    sky_at: SkyAt,
 ) -> Result<LightParams, String> {
     let len = path.sun.iter().map(|c| c * c).sum::<f64>().sqrt();
     if !(len.is_finite() && len > 0.0) || !path.exposure.is_finite() {
@@ -122,8 +133,12 @@ pub(crate) fn light_params(
         aim: u32::from(aim),
         row0: 0,
         sun_colour: trace::sun_light(sun),
-        sky_at,
-        seen: trace::SeenSky::new(sun).to_array(),
+        sky_at: sky_at.word,
+        seen: trace::SeenSky::new(sun).with_clouds(path.clouds).to_array(),
+        box_min: {
+            let [x, y, z] = sky_at.box_min;
+            [x, y, z, 0]
+        },
     })
 }
 
