@@ -22,6 +22,9 @@ mod swing;
 pub use swing::SwingAsk;
 use swing::{Frame, Running};
 
+/// How long regions are taken onto the card between two pictures of a swing.
+const TAKE_IN: Duration = Duration::from_millis(3);
+
 /// How long one step draws; a new request is seen between steps.
 const STEP: Duration = Duration::from_millis(20);
 /// How long a step under a ceiling may draw: all wanted tiles of one height are to come in one.
@@ -553,19 +556,14 @@ fn serve(
                 pixels_per_block: ask.pixels_per_block,
             };
             let to = f64::from(of.yaw);
-            // A swing that goes on starts from its own picture.
-            let start =
-                swing.is_some() || tiles.view_complete(&view(ask.from_yaw, ask.from_origin));
-            if start && tiles.view_complete(&view(to, ask.origin)) {
+            // A swing that goes on starts from its own picture. Land of the new side that is
+            // not on the card yet is sky in the pictures, as at the angles in between.
+            if swing.is_some() || tiles.view_complete(&view(ask.from_yaw, ask.from_origin)) {
                 tiles.prepare(&wanted);
                 swing = Some(Running::new(&ask, to, swing.take()));
             } else {
                 swing = None;
-                let why = if start {
-                    "land of the new side is not loaded"
-                } else {
-                    "land in view is not loaded with all sides"
-                };
+                let why = "land in view is not loaded with all sides";
                 if send.send(Message::Direct { id: ask.id, why }).is_err() {
                     return Ok(());
                 }
@@ -599,6 +597,10 @@ fn serve(
             ctx.request_repaint();
             if last {
                 swing = None;
+            } else {
+                // While the window shows the picture, so that the tiles of the new side are not
+                // loaded later than after a direct change.
+                tiles.take_in(&wanted, TAKE_IN)?;
             }
             continue;
         }

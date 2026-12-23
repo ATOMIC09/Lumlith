@@ -1,6 +1,8 @@
 //! A picture of a whole view at any angle, from the regions on the card that hold all sides: the
 //! frames of the view while it swings from one side to the next.
 
+use std::time::{Duration, Instant};
+
 use map::TileKey;
 use world::RegionPos;
 
@@ -119,5 +121,23 @@ impl IsoTiles {
         let needs = self.plan(&leaves);
         self.scene.complete = false;
         self.loader.want(self.requests(&needs), false, true);
+    }
+
+    /// Takes onto the card what has been loaded for the tiles `wanted`, for about `for_how_long`
+    /// at most: the threads that load stop when nobody takes their regions.
+    pub fn take_in(&mut self, wanted: &[TileKey], for_how_long: Duration) -> Result<(), Error> {
+        let deadline = Instant::now() + for_how_long;
+        let (leaves, _) = self.want(wanted);
+        let needs = self.plan(&leaves);
+        let ranks = self.ranks(&needs);
+        let mut taken = false;
+        while Instant::now() < deadline && self.receive(Duration::ZERO, &needs, &ranks)? {
+            taken = true;
+        }
+        if taken {
+            let needs = self.plan(&leaves);
+            self.loader.want(self.requests(&needs), false, true);
+        }
+        Ok(())
     }
 }
