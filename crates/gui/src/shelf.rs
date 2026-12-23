@@ -2,6 +2,7 @@
 //! the bookkeeping needs no GPU.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 use std::sync::Arc;
 
 use map::TileKey;
@@ -9,13 +10,13 @@ use world::RegionPos;
 
 use crate::map_worker::MapOf;
 
-/// The most tiles held, unless the view needs more.
-const TILES: usize = 256;
+/// The most map tiles held, unless the view needs more.
+pub const TILES: usize = 256;
 /// The most regions whose heights are held.
 const TOPS: usize = 256;
 
-/// A tile of one map.
-pub type Place = (MapOf, TileKey);
+/// A tile of one kind of picture, `O` saying which: by default the map's.
+pub type Place<O = MapOf> = (O, TileKey);
 
 struct Held<S, T> {
     /// The tile and its texture; `None` where no region exists.
@@ -25,18 +26,21 @@ struct Held<S, T> {
 }
 
 /// The tiles held, `S` as made and `T` as drawn.
-pub struct Shelf<S, T> {
-    tiles: HashMap<Place, Held<S, T>>,
+pub struct Shelf<S, T, O = MapOf> {
+    tiles: HashMap<Place<O>, Held<S, T>>,
+    /// The most tiles held, unless the view needs more.
+    limit: usize,
     clock: u64,
     freed: Vec<T>,
-    of: Option<MapOf>,
-    previous: Option<MapOf>,
+    of: Option<O>,
+    previous: Option<O>,
 }
 
-impl<S, T: Copy> Shelf<S, T> {
-    /// An empty shelf.
-    pub fn new() -> Shelf<S, T> {
+impl<S, T: Copy, O: Copy + Eq + Hash + Ord> Shelf<S, T, O> {
+    /// An empty shelf for `limit` tiles.
+    pub fn new(limit: usize) -> Shelf<S, T, O> {
         Shelf {
+            limit,
             tiles: HashMap::new(),
             clock: 0,
             freed: Vec::new(),
@@ -46,7 +50,7 @@ impl<S, T: Copy> Shelf<S, T> {
     }
 
     /// Says which map is on screen.
-    pub fn show(&mut self, of: MapOf) {
+    pub fn show(&mut self, of: O) {
         if self.of != Some(of) {
             self.previous = self.of;
             self.of = Some(of);
@@ -54,14 +58,14 @@ impl<S, T: Copy> Shelf<S, T> {
     }
 
     /// The map that was on screen before this one.
-    pub fn previous(&self) -> Option<MapOf> {
+    pub fn previous(&self) -> Option<O> {
         self.previous
     }
 
     /// Takes a tile; `register` is called only for one not held yet.
     pub fn put(
         &mut self,
-        place: Place,
+        place: Place<O>,
         tile: Option<&Arc<S>>,
         finished: bool,
         register: impl FnOnce(&S) -> T,
@@ -91,43 +95,66 @@ impl<S, T: Copy> Shelf<S, T> {
     }
 
     /// True when the tile needs no more work.
-    pub fn finished(&self, place: Place) -> bool {
+    pub fn finished(&self, place: Place<O>) -> bool {
         self.tiles.get(&place).is_some_and(|h| h.finished)
     }
 
     /// The texture of a held tile.
-    pub fn texture(&self, place: Place) -> Option<T> {
+    pub fn texture(&self, place: Place<O>) -> Option<T> {
         self.tiles.get(&place)?.tile.as_ref().map(|t| t.1)
     }
 
     /// The places of the tiles that have a texture.
-    pub fn places(&self) -> impl Iterator<Item = Place> + '_ {
+    pub fn places(&self) -> impl Iterator<Item = Place<O>> + '_ {
         let drawable = self.tiles.iter().filter(|(_, h)| h.tile.is_some());
         drawable.map(|(&place, _)| place)
     }
 
     /// The places of the finished tiles, with a texture or without.
-    pub fn finished_places(&self) -> impl Iterator<Item = Place> + '_ {
+    pub fn finished_places(&self) -> impl Iterator<Item = Place<O>> + '_ {
         let finished = self.tiles.iter().filter(|(_, h)| h.finished);
         finished.map(|(&place, _)| place)
     }
 
     /// Notes that a tile has been drawn.
-    pub fn drawn(&mut self, place: Place) {
+    pub fn drawn(&mut self, place: Place<O>) {
         self.clock += 1;
         if let Some(held) = self.tiles.get_mut(&place) {
             held.used = self.clock;
         }
     }
 
+    /// Gives the tiles of `from` to `to`, unfinished: each shows until its new picture comes.
+    pub fn rename(&mut self, from: O, to: O) {
+        let keys: Vec<Place<O>> = self.tiles.keys().filter(|p| p.0 == from).copied().collect();
+        for key in keys {
+            let Some(mut held) = self.tiles.remove(&key) else {
+                continue;
+            };
+            held.finished = false;
+            if let Some(Held {
+                tile: Some((_, texture)),
+                ..
+            }) = self.tiles.insert((to, key.1), held)
+            {
+                self.freed.push(texture);
+            }
+        }
+        for of in [&mut self.of, &mut self.previous] {
+            if *of == Some(from) {
+                *of = Some(to);
+            }
+        }
+    }
+
     /// Drops tiles down to the limit, those drawn longest ago first and none of `keep`.
-    pub fn trim(&mut self, keep: &[Place]) {
-        let excess = self.tiles.len().saturating_sub(TILES);
+    pub fn trim(&mut self, keep: &[Place<O>]) {
+        let excess = self.tiles.len().saturating_sub(self.limit);
         if excess == 0 {
             return;
         }
-        let keep: HashSet<&Place> = keep.iter().collect();
-        let mut old: Vec<(u64, Place)> = self
+        let keep: HashSet<&Place<O>> = keep.iter().collect();
+        let mut old: Vec<(u64, Place<O>)> = self
             .tiles
             .iter()
             .filter(|(place, _)| !keep.contains(place))
@@ -225,7 +252,7 @@ mod tests {
 
     #[test]
     fn a_tile_is_registered_once_and_stays_finished() {
-        let mut shelf = Shelf::<(), u32>::new();
+        let mut shelf = Shelf::<(), u32>::new(TILES);
         let tile = Arc::new(());
         shelf.put(place(0), Some(&tile), false, |_| 1);
         assert!(!shelf.finished(place(0)));
@@ -249,7 +276,7 @@ mod tests {
 
     #[test]
     fn the_one_drawn_longest_ago_leaves_first_and_never_one_of_the_view() {
-        let mut shelf = Shelf::new();
+        let mut shelf = Shelf::new(TILES);
         for x in 0..TILES as i32 {
             put(&mut shelf, x, x as u32);
         }
@@ -269,7 +296,7 @@ mod tests {
 
     #[test]
     fn remembers_the_map_before() {
-        let mut shelf = Shelf::<(), u32>::new();
+        let mut shelf = Shelf::<(), u32>::new(TILES);
         shelf.show(of(None));
         assert_eq!(shelf.previous(), None);
         shelf.show(of(Some(5)));

@@ -145,19 +145,22 @@ impl App {
         if let Some(map) = self.map.take() {
             tab = Some(map.tab());
             let key = map.key().to_path_buf();
-            let (worker, preview, _, kept) = map.close();
+            let (worker, preview, iso, _, kept) = map.close();
             if let Some(kept) = kept {
                 self.kept.insert(key, kept);
             }
             self.leaving.push(worker);
             self.leaving_previews.extend(preview);
+            self.leaving_isos.extend(iso);
         }
+        self.leaving_isos.iter().for_each(|w| w.stop());
         self.leaving.iter().for_each(|w| w.stop());
         self.leaving_previews.iter().for_each(|w| w.stop());
         self.pictures.abandon();
         let (queue, view) = self.renders.hand_over(WAIT);
         while Instant::now() < deadline
             && !(self.leaving.iter().all(|w| w.ended())
+                && self.leaving_isos.iter().all(|w| w.ended())
                 && self.leaving_previews.iter().all(|w| w.ended()))
         {
             std::thread::sleep(Duration::from_millis(10));
@@ -167,6 +170,8 @@ impl App {
             .drain(..)
             .filter(|w| w.ended())
             .for_each(|w| w.join());
+        let isos = self.leaving_isos.drain(..);
+        isos.filter(|w| w.ended()).for_each(|w| w.join());
         let previews = self.leaving_previews.drain(..);
         previews.filter(|w| w.ended()).for_each(|w| w.join());
 

@@ -70,36 +70,37 @@ pub fn shape_texture(
 
 /// One thing to draw of the tiles.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Draw {
-    /// Black where a finished tile lies, so that its empty pixels hide what is below.
-    Black(TileKey),
+pub enum Draw<O = MapOf> {
+    /// Black (on the map) or sky where a finished tile lies, so that its empty pixels hide
+    /// what is below.
+    Blank(TileKey),
     /// A held tile's picture.
-    Tile(Place),
+    Tile(Place<O>),
 }
 
 /// What to draw of the held tiles, the bottom first. While the view is unfinished they are led
-/// by those of the map before; while it is unfinished or gliding, then by those of other
+/// by those of `previous`, a picture of the same ground that may lie underneath; while it is unfinished or gliding, then by those of other
 /// levels; each the farthest level first. Then comes the black under each finished tile of the
 /// map at the view's level, and last the tiles of that level.
-pub fn draw_order(
-    held: impl Iterator<Item = Place>,
-    finished: impl Iterator<Item = Place>,
-    of: MapOf,
-    previous: Option<MapOf>,
+pub fn draw_order<O: Copy + Eq + Ord>(
+    held: impl Iterator<Item = Place<O>>,
+    finished: impl Iterator<Item = Place<O>>,
+    of: O,
+    previous: Option<O>,
     view: &MapView,
     unfinished: bool,
     now: f64,
-) -> Vec<Draw> {
+) -> Vec<Draw<O>> {
     let index = |level| MapLevel::ALL.iter().position(|&l| l == level).unwrap_or(0);
     let [width, height] = view.size().map(f64::from);
-    let previous = previous.filter(|p| p.dim == of.dim && *p != of);
+    let previous = previous.filter(|&p| p != of);
     let seen = |key: TileKey| {
         let [l, t, r, b] = view.tile_rect(key, now);
         r > 0.0 && b > 0.0 && l < width && t < height
     };
     let black = finished
         .filter(|&(map, key)| map == of && key.level == view.level() && seen(key))
-        .map(|(_, key)| ((2, 0, key), Draw::Black(key)));
+        .map(|(_, key)| ((2, 0, key), Draw::Blank(key)));
     let tiles = held.filter_map(|place| {
         let (map, key) = place;
         if !seen(key) {
@@ -117,7 +118,7 @@ pub fn draw_order(
         };
         Some(((group, usize::MAX - far, key), Draw::Tile(place)))
     });
-    let mut order: Vec<((u8, usize, TileKey), Draw)> = black.chain(tiles).collect();
+    let mut order: Vec<((u8, usize, TileKey), Draw<O>)> = black.chain(tiles).collect();
     order.sort_unstable_by_key(|o| o.0);
     order.into_iter().map(|o| o.1).collect()
 }
@@ -176,7 +177,7 @@ mod tests {
             order(Some(before), true),
             [tile(4), tile(2), tile(1), tile(0)]
         );
-        assert_eq!(order(Some(nether), true), [tile(2), tile(1), tile(0)]);
+        assert_eq!(order(None, true), [tile(2), tile(1), tile(0)]);
         assert_eq!(order(Some(before), false), [tile(0)]);
 
         // While a zoom glides, the other levels lie underneath even when all is finished.
@@ -236,8 +237,8 @@ mod tests {
             order,
             [
                 Draw::Tile(held[2]),
-                Draw::Black(black[0]),
-                Draw::Black(black[1]),
+                Draw::Blank(black[0]),
+                Draw::Blank(black[1]),
                 Draw::Tile(held[0]),
                 Draw::Tile(held[1]),
             ]

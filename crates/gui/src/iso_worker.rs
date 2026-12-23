@@ -1,0 +1,365 @@
+//! The thread that makes the isometric tiles of an opened world.
+
+use std::collections::HashMap;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use eframe::egui;
+use map::TileKey;
+use project::{ISO_BUDGET, IsoSettings, IsoTile, IsoTiles, SceneBox, SceneFile, Sun};
+use world::Dimension;
+
+use crate::map_worker::{MapPacks, SharedPacks};
+use crate::opening::World;
+
+/// How long one step draws; a new request is seen between steps.
+const STEP: Duration = Duration::from_millis(20);
+/// The folder of the region files, in the world's cache.
+pub const REGION_FILES: &str = "iso";
+/// The height-cut caches kept of a world.
+const CUT_CACHES: usize = 8;
+
+/// What an isometric picture shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct IsoOf {
+    /// The dimension, as its place in [`DIMENSIONS`].
+    dim: u8,
+    /// Blocks above this height are left out.
+    pub cut: Option<i32>,
+    /// The side the view looks from, in degrees.
+    pub yaw: u16,
+    /// The time of day in game ticks, as the bits of the number.
+    time: u64,
+    /// The samples of a finished tile.
+    pub samples: u32,
+}
+
+const DIMENSIONS: [Dimension; 3] = [Dimension::Overworld, Dimension::Nether, Dimension::End];
+
+impl IsoOf {
+    /// The picture of these.
+    pub fn new(dim: Dimension, cut: Option<i32>, yaw: u16, ticks: f64, samples: u32) -> IsoOf {
+        let dim = DIMENSIONS.iter().position(|&d| d == dim).unwrap_or(0) as u8;
+        IsoOf {
+            dim,
+            cut,
+            yaw,
+            time: ticks.to_bits(),
+            samples,
+        }
+    }
+
+    /// The dimension.
+    pub fn dim(&self) -> Dimension {
+        DIMENSIONS[usize::from(self.dim)]
+    }
+
+    /// The time of day in game ticks.
+    pub fn ticks(&self) -> f64 {
+        f64::from_bits(self.time)
+    }
+
+    /// True when both pictures lie on the same plane, so that one can lie under the other.
+    pub fn same_plane(&self, other: &IsoOf) -> bool {
+        (self.dim, self.yaw) == (other.dim, other.yaw)
+    }
+}
+
+/// The scene whose sun is that of a time of day.
+pub fn scene_at(ticks: f64) -> SceneFile {
+    let bounds = SceneBox {
+        min: [0; 3],
+        max: [1; 3],
+    };
+    let mut scene = SceneFile::for_box(String::new(), Dimension::Overworld, bounds);
+    scene.render.sun = Sun::Time(ticks);
+    scene
+}
+
+/// How far a tile is, and its picture.
+pub enum Drawn {
+    /// A picture that is not the last.
+    Partly(Arc<gpu::SharedImage>),
+    /// The last picture; `None` where no land is.
+    Finished(Option<Arc<gpu::SharedImage>>),
+    /// The tile's regions do not fit on the card.
+    TooLarge,
+}
+
+/// What one step of the worker gives, or why it ended.
+pub enum Message {
+    /// The state after a step.
+    Step {
+        /// What the tiles show.
+        of: IsoOf,
+        /// The wanted tiles that have something; a finished one now belongs to the window.
+        tiles: Vec<(TileKey, Drawn)>,
+        /// The regions the wanted tiles still lack.
+        missing: usize,
+        /// The colour of the sky at this time of day.
+        sky: [u8; 3],
+    },
+    /// The worker ended with an error.
+    Failed(String),
+}
+
+#[derive(Default)]
+struct Request {
+    of: Option<IsoOf>,
+    tiles: Vec<TileKey>,
+    /// No samples: only the quick picture of each tile is drawn.
+    quick: bool,
+    /// The steps the window had taken over when it asked.
+    seen: u64,
+    new: bool,
+    stop: bool,
+}
+
+#[derive(Default)]
+struct Shared {
+    request: Mutex<Request>,
+    changed: Condvar,
+}
+
+impl Shared {
+    fn change(&self, change: impl FnOnce(&mut Request)) {
+        change(&mut self.request.lock().unwrap_or_else(PoisonError::into_inner));
+        self.changed.notify_all();
+    }
+
+    /// Sleeps until `ready` gives something.
+    fn wait_for<R>(&self, mut ready: impl FnMut(&mut Request) -> Option<R>) -> R {
+        let mut request = self.request.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(answer) = ready(&mut request) {
+                return answer;
+            }
+            request = self
+                .changed
+                .wait(request)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// The window's end of a worker.
+pub struct IsoWorker {
+    shared: Arc<Shared>,
+    thread: JoinHandle<()>,
+}
+
+impl IsoWorker {
+    /// Starts a worker; its messages arrive on the receiver and `ctx` is woken for each.
+    pub fn start(
+        world: Arc<World>,
+        packs: SharedPacks,
+        gpu: gpu::Gpu,
+        ctx: egui::Context,
+    ) -> (IsoWorker, Receiver<Message>) {
+        let shared = Arc::new(Shared::default());
+        let (send, receive) = channel();
+        let held = Arc::clone(&shared);
+        let thread = std::thread::spawn(move || {
+            // Without packs the window says so itself.
+            if let Ok(packs) = packs.wait()
+                && let Err(e) = work(&held, &world, packs, &gpu, &send, &ctx)
+            {
+                let _ = send.send(Message::Failed(e));
+            }
+            drop(send);
+            ctx.request_repaint();
+        });
+        (IsoWorker { shared, thread }, receive)
+    }
+
+    /// Asks for these tiles, most urgent first; only the newest request counts. With no tiles
+    /// the worker rests.
+    pub fn want(&self, of: IsoOf, tiles: Vec<TileKey>, quick: bool, seen: u64) {
+        self.shared.change(|r| {
+            r.of = Some(of);
+            r.tiles = tiles;
+            r.quick = quick;
+            r.seen = seen;
+            r.new = true;
+        });
+    }
+
+    /// Tells the worker to end, without waiting for it.
+    pub fn stop(&self) {
+        self.shared.change(|r| r.stop = true);
+    }
+
+    /// True once the thread has ended.
+    pub fn ended(&self) -> bool {
+        self.thread.is_finished()
+    }
+
+    /// Waits for the thread.
+    pub fn join(self) {
+        let _ = self.thread.join();
+    }
+}
+
+/// What the tile maker is started with; a change of another kind it takes while running.
+fn start_of(of: IsoOf) -> (Dimension, Option<i32>, u32) {
+    (of.dim(), of.cut, of.samples)
+}
+
+/// One tile maker after the other, until told to stop.
+fn work(
+    shared: &Shared,
+    world: &World,
+    packs: &MapPacks,
+    gpu: &gpu::Gpu,
+    send: &Sender<Message>,
+    ctx: &egui::Context,
+) -> Result<(), String> {
+    // The window keeps two threads' worth for itself.
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = cores.saturating_sub(2).max(1);
+    let cache_dir = world.cache.as_ref().map(|c| c.join(REGION_FILES));
+    // Over all tile makers: the window counts every step it gets.
+    let mut sent = 0;
+    loop {
+        let next = shared.wait_for(|r| match r.of {
+            _ if r.stop => Some(None),
+            Some(of) if !r.tiles.is_empty() => Some(Some(of)),
+            _ => None,
+        });
+        let Some(of) = next else {
+            return Ok(());
+        };
+        let settings = IsoSettings {
+            dim: of.dim(),
+            cut: of.cut,
+            yaw: f64::from(of.yaw),
+            light: scene_at(of.ticks()).path_settings(),
+            samples: of.samples,
+            cache_dir: cache_dir.clone(),
+            budget: ISO_BUDGET,
+            threads: Some(threads),
+        };
+        project::with_iso_tiles(
+            &world.open,
+            &packs.packs,
+            &packs.tints,
+            gpu,
+            &settings,
+            |tiles| serve(shared, of, tiles, &mut sent, send, ctx),
+        )
+        .and_then(|done| done)
+        .map_err(|e| e.to_string())?;
+        if let (Some(_), Some(cache)) = (of.cut, &cache_dir) {
+            let _ = project::prune_cut_caches(cache, CUT_CACHES);
+        }
+    }
+}
+
+/// Makes tiles until the maker has to be started anew or the worker ends.
+fn serve(
+    shared: &Shared,
+    mut of: IsoOf,
+    tiles: &mut IsoTiles,
+    sent: &mut u64,
+    send: &Sender<Message>,
+    ctx: &egui::Context,
+) -> Result<(), project::Error> {
+    let start = start_of(of);
+    let mut wanted: Vec<TileKey> = Vec::new();
+    let mut quick = false;
+    // The finished tiles sent, each with the number of its step.
+    let mut finished: Vec<(u64, TileKey)> = Vec::new();
+    // The picture last sent of each unfinished tile, so that it stays the same one.
+    let mut held: HashMap<TileKey, Arc<gpu::SharedImage>> = HashMap::new();
+    loop {
+        // `None` to leave this maker: stop, or one of another kind is asked for.
+        let next = shared.wait_for(|r| {
+            let other = r.of.is_some_and(|o| start_of(o) != start);
+            if r.stop || (r.new && other && !r.tiles.is_empty()) {
+                return Some(None);
+            }
+            if std::mem::take(&mut r.new) {
+                let now = r.of.filter(|_| !other).unwrap_or(of);
+                if now != of {
+                    finished.clear();
+                    held.clear();
+                } else {
+                    // The window may have asked before it had these.
+                    finished.retain(|f| f.0 > r.seen);
+                }
+                quick = r.quick;
+                wanted.clone_from(&r.tiles);
+                wanted.retain(|k| finished.iter().all(|f| f.1 != *k));
+                if other {
+                    wanted.clear();
+                }
+                return Some(Some(now));
+            }
+            (!wanted.is_empty()).then_some(Some(of))
+        });
+        let Some(now) = next else {
+            return Ok(());
+        };
+        if now.yaw != of.yaw {
+            tiles.set_side(f64::from(now.yaw));
+        }
+        if now.ticks() != of.ticks() {
+            tiles.set_light(scene_at(now.ticks()).path_settings());
+        }
+        of = now;
+        if wanted.is_empty() {
+            continue;
+        }
+        let step = tiles.step(&wanted, STEP)?;
+        *sent += 1;
+        let mut states = Vec::new();
+        let mut waiting = false;
+        let mut left = Vec::new();
+        for &key in &wanted {
+            let mut same = |image: gpu::SharedImage| match held.get(&key) {
+                Some(old) if old.view() == image.view() => Arc::clone(old),
+                _ => {
+                    let new = Arc::new(image);
+                    held.insert(key, Arc::clone(&new));
+                    new
+                }
+            };
+            match tiles.take(key) {
+                IsoTile::Waiting => {
+                    waiting = true;
+                    left.push(key);
+                }
+                IsoTile::Quick(image) | IsoTile::Sampled(image, _) => {
+                    states.push((key, Drawn::Partly(same(image))));
+                    left.push(key);
+                }
+                IsoTile::Finished(image) => {
+                    states.push((key, Drawn::Finished(image.map(&mut same))));
+                    held.remove(&key);
+                    finished.push((*sent, key));
+                }
+                IsoTile::TooLarge => {
+                    states.push((key, Drawn::TooLarge));
+                    finished.push((*sent, key));
+                }
+            }
+        }
+        wanted = left;
+        // Each wanted tile has a picture and no more is to be drawn for now.
+        if quick && !waiting {
+            wanted.clear();
+        }
+        let message = Message::Step {
+            of,
+            tiles: states,
+            missing: step.missing,
+            sky: tiles.sky(),
+        };
+        if send.send(message).is_err() {
+            return Ok(());
+        }
+        ctx.request_repaint();
+    }
+}

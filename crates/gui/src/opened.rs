@@ -61,27 +61,39 @@ pub fn world_screen(ui: &mut egui::Ui) -> WorldScreen {
 pub enum Tab {
     /// The map.
     Map,
+    /// The world seen from above at an angle.
+    Iso,
     /// The box in 3D.
     Preview,
 }
 
-/// The two tabs in the middle of the top bar; returns the one clicked and the room they take.
+/// The tabs in the middle of the top bar, the preview's only with `boxed`; returns the one
+/// clicked and the room they take.
 pub fn tabs(
     ui: &mut egui::Ui,
     bar: Rect,
     chosen: Tab,
+    boxed: bool,
     drawn: &mut Vec<String>,
 ) -> (Option<Tab>, Rect) {
     /// Space between the two words.
     const BETWEEN: f32 = 20.0;
-    let words = [(Tab::Map, "Map"), (Tab::Preview, "Preview")];
+    let words = [
+        (Tab::Map, "Map"),
+        (Tab::Iso, "Isometric"),
+        (Tab::Preview, "Preview"),
+    ];
+    let words = &words[..if boxed { 3 } else { 2 }];
     // The room of the semibold word, so that nothing moves with the choice.
-    let widths = words.map(|(_, word)| {
-        let painter = ui.painter();
-        let galley = painter.layout_no_wrap(word.to_string(), semibold(14.0), theme::TEXT);
-        galley.size().x.ceil()
-    });
-    let width = widths[0] + BETWEEN + widths[1];
+    let widths: Vec<f32> = words
+        .iter()
+        .map(|(_, word)| {
+            let painter = ui.painter();
+            let galley = painter.layout_no_wrap(word.to_string(), semibold(14.0), theme::TEXT);
+            galley.size().x.ceil()
+        })
+        .collect();
+    let width = widths.iter().sum::<f32>() + BETWEEN * (words.len() - 1) as f32;
     let room = Rect::from_min_size(
         pos2(
             (bar.center().x - width / 2.0).round(),
@@ -91,7 +103,7 @@ pub fn tabs(
     );
     let mut left = room.left();
     let mut clicked = None;
-    for (i, ((tab, word), width)) in words.into_iter().zip(widths).enumerate() {
+    for (i, (&(tab, word), &width)) in words.iter().zip(&widths).enumerate() {
         let slot = Rect::from_min_size(pos2(left, room.top()), vec2(width, room.height()));
         left = slot.right() + BETWEEN;
         let id = |i: usize| egui::Id::unique(words[i].1);
@@ -100,7 +112,8 @@ pub fn tabs(
         let around = slot.expand2(vec2(6.0, 0.0));
         focus::stop(ui.ctx(), Region::Bar, response.id, around);
         let step = focus::arrows(ui, response.id, focus::ACROSS);
-        let to = focus::stepped(i as i32, step, [1, 1], (0, 1)) as usize;
+        let last = words.len() as i32 - 1;
+        let to = focus::stepped(i as i32, step, [1, 1], (0, last)) as usize;
         if to != i {
             ui.memory_mut(|m| m.request_focus(id(to)));
             clicked = Some(words[to].0);

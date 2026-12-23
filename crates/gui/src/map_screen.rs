@@ -16,6 +16,8 @@ use crate::areas::{Areas, message};
 use crate::box_settings::BoxSettings;
 use crate::box_view;
 use crate::column::{self, Cut, Places};
+use crate::iso_screen::{IsoKept, IsoScreen};
+use crate::iso_worker::IsoWorker;
 use crate::map_layers::{Draw, draw_order, shape_texture};
 use crate::map_worker::{MapOf, MapWorker, Message, SharedPacks};
 use crate::opened::{Tab, tabs};
@@ -26,19 +28,20 @@ use crate::preview_worker::PreviewWorker;
 use crate::render_box::{Boxes, RenderBox};
 use crate::renders::Renders;
 use crate::save::Saved;
-use crate::shelf::{Place, Shelf, Tops};
+use crate::shelf::{self, Place, Shelf, Tops};
 use crate::view::MapView;
-use crate::{pixels, theme};
+use crate::theme;
 
+mod iso;
 mod places;
+mod progress;
 mod side;
 mod top;
 
-pub use places::wheel_levels;
-use places::{blocks, box_text, first_view, points, share, unseen_target};
+pub use places::{pixel_area, points, wheel_levels};
+use places::{blocks, box_text, first_view, unseen_target};
+pub use progress::Progress;
 
-/// Seconds parts may be missing before the progress line shows.
-const PROGRESS_AFTER: f64 = 0.3;
 /// Said when the worker ends without a word.
 const STOPPED: &str = "The map could not be drawn. Go back and open the world again.";
 
@@ -55,6 +58,7 @@ pub struct Kept {
     places: Places,
     boxes: Boxes,
     settings: HashMap<Dimension, BoxSettings>,
+    iso: IsoKept,
 }
 
 /// The map of the world on screen.
@@ -86,6 +90,7 @@ pub struct MapScreen {
     settings: HashMap<Dimension, BoxSettings>,
     tab: Tab,
     preview: PreviewScreen,
+    iso: IsoScreen,
     heights: Option<(HeightsOf, Vec<u32>)>,
     spawn: Option<[i32; 2]>,
     /// The chunks of the dimension and its block area.
@@ -109,14 +114,6 @@ pub struct MapScreen {
     corner: [f32; 2],
 }
 
-/// How far the missing parts of the view have come.
-#[derive(Default)]
-struct Progress {
-    missing: Option<usize>,
-    peak: usize,
-    since: Option<f64>,
-}
-
 impl MapScreen {
     /// Starts the worker of the world `name`, shown as `kept` says, if it was open before.
     pub fn new(
@@ -135,6 +132,13 @@ impl MapScreen {
         let dim = dims.first().copied().unwrap_or(Dimension::Overworld);
         let spawn = world.open.spawn();
         let preview = PreviewScreen::new(Arc::clone(&world), Arc::clone(&packs), gpu.clone());
+        let iso = IsoScreen::new(
+            Arc::clone(&world),
+            Arc::clone(&packs),
+            gpu.clone(),
+            ctx.clone(),
+            kept.as_ref().map(|k| k.iso),
+        );
         let (worker, messages) = MapWorker::start(Arc::clone(&world), packs, gpu, ctx);
         let mut screen = MapScreen {
             world,
@@ -154,6 +158,7 @@ impl MapScreen {
             settings: HashMap::new(),
             tab: Tab::Map,
             preview,
+            iso,
             heights: None,
             spawn,
             chunks: Vec::new(),
@@ -161,7 +166,7 @@ impl MapScreen {
             shape: None,
             view: None,
             wheel: 0.0,
-            shelf: Shelf::new(),
+            shelf: Shelf::new(shelf::TILES),
             tops: Tops::default(),
             worker,
             messages,
@@ -330,21 +335,27 @@ impl MapScreen {
         }
         freed.append(&mut self.shelf.take_freed());
         self.preview.take_over(render, freed);
+        self.iso.take_over(render, freed);
     }
 
-    /// Ends the map; returns the workers, which go on for a moment, the textures to free and
+    /// Ends the screen; returns the workers, which go on for a moment, the textures to free and
     /// how the world was left, if it was shown at all.
     pub fn close(
         mut self,
     ) -> (
         MapWorker,
         Option<PreviewWorker>,
+        Option<IsoWorker>,
         Vec<TextureId>,
         Option<Kept>,
     ) {
         self.finish_fields();
         self.finish_output_fields();
         self.boxes.stop();
+        if self.tab == Tab::Iso {
+            self.follow_iso();
+        }
+        let iso_kept = self.iso.kept();
         self.worker.stop();
         self.shelf.clear();
         let shown = self.view.as_ref().map(|v| (v.level(), v.centre()));
@@ -356,10 +367,13 @@ impl MapScreen {
             places: self.places,
             boxes: self.boxes,
             settings: self.settings,
+            iso: iso_kept,
         });
         let (preview, mut textures) = self.preview.close();
         textures.append(&mut self.shelf.take_freed());
-        (self.worker, preview, textures, kept)
+        let (iso, mut more) = self.iso.close();
+        textures.append(&mut more);
+        (self.worker, preview, iso, textures, kept)
     }
 
     /// Moves and draws the map with its column and status bar in `below`, under the top bar
@@ -395,18 +409,18 @@ impl MapScreen {
             return false;
         }
 
-        if self.finished_box().is_none() {
+        if self.tab == Tab::Preview && self.finished_box().is_none() {
             self.go_to(Tab::Map);
         }
-        // Where the tabs are, once there is a box.
-        let mut tab_room = None;
-        if self.finished_box().is_some() {
-            let (clicked, room) = tabs(ui, bar, self.tab, drawn);
-            tab_room = Some(room);
-            if let Some(tab) = clicked {
-                self.go_to(tab);
-                ui.ctx().request_repaint();
-            }
+        let boxed = self.finished_box().is_some();
+        let (clicked, tab_room) = tabs(ui, bar, self.tab, boxed, drawn);
+        self.name_end = Some(tab_room.left() - 16.0);
+        if let Some(tab) = clicked {
+            self.go_to(tab);
+            ui.ctx().request_repaint();
+        }
+        if self.tab == Tab::Iso {
+            return self.iso_ui(ui, &areas, bar, renders.unfinished(), drawn);
         }
         if self.tab == Tab::Preview
             && let Some(bounds) = self.finished_box()
@@ -420,7 +434,7 @@ impl MapScreen {
             };
             let changing = self.preview.ui(ui, &areas, bar, of, settings, aside, drawn);
             // After the preview, so that the scene has this frame's camera.
-            self.save_ui(ui, bar, tab_room, drawn);
+            self.save_ui(ui, bar, Some(tab_room), drawn);
             return changing;
         }
         // Not in the order of Tab.
@@ -436,11 +450,7 @@ impl MapScreen {
         ui.painter().rect_filled(area, 0.0, Color32::BLACK);
 
         // Whole physical pixels, so that a resting tile covers 512 screen pixels.
-        let corner = [(area.left() * ppp).ceil(), (area.top() * ppp).ceil()];
-        let size = [
-            (area.right() * ppp - corner[0]).floor().max(0.0) as u32,
-            (area.bottom() * ppp - corner[1]).floor().max(0.0) as u32,
-        ];
+        let (corner, size) = pixel_area(area, ppp);
         self.corner = corner;
         if size.contains(&0) {
             return false;
@@ -489,12 +499,12 @@ impl MapScreen {
         self.column_ui(ui, areas.side, drawn);
         self.status_ui(ui, areas.status, area, now, drawn);
         // After the column, so that the scene has the heights just typed.
-        self.save_ui(ui, bar, tab_room, drawn);
+        self.save_ui(ui, bar, Some(tab_room), drawn);
         let Some(view) = &mut self.view else {
             return false;
         };
         if self.sent.as_ref().is_some_and(|s| s.0 != self.of) {
-            self.progress = Progress::default();
+            self.progress.reset();
         }
 
         self.shelf.show(self.of);
@@ -513,7 +523,8 @@ impl MapScreen {
             let rect = place(view.rect(*blocks, now));
             painter.image(texture.id(), rect, uv, Color32::WHITE);
         }
-        let previous = self.shelf.previous();
+        // The same ground: another dimension's tiles would lie at unrelated places.
+        let previous = self.shelf.previous().filter(|p| p.dim == self.of.dim);
         let order = draw_order(
             self.shelf.places(),
             self.shelf.finished_places(),
@@ -525,7 +536,7 @@ impl MapScreen {
         );
         for draw in order {
             match draw {
-                Draw::Black(key) => {
+                Draw::Blank(key) => {
                     // A mesh has the same edges as the tile's picture.
                     let mut black = egui::Mesh::default();
                     black.add_colored_rect(place(view.tile_rect(key, now)), Color32::BLACK);
@@ -553,22 +564,7 @@ impl MapScreen {
             self.sent = Some(request);
         }
 
-        if complete {
-            self.progress = Progress::default();
-        } else {
-            let since = *self.progress.since.get_or_insert(now);
-            let missing = self.progress.missing;
-            self.progress.peak = self.progress.peak.max(missing.unwrap_or(0));
-            if now - since > PROGRESS_AFTER {
-                let width = bar.width() * share(missing, self.progress.peak);
-                let high = pixels::width(ppp, theme::PROGRESS_HEIGHT);
-                let line =
-                    Rect::from_min_size(bar.left_bottom() - vec2(0.0, high), vec2(width, high));
-                ui.painter().rect_filled(line, 0.0, theme::ACCENT);
-            } else {
-                ctx.request_repaint_after_secs((PROGRESS_AFTER - (now - since)) as f32 + 0.01);
-            }
-        }
+        self.progress.show(ui, bar, complete, now);
         let moving = view.moving(now);
         if moving {
             ctx.request_repaint();
@@ -578,13 +574,20 @@ impl MapScreen {
 
     /// Whether parts of the map in view are still missing.
     pub fn loading(&self) -> bool {
-        self.tab == Tab::Map && self.progress.since.is_some()
+        match self.tab {
+            Tab::Map => self.progress.loading(),
+            Tab::Iso => self.iso.loading(),
+            Tab::Preview => false,
+        }
     }
 
     /// The lines a script prints for a screenshot.
     pub fn line(&self, renders: &Renders) -> Option<String> {
         if self.tab == Tab::Preview {
             return self.preview.line().map(|line| line + &renders.lines());
+        }
+        if self.tab == Tab::Iso {
+            return self.iso.line();
         }
         let view = self.view.as_ref()?;
         let cut = self.of.cut.map_or("none".to_string(), |y| y.to_string());

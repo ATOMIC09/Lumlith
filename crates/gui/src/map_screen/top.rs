@@ -33,10 +33,23 @@ impl MapScreen {
         if tab == self.tab {
             return;
         }
+        // The map takes over the place of the view that is left.
+        if self.tab == Tab::Iso {
+            self.finish_fields();
+            self.follow_iso();
+            self.iso.leave();
+        }
         match tab {
             Tab::Preview => {
                 self.finish_fields();
                 self.boxes.stop();
+            }
+            Tab::Iso => {
+                self.finish_fields();
+                self.boxes.stop();
+                self.finish_output_fields();
+                self.preview.rest();
+                self.enter_iso();
             }
             Tab::Map => {
                 self.finish_output_fields();
@@ -52,9 +65,10 @@ impl MapScreen {
         self.preview.finish_fields(settings);
     }
 
-    /// Sets how many samples the preview goes to in this run.
+    /// Sets how many samples the preview and the isometric tiles go to in this run.
     pub fn set_samples(&mut self, samples: u32) {
         self.preview.set_samples(samples);
+        self.iso.set_samples(samples);
     }
 
     /// The box of the dimension on screen, once it is drawn.

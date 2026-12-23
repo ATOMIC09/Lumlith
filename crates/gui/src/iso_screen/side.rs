@@ -1,0 +1,107 @@
+//! The side column's parts of the isometric view: the time of day and the turning of the view.
+
+use eframe::egui::{self, Align, CursorIcon, Pos2, Rect, Sense, pos2, vec2};
+
+use super::IsoScreen;
+use crate::focus::{self, Region};
+use crate::fonts::regular;
+use crate::iso_worker::scene_at;
+use crate::status::stroke;
+use crate::{pixels, text, theme, time_strip};
+
+/// Side of a turn button.
+const BUTTON: f32 = 36.0;
+
+/// The direction one looks to from the side `yaw`.
+fn looking(yaw: u16) -> &'static str {
+    match yaw {
+        45 => "South-west",
+        135 => "North-west",
+        225 => "North-east",
+        _ => "South-east",
+    }
+}
+
+impl IsoScreen {
+    /// The time of day strip and the turn row at the top of `region`; returns the room below.
+    /// The strip and the turn row act on the sun and on how the picture lies against the map.
+    pub fn controls(&mut self, ui: &mut egui::Ui, region: Rect, drawn: &mut Vec<String>) -> Rect {
+        // The strip measures from the side column's edges.
+        let side = Rect::from_min_max(
+            pos2(
+                region.left() - theme::SIDE_PADDING,
+                region.top() - theme::SIDE_PADDING,
+            ),
+            pos2(region.right() + theme::SIDE_PADDING, region.bottom()),
+        );
+        let strip = time_strip::ui(ui, side, &scene_at(self.ticks), drawn);
+        self.strip_held = strip.held;
+        if let Some(ticks) = strip.picked {
+            self.ticks = ticks;
+        }
+
+        let row = Rect::from_min_size(
+            pos2(region.left(), (strip.bottom + 20.0).round()),
+            vec2(region.width(), BUTTON),
+        );
+        let left = Rect::from_min_size(row.min, vec2(BUTTON, BUTTON));
+        let right = Rect::from_min_size(pos2(row.right() - BUTTON, row.top()), left.size());
+        // Turning right goes clockwise, as yaw does.
+        if turn_button(ui, left, "turn left", true) {
+            self.turn(270);
+            ui.ctx().request_repaint();
+        }
+        let words = looking(self.yaw);
+        text::line(
+            ui.painter(),
+            row.center(),
+            Align::Center,
+            words,
+            regular(14.0),
+            theme::TEXT,
+        );
+        drawn.push(words.to_string());
+        if turn_button(ui, right, "turn right", false) {
+            self.turn(90);
+            ui.ctx().request_repaint();
+        }
+        let mut below = region;
+        below.min.y = row.bottom() + 24.0;
+        below
+    }
+}
+
+/// A button with a quarter circle that ends in an arrow head; true when clicked.
+fn turn_button(ui: &mut egui::Ui, rect: Rect, name: &str, counter: bool) -> bool {
+    let response = ui.interact(rect, egui::Id::unique(name), Sense::click());
+    focus::stop(ui.ctx(), Region::Side, response.id, rect);
+    let painter = ui.painter();
+    let back = if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        theme::CHOSEN
+    } else {
+        theme::BUTTON
+    };
+    painter.rect_filled(rect, 3.0, back);
+    let ppp = ui.ctx().pixels_per_point();
+    let corner = rect.center() - vec2(8.0, 8.0);
+    let corner = pos2(pixels::edge(ppp, corner.x), pixels::edge(ppp, corner.y));
+    // In a 16 x 16 field; the clockwise arrow is the other one in a mirror.
+    let at = |x: f32, y: f32| -> Pos2 { corner + vec2(if counter { x } else { 16.0 - x }, y) };
+    // A quarter circle around (12, 13), from its right end up to the head on the left.
+    let arc: Vec<Pos2> = (0..=8)
+        .map(|i| {
+            let a = (i as f32 / 8.0 * 90.0).to_radians();
+            at(13.0 - 9.0 * a.sin(), 13.0 - 9.0 * a.cos())
+        })
+        .collect();
+    for pair in arc.windows(2) {
+        stroke(painter, pair[0], pair[1], theme::TEXT);
+    }
+    // The head at the end that points down.
+    let end = at(4.0, 13.0);
+    for from in [at(1.0, 9.5), at(7.0, 9.5)] {
+        stroke(painter, from, end, theme::TEXT);
+    }
+    response.clicked()
+}

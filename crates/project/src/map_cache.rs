@@ -53,8 +53,9 @@ fn is_cut_folder(name: &str) -> bool {
 fn is_region_file(name: &str) -> bool {
     name.strip_prefix("r.")
         .and_then(|rest| {
-            rest.strip_suffix(".map")
-                .or_else(|| rest.strip_suffix(".map.tmp"))
+            [".map", ".map.tmp", ".iso", ".iso.tmp"]
+                .iter()
+                .find_map(|end| rest.strip_suffix(end))
         })
         .and_then(|rest| rest.split_once('.'))
         .is_some_and(|(x, z)| is_number(x) && is_number(z))
@@ -215,6 +216,8 @@ mod tests {
         let tmp = Temp::new("prune");
         let dir = &tmp.0;
         let files = ["r.0.0.map", "r.-1.2.map.tmp"];
+        // The isometric view's region files are caches of the same kind.
+        folder(dir, "nether-top7", &["r.0.0.iso", "r.1.1.iso.tmp"]);
         folder(dir, "overworld-top10", &files);
         folder(dir, "nether-top-5", &files);
         let others = ["r.0.0.map", "notes.txt", "r.a.0.map", "r.0.0.map.bak"];

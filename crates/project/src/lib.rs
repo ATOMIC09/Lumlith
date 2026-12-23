@@ -14,6 +14,7 @@ use world::{Dimension, SyntheticWorld, WorldError, WorldSource};
 mod column_tints;
 mod iso_far;
 mod iso_loader;
+mod iso_pick;
 mod iso_plane;
 mod iso_regions;
 mod iso_scene;
@@ -34,6 +35,7 @@ mod scene_file;
 mod scene_path;
 
 pub use column_tints::column_tints;
+pub use iso_pick::{IsoBlocks, IsoHit};
 pub use iso_plane::{ISO_PITCH, IsoPlane};
 pub use iso_regions::{IsoLibrary, IsoPrepared};
 pub use iso_tiles::{

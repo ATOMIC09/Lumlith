@@ -174,6 +174,12 @@ impl MapView {
         self.point_at(at, now).map(|b| b.floor() as i32)
     }
 
+    /// The pixel of the shown view at a point in blocks.
+    pub fn pixel_of(&self, point: [f64; 2], now: f64) -> [f64; 2] {
+        let shown = self.shown(now);
+        [0, 1].map(|i| (point[i] - shown.corner[i]) * shown.scale)
+    }
+
     /// Left, top, right and bottom of a tile of any level in the shown view.
     pub fn tile_rect(&self, key: TileKey, now: f64) -> [f64; 4] {
         self.rect(key.area(), now)

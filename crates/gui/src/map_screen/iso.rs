@@ -1,0 +1,123 @@
+//! The tab "Isometric" of an opened world: what it shares with the map, and its side column.
+
+use eframe::egui::{self, Rect, vec2};
+use map::MapLevel;
+use world::RegionPos;
+
+use super::places::{first_view, pixel_area};
+use super::{MapScreen, shape_texture};
+use crate::areas::Areas;
+use crate::column;
+use crate::iso_screen::Ground;
+use crate::theme;
+use crate::view::MapView;
+
+impl MapScreen {
+    /// Gives the isometric view the map's place.
+    pub(super) fn enter_iso(&mut self) {
+        let Some(view) = &self.view else {
+            return;
+        };
+        let (level, centre) = (view.level(), view.centre());
+        let block = centre.map(|c| c.floor() as i32);
+        let region = RegionPos {
+            x: block[0].div_euclid(512),
+            z: block[1].div_euclid(512),
+        };
+        let tops = self.tops.get(self.of, region);
+        let y = tops.and_then(|t| column::top_at(&t.tops, block));
+        self.iso.enter(level, centre, y);
+    }
+
+    /// Puts the map where the isometric view is.
+    pub(super) fn follow_iso(&mut self) {
+        let Some((level, centre)) = self.iso.place() else {
+            return;
+        };
+        match &mut self.view {
+            Some(view) => *view = at(level, centre, view.size()),
+            None => self.resume = Some((level, centre)),
+        }
+    }
+
+    /// The isometric view with its side column and status bar; true while something is still
+    /// changing.
+    pub(super) fn iso_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        areas: &Areas,
+        bar: Rect,
+        rendering: bool,
+        drawn: &mut Vec<String>,
+    ) -> bool {
+        let ctx = ui.ctx().clone();
+        // The window may have opened on this tab, before the map was ever shown.
+        if self.view.is_none() {
+            let size = pixel_area(areas.main, ctx.pixels_per_point()).1;
+            if size.contains(&0) {
+                return false;
+            }
+            let view = first_view(self.resume, self.spawn, self.bounds, &self.chunks, size);
+            self.view = Some(view);
+        }
+        if self.shape.is_none() {
+            self.shape = shape_texture(&ctx, &self.chunks);
+        }
+        if !self.iso.entered() {
+            self.enter_iso();
+        }
+        self.iso.input(ui, areas.main, self.bounds);
+        self.iso_column(ui, areas.side, drawn);
+        self.iso.status(ui, areas, self.bounds, drawn);
+        let ground = Ground {
+            dim: self.of.dim,
+            cut: self.of.cut,
+            bounds: self.bounds,
+            shape: self.shape.as_ref(),
+        };
+        let changing = self
+            .iso
+            .draw(ui, areas.main, bar, &ground, rendering, drawn);
+        changing || self.cut.waiting()
+    }
+
+    /// The dimension segments, the time of day, the turning and the height scale.
+    fn iso_column(&mut self, ui: &mut egui::Ui, side: Rect, drawn: &mut Vec<String>) {
+        let mut region = side.shrink(theme::SIDE_PADDING);
+        if self.dims.len() > 1 {
+            let rect = Rect::from_min_size(region.min, vec2(region.width(), 36.0));
+            region.min.y = rect.bottom() + 24.0;
+            if let Some(to) = column::segments(ui, rect, &self.dims, self.of.dim, drawn) {
+                let ctx = ui.ctx().clone();
+                // The map changes the dimension, at the place this view shows.
+                self.follow_iso();
+                self.switch(&ctx, to);
+                self.enter_iso();
+                ctx.request_repaint();
+            }
+        }
+        region = self.iso.controls(ui, region, drawn);
+        let range = column::range(self.of.dim);
+        let applied = self.of.cut.unwrap_or(range.1);
+        let cut = self.cut.ui(
+            ui,
+            region,
+            range,
+            applied,
+            self.iso.counts(),
+            None,
+            drawn,
+        );
+        if let Some(y) = cut {
+            self.apply_cut(y);
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// A map view of `size` at a level with the point `centre` in its middle.
+fn at(level: MapLevel, centre: [f64; 2], size: [u32; 2]) -> MapView {
+    let mut view = MapView::new(level, [0; 2], size);
+    view.centre_on(centre);
+    view
+}

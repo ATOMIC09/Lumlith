@@ -19,6 +19,7 @@ pub use carry::{Carried, Geometry, Slot};
 use crate::card::Card;
 use crate::close_ask::CloseAsk;
 use crate::focus::Keys;
+use crate::iso_worker::IsoWorker;
 use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
 use crate::opened::{held_folders, world_name, world_screen};
@@ -93,6 +94,8 @@ pub struct App {
     leaving: Vec<MapWorker>,
     /// Workers of closed previews that may still be ending.
     leaving_previews: Vec<PreviewWorker>,
+    /// Workers of closed isometric views that may still be saving.
+    leaving_isos: Vec<IsoWorker>,
     packs: SharedPacks,
     /// Textures to free before the next frame is drawn.
     freed: Vec<egui::TextureId>,
@@ -187,6 +190,7 @@ impl App {
             map: None,
             leaving: Vec::new(),
             leaving_previews: Vec::new(),
+            leaving_isos: Vec::new(),
             packs,
             freed: Vec::new(),
             opener,
@@ -388,7 +392,7 @@ impl App {
         self.screen.back();
         if let Some(map) = self.map.take() {
             let key = map.key().to_path_buf();
-            let (worker, preview, textures, kept) = map.close();
+            let (worker, preview, iso, textures, kept) = map.close();
             if let Some(kept) = kept {
                 self.kept.insert(key, kept);
             }
@@ -396,6 +400,8 @@ impl App {
             self.leaving.push(worker);
             self.leaving_previews.retain(|w| !w.ended());
             self.leaving_previews.extend(preview);
+            self.leaving_isos.retain(|w| !w.ended());
+            self.leaving_isos.extend(iso);
             self.freed.extend(textures);
         }
         self.scanner.check(&self.items);
@@ -473,11 +479,16 @@ impl Drop for App {
             return;
         }
         if let Some(map) = self.map.take() {
-            let (worker, preview, ..) = map.close();
+            let (worker, preview, iso, ..) = map.close();
             self.leaving.push(worker);
             self.leaving_previews.extend(preview);
+            self.leaving_isos.extend(iso);
         }
         for worker in self.leaving.drain(..) {
+            worker.stop();
+            worker.join();
+        }
+        for worker in self.leaving_isos.drain(..) {
             worker.stop();
             worker.join();
         }

@@ -24,7 +24,7 @@ pub(super) fn blocks(area: BlockRect) -> [i32; 4] {
 
 /// The place in points of `[left, top, right, bottom]` in pixels of the map, which begins at
 /// the screen pixel `corner`.
-pub(super) fn points(r: [f64; 4], corner: [f32; 2], ppp: f32) -> Rect {
+pub fn points(r: [f64; 4], corner: [f32; 2], ppp: f32) -> Rect {
     let point = |x: f64, y: f64| pos2((corner[0] + x as f32) / ppp, (corner[1] + y as f32) / ppp);
     Rect::from_min_max(point(r[0], r[1]), point(r[2], r[3]))
 }
@@ -44,6 +44,16 @@ pub fn wheel_levels(sum: &mut f64, events: &[Event]) -> i32 {
     let whole = sum.trunc();
     *sum -= whole;
     whole as i32
+}
+
+/// The whole physical pixels of `area`: the left top one and how many across and down.
+pub fn pixel_area(area: Rect, ppp: f32) -> ([f32; 2], [u32; 2]) {
+    let corner = [(area.left() * ppp).ceil(), (area.top() * ppp).ceil()];
+    let size = [
+        (area.right() * ppp - corner[0]).floor().max(0.0) as u32,
+        (area.bottom() * ppp - corner[1]).floor().max(0.0) as u32,
+    ];
+    (corner, size)
 }
 
 /// The view a world is shown with: as it was left, or else around its spawn point.
