@@ -177,6 +177,7 @@ pub fn run(
         cut: request.top,
         margin: request.margin,
         threads: request.threads,
+        side: None,
     }
     .cache(dir)?;
     let others: Vec<Region> = neighbours(opened, request, &at)?

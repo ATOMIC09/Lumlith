@@ -53,9 +53,9 @@ usage: chunkray worlds [--worlds-dir <dir>]
        chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--time <ticks>] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--side <yaw>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--side <yaw>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--time <ticks>] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--top <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray packs [--packs-dir <dir>] [--dump <texture>]
        chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -128,7 +128,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         grey, or transparent (the PNG gets an alpha channel)
   --no-water-depth      map, with --shade: leave the water as it is
                         map, with --shade: --sun-azimuth (default 315) and --sun-altitude (default 55) set the sun
-  --top <y>             columns, map, map-check, iso-scan, iso-check: draw as if every block above y were air (the nether
+  --top <y>             columns, map, map-check, iso-scan, iso-check, iso --tiles: draw as if every block above y were air (the nether
                         is otherwise drawn from under its roof); map-check on the nether needs it
   --cache-dir <dir>     map: the region cache folder (default: out/mapcache/<world folder name>)
   --no-cache            map: neither read nor write the cache
@@ -145,6 +145,8 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         of the margin before the area is left out and listed apart
   --cache-dir <dir>     iso-scan: load the regions the folder has and store the others there;
                         iso-check: the folder for --from-cache
+  --side <yaw>          iso-scan: scan for the view from 45, 135, 225 or 315 only (no --cache-dir);
+                        iso-check: draw that side from regions scanned for it (no --from-cache)
   --from-cache          iso-check: draw from region files (made when missing), which may lie side by side,
                         with the biomes' tints; the area must lie on multiples of 8
   --margin <n>          iso-scan, iso-check: blocks read around a region or the area, for what rays meet before
@@ -307,6 +309,8 @@ struct Options {
     out_dir: Option<PathBuf>,
     /// `--margin` for `iso-scan` and `iso-check`.
     margin: Option<u32>,
+    /// `--side` for `iso-scan` and `iso-check`.
+    side: Option<f64>,
     /// `--from-cache` for `iso-check`.
     from_cache: bool,
     /// `--gpu-regions` for `iso-check`.
@@ -637,6 +641,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                         | Command::MapCheck
                         | Command::IsoScan
                         | Command::IsoCheck
+                        | Command::Iso
                 ) =>
             {
                 opts.top = Some(iter.next()?.parse().ok()?);
@@ -674,6 +679,9 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.cache_dir = Some(PathBuf::from(iter.next()?));
             }
             "--no-cache" if command == Command::Map => opts.no_cache = true,
+            "--side" if matches!(command, Command::IsoScan | Command::IsoCheck) => {
+                opts.side = Some(iter.next()?.parse().ok()?);
+            }
             "--from-cache" if command == Command::IsoCheck => opts.from_cache = true,
             "--shade" if command == Command::Map => opts.shade = true,
             "--no-water-depth" if command == Command::Map => opts.no_water_depth = true,
@@ -2219,6 +2227,11 @@ fn iso_margin(opts: &Options) -> Result<i32, String> {
     Ok(margin.next_multiple_of(8) as i32)
 }
 
+/// The direction of a `--side` yaw.
+fn iso_side(yaw: f64) -> Result<iso::Direction, String> {
+    iso::Direction::of_yaw(yaw).ok_or_else(|| "--side must be 45, 135, 225 or 315".to_string())
+}
+
 fn iso_scan_command(spec: &str, opts: &Options) -> Result<String, String> {
     if opts.threads == Some(0) {
         return Err("--threads must be at least 1".to_string());
@@ -2227,6 +2240,12 @@ fn iso_scan_command(spec: &str, opts: &Options) -> Result<String, String> {
     let packs = folders(opts).open_packs().map_err(error_text)?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
     let biomes = opened.biomes();
+    let side = opts.side.map(iso_side).transpose()?;
+    if side.is_some() && opts.cache_dir.is_some() {
+        return Err(
+            "a region of one side has no file: leave out --side or --cache-dir".to_string(),
+        );
+    }
     let job = isoscan::Job {
         source: opened.source(),
         stack: packs.stack(),
@@ -2235,6 +2254,7 @@ fn iso_scan_command(spec: &str, opts: &Options) -> Result<String, String> {
         cut: opts.top,
         margin,
         threads: opts.threads,
+        side,
     };
     isoscan::run(&job, opts.area, opts.cache_dir.clone())
 }
@@ -2256,6 +2276,13 @@ fn iso_check_command(spec: &str, opts: &Options) -> Result<String, String> {
         out: opts.out.clone(),
         threads: opts.threads,
         top: opts.top,
+        side: match opts.side {
+            Some(_) if opts.from_cache || opts.gpu_regions => {
+                return Err("--side of iso-check does not go with region files".to_string());
+            }
+            Some(yaw) => iso_side(yaw).map(|_| Some(yaw))?,
+            None => None,
+        },
         cache_dir: match (opts.from_cache || opts.gpu_regions, &opts.cache_dir) {
             (true, Some(dir)) => Some(dir.clone()),
             (false, None) => None,
@@ -2319,11 +2346,15 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
     let biome_tints = packs.load_tints().map_err(error_text)?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
     if opts.tiles {
-        isotiles::run(&opened, &packs, &biome_tints, &request, opts.iso_tiles)
+        let tiled = isotiles::Tiled {
+            top: opts.top,
+            ..opts.iso_tiles
+        };
+        isotiles::run(&opened, &packs, &biome_tints, &request, tiled)
     } else {
         let t = opts.iso_tiles;
-        if t.budget_mb.is_some() || t.pan.is_some() || t.compare {
-            return Err("--budget, --pan and --compare of iso need --tiles".to_string());
+        if t.budget_mb.is_some() || t.pan.is_some() || t.compare || opts.top.is_some() {
+            return Err("--budget, --pan, --compare and --top of iso need --tiles".to_string());
         }
         isodraw::run(&opened, packs.stack(), &biome_tints, &request)
     }

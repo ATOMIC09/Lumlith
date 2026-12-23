@@ -31,6 +31,8 @@ pub struct Tiled {
     pub pan: Option<i64>,
     /// Draw every tile again from a scene with all regions loaded and count what differs.
     pub compare: bool,
+    /// The highest block that is there.
+    pub top: Option<i32>,
 }
 
 /// The image on the plane: its left and top edge in pixels, and its size.
@@ -194,6 +196,7 @@ fn view_of(
                 cut: None,
                 margin: request.margin,
                 threads: request.threads,
+                side: None,
             };
             let cache = request.cache_dir.as_deref().map(|d| job.cache(d));
             let cache = cache.transpose()?;
@@ -230,7 +233,7 @@ pub fn run(
     let view = view_of(opened, packs, request, plane)?;
     let settings = IsoSettings {
         dim: request.dim,
-        cut: None,
+        cut: tiled.top,
         yaw: request.yaw,
         light: PathSettings {
             sun: trace::sun_at_time(request.time),
@@ -330,6 +333,7 @@ pub fn run(
             level,
             &done,
             sky,
+            tiled.top,
         )?;
     }
     writeln!(text, "written {}", request.out.display()).unwrap();
@@ -381,6 +385,7 @@ fn compare(
     level: MapLevel,
     done: &Tiles,
     sky: [u8; 3],
+    top: Option<i32>,
 ) -> Result<(), String> {
     let biomes = opened.biomes();
     let job = Job {
@@ -388,14 +393,15 @@ fn compare(
         stack: packs.stack(),
         biomes: biomes.as_ref().map(|b| b as &dyn map::BiomeSource),
         dim: request.dim,
-        cut: None,
+        cut: top,
         margin: request.margin,
         threads: request.threads,
+        side: None,
     };
     let cache = request.cache_dir.as_deref().map(|d| job.cache(d));
     let cache = cache.transpose()?;
     let plane = IsoPlane::new(request.yaw);
-    let (min_y, max_y) = iso::heights(request.dim, None)?;
+    let (min_y, max_y) = iso::heights(request.dim, top)?;
     let wanted = keys(view, level);
     let all = isoscan::positions(job.source, job.dim, None)?;
     let near: Vec<RegionPos> = all

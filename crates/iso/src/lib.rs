@@ -16,7 +16,7 @@ mod tests;
 
 pub use bits::{BrickSet, Volume};
 pub use cache::{FORMAT_VERSION, IsoCache, decode, encode};
-pub use pass::{DIRECTIONS, Direction, bricks_near, visited_cells};
+pub use pass::{ALL_SIDES, DIRECTIONS, Direction, bricks_near, visited_cells};
 pub use region::{
     Counts, Entry, MARGIN, REGION_SIDE, Region, RegionBrick, column_tints, heights, scene_of,
 };

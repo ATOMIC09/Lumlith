@@ -23,6 +23,14 @@ pub(crate) struct Known {
     pub top: i32,
 }
 
+/// A region on the card.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    size: Known,
+    /// The directions it holds.
+    sides: u8,
+}
+
 /// The most the regions may take.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Limits {
@@ -58,7 +66,12 @@ pub(crate) struct IsoScene {
     pub scene: gpu::RegionScene,
     pub limits: Limits,
     /// The regions held.
-    held: HashMap<RegionPos, Known>,
+    held: HashMap<RegionPos, Held>,
+    /// The direction the view looks in, as a bit of [`iso::Direction::bit`].
+    pub side: u8,
+    /// True while path samples are drawn: their rays leave the view's way, so only regions
+    /// with all sides serve.
+    pub complete: bool,
     pub known: HashMap<RegionPos, Known>,
     bricks: u64,
     words: u64,
@@ -67,7 +80,12 @@ pub(crate) struct IsoScene {
 }
 
 impl IsoScene {
-    pub fn new(gpu: &gpu::Gpu, (min_y, max_y): (i32, i32), budget: u64) -> Result<Self, String> {
+    pub fn new(
+        gpu: &gpu::Gpu,
+        (min_y, max_y): (i32, i32),
+        budget: u64,
+        side: u8,
+    ) -> Result<Self, String> {
         let limits = Limits::of(budget);
         let mut scene = gpu::RegionScene::new(gpu, min_y, max_y, limits.bricks.max(1 << 20))?;
         scene.limit_words(limits.words + SHARED_WORDS);
@@ -75,6 +93,8 @@ impl IsoScene {
             scene,
             limits,
             held: HashMap::new(),
+            side,
+            complete: false,
             known: HashMap::new(),
             bricks: 0,
             words: 0,
@@ -83,8 +103,12 @@ impl IsoScene {
         })
     }
 
+    /// True when the region on the card serves what is drawn now: it holds what the view's side
+    /// sees, and all sides when `complete` asks for them.
     pub fn holds(&self, pos: RegionPos) -> bool {
-        self.held.contains_key(&pos)
+        self.held.get(&pos).is_some_and(|h| {
+            h.sides & self.side != 0 && (!self.complete || h.sides == iso::ALL_SIDES)
+        })
     }
 
     /// The bytes on the card: pool pages, word buffer and atlas.
@@ -125,10 +149,27 @@ impl IsoScene {
             words: region.word_bytes(),
             top: region.top(),
         };
-        self.known.insert(pos, new);
-        if self.holds(pos) {
-            return Ok(true);
+        if let Some(&old) = self.held.get(&pos) {
+            // A region with more sides takes the place of one with fewer; what was drawn
+            // stays right. It does not push out a region that serves the view as it is.
+            let more = prepared.sides & !old.sides != 0
+                && (prepared.sides & self.side != 0 || old.sides & self.side == 0);
+            let bricks = self.bricks - old.size.bricks + new.bricks;
+            let words = self.words - old.size.words + new.words;
+            let fits = bricks <= self.limits.bricks
+                && words <= self.limits.words
+                && bricks + words <= total;
+            if !more || (self.holds(pos) && !fits) {
+                return Ok(true);
+            }
+            self.held.remove(&pos);
+            self.scene.remove([pos.x, pos.z]);
+            self.bricks -= old.size.bricks;
+            self.words -= old.size.words;
+        } else {
+            self.added += 1;
         }
+        self.known.insert(pos, new);
         let own = rank(pos);
         loop {
             let (bricks, words) = (self.bricks + new.bricks, self.words + new.words);
@@ -140,14 +181,18 @@ impl IsoScene {
                 // Now, so that the next picture does not pay for the upload.
                 self.scene.wait()?;
                 (self.bricks, self.words) = (bricks, words);
-                self.held.insert(pos, new);
-                self.added += 1;
+                let sides = prepared.sides;
+                self.held.insert(pos, Held { size: new, sides });
                 return Ok(true);
             }
             let held = self.held.keys().map(|&p| (rank(p), p.x, p.z));
             match held.max() {
                 Some((victim, x, z)) if victim > own => self.remove(RegionPos { x, z }),
-                _ => return Ok(false),
+                _ => {
+                    // It did not get onto the card after all.
+                    self.added -= 1;
+                    return Ok(false);
+                }
             }
         }
     }
@@ -155,8 +200,8 @@ impl IsoScene {
     pub fn remove(&mut self, pos: RegionPos) {
         if let Some(held) = self.held.remove(&pos) {
             self.scene.remove([pos.x, pos.z]);
-            self.bricks -= held.bricks;
-            self.words -= held.words;
+            self.bricks -= held.size.bricks;
+            self.words -= held.size.words;
             self.removed += 1;
         }
     }

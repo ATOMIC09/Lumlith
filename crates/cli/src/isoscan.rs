@@ -11,7 +11,7 @@ use std::time::Instant;
 use bedrock::packs::PackStack;
 use bedrock::scene_cells::{BedrockCells, BedrockRules};
 use blocks::Registry;
-use iso::{Counts, IsoCache, Region, ScanParams, ScanTimes, Seen};
+use iso::{Counts, DIRECTIONS, Direction, IsoCache, Region, ScanParams, ScanTimes, Seen};
 use map::{BiomeSource, REGION_BLOCKS};
 use scene::CellModels;
 use world::{Dimension, RegionPos, WorldSource};
@@ -30,6 +30,8 @@ pub struct Job<'a> {
     /// Blocks read around each region, a multiple of 8.
     pub margin: i32,
     pub threads: Option<usize>,
+    /// Scan for this direction only; `None` for all four.
+    pub side: Option<Direction>,
 }
 
 impl Job<'_> {
@@ -83,8 +85,16 @@ fn region(job: &Job<'_>, cache: Option<&IsoCache>, pos: RegionPos) -> Result<Got
         cut: job.cut,
         margin: job.margin,
     };
-    let (region, times) =
-        iso::scan_region(job.source, &BedrockRules, &mut look, job.biomes, params)?;
+    let directions = job.side.map_or(DIRECTIONS.to_vec(), |d| vec![d]);
+    let (region, times) = iso::scan_region_while(
+        job.source,
+        &BedrockRules,
+        &mut look,
+        job.biomes,
+        params,
+        &directions,
+        &|| true,
+    )?;
     let file = cache
         .map(|c| c.store(&region))
         .transpose()
@@ -254,6 +264,7 @@ pub fn run(
         total.uniform += c.uniform;
         total.hidden += c.hidden;
         times.build += row.times.build;
+        times.read += row.times.read;
         times.pass += row.times.pass;
     }
     let loaded = rows.iter().filter(|r| r.loaded).count();
@@ -287,6 +298,21 @@ pub fn run(
             median(&files)
         )
         .unwrap();
+    }
+    let steps = [
+        ("read", times.read),
+        ("cells", times.build.saturating_sub(times.read)),
+        ("pass", times.pass),
+    ];
+    let all: f64 = steps.iter().map(|s| s.1.as_secs_f64()).sum();
+    if let Some((name, t)) = steps.iter().max_by_key(|s| s.1).filter(|_| all > 0.0) {
+        let shares: Vec<String> = steps
+            .iter()
+            .map(|(n, t)| format!("{n} {:.2} s", t.as_secs_f64()))
+            .collect();
+        writeln!(text, "steps  {}", shares.join("  ")).unwrap();
+        let share = 100.0 * t.as_secs_f64() / all;
+        writeln!(text, "slowest_step  {name} {share:.0}%").unwrap();
     }
     writeln!(text, "wall_s  {:.2}", wall.as_secs_f64()).unwrap();
     Ok(text)

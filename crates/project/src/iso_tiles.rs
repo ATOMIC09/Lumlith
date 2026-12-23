@@ -190,7 +190,9 @@ pub fn with_iso_tiles<R>(
     existing.sort_unstable();
     existing.dedup();
 
-    let scene = IsoScene::new(gpu, heights, settings.budget).map_err(Error::Other)?;
+    let plane = IsoPlane::new(settings.yaw);
+    let side = side_of(settings.yaw)?;
+    let scene = IsoScene::new(gpu, heights, settings.budget, side).map_err(Error::Other)?;
     // The pipelines take a moment to build; no step should wait for that.
     scene.scene.prepare_quick().map_err(Error::Other)?;
     scene.scene.prepare_path().map_err(Error::Other)?;
@@ -209,9 +211,9 @@ pub fn with_iso_tiles<R>(
     };
     Ok(std::thread::scope(|scope| {
         let mut tiles = IsoTiles {
-            loader: Loader::start(scope, job),
+            loader: Loader::start(scope, job, side),
             scene,
-            plane: IsoPlane::new(settings.yaw),
+            plane,
             light: settings.light,
             samples: settings.samples,
             budget: settings.budget,
@@ -223,6 +225,13 @@ pub fn with_iso_tiles<R>(
         };
         work(&mut tiles)
     }))
+}
+
+/// The direction of `yaw` as a bit.
+fn side_of(yaw: f64) -> Result<u8, Error> {
+    let direction = iso::Direction::of_yaw(yaw);
+    let direction = direction.ok_or_else(|| Error::Other(format!("yaw {yaw} is no side")))?;
+    Ok(direction.bit())
 }
 
 /// The sRGB colour of the sky where no land is, in this light: the byte seen along the view's
@@ -256,6 +265,11 @@ impl IsoTiles {
     /// Looks from another side; the tiles are dropped, the regions stay.
     pub fn set_side(&mut self, yaw: f64) {
         self.plane = IsoPlane::new(yaw);
+        // A yaw that is no side of the view keeps the regions as they are.
+        if let Ok(side) = side_of(yaw) {
+            self.scene.side = side;
+            self.loader.set_side(side);
+        }
         self.entries.clear();
     }
 
@@ -343,12 +357,17 @@ impl IsoTiles {
             ranks = self.ranks(&needs);
         }
 
+        self.scene.complete = self.sampling(&needs);
         let mut worked = false;
         let mut stale = HashSet::new();
         // Another one only when there is time for one as long as the last, and for showing
         // what is sampled.
         let mut last = Duration::ZERO;
         while !worked || Instant::now() + last + SHOWING * (stale.len() as u32) < deadline {
+            // The samples need other regions than the quick pictures: from the next step on.
+            if self.sampling(&needs) != self.scene.complete {
+                break;
+            }
             let Some(at) = self.pick(&needs) else {
                 break;
             };
@@ -365,7 +384,7 @@ impl IsoTiles {
         }
         self.account();
 
-        self.loader.want(self.requests(&needs));
+        self.loader.want(self.requests(&needs), self.scene.complete);
         let missing: HashSet<RegionPos> = needs
             .iter()
             .filter(|n| self.is_open(n.key))
@@ -394,6 +413,15 @@ impl IsoTiles {
             unfinished,
             changed,
         })
+    }
+
+    /// True when path samples are what is drawn next: every tile of `needs` has its picture.
+    fn sampling(&self, needs: &[Need]) -> bool {
+        let waiting = |n: &Need| {
+            let entry = self.entries.get(&n.key);
+            entry.is_some_and(|e| e.state == State::Waiting)
+        };
+        self.samples > 0 && !needs.iter().any(waiting)
     }
 
     /// The bytes of the tiles' images and sums on the card.
