@@ -125,9 +125,22 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
+**Finish the long build F1 to F8 (the user's go: decision 166; no new go needed for these steps).** Written 2026-12-23, 15:45. The user compacts the chat once F9b has ended; then go on here:
+
+1. F9b, the last coder task, on `fix-engine` (worktree `agent-a1785f00e320d7b17`): merge `b5afd13`, shadow fix `080dd6e` (tiles from one-side regions are drawn once more when the regions are complete). Its full test suite was running at 15:41 (854 passed, 0 failed so far). The chat was rewound while it ran, so its report does not arrive by itself: read the last message of the coder's log (session folder of Claude Code, `subagents/agent-a4a736ac761f31644.jsonl`), and its results in the worktree's `out/f9b` and `out/suite_run_869`. Another session may have gone on: look at `git log main fix-engine` before doing anything.
+2. Own review: repeat the suite (`out/suite3.sh`), clippy, fmt, `cargo deny`, the eight world manifests; look at every screen (map, isometric, preview, small window), test the live cut, the menu, the dials, "Save picture", path tracing on and off.
+3. Check "About 8 s to render" on an idle machine against a real render (decision 179: it was up to several times too long under load).
+4. Merge `main` (documents) into `fix-engine`, move `main` to it (fast-forward), check the diff for private data, log a decision for F9b, build the release programs in the main folder. Never push.
+5. Clean the build folders of the worktrees no longer used (only files made in this run), stop the hourly timer if it still exists.
+6. Final report in plain language: one proof, what is not proven, a list to try in 5 minutes.
+
+After that the user tries it. Not approved yet, to be proposed then: shapes for the blocks that are still pink (bamboo, chorus plant and flower, dripleaves, lanterns, candles, flower pot, decorated pot, sea pickle, cocoa, cactus and small ones; each needs a screenshot from the user); then a first release.
+
+---
+
 **The user tries M6 and M7** (`cargo run --release -p gui`): what is wrong or unclear becomes the next tasks. All tasks of M7 (`research/m7-iso.md`) are done; the proof is decision 165. After the user's word both milestones are accepted, and a release can be planned.
 
-**The user's first remarks (2026-12-23), with the causes found in the code.** **The user approved the list (F1 to F8 in `plan.md`, decision 166) as one long build without stops: do not ask for a go again.** Branches: `fix-gui`, `fix-engine`, `fix-blocks`; `main` moves only to finished, tested work.
+**The user's first remarks (2026-12-23), with the causes found in the code.** **The user approved the list (F1 to F8 in `plan.md`, decision 166) as one long build without stops: do not ask for a go again.** Branches: `fix-gui`, `fix-engine`, `fix-blocks`; `main` moves only to finished, tested work. Worktrees in that order: `m6t11-gui`, `agent-a1785f00e320d7b17`, `agent-a3103e66df79f6562` under `.claude/worktrees`. Done so far: F1a (`1b6389e`), F5a (`02c3fb1`), F7a (`928e633`), F1b (`6129318`), F2a (`acda8c7`), F7b (`2d227fb`), F5b (`3b7e82a`), F8a (`c0f1d29`, branch `fix-entities`, worktree `m7-pages`), F7c (`045f753`), F4 (`d0e49ea`), F8b (`98d53af`), F5c (`9b78c84`), F2c (`a60c87f`), F8c (`4e85393`), F3a (`adfd7e5`), F2b (`477b19e`, branch `fix-iso`), F3b (`e330bcf`), F8d (`7d2419b`), F6a (`f34608f`), F2d (`2d7ad3d`, `fix-iso` merged into `fix-gui`), F6b (`cd4fa36`, `819fa29`), F8e (`1eda058`; `fix-entities` is finished), F5d (`1674cc3`), F6c (`9fec76d`, `9175375`), F9a (`ddea786`, `f30c4bf`: `fix-gui` has everything but the last work of `fix-engine`), decisions 167 to 192. In work: F9b (on `fix-engine`): merge `fix-gui` into `fix-engine`, tiles from one-side regions are drawn once more when the regions are complete, the whole test suite, a look at every screen, move `main`; check the time estimate on an idle machine.
 
 1. Preview, camera: a drag turns the view the other way round than in the trial, W stays level, the first speed is a quarter of the box's longest side per second (128 blocks for a 512 box; the trial 8). Wanted: the trial's controls (right turns right, W along the view, 8 blocks per second, Ctrl 5 times faster, pointer held while looking).
 2. Path tracing uses the card all the time and brings noise. Wanted: a switch for it, on every view that uses it (Preview, Isometric); off shows the quick light and leaves the card idle at rest. Isometric, first visit: show each part as soon as it is read.
