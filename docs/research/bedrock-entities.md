@@ -178,14 +178,43 @@ One entity compound, among others:
  Mainhand: [{}], Offhand: [{}], Pose: {PoseIndex: 0, LastSignal: 0}}
 ```
 
-- `Pos` is the feet, in blocks. `Rotation` is yaw and pitch in degrees; that yaw 0 faces south, as
-  for other directions in the game, is **unproven**.
+- `Pos` is the middle of the foot, in blocks. `Rotation` is yaw and pitch in degrees. Yaw 0 faces
+  south (+z) and 90 faces west; checked against the game on stands in eight turns.
 - `Armor` is helmet, chestplate, leggings, boots, and a fifth entry that was always empty (its use
   is **unproven**).
 - `Mainhand` and `Offhand` are lists of one item.
-- `Pose.PoseIndex` numbers the pose; 0 and 1 were seen. What each number looks like is
-  **unproven**.
+- `Pose.PoseIndex` numbers the pose; 0 and 1 were seen. The numbers are those of the game's
+  animation controller of the stand: 0 default, 1 none, 2 solemn, 3 athena, 4 brandish, 5 honor,
+  6 entertain, 7 salute, 8 riposte, 9 zombie, 10 cancan A, 11 cancan B, 12 hero. Only pose 0 is
+  checked against the game.
 - No field for a small armor stand was found.
+
+### How a stand is drawn
+
+All of it comes from the game's packs at runtime (the latest pack that has a file wins):
+
+| What | File |
+|---|---|
+| Shape of the stand (`geometry.armor_stand`) | `models/entity/armor_stand.geo.json` |
+| Picture of the stand | `textures/entity/armor_stand` |
+| Turns of the poses | `animations/armor_stand.animation.json` |
+| Picture and shape of an armor item | `attachables/<item>.json` (turtle: `turtle_shell_helmet.json`) |
+| Armor shapes | `models/mobs.json`, `models/entity/zombie.v1.0.geo.json` |
+
+- Model units are 1/16 block. The front of a model is towards -z and its right hand side towards
+  -x. A bone turns about its `pivot`: x first, then y, then z, with x and z counted against the
+  right-handed sense and y with it (the last read from the pose files, **unproven** against the
+  game).
+- An older geometry is written `name:parent`; a bone of the child changes the parent's bone of the
+  same name, and `reset` drops its cubes. Armor bones follow the stand's bone of the same name,
+  whatever the case of the letters.
+- A pose turns a bone by `"-this + n"`, which puts `n` in place of the geometry's own turn.
+- Leather pictures mark the dyed texels with alpha 255; other visible texels have alpha 1 and keep
+  their colour. Without `customColor` ChunkRay dyes brown (`A06540`); that colour and the reading
+  of alpha 1 as solid are **unproven** against the game.
+- A pumpkin on the head is its block at 10/16 size around the middle of the head (size
+  **unproven**).
+- Not drawn: items in the hands, armor trims, the shine of enchanted items, heads on a stand.
 
 ## Old and new worlds
 

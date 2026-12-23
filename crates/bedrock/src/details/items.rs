@@ -193,7 +193,7 @@ fn main_face(model: &Model) -> Option<ModelFace> {
 }
 
 /// Every face of a model as a quad; liquids have none.
-fn quads(model: &Model) -> Vec<Part> {
+pub(super) fn quads(model: &Model) -> Vec<Part> {
     let mut out = Vec::new();
     for part in &model.parts {
         match &part.shape {

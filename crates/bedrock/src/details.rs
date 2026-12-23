@@ -1,12 +1,15 @@
 //! What single cells of a 3D scene show beyond their block state (the colour of a bed, the text
-//! of a sign, a banner, the items in a frame or on a shelf, double chests), and the step that
-//! puts such parts into the scene.
+//! of a sign, a banner, the items in a frame or on a shelf, double chests, armor stands), and the
+//! step that puts such parts into the scene.
 
 mod banner;
 mod chest;
+mod geometry;
 mod items;
+mod stand;
 
 pub use items::{ItemPicture, item_picture};
+pub use stand::armor_stands;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -69,7 +72,8 @@ pub struct Details {
     pub list: Vec<Detail>,
     /// The generated images by the key their faces name; equal images are stored once.
     pub images: BTreeMap<String, RgbaImage>,
-    /// Items of frames and shelves left out for want of a picture, by name.
+    /// What was left out: items of frames and shelves for want of a picture (by name), and what
+    /// of armor stands is not drawn.
     pub missing: BTreeMap<String, usize>,
     keys: HashMap<ImageContent, String>,
 }
