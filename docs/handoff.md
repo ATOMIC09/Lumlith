@@ -2,7 +2,7 @@
 
 Read this first in a new session. The rules are in [CLAUDE.md](../CLAUDE.md); they apply to every session.
 
-## State (2026-12-23, second trial done: the user's new remarks are the list G1 to G6, waiting for the go)
+## State (2026-12-23, second trial done: the user's new remarks are the list G1 to G6, agreed; G1 is being built)
 
 - The plan is agreed (decisions 12 to 19): `docs/plan.md` (milestones M0 to M7) and `docs/architecture.md` (crates, data flow, conventions).
 - M0 T1 done: Cargo workspace, `deny.toml`, crate `world` (types, `WorldSource`, `SyntheticWorld` for `synthetic:demo`; 12 tests). Decisions 22 to 25.
@@ -125,7 +125,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**G1 to G6 of `plan.md`, waiting for the user's go.** Also open: may the pink blocks (G5) be built without screenshots (decision 101 waits for them)?
+**G1 to G6 of `plan.md` (decision 195).** The user gave the go for G1; stop after each task until they say that the usage limit has reset, then all that is left runs at once. Pink blocks (G5) are built without screenshots.
 
 **The user's second remarks (2026-12-23), with the causes found in the code and in the block lists of the test copies. Nothing is built yet.**
 

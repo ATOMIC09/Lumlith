@@ -60,8 +60,8 @@ Everything but drawing and moving the box on the map works without a pointer.
 
 - Tab and Shift+Tab go through the controls in reading order: top bar, side column, status bar. The focused control has a line of 2 points in the accent colour, 2 points outside its shape; a click does not show it.
 - Enter and Space press the focused button. Left and right change a segment, a tab or the time of day (5 minutes, with Shift an hour); up and down change a height or a number by 1 (with Shift by 10).
-- In the preview W and S fly along the view, A and D sideways, Space and Shift straight up and down, Ctrl makes it 5 times faster; with a focused button Space presses it.
-- P saves the picture. Home goes back to the place a tab opened with; Q and E turn the isometric view. The wheel over the height scale moves a line by one block, with Shift by 10.
+- In the preview W and S fly along the view, A and D sideways, E and Q (or Space and Shift) straight up and down, Ctrl makes it 5 times faster; with a focused button Space presses it.
+- P saves the picture. Home goes back to the place a tab opened with; in the isometric view Q and E turn it. The wheel over the height scale moves a line by one block, with Shift by 10.
 - Escape first takes the focus away, then goes back one screen. The close question keeps the focus until it is answered.
 
 ## Screens, and the reason for each part
@@ -120,7 +120,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Part | Reason |
 | --- | --- |
 | "Loading the box" and the accent line under the top bar | Shows that and how long to wait |
-| "Drag to look, W A S D to fly, Space and Shift for up and down, Ctrl for faster", until a movement key was used once | The keys cannot be guessed |
+| "Drag to look, W A S D to fly, E and Q for up and down, Ctrl for faster", until a movement key was used once | The keys cannot be guessed |
 | "Speed: 40 blocks per second", for a moment after the wheel | Shows what the wheel did |
 | Time of day strip and clock | Sets the sun; the colours show where night starts |
 | Size, Samples | What the render needs |
