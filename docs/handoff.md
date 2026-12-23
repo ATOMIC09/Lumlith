@@ -124,11 +124,22 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**State (2026-12-23, 23:30): I1 to I5 are done, in `main`, release built (decision 218); the user has the report. J1 (lane C), K1 (lane D) and K2 (lane A) are being built (decisions 215 to 217, 219); their go is given.** M6 and M7 are accepted. When they come back: review, join, all tests, `main`, release, one report. Then J2 (filter, to be designed from what J1 leaves), J3.
+**State (2026-12-23, 23:55, before the chat is compacted).** I1 to I5 are in `main` and in the release build the user has (decision 218). M6 and M7 are accepted. The go is given for everything below, up to the release; the user publishes. Three coders work in the background and report by themselves; if they are gone, look at their branches for what is committed and hand the rest to new `coder` agents with the same prompt files (main folder, git-ignored, `out/prompts/`).
 
-Then S1 to S3 (sky, clouds, fog; decision 222; the user's wish, after J1 because of the same shaders), then L, the release v1.0.0 (decision 220). Facts for S: the game has `textures/environment/clouds.png` (256 x 256), `sun`, `moon_phases`, `end_sky`, sky colours by the time of day in `atmospherics.json` (pack `vanilla_1.21.90`) and fog distances and colours per biome in `fogs` (`vanilla_1.16.100`), all in archives.
+| Lane | Folder, branch | Task, prompt | State |
+| --- | --- | --- | --- |
+| A | `.claude/worktrees/m6t11-gui`, `j-close` | K2: closing freezes the window (decisions 219, 228), `k2.md` | running |
+| B | `.claude/worktrees/m7-pages`, `i-stands` | I6: trims, heads, held items on armor stands, `i6.md` | running |
+| C | `.claude/worktrees/agent-a1785f00e320d7b17`, `j-noise` | J1 done (`3fd7756`, decision 225); J1b (finer lamp lists, even samples) and K3 (waits that do not hold the window, decision 224), `j1b-k3.md` | running |
+| D | `.claude/worktrees/agent-a3103e66df79f6562`, `j-cut` | K1: "Hide above" zoomed out (`c40dee0`) | done and reviewed, not joined |
 
-Asked and not answered yet: which of the three icons of `out/icon/ideas3.png` (proposed: the third), and how names and addresses in the history are to be treated before the repository is public.
+What comes next, in this order:
+1. Review K2, I6, J1b and K3 as they come (diff, numbers, pictures). Join K1, K2 and I6 first, C when it is done. Then all tests, `main`, release build, one short report. I6 raises the caches to map 15 and isometric regions 12.
+2. J2, a filter for the noise that J1b leaves: designed from its numbers (guides: colour, direction and distance of what a pixel shows). J3, the lamp lists for the isometric view.
+3. S1 to S3: sky by the time of day, clouds as flat blocks with a switch, fog with a slider (decision 222), before the release. Facts: the game has `textures/environment/clouds.png` (256 x 256), `sun`, `moon_phases`, `end_sky`, sky colours by the time of day in `atmospherics.json` (pack `vanilla_1.21.90`) and fog distances and colours per biome in `fogs` (`vanilla_1.16.100`), all in archives. They touch the shaders of lane C, so after it.
+4. L, the release v1.0.0 (decision 220): icon (227, waits for the user's pick), readme with pictures of the town (buildings only; no banners and no readable signs: the town has many red banners, look at every picture in full size), licence list, zip for Windows. The history is not rewritten (226).
+
+The freeze in the preview (21:40, by itself, not at closing: decision 223) is still open. A recorder runs until about 05:45 and hears only the release build: `out/check/freeze/listen.py`; it writes `freeze-<pid>-1.txt` beside itself. Ruled out: decision 224 and "Open fault" below.
 
 Lesson of the join: caches of a lane's own `out/` hold regions of that lane's code under the same format number; move them away before `map-check` on the joined state.
 
@@ -138,16 +149,7 @@ For the user to check after the build: the hanging signs at 211, 71, 70 (ten `=`
 
 Facts found for them: the lit redstone torch's image has a ring of red pixels around the head, which the game shows as thin plates in the planes of the four sides, on repeaters too; `Lectern` has `hasBook` and `book` (9 in big-town2), `EnchantTable` has `rott`, their book has an image but no shape file; which sherd is which side is decision 213. For the user to check after the build: the pot at 177, 69, 76 (flow in front, guster behind), the shape of the books.
 
-| Lane | Folder, branch | Tasks |
-| --- | --- | --- |
-| A | `.claude/worktrees/m6t11-gui`, `j-close` | K2: closing froze the window (decision 219, prompt `out/prompts/k2.md`; the recording is `out/check/freeze/caught-close.txt`) |
-| B | `.claude/worktrees/m7-pages`, `i-stands` | I6 (prompt `out/prompts/i6.md`) |
-| C | `.claude/worktrees/agent-a1785f00e320d7b17`, `j-noise` | J1 done (`3fd7756`, decision 225); now J1b and K3 (prompt `out/prompts/j1b-k3.md`; references and `err.py` in `out/check/noise/`), then J2, J3 |
-| D | `.claude/worktrees/agent-a3103e66df79f6562`, `j-cut` | K1: done and reviewed (`c40dee0`), to be joined with K2 |
-
-J, K and L run beside I (decision 215) and are joined after it.
-
-Both raise the cache formats to map 14 and isometric regions 11. Join as below ("Review and join"). After that the state before this list:
+After that the state before this list:
 
 
 **The user tried the program a fourth time** (`target\release\chunkray-app.exe` in the main folder, built from `main`). H1 to H6 are done and in `main` (decisions 205 to 211). They went on to the next task, with the freeze below left open.
