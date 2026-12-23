@@ -78,16 +78,16 @@ const SUN_LOW_GLOW: f64 = 0.9;
 const MOON_GAIN: f32 = 1.0;
 
 /// About this many stars are on the whole sky.
-const STARS: f64 = 1400.0;
+const STARS: f64 = 900.0;
 
 /// The cells along a side of each of the six faces of the cube the stars are drawn from.
 const STAR_CELLS: u32 = 32;
 
 /// The least and most width of a star, in degrees.
-const STAR_WIDTH: (f32, f32) = (0.2, 0.45);
+const STAR_WIDTH: (f32, f32) = (0.13, 0.30);
 
 /// The least and most grey a star adds, as an sRGB value of 0 to 1.
-const STAR_GREY: (f32, f32) = (0.43, 0.5);
+const STAR_GREY: (f32, f32) = (0.35, 0.5);
 
 /// The sun's altitude where the stars begin to show, and where they show fully.
 const STAR_FADE: (f64, f64) = (-4.0, -14.0);
