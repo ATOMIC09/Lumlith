@@ -124,44 +124,29 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**Newest (2026-12-25): 1.0.0 gets two more changes before the release, so it is built and scanned once more. Nothing is pushed, nothing published; the user knows to wait.** Two coders work side by side (memory is short: together at most about 8 cargo jobs):
-
-| Part | Branch, worktree | Task | State |
-| --- | --- | --- | --- |
-| Scene and settings separated (292) | `scene-split`, `m6t11-gui` | `out/prompts/scene-split.md`, drawing `out/v1-mockups/design-17-scene-settings.png` | all 4 commits (`3093857`); diff and sheet reviewed and good, readme and `design.md` follow it; the coder's last checks and report are open |
-| String, then the tripwire hook (293) | `string`, `agent-a1785f00e320d7b17` | `out/prompts/string.md`, `hook.md`, then `string-map.md` | string `b6cfb8a` and hook `8275730` reviewed and good; the map shows no string (a strand lies between two of its pixels), so a third commit draws it one map pixel wide (`out/check/mapstring/options.png`, D): in work |
-
-Order from here:
-1. Review each: the diff, the sheets (`out/split/review.png`; `out/string/review.png`, `review-hooks.png`) against the drawing and the user's game pictures in `out/string`. Check for the split: nothing in both files, both files as approved in 292, opening a scene leaves the settings alone, a new world starts with the usual scene values, the smallest window.
-2. Join both on `main` (rebase, `merge --ff-only`). `README.md`: "Save scene keeps the box, camera and settings in a file" no longer fits, as "settings" are now the app's: say "keeps everything under Scene". `design.md` where the build differs.
-3. The full test in `m6t11-gui` on the joined state: `CARGO_BUILD_JOBS=5 bash out/check/pool.sh 4`, clippy, fmt, `cargo deny check`, all manifests with `test-string` and `test-hooks`; with the release program `out/check/final/worlds.sh <map|iso> <world>` (main folder), the night render (`out/release/try/night.json` is of the old scene form: write it anew first, the picture must stay `623ef1aa10ef`), then `out/crash/loop6.sh 480`.
-4. `LUMLITH_SOURCE=<https address> CARGO_BUILD_JOBS=8 cargo run -p xtask -- release` in the main folder (writes over `out/release/1.0.0`, which is a build in between, not to be released), then `setup-test` and `setup-test 1.0.1`; copy the two test packages over `out/join/t100.msi` and `t101.msi` in `agent-a1785f00e320d7b17` and run there `hidden.ps1 -script uninst.ps1`, once as it is and once with `-rest "-log x.log -rounds 12"`; Defender on the three files.
-5. The tag `v1.0.0` on the commit the files are built from (it is on `b17287a` now), checksums from `out/release/release-notes-template.md` into `release-notes.md`, this file. The user scans three files, tries the install, the folder choice and the removal in Windows' settings, then pushes and publishes (steps below).
-6. After clean scans: delete `out/release/old/scanned`.
-
-Asked and not answered by the user: "Portable: runs without installing. Settings and maps are saved in `%LOCALAPPDATA%\Lumlith`" for the window's line in the release notes; deleting the Inno Setup tools in `out/tools`. Idea told or to be told later: block names from the game's own language files.
-
-The state before these two changes:
-
-**State (2026-12-24, late night): version 1.0.0 is built with all of 272 to 291 and waits for the user's scan; nothing is pushed.** The tag `v1.0.0` is on `b17287a`, the commit the files are built from; later commits change only docs. The repository on GitHub is renamed to `Lumlith` and private until the release; the local remote is set. The folder on the user's computer keeps its old name, as the worktrees depend on it.
+**Newest (2026-12-25): version 1.0.0 is built with all of 272 to 294 and waits for the user's scan; nothing is pushed, nothing published.** The tag `v1.0.0` is on `bac0652`, the commit the files are built from; later commits change only docs. The repository on GitHub is renamed to `Lumlith` and private until the release; the local remote is set. The folder on the user's computer keeps its old name, as the worktrees depend on it. No coder is at work; `scene-split` and `string` are joined.
 
 | File in `out/release/1.0.0`, git-ignored | SHA-256 begins with |
 | --- | --- |
-| `lumlith-app-1.0.0-windows-x64.exe` | `e1250383` |
-| `lumlith-cli-1.0.0-windows-x64.exe` | `962d96e6` |
-| `lumlith-setup-1.0.0-windows-x64.msi`, with the tick "Open Lumlith" (289, 290) | `566ad107` |
+| `lumlith-app-1.0.0-windows-x64.exe` | `89e51ae8` |
+| `lumlith-cli-1.0.0-windows-x64.exe` | `271055aa` |
+| `lumlith-setup-1.0.0-windows-x64.msi` | `d0d98174` |
 
-**These are the only copies: no `xtask release` for 1.0.0 before they are published, it would write over them.** In `out/release/old/scanned` is the build before, whose installer was clean at 63 scanners; it does not find a game on another drive and is deleted when the new files are clean.
+**These are the only copies: no `xtask release` for 1.0.0 before they are published, it would write over them.** In `out/release/old/scanned` is an earlier build whose installer was clean at 63 scanners; delete it when the new files are clean.
 
-Checked on this state: 1,243 of 1,244 tests of 57 groups; the one, `a_render_reads_the_world_it_was_added_with`, looks at a moment that is not there on a busy computer (a row is done a moment before the queue's thread lets go of the world), its code is unchanged since 281, and it passes alone and with its group. **To do after the release: the test waits for that moment.** fmt, clippy, licences; `map-check` 2 columns off on both towns (known: x 145 z 190, x 117 z 296), `iso-check` equal; the graphics loop of 8 minutes; a night render equal to the byte; all world manifests. With the release program itself: settings stay over a new start and a new box. Installer under the test name: all cases of 288 and 12 removals in a row; Defender finds nothing. Pictures: `out/check/new-screens.png`, `out/installer/pages.png`.
+Checked on this state: 1,260 tests of 57 groups, none failed; fmt, clippy, licences; all 11 world manifests; no personal information in the new commits. With the release files: `map-check` 2 columns off on both towns (known: x 145 z 190, x 117 z 296), `iso-check` equal; the graphics loop of 8 minutes (51 runs, 478 tests, no crash); all cases of install, update and removal under the test name, then 12 removals in a row on a busy computer, nothing left behind; Defender finds nothing; Remove noise and "Save scene file too" stay after a restart, clouds do not; the map names "String" under the pointer.
+
+The night render is `9c5b8817a8cc` now (`out/release/try/night-new.json`, the scene in its new form; `render --scene ... --gpu --no-clean`). It was `623ef1aa10ef` and still is with the scene split alone. The difference is the string in the box: of 16 parts of the box, 14 are the same to the byte with the program before and after, and in the other two only string changed.
 
 Not tried: a game really installed on another drive, the system's folder window by a person, the removal by a click in Windows' settings, the installer's pages at 150% and 200%.
+
+Asked and not answered by the user: "Portable: runs without installing. Settings and maps are saved in `%LOCALAPPDATA%\Lumlith`" for the window's line in the release notes; deleting the Inno Setup tools in `out/tools`. Idea for later: block names from the game's own language files.
 
 Order from here:
 1. The user scans the three files at VirusTotal. Nothing is built again: a build made again is another file.
 2. Then the user: `git push origin main v1.0.0`; draft the release from the tag `v1.0.0`, title `Lumlith 1.0.0`, with the text of `out/release/release-notes.md` and the three files; make the repository public; publish; look at the page without being signed in (pictures, downloads, licence links) and start the program: the panel says "up to date".
 3. After the release, by [release.md](release.md) (agreed with the user): first the automated build on GitHub, started by a tag, which makes a draft release; then the application for free signing (275), then self-update and the row "What's new" for 1.1.0 (274). Later: one bar with the title bar, other systems. New parts of the window are shown as a drawing before they are built.
-4. Tidying up, with the user's yes: the worktrees and branches of 1.0.0 (`msi`, `join`, `uninstall`, `setup-6` and older), `out/tools`, the old folders `ChunkRay` in the local app data and the documents (the user's own).
+4. Tidying up, with the user's yes: the worktrees and branches of 1.0.0 (`msi`, `join`, `uninstall`, `setup-6`, `scene-split`, `string` and older), `out/tools`, the old folders `ChunkRay` in the local app data and the documents (the user's own).
 
 Tests of installers and system windows run on a desktop of their own, so that they never take the user's keyboard: `out/join/hidden.ps1` with `uninst.ps1` in the worktree `agent-a1785f00e320d7b17`.
 
