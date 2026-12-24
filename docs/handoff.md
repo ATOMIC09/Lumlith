@@ -124,15 +124,16 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**State (2026-12-24, night): version 1.0.0 is finished and tagged `v1.0.0`; the user publishes it.** All parts of 272 to 282 are in `main`, tried and accepted by the user in `out/review`. The repository on GitHub is renamed to `Lumlith` and private until the release; the local remote is set. The folder on the user's computer keeps its old name, as the worktrees depend on it.
+**State (2026-12-24, late): version 1.0.0 waits for its new installer; nothing is pushed.** All parts of 272 to 283 are in `main`, tried and accepted by the user, and fully tested. The setup made with Inno Setup was flagged by virus scanners (284, 285), so the installer becomes an `.msi` (286). The repository on GitHub is renamed to `Lumlith` and private until the release; the local remote is set. The folder on the user's computer keeps its old name, as the worktrees depend on it. **The local tag `v1.0.0` is on an older commit and has to be moved before the push.**
 
-The final test on the state that is released (283): 1,213 tests, 0 failed, 9 ignored; clippy, fmt, licences; `map-check` and `iso-check` on both towns as before; all nine manifests; the graphics tests over and over for 8 minutes.
-
-The release files are in `out/release/1.0.0` (main folder), the text with the checksums in `out/release/release-notes.md`. The window and the command line are built with `LUMLITH_INNO=... LUMLITH_SOURCE=<https address> cargo run -p xtask -- release`; the setup is the file that was scanned, made by hand with the settings of `setup.iss` (285). The tool is in `out/tools/inno-6.7.4`. A new build has other checksums: do not build into that folder again before the release is out.
+| Part | Branch, worktree | State |
+| --- | --- | --- |
+| The package, `xtask` | `msi`, `agent-a1785f00e320d7b17` | a coder works on it by `out/prompts/m2-xtask.md`; the trial is in `out/msi-trial` |
+| The question when uninstalling, `gui` | `uninstall`, `m6t11-gui` | a coder works on it by `out/prompts/m2-gui.md` |
 
 Order from here:
-1. The user, who does all of it: `git push origin main v1.0.0`; make the repository public; draft the release from the tag `v1.0.0`, title `Lumlith 1.0.0`, with that text and the three files; publish; then look at the page without being signed in (pictures, downloads, licence links) and start the program: the panel says "up to date". VirusTotal is done: window and command line clean, the setup 3 of 69, not Microsoft (285).
-2. If something has to change before that: fix, test, new files, and the tag moves to the new commit, as long as it is not pushed.
+1. Review both, join them on `main`; try installing, updating and uninstalling under the test name with the joined program; the full test again as in 283 (`out/check/pool.sh 5`, `out/check/worlds.sh`, `out/crash/loop6.sh 480` in `m6t11-gui`), licence list, release build with `LUMLITH_SOURCE=<https address>`, move the tag, checksums into `out/release/release-notes.md`.
+2. The user scans four files at VirusTotal (window, command line, installer with and without "Open Lumlith"); the clean installer with the most is released, that very file. Then the user: `git push origin main v1.0.0`; make the repository public; draft the release from the tag `v1.0.0`, title `Lumlith 1.0.0`, with the text and the three files; publish; look at the page without being signed in (pictures, downloads, licence links) and start the program: the panel says "up to date".
 3. After the release, by [release.md](release.md) (agreed with the user): first the automated build on GitHub, started by a tag, which makes a draft release; then the application for free signing (275), then self-update and the row "What's new" for 1.1.0 (274). Later: one bar with the title bar, other systems. New parts of the window are shown as a drawing before they are built.
 4. Tidying up, with the user's yes: the worktrees and branches of 1.0.0, `out/review`, the old folders `ChunkRay` in the local app data and the documents (the user's own).
 

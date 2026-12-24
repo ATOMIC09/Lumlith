@@ -158,14 +158,15 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Menu on right click: "Turn around this block", "Copy coordinates"; "Turning around 12 64 -3" while that is on | To look at one building from all sides |
 | Show whole box, once the camera was moved | The way back when lost |
 
-**Setup.** A short wizard in the system's light or dark colours; a page only where there is something to decide or to wait for.
+**Installer.** Windows draws its pages, always light; a page only where there is something to decide or to wait for. At the left a render by the user, so that one sees at once what the program makes.
 
-| Page | Reason |
+| Part | Reason |
 | --- | --- |
-| Folder, filled in; left out when an older version is installed | For another drive; an update goes where the program is |
+| Folder, filled in, or that of the installed version | For another drive; an update goes where the program is |
 | Tick "Desktop shortcut" | A program one cannot find again is not used again |
 | Progress | Shows whether to wait |
-| "Lumlith is installed" with the tick "Open Lumlith" | Says that it is over, and leads on |
-| "Remove Lumlith? Your pictures and scenes stay." | The one question of the uninstaller; caches and settings go with the program |
+| "Lumlith is installed", "You can find it in the Start menu." | Says that it is over, and leads on |
+| "Remove Lumlith? Your pictures and scenes stay.", asked by the program itself when it is removed in Windows' settings | A click there can be a mistake; says what is not lost |
+| Tick "Also delete saved maps and settings (243 MB)", on | They are of no use without the program; off for those who come back |
 
 **On every screen.** "The graphics card was reset. A running render starts again.", for 8 seconds: the window has just opened again by itself. "Renders are not finished. Close anyway?": hours of work would be lost by a click.
