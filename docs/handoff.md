@@ -124,16 +124,16 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**State (2026-12-24, 07:35): on the way to the release v1.0.0, which the user wants today if all is done.** `main` holds everything of the night, version 1.0.0 (`179f731`, `9122a53`, `d91743b`) and the readme with its pictures. The release build in the main folder is from 06:03 (before version 1.0.0); the user has it open. Nothing is pushed.
+**State (2026-12-24, 08:30): on the way to the release v1.0.0, which the user wants today if all is done.** `main` holds everything of the night, version 1.0.0 (`179f731`, `9122a53`, `d91743b`) and the readme with its pictures. The release build in the main folder is from 06:03 (before version 1.0.0); a build with U1 is in lane B (07:36), which the user was asked to try. Nothing is pushed.
 
-Two coders work in the background and report by themselves; if they are gone, look at their branches and hand the rest to a new `coder` with the same prompt:
+U1 is reviewed and joined in lane A (`a7cf807`, 256). G3 is reviewed (257), not joined yet: G4 goes on on its branch. Two coders work in the background and report by themselves; if they are gone, look at their branches and hand the rest to a new `coder` with the same prompt:
 
 | Lane | Folder, branch | Task, prompt (`out/prompts/`) | State |
 | --- | --- | --- | --- |
-| A | `.claude/worktrees/m6t11-gui`, `l-release` | the join lane; in `main` | free |
-| B | `.claude/worktrees/m7-pages`, `u-first` | U1: three faults a new user meets (255), `u1.md`; later wish: the tab `Preview` is called `3D` | running |
-| C | `.claude/worktrees/agent-a1785f00e320d7b17`, `s-sky` | - | free |
-| D | `.claude/worktrees/agent-a3103e66df79f6562`, `g-vulkan` | G3: Vulkan first, cards listed once (253); it must make the old code crash first (`out/crash/run.py` in lane A starts a program with Windows' own crash handling, `dump.py` reads the crash file) | running |
+| A | `.claude/worktrees/m6t11-gui`, `l-release` | the join lane; holds U1 | free |
+| B | `.claude/worktrees/m7-pages`, `u-first` | the build of U1 for the user; leave it until they have looked | free |
+| C | `.claude/worktrees/agent-a1785f00e320d7b17`, `z-closer` (from lane A) | Z1: two closer zoom levels (259), `z1.md`; it must not hold up the release | running |
+| D | `.claude/worktrees/agent-a3103e66df79f6562`, `g-vulkan` | G4: Vulkan only, a page that says so (258), `g4.md` | running |
 
 **Then, in this order:**
 1. Review both (diff, numbers, every picture in full size), join them in lane A, all tests (`bash out/check/pool.sh 5`), clippy, fmt, `cargo deny check`, `map-check` and `iso-check` on both towns, all manifests; the graphics tests repeatedly with `out/crash/loop5.sh 480` (before G3: 1 crash in 56 programs). No release with an unexplained crash.
