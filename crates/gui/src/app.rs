@@ -230,7 +230,8 @@ impl App {
             items: begin.items,
             pictures: Pictures::default(),
             scanner,
-            wall: WallView::default(),
+            // Only Windows has folders of the game to look in.
+            wall: WallView::new(cfg!(windows) && lasting.folders.worlds_dir.is_none()),
             about,
             screen: Screen::Wall,
             map: None,

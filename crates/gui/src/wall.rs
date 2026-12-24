@@ -35,9 +35,20 @@ pub struct WallView {
     focus: Option<usize>,
     /// The marked tile that has been scrolled into view.
     revealed: Option<Tile>,
+    /// The worlds were looked for in the game's own folders.
+    game_folders: bool,
 }
 
 impl WallView {
+    /// A wall of worlds looked for in the game's own folders or, if not `game_folders`, in
+    /// one that was given.
+    pub fn new(game_folders: bool) -> WallView {
+        WallView {
+            game_folders,
+            ..WallView::default()
+        }
+    }
+
     /// Moves the focus by the arrows and the page by the wheel; returns the world to open.
     /// While `busy`, only the page moves. While `covered` by the panel over the wall, only
     /// Enter and Space count. Tab is not read here: see [`WallView::set_focus`].
@@ -278,10 +289,8 @@ impl WallView {
                 _ => {
                     let text = if here {
                         "Opening"
-                    } else if items.is_empty() {
-                        "No worlds found. Drop a world folder or scene file here"
                     } else {
-                        "Drop a world folder or scene file here"
+                        drop_text(items.len(), self.game_folders)
                     };
                     drop_tile(painter, drop, text, theme::QUIET);
                     drawn.push(text.to_string());
@@ -297,6 +306,17 @@ impl WallView {
             ctx.request_repaint();
         }
         changing
+    }
+}
+
+/// What the drop tile asks for; without any world it also says where they were looked for.
+fn drop_text(worlds: usize, game_folders: bool) -> &'static str {
+    match (worlds, game_folders) {
+        (0, true) => {
+            "No worlds found in Minecraft's folders. Drop a world folder or scene file here"
+        }
+        (0, false) => "No worlds found. Drop a world folder or scene file here",
+        _ => "Drop a world folder or scene file here",
     }
 }
 
@@ -510,6 +530,14 @@ pub fn dashed(painter: &Painter, rect: Rect, stroke: Stroke) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_empty_wall_says_where_worlds_were_looked_for() {
+        assert!(drop_text(0, true).starts_with("No worlds found in Minecraft's folders. "));
+        assert!(drop_text(0, false).starts_with("No worlds found. "));
+        assert_eq!(drop_text(2, true), drop_text(2, false));
+        assert!(drop_text(2, true).starts_with("Drop "));
+    }
 
     #[test]
     fn arrows_move_the_focus() {
