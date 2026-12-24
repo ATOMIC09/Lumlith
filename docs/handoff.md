@@ -124,7 +124,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**Newest (2026-12-25): one more change before the release, so 1.0.0 is built and scanned once more.** Scene and settings are separated (292): a coder works on the branch `scene-split`, worktree `m6t11-gui`, by `out/prompts/scene-split.md`. Then: review, join, full test, installer tests, `xtask release`, tag, checksums from `out/release/release-notes-template.md`, three scans. The files in `out/release/1.0.0` are the build before, not to be released. The state before that:
+**Newest (2026-12-25): one more change before the release, so 1.0.0 is built and scanned once more.** Scene and settings are separated (292): a coder works on the branch `scene-split`, worktree `m6t11-gui`, by `out/prompts/scene-split.md`. A second coder draws string and the tripwire hook as measured (293): branch `string`, worktree `agent-a1785f00e320d7b17`, `out/prompts/string.md` and `hook.md`; measuring scripts in `out/check/wire`. Then: review, join, full test, installer tests, `xtask release`, tag, checksums from `out/release/release-notes-template.md`, three scans. The files in `out/release/1.0.0` are the build before, not to be released. The state before that:
 
 **State (2026-12-24, late night): version 1.0.0 is built with all of 272 to 291 and waits for the user's scan; nothing is pushed.** The tag `v1.0.0` is on `b17287a`, the commit the files are built from; later commits change only docs. The repository on GitHub is renamed to `Lumlith` and private until the release; the local remote is set. The folder on the user's computer keeps its old name, as the worktrees depend on it.
 
