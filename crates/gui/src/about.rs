@@ -1,6 +1,6 @@
 //! The top bar of the first screen: the program's name and the panel under it with the version,
-//! the source, the licences and the map cache, and "Open scene" at the right end. Also the keys
-//! and clicks of that screen, which the panel and the wall share.
+//! the source, the licences, the look for updates and the map cache, and "Open scene" at the
+//! right end. Also the keys and clicks of that screen, which the panel and the wall share.
 
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -15,19 +15,23 @@ use eframe::egui::{
 
 use crate::focus::{self, Keys, Region};
 use crate::fonts::{regular, semibold};
+use crate::newer::{CURRENT as VERSION, Newer, State, Version};
 use crate::open_file::{open_address, open_file};
+use crate::saving::Saving;
 use crate::scan::Item;
 use crate::wall::WallView;
-use crate::{icon, pixels, text, theme};
+use crate::{icon, pixels, switch, text, theme};
 
 /// The source's address, set by the build script; empty or unset when there is none.
 const SOURCE: Option<&str> = option_env!("LUMLITH_SOURCE_ADDRESS");
-/// The program's version.
-const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Said under the button that deletes the map cache.
 const FREE_HINT: &str = "Each map is drawn again when you next open its world";
 /// Said under the folder button.
 const FOLDER_HINT: &str = "Open folder";
+/// The label after the name while a newer version is known.
+const NEW_VERSION: &str = "New version";
+/// What the switch for the look at start says.
+const UPDATES: &str = "Look for updates at start";
 
 /// The panel's width.
 const WIDTH: f32 = 348.0;
@@ -51,6 +55,11 @@ enum Cache {
 enum Outside {
     Address(String),
     CacheFolder,
+}
+
+/// The source's address the program was built with, if there is one.
+pub fn source() -> Option<&'static str> {
+    SOURCE.filter(|s| !s.is_empty())
 }
 
 /// What the first screen's input asks for.
@@ -149,7 +158,7 @@ impl About {
             open: false,
             root,
             scripted,
-            source: SOURCE.filter(|s| !s.is_empty()),
+            source: source(),
             cache: Cache::Unknown,
             reply: None,
             clearing: false,
@@ -332,33 +341,43 @@ impl About {
     }
 
     /// Draws the name and "Open scene" in `bar` and, while it is open, the panel over what is
-    /// under the bar; notes the texts in `drawn`. True when "Open scene" was pressed, which it
+    /// under the bar; notes the texts in `drawn`. `saving` keeps the panel's switch and `newer`
+    /// is what is known of the newest release. True when "Open scene" was pressed, which it
     /// cannot be while a world opens (`busy`).
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
         bar: Rect,
         busy: bool,
+        saving: &mut Saving,
+        newer: &mut Newer,
         drawn: &mut Vec<String>,
     ) -> bool {
         self.poll();
-        self.name_button(ui, bar, drawn);
+        let state = newer.state();
+        self.name_button(ui, bar, matches!(state, State::Newer(_)), drawn);
         let pressed = scene_button(ui, bar, busy, drawn);
         if pressed {
             self.close();
         }
         if self.open {
-            self.panel_ui(ui, bar, drawn);
+            self.panel_ui(ui, bar, state, saving, newer, drawn);
         }
         pressed
     }
 
-    fn name_button(&mut self, ui: &mut egui::Ui, bar: Rect, drawn: &mut Vec<String>) {
+    /// The icon, the name, the label of a newer version and the arrow, all one button.
+    fn name_button(&mut self, ui: &mut egui::Ui, bar: Rect, newer: bool, drawn: &mut Vec<String>) {
         let ctx = ui.ctx().clone();
         let word = ui
             .painter()
             .layout_no_wrap("Lumlith".to_string(), semibold(15.0), theme::TEXT);
-        let width = word.size().x.ceil() + 70.0;
+        let label = newer.then(|| {
+            ui.painter()
+                .layout_no_wrap(NEW_VERSION.to_string(), semibold(12.0), theme::DARK)
+        });
+        let label_width = label.as_ref().map(|l| l.size().x.ceil() + 14.0);
+        let width = word.size().x.ceil() + 70.0 + label_width.map_or(0.0, |w| w + 10.0);
         let rect = Rect::from_min_size(bar.min + vec2(8.0, 6.0), vec2(width, 36.0));
         let rect = pixels::rect(ctx.pixels_per_point(), rect);
         self.name = rect;
@@ -386,18 +405,48 @@ impl About {
         self.icon(painter, rect.min + vec2(6.0, 6.0), 24.0);
         let at = pos2(rect.left() + 40.0, rect.center().y);
         let word = text::galley(painter, at, Align::Min, word, theme::TEXT);
-        let corner = pos2(word.right() + 10.0, rect.center().y - 3.0);
+        drawn.push("Lumlith".to_string());
+        let mut end = word.right();
+        if let Some((label, width)) = label.zip(label_width) {
+            let min = pos2(end + 10.0, rect.center().y - 10.0);
+            let plate = Rect::from_min_size(min, vec2(width, 20.0));
+            let plate = pixels::rect(ctx.pixels_per_point(), plate);
+            painter.rect_filled(plate, 3.0, theme::ACCENT);
+            text::galley(painter, plate.center(), Align::Center, label, theme::DARK);
+            drawn.push(NEW_VERSION.to_string());
+            end = plate.right();
+        }
+        let corner = pos2(end + 10.0, rect.center().y - 3.0);
         let down = [(1.0, 1.0), (5.0, 5.0), (9.0, 1.0)];
         strokes(painter, corner, &down, 1.6, theme::QUIET, false);
-        drawn.push("Lumlith".to_string());
     }
 
-    fn panel_ui(&mut self, ui: &mut egui::Ui, bar: Rect, drawn: &mut Vec<String>) {
+    fn panel_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        bar: Rect,
+        state: State,
+        saving: &mut Saving,
+        newer: &mut Newer,
+        drawn: &mut Vec<String>,
+    ) {
         let ctx = ui.ctx().clone();
         let ppp = ctx.pixels_per_point();
+        // Without an address there are no links, and no release to look for.
         let links = self.source.map_or(0, |_| 3);
-        // Border, padding, head, links, line, cache row.
-        let height = 2.0 + 2.0 * PADDING + 68.0 + links as f32 * ROW + 17.0 + ROW;
+        let switches = self.source.map_or(0, |_| 1);
+        let release = match state {
+            State::Newer(version) => self.source.map(|source| (version, source)),
+            State::Unknown | State::UpToDate => None,
+        };
+        // Border, padding, head, newer release, links, line, switch, cache row.
+        let height = 2.0
+            + 2.0 * PADDING
+            + 68.0
+            + release.map_or(0.0, |_| ROW + 8.0)
+            + (links + switches) as f32 * ROW
+            + 17.0
+            + ROW;
         let min = pos2(bar.left() + 8.0, bar.bottom() + 6.0);
         let panel = pixels::rect(ppp, Rect::from_min_size(min, vec2(WIDTH, height)));
         self.panel = panel;
@@ -410,7 +459,10 @@ impl About {
         let mut top = panel.top() + 1.0 + PADDING;
 
         self.icon(&painter, pos2(left + INSET, top + INSET), 44.0);
-        let version = format!("Version {VERSION}");
+        let version = match state {
+            State::UpToDate => format!("Version {VERSION}, up to date"),
+            State::Unknown | State::Newer(_) => format!("Version {VERSION}"),
+        };
         let column = left + INSET + 44.0 + 14.0;
         let mut put = |y, word: &str, font, colour| {
             text::line(&painter, pos2(column, y), Align::Min, word, font, colour);
@@ -419,6 +471,12 @@ impl About {
         put(top + 22.0, "Lumlith", semibold(18.0), theme::TEXT);
         put(top + 44.0, &version, regular(14.0), theme::QUIET);
         top += 68.0;
+
+        if let Some((version, source)) = release {
+            let row = Rect::from_min_max(pos2(left, top), pos2(right, top + ROW));
+            top += ROW + 8.0;
+            self.release_row(ui, row, version, source, drawn);
+        }
 
         if let Some(source) = self.source {
             let file = |name: &str| format!("{source}/blob/v{VERSION}/{name}");
@@ -436,17 +494,7 @@ impl About {
                 }
                 let y = row.center().y;
                 word(&painter, row.left() + INSET, y, Align::Min, label, drawn);
-                let arrow = pos2(row.right() - INSET - 11.0, y - 5.5);
-                strokes(
-                    &painter,
-                    arrow,
-                    &[(3.0, 1.0), (10.0, 1.0), (10.0, 8.0)],
-                    1.4,
-                    theme::QUIET,
-                    false,
-                );
-                let across = [(10.0, 1.0), (1.0, 10.0)];
-                strokes(&painter, arrow, &across, 1.4, theme::QUIET, false);
+                let arrow = outward(&painter, row, theme::QUIET);
                 if !says.is_empty() {
                     let at = pos2(arrow.x - 8.0, y);
                     text::line(&painter, at, Align::Max, says, regular(14.0), theme::QUIET);
@@ -459,8 +507,47 @@ impl About {
         let under = pos2(left + INSET, pixels::edge(ppp, top + 8.0));
         painter.rect_filled(Rect::from_min_size(under, part), 0.0, theme::LINE);
         top += 17.0;
+        if self.source.is_some() {
+            let row = Rect::from_min_size(
+                pos2(left + INSET, top + (ROW - switch::HEIGHT) / 2.0),
+                vec2(right - left - 2.0 * INSET, switch::HEIGHT),
+            );
+            top += ROW;
+            let mut on = saving.updates();
+            if switch::ui(ui, row, UPDATES, &mut on, Region::Bar, drawn) {
+                saving.set_updates(on);
+                // Off takes the label and the row away at once; on asks at the next start.
+                if !on {
+                    newer.forget();
+                }
+            }
+        }
         let row = Rect::from_min_max(pos2(left, top), pos2(right, top + ROW));
         self.cache_row(ui, row, drawn);
+    }
+
+    /// The row of the newer release, which leads to the page of the latest one.
+    fn release_row(
+        &self,
+        ui: &mut egui::Ui,
+        row: Rect,
+        version: Version,
+        source: &str,
+        drawn: &mut Vec<String>,
+    ) {
+        ui.painter().rect_filled(row, 3.0, theme::ACCENT);
+        let response = control(ui, row, "release", theme::ACCENT_UNDER);
+        // The address is our own: nothing of the answer is opened.
+        if response.clicked() {
+            self.go(&Outside::Address(format!("{source}/releases/latest")));
+        }
+        let [major, minor, patch] = version;
+        let says = format!("Version {major}.{minor}.{patch} is available");
+        let at = pos2(row.left() + INSET, row.center().y);
+        let painter = ui.painter();
+        text::line(painter, at, Align::Min, &says, semibold(14.0), theme::DARK);
+        drawn.push(says);
+        outward(painter, row, theme::DARK);
     }
 
     /// The row of the map cache: the folder button, then the button that frees the space.
@@ -556,6 +643,16 @@ impl About {
             drawn.push(says.to_string());
         }
     }
+}
+
+/// The arrow of a row that leads out of the window, at its right end; returns its corner.
+fn outward(painter: &Painter, row: Rect, colour: Color32) -> Pos2 {
+    let arrow = pos2(row.right() - INSET - 11.0, row.center().y - 5.5);
+    let head = [(3.0, 1.0), (10.0, 1.0), (10.0, 8.0)];
+    strokes(painter, arrow, &head, 1.4, colour, false);
+    let across = [(10.0, 1.0), (1.0, 10.0)];
+    strokes(painter, arrow, &across, 1.4, colour, false);
+    arrow
 }
 
 /// "Open scene" at the right end of the bar, faded and dead while a world opens; true when

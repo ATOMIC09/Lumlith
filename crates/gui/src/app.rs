@@ -16,7 +16,7 @@ use project::Folders;
 use carry::Old;
 pub use carry::{Carried, Geometry, Slot};
 
-use crate::about::About;
+use crate::about::{self, About};
 use crate::areas::Areas;
 use crate::card::Card;
 use crate::changed::Changed;
@@ -27,6 +27,7 @@ use crate::light::Light;
 use crate::look_hold;
 use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
+use crate::newer::{self, Newer};
 use crate::opened::{bar_rooms, held_folders, top_bar, world_name, world_screen};
 use crate::opening::{self, ONE_AT_A_TIME, Opener, Screen, Tile, World};
 use crate::pictures::Pictures;
@@ -50,6 +51,8 @@ pub struct Begin {
     pub folders: Folders,
     /// Where files are saved, and whether a render writes its scene file.
     pub saving: Saving,
+    /// What is known of the newest release.
+    pub newer: Newer,
     /// The worlds read before the window opened.
     pub items: Vec<Item>,
     /// A world to open at once.
@@ -93,6 +96,8 @@ pub struct App {
     render: RenderState,
     gpu: gpu::Gpu,
     saving: Saving,
+    /// What is known of the newest release.
+    newer: Newer,
     /// The scene files being opened.
     scenes: Scenes,
     /// How the worlds closed in this run were left.
@@ -184,6 +189,13 @@ impl App {
         }
         let mut scanner = Scanner::new(begin.folders.clone(), cc.egui_ctx.clone());
         scanner.check(&begin.items);
+        // In the background: nothing here waits for the answer.
+        let mut newer = begin.newer;
+        if newer::asks(old.is_none(), begin.scripted, begin.saving.updates())
+            && let Some(source) = about::source()
+        {
+            newer = Newer::ask(source, cc.egui_ctx.clone());
+        }
         let mut old = old;
         // What was read and opened before stays.
         let (opener, packs) = old.as_ref().map_or_else(
@@ -213,6 +225,7 @@ impl App {
             gpu,
             scenes: Scenes::new(begin.saving.ask_beside()),
             saving: begin.saving,
+            newer,
             kept: HashMap::new(),
             items: begin.items,
             pictures: Pictures::default(),
@@ -570,7 +583,8 @@ impl App {
             &mut self.drawn,
         );
         let busy = self.screen.is_opening();
-        if self.about.ui(ui, bar, busy, &mut self.drawn) {
+        let (saving, newer) = (&mut self.saving, &mut self.newer);
+        if self.about.ui(ui, bar, busy, saving, newer, &mut self.drawn) {
             self.scenes.want_file();
         }
         let held: Vec<PathBuf> = ui.input(|i| {

@@ -14,6 +14,8 @@ pub const TEXT: Color32 = Color32::from_rgb(0xEC, 0xEE, 0xF0);
 pub const QUIET: Color32 = Color32::from_rgb(0xAA, 0xB1, 0xBA);
 /// Accent.
 pub const ACCENT: Color32 = Color32::from_rgb(0xF5, 0xC5, 0x42);
+/// A button of the accent's colour under the pointer.
+pub const ACCENT_UNDER: Color32 = Color32::from_rgb(0xFF, 0xD3, 0x5C);
 
 /// The top bar.
 pub const BAR: Color32 = Color32::from_rgb(0x23, 0x26, 0x29);

@@ -26,6 +26,7 @@ usage: lumlith-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--pack
                         drop <path>, focus, expect <text>, mark <label>, visible,
                         hold <key>|Shift <frames>, samples <n> (of the preview);
                         pick <path>|cancel (answers the next question for a folder or file);
+                        newest <tag> (the newest release, which a script never asks for);
                         several paths are split by |; # starts a comment";
 
 /// What the command line asks for.

@@ -20,6 +20,9 @@ map = { path = "../map" }
 project = { path = "../project" }
 # The system's window for choosing a folder; on Linux through the portal, without GTK.
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"] }
+serde_json = "1"
+# Asks for the newest release, over the system's own TLS.
+ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default"] }
 world = { path = "../world" }
 
 [build-dependencies]

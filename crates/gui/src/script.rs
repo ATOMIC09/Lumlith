@@ -194,6 +194,8 @@ pub enum Step {
     Drop(Vec<PathBuf>),
     /// Answers the next question for a folder or a file; `None` cancels it.
     Pick(Option<PathBuf>),
+    /// Answers the look for a newer version with this tag; a script run asks nobody.
+    Newest(String),
     /// Gives the window the focus back.
     Focus,
     /// Asks the window to close, as its close button does.
@@ -309,6 +311,7 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "drop" => paths(rest).map(Step::Drop),
         "pick" if rest == "cancel" => Some(Step::Pick(None)),
         "pick" if !rest.is_empty() => Some(Step::Pick(Some(PathBuf::from(rest)))),
+        "newest" if !rest.is_empty() => Some(Step::Newest(rest.to_string())),
         "focus" if rest.is_empty() => Some(Step::Focus),
         "close" if rest.is_empty() => Some(Step::Close),
         "visible" if rest.is_empty() => Some(Step::Visible),
@@ -560,6 +563,7 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         | Step::Fault(_)
         | Step::Close
         | Step::Pick(_)
+        | Step::Newest(_)
         // Needs the place of the press, which the runner holds.
         | Step::Release
         | Step::Visible => VecDeque::new(),
@@ -582,6 +586,8 @@ pub struct Script {
     path_tracing: Option<bool>,
     /// What a step answers the next question for a folder with.
     pick: Option<Option<PathBuf>>,
+    /// The tag a step answers the look for a newer version with.
+    newest: Option<String>,
     /// The isometric view's sun turn, once a step has set it.
     sun_turn: Option<u16>,
     /// The pixels per point of the run.
@@ -630,6 +636,7 @@ impl Script {
             samples: None,
             path_tracing: None,
             pick: None,
+            newest: None,
             sun_turn: None,
             scale: 1.0,
             shown: 0,
@@ -657,6 +664,11 @@ impl Script {
     /// The answer a step has set for the next question for a folder, taken once.
     pub fn take_pick(&mut self) -> Option<Option<PathBuf>> {
         self.pick.take()
+    }
+
+    /// The tag a step has set as the newest release, taken once.
+    pub fn take_newest(&mut self) -> Option<String> {
+        self.newest.take()
     }
 
     /// Makes ready to go on in a new window; the step in hand starts again.
@@ -880,6 +892,10 @@ impl Script {
             }
             Step::Pick(answer) => {
                 self.pick = Some(answer.clone());
+                Ok(true)
+            }
+            Step::Newest(tag) => {
+                self.newest = Some(tag.clone());
                 Ok(true)
             }
             Step::PathTrace(on) => {

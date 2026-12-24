@@ -1,5 +1,5 @@
-//! Where files are saved and whether a render writes its scene file, remembered from one start
-//! to the next.
+//! Where files are saved, whether a render writes its scene file and whether the window looks
+//! for a newer version, remembered from one start to the next.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -53,6 +53,17 @@ impl Saving {
     /// Turns the scene file of renders on or off.
     pub fn set_scene_file(&mut self, on: bool) {
         self.kept.scene_file = Some(on);
+        self.store();
+    }
+
+    /// Whether the window looks for a newer version when it starts; on at first.
+    pub fn updates(&self) -> bool {
+        self.kept.updates.unwrap_or(true)
+    }
+
+    /// Turns the look for a newer version on or off.
+    pub fn set_updates(&mut self, on: bool) {
+        self.kept.updates = Some(on);
         self.store();
     }
 
@@ -130,6 +141,12 @@ mod tests {
         let next = new(None);
         assert_eq!(next.folder(), Some(dir.join("chosen").as_path()));
         assert!(next.scene_file());
+
+        // The look for updates is on until turned off.
+        let mut saving = new(None);
+        assert!(saving.updates());
+        saving.set_updates(false);
+        assert!(!new(None).updates());
 
         // Without a file nothing is read or kept.
         let mut saving = Saving::new(None, path("usual"), None, true);

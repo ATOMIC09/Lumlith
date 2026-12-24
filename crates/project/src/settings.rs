@@ -16,6 +16,8 @@ pub struct Settings {
     pub folder: Option<PathBuf>,
     /// Whether a render writes its scene file too.
     pub scene_file: Option<bool>,
+    /// Whether the window looks for a newer version when it starts.
+    pub updates: Option<bool>,
 }
 
 /// The file as it is written; fields it does not know are passed over.
@@ -26,6 +28,8 @@ struct Stored {
     folder: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scene_file: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    updates: Option<bool>,
 }
 
 impl Settings {
@@ -38,6 +42,7 @@ impl Settings {
         stored.map_or_else(Settings::default, |stored| Settings {
             folder: stored.folder.filter(|f| !f.as_os_str().is_empty()),
             scene_file: stored.scene_file,
+            updates: stored.updates,
         })
     }
 
@@ -48,6 +53,7 @@ impl Settings {
             // A path that is no text cannot be written; it is then not remembered.
             folder: self.folder.clone().filter(|f| f.to_str().is_some()),
             scene_file: self.scene_file,
+            updates: self.updates,
         };
         let text = serde_json::to_vec_pretty(&stored)?;
         if let Some(folder) = file.parent() {
@@ -114,11 +120,13 @@ mod tests {
             Settings {
                 folder: Some(temp.0.join("renders")),
                 scene_file: Some(true),
+                updates: Some(false),
             },
             // The second write replaces the first.
             Settings {
                 folder: None,
                 scene_file: Some(false),
+                updates: None,
             },
             Settings::default(),
         ] {

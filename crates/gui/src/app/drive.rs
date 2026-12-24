@@ -72,6 +72,12 @@ impl App {
         if let Some(answer) = script.take_pick() {
             self.saving.answer_next(answer);
         }
+        // As in a run by a person, nothing is learnt with the look for updates off.
+        if let Some(tag) = script.take_newest()
+            && self.saving.updates()
+        {
+            self.newer.answer(&tag);
+        }
         if let Some(on) = script.take_path_tracing() {
             switch::set_path_tracing(ctx, on);
         }

@@ -15,6 +15,8 @@ struct Window {
     keys: Keys,
     wall: WallView,
     about: About,
+    saving: Saving,
+    newer: Newer,
     items: Vec<Item>,
     had_focus: bool,
     asked: Asked,
@@ -50,6 +52,8 @@ impl Window {
             keys: Keys::default(),
             wall: WallView::default(),
             about,
+            saving: Saving::default(),
+            newer: Newer::default(),
             items: vec![item("one"), item("two")],
             had_focus: false,
             asked: Asked::default(),
@@ -83,7 +87,9 @@ impl Window {
                 self.had_focus,
             );
             self.drawn.clear();
-            self.scene |= self.about.ui(ui, bar, self.busy, &mut self.drawn);
+            let (saving, newer) = (&mut self.saving, &mut self.newer);
+            let drawn = &mut self.drawn;
+            self.scene |= self.about.ui(ui, bar, self.busy, saving, newer, drawn);
             self.keys.finish(&ctx, false);
         });
         // Nothing is painted, so the font textures are not wanted.
@@ -134,6 +140,12 @@ impl Window {
         }
     }
 
+    /// Where the switch is: in the row above the map cache's.
+    fn switch(&self) -> Pos2 {
+        let panel = self.about.panel;
+        pos2(panel.right() - 40.0, panel.bottom() - 9.0 - ROW * 1.5)
+    }
+
     fn says(&self, text: &str) -> bool {
         self.drawn.iter().any(|d| d == text)
     }
@@ -153,6 +165,7 @@ fn the_name_opens_the_panel_and_closes_it() {
         "Licence",
         "AGPL-3.0",
         "Library licences",
+        "Look for updates at start",
         "Map cache",
         "Empty",
     ] {
@@ -170,6 +183,7 @@ fn without_an_address_there_are_no_links() {
     window.opened();
     assert!(window.says("Map cache") && !window.says("Source code"));
     assert!(!window.says("Licence") && !window.says("Library licences"));
+    assert!(!window.says(UPDATES));
 }
 
 #[test]
@@ -234,6 +248,7 @@ fn tab_goes_from_the_name_to_the_worlds_and_through_the_open_panel() {
         id("Source code"),
         id("Licence"),
         id("Library licences"),
+        Id::unique(("switch", UPDATES)),
         id("folder"),
         name_id(),
     ];
@@ -260,8 +275,8 @@ fn free_up_deletes_and_says_empty() {
     let mut window = Window::new(Some(dir.clone()));
     window.opened();
     assert!(window.says("Free up 3 MB"));
-    // The keyboard: the name, "Open scene", three links, the folder and the button.
-    for _ in 0..7 {
+    // The keyboard: the name, "Open scene", three links, the switch, the folder and the button.
+    for _ in 0..8 {
         window.press(Key::Tab);
     }
     assert_eq!(window.focused(), Some(id("free")));
@@ -275,6 +290,50 @@ fn free_up_deletes_and_says_empty() {
     assert!(!Path::new(&folder).exists());
     assert_eq!(window.focused(), Some(id("folder")));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_newer_version_shows_a_label_and_a_row() {
+    let mut window = Window::new(None);
+    let narrow = window.about.name.width();
+    window.newer.answer("v99.1.0");
+    window.frame(Vec::new());
+    assert!(window.says(NEW_VERSION));
+    assert!(window.about.name.width() > narrow);
+    window.opened();
+    assert!(window.says("Version 99.1.0 is available"));
+    assert!(window.says(&format!("Version {VERSION}")));
+
+    // Its row is the first place of the panel after "Open scene".
+    window.press(Key::Tab);
+    window.press(Key::Tab);
+    if window.focused() != Some(id("release")) {
+        window.press(Key::Tab);
+    }
+    assert_eq!(window.focused(), Some(id("release")));
+
+    // The switch takes both away at once, and on again brings nothing back.
+    let switch = window.switch();
+    window.click(switch);
+    assert!(!window.saving.updates());
+    assert!(!window.says(NEW_VERSION) && !window.says("Version 99.1.0 is available"));
+    assert_eq!(window.about.name.width(), narrow);
+    let switch = window.switch();
+    window.click(switch);
+    assert!(window.saving.updates() && window.about.open);
+    assert!(!window.says(NEW_VERSION));
+}
+
+#[test]
+fn up_to_date_and_unknown() {
+    let mut window = Window::new(None);
+    window.newer.answer(&format!("v{VERSION}"));
+    window.opened();
+    assert!(window.says(&format!("Version {VERSION}, up to date")));
+    assert!(!window.says(NEW_VERSION));
+    window.newer.answer("nightly");
+    window.frame(Vec::new());
+    assert!(window.says(&format!("Version {VERSION}")));
 }
 
 #[test]

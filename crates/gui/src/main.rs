@@ -31,6 +31,7 @@ mod map_layers;
 mod map_screen;
 mod map_worker;
 mod menu;
+mod newer;
 mod no_card;
 mod number_field;
 mod open_file;
@@ -153,6 +154,7 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
     let begin = app::Begin {
         folders: options.folders.clone(),
         saving,
+        newer: newer::Newer::default(),
         items,
         world: options.world.clone(),
         fonts,
