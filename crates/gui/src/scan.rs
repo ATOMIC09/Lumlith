@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::SystemTime;
 
 use eframe::egui;
-use project::{Error, Folders, WorldEntry};
+use project::{Error, Places, WorldEntry};
 
 /// A world of the wall.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,8 +34,8 @@ pub fn items(worlds: Vec<WorldEntry>) -> Vec<Item> {
 }
 
 /// The worlds, newest first. A machine without the game has none.
-pub fn list(folders: &Folders) -> Result<Vec<Item>, Error> {
-    match folders.worlds_newest_first() {
+pub fn list(places: &Places) -> Result<Vec<Item>, Error> {
+    match places.worlds_newest_first() {
         Ok(worlds) => Ok(items(worlds)),
         Err(Error::NoWorldsFolder) => Ok(Vec::new()),
         Err(e) => Err(e),
@@ -67,14 +67,14 @@ pub struct Scanner {
 
 impl Scanner {
     /// Starts the worker; `ctx` is woken for each answer.
-    pub fn new(folders: Folders, ctx: egui::Context) -> Scanner {
+    pub fn new(places: Places, ctx: egui::Context) -> Scanner {
         let (ask, asked) = channel();
         let (send, found) = channel();
         std::thread::spawn(move || {
             while let Ok(ask) = asked.recv() {
                 let answer = match ask {
                     // A list that cannot be read leaves the wall as it is.
-                    Ask::List => match list(&folders) {
+                    Ask::List => match list(&places) {
                         Ok(mut items) => {
                             for item in &mut items {
                                 item.in_game = project::open_in_game(&item.world.path);

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::RecvTimeoutError;
 
 use map::MapLevel;
+use project::Folders;
 
 use super::*;
 

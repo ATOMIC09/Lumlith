@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Event, FontDefinitions, Key, ViewportCommand};
 use eframe::egui_wgpu::RenderState;
-use project::Folders;
+use project::Places;
 
 use carry::Old;
 pub use carry::{Carried, Geometry, Slot};
@@ -20,6 +20,7 @@ use crate::about::{self, About};
 use crate::areas::Areas;
 use crate::card::Card;
 use crate::changed::Changed;
+use crate::choose::{Change, Choose};
 use crate::close_ask::CloseAsk;
 use crate::focus::Keys;
 use crate::iso_worker::IsoWorker;
@@ -47,8 +48,8 @@ pub type Outcome = Arc<Mutex<Option<Result<(), String>>>>;
 
 /// What the window starts with.
 pub struct Begin {
-    /// Where worlds are.
-    pub folders: Folders,
+    /// Where worlds are, and the folders the user chose.
+    pub places: Places,
     /// Where files are saved, and whether a render writes its scene file.
     pub saving: Saving,
     /// What is known of the newest release.
@@ -96,6 +97,8 @@ pub struct App {
     render: RenderState,
     gpu: gpu::Gpu,
     saving: Saving,
+    /// The choosing of the game's and the worlds' folders.
+    choose: Choose,
     /// What is known of the newest release.
     newer: Newer,
     /// The scene files being opened.
@@ -187,7 +190,7 @@ impl App {
             // Whatever the screen's scale: the script's, or points equal pixels.
             cc.egui_ctx.set_pixels_per_point(script.scale());
         }
-        let mut scanner = Scanner::new(begin.folders.clone(), cc.egui_ctx.clone());
+        let mut scanner = Scanner::new(begin.places.clone(), cc.egui_ctx.clone());
         scanner.check(&begin.items);
         // In the background: nothing here waits for the answer.
         let mut newer = begin.newer;
@@ -200,22 +203,22 @@ impl App {
         // What was read and opened before stays.
         let (opener, packs) = old.as_ref().map_or_else(
             || {
-                let packs = load_packs(begin.folders.clone(), cc.egui_ctx.clone());
-                (Arc::new(Opener::new(begin.folders.clone())), packs)
+                let packs = load_packs(begin.places.clone(), cc.egui_ctx.clone());
+                (Arc::new(Opener::new(begin.places.clone())), packs)
             },
             |old| old.shared(),
         );
         let (queue, view) = old.as_mut().map(Old::take_renders).unwrap_or_default();
         let host = Host {
             opener: Arc::clone(&opener),
-            packs: Arc::clone(&packs),
+            packs: Arc::new(Mutex::new(Arc::clone(&packs))),
             ctx: cc.egui_ctx.clone(),
             card: Arc::clone(&card),
         };
         let renders = Renders::new(host, gpu.clone(), queue, view, begin.script.is_some());
-        let about = About::new(begin.folders.map_cache_root(), begin.scripted);
+        let about = About::new(begin.places.folders.map_cache_root(), begin.scripted);
         let lasting = carry::Lasting {
-            folders: begin.folders,
+            places: begin.places,
             fonts: begin.fonts,
             scripted: begin.scripted,
             outcome: Arc::clone(&begin.outcome),
@@ -224,6 +227,7 @@ impl App {
             render,
             gpu,
             scenes: Scenes::new(begin.saving.ask_beside()),
+            choose: Choose::new(lasting.places.clone(), begin.saving.ask_beside()),
             saving: begin.saving,
             newer,
             kept: HashMap::new(),
@@ -231,7 +235,7 @@ impl App {
             pictures: Pictures::default(),
             scanner,
             // Only Windows has folders of the game to look in.
-            wall: WallView::new(cfg!(windows) && lasting.folders.worlds_dir.is_none()),
+            wall: WallView::new(cfg!(windows) && lasting.places.folders.worlds_dir.is_none()),
             about,
             screen: Screen::Wall,
             map: None,
@@ -347,6 +351,31 @@ impl App {
             );
         }
         self.frames = None;
+    }
+
+    /// Acts on a folder the user chose.
+    fn chosen(&mut self, ctx: &egui::Context) {
+        match self.choose.poll(&mut self.saving) {
+            Some(Change::Game) => self.read_packs(ctx),
+            Some(Change::Worlds) => self.scanner.read_list(),
+            // As a dropped folder, which a waiting scene goes with.
+            Some(Change::World(folder)) => match self.scenes.dropped(&folder) {
+                Source::Plain(spec) => self.open(ctx, Tile::Drop, spec),
+                source => self.open_scene(ctx, source),
+            },
+            None => {}
+        }
+    }
+
+    /// Reads the packs anew; an open world shows its map with them.
+    fn read_packs(&mut self, ctx: &egui::Context) {
+        self.packs = load_packs(self.lasting.places.clone(), ctx.clone());
+        self.renders.set_packs(Arc::clone(&self.packs));
+        if self.map.is_some() {
+            self.back.tab = self.map.as_ref().map(MapScreen::tab);
+            // Its workers have the old packs; a new one is made in `take_over`.
+            self.close_map();
+        }
     }
 
     /// Takes over what the workers have read.
@@ -547,6 +576,7 @@ impl App {
                     &self.packs,
                     &mut self.renders,
                     &mut self.saving,
+                    &mut self.choose,
                     &mut self.drawn,
                 )
             });
@@ -581,12 +611,20 @@ impl App {
             &self.pictures,
             mark,
             covered,
+            &mut self.choose,
             &mut self.drawn,
         );
         let busy = self.screen.is_opening();
         let (saving, newer) = (&mut self.saving, &mut self.newer);
-        if self.about.ui(ui, bar, busy, saving, newer, &mut self.drawn) {
+        let choose = &mut self.choose;
+        if self
+            .about
+            .ui(ui, bar, busy, saving, newer, choose, &mut self.drawn)
+        {
             self.scenes.want_file();
+        }
+        if !self.about.is_open() {
+            self.choose.forget_menu();
         }
         let held: Vec<PathBuf> = ui.input(|i| {
             i.raw
@@ -782,7 +820,9 @@ impl eframe::App for App {
         }
         self.time_frame();
         self.saving.poll();
+        self.chosen(&ctx);
         self.take_over(&ctx);
+        self.choose.game_missing = matches!(self.packs.get(), Some(Err(_)));
         let world = match &self.screen {
             Screen::Opened { world, .. } => Some(&world.open),
             _ => None,
@@ -796,8 +836,11 @@ impl eframe::App for App {
             || self.scanner.busy()
             || self.screen.is_opening()
             || self.scenes.asking()
-            || self.saving.asking();
+            || self.saving.asking()
+            || self.choose.asking()
+            || (self.map.is_some() && self.packs.get().is_none());
         self.saving.open(frame, &ctx);
+        self.choose.ask(frame, &ctx);
         self.scenes.ask(frame, self.saving.scene_folder(), &ctx);
         self.menu(&ctx);
         // Whatever took the preview off the screen, or the pointer's button up.

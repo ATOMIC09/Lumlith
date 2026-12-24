@@ -9,6 +9,7 @@ use eframe::egui::{
 };
 use project::WorldEntry;
 
+use crate::choose::{self, Choose, Which};
 use crate::dates::local_date_text;
 use crate::fonts::SEMIBOLD;
 use crate::layout::{Wall, layout};
@@ -159,6 +160,7 @@ impl WallView {
 
     /// Draws the wall over the whole of `ui` and notes its texts in `drawn`; `covered` is
     /// what lies over it and hides the pointer from it. True while something is still changing.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
         ui: &mut egui::Ui,
@@ -166,6 +168,7 @@ impl WallView {
         pictures: &Pictures,
         mark: Mark<'_>,
         covered: Option<Rect>,
+        choose: &mut Choose,
         drawn: &mut Vec<String>,
     ) -> bool {
         let screen = ui.max_rect();
@@ -279,7 +282,13 @@ impl WallView {
         }
 
         let drop = pixels::rect(ppp, wall.tiles[items.len()].translate(offset));
-        if drop.intersects(screen) {
+        if items.is_empty() && marked.is_none() {
+            let painter = painter.clone();
+            frame(&painter, drop);
+            let says = none_text(self.game_folders);
+            let quiet = Some(OR_DROP);
+            choose::prompt(ui, drop, says, Which::Worlds, quiet, choose, covered, drawn);
+        } else if drop.intersects(screen) {
             let here = chosen == Some(items.len());
             match mark {
                 Mark::Failed(_, message) if here => {
@@ -287,11 +296,7 @@ impl WallView {
                     drawn.push(message.to_string());
                 }
                 _ => {
-                    let text = if here {
-                        "Opening"
-                    } else {
-                        drop_text(items.len(), self.game_folders)
-                    };
+                    let text = if here { "Opening" } else { DROP };
                     drop_tile(painter, drop, text, theme::QUIET);
                     drawn.push(text.to_string());
                 }
@@ -309,14 +314,17 @@ impl WallView {
     }
 }
 
-/// What the drop tile asks for; without any world it also says where they were looked for.
-fn drop_text(worlds: usize, game_folders: bool) -> &'static str {
-    match (worlds, game_folders) {
-        (0, true) => {
-            "No worlds found in Minecraft's folders. Drop a world folder or scene file here"
-        }
-        (0, false) => "No worlds found. Drop a world folder or scene file here",
-        _ => "Drop a world folder or scene file here",
+/// What the drop tile asks for.
+const DROP: &str = "Drop a world folder or scene file here";
+/// The same where the tile also has the button for the worlds' folder.
+const OR_DROP: &str = "or drop a world folder or scene file here";
+
+/// What the wall without any world says, with where they were looked for.
+fn none_text(game_folders: bool) -> &'static str {
+    if game_folders {
+        "No worlds found in Minecraft's folders."
+    } else {
+        "No worlds found."
     }
 }
 
@@ -495,13 +503,19 @@ fn texts(
     drawn.push(name.to_string());
 }
 
-/// A dashed line inside the edge and the text in the middle.
-fn drop_tile(painter: &Painter, rect: Rect, text: &str, colour: Color32) {
+/// The dashed line inside the drop tile's edge; returns what it goes around.
+fn frame(painter: &Painter, rect: Rect) -> Rect {
     // Half the line in, so that it covers whole pixels.
     let ppp = painter.ctx().pixels_per_point();
     let line = pixels::width(ppp, 1.0);
     let inner = pixels::rect(ppp, rect.shrink(8.0)).shrink(line / 2.0);
     dashed(painter, inner, Stroke::new(line, theme::DASHED));
+    inner
+}
+
+/// A dashed line inside the edge and the text in the middle.
+fn drop_tile(painter: &Painter, rect: Rect, text: &str, colour: Color32) {
+    let inner = frame(painter, rect);
     let galley = wrapped(
         painter,
         text,
@@ -532,11 +546,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_empty_wall_says_where_worlds_were_looked_for() {
-        assert!(drop_text(0, true).starts_with("No worlds found in Minecraft's folders. "));
-        assert!(drop_text(0, false).starts_with("No worlds found. "));
-        assert_eq!(drop_text(2, true), drop_text(2, false));
-        assert!(drop_text(2, true).starts_with("Drop "));
+    fn the_empty_wall_says_where_worlds_were_looked_for() {
+        assert_eq!(none_text(true), "No worlds found in Minecraft's folders.");
+        assert_eq!(none_text(false), "No worlds found.");
     }
 
     #[test]

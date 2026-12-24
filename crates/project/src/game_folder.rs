@@ -2,15 +2,18 @@
 
 use std::path::PathBuf;
 
-/// The packs folder to open: the given one, else one of the game Windows knows, else `old`.
+/// The packs folder to open: the given one, else the one the user chose, else one of the game
+/// Windows knows, else `old`.
 ///
-/// Windows is asked (`game`) only when no folder is given.
+/// Windows is asked (`game`) only when no folder is given or chosen.
 pub(crate) fn packs_dir(
     given: Option<&PathBuf>,
+    chosen: impl FnOnce() -> Option<PathBuf>,
     game: impl FnOnce() -> Vec<PathBuf>,
     old: impl FnOnce() -> Option<PathBuf>,
 ) -> Option<PathBuf> {
-    given.cloned().or_else(|| with_packs(game())).or_else(old)
+    let chosen = || given.cloned().or_else(chosen);
+    chosen().or_else(|| with_packs(game())).or_else(old)
 }
 
 /// The resource packs folder of the first game folder that has one.
@@ -38,6 +41,11 @@ fn plain(path: PathBuf) -> PathBuf {
 /// The folders of the game installed for this user; empty if Windows cannot say.
 #[cfg(windows)]
 pub(crate) fn game_folders() -> Vec<PathBuf> {
+    // Test builds only: as on a computer where Windows knows no game. Not in a release.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("LUMLITH_TEST_NO_GAME").is_some() {
+        return Vec::new();
+    }
     windows::family_folders("Microsoft.MinecraftUWP_8wekyb3d8bbwe")
 }
 
@@ -204,17 +212,21 @@ mod tests {
     }
 
     #[test]
-    fn the_given_folder_then_the_game_then_the_old_one() {
+    fn the_given_folder_then_the_chosen_then_the_game_then_the_old_one() {
         let dir = temp("order");
         let packs = game_at(&dir.join("game"));
         let old = || Some(PathBuf::from("old"));
         let given = PathBuf::from("given");
         let not_asked = || -> Vec<PathBuf> { panic!("Windows was asked") };
-        assert_eq!(packs_dir(Some(&given), not_asked, old), Some(given.clone()));
+        let chosen = || Some(PathBuf::from("chosen"));
+        let first = packs_dir(Some(&given), chosen, not_asked, old);
+        assert_eq!(first, Some(given.clone()));
+        assert_eq!(packs_dir(None, chosen, not_asked, old), chosen());
         let game = || vec![dir.join("game")];
-        assert_eq!(packs_dir(None, game, old), Some(packs));
-        assert_eq!(packs_dir(None, Vec::new, old), old());
-        assert_eq!(packs_dir(None, || vec![dir.join("missing")], || None), None);
+        assert_eq!(packs_dir(None, || None, game, old), Some(packs));
+        assert_eq!(packs_dir(None, || None, Vec::new, old), old());
+        let missing = || vec![dir.join("missing")];
+        assert_eq!(packs_dir(None, || None, missing, || None), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

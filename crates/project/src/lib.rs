@@ -31,6 +31,7 @@ mod map_png;
 mod map_tiles;
 mod own_data;
 mod picture;
+mod places;
 mod preview;
 mod queue;
 mod queue_files;
@@ -57,6 +58,7 @@ pub use map_tiles::{
 };
 pub use own_data::{delete_own_data, own_data_folder, own_data_size};
 pub use picture::{Picture, load_picture};
+pub use places::{Places, game_packs, has_worlds};
 pub use preview::Preview;
 pub use queue::{Handover, QueueHost, RenderId, RenderOrder, RenderQueue, RenderRow, RenderState};
 pub use render::{Device, GpuStats, Mode, Outputs, Pace, PngDepth, RenderJob, RenderResult};
@@ -184,14 +186,18 @@ impl Folders {
     /// A world inside a worlds folder is copied to the snapshot folder first; the copy is
     /// deleted once the opened world is dropped (see [`finish_removals`]).
     pub fn open_world(&self, spec: &str) -> Result<OpenWorld, Error> {
+        self.open_in(spec, &self.worlds_dirs())
+    }
+
+    /// [`Folders::open_world`] with these worlds folders.
+    fn open_in(&self, spec: &str, dirs: &[PathBuf]) -> Result<OpenWorld, Error> {
         if let Some(world) = SyntheticWorld::from_spec(spec) {
             return Ok(OpenWorld {
                 kind: Kind::Synthetic(world),
                 origin: None,
             });
         }
-        let dirs = self.worlds_dirs();
-        let Some(dir) = find_world_dir(spec, &dirs) else {
+        let Some(dir) = find_world_dir(spec, dirs) else {
             return Err(Error::NotAWorld(spec.to_string()));
         };
         // Before the world is read, so that no later change is missed.
@@ -216,8 +222,14 @@ impl Folders {
 
     /// Opens the resource packs.
     pub fn open_packs(&self) -> Result<Packs, Error> {
+        self.packs_with(None)
+    }
+
+    /// [`Folders::open_packs`] with the game folder the user chose, if any.
+    fn packs_with(&self, chosen: Option<&Path>) -> Result<Packs, Error> {
         let dir = game_folder::packs_dir(
             self.packs_dir.as_ref(),
+            || chosen.and_then(places::game_packs),
             game_folder::game_folders,
             default_packs_dir,
         )

@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use eframe::egui;
-use project::{Error, Folders, OpenWorld};
+use project::{Error, OpenWorld, Places};
 use world::SyntheticWorld;
 
 /// What to do about a world the game has open.
@@ -44,22 +44,22 @@ pub type Held = HashMap<PathBuf, Weak<OpenWorld>>;
 /// The one place that opens worlds, one at a time. Whoever asks for a held world gets the same
 /// one, until its folder has changed: then it is read again, into another copy.
 pub struct Opener {
-    folders: Folders,
+    places: Places,
     held: Mutex<Held>,
 }
 
 impl Opener {
     /// Opens from these folders.
-    pub fn new(folders: Folders) -> Opener {
+    pub fn new(places: impl Into<Places>) -> Opener {
         Opener {
-            folders,
+            places: places.into(),
             held: Mutex::default(),
         }
     }
 
     /// Whether `spec` stands for a world that is there.
     pub fn has(&self, spec: &str) -> bool {
-        SyntheticWorld::from_spec(spec).is_some() || world_dir(&self.folders, spec).is_some()
+        SyntheticWorld::from_spec(spec).is_some() || world_dir(&self.places, spec).is_some()
     }
 
     /// Waits for the turn to open.
@@ -70,7 +70,7 @@ impl Opener {
     /// The world named by `spec`: the held one if its folder is as it was, or else a new one if
     /// the game does not have it.
     pub fn open(&self, held: &mut Held, spec: &str) -> Result<Arc<OpenWorld>, Error> {
-        let dir = world_dir(&self.folders, spec);
+        let dir = world_dir(&self.places, spec);
         let key = world_key(dir.as_deref(), spec);
         held.retain(|_, world| world.strong_count() > 0);
         if let Some(world) = held.get(&key).and_then(Weak::upgrade)
@@ -81,7 +81,7 @@ impl Opener {
         if dir.as_deref().is_some_and(project::open_in_game) {
             return Err(Error::InUse("the world is open in Minecraft".to_string()));
         }
-        let world = Arc::new(self.folders.open_world(spec)?);
+        let world = Arc::new(self.places.open_world(spec)?);
         held.insert(key, Arc::downgrade(&world));
         Ok(world)
     }
@@ -233,8 +233,8 @@ pub fn again(
 
 /// Checks that the game does not have the world, then opens it.
 pub fn open(opener: &Opener, held: &mut Held, spec: &str) -> Answer<Arc<World>> {
-    let folders = &opener.folders;
-    let dir = world_dir(folders, spec);
+    let places = &opener.places;
+    let dir = world_dir(places, spec);
     // Also for a held copy: the game may have changed the world since.
     if dir.as_deref().is_some_and(project::open_in_game) {
         return Err(OPEN_IN_GAME.to_string());
@@ -246,7 +246,7 @@ pub fn open(opener: &Opener, held: &mut Held, spec: &str) -> Answer<Arc<World>> 
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| project::folder_name(spec));
-    let cache = folders.map_cache(spec);
+    let cache = places.map_cache(spec);
     let world = World {
         open: world,
         named: scene_name(spec, is_world),
@@ -276,9 +276,9 @@ fn world_key(dir: Option<&Path>, spec: &str) -> PathBuf {
 }
 
 /// The folder `spec` stands for: a path, or a name in a worlds folder.
-fn world_dir(folders: &Folders, spec: &str) -> Option<PathBuf> {
+fn world_dir(places: &Places, spec: &str) -> Option<PathBuf> {
     std::iter::once(PathBuf::from(spec))
-        .chain(folders.worlds_dirs().iter().map(|d| d.join(spec)))
+        .chain(places.worlds_dirs().iter().map(|d| d.join(spec)))
         .find(|d| is_world(d))
 }
 
@@ -300,6 +300,8 @@ fn message(error: &Error) -> String {
 
 #[cfg(test)]
 mod tests {
+    use project::Folders;
+
     use super::*;
 
     fn tile() -> Tile {

@@ -11,7 +11,7 @@ use std::time::Duration;
 use bedrock::tints::BiomeTints;
 use eframe::egui;
 use map::{MapLevel, TileKey};
-use project::{Folders, Packs, Tile, TileSettings};
+use project::{Packs, Places, Tile, TileSettings};
 use world::{Dimension, RegionPos};
 
 use crate::block_name;
@@ -20,10 +20,9 @@ use crate::opening::World;
 use crate::save_picture::{self, Take};
 use crate::shelf::RegionHeights;
 
-/// Said when the game's packs cannot be opened; the second line is a hint.
-pub const NO_PACKS: &str = "Minecraft for Windows was not found on this computer. Lumlith takes \
-     the textures from it.\nIs it installed somewhere else? Start lumlith-app with --packs-dir \
-     <folder>.";
+/// Said when the game's packs cannot be opened.
+pub const NO_PACKS: &str =
+    "Minecraft for Windows was not found. Lumlith takes the textures from it.";
 
 /// How long one step paints.
 const PAINT_FOR: Duration = Duration::from_millis(50);
@@ -67,11 +66,12 @@ pub struct MapPacks {
 pub type SharedPacks = Arc<OnceLock<Result<MapPacks, String>>>;
 
 /// Reads the packs on a thread of their own.
-pub fn load_packs(folders: Folders, ctx: egui::Context) -> SharedPacks {
+pub fn load_packs(places: impl Into<Places>, ctx: egui::Context) -> SharedPacks {
     let shared = SharedPacks::default();
     let slot = Arc::clone(&shared);
+    let places = places.into();
     std::thread::spawn(move || {
-        let loaded = folders
+        let loaded = places
             .open_packs()
             .map_err(|_| NO_PACKS.to_string())
             .and_then(|packs| {

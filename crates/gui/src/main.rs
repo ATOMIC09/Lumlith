@@ -12,6 +12,7 @@ mod box_settings;
 mod box_view;
 mod card;
 mod changed;
+mod choose;
 mod close_ask;
 mod column;
 mod dates;
@@ -79,6 +80,7 @@ mod wall;
 
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -89,6 +91,7 @@ use eframe::wgpu::Backends;
 
 use app::{Carried, Geometry, Slot};
 use card::{Card, Losses, Waiting};
+use choose::Which;
 
 /// The first size of the window, in points.
 const FIRST_SIZE: [f32; 2] = [1600.0, 1000.0];
@@ -143,7 +146,6 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
         }
         None => None,
     };
-    let items = scan::list(&options.folders).map_err(|e| format!("cannot list the worlds: {e}"))?;
     let fonts = fonts::system_fonts()?;
 
     let scripted = script.is_some();
@@ -161,9 +163,13 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
         settings,
         scripted,
     );
+    let places = project::Places::from(options.folders.clone());
+    places.choose_game(saving.chosen(Which::Game).map(Path::to_path_buf));
+    places.choose_worlds(saving.chosen(Which::Worlds).map(Path::to_path_buf));
+    let items = scan::list(&places).map_err(|e| format!("cannot list the worlds: {e}"))?;
 
     let begin = app::Begin {
-        folders: options.folders.clone(),
+        places,
         saving,
         newer: newer::Newer::default(),
         items,

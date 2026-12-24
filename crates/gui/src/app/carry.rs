@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{
     self, Align, Align2, Color32, FontDefinitions, Id, LayerId, Order, Pos2, Rect, Vec2,
 };
-use project::{Folders, Handover};
+use project::{Handover, Places};
 
 use super::{App, Begin, Outcome};
 use crate::fonts::regular;
@@ -88,7 +88,7 @@ pub struct Old {
 
 /// The parts of the first window's start that the next one needs again.
 pub(super) struct Lasting {
-    pub(super) folders: Folders,
+    pub(super) places: Places,
     pub(super) fonts: FontDefinitions,
     pub(super) scripted: bool,
     pub(super) outcome: Outcome,
@@ -188,7 +188,7 @@ impl App {
         previews.filter(|w| w.ended()).for_each(|w| w.join());
 
         let begin = Begin {
-            folders: self.lasting.folders.clone(),
+            places: self.lasting.places.clone(),
             saving: std::mem::take(&mut self.saving),
             newer: std::mem::take(&mut self.newer),
             items: std::mem::take(&mut self.items),

@@ -16,6 +16,12 @@ pub const QUIET: Color32 = Color32::from_rgb(0xAA, 0xB1, 0xBA);
 pub const ACCENT: Color32 = Color32::from_rgb(0xF5, 0xC5, 0x42);
 /// A button of the accent's colour under the pointer.
 pub const ACCENT_UNDER: Color32 = Color32::from_rgb(0xFF, 0xD3, 0x5C);
+/// Something Lumlith cannot work without is missing.
+pub const MISSING: Color32 = Color32::from_rgb(0xD1, 0x34, 0x38);
+/// A row of that colour under the pointer.
+pub const MISSING_UNDER: Color32 = Color32::from_rgb(0xD8, 0x3B, 0x3F);
+/// Text on either of the two.
+pub const ON_MISSING: Color32 = Color32::WHITE;
 
 /// The top bar.
 pub const BAR: Color32 = Color32::from_rgb(0x23, 0x26, 0x29);
@@ -74,3 +80,27 @@ pub const ERROR_SHADE: f32 = 0.78;
 pub const DROP_SHADE: f32 = 0.6;
 /// Darkness over the map outside the render box while it is changed.
 pub const BOX_SHADE: f32 = 0.4;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_text_on_red_is_readable() {
+        let light = |colour: Color32| {
+            let linear = |c: u8| {
+                let c = f64::from(c) / 255.0;
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(colour.r()) + 0.7152 * linear(colour.g()) + 0.0722 * linear(colour.b())
+        };
+        for red in [MISSING, MISSING_UNDER] {
+            let contrast = (light(ON_MISSING) + 0.05) / (light(red) + 0.05);
+            assert!(contrast >= 4.5, "{contrast}");
+        }
+    }
+}

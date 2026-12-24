@@ -2,8 +2,10 @@ use std::path::Path;
 
 use bedrock::discover::WorldEntry;
 use eframe::egui::{Event, Modifiers, PointerButton, RawInput};
+use project::Places;
 
 use super::*;
+use crate::ask_path::AskPath;
 use crate::layout::layout;
 use crate::opened::bar_rooms;
 
@@ -16,6 +18,7 @@ struct Window {
     wall: WallView,
     about: About,
     saving: Saving,
+    choose: Choose,
     newer: Newer,
     items: Vec<Item>,
     had_focus: bool,
@@ -53,6 +56,7 @@ impl Window {
             wall: WallView::default(),
             about,
             saving: Saving::default(),
+            choose: Choose::new(Places::default(), AskPath::new(true)),
             newer: Newer::default(),
             items: vec![item("one"), item("two")],
             had_focus: false,
@@ -89,7 +93,10 @@ impl Window {
             self.drawn.clear();
             let (saving, newer) = (&mut self.saving, &mut self.newer);
             let drawn = &mut self.drawn;
-            self.scene |= self.about.ui(ui, bar, self.busy, saving, newer, drawn);
+            let choose = &mut self.choose;
+            self.scene |= self
+                .about
+                .ui(ui, bar, self.busy, saving, newer, choose, drawn);
             self.keys.finish(&ctx, false);
         });
         // Nothing is painted, so the font textures are not wanted.
@@ -140,10 +147,10 @@ impl Window {
         }
     }
 
-    /// Where the switch is: in the row above the map cache's.
+    /// Where the switch is: in the row above the folders' and the map cache's.
     fn switch(&self) -> Pos2 {
         let panel = self.about.panel;
-        pos2(panel.right() - 40.0, panel.bottom() - 9.0 - ROW * 1.5)
+        pos2(panel.right() - 40.0, panel.bottom() - 9.0 - ROW * 3.5)
     }
 
     fn says(&self, text: &str) -> bool {
@@ -249,6 +256,8 @@ fn tab_goes_from_the_name_to_the_worlds_and_through_the_open_panel() {
         id("Licence"),
         id("Library licences"),
         Id::unique(("switch", UPDATES)),
+        id("Game folder"),
+        id("Worlds folder"),
         id("folder"),
         name_id(),
     ];
@@ -275,8 +284,9 @@ fn free_up_deletes_and_says_empty() {
     let mut window = Window::new(Some(dir.clone()));
     window.opened();
     assert!(window.says("Free up 3 MB"));
-    // The keyboard: the name, "Open scene", three links, the switch, the folder and the button.
-    for _ in 0..8 {
+    // The keyboard: the name, "Open scene", three links, the switch, the two folders, the cache's
+    // folder and the button.
+    for _ in 0..10 {
         window.press(Key::Tab);
     }
     assert_eq!(window.focused(), Some(id("free")));
@@ -322,6 +332,22 @@ fn a_newer_version_shows_a_label_and_a_row() {
     window.click(switch);
     assert!(window.saving.updates() && window.about.open);
     assert!(!window.says(NEW_VERSION));
+}
+
+#[test]
+fn a_game_that_is_not_found_takes_the_label_and_fills_its_row() {
+    let mut window = Window::new(None);
+    window.newer.answer("v99.1.0");
+    window.choose.game_missing = true;
+    window.frame(Vec::new());
+    assert!(window.says(NO_GAME) && !window.says(NEW_VERSION));
+    window.opened();
+    assert!(window.says(CHOOSE_GAME) && window.says("Version 99.1.0 is available"));
+    // The worlds' row stays as it is.
+    assert!(window.says("Automatic"));
+    window.choose.game_missing = false;
+    window.frame(Vec::new());
+    assert!(window.says(NEW_VERSION) && !window.says(NO_GAME) && !window.says(CHOOSE_GAME));
 }
 
 #[test]

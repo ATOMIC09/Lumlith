@@ -4,7 +4,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// The version of the file's layout.
 const VERSION: u32 = 1;
@@ -22,6 +23,10 @@ pub struct Settings {
     pub scene_file: Option<bool>,
     /// Whether the window looks for a newer version when it starts.
     pub updates: Option<bool>,
+    /// The folder the user chose for the game.
+    pub game_folder: Option<PathBuf>,
+    /// The folder the user chose for further worlds.
+    pub worlds_folder: Option<PathBuf>,
 }
 
 /// The file as it is written; fields it does not know are passed over.
@@ -38,6 +43,18 @@ struct Stored {
     scene_file: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     updates: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    game_folder: Option<PathBuf>,
+    #[serde(default, deserialize_with = "lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    worlds_folder: Option<PathBuf>,
+}
+
+/// A value of the wrong kind is passed over, and the others stay.
+fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Option<T>, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 impl Settings {
@@ -54,6 +71,8 @@ impl Settings {
             scene_folder: named(stored.scene_folder),
             scene_file: stored.scene_file,
             updates: stored.updates,
+            game_folder: named(stored.game_folder),
+            worlds_folder: named(stored.worlds_folder),
         })
     }
 
@@ -68,6 +87,8 @@ impl Settings {
             scene_folder: text(&self.scene_folder),
             scene_file: self.scene_file,
             updates: self.updates,
+            game_folder: text(&self.game_folder),
+            worlds_folder: text(&self.worlds_folder),
         };
         let text = serde_json::to_vec_pretty(&stored)?;
         if let Some(folder) = file.parent() {
@@ -137,6 +158,8 @@ mod tests {
                 scene_folder: Some(temp.0.join("scenes")),
                 scene_file: Some(true),
                 updates: Some(false),
+                game_folder: Some(temp.0.join("game")),
+                worlds_folder: Some(temp.0.join("worlds")),
             },
             // The second write replaces the first.
             Settings {
@@ -145,6 +168,7 @@ mod tests {
                 scene_folder: None,
                 scene_file: Some(false),
                 updates: None,
+                ..Settings::default()
             },
             Settings::default(),
         ] {
@@ -176,6 +200,9 @@ mod tests {
             fs::write(&file, text).unwrap();
             assert_eq!(Settings::load(&file), Settings::default(), "{text}");
         }
+        let text = r#"{"lumlith_settings": 1, "game_folder": 3, "scene_file": true}"#;
+        fs::write(&file, text).unwrap();
+        assert_eq!(Settings::load(&file).scene_file, Some(true));
         let text = r#"{"lumlith_settings": 1, "scene_file": true, "colour": 3}"#;
         fs::write(&file, text).unwrap();
         assert_eq!(Settings::load(&file).scene_file, Some(true));

@@ -9,6 +9,7 @@ use eframe::egui;
 use project::Settings;
 
 use crate::ask_path::{AskPath, Reply, SaveAs};
+use crate::choose::Which;
 
 /// The two files whose place is asked for each time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +121,23 @@ impl Saving {
     /// Turns the look for a newer version on or off.
     pub fn set_updates(&mut self, on: bool) {
         self.kept.updates = Some(on);
+        self.store();
+    }
+
+    /// The folder the user chose for the game or the worlds.
+    pub fn chosen(&self, which: Which) -> Option<&Path> {
+        match which {
+            Which::Game => self.kept.game_folder.as_deref(),
+            Which::Worlds => self.kept.worlds_folder.as_deref(),
+        }
+    }
+
+    /// Keeps the folder chosen for the game or the worlds; `None` for automatic.
+    pub fn set_chosen(&mut self, which: Which, folder: Option<PathBuf>) {
+        match which {
+            Which::Game => self.kept.game_folder = folder,
+            Which::Worlds => self.kept.worlds_folder = folder,
+        }
         self.store();
     }
 

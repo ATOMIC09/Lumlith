@@ -1,5 +1,6 @@
 //! The top bar of the first screen: the program's name and the panel under it with the version,
-//! the source, the licences, the look for updates and the map cache, and "Open scene" at the
+//! the source, the licences, the look for updates, the two folders and the map cache, and "Open
+//! scene" at the
 //! right end. Also the keys and clicks of that screen, which the panel and the wall share.
 
 use std::io::Write as _;
@@ -8,11 +9,13 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui::epaint::PathShape;
+use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
     self, Align, Color32, ColorImage, CursorIcon, Galley, Id, Key, Painter, Pos2, Rect, Sense,
-    Shape, Stroke, StrokeKind, TextureHandle, TextureOptions, pos2, vec2,
+    Shape, Stroke, StrokeKind, TextFormat, TextureHandle, TextureOptions, pos2, vec2,
 };
 
+use crate::choose::{Choose, From, Which};
 use crate::focus::{self, Keys, Region};
 use crate::fonts::{regular, semibold};
 use crate::newer::{CURRENT as VERSION, Newer, State, Version};
@@ -26,10 +29,18 @@ use crate::{icon, pixels, switch, text, theme};
 const SOURCE: Option<&str> = option_env!("LUMLITH_SOURCE_ADDRESS");
 /// Said under the button that deletes the map cache.
 const FREE_HINT: &str = "Each map is drawn again when you next open its world";
+/// Said under the cross after a chosen folder.
+const BACK_HINT: &str = "Back to automatic";
 /// Said under the folder button.
 const FOLDER_HINT: &str = "Open folder";
 /// The label after the name while a newer version is known.
 const NEW_VERSION: &str = "New version";
+/// The label there while no game is found, which matters more.
+const NO_GAME: &str = "Game not found";
+/// The value of the game folder's row then.
+const CHOOSE_GAME: &str = "Not found, choose";
+/// What that row says of a chosen folder that will not do; shorter than [`crate::choose::NO_TEXTURES`].
+const NO_TEXTURES_THERE: &str = "No Minecraft textures there";
 /// What the switch for the look at start says.
 const UPDATES: &str = "Look for updates at start";
 
@@ -231,14 +242,18 @@ impl About {
             };
         }
         for back in keys.take_tabs() {
-            let at = if ctx.memory(|m| m.has_focus(name_id())) {
+            // Without a world the wall has the button for their folder where the tiles would be.
+            let button = Which::Worlds.button().1;
+            let at = if ctx.memory(|m| m.has_focus(button)) {
+                Some(Stop::Tile(0))
+            } else if ctx.memory(|m| m.has_focus(name_id())) {
                 Some(Stop::Name)
             } else if ctx.memory(|m| m.has_focus(scene_id())) {
                 Some(Stop::Scene)
             } else {
                 wall.focus().map(Stop::Tile)
             };
-            let next = tab_stop(at, items.len(), busy, back);
+            let next = tab_stop(at, items.len().max(1), busy, back);
             let tile = match next {
                 Stop::Tile(tile) => Some(tile),
                 _ => None,
@@ -247,6 +262,7 @@ impl About {
             ctx.memory_mut(|m| match next {
                 Stop::Name => m.request_focus(name_id()),
                 Stop::Scene => m.request_focus(scene_id()),
+                Stop::Tile(_) if items.is_empty() => m.request_focus(button),
                 Stop::Tile(_) => {
                     m.surrender_focus(name_id());
                     m.surrender_focus(scene_id());
@@ -261,6 +277,11 @@ impl About {
             // The first Escape only takes the focus away.
             escape: escape && !had_focus,
         }
+    }
+
+    /// Whether the panel is on screen.
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 
     /// Takes the size that another thread has found.
@@ -342,8 +363,9 @@ impl About {
 
     /// Draws the name and "Open scene" in `bar` and, while it is open, the panel over what is
     /// under the bar; notes the texts in `drawn`. `saving` keeps the panel's switch and `newer`
-    /// is what is known of the newest release. True when "Open scene" was pressed, which it
+    /// is what is known of the newest release. `choose` has the two folders. True when "Open scene" was pressed, which it
     /// cannot be while a world opens (`busy`).
+    #[allow(clippy::too_many_arguments)]
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -351,30 +373,48 @@ impl About {
         busy: bool,
         saving: &mut Saving,
         newer: &mut Newer,
+        choose: &mut Choose,
         drawn: &mut Vec<String>,
     ) -> bool {
         self.poll();
         let state = newer.state();
-        self.name_button(ui, bar, matches!(state, State::Newer(_)), drawn);
+        let newer_known = matches!(state, State::Newer(_));
+        let label = if choose.game_missing {
+            Some(NO_GAME)
+        } else {
+            newer_known.then_some(NEW_VERSION)
+        };
+        self.name_button(ui, bar, label, drawn);
         let pressed = scene_button(ui, bar, busy, drawn);
         if pressed {
             self.close();
         }
         if self.open {
-            self.panel_ui(ui, bar, state, saving, newer, drawn);
+            self.panel_ui(ui, bar, state, saving, newer, choose, drawn);
         }
         pressed
     }
 
-    /// The icon, the name, the label of a newer version and the arrow, all one button.
-    fn name_button(&mut self, ui: &mut egui::Ui, bar: Rect, newer: bool, drawn: &mut Vec<String>) {
+    /// The icon, the name, a label if there is one and the arrow, all one button.
+    fn name_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        bar: Rect,
+        says: Option<&str>,
+        drawn: &mut Vec<String>,
+    ) {
         let ctx = ui.ctx().clone();
         let word = ui
             .painter()
             .layout_no_wrap("Lumlith".to_string(), semibold(15.0), theme::TEXT);
-        let label = newer.then(|| {
+        let (fill, on_fill) = if says == Some(NO_GAME) {
+            (theme::MISSING, theme::ON_MISSING)
+        } else {
+            (theme::ACCENT, theme::DARK)
+        };
+        let label = says.map(|says| {
             ui.painter()
-                .layout_no_wrap(NEW_VERSION.to_string(), semibold(12.0), theme::DARK)
+                .layout_no_wrap(says.to_string(), semibold(12.0), on_fill)
         });
         let label_width = label.as_ref().map(|l| l.size().x.ceil() + 14.0);
         let width = word.size().x.ceil() + 70.0 + label_width.map_or(0.0, |w| w + 10.0);
@@ -411,9 +451,9 @@ impl About {
             let min = pos2(end + 10.0, rect.center().y - 10.0);
             let plate = Rect::from_min_size(min, vec2(width, 20.0));
             let plate = pixels::rect(ctx.pixels_per_point(), plate);
-            painter.rect_filled(plate, 3.0, theme::ACCENT);
-            text::galley(painter, plate.center(), Align::Center, label, theme::DARK);
-            drawn.push(NEW_VERSION.to_string());
+            painter.rect_filled(plate, 3.0, fill);
+            text::galley(painter, plate.center(), Align::Center, label, on_fill);
+            drawn.extend(says.map(str::to_string));
             end = plate.right();
         }
         let corner = pos2(end + 10.0, rect.center().y - 3.0);
@@ -421,6 +461,7 @@ impl About {
         strokes(painter, corner, &down, 1.6, theme::QUIET, false);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn panel_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -428,6 +469,7 @@ impl About {
         state: State,
         saving: &mut Saving,
         newer: &mut Newer,
+        choose: &mut Choose,
         drawn: &mut Vec<String>,
     ) {
         let ctx = ui.ctx().clone();
@@ -439,14 +481,14 @@ impl About {
             State::Newer(version) => self.source.map(|source| (version, source)),
             State::Unknown | State::UpToDate => None,
         };
-        // Border, padding, head, newer release, links, line, switch, cache row.
+        // Border, padding, head, newer release, links, line, switch, folder and cache rows.
         let height = 2.0
             + 2.0 * PADDING
             + 68.0
             + release.map_or(0.0, |_| ROW + 8.0)
             + (links + switches) as f32 * ROW
             + 17.0
-            + ROW;
+            + 3.0 * ROW;
         let min = pos2(bar.left() + 8.0, bar.bottom() + 6.0);
         let panel = pixels::rect(ppp, Rect::from_min_size(min, vec2(WIDTH, height)));
         self.panel = panel;
@@ -522,8 +564,19 @@ impl About {
                 }
             }
         }
+        let mut hint = None;
+        for which in [Which::Game, Which::Worlds] {
+            let row = Rect::from_min_max(pos2(left, top), pos2(right, top + ROW));
+            top += ROW;
+            hint = folder_row(ui, row, which, choose, drawn).or(hint);
+        }
         let row = Rect::from_min_max(pos2(left, top), pos2(right, top + ROW));
         self.cache_row(ui, row, drawn);
+        // Last, so that it lies over the rows below it.
+        if let Some((anchor, says)) = hint {
+            tip(&painter, anchor, &says);
+            drawn.push(says);
+        }
     }
 
     /// The row of the newer release, which leads to the page of the latest one.
@@ -602,20 +655,7 @@ impl About {
         } else {
             theme::QUIET
         };
-        let outline = [
-            (1.0, 2.5),
-            (2.0, 1.5),
-            (6.0, 1.5),
-            (7.7, 3.5),
-            (15.0, 3.5),
-            (16.0, 4.5),
-            (16.0, 12.0),
-            (15.0, 13.0),
-            (2.0, 13.0),
-            (1.0, 12.0),
-        ];
-        let corner = folder.center() - vec2(8.5, 7.0);
-        strokes(&painter, corner, &outline, 1.4, colour, true);
+        folder_sign(&painter, folder.center() - vec2(8.5, 7.0), colour);
         let mut hint = tip_wanted(&ctx, &response).then_some((folder, FOLDER_HINT));
 
         if let Some((rect, galley, says)) = free {
@@ -643,6 +683,133 @@ impl About {
             drawn.push(says.to_string());
         }
     }
+}
+
+/// The outline of a folder, 17 by 14, from `corner`.
+fn folder_sign(painter: &Painter, corner: Pos2, colour: Color32) {
+    let outline = [
+        (1.0, 2.5),
+        (2.0, 1.5),
+        (6.0, 1.5),
+        (7.7, 3.5),
+        (15.0, 3.5),
+        (16.0, 4.5),
+        (16.0, 12.0),
+        (15.0, 13.0),
+        (2.0, 13.0),
+        (1.0, 12.0),
+    ];
+    strokes(painter, corner, &outline, 1.4, colour, true);
+}
+
+/// The row of one of the two folders: a click asks for another, the cross goes back to the
+/// automatic one. Returns the hint to show, with what it belongs to.
+fn folder_row(
+    ui: &mut egui::Ui,
+    row: Rect,
+    which: Which,
+    choose: &mut Choose,
+    drawn: &mut Vec<String>,
+) -> Option<(Rect, String)> {
+    let ctx = ui.ctx().clone();
+    let painter = ui.painter().clone();
+    let y = row.center().y;
+    let label = match which {
+        Which::Game => "Game folder",
+        Which::Worlds => "Worlds folder",
+    };
+    let missing = which == Which::Game && choose.game_missing;
+    // A game that is not found stands out in red.
+    if missing {
+        painter.rect_filled(row, 3.0, theme::MISSING);
+    }
+    let under = if missing {
+        theme::MISSING_UNDER
+    } else {
+        theme::BUTTON
+    };
+    let response = control(ui, row, label, under);
+    let chosen = choose.chosen(which).filter(|_| !missing);
+    let refused = choose.refused(which, From::Menu);
+    let at = pos2(row.left() + INSET, y);
+    let (font, colour) = if missing {
+        (semibold(14.0), theme::ON_MISSING)
+    } else {
+        (regular(14.0), theme::TEXT)
+    };
+    text::line(&painter, at, Align::Min, label, font, colour);
+    drawn.push(label.to_string());
+    let mut end = row.right() - INSET;
+    let mut hint = None;
+    if chosen.is_some() && refused.is_none() {
+        let cross = Rect::from_center_size(pos2(end - 6.0, y), vec2(24.0, 24.0));
+        let what = match which {
+            Which::Game => "game folder back",
+            Which::Worlds => "worlds folder back",
+        };
+        let response = control(ui, cross, what, theme::CHOSEN);
+        let colour = if response.hovered() {
+            theme::TEXT
+        } else {
+            theme::QUIET
+        };
+        let corner = cross.center() - vec2(4.5, 4.5);
+        for line in [[(0.0, 0.0), (9.0, 9.0)], [(9.0, 0.0), (0.0, 9.0)]] {
+            strokes(&painter, corner, &line, 1.4, colour, false);
+        }
+        if tip_wanted(&ctx, &response) {
+            hint = Some((cross, BACK_HINT.to_string()));
+        }
+        if response.clicked() {
+            choose.back(which);
+            ctx.request_repaint();
+        }
+        end = cross.left() - 4.0;
+    }
+    // The room after the label.
+    let from = row.left() + INSET + 92.0;
+    if let Some(says) = refused.filter(|_| !missing) {
+        let mut job = LayoutJob::simple(says.to_string(), regular(13.0), theme::TEXT, end - from);
+        job.halign = Align::Max;
+        let galley = painter.layout_job(job);
+        text::galley(&painter, pos2(end, y), Align::Max, galley, theme::TEXT);
+        drawn.push(says.to_string());
+    } else {
+        let value = match &chosen {
+            None if missing && refused.is_some() => NO_TEXTURES_THERE.to_string(),
+            None if missing => CHOOSE_GAME.to_string(),
+            // A drive's root has no name.
+            Some(path) => path
+                .file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+                .into_owned(),
+            None => "Automatic".to_string(),
+        };
+        let (font, colour) = if missing {
+            (semibold(14.0), theme::ON_MISSING)
+        } else {
+            (regular(14.0), theme::QUIET)
+        };
+        let format = TextFormat::simple(font, colour);
+        let mut job = LayoutJob::single_section(value.clone(), format);
+        job.wrap = TextWrapping::truncate_at_width(end - from - 25.0);
+        let galley = painter.layout_job(job);
+        let at = text::galley(&painter, pos2(end, y), Align::Max, galley, colour);
+        folder_sign(&painter, pos2(at.left() - 25.0, y - 7.0), colour);
+        drawn.push(value);
+    }
+    if response.clicked() {
+        choose.want(which, From::Menu);
+        ctx.request_repaint();
+    }
+    if hint.is_none()
+        && tip_wanted(&ctx, &response)
+        && let Some(path) = &chosen
+    {
+        hint = Some((row, path.display().to_string()));
+    }
+    hint
 }
 
 /// The arrow of a row that leads out of the window, at its right end; returns its corner.
@@ -701,7 +868,9 @@ pub(crate) fn tip_wanted(ctx: &egui::Context, response: &egui::Response) -> bool
 /// A hint under `anchor`, ending where it ends.
 pub(crate) fn tip(painter: &Painter, anchor: Rect, says: &str) {
     let ppp = painter.ctx().pixels_per_point();
-    let galley = painter.layout_no_wrap(says.to_string(), regular(13.0), theme::TEXT);
+    // A long path goes over several lines.
+    let room = painter.ctx().content_rect().width() - 28.0;
+    let galley = painter.layout(says.to_string(), regular(13.0), theme::TEXT, room);
     let size = galley.size() + vec2(20.0, 12.0);
     let left = (anchor.right() - size.x).max(painter.ctx().content_rect().left() + 4.0);
     let plate = Rect::from_min_size(pos2(left, anchor.bottom() + 8.0), size);

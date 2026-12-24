@@ -13,11 +13,12 @@ use crate::areas::{Areas, message};
 use crate::block_name::Names;
 use crate::box_settings::BoxSettings;
 use crate::box_view;
+use crate::choose::{self, Choose, Which};
 use crate::column::{self, Cut, Places};
 use crate::iso_screen::{IsoKept, IsoScreen};
 use crate::light;
 use crate::map_layers::{Draw, draw_order, shape_texture};
-use crate::map_worker::{MapOf, MapWorker, Message, SharedPacks, Want};
+use crate::map_worker::{MapOf, MapWorker, Message, NO_PACKS, SharedPacks, Want};
 use crate::menu::Menu;
 use crate::opened::{Tab, tabs};
 use crate::opening::World;
@@ -358,6 +359,7 @@ impl MapScreen {
         packs: &SharedPacks,
         renders: &mut Renders,
         saving: &mut Saving,
+        choose: &mut Choose,
         drawn: &mut Vec<String>,
     ) -> bool {
         let ctx = ui.ctx().clone();
@@ -380,12 +382,12 @@ impl MapScreen {
             // The releases are not read here.
             self.slide.clear();
             ui.painter().rect_filled(area, 0.0, Color32::BLACK);
-            // A second line is a hint: quieter, below however far the first one wraps.
-            let (first, hint) = text.split_once('\n').unwrap_or((&text, ""));
-            let height = message(ui, area, first, theme::TEXT);
-            let below = area.translate(vec2(0.0, height + 6.0));
-            message(ui, below, hint, theme::QUIET);
-            drawn.push(text);
+            if text == NO_PACKS {
+                choose::prompt(ui, area, &text, Which::Game, None, choose, None, drawn);
+            } else {
+                message(ui, area, &text, theme::TEXT);
+                drawn.push(text);
+            }
             return false;
         }
 

@@ -1,7 +1,7 @@
 //! The program's renders: the queue, how it is shown and what is done with its rows.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use std::time::{Duration, Instant};
 
@@ -12,13 +12,16 @@ use project::{
 };
 
 use crate::dates::file_time_now;
+use crate::map_worker::SharedPacks;
 use crate::open_file::{Shown, open_file, show, what_to_show};
-use crate::queue_host::Host;
+use crate::queue_host::{CurrentPacks, Host};
 use crate::queue_view::{Action, QueueView};
 
 /// The queue and what the window knows about its rows.
 pub struct Renders {
     queue: Arc<RenderQueue>,
+    /// The packs the queue takes.
+    packs: CurrentPacks,
     view: QueueView,
     /// A script runs: no other program is started.
     scripted: bool,
@@ -35,10 +38,16 @@ impl Renders {
         scripted: bool,
     ) -> Renders {
         Renders {
+            packs: Arc::clone(&host.packs),
             queue: Arc::new(RenderQueue::resume(host, gpu, rows)),
             view,
             scripted,
         }
+    }
+
+    /// Has the renders still to come take these packs.
+    pub fn set_packs(&self, packs: SharedPacks) {
+        *self.packs.lock().unwrap_or_else(PoisonError::into_inner) = packs;
     }
 
     /// Ends the queue, whose thread is waited for no longer than `wait`, and gives its rows and
