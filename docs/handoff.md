@@ -124,7 +124,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**State (2026-12-24, evening).** `main` holds everything tested for v1.0.0 so far, last the new name (268) and the deletion of world copies (271; 1,149 tests). The new parts of the window and the setup program (272 to 276) are being built on branches that are not in `main` yet. The user approved all of it, so no further go is needed for X1 to X5; they want to be shown a design before anything else new is built. **They asked for one build and one test at the end, and a list to try in 2 minutes.**
+**State (2026-12-24, evening).** `main` holds everything tested for v1.0.0 so far, last the new name (268) and the deletion of world copies (271; 1,149 tests). The new parts of the window and the setup program (272 to 277) are being built on branches that are not in `main` yet. The user approved all of it, so no further go is needed for X1 to X5; they want to be shown a design before anything else new is built. **They asked for one build and one test at the end, and a list to try in 2 minutes.**
 
 | Part | Branch, worktree | State |
 | --- | --- | --- |
