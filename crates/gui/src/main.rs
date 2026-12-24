@@ -28,6 +28,7 @@ mod map_layers;
 mod map_screen;
 mod map_worker;
 mod menu;
+mod no_card;
 mod number_field;
 mod open_file;
 mod opened;
@@ -69,7 +70,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
+use eframe::egui_wgpu::{WgpuError, WgpuSetup, WgpuSetupCreateNew};
 use eframe::wgpu::Backends;
 
 use app::{Carried, Geometry, Slot};
@@ -83,13 +84,6 @@ const LEAST_SIZE: [f32; 2] = [800.0, 500.0];
 const NEXT_TRY: Duration = Duration::from_secs(1);
 /// Said when the program gives up.
 const TOO_OFTEN: &str = "The graphics card was reset too often, so ChunkRay has stopped.";
-/// The graphics APIs a window is tried with, one try after the other until one makes it. A later
-/// API's driver is loaded only when it is needed: DirectX 12's beside Vulkan's can crash.
-const TRIES: [Backends; 3] = [
-    Backends::VULKAN.union(Backends::METAL),
-    Backends::PRIMARY,
-    Backends::PRIMARY.union(Backends::GL),
-];
 /// The size of the window's icon; the system scales it down.
 const ICON_SIZE: u32 = 256;
 
@@ -178,16 +172,13 @@ fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(),
     let mut losses = Losses::default();
     let mut waiting = Waiting::default();
     let mut lost_before = false;
-    // The try of [`TRIES`] in hand, and the one that last made a window.
-    let mut try_at = 0;
-    let mut worked = 0;
     loop {
         let window = slot.lock().ok().and_then(|carried| {
             let old = carried.as_ref()?.old.as_ref()?;
             old.window
         });
         let card = Arc::new(Card::default());
-        let native = native_options(adapter, TRIES[try_at], scripted, window, &card);
+        let native = native_options(adapter, scripted, window, &card);
         let (theirs, watched) = (Arc::clone(slot), Arc::clone(&card));
         let ran = catch_unwind(AssertUnwindSafe(|| {
             eframe::run_native(
@@ -196,22 +187,21 @@ fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(),
                 Box::new(move |cc| Ok(Box::new(app::App::new(cc, theirs, watched)?))),
             )
         }));
-        if try_at + 1 < TRIES.len() && matches!(ran, Ok(Err(eframe::Error::Wgpu(_)))) {
-            try_at += 1;
-            card.release();
-            continue;
-        }
-        if !matches!(ran, Ok(Err(_))) {
-            worked = try_at;
-        }
-        // The next window starts with the try that made one.
-        try_at = worked;
         // A window that ends for the loss of its device leaves the slot filled.
         let left = slot.lock().is_ok_and(|carried| carried.is_some());
         match ran {
             Ok(Ok(())) if !left => return Ok(()),
             Ok(Ok(())) => {}
-            Ok(Err(e)) if !lost_before => return Err(e.to_string()),
+            Ok(Err(e)) if !lost_before => {
+                let Some(why) = no_card(&e) else {
+                    return Err(e.to_string());
+                };
+                // Whoever started the program without a terminal would see nothing at all.
+                if !scripted {
+                    no_card::show(slot);
+                }
+                return Err(why);
+            }
             // The driver may take long to come back: waiting for it is not a loss.
             Ok(Err(e)) => {
                 let _ = writeln!(std::io::stderr(), "no window yet: {e}");
@@ -239,10 +229,21 @@ fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(),
     }
 }
 
-/// How a window and its device are made: the same way each time, on the graphics APIs given.
+/// Why a window could not be made, if it is that no card fits.
+fn no_card(error: &eframe::Error) -> Option<String> {
+    match error {
+        // Without Vulkan on the computer, there is nothing to draw the window on.
+        eframe::Error::Wgpu(WgpuError::CreateSurfaceError(_)) => Some(gpu::NO_CARD.to_string()),
+        eframe::Error::Wgpu(WgpuError::CustomNativeAdapterSelectionError(text)) => {
+            (text == gpu::NO_CARD || text == gpu::NO_CARD_FOR_WINDOW).then(|| text.clone())
+        }
+        _ => None,
+    }
+}
+
+/// How a window and its device are made: the same way each time.
 fn native_options(
     adapter: Option<&str>,
-    backends: Backends,
     scripted: bool,
     window: Option<Geometry>,
     card: &Arc<Card>,
@@ -276,8 +277,8 @@ fn native_options(
 
     let adapter = adapter.map(str::to_string);
     let mut setup = WgpuSetupCreateNew::without_display_handle();
-    // What the environment asks for (WGPU_BACKEND) stays in force.
-    setup.instance_descriptor.backends &= backends;
+    // The only APIs used; what the environment asks for (WGPU_BACKEND) stays in force.
+    setup.instance_descriptor.backends &= Backends::VULKAN | Backends::METAL;
     setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
         gpu::choose_from(adapters, adapter.as_deref(), surface)
     }));
