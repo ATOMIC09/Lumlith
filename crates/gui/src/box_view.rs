@@ -60,7 +60,7 @@ pub fn button(
 pub struct SaveButtons {
     /// "Save scene".
     pub scene: bool,
-    /// "Save picture".
+    /// "Screenshot".
     pub picture: bool,
 }
 
@@ -96,7 +96,7 @@ pub fn save_buttons(
     };
     let clicked = SaveButtons {
         scene: there.scene && button(ui, "Save scene", "save scene", drawn),
-        picture: there.picture && button(ui, "Save picture", "save picture", drawn),
+        picture: there.picture && button(ui, "Screenshot", "screenshot", drawn),
     };
     let mut end = left - 16.0;
     if let Some((note, colour)) = note {

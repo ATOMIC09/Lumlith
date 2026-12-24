@@ -116,6 +116,8 @@ impl MapScreen {
         self.finish_fields();
         self.finish_output_fields();
         self.boxes.stop();
+        // A screenshot still waiting for tiles is made of those that are there.
+        self.hand_over_picture();
         if self.tab == Tab::Iso {
             self.follow_iso();
         }

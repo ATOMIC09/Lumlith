@@ -1,5 +1,6 @@
 //! Driving the window from a file, without a person.
 
+use crate::ask_path::Reply;
 use std::collections::VecDeque;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -193,7 +194,7 @@ pub enum Step {
     /// Drops folders on the window.
     Drop(Vec<PathBuf>),
     /// Answers the next question for a folder or a file; `None` cancels it.
-    Pick(Option<PathBuf>),
+    Pick(Reply),
     /// Answers the look for a newer version with this tag; a script run asks nobody.
     Newest(String),
     /// Gives the window the focus back.
@@ -309,8 +310,9 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "hover" => paths(rest).map(Step::Hover),
         "unhover" if rest.is_empty() => Some(Step::Unhover),
         "drop" => paths(rest).map(Step::Drop),
-        "pick" if rest == "cancel" => Some(Step::Pick(None)),
-        "pick" if !rest.is_empty() => Some(Step::Pick(Some(PathBuf::from(rest)))),
+        "pick" if rest == "cancel" => Some(Step::Pick(Reply::Now(None))),
+        "pick" if rest == "later" => Some(Step::Pick(Reply::Later)),
+        "pick" if !rest.is_empty() => Some(Step::Pick(Reply::Now(Some(PathBuf::from(rest))))),
         "newest" if !rest.is_empty() => Some(Step::Newest(rest.to_string())),
         "focus" if rest.is_empty() => Some(Step::Focus),
         "close" if rest.is_empty() => Some(Step::Close),
@@ -585,7 +587,7 @@ pub struct Script {
     /// What a step asks the path tracing switch to be.
     path_tracing: Option<bool>,
     /// What a step answers the next question for a folder with.
-    pick: Option<Option<PathBuf>>,
+    pick: Option<Reply>,
     /// The tag a step answers the look for a newer version with.
     newest: Option<String>,
     /// The isometric view's sun turn, once a step has set it.
@@ -662,7 +664,7 @@ impl Script {
     }
 
     /// The answer a step has set for the next question for a folder, taken once.
-    pub fn take_pick(&mut self) -> Option<Option<PathBuf>> {
+    pub fn take_pick(&mut self) -> Option<Reply> {
         self.pick.take()
     }
 

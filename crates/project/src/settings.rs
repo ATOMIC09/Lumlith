@@ -12,8 +12,12 @@ const VERSION: u32 = 1;
 /// The remembered choices; one that was never made is `None`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
-    /// The folder renders, pictures and scenes are saved in.
+    /// The folder renders are saved in.
     pub folder: Option<PathBuf>,
+    /// The folder a screenshot was last saved in.
+    pub screenshot_folder: Option<PathBuf>,
+    /// The folder a scene was last saved in.
+    pub scene_folder: Option<PathBuf>,
     /// Whether a render writes its scene file too.
     pub scene_file: Option<bool>,
     /// Whether the window looks for a newer version when it starts.
@@ -27,6 +31,10 @@ struct Stored {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     folder: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    screenshot_folder: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scene_folder: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     scene_file: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     updates: Option<bool>,
@@ -39,8 +47,11 @@ impl Settings {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Stored>(&bytes).ok())
             .filter(|stored| stored.lumlith_settings == VERSION);
+        let named = |folder: Option<PathBuf>| folder.filter(|f| !f.as_os_str().is_empty());
         stored.map_or_else(Settings::default, |stored| Settings {
-            folder: stored.folder.filter(|f| !f.as_os_str().is_empty()),
+            folder: named(stored.folder),
+            screenshot_folder: named(stored.screenshot_folder),
+            scene_folder: named(stored.scene_folder),
             scene_file: stored.scene_file,
             updates: stored.updates,
         })
@@ -48,10 +59,13 @@ impl Settings {
 
     /// Writes the settings to `file` through a temporary file, making its folder.
     pub fn save(&self, file: &Path) -> io::Result<()> {
+        // A path that is no text cannot be written; it is then not remembered.
+        let text = |folder: &Option<PathBuf>| folder.clone().filter(|f| f.to_str().is_some());
         let stored = Stored {
             lumlith_settings: VERSION,
-            // A path that is no text cannot be written; it is then not remembered.
-            folder: self.folder.clone().filter(|f| f.to_str().is_some()),
+            folder: text(&self.folder),
+            screenshot_folder: text(&self.screenshot_folder),
+            scene_folder: text(&self.scene_folder),
             scene_file: self.scene_file,
             updates: self.updates,
         };
@@ -119,12 +133,16 @@ mod tests {
         for settings in [
             Settings {
                 folder: Some(temp.0.join("renders")),
+                screenshot_folder: Some(temp.0.join("shots")),
+                scene_folder: Some(temp.0.join("scenes")),
                 scene_file: Some(true),
                 updates: Some(false),
             },
             // The second write replaces the first.
             Settings {
                 folder: None,
+                screenshot_folder: None,
+                scene_folder: None,
                 scene_file: Some(false),
                 updates: None,
             },

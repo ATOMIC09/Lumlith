@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui::{self, Color32, CursorIcon, Rect, Sense, TextureId, pos2, vec2};
 use map::{MapLevel, TileKey};
@@ -74,13 +74,14 @@ pub struct MapScreen {
     world: Arc<World>,
     /// The world's name.
     name: String,
-    scenes_dir: Option<PathBuf>,
     /// The last save of a scene.
     saved: Option<Saved>,
     /// The last picture saved.
     saved_picture: Option<SavedPicture>,
     /// The pictures on their way to files.
     saves: Saves,
+    /// The scenes written since the window chose their place.
+    scenes_written: (Sender<Saved>, Receiver<Saved>),
     /// A picture of the map that waits for its tiles.
     pending_picture: Option<picture::Pending>,
     /// The name of the block under the pointer.
@@ -170,10 +171,10 @@ impl MapScreen {
         let mut screen = MapScreen {
             world,
             name,
-            scenes_dir: None,
             saved: None,
             saved_picture: None,
             saves: Saves::default(),
+            scenes_written: channel(),
             pending_picture: None,
             names: Names::default(),
             printed: None,
@@ -359,7 +360,6 @@ impl MapScreen {
         saving: &mut Saving,
         drawn: &mut Vec<String>,
     ) -> bool {
-        self.scenes_dir = saving.folder().map(Path::to_path_buf);
         let ctx = ui.ctx().clone();
         let ppp = ctx.pixels_per_point();
         self.of.light = light::current(&ctx);
@@ -410,7 +410,7 @@ impl MapScreen {
         if self.tab == Tab::Iso {
             let changing = self.iso_ui(ui, &areas, bar, renders.unfinished(), drawn);
             // After the view, so that the picture is of what it has just drawn.
-            self.save_ui(ui, bar, Some(tab_room), drawn);
+            self.save_ui(ui, bar, Some(tab_room), saving, drawn);
             return changing || self.picture_coming();
         }
         if self.tab == Tab::Preview && !self.read_heights(ui, &areas, drawn) {
@@ -432,7 +432,7 @@ impl MapScreen {
                 self.picture_menu(at, block);
             }
             // After the preview, so that the scene has this frame's camera.
-            self.save_ui(ui, bar, Some(tab_room), drawn);
+            self.save_ui(ui, bar, Some(tab_room), saving, drawn);
             return changing || self.picture_coming();
         }
         // Not in the order of Tab.
@@ -504,7 +504,7 @@ impl MapScreen {
         self.column_ui(ui, areas.side, drawn);
         self.status_ui(ui, areas.status, area, now, drawn);
         // After the column, so that the scene has the heights just typed.
-        self.save_ui(ui, bar, Some(tab_room), drawn);
+        self.save_ui(ui, bar, Some(tab_room), saving, drawn);
         let Some(view) = &mut self.view else {
             return false;
         };

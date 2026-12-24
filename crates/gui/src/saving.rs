@@ -1,5 +1,6 @@
 //! Where files are saved, whether a render writes its scene file and whether the window looks
-//! for a newer version, remembered from one start to the next.
+//! for a newer version, remembered from one start to the next; and the questions for where to
+//! save one file.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -7,12 +8,55 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use project::Settings;
 
-use crate::ask_path::AskPath;
+use crate::ask_path::{AskPath, Reply, SaveAs};
+
+/// The two files whose place is asked for each time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// What is on screen, as a PNG.
+    Screenshot,
+    /// The settings of a render.
+    Scene,
+}
+
+impl Kind {
+    /// The window's title and the one type of file it offers.
+    fn window(self) -> (&'static str, (&'static str, &'static str)) {
+        match self {
+            Kind::Screenshot => ("Save screenshot", ("PNG picture", "png")),
+            Kind::Scene => ("Save scene", ("Scene file", "json")),
+        }
+    }
+}
+
+/// Saves what it holds at the path chosen.
+pub type Write = Box<dyn FnOnce(PathBuf) + Send>;
+
+/// A file on its way to be saved.
+struct Save {
+    kind: Kind,
+    /// The name filled in.
+    name: String,
+    write: Write,
+    /// The folder made for the window to open in.
+    made: Option<PathBuf>,
+}
 
 /// The choices of this run and the file that keeps them.
 #[derive(Default)]
 pub struct Saving {
     folder: Option<PathBuf>,
+    /// Where the screenshot and the scene were last saved.
+    screenshot: Option<PathBuf>,
+    scene: Option<PathBuf>,
+    /// `--scenes-dir`, else the usual folder: made when a window is to open in it.
+    first: Option<PathBuf>,
+    /// The run has no `--scenes-dir`, so where the two were saved is remembered.
+    remember: bool,
+    /// A file to ask for at the end of the frame.
+    save_wanted: Option<Save>,
+    /// The file whose window is open.
+    save_open: Option<Save>,
     /// What the file holds: `--scenes-dir` is not part of it.
     kept: Settings,
     /// The settings file; `None` keeps nothing.
@@ -31,7 +75,19 @@ impl Saving {
         scripted: bool,
     ) -> Saving {
         let kept = file.as_deref().map(Settings::load).unwrap_or_default();
+        let remember = option.is_none();
+        let first = option.clone().or_else(|| usual.clone());
+        let last = |folder: &Option<PathBuf>| {
+            let folder = folder.clone().filter(|_| remember);
+            folder.or_else(|| first.clone())
+        };
         Saving {
+            screenshot: last(&kept.screenshot_folder),
+            scene: last(&kept.scene_folder),
+            first: first.clone(),
+            remember,
+            save_wanted: None,
+            save_open: None,
             folder: option.or_else(|| kept.folder.clone()).or(usual),
             kept,
             file,
@@ -72,16 +128,100 @@ impl Saving {
         self.wanted = true;
     }
 
-    /// Opens the system's window if a folder is wanted.
+    /// Where scenes were last saved, where "Open scene" starts.
+    pub fn scene_folder(&self) -> Option<&Path> {
+        self.scene.as_deref()
+    }
+
+    /// Whether a file can be asked for: no window of the system is open or about to be.
+    pub fn free(&self) -> bool {
+        self.save_wanted.is_none() && !self.ask.open_somewhere()
+    }
+
+    /// Asks at the end of the frame where to save the file `name`; `write` gets the path, and
+    /// is dropped after a cancel. Does nothing unless [`Saving::free`].
+    pub fn want_save(&mut self, kind: Kind, name: String, write: Write) {
+        if self.free() {
+            self.save_wanted = Some(Save {
+                kind,
+                name,
+                write,
+                made: None,
+            });
+        }
+    }
+
+    /// Opens the system's window if a folder or a file is wanted.
     pub fn open(&mut self, frame: &eframe::Frame, ctx: &egui::Context) {
         if std::mem::take(&mut self.wanted) {
             self.ask.folder(frame, self.folder.as_deref(), ctx);
         }
+        let Some(mut save) = self.save_wanted.take() else {
+            return;
+        };
+        if self.ask.open_somewhere() {
+            return;
+        }
+        save.made = self.make_first(save.kind);
+        let (title, kind) = save.kind.window();
+        let what = SaveAs {
+            title,
+            kind,
+            name: &save.name,
+        };
+        let start = self.last(save.kind).clone();
+        self.ask.save_file(frame, what, start.as_deref(), ctx);
+        self.save_open = Some(save);
     }
 
-    /// Sets what a script answers the next time.
-    pub fn answer_next(&mut self, answer: Option<PathBuf>) {
-        self.ask.answer_next(answer);
+    /// Where the file of `kind` was last saved.
+    fn last(&self, kind: Kind) -> &Option<PathBuf> {
+        match kind {
+            Kind::Screenshot => &self.screenshot,
+            Kind::Scene => &self.scene,
+        }
+    }
+
+    /// Makes the folder the window of `kind` starts in, if that is the first one and is not
+    /// there; returns it if it was made.
+    fn make_first(&self, kind: Kind) -> Option<PathBuf> {
+        let start = self.last(kind).as_ref()?;
+        let missing = Some(start) == self.first.as_ref() && !start.exists();
+        (missing && std::fs::create_dir_all(start).is_ok()).then(|| start.clone())
+    }
+
+    /// Saves at the path chosen, or takes back after a cancel what was made for the window.
+    fn finish(&mut self, save: Save, chosen: Option<PathBuf>) {
+        let Some(path) = chosen else {
+            if let Some(made) = save.made {
+                // Only an empty folder goes.
+                let _ = std::fs::remove_dir(made);
+            }
+            return;
+        };
+        let path = std::path::absolute(&path).unwrap_or(path);
+        if let Some(folder) = path.parent().map(Path::to_path_buf) {
+            let (last, kept) = match save.kind {
+                Kind::Screenshot => (&mut self.screenshot, &mut self.kept.screenshot_folder),
+                Kind::Scene => (&mut self.scene, &mut self.kept.scene_folder),
+            };
+            *last = Some(folder.clone());
+            if self.remember {
+                *kept = Some(folder);
+                self.store();
+            }
+        }
+        (save.write)(path);
+    }
+
+    /// Whether the answer about a file is still to come; not while a script holds it back.
+    pub fn asking(&self) -> bool {
+        self.save_wanted.is_some() || (self.save_open.is_some() && self.ask.asking())
+    }
+
+    /// Sets what a script answers.
+    pub fn answer_next(&mut self, reply: Reply) {
+        self.ask.answer_next(reply);
     }
 
     /// A second questioner, for files, which a script answers as it does this one.
@@ -89,10 +229,18 @@ impl Saving {
         self.ask.beside()
     }
 
-    /// Takes over a folder that was chosen.
+    /// Takes over what was chosen.
     pub fn poll(&mut self) {
-        if let Some(folder) = self.ask.answer() {
-            self.choose(folder);
+        let Some(chosen) = self.ask.outcome() else {
+            return;
+        };
+        match self.save_open.take() {
+            Some(save) => self.finish(save, chosen),
+            None => {
+                if let Some(folder) = chosen {
+                    self.choose(folder);
+                }
+            }
         }
     }
 
@@ -147,6 +295,59 @@ mod tests {
         assert!(saving.updates());
         saving.set_updates(false);
         assert!(!new(None).updates());
+
+        // Screenshots and scenes have folders of their own, at first the usual one.
+        let save = |saving: &mut Saving, kind, chosen| {
+            let save = Save {
+                kind,
+                name: String::new(),
+                write: Box::new(|_| {}),
+                made: saving.make_first(kind),
+            };
+            saving.finish(save, chosen);
+        };
+        let usual = dir.join("usual");
+        let new = |option| Saving::new(option, Some(usual.clone()), Some(file.clone()), true);
+        let mut saving = new(None);
+        assert_eq!(saving.scene_folder(), Some(usual.as_path()));
+        // Made for the window, and taken back after a cancel.
+        assert_eq!(saving.make_first(Kind::Screenshot), Some(usual.clone()));
+        std::fs::remove_dir(&usual).unwrap();
+        save(&mut saving, Kind::Screenshot, None);
+        assert!(!usual.exists());
+        // One that was there, or holds something, stays.
+        std::fs::create_dir_all(&usual).unwrap();
+        save(&mut saving, Kind::Scene, None);
+        assert!(usual.exists());
+        save(
+            &mut saving,
+            Kind::Screenshot,
+            Some(dir.join("shots").join("a.png")),
+        );
+        save(
+            &mut saving,
+            Kind::Scene,
+            Some(dir.join("scenes").join("a.json")),
+        );
+        let next = new(None);
+        assert_eq!(next.screenshot, Some(dir.join("shots")));
+        assert_eq!(next.scene_folder(), Some(dir.join("scenes").as_path()));
+        assert_eq!(
+            next.folder(),
+            Some(dir.join("chosen").as_path()),
+            "Save to is its own"
+        );
+        // The option stands for all three and nothing of the two is remembered.
+        let mut saving = new(path("option"));
+        assert_eq!(saving.screenshot, path("option"));
+        assert_eq!(saving.scene_folder(), Some(Path::new("option")));
+        save(
+            &mut saving,
+            Kind::Scene,
+            Some(dir.join("other").join("a.json")),
+        );
+        assert_eq!(saving.scene_folder(), Some(dir.join("other").as_path()));
+        assert_eq!(new(None).scene_folder(), Some(dir.join("scenes").as_path()));
 
         // Without a file nothing is read or kept.
         let mut saving = Saving::new(None, path("usual"), None, true);

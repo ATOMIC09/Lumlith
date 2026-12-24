@@ -1,8 +1,9 @@
 //! Saving what is shown as a PNG: the map and the isometric view from their tiles, the preview
 //! from its image.
 
-use std::io::{Cursor, Write as _};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -12,7 +13,8 @@ use project::{SceneFile, scene_file_name};
 
 use crate::iso_worker::IsoOf;
 use crate::map_worker::{MapOf, MapPicture};
-use crate::save::{NO_FOLDER, free_path};
+use crate::save::write_chosen;
+use crate::saving::Write;
 use crate::view_keys::{self, Press};
 
 /// The pixels of a picture: RGB, row by row.
@@ -103,39 +105,15 @@ fn file_name(world_name: &str, kind: &str, time: &str) -> String {
     format!("{world} {kind} {time}.png")
 }
 
-/// Writes `bytes` to a new file `name` in `dir`, or a numbered one: never over a file.
-fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(dir)?;
-    loop {
-        let path = free_path(dir, name);
-        let new = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path);
-        let mut file = match new {
-            Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        };
-        if let Err(e) = file.write_all(bytes) {
-            drop(file);
-            // Half a picture is of no use; the write's error is the one to tell.
-            let _ = std::fs::remove_file(&path);
-            return Err(e);
-        }
-        return Ok(std::path::absolute(&path).unwrap_or(path));
-    }
-}
-
-/// The pixels as a PNG in `dir`.
-fn write_png(dir: &Path, name: &str, pixels: Pixels) -> Result<PathBuf, String> {
+/// The pixels as a PNG at the path chosen.
+fn write_png(chosen: &Path, pixels: Pixels) -> Result<PathBuf, String> {
     let [width, height] = pixels.size;
     let mut png = Cursor::new(Vec::new());
     image::RgbImage::from_raw(width, height, pixels.rgb)
-        .ok_or("the picture has the wrong size")?
+        .ok_or("the screenshot has the wrong size")?
         .write_to(&mut png, image::ImageFormat::Png)
         .map_err(|e| e.to_string())?;
-    write_new(dir, name, png.get_ref()).map_err(|e| e.to_string())
+    write_chosen(chosen, "png", png.get_ref()).map_err(|e| e.to_string())
 }
 
 /// The map's pixels from its tiles, each read by `read` as RGBA; black where nothing is drawn.
@@ -189,8 +167,8 @@ pub struct SavedPicture {
 pub struct Saves {
     send: Sender<SavedPicture>,
     done: Receiver<SavedPicture>,
-    /// Those asked for and not yet done.
-    writing: usize,
+    /// Those with a place and not yet done.
+    writing: Arc<AtomicUsize>,
 }
 
 impl Default for Saves {
@@ -199,51 +177,55 @@ impl Default for Saves {
         Saves {
             send,
             done,
-            writing: 0,
+            writing: Arc::default(),
         }
     }
 }
 
 impl Saves {
-    /// What takes the pixels of the picture `of` to a file in `dir`, on a thread of its own;
-    /// `ctx` is woken once it is there.
-    pub fn take(
-        &mut self,
-        dir: Option<&Path>,
-        world_name: &str,
-        time: &str,
-        of: Of,
-        ctx: egui::Context,
-    ) -> Take {
-        self.writing += 1;
-        let dir = dir.map(Path::to_path_buf);
-        let name = file_name(world_name, of.kind(), time);
+    /// The two ends of the picture `of`: what takes its pixels, and what writes them to the
+    /// path chosen, on a thread of its own, once they are there; `ctx` is woken after that.
+    /// Either may come first.
+    pub fn take(&self, of: Of, ctx: egui::Context) -> (Take, Write) {
+        let (give, pixels) = channel();
         let send = self.send.clone();
-        let unwritten = Unwritten::new();
-        Box::new(move |pixels| {
+        let writing = Arc::clone(&self.writing);
+        let take: Take = Box::new(move |pixels| {
+            // Nobody waits after a cancel.
+            let _ = give.send(pixels);
+        });
+        let write: Write = Box::new(move |chosen| {
+            writing.fetch_add(1, Ordering::SeqCst);
+            let unwritten = Unwritten::new();
             std::thread::spawn(move || {
                 let _unwritten = unwritten;
-                let file = dir.ok_or_else(|| NO_FOLDER.to_string()).and_then(|dir| {
-                    let pixels = pixels?;
-                    write_png(&dir, &name, pixels)
-                });
+                let file = pixels
+                    .recv()
+                    .unwrap_or_else(|_| Err("The screenshot could not be taken.".to_string()))
+                    .and_then(|pixels| write_png(&chosen, pixels));
                 let _ = send.send(SavedPicture { of, file });
                 ctx.request_repaint();
             });
-        })
+        });
+        (take, write)
     }
 
     /// The next picture that is done.
     pub fn next(&mut self) -> Option<SavedPicture> {
         let saved = self.done.try_recv().ok()?;
-        self.writing = self.writing.saturating_sub(1);
+        self.writing.fetch_sub(1, Ordering::SeqCst);
         Some(saved)
     }
 
     /// Whether a file is still to come.
     pub fn writing(&self) -> bool {
-        self.writing > 0
+        self.writing.load(Ordering::SeqCst) > 0
     }
+}
+
+/// The name filled in for a picture of `of`.
+pub fn picture_name(world_name: &str, of: &Of, time: &str) -> String {
+    file_name(world_name, of.kind(), time)
 }
 
 #[cfg(test)]
@@ -267,18 +249,36 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_never_takes_a_file() {
+    fn the_pixels_at_the_press_are_written_once_a_place_is_chosen() {
         let dir = std::env::temp_dir().join(format!("lumlith-gui-pic-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let pixels = || Pixels {
+        let of = Of::Iso {
+            of: IsoOf::new(world::Dimension::Overworld, None, 135, 0.0, 0),
+            level: MapLevel::ONE,
+            origin: [0; 2],
+            size: [1; 2],
+        };
+        let mut saves = Saves::default();
+        let (take, write) = saves.take(of.clone(), egui::Context::default());
+        take(Ok(Pixels {
             size: [1, 1],
             rgb: vec![1, 2, 3],
+        }));
+        assert!(
+            !saves.writing(),
+            "nothing to wait for before a place is chosen"
+        );
+        write(dir.join("a.png"));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let saved = loop {
+            if let Some(saved) = saves.next() {
+                break saved;
+            }
+            assert!(std::time::Instant::now() < until, "nothing was written");
+            std::thread::sleep(std::time::Duration::from_millis(1));
         };
-        let first = write_png(&dir, "w map t.png", pixels()).unwrap();
-        let second = write_png(&dir, "w map t.png", pixels()).unwrap();
-        assert_eq!(first.file_name().unwrap(), "w map t.png");
-        assert_eq!(second.file_name().unwrap(), "w map t 2.png");
-        let read = image::open(&second).unwrap().into_rgb8();
+        assert!(!saves.writing());
+        let read = image::open(saved.file.unwrap()).unwrap().into_rgb8();
         assert_eq!(read.into_raw(), [1, 2, 3]);
         std::fs::remove_dir_all(dir).unwrap();
     }

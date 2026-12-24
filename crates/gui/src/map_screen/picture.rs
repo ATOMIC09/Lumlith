@@ -9,7 +9,8 @@ use super::MapScreen;
 use crate::dates::file_time_now;
 use crate::map_worker::MapPicture;
 use crate::opened::Tab;
-use crate::save_picture::{Of, Take};
+use crate::save_picture::{self, Of, Take};
+use crate::saving::{Kind, Saving};
 
 /// The longest a picture of tiles waits for missing ones.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -19,8 +20,8 @@ pub(super) struct Pending {
     of: Of,
     tiles: Vec<TileKey>,
     until: Instant,
-    /// The time of the press, for the file's name.
-    time: String,
+    /// Takes its pixels.
+    take: Take,
 }
 
 impl MapScreen {
@@ -45,17 +46,19 @@ impl MapScreen {
         }
     }
 
-    /// Saves a picture of what is shown.
-    pub(super) fn save_picture(&mut self, ctx: &egui::Context) {
-        // One picture of tiles waits at a time.
-        if self.pending_picture.is_some() {
+    /// Takes a screenshot and asks where to save it.
+    pub(super) fn save_picture(&mut self, ctx: &egui::Context, saving: &mut Saving) {
+        // One picture of tiles waits at a time, and one window of the system is open at a time.
+        if self.pending_picture.is_some() || !saving.free() {
             return;
         }
         let Some(of) = self.pictured() else {
             return;
         };
         (self.saved, self.saved_picture) = (None, None);
-        let time = file_time_now();
+        let name = save_picture::picture_name(&self.name, &of, &file_time_now());
+        let (take, write) = self.saves.take(of.clone(), ctx.clone());
+        saving.want_save(Kind::Screenshot, name, write);
         let tiles = match of {
             Of::Map { .. } => self.view.as_ref().map(|view| view.wanted(None)),
             Of::Iso { .. } => Some(self.iso.wanted()),
@@ -67,20 +70,12 @@ impl MapScreen {
                     of,
                     tiles,
                     until: Instant::now() + PATIENCE,
-                    time,
+                    take,
                 });
             }
-            None => {
-                let take = self.take_for(ctx, &time, of);
-                self.preview.save_picture(take);
-            }
+            None => self.preview.save_picture(take),
         }
         ctx.request_repaint();
-    }
-
-    fn take_for(&mut self, ctx: &egui::Context, time: &str, of: Of) -> Take {
-        let dir = self.scenes_dir.as_deref();
-        self.saves.take(dir, &self.name, time, of, ctx.clone())
     }
 
     /// Hands the waiting picture to the worker once its tiles are there, the time is up or the
@@ -99,10 +94,15 @@ impl MapScreen {
             ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }
+        self.hand_over_picture();
+    }
+
+    /// Hands the waiting picture to the worker, with the tiles that are there.
+    pub(super) fn hand_over_picture(&mut self) {
         let Some(pending) = self.pending_picture.take() else {
             return;
         };
-        let take = self.take_for(ctx, &pending.time, pending.of.clone());
+        let take = pending.take;
         match pending.of {
             Of::Map {
                 of, origin, size, ..

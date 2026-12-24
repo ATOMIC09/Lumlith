@@ -1,15 +1,17 @@
-//! The top bar of an opened world: its tabs and the button that saves the scene.
+//! The top bar of an opened world: its tabs and the buttons that save.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Rect};
-use project::{SceneBox, SceneFile};
+use project::{SceneBox, SceneFile, scene_file_name};
 
 use super::MapScreen;
 use crate::box_view::{self, SaveButtons};
+use crate::dates::file_time_now;
 use crate::opened::Tab;
 use crate::save;
 use crate::save_picture;
+use crate::saving::{Kind, Saving};
 
 impl MapScreen {
     /// Takes Escape on the preview, or if a height field or the render box has a use for it.
@@ -102,16 +104,18 @@ impl MapScreen {
         Some(settings.scene(&self.world.named, self.of.dim, bounds))
     }
 
-    /// The top bar's buttons that save the box's scene and a picture of what is shown, the key
+    /// The top bar's buttons that save the box's scene and a screenshot of what is shown, the key
     /// P, and what became of the last save; the tabs are in `tab_room`.
     pub(super) fn save_ui(
         &mut self,
         ui: &mut egui::Ui,
         bar: Rect,
         tab_room: Option<Rect>,
+        saving: &mut Saving,
         drawn: &mut Vec<String>,
     ) {
         let ctx = ui.ctx().clone();
+        self.take_scenes_saved();
         // The isometric view shows no box, so it has no scene to save.
         let scene = self.scene().filter(|_| self.tab != Tab::Iso);
         // Only the last thing saved has a note, and only while it is what is on screen.
@@ -136,7 +140,7 @@ impl MapScreen {
         let typing = self.editing();
         if clicked.picture || ctx.input(|i| save_picture::key_pressed(&i.events, typing)) {
             self.finish_fields();
-            self.save_picture(&ctx);
+            self.save_picture(&ctx, saving);
         }
         self.picture_step(&ctx);
         if !clicked.scene {
@@ -146,9 +150,25 @@ impl MapScreen {
         let Some(scene) = self.scene() else {
             return;
         };
-        let saved = save::save(self.scenes_dir.as_deref(), &self.name, scene);
-        self.printed = saved.path().map(Path::to_path_buf);
-        (self.saved, self.saved_picture) = (Some(saved), None);
+        if !saving.free() {
+            return;
+        }
+        (self.saved, self.saved_picture) = (None, None);
+        let name = scene_file_name(&self.name, &file_time_now());
+        let send = self.scenes_written.0.clone();
+        let write = Box::new(move |chosen: PathBuf| {
+            // The screen may be gone by now: the file is written all the same.
+            let _ = send.send(save::save(&chosen, scene));
+        });
+        saving.want_save(Kind::Scene, name, write);
         ctx.request_repaint();
+    }
+
+    /// Takes over the scenes that have reached their files.
+    pub(super) fn take_scenes_saved(&mut self) {
+        while let Ok(saved) = self.scenes_written.1.try_recv() {
+            self.printed = saved.path().map(Path::to_path_buf);
+            (self.saved, self.saved_picture) = (Some(saved), None);
+        }
     }
 }

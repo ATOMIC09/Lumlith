@@ -1,4 +1,5 @@
 use super::*;
+use crate::ask_path::Reply;
 
 #[test]
 fn every_step() {
@@ -20,10 +21,12 @@ fn every_step() {
 
 #[test]
 fn pick_steps() {
-    let text = "pick out/a b\npick cancel";
+    let text = "pick out/a b\npick cancel\npick later";
     let steps: Vec<Step> = parse(text).unwrap().into_iter().map(|s| s.1).collect();
-    let folder = Step::Pick(Some(PathBuf::from("out/a b")));
-    assert_eq!(steps, [folder, Step::Pick(None)]);
+    let folder = Step::Pick(Reply::Now(Some(PathBuf::from("out/a b"))));
+    let rest = [Step::Pick(Reply::Now(None)), Step::Pick(Reply::Later)];
+    assert_eq!(steps[0], folder);
+    assert_eq!(steps[1..], rest);
     assert!(parse("pick").is_err());
 }
 

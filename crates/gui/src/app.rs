@@ -795,9 +795,10 @@ impl eframe::App for App {
             || self.pictures.pending() > 0
             || self.scanner.busy()
             || self.screen.is_opening()
-            || self.scenes.asking();
+            || self.scenes.asking()
+            || self.saving.asking();
         self.saving.open(frame, &ctx);
-        self.scenes.ask(frame, self.saving.folder(), &ctx);
+        self.scenes.ask(frame, self.saving.scene_folder(), &ctx);
         self.menu(&ctx);
         // Whatever took the preview off the screen, or the pointer's button up.
         look_hold::sweep(&ctx);
