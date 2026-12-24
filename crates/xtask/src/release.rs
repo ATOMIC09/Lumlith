@@ -16,7 +16,7 @@ Start chunkray-app.exe (double click it).
 
 What you need:
   - Windows 10 or 11
-  - a graphics card with Vulkan or DirectX 12
+  - a graphics card with Vulkan
   - Minecraft for Windows, installed
 
 ChunkRay reads the textures and models from the installed game. They are not part of ChunkRay.

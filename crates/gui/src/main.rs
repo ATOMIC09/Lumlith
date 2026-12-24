@@ -28,6 +28,7 @@ mod map_layers;
 mod map_screen;
 mod map_worker;
 mod menu;
+mod no_card;
 mod number_field;
 mod open_file;
 mod opened;
@@ -69,7 +70,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
+use eframe::egui_wgpu::{WgpuError, WgpuSetup, WgpuSetupCreateNew};
+use eframe::wgpu::Backends;
 
 use app::{Carried, Geometry, Slot};
 use card::{Card, Losses, Waiting};
@@ -170,15 +172,13 @@ fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(),
     let mut losses = Losses::default();
     let mut waiting = Waiting::default();
     let mut lost_before = false;
-    // Asked only when no window can be made without it, to keep its driver out otherwise.
-    let mut opengl = false;
     loop {
         let window = slot.lock().ok().and_then(|carried| {
             let old = carried.as_ref()?.old.as_ref()?;
             old.window
         });
         let card = Arc::new(Card::default());
-        let native = native_options(adapter, opengl, scripted, window, &card);
+        let native = native_options(adapter, scripted, window, &card);
         let (theirs, watched) = (Arc::clone(slot), Arc::clone(&card));
         let ran = catch_unwind(AssertUnwindSafe(|| {
             eframe::run_native(
@@ -187,19 +187,21 @@ fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(),
                 Box::new(move |cc| Ok(Box::new(app::App::new(cc, theirs, watched)?))),
             )
         }));
-        if !opengl && matches!(ran, Ok(Err(eframe::Error::Wgpu(_)))) {
-            opengl = true;
-            card.release();
-            continue;
-        }
-        // The next window starts without it again.
-        opengl = false;
         // A window that ends for the loss of its device leaves the slot filled.
         let left = slot.lock().is_ok_and(|carried| carried.is_some());
         match ran {
             Ok(Ok(())) if !left => return Ok(()),
             Ok(Ok(())) => {}
-            Ok(Err(e)) if !lost_before => return Err(e.to_string()),
+            Ok(Err(e)) if !lost_before => {
+                let Some(why) = no_card(&e) else {
+                    return Err(e.to_string());
+                };
+                // Whoever started the program without a terminal would see nothing at all.
+                if !scripted {
+                    no_card::show(slot);
+                }
+                return Err(why);
+            }
             // The driver may take long to come back: waiting for it is not a loss.
             Ok(Err(e)) => {
                 let _ = writeln!(std::io::stderr(), "no window yet: {e}");
@@ -227,10 +229,21 @@ fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(),
     }
 }
 
-/// How a window and its device are made: the same way each time, with or without OpenGL.
+/// Why a window could not be made, if it is that no card fits.
+fn no_card(error: &eframe::Error) -> Option<String> {
+    match error {
+        // Without Vulkan on the computer, there is nothing to draw the window on.
+        eframe::Error::Wgpu(WgpuError::CreateSurfaceError(_)) => Some(gpu::NO_CARD.to_string()),
+        eframe::Error::Wgpu(WgpuError::CustomNativeAdapterSelectionError(text)) => {
+            (text == gpu::NO_CARD || text == gpu::NO_CARD_FOR_WINDOW).then(|| text.clone())
+        }
+        _ => None,
+    }
+}
+
+/// How a window and its device are made: the same way each time.
 fn native_options(
     adapter: Option<&str>,
-    opengl: bool,
     scripted: bool,
     window: Option<Geometry>,
     card: &Arc<Card>,
@@ -264,12 +277,8 @@ fn native_options(
 
     let adapter = adapter.map(str::to_string);
     let mut setup = WgpuSetupCreateNew::without_display_handle();
-    if !opengl {
-        setup
-            .instance_descriptor
-            .backends
-            .remove(eframe::wgpu::Backends::GL);
-    }
+    // The only APIs used; what the environment asks for (WGPU_BACKEND) stays in force.
+    setup.instance_descriptor.backends &= Backends::VULKAN | Backends::METAL;
     setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
         gpu::choose_from(adapters, adapter.as_deref(), surface)
     }));

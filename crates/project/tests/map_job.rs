@@ -87,7 +87,7 @@ impl Setup {
 fn has_gpu() -> bool {
     match gpu::Gpu::open(None) {
         Ok(_) => true,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("no GPU adapter; skipping");
             false
         }

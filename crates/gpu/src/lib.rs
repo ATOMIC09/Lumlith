@@ -72,13 +72,12 @@ fn type_rank(t: wgpu::DeviceType) -> Option<u32> {
     }
 }
 
-/// Rank of a backend: Vulkan, Metal, Dx12, then the rest.
+/// Rank of a backend: Vulkan, Metal, then the rest.
 fn backend_rank(b: wgpu::Backend) -> u32 {
     match b {
         wgpu::Backend::Vulkan => 0,
         wgpu::Backend::Metal => 1,
-        wgpu::Backend::Dx12 => 2,
-        _ => 3,
+        _ => 2,
     }
 }
 
@@ -111,42 +110,33 @@ fn candidate(adapter: &wgpu::Adapter) -> Candidate {
     }
 }
 
-// The instances live as long as the process and are never dropped: loading and unloading the
-// drivers' libraries again and again can crash when a driver's own thread still runs.
+/// What is said when there is no card to use: only Vulkan and Metal are used.
+pub const NO_CARD: &str = "no graphics card with Vulkan was found";
+/// What is said when the cards there are cannot show the window.
+pub const NO_CARD_FOR_WINDOW: &str = "no GPU adapter found that can show the window";
 
-/// Asks Vulkan, DirectX 12 and Metal.
-static MAIN: LazyLock<wgpu::Instance> = LazyLock::new(|| instance(wgpu::Backends::PRIMARY));
-/// Asks OpenGL. It is apart so that its driver is loaded only when it is asked.
-static OPENGL: LazyLock<wgpu::Instance> = LazyLock::new(|| instance(wgpu::Backends::GL));
-
-/// An instance for `backends`.
-fn instance(backends: wgpu::Backends) -> wgpu::Instance {
+/// The one instance, for Vulkan and Metal. It lives as long as the process and is never dropped:
+/// loading and unloading the drivers' libraries again and again can crash when a driver's own
+/// thread still runs.
+static INSTANCE: LazyLock<wgpu::Instance> = LazyLock::new(|| {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-    descriptor.backends = backends;
+    descriptor.backends = wgpu::Backends::VULKAN | wgpu::Backends::METAL;
     wgpu::Instance::new(descriptor)
-}
+});
 
-/// The adapters of one instance.
-fn adapters_of(instance: &wgpu::Instance) -> Vec<wgpu::Adapter> {
-    pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
-}
+/// Its cards, listed once: listing Vulkan's cards while devices come and go on other threads can
+/// crash NVIDIA's driver.
+static CARDS: LazyLock<Vec<wgpu::Adapter>> =
+    LazyLock::new(|| pollster::block_on(INSTANCE.enumerate_adapters(wgpu::Backends::all())));
 
-/// All adapters on all backends.
+/// All adapters that can be chosen from.
 pub fn list_adapters() -> Vec<wgpu::Adapter> {
-    let mut adapters = adapters_of(&MAIN);
-    adapters.extend(adapters_of(&OPENGL));
-    adapters
+    CARDS.clone()
 }
 
-/// Chooses an adapter by the rule of [`pick`], with a clear error when none fits. OpenGL is asked
-/// only when no other API has an adapter that fits.
+/// Chooses an adapter by the rule of [`pick`], with a clear error when none fits.
 pub fn choose_adapter(name: Option<&str>) -> Result<wgpu::Adapter, String> {
-    let mut adapters = adapters_of(&MAIN);
-    if let Ok(adapter) = choose_from(&adapters, name, None) {
-        return Ok(adapter);
-    }
-    adapters.extend(adapters_of(&OPENGL));
-    choose_from(&adapters, name, None)
+    choose_from(&CARDS, name, None)
 }
 
 /// Like [`choose_adapter`] on the given adapters; with a surface, only one that can present to it.
@@ -176,11 +166,11 @@ fn choose_index(
     }
     // A card fits the rule, so only the window ruled it out.
     Err(match name {
-        _ if pick(candidates, name).is_some() => {
-            "no GPU adapter found that can show the window".to_string()
+        _ if pick(candidates, name).is_some() => NO_CARD_FOR_WINDOW.to_string(),
+        Some(n) if !candidates.is_empty() => {
+            format!("no GPU adapter has a name containing \"{n}\"")
         }
-        Some(n) => format!("no GPU adapter has a name containing \"{n}\""),
-        None => "no GPU adapter found (software adapters are not used)".to_string(),
+        _ => NO_CARD.to_string(),
     })
 }
 
@@ -454,7 +444,7 @@ mod tests {
         let list = [
             c("soft", Cpu, Vulkan),
             c("Intel UHD", IntegratedGpu, Vulkan),
-            c("NVIDIA RTX", DiscreteGpu, Dx12),
+            c("NVIDIA RTX", DiscreteGpu, Metal),
             c("NVIDIA RTX", DiscreteGpu, Vulkan),
             c("NVIDIA RTX", DiscreteGpu, Gl),
         ];
@@ -488,16 +478,17 @@ mod tests {
         ];
         assert_eq!(choose_index(&list, &[true, true], None), Ok(0));
         assert_eq!(choose_index(&list, &[false, true], None), Ok(1));
-        let window = Err("no GPU adapter found that can show the window".to_string());
+        let window = Err(NO_CARD_FOR_WINDOW.to_string());
         assert_eq!(choose_index(&list, &[false, false], None), window);
         assert_eq!(choose_index(&list, &[false, true], Some("rtx")), window);
         assert_eq!(
             choose_index(&list, &[true, true], Some("amd")),
             Err("no GPU adapter has a name containing \"amd\"".to_string())
         );
+        assert_eq!(choose_index(&[], &[], None), Err(NO_CARD.to_string()));
         assert_eq!(
-            choose_index(&[], &[], None),
-            Err("no GPU adapter found (software adapters are not used)".to_string())
+            choose_index(&[], &[], Some("amd")),
+            Err(NO_CARD.to_string())
         );
     }
 
@@ -505,7 +496,7 @@ mod tests {
         let _guard = test_lock();
         match smoke(width, height) {
             Ok(rgb) => assert_eq!(rgb, smoke_cpu(width, height)),
-            Err(e) if e.contains("no GPU adapter") => {
+            Err(e) if e == NO_CARD => {
                 eprintln!("skipped: {e}");
             }
             Err(e) => panic!("{e}"),

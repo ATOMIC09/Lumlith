@@ -13,7 +13,7 @@ fn a_pick_is_the_first_hit_of_the_tracer() {
     let _guard = gpu::test_lock();
     let device = match gpu::Gpu::open(None) {
         Ok(g) => g,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("skipped: {e}");
             return;
         }

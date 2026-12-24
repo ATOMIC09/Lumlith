@@ -13,7 +13,7 @@ const SIZE: [u32; 2] = [203, 117];
 fn scene_on_gpu() -> Option<gpu::GpuScene> {
     let device = match gpu::Gpu::open(None) {
         Ok(g) => g,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("skipped: {e}");
             return None;
         }
@@ -189,7 +189,7 @@ fn the_texture_follows_a_reset_with_another_light() {
 fn regions_on_gpu() -> Option<gpu::RegionScene> {
     let device = match gpu::Gpu::open(None) {
         Ok(g) => g,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("skipped: {e}");
             return None;
         }

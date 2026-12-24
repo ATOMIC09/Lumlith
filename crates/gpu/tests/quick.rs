@@ -17,7 +17,7 @@ type Bricks<'a> = &'a dyn Fn(usize, usize, usize, &mut [u16; 512]) -> Option<u16
 fn open_gpu() -> Option<gpu::Gpu> {
     match gpu::Gpu::open(None) {
         Ok(g) => Some(g),
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("skipped: {e}");
             None
         }

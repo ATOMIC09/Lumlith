@@ -123,7 +123,7 @@ fn the_shader_gives_the_points_of_the_cpu_twin() {
     let _guard = test_lock();
     let device = match Gpu::open(None) {
         Ok(g) => g,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("skipped: {e}");
             return;
         }
