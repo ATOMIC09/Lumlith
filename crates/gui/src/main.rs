@@ -31,6 +31,8 @@ mod map_layers;
 mod map_screen;
 mod map_worker;
 mod menu;
+#[cfg(windows)]
+mod message;
 mod newer;
 mod no_card;
 mod number_field;
@@ -69,6 +71,8 @@ mod switch;
 mod text;
 mod theme;
 mod time_strip;
+#[cfg(windows)]
+mod uninstall;
 mod view;
 mod view_keys;
 mod wall;
@@ -107,6 +111,8 @@ fn main() -> ExitCode {
             let _ = writeln!(std::io::stdout(), "{}", options::USAGE);
             return ExitCode::SUCCESS;
         }
+        #[cfg(windows)]
+        Ok(options::Command::Uninstall { code, data }) => return uninstall::run(&code, data),
         Ok(options::Command::Run(options)) => options,
         Err(e) => return fail(&format!("{e}\n{}", options::USAGE)),
     };
@@ -124,6 +130,11 @@ fn fail(text: &str) -> ExitCode {
 
 /// Reads all that is needed before the window, then runs it.
 fn run(options: &options::Options, start: Instant) -> Result<(), String> {
+    // Tells `--uninstall` that Lumlith is open; a script run is no window of the user's.
+    #[cfg(windows)]
+    if options.script.is_none() {
+        uninstall::mark_open();
+    }
     let script = match &options.script {
         Some(path) => {
             let text = std::fs::read_to_string(path)

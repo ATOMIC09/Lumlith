@@ -329,10 +329,24 @@ fn release(root: &Path, copy: &str, lock: File) {
 }
 
 /// Deletes the copies in `root` that nobody holds: what a crash or a hard exit left behind.
-/// Only folders with their lock file beside them are looked at. When `root` is the program's own
-/// folder `own`, its lock files that stand alone are deleted too. `root` is resolved. Best effort.
+/// When `root` is the program's own folder `own`, its lock files that stand alone are deleted
+/// too. `root` is resolved. Best effort.
 fn sweep(root: &Path, own: Option<&Path>) {
     let own = own.and_then(|o| resolve(o).ok()).is_some_and(|o| o == root);
+    each_unheld(root, own, |copy, folders, held| {
+        folders.iter().for_each(|f| remove_copy(f));
+        // Also deletes a lock file that stands alone, in the own folder. A run about to make this
+        // copy creates no folder before it has the lock: either it has it, and we do not get here,
+        // or it finds the lock held and takes the next name, or the file stays or is made anew,
+        // see `release`.
+        release(root, copy, held);
+    });
+}
+
+/// Calls `found` with each copy in `root` that nobody holds: its name, the folders it may lie in
+/// and its lock, taken. Only folders with their lock file beside them are looked at; a lock file
+/// that stands alone counts only in the program's own folder.
+fn each_unheld(root: &Path, own: bool, mut found: impl FnMut(&str, &[PathBuf; 2], File)) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
@@ -356,15 +370,41 @@ fn sweep(root: &Path, own: Option<&Path>) {
         if !own && !folders.iter().any(|f| is_there(f)) {
             continue;
         }
-        let Ok(Some(held)) = lock(&entry.path(), false) else {
-            continue;
-        };
-        folders.iter().for_each(|f| remove_copy(f));
-        // Also deletes a lock file that stands alone, in the own folder. A run about to make this copy creates no
-        // folder before it has the lock: either it has it, and we do not get here, or it finds
-        // the lock held and takes the next name, or the file stays or is made anew, see
-        // `release`.
-        release(root, copy, held);
+        if let Ok(Some(held)) = lock(&entry.path(), false) {
+            found(copy, &folders, held);
+        }
+    }
+}
+
+/// `root` resolved, when it is a folder itself and no link or junction to one.
+fn real_folder(root: &Path) -> Option<PathBuf> {
+    // A link is no folder here, as it is not followed.
+    if !fs::symlink_metadata(root).ok()?.is_dir() {
+        return None;
+    }
+    resolve(root).ok()
+}
+
+/// The bytes of the copies in the program's own snapshot folder `root` that nobody holds: those
+/// [`delete_leftovers`] deletes.
+pub fn leftovers_size(root: &Path) -> u64 {
+    let mut size = 0;
+    if let Some(root) = real_folder(root) {
+        // The lock is let go at once.
+        each_unheld(&root, true, |_, folders, _| {
+            for file in folders.iter().filter_map(|f| copy_files_in(f)).flatten() {
+                size += fs::symlink_metadata(file).map_or(0, |m| m.len());
+            }
+        });
+    }
+    size
+}
+
+/// Deletes the copies in the program's own snapshot folder `root` that nobody holds, and their
+/// lock files. No link is followed; what is held, foreign or cannot be deleted stays.
+pub fn delete_leftovers(root: &Path) {
+    if let Some(root) = real_folder(root) {
+        sweep(&root, Some(&root));
     }
 }
 
@@ -1062,6 +1102,50 @@ mod tests {
         sweep(&real, Some(&tmp.0.join("worlds").join("..").join("snaps")));
         assert_eq!(names(&root), ["held.lock", "theirs.lock"]);
         drop(held);
+    }
+
+    #[test]
+    fn leftovers_are_counted_and_deleted_and_held_copies_stay() {
+        let tmp = Temp::new("snap-leftovers");
+        let world = tmp.0.join("worlds").join("abc");
+        fake_world(&world);
+        let root = tmp.0.join("snaps");
+        assert_eq!(leftovers_size(&root), 0);
+        snapshot_world(&world, &root).unwrap();
+        // "level", "Name", "table" and the line of CURRENT.
+        let one = 5 + 4 + 5 + 16;
+        assert_eq!(leftovers_size(&root), one);
+        let (held, hold) = snapshot_held(&world, &root).unwrap();
+        finish_removals();
+        fs::write(root.join("notes.txt"), b"mine").unwrap();
+        // The first copy was taken again, so nothing is left over.
+        assert_eq!(leftovers_size(&root), 0);
+        let (other, second) = snapshot_held(&world, &root).unwrap();
+        finish_removals();
+        drop(second.take());
+        assert_eq!(leftovers_size(&root), one);
+        delete_leftovers(&root);
+        assert!(!other.exists() && held.is_dir());
+        assert_eq!(names(&root), ["abc", "abc.lock", "notes.txt"]);
+        drop(hold);
+        finish_removals();
+    }
+
+    #[test]
+    fn leftovers_behind_a_link_stay() {
+        let tmp = Temp::new("snap-leftlink");
+        let world = tmp.0.join("worlds").join("abc");
+        fake_world(&world);
+        let real = tmp.0.join("real");
+        snapshot_world(&world, &real).unwrap();
+        let link = tmp.0.join("snaps");
+        if !link_folder(&real, &link) {
+            eprintln!("links cannot be made here; skipping");
+            return;
+        }
+        assert_eq!(leftovers_size(&link), 0);
+        delete_leftovers(&link);
+        assert_eq!(names(&real), ["abc", "abc.lock"]);
     }
 
     #[test]

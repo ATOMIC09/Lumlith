@@ -28,6 +28,7 @@ mod map_job;
 mod map_models;
 mod map_png;
 mod map_tiles;
+mod own_data;
 mod picture;
 mod preview;
 mod queue;
@@ -53,6 +54,7 @@ pub use map_models::{BedrockMap, WorldBiomes};
 pub use map_tiles::{
     MapTiles, NO_TOP, Step, TILE_CACHE, Tile, TileSettings, TileStats, with_map_tiles,
 };
+pub use own_data::{delete_own_data, own_data_folder, own_data_size};
 pub use picture::{Picture, load_picture};
 pub use preview::Preview;
 pub use queue::{Handover, QueueHost, RenderId, RenderOrder, RenderQueue, RenderRow, RenderState};

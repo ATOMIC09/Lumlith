@@ -5,6 +5,7 @@
 const RT_ICON: u16 = 3;
 const RT_GROUP_ICON: u16 = 14;
 const RT_VERSION: u16 = 16;
+const RT_MANIFEST: u16 = 24;
 /// English (United States).
 const LANGUAGE: u16 = 0x0409;
 /// The code page of the version strings: Unicode.
@@ -92,6 +93,12 @@ pub fn file(icons: &[IconImage], version: &Version) -> Vec<u8> {
     }
     entry(&mut out, RT_VERSION, 1, LANGUAGE, &version_info(version));
     out
+}
+
+/// Adds a manifest to a `.res` file under this number.
+#[allow(dead_code)] // The command line has none.
+pub fn add_manifest(file: &mut Vec<u8>, id: u16, text: &str) {
+    entry(file, RT_MANIFEST, id, LANGUAGE, text.as_bytes());
 }
 
 /// Adds one entry: its header, the data, and zeros up to a multiple of four.
@@ -245,5 +252,11 @@ mod tests {
         assert_eq!(u16::from_le_bytes([info[0], info[1]]) as usize, info.len());
         assert!(info.windows(10).any(|w| w == wide("1.2.3")[..10].to_vec()));
         assert_eq!(entries(&file(&[], &version)).len(), 2);
+        let mut with = file(&[], &version);
+        add_manifest(&mut with, 2, "<assembly/>");
+        assert_eq!(
+            entries(&with).last(),
+            Some(&(24, 2, b"<assembly/>".to_vec()))
+        );
     }
 }

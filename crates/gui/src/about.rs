@@ -104,7 +104,7 @@ fn id(what: &str) -> Id {
 }
 
 /// A size as Windows counts it: whole MB, and GB with one digit from 10,000 MB on.
-fn size_text(bytes: u64) -> String {
+pub(crate) fn size_text(bytes: u64) -> String {
     const MB: u64 = 1 << 20;
     let whole = (bytes.saturating_add(MB / 2) / MB).max(1);
     if whole < 10_000 {

@@ -1,5 +1,5 @@
-//! Tells the program where its source is, and gives `lumlith-app.exe` its icon and version
-//! details.
+//! Tells the program where its source is, and gives `lumlith-app.exe` its icon, version
+//! details and a manifest.
 
 #[path = "src/icon.rs"]
 mod icon;
@@ -12,6 +12,19 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use image::ImageEncoder as _;
+
+/// Names version 6 of the common controls, for the task dialog of `--uninstall`. Under the number
+/// 2 it holds only where the program asks for it, not for the whole process.
+const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+        processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+</assembly>
+"#;
 
 const SIZES: [u32; 9] = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 
@@ -53,7 +66,9 @@ fn main() {
         copyright: "AGPL-3.0",
     };
     let path = PathBuf::from(var("OUT_DIR")).join("lumlith-app.res");
-    std::fs::write(&path, res::file(&icons, &version)).expect("the .res file can be written");
+    let mut file = res::file(&icons, &version);
+    res::add_manifest(&mut file, 2, MANIFEST);
+    std::fs::write(&path, file).expect("the .res file can be written");
     println!("cargo:rustc-link-arg-bins={}", path.display());
 }
 

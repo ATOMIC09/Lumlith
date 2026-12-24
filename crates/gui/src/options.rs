@@ -28,7 +28,9 @@ usage: lumlith-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--pack
                         pick <path>|cancel|later (answers the next question for a folder or file, or
                         the one held by later);
                         newest <tag> (the newest release, which a script never asks for);
-                        several paths are split by |; # starts a comment";
+                        several paths are split by |; # starts a comment
+
+Windows' settings start --uninstall {product code} [--uninstall-data <folder>] to remove Lumlith.";
 
 /// What the command line asks for.
 #[derive(Debug)]
@@ -37,6 +39,14 @@ pub enum Command {
     Help,
     /// Open the window.
     Run(Box<Options>),
+    /// Ask, then have Windows remove the program.
+    #[cfg(windows)]
+    Uninstall {
+        /// The product code, not yet checked.
+        code: String,
+        /// Stands for the program's folder in the local app data.
+        data: Option<PathBuf>,
+    },
 }
 
 /// The settings of a run.
@@ -58,6 +68,11 @@ pub struct Options {
 
 /// Reads the arguments after the program's name.
 pub fn parse(args: &[OsString]) -> Result<Command, String> {
+    // It stands first and takes nothing of the window's options.
+    #[cfg(windows)]
+    if args.first().is_some_and(|a| a == "--uninstall") {
+        return uninstall(&args[1..]);
+    }
     let mut options = Options::default();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -81,6 +96,18 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
         }
     }
     Ok(Command::Run(Box::new(options)))
+}
+
+/// Reads what follows `--uninstall`.
+#[cfg(windows)]
+fn uninstall(args: &[OsString]) -> Result<Command, String> {
+    let (code, data) = match args {
+        [code] => (code, None),
+        [code, name, folder] if name == "--uninstall-data" => (code, Some(folder.into())),
+        _ => return Err("--uninstall takes a code and --uninstall-data <folder>".to_string()),
+    };
+    let code = code.to_string_lossy().into_owned();
+    Ok(Command::Uninstall { code, data })
 }
 
 #[cfg(test)]
@@ -131,5 +158,28 @@ mod tests {
         assert!(read(&["--nothing"]).is_err());
         assert!(matches!(read(&["w"]), Ok(Command::Run(o)) if o.world.as_deref() == Some("w")));
         assert!(read(&["a", "b"]).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn uninstall_stands_alone() {
+        assert!(matches!(
+            read(&["--uninstall", "c"]),
+            Ok(Command::Uninstall { code, data: None }) if code == "c"
+        ));
+        assert!(matches!(
+            read(&["--uninstall", "c", "--uninstall-data", "d"]),
+            Ok(Command::Uninstall { data: Some(d), .. }) if d.as_os_str() == "d"
+        ));
+        for args in [
+            &["--uninstall"][..],
+            &["--uninstall", "c", "w"],
+            &["--uninstall", "c", "--uninstall-data"],
+            &["w", "--uninstall", "c"],
+            &["--uninstall-data", "d"],
+        ] {
+            assert!(read(args).is_err(), "{args:?}");
+        }
+        assert!(USAGE.contains("--uninstall {product code}"));
     }
 }
