@@ -112,12 +112,22 @@ fn candidate(adapter: &wgpu::Adapter) -> Candidate {
 }
 
 // The instances live as long as the process and are never dropped: loading and unloading the
-// drivers' libraries again and again can crash when a driver's own thread still runs.
+// drivers' libraries again and again can crash when a driver's own thread still runs. There is one
+// for each step of the order in which cards are asked for, so that a driver is loaded only when
+// its step is reached.
 
-/// Asks Vulkan, DirectX 12 and Metal.
-static MAIN: LazyLock<wgpu::Instance> = LazyLock::new(|| instance(wgpu::Backends::PRIMARY));
-/// Asks OpenGL. It is apart so that its driver is loaded only when it is asked.
+/// Asks Vulkan and Metal.
+static FIRST: LazyLock<wgpu::Instance> =
+    LazyLock::new(|| instance(wgpu::Backends::VULKAN | wgpu::Backends::METAL));
+/// Asks DirectX 12.
+static DX12: LazyLock<wgpu::Instance> = LazyLock::new(|| instance(wgpu::Backends::DX12));
+/// Asks OpenGL.
 static OPENGL: LazyLock<wgpu::Instance> = LazyLock::new(|| instance(wgpu::Backends::GL));
+
+/// The cards of [`FIRST`], listed once: listing Vulkan's cards while DirectX 12 devices come and go
+/// on other threads can crash NVIDIA's driver. The other lists are made each time, since a
+/// DirectX 12 adapter holds a device, which may be lost.
+static FIRST_CARDS: LazyLock<Vec<wgpu::Adapter>> = LazyLock::new(|| adapters_of(&FIRST));
 
 /// An instance for `backends`.
 fn instance(backends: wgpu::Backends) -> wgpu::Instance {
@@ -133,19 +143,22 @@ fn adapters_of(instance: &wgpu::Instance) -> Vec<wgpu::Adapter> {
 
 /// All adapters on all backends.
 pub fn list_adapters() -> Vec<wgpu::Adapter> {
-    let mut adapters = adapters_of(&MAIN);
+    let mut adapters = FIRST_CARDS.clone();
+    adapters.extend(adapters_of(&DX12));
     adapters.extend(adapters_of(&OPENGL));
     adapters
 }
 
-/// Chooses an adapter by the rule of [`pick`], with a clear error when none fits. OpenGL is asked
-/// only when no other API has an adapter that fits.
+/// Chooses an adapter by the rule of [`pick`], with a clear error when none fits. DirectX 12 is
+/// asked only when neither Vulkan nor Metal has an adapter that fits, and OpenGL only after that.
 pub fn choose_adapter(name: Option<&str>) -> Result<wgpu::Adapter, String> {
-    let mut adapters = adapters_of(&MAIN);
-    if let Ok(adapter) = choose_from(&adapters, name, None) {
-        return Ok(adapter);
+    let mut adapters = FIRST_CARDS.clone();
+    for next in [&DX12, &OPENGL] {
+        if let Ok(adapter) = choose_from(&adapters, name, None) {
+            return Ok(adapter);
+        }
+        adapters.extend(adapters_of(next));
     }
-    adapters.extend(adapters_of(&OPENGL));
     choose_from(&adapters, name, None)
 }
 
