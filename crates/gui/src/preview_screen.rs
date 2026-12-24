@@ -39,7 +39,7 @@ const DRAG_REST: f64 = 0.15;
 /// Seconds the speed is shown after the wheel was turned.
 const SPEED_SHOWN: f64 = 1.5;
 /// Said when the worker ends without a word.
-const STOPPED: &str = "The preview stopped.";
+const STOPPED: &str = "The 3D view stopped.";
 /// Said while the box loads.
 const LOADING: &str = "Loading the box";
 

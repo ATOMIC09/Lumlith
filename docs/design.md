@@ -52,7 +52,7 @@ The system's interface font (decision 120), regular and semibold.
 - Gaps: 8 to 12 inside a group, 20 to 36 between groups.
 - Render box: line 2, dark edge 1, eight square handles of 12.
 - Icons are drawn by us: 16 x 16, line 1.6, round ends.
-- Texts stand in the middle by the height of their capital letters. Lines, borders and handles sit on whole physical pixels at every display scale; the map at rest and the preview are drawn one to one.
+- Texts stand in the middle by the height of their capital letters. Lines, borders and handles sit on whole physical pixels at every display scale; the map at rest and the 3D view are drawn one to one.
 
 ## Keyboard
 
@@ -60,7 +60,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 
 - Tab and Shift+Tab go through the controls in reading order: top bar, side column, status bar. The focused control has a line of 2 points in the accent colour, 2 points outside its shape; a click does not show it.
 - Enter and Space press the focused button. Left and right change a segment, a tab or the time of day (5 minutes, with Shift an hour); up and down change a height or a number by 1 (with Shift by 10).
-- In the preview W and S fly along the view, A and D sideways, E and Q (or Space and Shift) straight up and down, Ctrl makes it 5 times faster; with a focused button Space presses it.
+- In 3D W and S fly along the view, A and D sideways, E and Q (or Space and Shift) straight up and down, Ctrl makes it 5 times faster; with a focused button Space presses it.
 - P saves the picture. Home goes back to the place a tab opened with; in the isometric view Q and E turn it. The wheel over the height scale moves a line by one block, with Shift by 10.
 - Escape first takes the focus away, then goes back one screen. The close question keeps the focus until it is answered.
 
@@ -86,9 +86,9 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Map, black where the world has nothing | The place to look around in |
 | Grey shape of the world, until its map is drawn over it | Tells land still being read from land that does not exist |
 | Accent line under the top bar, while parts in view are missing | Shows whether to wait: a cut that has not reached a roof yet looks like a finished map |
-| Back arrow; tabs Map and Isometric, and Preview once there is a box | The only way between the screens |
-| Save scene (top bar, once there is a box; also on the preview) and where it was saved | Writes the scene file; the text helps to find it |
-| Draw box; "Drag on the map" while it waits | Starts a box; any other drag moves the map |
+| Back arrow; tabs Map, Isometric and 3D | The only way between the screens. 3D without a box makes one around the middle of the view, on the nearest land, so that nobody has to know of boxes first |
+| Save scene (top bar, once there is a box; also in 3D) and where it was saved | Writes the scene file; the text helps to find it |
+| "Draw box for 3D", the main button, until the dimension has a box, then "Draw box"; "Drag on the map" while it waits | Starts a box; any other drag moves the map |
 | Box with eight handles and a grip | Resize and move; the map outside is darkened only while the box changes |
 | Two size labels on its edges | The size of what will be rendered, and where the largest is reached |
 | Overworld, Nether, End; only those the world has, and none when it has one | Chooses the dimension |
@@ -110,31 +110,34 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Sky colour where no land is | Belongs to the time of day |
 | Time of day strip and clock | Sets sun, shadows and lamps |
 | "Shading" | Off shows the plain colours with a fixed shade per side |
-| "Path tracing", off at the start | The light of a finished render; costs time and power, so only on request. One switch for this tab and Preview |
+| "Path tracing", off at the start | The light of a finished render; costs time and power, so only on request. One switch for this tab and 3D |
 | Turn left, the direction one looks to ("North-west"), turn right | Shows what stands behind; the word says how the picture lies against the map. The view swings round in 0.3 s, so that the eye can follow where each thing went |
 | Height scale with "Hide above" | Opens roofs; its value is the map's |
 | "This part is too dense for this zoom. Zoom in." | Says why a part stays empty |
 
-**Preview.** The picture keeps the output's shape, as large as it fits; the controls of the render sit in the side column.
+**3D.** The picture keeps the output's shape, as large as it fits; the controls of the render sit in the side column. The side column has what preview and render share at the top, then the preview's switch, a line, and the render; in a window too low for that its rows stand closer.
 
 | Part | Reason |
 | --- | --- |
 | "Loading the box" and the accent line under the top bar | Shows that and how long to wait |
 | "Drag to look, W A S D to fly, E and Q for up and down, Ctrl for faster", until a movement key was used once | The keys cannot be guessed |
 | "Speed: 40 blocks per second", for a moment after the wheel | Shows what the wheel did |
+| X, Y and Z of the camera, in whole blocks, at the left of the status bar | Says where one stands, as the map does under the pointer |
 | Time of day strip and clock | Sets the sun; the colours show where night starts |
+| "Clouds", in the overworld; on at the start. Greyed above height 192, with the hint "Fly below 192 to see the clouds" | Whether the sky is empty; from above they would hide the land, so there they are not drawn |
+| "Brightness" | Makes a dark place readable, or a bright one softer |
 | "Field of view", 30 to 110 degrees | How much of the scene the picture takes in; a wide angle for rooms, a narrow one for far buildings |
+| "Fog": "Off", or the distance where nothing but fog is left, 2048 to 64 blocks | Lets the cut edge of a box melt into the sky, and gives depth |
+| "Path traced preview" | Changes only the picture on screen; a render is always path traced. Off shows a quick light without noise and leaves the graphics card at rest; on shows the light of the render |
+| A line | What stands above it sets the picture, what stands below only the render and its queue |
 | Size, Samples | What the render needs |
-| "About 8 s to render" | The user lowers size or samples when it is too long |
-| Add to queue | Starts or queues the render |
+| "Remove noise"; on at the start | Takes the grain out of renders and of a path traced preview; off for those who clean pictures elsewhere or want the finest texture of light |
+| "About 8 s to render, path traced" | The user lowers size or samples when it is too long, and sees how the picture is made |
+| Render | Starts a render; more clicks make a queue |
 | Queue row: picture (112 x 63), state, size and samples | Tells the renders apart |
 | Progress bar with samples, on the running row only | Shows whether to wait |
 | Open; cancel; up and down | The actions of a done, a running or a waiting render |
-| "Path tracing" | Off shows a quick light without noise and leaves the graphics card at rest; on shows the light of the render |
-| "Remove noise", with path tracing on; on at the start | Takes the grain out of the preview and of renders; off for those who clean pictures elsewhere or want the finest texture of light |
-| "Clouds", in the overworld; on at the start. Greyed above height 192, with the hint "Fly below 192 to see the clouds" | Whether the sky is empty; from above they would hide the land, so there they are not drawn |
-| "Fog": "Off", or the distance where nothing but fog is left, 2048 to 64 blocks | Lets the cut edge of a box melt into the sky, and gives depth |
-| "Samples 64 of 256", or "Paused while a render runs", with path tracing on | Says how settled the preview is and why it stopped |
+| "Samples 64 of 256", or "Paused while a render runs", with path tracing on; left out first in a narrow window | Says how settled the preview is and why it stopped |
 | Menu on right click: "Turn around this block", "Copy coordinates"; "Turning around 12 64 -3" while that is on | To look at one building from all sides |
 | Show whole box, once the camera was moved | The way back when lost |
 

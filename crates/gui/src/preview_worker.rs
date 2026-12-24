@@ -585,7 +585,7 @@ fn work(
                             rgb: rgb.collect(),
                         })
                     });
-                    take(pixels.unwrap_or_else(|| Err("The preview stopped.".to_string())));
+                    take(pixels.unwrap_or_else(|| Err("The 3D view stopped.".to_string())));
                 }
                 continue;
             }

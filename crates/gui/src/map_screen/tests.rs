@@ -1,6 +1,6 @@
 use eframe::egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, vec2};
 
-use super::places::{opening_centre, share, wheel_levels};
+use super::places::{land_near, opening_centre, share, wheel_levels};
 use super::*;
 
 fn wheel(unit: MouseWheelUnit, y: f32) -> Event {
@@ -61,6 +61,25 @@ fn a_world_opened_again_is_where_it_was() {
     let again = first(Some((left.level(), left.centre())));
     assert_eq!(again.level(), left.level());
     assert_eq!(again.origin(), left.origin());
+}
+
+#[test]
+fn a_box_without_a_click_is_made_on_land() {
+    let chunks = [ChunkPos { x: 0, z: 0 }, ChunkPos { x: 9, z: 0 }];
+    let bounds = [0, 0, 160, 16];
+    let near = |area, middle, spawn| land_near(&chunks, area, middle, spawn, bounds);
+    // The middle of the view itself.
+    assert_eq!(near([0, 0, 100, 100], [3, 4], None), Some([3, 4]));
+    // Else the nearest land in view, a block that is in view.
+    assert_eq!(near([0, 0, 100, 100], [40, 4], None), Some([15, 4]));
+    assert_eq!(near([10, 0, 150, 100], [60, 50], None), Some([15, 15]));
+    assert_eq!(near([100, 0, 150, 16], [120, 4], None), Some([144, 4]));
+    // Nothing in view: the spawn, if there is land, else the middle of the world's land.
+    let away = [1000, 1000, 1100, 1100];
+    assert_eq!(near(away, [1050, 1050], Some([150, 6])), Some([150, 6]));
+    assert_eq!(near(away, [1050, 1050], Some([60, 6])), Some([8, 8]));
+    assert_eq!(near(away, [1050, 1050], None), Some([8, 8]));
+    assert_eq!(land_near(&[], away, [0, 0], None, [0; 4]), None);
 }
 
 #[test]

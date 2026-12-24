@@ -383,11 +383,15 @@ impl MapScreen {
         if self.tab == Tab::Preview && self.finished_box().is_none() && self.pending.is_none() {
             self.go_to(Tab::Map);
         }
-        let boxed = self.finished_box().is_some() || self.pending.is_some();
-        let (clicked, tab_room) = tabs(ui, bar, self.tab, boxed, drawn);
+        let (clicked, tab_room) = tabs(ui, bar, self.tab, drawn);
         self.name_end = Some(tab_room.left() - 16.0);
         if let Some(tab) = clicked {
-            self.go_to(tab);
+            let boxed = self.finished_box().is_some() || self.pending.is_some();
+            if tab == Tab::Preview && !boxed {
+                self.open_in_view();
+            } else {
+                self.go_to(tab);
+            }
             ui.ctx().request_repaint();
         }
         if self.tab != Tab::Map {
