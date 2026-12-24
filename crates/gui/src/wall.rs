@@ -38,28 +38,27 @@ pub struct WallView {
 }
 
 impl WallView {
-    /// Moves the focus by keys and the page by the wheel; returns the world to open.
-    /// While `busy`, only the page moves.
+    /// Moves the focus by the arrows and the page by the wheel; returns the world to open.
+    /// While `busy`, only the page moves. While `covered` by the panel over the wall, only
+    /// Enter and Space count. Tab is not read here: see [`WallView::set_focus`].
     pub fn input(
         &mut self,
         ctx: &egui::Context,
         screen: Rect,
         items: &[Item],
         busy: bool,
+        covered: bool,
     ) -> Option<usize> {
         let wall = layout(items.len(), screen.width(), screen.height());
         let tiles = &wall.tiles[..items.len()];
         let (presses, wheel, click) = ctx.input(|i| {
-            let presses: Vec<(Key, bool)> = i
+            let presses: Vec<Key> = i
                 .events
                 .iter()
                 .filter_map(|e| match e {
                     egui::Event::Key {
-                        key,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } => Some((*key, modifiers.shift)),
+                        key, pressed: true, ..
+                    } => Some(*key),
                     _ => None,
                 })
                 .collect();
@@ -70,19 +69,35 @@ impl WallView {
                 .flatten();
             (presses, i.smooth_scroll_delta().y, click)
         });
+        let (wheel, click) = if covered {
+            (0.0, None)
+        } else {
+            (wheel, click.filter(|&at| screen.contains(at)))
+        };
         self.scroll -= wheel;
         let mut open = None;
-        for (key, shift) in presses {
+        for key in presses {
             if busy {
                 break;
             }
             if matches!(key, Key::Enter | Key::Space) {
-                open = open.or(self.focus.filter(|&f| f < items.len()));
+                // A focused control takes them for itself.
+                if ctx.memory(|m| m.focused()).is_none() {
+                    open = open.or(self.focus.filter(|&f| f < items.len()));
+                }
                 continue;
             }
-            let Some(next) = next_focus(tiles, self.focus, key, shift) else {
+            if covered {
+                continue;
+            }
+            let Some(next) = next_focus(tiles, self.focus, key) else {
                 continue;
             };
+            ctx.memory_mut(|m| {
+                if let Some(held) = m.focused() {
+                    m.surrender_focus(held);
+                }
+            });
             self.focus = Some(next);
             self.show_tile(tiles[next], screen.height());
         }
@@ -95,6 +110,21 @@ impl WallView {
                 .or(open);
         }
         open
+    }
+
+    /// The focused world's tile.
+    pub fn focus(&self) -> Option<usize> {
+        self.focus
+    }
+
+    /// Focuses a world's tile, or none, and scrolls it into view.
+    pub fn set_focus(&mut self, focus: Option<usize>, screen: Rect, worlds: usize) {
+        self.focus = focus;
+        if let Some(focus) = focus.filter(|&f| f < worlds) {
+            let wall = layout(worlds, screen.width(), screen.height());
+            self.show_tile(wall.tiles[focus], screen.height());
+            self.clamp(&wall, screen.height());
+        }
     }
 
     /// Keeps the focus on its world when the list changes.
@@ -116,14 +146,15 @@ impl WallView {
             .round();
     }
 
-    /// Draws the wall over the whole of `ui` and notes its texts in `drawn`;
-    /// true while something is still changing.
+    /// Draws the wall over the whole of `ui` and notes its texts in `drawn`; `covered` is
+    /// what lies over it and hides the pointer from it. True while something is still changing.
     pub fn draw(
         &mut self,
         ui: &mut egui::Ui,
         items: &[Item],
         pictures: &Pictures,
         mark: Mark<'_>,
+        covered: Option<Rect>,
         drawn: &mut Vec<String>,
     ) -> bool {
         let screen = ui.max_rect();
@@ -153,7 +184,9 @@ impl WallView {
         let painter = ui.painter();
         painter.rect_filled(screen, 0.0, theme::BACKGROUND);
         let offset = screen.min.to_vec2() - vec2(0.0, self.scroll);
-        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        let pointer = ctx
+            .input(|i| i.pointer.hover_pos())
+            .filter(|&p| screen.contains(p) && !covered.is_some_and(|c| c.contains(p)));
         let now = ctx.input(|i| i.time);
         let mut changing =
             ctx.input(|i| i.is_scrolling() || i.smooth_scroll_delta() != egui::Vec2::ZERO);
@@ -321,25 +354,21 @@ fn wrapped(
     painter.layout_job(job)
 }
 
-/// The tile a key moves the focus to; `None` if the key does not move it.
-fn next_focus(tiles: &[Rect], focus: Option<usize>, key: Key, shift: bool) -> Option<usize> {
-    let (count, forward) = (tiles.len(), !(key == Key::Tab && shift));
-    let towards = match key {
-        Key::Tab => None,
-        Key::ArrowLeft => Some(vec2(-1.0, 0.0)),
-        Key::ArrowRight => Some(vec2(1.0, 0.0)),
-        Key::ArrowUp => Some(vec2(0.0, -1.0)),
-        Key::ArrowDown => Some(vec2(0.0, 1.0)),
+/// The tile an arrow moves the focus to; `None` if it does not move it.
+fn next_focus(tiles: &[Rect], focus: Option<usize>, key: Key) -> Option<usize> {
+    let count = tiles.len();
+    let way = match key {
+        Key::ArrowLeft => vec2(-1.0, 0.0),
+        Key::ArrowRight => vec2(1.0, 0.0),
+        Key::ArrowUp => vec2(0.0, -1.0),
+        Key::ArrowDown => vec2(0.0, 1.0),
         _ => return None,
     };
     if count == 0 {
         return None;
     }
     let Some(from) = focus.filter(|&f| f < count) else {
-        return Some(if forward { 0 } else { count - 1 });
-    };
-    let Some(way) = towards else {
-        return Some((from + if forward { 1 } else { count - 1 }) % count);
+        return Some(0);
     };
     let here = tiles[from];
     let across = vec2(way.y.abs(), way.x.abs());
@@ -483,21 +512,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keys_move_the_focus() {
+    fn arrows_move_the_focus() {
         let tiles = &layout(5, 1600.0, 1000.0).tiles[..5];
-        assert_eq!(next_focus(tiles, None, Key::Tab, false), Some(0));
-        assert_eq!(next_focus(tiles, None, Key::Tab, true), Some(4));
-        assert_eq!(next_focus(tiles, Some(4), Key::Tab, false), Some(0));
-        assert_eq!(next_focus(tiles, Some(0), Key::Tab, true), Some(4));
-        assert_eq!(next_focus(tiles, Some(0), Key::Enter, false), None);
-        let right = next_focus(tiles, Some(0), Key::ArrowRight, false).unwrap();
+        assert_eq!(next_focus(tiles, None, Key::ArrowDown), Some(0));
+        assert_eq!(next_focus(tiles, Some(0), Key::Enter), None);
+        let right = next_focus(tiles, Some(0), Key::ArrowRight).unwrap();
         assert!(tiles[right].left() > tiles[0].right());
-        assert_eq!(
-            next_focus(tiles, Some(right), Key::ArrowLeft, false),
-            Some(0)
-        );
-        assert_eq!(next_focus(tiles, Some(0), Key::ArrowLeft, false), None);
-        let down = next_focus(tiles, Some(0), Key::ArrowDown, false).unwrap();
+        assert_eq!(next_focus(tiles, Some(right), Key::ArrowLeft), Some(0));
+        assert_eq!(next_focus(tiles, Some(0), Key::ArrowLeft), None);
+        let down = next_focus(tiles, Some(0), Key::ArrowDown).unwrap();
         assert!(tiles[down].top() > tiles[0].bottom());
     }
 

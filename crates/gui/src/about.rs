@@ -1,0 +1,577 @@
+//! The top bar of the first screen: the program's name and the panel under it with the version,
+//! the source, the licences and the map cache. Also the keys and clicks of that screen, which
+//! the panel and the wall share.
+
+use std::io::Write as _;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+
+use eframe::egui::epaint::PathShape;
+use eframe::egui::{
+    self, Align, Color32, ColorImage, CursorIcon, Galley, Id, Key, Painter, Pos2, Rect, Sense,
+    Shape, Stroke, StrokeKind, TextureHandle, TextureOptions, pos2, vec2,
+};
+
+use crate::focus::{self, Keys, Region};
+use crate::fonts::{regular, semibold};
+use crate::open_file::{open_address, open_file};
+use crate::scan::Item;
+use crate::wall::WallView;
+use crate::{icon, pixels, text, theme};
+
+/// The source's address, set by the build script; empty or unset when there is none.
+const SOURCE: Option<&str> = option_env!("LUMLITH_SOURCE_ADDRESS");
+/// The program's version.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Said under the button that deletes the map cache.
+const FREE_HINT: &str = "Each map is drawn again when you next open its world";
+/// Said under the folder button.
+const FOLDER_HINT: &str = "Open folder";
+
+/// The panel's width.
+const WIDTH: f32 = 348.0;
+/// Space inside the panel's border.
+const PADDING: f32 = 8.0;
+/// Height of a row.
+const ROW: f32 = 38.0;
+/// Space from a row's ends to what it says.
+const INSET: f32 = 10.0;
+
+/// What is known of the size of the map caches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cache {
+    /// Being measured or deleted.
+    Unknown,
+    /// The bytes of the cache files; `None` when there are none.
+    Known(Option<u64>),
+}
+
+/// What a press opens outside the window.
+enum Outside {
+    Address(String),
+    CacheFolder,
+}
+
+/// What the first screen's input asks for.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Asked {
+    /// The world to open, as its place in the list.
+    pub open: Option<usize>,
+    /// A click below the bar, which takes an error away.
+    pub click: bool,
+    /// Escape, for the wall.
+    pub escape: bool,
+}
+
+/// The name in the bar and its panel.
+pub struct About {
+    open: bool,
+    /// The folder of all map caches.
+    root: Option<PathBuf>,
+    /// A script run, which opens nothing outside the window.
+    scripted: bool,
+    source: Option<&'static str>,
+    cache: Cache,
+    /// The size on its way from another thread.
+    reply: Option<Receiver<Option<u64>>>,
+    /// That thread deletes first.
+    clearing: bool,
+    /// Where the name's button and the panel were drawn last.
+    name: Rect,
+    panel: Rect,
+    /// The program's icon, by its size in pixels.
+    icons: Vec<(u32, TextureHandle)>,
+}
+
+/// The id of the name's button.
+fn name_id() -> Id {
+    Id::unique("about name")
+}
+
+/// The id of a control of the panel.
+fn id(what: &str) -> Id {
+    Id::unique(("about", what))
+}
+
+/// A size as Windows counts it: whole MB, and GB with one digit from 10,000 MB on.
+fn size_text(bytes: u64) -> String {
+    const MB: u64 = 1 << 20;
+    let whole = (bytes.saturating_add(MB / 2) / MB).max(1);
+    if whole < 10_000 {
+        format!("{whole} MB")
+    } else {
+        format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64)
+    }
+}
+
+/// Where Tab goes among the name (`None`) and the `count` world tiles.
+fn tab_stop(at: Option<Option<usize>>, count: usize, back: bool) -> Option<usize> {
+    let last = count.checked_sub(1);
+    match at {
+        // Nothing has the focus.
+        None if back => last,
+        None => None,
+        Some(None) if back => last,
+        Some(None) => (count > 0).then_some(0),
+        Some(Some(tile)) if back => tile.checked_sub(1),
+        Some(Some(tile)) => Some(tile + 1).filter(|&next| next < count),
+    }
+}
+
+impl About {
+    /// A closed panel over the map caches in `root`.
+    pub fn new(root: Option<PathBuf>, scripted: bool) -> About {
+        About {
+            open: false,
+            root,
+            scripted,
+            source: SOURCE.filter(|s| !s.is_empty()),
+            cache: Cache::Unknown,
+            reply: None,
+            clearing: false,
+            name: Rect::NOTHING,
+            panel: Rect::NOTHING,
+            icons: Vec::new(),
+        }
+    }
+
+    /// Takes the panel off the screen.
+    pub fn close(&mut self) {
+        self.open = false;
+        self.panel = Rect::NOTHING;
+    }
+
+    /// What the panel covers of the screen under it.
+    pub fn covers(&self) -> Option<Rect> {
+        self.open.then_some(self.panel)
+    }
+
+    /// Whether the panel still waits for the size of the caches.
+    pub fn busy(&self) -> bool {
+        self.open && self.reply.is_some()
+    }
+
+    /// The keys and clicks of the first screen, before it is drawn. `room` is where the wall
+    /// is, `had_focus` whether a control had the focus before this frame's input.
+    #[allow(clippy::too_many_arguments)]
+    pub fn input(
+        &mut self,
+        ctx: &egui::Context,
+        wall: &mut WallView,
+        keys: &mut Keys,
+        items: &[Item],
+        room: Rect,
+        busy: bool,
+        had_focus: bool,
+    ) -> Asked {
+        let (escape, click) = ctx.input(|i| {
+            let click = i.pointer.any_click().then(|| i.pointer.interact_pos());
+            (i.key_pressed(Key::Escape), click.flatten())
+        });
+        if self.open {
+            // Escape and a click elsewhere close the panel and do nothing more.
+            if escape {
+                self.close();
+                // The focus was in the panel, and egui has taken it away.
+                if had_focus && focus::by_keys(ctx) {
+                    ctx.memory_mut(|m| m.request_focus(name_id()));
+                }
+                ctx.request_repaint();
+                return Asked::default();
+            }
+            if click.is_some_and(|at| !self.panel.contains(at) && !self.name.contains(at)) {
+                self.close();
+                ctx.request_repaint();
+                return Asked::default();
+            }
+            // Tab walks the panel: no tile stays marked beside it.
+            if keys.tabbing() {
+                wall.set_focus(None, room, items.len());
+            }
+            let open = wall.input(ctx, room, items, busy, true);
+            if open.is_some() {
+                self.close();
+            }
+            return Asked {
+                open,
+                ..Asked::default()
+            };
+        }
+        for back in keys.take_tabs() {
+            // While a world opens, no tile can be chosen.
+            let count = if busy { 0 } else { items.len() };
+            let at = if ctx.memory(|m| m.has_focus(name_id())) {
+                Some(None)
+            } else {
+                wall.focus().map(Some)
+            };
+            let next = tab_stop(at, count, back);
+            wall.set_focus(next, room, items.len());
+            ctx.memory_mut(|m| match next {
+                None => m.request_focus(name_id()),
+                Some(_) => m.surrender_focus(name_id()),
+            });
+            ctx.request_repaint();
+        }
+        Asked {
+            open: wall.input(ctx, room, items, busy, false),
+            click: click.is_some_and(|at| room.contains(at))
+                && ctx.input(|i| i.pointer.primary_clicked()),
+            // The first Escape only takes the focus away.
+            escape: escape && !had_focus,
+        }
+    }
+
+    /// Takes the size that another thread has found.
+    fn poll(&mut self) {
+        if let Some(size) = self.reply.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.cache = Cache::Known(size);
+            self.reply = None;
+            self.clearing = false;
+        }
+    }
+
+    /// Measures the caches on another thread, after deleting them if `clear`.
+    fn measure(&mut self, ctx: &egui::Context, clear: bool) {
+        let Some(root) = self.root.clone() else {
+            self.cache = Cache::Known(None);
+            return;
+        };
+        let (send, reply) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            if clear {
+                project::clear_map_caches(&root);
+            }
+            // Nobody listens once the window has gone.
+            let _ = send.send(project::map_caches_size(&root));
+            ctx.request_repaint();
+        });
+        self.cache = Cache::Unknown;
+        self.reply = Some(reply);
+        self.clearing = clear;
+    }
+
+    /// Opens the browser or the file manager; a script run only says what it would open.
+    fn go(&self, to: &Outside) {
+        let done = match to {
+            Outside::Address(address) if self.scripted => {
+                writeln!(std::io::stdout(), "opens {address}")
+            }
+            Outside::Address(address) => open_address(address),
+            Outside::CacheFolder => {
+                let Some(root) = &self.root else {
+                    return;
+                };
+                std::fs::create_dir_all(root).and_then(|()| {
+                    if self.scripted {
+                        writeln!(std::io::stdout(), "opens map cache folder")
+                    } else {
+                        open_file(root)
+                    }
+                })
+            }
+        };
+        if let Err(e) = done {
+            let _ = writeln!(std::io::stderr(), "cannot open: {e}");
+        }
+    }
+
+    /// The program's icon at `side` points, sharp at the display's scale.
+    fn icon(&mut self, painter: &Painter, at: Pos2, side: f32) {
+        let ctx = painter.ctx();
+        let ppp = ctx.pixels_per_point();
+        let size = (side * ppp).round() as u32;
+        let texture = match self.icons.iter().find(|i| i.0 == size) {
+            Some((_, texture)) => texture.id(),
+            None => {
+                let sides = [size as usize; 2];
+                let image = ColorImage::from_rgba_unmultiplied(sides, &icon::rgba(size));
+                let texture = ctx.load_texture("program icon", image, TextureOptions::LINEAR);
+                let id = texture.id();
+                self.icons.push((size, texture));
+                id
+            }
+        };
+        let min = pos2(pixels::edge(ppp, at.x), pixels::edge(ppp, at.y));
+        let rect = Rect::from_min_size(min, egui::Vec2::splat(size as f32 / ppp));
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        painter.image(texture, rect, uv, Color32::WHITE);
+    }
+
+    /// Draws the name in `bar` and, while it is open, the panel over what is under the bar;
+    /// notes the texts in `drawn`.
+    pub fn ui(&mut self, ui: &mut egui::Ui, bar: Rect, drawn: &mut Vec<String>) {
+        self.poll();
+        self.name_button(ui, bar, drawn);
+        if self.open {
+            self.panel_ui(ui, bar, drawn);
+        }
+    }
+
+    fn name_button(&mut self, ui: &mut egui::Ui, bar: Rect, drawn: &mut Vec<String>) {
+        let ctx = ui.ctx().clone();
+        let word = ui
+            .painter()
+            .layout_no_wrap("Lumlith".to_string(), semibold(15.0), theme::TEXT);
+        let width = word.size().x.ceil() + 70.0;
+        let rect = Rect::from_min_size(bar.min + vec2(8.0, 6.0), vec2(width, 36.0));
+        let rect = pixels::rect(ctx.pixels_per_point(), rect);
+        self.name = rect;
+        let response = ui.interact(rect, name_id(), Sense::click());
+        focus::stop(&ctx, Region::Bar, response.id, rect);
+        if response.hovered() {
+            ctx.set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if response.clicked() {
+            if self.open {
+                self.close();
+            } else {
+                self.open = true;
+                // A deletion under way tells the size itself.
+                if !self.clearing {
+                    self.measure(&ctx, false);
+                }
+            }
+            ctx.request_repaint();
+        }
+        let painter = ui.painter();
+        if response.hovered() || self.open {
+            painter.rect_filled(rect, 3.0, theme::BUTTON);
+        }
+        self.icon(painter, rect.min + vec2(6.0, 6.0), 24.0);
+        let at = pos2(rect.left() + 40.0, rect.center().y);
+        let word = text::galley(painter, at, Align::Min, word, theme::TEXT);
+        let corner = pos2(word.right() + 10.0, rect.center().y - 3.0);
+        let down = [(1.0, 1.0), (5.0, 5.0), (9.0, 1.0)];
+        strokes(painter, corner, &down, 1.6, theme::QUIET, false);
+        drawn.push("Lumlith".to_string());
+    }
+
+    fn panel_ui(&mut self, ui: &mut egui::Ui, bar: Rect, drawn: &mut Vec<String>) {
+        let ctx = ui.ctx().clone();
+        let ppp = ctx.pixels_per_point();
+        let links = self.source.map_or(0, |_| 3);
+        // Border, padding, head, links, line, cache row.
+        let height = 2.0 + 2.0 * PADDING + 68.0 + links as f32 * ROW + 17.0 + ROW;
+        let min = pos2(bar.left() + 8.0, bar.bottom() + 6.0);
+        let panel = pixels::rect(ppp, Rect::from_min_size(min, vec2(WIDTH, height)));
+        self.panel = panel;
+        let painter = ui.painter().clone();
+        let line = Stroke::new(pixels::width(ppp, 1.0), theme::BORDER);
+        painter.rect(panel, 6.0, theme::SIDE, line, StrokeKind::Inside);
+
+        let left = panel.left() + 1.0 + PADDING;
+        let right = panel.right() - 1.0 - PADDING;
+        let mut top = panel.top() + 1.0 + PADDING;
+
+        self.icon(&painter, pos2(left + INSET, top + INSET), 44.0);
+        let version = format!("Version {VERSION}");
+        let column = left + INSET + 44.0 + 14.0;
+        let mut put = |y, word: &str, font, colour| {
+            text::line(&painter, pos2(column, y), Align::Min, word, font, colour);
+            drawn.push(word.to_string());
+        };
+        put(top + 22.0, "Lumlith", semibold(18.0), theme::TEXT);
+        put(top + 44.0, &version, regular(14.0), theme::QUIET);
+        top += 68.0;
+
+        if let Some(source) = self.source {
+            let file = |name: &str| format!("{source}/blob/v{VERSION}/{name}");
+            let rows = [
+                ("Source code", "GitHub", source.to_string()),
+                ("Licence", "AGPL-3.0", file("LICENSE")),
+                ("Library licences", "", file("THIRD-PARTY-LICENCES.txt")),
+            ];
+            for (label, says, address) in rows {
+                let row = Rect::from_min_max(pos2(left, top), pos2(right, top + ROW));
+                top += ROW;
+                let response = control(ui, row, label, theme::BUTTON);
+                if response.clicked() {
+                    self.go(&Outside::Address(address));
+                }
+                let y = row.center().y;
+                word(&painter, row.left() + INSET, y, Align::Min, label, drawn);
+                let arrow = pos2(row.right() - INSET - 11.0, y - 5.5);
+                strokes(
+                    &painter,
+                    arrow,
+                    &[(3.0, 1.0), (10.0, 1.0), (10.0, 8.0)],
+                    1.4,
+                    theme::QUIET,
+                    false,
+                );
+                let across = [(10.0, 1.0), (1.0, 10.0)];
+                strokes(&painter, arrow, &across, 1.4, theme::QUIET, false);
+                if !says.is_empty() {
+                    let at = pos2(arrow.x - 8.0, y);
+                    text::line(&painter, at, Align::Max, says, regular(14.0), theme::QUIET);
+                    drawn.push(says.to_string());
+                }
+            }
+        }
+
+        let part = vec2(right - left - 2.0 * INSET, pixels::width(ppp, 1.0));
+        let under = pos2(left + INSET, pixels::edge(ppp, top + 8.0));
+        painter.rect_filled(Rect::from_min_size(under, part), 0.0, theme::LINE);
+        top += 17.0;
+        let row = Rect::from_min_max(pos2(left, top), pos2(right, top + ROW));
+        self.cache_row(ui, row, drawn);
+    }
+
+    /// The row of the map cache: the folder button, then the button that frees the space.
+    fn cache_row(&mut self, ui: &mut egui::Ui, row: Rect, drawn: &mut Vec<String>) {
+        let ctx = ui.ctx().clone();
+        let ppp = ctx.pixels_per_point();
+        let painter = ui.painter().clone();
+        let y = row.center().y;
+        let end = row.right() - INSET;
+        word(
+            &painter,
+            row.left() + INSET,
+            y,
+            Align::Min,
+            "Map cache",
+            drawn,
+        );
+
+        let lay = |says: String, colour| -> Arc<Galley> {
+            painter.layout_no_wrap(says, regular(14.0), colour)
+        };
+        // Where what stands after the folder button begins.
+        let mut free = None;
+        let after = match self.cache {
+            Cache::Known(Some(bytes)) => {
+                let says = format!("Free up {}", size_text(bytes));
+                let galley = lay(says.clone(), theme::TEXT);
+                let width = galley.size().x.ceil() + 28.0;
+                let rect = Rect::from_min_size(pos2(end - width, y - 16.0), vec2(width, 32.0));
+                free = Some((pixels::rect(ppp, rect), galley, says));
+                rect.left()
+            }
+            Cache::Known(None) => {
+                let galley = lay("Empty".to_string(), theme::QUIET);
+                let at = pos2(end, y);
+                let drawn_at = text::galley(&painter, at, Align::Max, galley, theme::QUIET);
+                drawn.push("Empty".to_string());
+                drawn_at.left() - 8.0
+            }
+            // As wide as a usual button, so that the folder does not move far.
+            Cache::Unknown => end - 125.0,
+        };
+
+        let folder = Rect::from_min_size(pos2(after - 36.0, y - 16.0), vec2(32.0, 32.0));
+        let folder = pixels::rect(ppp, folder);
+        let response = control(ui, folder, "folder", theme::BUTTON);
+        if response.clicked() {
+            self.go(&Outside::CacheFolder);
+        }
+        let colour = if response.hovered() {
+            theme::TEXT
+        } else {
+            theme::QUIET
+        };
+        let outline = [
+            (1.0, 2.5),
+            (2.0, 1.5),
+            (6.0, 1.5),
+            (7.7, 3.5),
+            (15.0, 3.5),
+            (16.0, 4.5),
+            (16.0, 12.0),
+            (15.0, 13.0),
+            (2.0, 13.0),
+            (1.0, 12.0),
+        ];
+        let corner = folder.center() - vec2(8.5, 7.0);
+        strokes(&painter, corner, &outline, 1.4, colour, true);
+        let mut hint = tip_wanted(&ctx, &response).then_some((folder, FOLDER_HINT));
+
+        if let Some((rect, galley, says)) = free {
+            let response = control(ui, rect, "free", theme::CHOSEN);
+            if !response.hovered() {
+                painter.rect_filled(rect, 3.0, theme::BUTTON);
+            }
+            text::galley(&painter, rect.center(), Align::Center, galley, theme::TEXT);
+            drawn.push(says);
+            if tip_wanted(&ctx, &response) {
+                hint = Some((rect, FREE_HINT));
+            }
+            if response.clicked() {
+                // The button goes away; the keyboard stays beside it.
+                if response.has_focus() {
+                    ctx.memory_mut(|m| m.request_focus(id("folder")));
+                }
+                self.measure(&ctx, true);
+                hint = None;
+            }
+        }
+        // Last, so that it lies over all of the panel.
+        if let Some((anchor, says)) = hint {
+            tip(&painter, anchor, says);
+            drawn.push(says.to_string());
+        }
+    }
+}
+
+/// A control of the panel, filled with `under` while the pointer is on it.
+fn control(ui: &mut egui::Ui, rect: Rect, what: &str, under: Color32) -> egui::Response {
+    let response = ui.interact(rect, id(what), Sense::click());
+    focus::stop(ui.ctx(), Region::Bar, response.id, rect);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        ui.painter().rect_filled(rect, 3.0, under);
+    }
+    response
+}
+
+/// Whether a control's hint is to show: under the pointer and with the keyboard's focus.
+fn tip_wanted(ctx: &egui::Context, response: &egui::Response) -> bool {
+    response.hovered() || (response.has_focus() && focus::by_keys(ctx))
+}
+
+/// A hint under `anchor`, ending where it ends.
+fn tip(painter: &Painter, anchor: Rect, says: &str) {
+    let ppp = painter.ctx().pixels_per_point();
+    let galley = painter.layout_no_wrap(says.to_string(), regular(13.0), theme::TEXT);
+    let size = galley.size() + vec2(20.0, 12.0);
+    let left = (anchor.right() - size.x).max(painter.ctx().content_rect().left() + 4.0);
+    let plate = Rect::from_min_size(pos2(left, anchor.bottom() + 8.0), size);
+    let plate = pixels::rect(ppp, plate);
+    let line = Stroke::new(pixels::width(ppp, 1.0), theme::BORDER);
+    painter.rect(plate, 4.0, theme::BACKGROUND, line, StrokeKind::Inside);
+    text::galley(painter, plate.center(), Align::Center, galley, theme::TEXT);
+}
+
+/// A row's own words.
+fn word(painter: &Painter, x: f32, y: f32, align: Align, says: &str, drawn: &mut Vec<String>) {
+    text::line(painter, pos2(x, y), align, says, regular(14.0), theme::TEXT);
+    drawn.push(says.to_string());
+}
+
+/// Lines of an icon through `points` from `corner`; open lines have round ends.
+fn strokes(
+    painter: &Painter,
+    corner: Pos2,
+    points: &[(f32, f32)],
+    width: f32,
+    colour: Color32,
+    closed: bool,
+) {
+    let ppp = painter.ctx().pixels_per_point();
+    let corner = pos2(pixels::edge(ppp, corner.x), pixels::edge(ppp, corner.y));
+    let points: Vec<Pos2> = points.iter().map(|&(x, y)| corner + vec2(x, y)).collect();
+    let stroke = Stroke::new(width, colour);
+    if closed {
+        painter.add(Shape::Path(PathShape::closed_line(points, stroke)));
+        return;
+    }
+    for end in [points.first(), points.last()].into_iter().flatten() {
+        painter.circle_filled(*end, width / 2.0, colour);
+    }
+    painter.add(Shape::line(points, stroke));
+}
+
+#[cfg(test)]
+mod tests;

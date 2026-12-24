@@ -1,0 +1,314 @@
+use std::path::Path;
+
+use bedrock::discover::WorldEntry;
+use eframe::egui::{Event, Modifiers, PointerButton, RawInput};
+
+use super::*;
+use crate::layout::layout;
+use crate::opened::bar_rooms;
+
+const SCREEN: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 500.0));
+
+/// The first screen without its pictures, fed one frame at a time.
+struct Window {
+    ctx: egui::Context,
+    keys: Keys,
+    wall: WallView,
+    about: About,
+    items: Vec<Item>,
+    had_focus: bool,
+    asked: Asked,
+    drawn: Vec<String>,
+}
+
+fn item(name: &str) -> Item {
+    Item {
+        world: WorldEntry {
+            folder: name.to_string(),
+            name: None,
+            path: PathBuf::from(name),
+            changed: None,
+            picture: None,
+        },
+        picture_date: None,
+        in_game: false,
+    }
+}
+
+impl Window {
+    fn new(root: Option<PathBuf>) -> Window {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts::system_fonts().unwrap());
+        let mut about = About::new(root, true);
+        about.source = Some("https://github.com/owner/name");
+        let mut window = Window {
+            ctx,
+            keys: Keys::default(),
+            wall: WallView::default(),
+            about,
+            items: vec![item("one"), item("two")],
+            had_focus: false,
+            asked: Asked::default(),
+            drawn: Vec::new(),
+        };
+        window.frame(Vec::new());
+        window
+    }
+
+    fn frame(&mut self, events: Vec<Event>) {
+        let mut raw = RawInput {
+            screen_rect: Some(SCREEN),
+            events,
+            ..RawInput::default()
+        };
+        self.had_focus = self.ctx.memory(|m| m.focused()).is_some();
+        self.keys.take(&self.ctx, &mut raw, true);
+        let ctx = self.ctx.clone();
+        let mut output = ctx.run_ui(raw, |ui| {
+            let ctx = ui.ctx().clone();
+            let (bar, _, room) = bar_rooms(SCREEN, ctx.pixels_per_point());
+            self.asked = self.about.input(
+                &ctx,
+                &mut self.wall,
+                &mut self.keys,
+                &self.items,
+                room,
+                false,
+                self.had_focus,
+            );
+            self.drawn.clear();
+            self.about.ui(ui, bar, &mut self.drawn);
+            self.keys.finish(&ctx, false);
+        });
+        // Nothing is painted, so the font textures are not wanted.
+        output.textures_delta.clear();
+    }
+
+    /// Presses a key; returns what the frame of the press asked for.
+    fn press(&mut self, key: Key) -> Asked {
+        let event = |pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![event(true)]);
+        let asked = std::mem::take(&mut self.asked);
+        self.frame(vec![event(false)]);
+        asked
+    }
+
+    /// Clicks; returns what the frame of the release asked for.
+    fn click(&mut self, at: Pos2) -> Asked {
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(at), button(true)]);
+        self.frame(vec![button(false)]);
+        let asked = std::mem::take(&mut self.asked);
+        self.frame(Vec::new());
+        asked
+    }
+
+    fn name(&self) -> Pos2 {
+        self.about.name.center()
+    }
+
+    /// Opens the panel by a click and waits for the size.
+    fn opened(&mut self) {
+        self.click(self.name());
+        assert!(self.about.open);
+        while self.about.reply.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            self.frame(Vec::new());
+        }
+    }
+
+    fn says(&self, text: &str) -> bool {
+        self.drawn.iter().any(|d| d == text)
+    }
+
+    fn focused(&self) -> Option<Id> {
+        self.ctx.memory(|m| m.focused())
+    }
+}
+
+#[test]
+fn the_name_opens_the_panel_and_closes_it() {
+    let mut window = Window::new(None);
+    window.opened();
+    for text in [
+        "Source code",
+        "GitHub",
+        "Licence",
+        "AGPL-3.0",
+        "Library licences",
+        "Map cache",
+        "Empty",
+    ] {
+        assert!(window.says(text), "{text}");
+    }
+    assert!(window.says(&format!("Version {VERSION}")));
+    window.click(window.name());
+    assert!(!window.about.open);
+}
+
+#[test]
+fn without_an_address_there_are_no_links() {
+    let mut window = Window::new(None);
+    window.about.source = None;
+    window.opened();
+    assert!(window.says("Map cache") && !window.says("Source code"));
+    assert!(!window.says("Licence") && !window.says("Library licences"));
+}
+
+#[test]
+fn a_click_elsewhere_closes_it_and_does_nothing_more() {
+    let mut window = Window::new(None);
+    window.opened();
+    let panel = window.about.panel;
+    // Inside it stays, also on what does nothing.
+    window.click(panel.left_top() + vec2(20.0, 30.0));
+    assert!(window.about.open);
+    let (_, _, room) = bar_rooms(SCREEN, 1.0);
+    let tile = layout(2, room.width(), room.height()).tiles[1];
+    let at = tile.center() + room.min.to_vec2();
+    assert!(!panel.contains(at));
+    assert_eq!(window.click(at), Asked::default());
+    assert!(!window.about.open);
+    // Now the same click opens the world.
+    let asked = window.click(at);
+    assert_eq!((asked.open, asked.click), (Some(1), true));
+}
+
+#[test]
+fn escape_closes_it_before_anything_else() {
+    let mut window = Window::new(None);
+    window.opened();
+    assert_eq!(window.press(Key::Escape), Asked::default());
+    assert!(!window.about.open);
+    assert!(window.press(Key::Escape).escape);
+}
+
+#[test]
+fn a_world_opened_by_keyboard_closes_it() {
+    let mut window = Window::new(None);
+    window.press(Key::ArrowDown);
+    window.opened();
+    assert_eq!(window.press(Key::Enter).open, Some(0));
+    assert!(!window.about.open);
+}
+
+#[test]
+fn tab_goes_from_the_name_to_the_worlds_and_through_the_open_panel() {
+    let mut window = Window::new(None);
+    window.press(Key::Tab);
+    assert_eq!(window.focused(), Some(name_id()));
+    window.press(Key::Tab);
+    assert_eq!((window.wall.focus(), window.focused()), (Some(0), None));
+    window.press(Key::Tab);
+    window.press(Key::Tab);
+    assert_eq!(window.focused(), Some(name_id()));
+    assert_eq!(window.wall.focus(), None);
+
+    // Enter on the name opens the panel, and no world.
+    assert_eq!(window.press(Key::Enter).open, None);
+    assert!(window.about.open);
+    while window.about.reply.is_some() {
+        window.frame(Vec::new());
+    }
+    let order = [
+        id("Source code"),
+        id("Licence"),
+        id("Library licences"),
+        id("folder"),
+        name_id(),
+    ];
+    for expected in order {
+        window.press(Key::Tab);
+        assert_eq!(window.focused(), Some(expected));
+    }
+    // The arrows leave the wall alone meanwhile.
+    window.press(Key::ArrowDown);
+    assert_eq!(window.wall.focus(), None);
+    // Escape from inside the panel leaves the focus on the name.
+    window.press(Key::Tab);
+    window.press(Key::Escape);
+    assert!(!window.about.open);
+    assert_eq!(window.focused(), Some(name_id()));
+}
+
+#[test]
+fn free_up_deletes_and_says_empty() {
+    let dir = std::env::temp_dir().join(format!("lumlith-gui-about-{}", std::process::id()));
+    let folder = dir.join("town-01234567").join("overworld");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("r.0.0.map"), vec![0; 3 << 20]).unwrap();
+    let mut window = Window::new(Some(dir.clone()));
+    window.opened();
+    assert!(window.says("Free up 3 MB"));
+    // The keyboard: the name, three links, the folder and the button.
+    for _ in 0..6 {
+        window.press(Key::Tab);
+    }
+    assert_eq!(window.focused(), Some(id("free")));
+    assert!(window.says(FREE_HINT));
+    window.press(Key::Enter);
+    while window.about.reply.is_some() {
+        window.frame(Vec::new());
+    }
+    window.frame(Vec::new());
+    assert!(window.says("Empty"));
+    assert!(!Path::new(&folder).exists());
+    assert_eq!(window.focused(), Some(id("folder")));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn sizes_as_text() {
+    const MB: u64 = 1 << 20;
+    assert_eq!(size_text(0), "1 MB");
+    assert_eq!(size_text(1), "1 MB");
+    assert_eq!(size_text(243 * MB), "243 MB");
+    assert_eq!(size_text(243 * MB + MB / 2), "244 MB");
+    assert_eq!(size_text(243 * MB + MB / 2 - 1), "243 MB");
+    assert_eq!(size_text(9999 * MB), "9999 MB");
+    assert_eq!(size_text(10_000 * MB), "9.8 GB");
+    assert_eq!(size_text(20 << 30), "20.0 GB");
+}
+
+#[test]
+fn tab_steps() {
+    assert_eq!(tab_stop(None, 3, false), None);
+    assert_eq!(tab_stop(None, 3, true), Some(2));
+    assert_eq!(tab_stop(Some(None), 3, false), Some(0));
+    assert_eq!(tab_stop(Some(None), 3, true), Some(2));
+    assert_eq!(tab_stop(Some(Some(2)), 3, false), None);
+    assert_eq!(tab_stop(Some(Some(0)), 3, true), None);
+    assert_eq!(tab_stop(Some(Some(1)), 3, false), Some(2));
+    assert_eq!(tab_stop(Some(None), 0, false), None);
+    assert_eq!(tab_stop(Some(None), 0, true), None);
+}
+
+#[test]
+fn the_wall_lies_under_the_bar() {
+    for ppp in [1.0, 1.25, 1.5, 2.0] {
+        for (w, h) in [(800.0, 500.0), (1600.0, 1000.0)] {
+            let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
+            let (bar, line, room) = bar_rooms(screen, ppp);
+            assert_eq!((bar.height(), line.top()), (48.0, bar.bottom()));
+            assert_eq!(room.top(), line.bottom());
+            assert_eq!(room.max, screen.max);
+            let wall = layout(8, room.width(), room.height());
+            assert!(wall.height >= room.height());
+            for tile in &wall.tiles {
+                let tile = tile.translate(room.min.to_vec2());
+                assert!(tile.top() >= room.top() && tile.right() <= w, "{tile:?}");
+            }
+        }
+    }
+}

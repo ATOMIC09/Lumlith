@@ -16,6 +16,7 @@ use project::Folders;
 use carry::Old;
 pub use carry::{Carried, Geometry, Slot};
 
+use crate::about::About;
 use crate::areas::Areas;
 use crate::card::Card;
 use crate::changed::Changed;
@@ -26,7 +27,7 @@ use crate::light::Light;
 use crate::look_hold;
 use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
-use crate::opened::{held_folders, world_name, world_screen};
+use crate::opened::{bar_rooms, held_folders, top_bar, world_name, world_screen};
 use crate::opening::{self, ONE_AT_A_TIME, Opener, Screen, Tile, World};
 use crate::pictures::Pictures;
 use crate::preview_worker::PreviewWorker;
@@ -97,6 +98,8 @@ pub struct App {
     pictures: Pictures,
     scanner: Scanner,
     wall: WallView,
+    /// The name in the first screen's bar and its panel.
+    about: About,
     screen: Screen<Arc<World>>,
     /// The map of the opened world.
     map: Option<MapScreen>,
@@ -195,6 +198,7 @@ impl App {
             card: Arc::clone(&card),
         };
         let renders = Renders::new(host, gpu.clone(), queue, view, begin.script.is_some());
+        let about = About::new(begin.folders.map_cache_root(), begin.scripted);
         let lasting = carry::Lasting {
             folders: begin.folders,
             fonts: begin.fonts,
@@ -210,6 +214,7 @@ impl App {
             pictures: Pictures::default(),
             scanner,
             wall: WallView::default(),
+            about,
             screen: Screen::Wall,
             map: None,
             leaving: Vec::new(),
@@ -270,6 +275,7 @@ impl App {
 
     /// Starts opening a world, unless one is opening already.
     fn open(&mut self, ctx: &egui::Context, tile: Tile, spec: String) {
+        self.about.close();
         let Some(job) = self.screen.begin(tile) else {
             return;
         };
@@ -329,6 +335,9 @@ impl App {
             }
         }
         self.screen.poll();
+        if matches!(self.screen, Screen::Opened { .. }) {
+            self.about.close();
+        }
         if let Some((name, world)) = self.changed.poll() {
             self.replace(name, world);
         }
@@ -368,7 +377,7 @@ impl App {
     /// Acts on keys, clicks, held and dropped folders and the focus.
     fn input(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        let (escape, click, focused, dropped) = ctx.input(|i| {
+        let (escape, focused, dropped) = ctx.input(|i| {
             let focused = i
                 .events
                 .iter()
@@ -379,12 +388,7 @@ impl App {
                 .iter()
                 .map(|f| f.path().to_path_buf())
                 .collect();
-            (
-                i.key_pressed(Key::Escape),
-                i.pointer.primary_clicked(),
-                focused,
-                dropped,
-            )
+            (i.key_pressed(Key::Escape), focused, dropped)
         });
         if focused {
             self.scanner.read_list();
@@ -399,17 +403,31 @@ impl App {
             }
             return;
         }
-        if escape {
+        let room = bar_rooms(ui.max_rect(), ctx.pixels_per_point()).2;
+        let busy = self.screen.is_opening();
+        let asked = self.about.input(
+            &ctx,
+            &mut self.wall,
+            &mut self.keys,
+            &self.items,
+            room,
+            busy,
+            self.had_focus,
+        );
+        if asked.escape {
             self.screen.back();
         }
-        if click {
+        if asked.click {
             self.screen.dismiss();
         }
         let busy = self.screen.is_opening();
-        if let Some(index) = self.wall.input(&ctx, ui.max_rect(), &self.items, busy) {
+        if let Some(index) = asked.open {
             let path = self.items[index].world.path.clone();
             let spec = path.to_string_lossy().into_owned();
             self.open(&ctx, Tile::World(path), spec);
+        }
+        if !dropped.is_empty() {
+            self.about.close();
         }
         match dropped.as_slice() {
             [] => {}
@@ -507,9 +525,20 @@ impl App {
             Screen::Failed { tile, message } => Mark::Failed(tile, message),
             Screen::Wall | Screen::Opened { .. } => Mark::Free,
         };
-        let changing = self
-            .wall
-            .draw(ui, &self.items, &self.pictures, mark, &mut self.drawn);
+        let (bar, below) = top_bar(ui);
+        // The wall has the room below the bar, and nothing of it shows above.
+        let mut room = ui.new_child(egui::UiBuilder::new().max_rect(below));
+        room.set_clip_rect(below.intersect(ui.clip_rect()));
+        let covered = self.about.covers();
+        let changing = self.wall.draw(
+            &mut room,
+            &self.items,
+            &self.pictures,
+            mark,
+            covered,
+            &mut self.drawn,
+        );
+        self.about.ui(ui, bar, &mut self.drawn);
         let held: Vec<PathBuf> = ui.input(|i| {
             i.raw
                 .hovered_files
@@ -520,7 +549,7 @@ impl App {
         if !held.is_empty() && !self.screen.is_opening() {
             held_folders(ui, &held, &mut self.drawn);
         }
-        changing
+        changing || self.about.busy()
     }
 
     /// Draws the right click's menu and puts what it copied on the clipboard. A script run
@@ -674,9 +703,8 @@ impl eframe::App for App {
         if used {
             self.last_input = Some(Instant::now());
         }
-        // The wall walks its tiles with Tab itself.
-        let ours = matches!(self.screen, Screen::Opened { .. }) || self.close.asking();
-        self.keys.take(ctx, raw, ours);
+        // Tab is ours on every screen: egui would go through the controls as they are drawn.
+        self.keys.take(ctx, raw, true);
         // After Tab is taken: the question's filter would drop it.
         self.close.filter(raw);
         if let Some(map) = &mut self.map {

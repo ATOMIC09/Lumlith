@@ -1,20 +1,25 @@
-//! Gives `lumlith-app.exe` its icon and version details.
+//! Tells the program where its source is, and gives `lumlith-app.exe` its icon and version
+//! details.
 
 #[path = "src/icon.rs"]
 mod icon;
 #[path = "src/res.rs"]
 mod res;
+#[path = "src/source.rs"]
+mod source;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use image::ImageEncoder as _;
 
 const SIZES: [u32; 9] = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 
 fn main() {
-    for file in ["build.rs", "src/icon.rs", "src/res.rs"] {
+    for file in ["build.rs", "src/icon.rs", "src/res.rs", "src/source.rs"] {
         println!("cargo:rerun-if-changed={file}");
     }
+    source_address();
     let var = |name: &str| std::env::var(name).unwrap_or_default();
     if var("CARGO_CFG_TARGET_OS") != "windows" || var("CARGO_CFG_TARGET_ENV") != "msvc" {
         return;
@@ -50,4 +55,33 @@ fn main() {
     let path = PathBuf::from(var("OUT_DIR")).join("lumlith-app.res");
     std::fs::write(&path, res::file(&icons, &version)).expect("the .res file can be written");
     println!("cargo:rustc-link-arg-bins={}", path.display());
+}
+
+/// Hands the address of the source to the code: of `LUMLITH_SOURCE`, else of the remote
+/// `origin`; empty when there is none that may be shown. What was found is never printed.
+fn source_address() {
+    println!("cargo:rerun-if-env-changed=LUMLITH_SOURCE");
+    // `None` also without git and outside a repository.
+    let git = |args: &[&str]| {
+        let out = Command::new("git").args(args).output().ok()?;
+        String::from_utf8(out.stdout)
+            .ok()
+            .filter(|_| out.status.success())
+    };
+    // In a worktree `.git` is a file: git knows where the config lies.
+    if let Some(dir) = git(&["rev-parse", "--git-common-dir"]) {
+        let config = Path::new(dir.trim()).join("config");
+        if config.is_file() {
+            println!("cargo:rerun-if-changed={}", config.display());
+        }
+    }
+    let remote = std::env::var("LUMLITH_SOURCE")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| git(&["remote", "get-url", "origin"]));
+    let address = remote.and_then(|r| source::source_address(&r));
+    println!(
+        "cargo:rustc-env=LUMLITH_SOURCE_ADDRESS={}",
+        address.unwrap_or_default()
+    );
 }

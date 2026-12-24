@@ -3,6 +3,7 @@
 // No console window when started from the desktop.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod about;
 mod app;
 mod areas;
 mod ask_path;
@@ -50,6 +51,7 @@ mod renders;
 // The build script's writer of the icon and version details, here for its tests.
 #[cfg(test)]
 mod res;
+// The build script's check of the source's address, likewise.
 mod save;
 mod save_picture;
 mod saving;
@@ -58,6 +60,8 @@ mod script;
 mod shelf;
 mod slide;
 mod slider;
+#[cfg(test)]
+mod source;
 mod status;
 mod switch;
 mod text;

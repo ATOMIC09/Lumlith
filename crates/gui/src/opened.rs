@@ -32,14 +32,9 @@ pub fn world_screen(ui: &mut egui::Ui) -> WorldScreen {
     let back = ui.interact(button, egui::Id::unique("back"), Sense::click());
     focus::stop(ui.ctx(), Region::Bar, back.id, button);
 
+    ui.painter().rect_filled(screen, 0.0, theme::BACKGROUND);
+    let (bar, below) = top_bar(ui);
     let painter = ui.painter();
-    painter.rect_filled(screen, 0.0, theme::BACKGROUND);
-    let height = pixels::edge(ppp, theme::BAR_HEIGHT);
-    let bar = Rect::from_min_size(screen.min, vec2(screen.width(), height));
-    painter.rect_filled(bar, 0.0, theme::BAR);
-    let line = vec2(bar.width(), pixels::width(ppp, 1.0));
-    let below = Rect::from_min_size(bar.left_bottom(), line);
-    painter.rect_filled(below, 0.0, theme::LINE);
     if back.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         painter.rect_filled(button, 3.0, theme::BUTTON);
@@ -52,8 +47,26 @@ pub fn world_screen(ui: &mut egui::Ui) -> WorldScreen {
     WorldScreen {
         back: back.clicked(),
         bar,
-        below: Rect::from_min_max(below.left_bottom(), screen.max),
+        below,
     }
+}
+
+/// Draws the top bar and its line; returns the bar and the room below the line.
+pub fn top_bar(ui: &egui::Ui) -> (Rect, Rect) {
+    let (bar, line, below) = bar_rooms(ui.max_rect(), ui.ctx().pixels_per_point());
+    ui.painter().rect_filled(bar, 0.0, theme::BAR);
+    ui.painter().rect_filled(line, 0.0, theme::LINE);
+    (bar, below)
+}
+
+/// The top bar, its line and the room below them on a screen.
+pub fn bar_rooms(screen: Rect, ppp: f32) -> (Rect, Rect, Rect) {
+    let height = pixels::edge(ppp, theme::BAR_HEIGHT);
+    let bar = Rect::from_min_size(screen.min, vec2(screen.width(), height));
+    let line = vec2(bar.width(), pixels::width(ppp, 1.0));
+    let line = Rect::from_min_size(bar.left_bottom(), line);
+    let below = Rect::from_min_max(line.left_bottom(), screen.max);
+    (bar, line, below)
 }
 
 /// What an opened world shows.

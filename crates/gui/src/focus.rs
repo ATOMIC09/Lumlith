@@ -198,6 +198,16 @@ impl Keys {
         });
     }
 
+    /// Whether Tab is still to be acted on.
+    pub fn tabbing(&self) -> bool {
+        !self.tabs.is_empty()
+    }
+
+    /// The presses of Tab, `true` with Shift, for a screen that moves its focus itself.
+    pub fn take_tabs(&mut self) -> Vec<bool> {
+        std::mem::take(&mut self.tabs)
+    }
+
     /// At the end of a frame: moves the focus for Tab and draws the line around it. While
     /// `asking`, only the question's controls count.
     pub fn finish(&mut self, ctx: &Context, asking: bool) {
