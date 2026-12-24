@@ -158,7 +158,7 @@ mod tests {
             light: Default::default(),
         };
         let key = |level: usize, x| TileKey {
-            level: MapLevel::ALL[level + 2],
+            level: MapLevel::ALL[level + 4],
             x,
             z: 0,
         };
@@ -211,7 +211,7 @@ mod tests {
         };
         let before = MapOf { cut: Some(1), ..of };
         let key = |level: usize, x| TileKey {
-            level: MapLevel::ALL[level + 2],
+            level: MapLevel::ALL[level + 4],
             x,
             z: 0,
         };

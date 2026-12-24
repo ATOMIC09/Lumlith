@@ -245,7 +245,13 @@ mod tests {
     use super::*;
 
     const SIZE: [u32; 2] = [1001, 700];
-    const CENTRES: [[i32; 2]; 3] = [[0, 0], [-12345, -67], [7001, -3]];
+    const CENTRES: [[i32; 2]; 5] = [
+        [0, 0],
+        [-12345, -67],
+        [7001, -3],
+        [30_000_000, -30_000_000],
+        [-30_000_000, 30_000_000],
+    ];
 
     /// Every level with every centre.
     fn views() -> impl Iterator<Item = MapView> {
@@ -350,13 +356,13 @@ mod tests {
         view.zoom(100, [0.0, 0.0], 0.0);
         assert_eq!(view.level(), MapLevel::ALL[0]);
         view.zoom(i32::MIN, [0.0, 0.0], 1.0);
-        assert_eq!(view.level(), MapLevel::ALL[10]);
+        assert_eq!(view.level(), MapLevel::ALL[12]);
     }
 
     #[test]
-    fn the_wheel_reaches_two_levels_past_the_textures() {
+    fn the_wheel_reaches_four_levels_past_the_textures() {
         let mut view = MapView::new(MapLevel::new(1, 16).unwrap(), [-5, 9], SIZE);
-        for (now, pixels) in [(1.0, 32), (2.0, 64), (3.0, 64)] {
+        for (now, pixels) in [(1.0, 32), (2.0, 64), (3.0, 128), (4.0, 256), (5.0, 256)] {
             view.zoom(1, [10.0, 10.0], now);
             assert_eq!(view.level().pixels_per_block(), pixels);
         }

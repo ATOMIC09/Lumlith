@@ -59,8 +59,8 @@ pub struct MapJob {
     pub area: Option<[i32; 4]>,
     /// Blocks per pixel along each side: 1, 2, 4, 8 or 16.
     pub blocks_per_pixel: usize,
-    /// Pixels per block along each side: 1, 2, 4, 8, 16, 32 or 64; above 1 only with one block
-    /// per pixel.
+    /// Pixels per block along each side: 1, 2, 4, 8, 16, 32, 64, 128 or 256; above 1 only with
+    /// one block per pixel.
     pub pixels_per_block: usize,
     /// `None` for the plain map.
     pub shade: Option<MapShade>,

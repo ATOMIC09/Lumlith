@@ -102,6 +102,8 @@ fn textured_map_p16_matches() {
 fn textured_map_past_the_textures_matches() {
     check([505, 505, 525, 520], 1, 32, Empty::Grey);
     check([505, 505, 525, 520], 1, 64, Empty::Transparent);
+    check([505, 505, 515, 512], 1, 128, Empty::Grey);
+    check([505, 505, 515, 512], 1, 256, Empty::Transparent);
 }
 
 /// The GPU's shaded map against the CPU canvas painted the same way.
@@ -212,6 +214,8 @@ fn shaded_textured_map_matches() {
     check_shaded([505, 96, 515, 104], 1, 2, sun(10.0, 90.0, true));
     check_shaded([505, 96, 515, 104], 1, 32, sun(120.0, 40.0, true));
     check_shaded([505, 96, 515, 104], 1, 64, sun(270.0, 25.0, true));
+    check_shaded([505, 96, 515, 104], 1, 128, sun(120.0, 40.0, true));
+    check_shaded([505, 96, 515, 104], 1, 256, sun(270.0, 25.0, true));
 }
 
 #[test]
@@ -224,5 +228,59 @@ fn shaded_map_water_strengths_match() {
         check_shaded([480, 80, 560, 130], 1, 1, shade);
         check_shaded([490, 60, 540, 140], 4, 1, shade);
         check_shaded([500, 95, 525, 115], 1, 4, shade);
+    }
+}
+
+/// At a far block the card draws as the CPU does without shading, and with shading each closer
+/// picture is still the 16-pixel one enlarged, on both.
+#[test]
+fn closer_than_the_textures_at_a_far_block() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let shade = sun(120.0, 40.0, true);
+    for far in [30_000_000i32, -30_000_000] {
+        let at = far.div_euclid(512);
+        let area = [far, far, far + 4, far + 4];
+        let (columns, looks) = shaded_region(&mut Lcg(11), at, at);
+        let heights = [(columns.region, map::region_heights(&columns, &looks))].into();
+        let grid = map::HeightGrid::around(columns.region, &heights);
+        let mut scene = gpu::MapScene::new();
+        scene.add_shaded_region(&columns, &looks, &grid).unwrap();
+        for shade in [None, Some(shade)] {
+            let pictures = |p| {
+                let mut canvas = Canvas::textured(area, p).with_empty(Empty::Grey);
+                match &shade {
+                    Some(s) => canvas.paint_textured_shaded(&columns, &looks, None, (&grid, s)),
+                    None => canvas.paint_textured(&columns, &looks, None),
+                }
+                let request = gpu::MapRequest {
+                    area,
+                    blocks_per_pixel: 1,
+                    pixels_per_block: p,
+                    empty: Empty::Grey,
+                    shade,
+                };
+                let drawn = gpu::draw_map(&device, &request, &scene).unwrap();
+                [canvas.finish_alpha().0, drawn.rgb]
+            };
+            let base = pictures(16);
+            for each in [8, 16] {
+                let closer = pictures(16 * each);
+                for (from, got) in base.iter().zip(&closer) {
+                    let mut want = Vec::new();
+                    for row in from.chunks(4 * 16 * 3) {
+                        let px = row.as_chunks::<3>().0;
+                        let wide: Vec<u8> = px.iter().flat_map(|px| px.repeat(each)).collect();
+                        want.extend(wide.repeat(each));
+                    }
+                    assert!(got == &want, "block {far}, {each} times");
+                }
+                if shade.is_none() {
+                    assert!(closer[0] == closer[1], "block {far}, {each} times");
+                }
+            }
+        }
     }
 }

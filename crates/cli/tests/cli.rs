@@ -97,7 +97,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
   --blocks-per-pixel <n>
                         map: 1, 2, 4, 8 or 16 (default 1)
   --pixels-per-block <n>
-                        map: 1, 2, 4, 8, 16, 32 or 64 (default 1); draws the textures; not with --blocks-per-pixel above 1
+                        map: 1, 2, 4, 8, 16, 32, 64, 128 or 256 (default 1); draws the textures; not with --blocks-per-pixel above 1
   --shade               map: slope shading, sun shadows (up to 32 blocks) and water darkened by depth
   --biome-colours       map: one flat colour per numeric biome id, and a table of ids, names and columns
   --empty <mode>        map: colour of columns with no blocks and of missing chunks: black (default),
@@ -131,7 +131,7 @@ usage: chunkray worlds [--worlds-dir <dir>]
                         with the biomes' tints; the area must lie on multiples of 8
   --margin <n>          iso-scan, iso-check: blocks read around a region or the area, for what rays meet before
                         they get there (default 32, rounded up to a multiple of 8)
-                        iso-check: --pixels-per-block is 1 to 64, a power of two (default 1), --out a folder for
+                        iso-check: --pixels-per-block is 1 to 256, a power of two (default 1), --out a folder for
                         the pictures
   --region <rx> <rz>    columns: scan this region only (default: every region of the dimension); prints the layer
                         counts of the map's columns and a checksum; --probe <x> <z> prints one column's layers;

@@ -709,7 +709,7 @@ fn closer_than_the_textures_is_the_16_pixel_picture_enlarged() {
         let base = pillar_draw(shade, 16);
         let (rows, _) = base.as_chunks::<{ 16 * 16 * 3 }>();
         assert_eq!(rows.len(), 16 * 16);
-        for each in [2, 4] {
+        for each in [2, 4, 8, 16] {
             let mut want = Vec::new();
             for row in rows {
                 let wide: Vec<u8> = row

@@ -97,8 +97,8 @@ pub(crate) fn job_error(e: project::Error) -> String {
 
 /// Refuses a scale or an area that cannot be drawn, naming the option.
 pub(crate) fn check_options(job: &MapJob) -> Result<(), String> {
-    if ![1, 2, 4, 8, 16, 32, 64].contains(&job.pixels_per_block) {
-        return Err("--pixels-per-block must be 1, 2, 4, 8, 16, 32 or 64".to_string());
+    if ![1, 2, 4, 8, 16, 32, 64, 128, 256].contains(&job.pixels_per_block) {
+        return Err("--pixels-per-block must be 1, 2, 4, 8, 16, 32, 64, 128 or 256".to_string());
     }
     if job.pixels_per_block > 1 && job.blocks_per_pixel > 1 {
         return Err("--pixels-per-block and --blocks-per-pixel cannot both be above 1".to_string());
