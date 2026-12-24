@@ -25,5 +25,13 @@ serde_json = "1"
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default"] }
 world = { path = "../world" }
 
+# The shell's way to show a file selected in its folder.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+] }
+
 [build-dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png"] }

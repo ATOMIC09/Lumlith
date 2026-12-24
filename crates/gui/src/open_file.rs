@@ -46,7 +46,7 @@ pub fn show(shown: &Shown) -> io::Result<()> {
     match shown {
         Shown::Select(file) => {
             #[cfg(windows)]
-            return run(explorer(&quoted("/select,", file.as_os_str())));
+            return select(file.clone());
             #[cfg(target_os = "macos")]
             {
                 let mut command = Command::new("open");
@@ -65,6 +65,52 @@ pub fn show(shown: &Shown) -> io::Result<()> {
         }
         Shown::Gone(e) => Err(io::Error::new(e.kind(), e.to_string())),
     }
+}
+
+/// Asks the shell for the folder of `file` with it selected, and File Explorer's command line
+/// if the shell refuses. On a thread of its own: the shell may take a while, and no frame waits.
+#[cfg(windows)]
+fn select(file: PathBuf) -> io::Result<()> {
+    let ask = move || {
+        if !shell_selects(&file) {
+            // Nobody waits for this thread; there is no other way left to try.
+            let _ = run(explorer(&quoted("/select,", file.as_os_str())));
+        }
+    };
+    std::thread::Builder::new().spawn(ask).map(drop)
+}
+
+/// The shell's own way to show `file`, an absolute path; true when it took it. Starts and ends
+/// COM, so it is for a thread that does nothing else.
+#[cfg(windows)]
+fn shell_selects(file: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::null;
+
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
+    };
+    use windows_sys::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+
+    let path: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: the reserved pointer is null, as it has to be; the call below ends what this
+    // starts.
+    if unsafe { CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) } < 0 {
+        return false;
+    }
+    // SAFETY: the path ends in a nul and outlives the call.
+    let item = unsafe { ILCreateFromPathW(path.as_ptr()) };
+    let mut taken = false;
+    if !item.is_null() {
+        // SAFETY: the list is the one just made. With no items named beside it, it is itself
+        // the item to select in its folder.
+        taken = unsafe { SHOpenFolderAndSelectItems(item, 0, null(), 0) } >= 0;
+        // SAFETY: from ILCreateFromPathW, freed once and not used again.
+        unsafe { ILFree(item) };
+    }
+    // SAFETY: COM was started on this thread above.
+    unsafe { CoUninitialize() };
+    taken
 }
 
 /// `before"path"`, as File Explorer reads its command line. A path of Windows holds no quote.
