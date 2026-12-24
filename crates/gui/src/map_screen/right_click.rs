@@ -277,14 +277,9 @@ impl MapScreen {
             held.follow(of.cut, column::range(of.dim), |region| {
                 tops.get(uncut, region).or_else(|| tops.get(of, region))
             });
-            let settings = self.settings.entry(of.dim).or_default();
-            // Where there was no box, this is a new one.
-            if self.boxes.get(of.dim).is_none() {
-                settings.start_from(&self.usual);
-            }
-            // The camera of another place would not see this one.
-            settings.camera = None;
             self.boxes.set(of.dim, held);
+            // The camera of another place would not see this one.
+            self.settings.entry(of.dim).or_default().camera = None;
             self.pending = None;
             return true;
         }

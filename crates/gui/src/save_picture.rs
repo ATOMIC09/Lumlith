@@ -81,6 +81,8 @@ pub enum Of {
     Preview {
         /// The box, the camera and the sun.
         scene: Box<SceneFile>,
+        /// "Remove noise" is on.
+        remove_noise: bool,
         /// The size in pixels.
         size: [u32; 2],
     },

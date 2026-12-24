@@ -18,8 +18,6 @@ pub struct BoxSettings {
     pub exposure: f32,
     /// The vertical field of view in degrees, once the user has set it.
     pub fov: Option<f64>,
-    /// The user has turned "Remove noise" off.
-    pub keep_noise: bool,
     /// The distance of the full fog in blocks; 0 for no fog.
     pub fog: f32,
     /// The user has turned "Clouds" off.
@@ -30,7 +28,6 @@ impl BoxSettings {
     /// The settings under which [`BoxSettings::scene`] gives `scene` again, for a scene that
     /// has nothing the window has no control for.
     pub fn of_scene(scene: &SceneFile) -> BoxSettings {
-        // The slider's angle is vertical; another stays with the camera until it is moved.
         let fov = match scene.camera.lens {
             Lens::Perspective {
                 fov,
@@ -49,18 +46,9 @@ impl BoxSettings {
             samples: Some(scene.render.samples),
             exposure: scene.render.exposure,
             fov,
-            keep_noise: !scene.render.clean,
             fog: scene.render.fog,
             no_clouds: !scene.render.clouds,
         }
-    }
-
-    /// Takes from `usual` what is remembered from one box to the next, as a new box does.
-    pub fn start_from(&mut self, usual: &BoxSettings) {
-        self.size = usual.size;
-        self.samples = usual.samples;
-        self.keep_noise = usual.keep_noise;
-        self.no_clouds = usual.no_clouds;
     }
 
     /// Sets the field of view; `camera`, the one on screen, keeps its eye and direction.
@@ -97,7 +85,6 @@ impl BoxSettings {
             scene.render.samples = samples;
         }
         scene.render.exposure = self.exposure;
-        scene.render.clean = !self.keep_noise;
         scene.render.fog = self.fog;
         scene.render.clouds = !self.no_clouds;
         scene
@@ -120,7 +107,7 @@ mod tests {
         (saved.image.width, saved.image.height) = (333, 222);
         saved.render.sun = Sun::Time(123.0);
         (saved.render.samples, saved.render.exposure) = (3000, 4.5);
-        (saved.render.fog, saved.render.clean, saved.render.clouds) = (777.0, false, false);
+        (saved.render.fog, saved.render.clouds) = (777.0, false);
         for axis in [Axis::Vertical, Axis::Horizontal] {
             saved.camera.lens = Lens::Perspective { fov: 120.0, axis };
             let settings = BoxSettings::of_scene(&saved);
@@ -168,20 +155,6 @@ mod tests {
         settings.no_clouds = true;
         let saved = scene(&settings).to_text().unwrap();
         assert!(!SceneFile::from_text(&saved).unwrap().render.clouds);
-    }
-
-    #[test]
-    fn remove_noise_goes_into_the_scene_and_its_file() {
-        let bounds = SceneBox {
-            min: [0, 0, 0],
-            max: [16, 16, 16],
-        };
-        let mut settings = BoxSettings::default();
-        let scene = |s: &BoxSettings| s.scene("w", Dimension::Overworld, bounds);
-        assert!(scene(&settings).render.clean);
-        settings.keep_noise = true;
-        let saved = scene(&settings).to_text().unwrap();
-        assert!(!SceneFile::from_text(&saved).unwrap().render.clean);
     }
 
     #[test]

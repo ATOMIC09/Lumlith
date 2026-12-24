@@ -74,12 +74,12 @@ impl Renders {
         self.queue.busy() || self.queue.rows().iter().any(|row| unfinished(&row.state))
     }
 
-    /// Adds the view `scene` of `world`, named `world_name`, to be written into `folder`, with
+    /// Adds the view `scene`, with "Remove noise" as given, of `world`, named `world_name`, to be written into `folder`, with
     /// its scene file if `scene_file` says so; the
     /// render reads the world as it is held now, whatever happens to it meanwhile. Returns the queue, to give the row its picture later.
     pub fn add(
         &self,
-        scene: SceneFile,
+        (scene, remove_noise): (SceneFile, bool),
         world_name: &str,
         folder: &Path,
         world: Arc<OpenWorld>,
@@ -93,6 +93,7 @@ impl Renders {
             folder: folder.to_path_buf(),
             stem,
             scene_file,
+            remove_noise,
             picture: None,
             world: Some(world),
         });

@@ -132,7 +132,7 @@ pub fn upper(
         pos2(left, bottom + space.under_fields),
         vec2(width, space.row),
     );
-    switch::clean_row(ui, row, &mut settings.keep_noise, drawn);
+    switch::clean_row(ui, row, drawn);
     row = row.translate(vec2(0.0, space.row));
     let mut scene_file = saving.scene_file();
     if switch::scene_file_row(ui, row, &mut scene_file, drawn) {
@@ -187,12 +187,17 @@ pub fn upper(
 }
 
 /// Adds the view `scene` to the queue, if there is a folder for it.
-pub fn add(scene: &SceneFile, aside: &Aside<'_>) -> Option<(RenderId, Arc<RenderQueue>)> {
+pub fn add(
+    scene: &SceneFile,
+    remove_noise: bool,
+    aside: &Aside<'_>,
+) -> Option<(RenderId, Arc<RenderQueue>)> {
     let folder = aside.saving.folder()?;
     let world = Arc::clone(aside.world);
     let scene_file = aside.saving.scene_file();
     let renders = &aside.renders;
-    Some(renders.add(scene.clone(), aside.name, folder, world, scene_file))
+    let order = (scene.clone(), remove_noise);
+    Some(renders.add(order, aside.name, folder, world, scene_file))
 }
 
 /// The queue's rows from `top` to the column's end, or why nothing can be added.

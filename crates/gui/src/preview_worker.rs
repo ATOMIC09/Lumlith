@@ -37,6 +37,8 @@ pub struct Want {
     pub samples: u32,
     /// A render is running: a resting picture gets no samples.
     pub paused: bool,
+    /// Path traced pictures have their noise taken out.
+    pub remove_noise: bool,
 }
 
 /// What the worker tells. `job` is that of the request it answers.
@@ -359,6 +361,7 @@ impl Drawer {
         preview
             .set_view(scene, order.want.size)
             .map_err(|e| e.to_string())?;
+        preview.set_remove_noise(order.want.remove_noise);
         self.timed = (0.0, preview.samples());
         Ok(true)
     }
@@ -458,7 +461,7 @@ impl Drawer {
                     rate = Some(f64::from(samples - from) * pixels / seconds);
                 }
             }
-            let soon = want.scene.render.clean
+            let soon = want.remove_noise
                 && self.path_shown
                 && !new
                 && added

@@ -11,6 +11,7 @@ use crate::map_worker::MapPicture;
 use crate::opened::Tab;
 use crate::save_picture::{self, Of, Take};
 use crate::saving::{Kind, Saving};
+use crate::switch;
 
 /// The longest a picture of tiles waits for missing ones.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -26,7 +27,7 @@ pub(super) struct Pending {
 
 impl MapScreen {
     /// What is on screen that a picture can be made of.
-    pub(super) fn pictured(&self) -> Option<Of> {
+    pub(super) fn pictured(&self, ctx: &egui::Context) -> Option<Of> {
         match self.tab {
             Tab::Map => {
                 let view = self.view.as_ref()?;
@@ -40,7 +41,12 @@ impl MapScreen {
             Tab::Preview => {
                 let size = self.preview.picture_size()?;
                 let scene = Box::new(self.scene()?);
-                Some(Of::Preview { scene, size })
+                let remove_noise = switch::remove_noise(ctx);
+                Some(Of::Preview {
+                    scene,
+                    remove_noise,
+                    size,
+                })
             }
             Tab::Iso => self.iso.pictured(),
         }
@@ -52,7 +58,7 @@ impl MapScreen {
         if self.pending_picture.is_some() || !saving.free() {
             return;
         }
-        let Some(of) = self.pictured() else {
+        let Some(of) = self.pictured(ctx) else {
             return;
         };
         (self.saved, self.saved_picture) = (None, None);
@@ -89,7 +95,7 @@ impl MapScreen {
             Of::Iso { of, .. } => self.iso.picture_ready(of, &pending.tiles),
             Of::Preview { .. } => return,
         };
-        let left = self.pictured().as_ref() != Some(&pending.of);
+        let left = self.pictured(ctx).as_ref() != Some(&pending.of);
         if !(complete || left || Instant::now() >= pending.until) {
             ctx.request_repaint_after(Duration::from_millis(100));
             return;

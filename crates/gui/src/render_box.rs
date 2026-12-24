@@ -570,16 +570,13 @@ impl Boxes {
         }
     }
 
-    /// The left button is up; true if that finished a new box.
-    pub fn release(&mut self) -> bool {
-        let new = self
-            .grab
-            .take()
-            .is_some_and(|grab| matches!(grab.work, Work::Draw { begun: true, .. }));
-        if new {
+    /// The left button is up.
+    pub fn release(&mut self) {
+        if let Some(grab) = self.grab.take()
+            && matches!(grab.work, Work::Draw { begun: true, .. })
+        {
             self.drawing = false;
         }
-        new
     }
 
     /// Takes Escape if the height field (`editing`), a drag or the draw mode has a use for it,

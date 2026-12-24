@@ -51,6 +51,8 @@ pub struct RenderOrder {
     pub stem: String,
     /// Whether the scene file is written beside the PNG.
     pub scene_file: bool,
+    /// Whether the noise is taken out of the picture.
+    pub remove_noise: bool,
     /// A picture to show until there is a result.
     pub picture: Option<Arc<Picture>>,
     /// The opened world the render reads, as it was then; `None` opens the scene's world when

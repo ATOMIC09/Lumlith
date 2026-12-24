@@ -27,7 +27,7 @@ pub struct Preview {
     view: View,
     /// Built by the first pick.
     pick: Option<gpu::PickPass>,
-    /// The scene asks for path traced pictures without noise.
+    /// Path traced pictures have their noise taken out.
     clean: bool,
 }
 
@@ -124,7 +124,7 @@ impl Preview {
             aimed,
             view,
             pick: None,
-            clean: scene.render.clean,
+            clean: true,
         }))
     }
 
@@ -147,10 +147,6 @@ impl Preview {
                 "the scene has another box, biome or aimed rays than the preview".to_string(),
             ));
         }
-        self.clean = scene.render.clean;
-        if !self.clean {
-            self.view.cleaner = None;
-        }
         if size != self.view.image.size() {
             self.view = View::new(&self.scene, scene, size)?;
             return Ok(());
@@ -172,6 +168,14 @@ impl Preview {
         .map_err(Error::Other)?;
         (view.camera, view.path, view.seed) = (camera, path, seed);
         Ok(())
+    }
+
+    /// Has the noise taken out of path traced pictures or left in; taken out at first.
+    pub fn set_remove_noise(&mut self, on: bool) {
+        self.clean = on;
+        if !on {
+            self.view.cleaner = None;
+        }
     }
 
     /// Draws the quick light of the view into the image, one picture without noise; returns the

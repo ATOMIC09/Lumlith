@@ -8,7 +8,6 @@ use eframe::egui;
 use project::Settings;
 
 use crate::ask_path::{AskPath, Reply, SaveAs};
-use crate::box_settings::BoxSettings;
 use crate::choose::Which;
 
 /// The two files whose place is asked for each time.
@@ -41,6 +40,8 @@ pub struct Switches {
     pub iso_shading: bool,
     /// Path tracing, in the isometric view and 3D.
     pub path_tracing: bool,
+    /// "Remove noise" of 3D.
+    pub remove_noise: bool,
 }
 
 /// Saves what it holds at the path chosen.
@@ -154,22 +155,6 @@ impl Saving {
         self.store();
     }
 
-    /// What a new box starts with.
-    pub fn usual(&self) -> BoxSettings {
-        BoxSettings {
-            keep_noise: !self.kept.render.remove_noise,
-            ..BoxSettings::default()
-        }
-    }
-
-    /// Keeps "Remove noise" if the user turned it, from `before` to `after`.
-    pub fn remember_box(&mut self, before: BoxSettings, after: BoxSettings) {
-        if before.keep_noise != after.keep_noise {
-            self.kept.render.remove_noise = !after.keep_noise;
-            self.store();
-        }
-    }
-
     /// The switches as remembered.
     pub fn switches(&self) -> Switches {
         let kept = &self.kept;
@@ -178,6 +163,7 @@ impl Saving {
             water_depth: kept.map.water_depth,
             iso_shading: kept.isometric.shading,
             path_tracing: kept.path_tracing,
+            remove_noise: kept.render.remove_noise,
         }
     }
 
@@ -191,6 +177,7 @@ impl Saving {
         kept.map.water_depth = now.water_depth;
         kept.isometric.shading = now.iso_shading;
         kept.path_tracing = now.path_tracing;
+        kept.render.remove_noise = now.remove_noise;
         self.store();
     }
 
@@ -349,19 +336,14 @@ mod tests {
         let new = || Saving::new(None, None, Some(file.clone()), true);
         let mut saving = new();
         saving.remember_switches(saving.switches());
-        saving.remember_box(saving.usual(), saving.usual());
         assert!(!file.exists());
 
-        // "Remove noise" is the one value of a box that is kept.
-        let changed = BoxSettings {
-            keep_noise: true,
-            samples: Some(300),
-            ..BoxSettings::default()
+        let noise_kept = Switches {
+            remove_noise: false,
+            ..saving.switches()
         };
-        saving.remember_box(BoxSettings::default(), changed);
+        saving.remember_switches(noise_kept);
         assert!(!Settings::load(&file).render.remove_noise);
-        let usual = new().usual();
-        assert_eq!((usual.keep_noise, usual.samples), (true, None));
 
         let water_off = Switches {
             water_depth: false,

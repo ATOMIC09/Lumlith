@@ -454,8 +454,9 @@ impl PreviewScreen {
         if dragging {
             ctx.request_repaint_after_secs((DRAG_REST - since) as f32 + 0.01);
         }
+        let remove_noise = switch::remove_noise(&ctx);
         if column.add
-            && let Some((id, queue)) = preview_column::add(&scene, &aside)
+            && let Some((id, queue)) = preview_column::add(&scene, remove_noise, &aside)
         {
             // The row's picture follows once the worker has read the present one.
             if let (Some(_), Some((worker, _))) = (&self.shown, &self.worker) {
@@ -472,6 +473,7 @@ impl PreviewScreen {
             quick: path && (moving || dragging),
             samples,
             paused,
+            remove_noise,
         };
         if self.error.is_none() && self.sent.as_ref() != Some(&want) {
             self.serial += 1;

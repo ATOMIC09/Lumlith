@@ -135,11 +135,28 @@ pub fn path_row(ui: &mut egui::Ui, row: Rect, label: &str, drawn: &mut Vec<Strin
     on
 }
 
-/// The remove noise switch of the box in `row`, `keep` being its opposite.
-pub fn clean_row(ui: &mut egui::Ui, row: Rect, keep: &mut bool, drawn: &mut Vec<String>) {
-    let mut on = !*keep;
-    self::ui(ui, row, REMOVE_NOISE, &mut on, Region::Side, drawn);
-    *keep = !on;
+/// Where it is kept, for this run of the program, whether the noise is taken out.
+fn noise_id() -> egui::Id {
+    egui::Id::unique("remove noise")
+}
+
+/// Whether path traced pictures have their noise taken out; on until the user turns it off.
+pub fn remove_noise(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(noise_id())).unwrap_or(true)
+}
+
+/// Turns "Remove noise" on or off, in every world.
+pub fn set_remove_noise(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(noise_id(), on));
+}
+
+/// The remove noise switch in `row`; returns whether it is on.
+pub fn clean_row(ui: &mut egui::Ui, row: Rect, drawn: &mut Vec<String>) -> bool {
+    let mut on = remove_noise(ui.ctx());
+    if self::ui(ui, row, REMOVE_NOISE, &mut on, Region::Side, drawn) {
+        set_remove_noise(ui.ctx(), on);
+    }
+    on
 }
 
 /// The switch for a render's scene file in `row`; returns whether it was turned.

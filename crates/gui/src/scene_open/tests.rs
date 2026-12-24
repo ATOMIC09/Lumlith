@@ -195,9 +195,9 @@ fn the_folder_must_have_the_dimension_of_the_scene() {
 fn files_that_are_no_scenes_say_why() {
     let temp = Temp::new("broken");
     let newer = scene("synthetic:demo").to_text().unwrap();
-    let newer = newer.replace("\"lumlith_scene\": 1", "\"lumlith_scene\": 9");
+    let newer = newer.replace("\"version\": 1", "\"version\": 9");
     let cases = [
-        ("cut.json", "{\"lumlith_scene\": 1", "cannot read the JSON"),
+        ("cut.json", "{\"version\": 1", "cannot read the JSON"),
         ("other.json", "{}", "not a Lumlith scene file"),
         ("new.json", newer.as_str(), "newer than version 1"),
     ];
@@ -217,24 +217,37 @@ type Change = fn(&mut SceneFile);
 
 #[test]
 fn what_the_command_line_alone_knows_is_named() {
-    let changes: [(Change, &str); 9] = [
-        (|s| s.render.mode = SceneMode::Albedo, "albedo mode"),
+    let changes: [(Change, &str); 10] = [
+        (|s| s.render.mode = SceneMode::Albedo, "mode"),
+        (
+            |s| {
+                s.camera.lens = Lens::Perspective {
+                    fov: 80.0,
+                    axis: Axis::Horizontal,
+                }
+            },
+            "horizontal_field_of_view",
+        ),
         (
             |s| s.camera.lens = Lens::Orthographic { height: 40.0 },
-            "orthographic camera",
+            "orthographic_height",
         ),
-        (|s| s.image.bits = 16, "16 bit picture"),
+        (|s| s.image.bits = 16, "bits"),
         (|s| s.biome = Some("plains".to_string()), "biome"),
         (
             |s| {
-                let text = s.to_text().unwrap().replace("\"shoulder\"", "\"none\"");
+                let text = s.to_text().unwrap();
+                let text = text.replace(
+                    "\n  }\n}",
+                    "\n  },\n  \"advanced\": {\"tone\": \"none\"}\n}",
+                );
                 *s = SceneFile::from_text(&text).unwrap();
             },
             "tone",
         ),
         (|s| s.render.depth = 2, "depth"),
         (|s| s.render.seed = 3, "seed"),
-        (|s| s.render.aimed_rays = false, "aimed rays"),
+        (|s| s.render.aimed_rays = false, "aimed_rays"),
         (
             |s| {
                 s.render.sun = Sun::Angles {
@@ -242,7 +255,7 @@ fn what_the_command_line_alone_knows_is_named() {
                     altitude: 30.0,
                 }
             },
-            "sun angles",
+            "sun",
         ),
     ];
     let temp = Temp::new("unshown");
@@ -260,7 +273,7 @@ fn what_the_command_line_alone_knows_is_named() {
     // The first one is named.
     let mut both = scene("w");
     (both.render.seed, both.image.bits) = (1, 16);
-    assert_eq!(unshown(&both), Some("16 bit picture"));
+    assert_eq!(unshown(&both), Some("bits"));
     // Everything the window has a control for.
     let mut all = scene("w");
     all.image.width = 320;
@@ -268,7 +281,7 @@ fn what_the_command_line_alone_knows_is_named() {
     all.render.clouds = false;
     all.camera.lens = Lens::Perspective {
         fov: 80.0,
-        axis: Axis::Horizontal,
+        axis: Axis::Vertical,
     };
     assert_eq!(unshown(&all), None);
     assert!(matches!(all.mode(), Mode::Path(_)));

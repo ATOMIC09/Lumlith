@@ -75,24 +75,8 @@ impl MapScreen {
 
     /// Ends the editing of the preview's fields, keeping what they hold.
     pub(super) fn finish_output_fields(&mut self) {
-        let usual = self.usual;
-        let settings = self.settings.entry(self.of.dim).or_insert(usual);
-        let before = *settings;
+        let settings = self.settings.entry(self.of.dim).or_default();
         self.preview.finish_fields(settings);
-        self.unkept.push((before, *settings));
-    }
-
-    /// Ends the editing of the preview's fields and has `saving` keep what the user changed.
-    pub fn keep_choices(&mut self, saving: &mut Saving) {
-        self.finish_output_fields();
-        self.keep_changes(saving);
-    }
-
-    /// Has `saving` keep the changes of the fields that ended.
-    pub(super) fn keep_changes(&mut self, saving: &mut Saving) {
-        for (before, after) in self.unkept.drain(..) {
-            saving.remember_box(before, after);
-        }
     }
 
     /// Sets how many samples the preview and the isometric tiles go to in this run.
@@ -116,8 +100,7 @@ impl MapScreen {
     /// The scene that would be saved now.
     pub(super) fn scene(&self) -> Option<SceneFile> {
         let bounds = self.finished_box()?;
-        let settings = self.settings.get(&self.of.dim).copied();
-        let settings = settings.unwrap_or(self.usual);
+        let settings = self.settings.get(&self.of.dim).copied().unwrap_or_default();
         Some(settings.scene(&self.world.named, self.of.dim, bounds))
     }
 
@@ -141,7 +124,7 @@ impl MapScreen {
                 .as_ref()
                 .filter(|s| saved.is_of(s))
                 .map(|_| saved.note()),
-            (None, Some(saved)) => (self.pictured().as_ref() == Some(&saved.of))
+            (None, Some(saved)) => (self.pictured(&ctx).as_ref() == Some(&saved.of))
                 .then(|| save::note(saved.file.as_deref().map_err(String::as_str))),
             (None, None) => None,
         };

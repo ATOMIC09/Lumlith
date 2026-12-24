@@ -186,7 +186,7 @@ usage: lumlith worlds [--worlds-dir <dir>]
                         an emitter receives its light with weight 1
   --clean               render, --mode path --gpu: take the noise out of the PNG and print the filter's
                         times; the EXR keeps the light as rendered, --reference measures the cleaned light
-  --no-clean            render: keep the noise; a scene file that asks for the filter gets it with --gpu
+  --no-clean            render: keep the noise; a scene file's picture has it taken out with --gpu
   --reference <file>    render, --mode path: also print rms_vs_reference, the root mean square of the linear
                         difference (render minus reference) over all pixels and channels, against a linear EXR
                         written by --exr with the same view and size
@@ -1599,7 +1599,6 @@ fn scene_from_options(spec: &str, opts: &Options) -> Result<SceneFile, String> {
             exposure: opts.exposure.unwrap_or(0.0),
             tone,
             aimed_rays: !opts.no_aim,
-            clean: opts.clean,
             fog,
             clouds: true,
         },
@@ -1646,7 +1645,7 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
     }
     if (opts.no_aim || opts.reference.is_some()) && !path_mode {
         return Err(if from_file {
-            "--reference needs a path render: the scene file has render.mode albedo".to_string()
+            "--reference needs a path render: the scene file has advanced.mode albedo".to_string()
         } else {
             "--no-aim and --reference need --mode path".to_string()
         });
@@ -1655,7 +1654,7 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
         if settings.samples != 1 {
             return Err(if from_file {
                 format!(
-                    "--gpu draws albedo with one sample: the scene file has render.samples {}",
+                    "--gpu draws albedo with one sample: the scene file has output.samples {}",
                     settings.samples
                 )
             } else {
@@ -1667,9 +1666,11 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
                 "--gpu writes an 8-bit PNG only in --mode albedo (no --bits 16 or --exr)"
                     .to_string()
             } else if bits != 8 {
-                format!("--gpu writes albedo as an 8-bit PNG: the scene file has image.bits {bits}")
+                format!(
+                    "--gpu writes albedo as an 8-bit PNG: the scene file has advanced.bits {bits}"
+                )
             } else {
-                "--exr with --gpu needs a path render: the scene file has render.mode albedo"
+                "--exr with --gpu needs a path render: the scene file has advanced.mode albedo"
                     .to_string()
             });
         }
@@ -1680,8 +1681,9 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
     if opts.clean && !(path_mode && opts.gpu) {
         return Err("--clean needs --mode path and --gpu".to_string());
     }
-    // A scene file says whether its picture is cleaned; only a GPU has the filter.
-    let wants_clean = path_mode && !opts.no_clean && (opts.clean || view.render.clean);
+    // A scene file's picture has its noise taken out unless told not to; only a GPU has the
+    // filter.
+    let wants_clean = path_mode && !opts.no_clean && (opts.clean || from_file);
     if let Some(what) = opts.bench.as_deref() {
         if !["counts", "times", "variants", "session"].contains(&what) {
             return Err("--bench must be counts, times, variants or session".to_string());
@@ -1690,7 +1692,7 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
             return Err(if !from_file {
                 "--bench needs --mode path and --gpu".to_string()
             } else if !path_mode {
-                "--bench needs a path render: the scene file has render.mode albedo".to_string()
+                "--bench needs a path render: the scene file has advanced.mode albedo".to_string()
             } else {
                 "--bench needs --gpu".to_string()
             });
@@ -1797,12 +1799,7 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
             times.filter_ms
         )
     });
-    let no_filter_line = if wants_clean && !opts.gpu {
-        "noise filter  passed over: the scene file asks for it, and only --gpu has it\n"
-    } else {
-        ""
-    };
-    let before_out = format!("{no_filter_line}{clean_lines}{reference_line}{scene_line}");
+    let before_out = format!("{clean_lines}{reference_line}{scene_line}");
     let body = match &result.gpu {
         None => cpu_lines(&result, &before_out, out_path),
         Some(gpu) if path_mode => gpu_path_lines(&result, gpu, &before_out, out_path),

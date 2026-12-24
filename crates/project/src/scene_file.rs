@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use scene::RenderBox;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 use trace::{Camera, PathSettings, Settings, Tone};
 use world::Dimension;
@@ -13,23 +13,19 @@ use crate::{Error, Mode, PngDepth};
 
 /// The version of the scene files written and read here.
 const VERSION: u32 = 1;
-
-// The fields are written in the order they are declared in.
+/// What the file calls itself.
+const FORMAT: &str = "lumlith-scene";
 
 /// A saved view: the world, the box, the camera, the image and how it is rendered.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SceneFile {
     /// The version of the file form; 1.
-    #[serde(rename = "lumlith_scene")]
     pub version: u32,
     /// The world, as the user named it.
     pub world: String,
     /// The dimension of the box.
-    #[serde(with = "DimensionForm")]
     pub dimension: Dimension,
     /// The render box.
-    #[serde(rename = "box")]
     pub bounds: SceneBox,
     /// The camera.
     pub camera: SceneCamera,
@@ -38,8 +34,6 @@ pub struct SceneFile {
     /// How the view is rendered.
     pub render: SceneRender,
     /// One biome to tint everything with; `None` takes the world's own biomes.
-    // Without this attribute a missing field would be read as `None`.
-    #[serde(deserialize_with = "Option::deserialize")]
     pub biome: Option<String>,
 }
 
@@ -54,8 +48,7 @@ pub struct SceneBox {
 }
 
 /// Where the camera is and where it looks.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneCamera {
     /// The eye, in block coordinates.
     pub eye: [f64; 3],
@@ -68,8 +61,7 @@ pub struct SceneCamera {
 }
 
 /// The kind of rays a camera casts.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase", deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Lens {
     /// Rays from the eye.
     Perspective {
@@ -86,8 +78,7 @@ pub enum Lens {
 }
 
 /// The direction of a field of view.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {
     /// Across the image height.
     Vertical,
@@ -96,8 +87,7 @@ pub enum Axis {
 }
 
 /// The size and depth of the image.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SceneImage {
     /// Width in pixels.
     pub width: u32,
@@ -108,8 +98,7 @@ pub struct SceneImage {
 }
 
 /// The settings of the renderer.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneRender {
     /// Albedo or path.
     pub mode: SceneMode,
@@ -124,29 +113,13 @@ pub struct SceneRender {
     /// Exposure in stops.
     pub exposure: f32,
     /// The tone curve.
-    #[serde(with = "ToneForm")]
     pub tone: Tone,
     /// Aimed emitter rays.
     pub aimed_rays: bool,
-    /// Path traced pictures have their noise taken out; on in files that do not say.
-    #[serde(default = "yes")]
-    pub clean: bool,
-    /// The distance in blocks from which on nothing but fog is seen; left out or 0: no fog.
-    #[serde(default, skip_serializing_if = "no_fog")]
+    /// The distance in blocks from which on nothing but fog is seen; 0: no fog.
     pub fog: f32,
-    /// The clouds are in the sky; on in files that do not say.
-    #[serde(default = "yes")]
+    /// The clouds are in the sky.
     pub clouds: bool,
-}
-
-/// True when the fog is not worth writing.
-fn no_fog(fog: &f32) -> bool {
-    *fog == 0.0
-}
-
-/// The value of a switch that older scene files do not have.
-fn yes() -> bool {
-    true
 }
 
 /// What is rendered.
@@ -160,8 +133,7 @@ pub enum SceneMode {
 }
 
 /// The sun's place, by game time or by angles.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase", deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sun {
     /// The game time in ticks.
     Time(f64),
@@ -173,6 +145,264 @@ pub enum Sun {
         altitude: f64,
     },
 }
+
+// The fields of the file's form are written in the order they are declared in.
+
+/// The scene file as it is written.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Form {
+    format: String,
+    version: u32,
+    world: String,
+    #[serde(with = "DimensionForm")]
+    dimension: Dimension,
+    #[serde(rename = "box")]
+    bounds: SceneBox,
+    camera: CameraForm,
+    /// Left out when `advanced.sun` takes its place.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "whole"
+    )]
+    time: Option<f64>,
+    clouds: bool,
+    brightness: f32,
+    #[serde(serialize_with = "whole_fog")]
+    fog: f32,
+    output: OutputForm,
+    #[serde(default, skip_serializing_if = "Advanced::is_empty")]
+    advanced: Advanced,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CameraForm {
+    position: [f64; 3],
+    yaw: f64,
+    pitch: f64,
+    /// The vertical one; left out when `advanced` has another lens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    field_of_view: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OutputForm {
+    resolution: [u32; 2],
+    samples: u32,
+}
+
+/// What the window has no control for; only what differs from the usual is written.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Advanced {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mode: Option<SceneMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seed: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    depth: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tone: Option<ToneValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aimed_rays: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bits: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    biome: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sun: Option<Angles>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    horizontal_field_of_view: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    orthographic_height: Option<f64>,
+}
+
+impl Advanced {
+    fn is_empty(&self) -> bool {
+        matches!(
+            self,
+            Advanced {
+                mode: None,
+                seed: None,
+                depth: None,
+                tone: None,
+                aimed_rays: None,
+                bits: None,
+                biome: None,
+                sun: None,
+                horizontal_field_of_view: None,
+                orthographic_height: None,
+            }
+        )
+    }
+}
+
+/// The sun by angles.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Angles {
+    azimuth: f64,
+    altitude: f64,
+}
+
+/// The usual values of what `advanced` holds.
+const USUAL_MODE: SceneMode = SceneMode::Path;
+const USUAL_SEED: u64 = 0;
+const USUAL_DEPTH: u32 = 5;
+const USUAL_TONE: Tone = Tone::Shoulder;
+const USUAL_AIMED_RAYS: bool = true;
+const USUAL_BITS: u32 = 8;
+
+/// The largest number up to which every whole number is an `f64`.
+const EXACT: f64 = 9_007_199_254_740_992.0;
+
+/// True when `n` can be written without a fraction and be read back to the same bits.
+fn is_whole(n: f64) -> bool {
+    n.is_sign_positive() && n.fract() == 0.0 && n <= EXACT
+}
+
+/// Writes a number, without a fraction if it has none.
+fn whole<S: Serializer>(n: &Option<f64>, to: S) -> Result<S::Ok, S::Error> {
+    match *n {
+        Some(n) if is_whole(n) => to.serialize_u64(n as u64),
+        Some(n) => to.serialize_f64(n),
+        None => to.serialize_none(),
+    }
+}
+
+/// Writes the fog as [`whole`] does, with the shortest digits of an `f32`.
+fn whole_fog<S: Serializer>(n: &f32, to: S) -> Result<S::Ok, S::Error> {
+    if is_whole(f64::from(*n)) {
+        to.serialize_u64(*n as u64)
+    } else {
+        to.serialize_f32(*n)
+    }
+}
+
+impl Form {
+    fn of(scene: &SceneFile) -> Form {
+        fn differs<T: PartialEq>(value: T, usual: T) -> Option<T> {
+            (value != usual).then_some(value)
+        }
+        let render = &scene.render;
+        let (field_of_view, horizontal, orthographic) = match scene.camera.lens {
+            Lens::Perspective {
+                fov,
+                axis: Axis::Vertical,
+            } => (Some(fov), None, None),
+            Lens::Perspective {
+                fov,
+                axis: Axis::Horizontal,
+            } => (None, Some(fov), None),
+            Lens::Orthographic { height } => (None, None, Some(height)),
+        };
+        let (time, sun) = match render.sun {
+            Sun::Time(ticks) => (Some(ticks), None),
+            Sun::Angles { azimuth, altitude } => (None, Some(Angles { azimuth, altitude })),
+        };
+        Form {
+            format: FORMAT.to_string(),
+            version: scene.version,
+            world: scene.world.clone(),
+            dimension: scene.dimension,
+            bounds: scene.bounds,
+            camera: CameraForm {
+                position: scene.camera.eye,
+                yaw: scene.camera.yaw,
+                pitch: scene.camera.pitch,
+                field_of_view,
+            },
+            time,
+            clouds: render.clouds,
+            brightness: render.exposure,
+            fog: render.fog,
+            output: OutputForm {
+                resolution: [scene.image.width, scene.image.height],
+                samples: render.samples,
+            },
+            advanced: Advanced {
+                mode: differs(render.mode, USUAL_MODE),
+                seed: differs(render.seed, USUAL_SEED),
+                depth: differs(render.depth, USUAL_DEPTH),
+                tone: differs(render.tone, USUAL_TONE).map(ToneValue),
+                aimed_rays: differs(render.aimed_rays, USUAL_AIMED_RAYS),
+                bits: differs(scene.image.bits, USUAL_BITS),
+                biome: scene.biome.clone(),
+                sun,
+                horizontal_field_of_view: horizontal,
+                orthographic_height: orthographic,
+            },
+        }
+    }
+
+    /// The scene of the form; the error says which field is missing or given twice.
+    fn scene(self) -> Result<SceneFile, String> {
+        let advanced = self.advanced;
+        let sun = match (self.time, advanced.sun) {
+            (Some(ticks), None) => Sun::Time(ticks),
+            (None, Some(Angles { azimuth, altitude })) => Sun::Angles { azimuth, altitude },
+            (None, None) => return Err("missing field `time`".to_string()),
+            (Some(_), Some(_)) => {
+                return Err("time and advanced.sun cannot both be given".to_string());
+            }
+        };
+        let perspective = |fov, axis| Lens::Perspective { fov, axis };
+        let lens = match (
+            self.camera.field_of_view,
+            advanced.horizontal_field_of_view,
+            advanced.orthographic_height,
+        ) {
+            (Some(fov), None, None) => perspective(fov, Axis::Vertical),
+            (None, Some(fov), None) => perspective(fov, Axis::Horizontal),
+            (None, None, Some(height)) => Lens::Orthographic { height },
+            (None, None, None) => return Err("missing field `field_of_view`".to_string()),
+            _ => {
+                return Err("only one of camera.field_of_view, \
+                    advanced.horizontal_field_of_view and advanced.orthographic_height \
+                    can be given"
+                    .to_string());
+            }
+        };
+        let [width, height] = self.output.resolution;
+        Ok(SceneFile {
+            version: self.version,
+            world: self.world,
+            dimension: self.dimension,
+            bounds: self.bounds,
+            camera: SceneCamera {
+                eye: self.camera.position,
+                yaw: self.camera.yaw,
+                pitch: self.camera.pitch,
+                lens,
+            },
+            image: SceneImage {
+                width,
+                height,
+                bits: advanced.bits.unwrap_or(USUAL_BITS),
+            },
+            render: SceneRender {
+                mode: advanced.mode.unwrap_or(USUAL_MODE),
+                samples: self.output.samples,
+                seed: advanced.seed.unwrap_or(USUAL_SEED),
+                depth: advanced.depth.unwrap_or(USUAL_DEPTH),
+                sun,
+                exposure: self.brightness,
+                tone: advanced.tone.map_or(USUAL_TONE, |tone| tone.0),
+                aimed_rays: advanced.aimed_rays.unwrap_or(USUAL_AIMED_RAYS),
+                fog: self.fog,
+                clouds: self.clouds,
+            },
+            biome: advanced.biome,
+        })
+    }
+}
+
+/// A [`Tone`] by its name in the file.
+#[derive(Serialize, Deserialize)]
+struct ToneValue(#[serde(with = "ToneForm")] Tone);
 
 /// The file form of [`Dimension`].
 #[derive(Serialize, Deserialize)]
@@ -220,18 +450,17 @@ impl SceneFile {
             image: SceneImage {
                 width: 1920,
                 height: 1080,
-                bits: 8,
+                bits: USUAL_BITS,
             },
             render: SceneRender {
-                mode: SceneMode::Path,
+                mode: USUAL_MODE,
                 samples: 1024,
-                seed: 0,
-                depth: 5,
+                seed: USUAL_SEED,
+                depth: USUAL_DEPTH,
                 sun: Sun::Time(9000.0),
                 exposure: 0.0,
-                tone: Tone::Shoulder,
-                aimed_rays: true,
-                clean: true,
+                tone: USUAL_TONE,
+                aimed_rays: USUAL_AIMED_RAYS,
                 fog: 0.0,
                 clouds: true,
             },
@@ -273,7 +502,7 @@ impl SceneFile {
     /// Checks the scene and gives the text of its file.
     pub fn to_text(&self) -> Result<String, Error> {
         self.validate()?;
-        let mut text = serde_json::to_string_pretty(self).map_err(crate::other)?;
+        let mut text = serde_json::to_string_pretty(&Form::of(self)).map_err(crate::other)?;
         text.push('\n');
         Ok(text)
     }
@@ -282,7 +511,7 @@ impl SceneFile {
     pub fn validate(&self) -> Result<(), Error> {
         let fail = |text: String| Err(Error::Other(text));
         if self.version != VERSION {
-            return fail(format!("lumlith_scene must be {VERSION}"));
+            return fail(format!("version must be {VERSION}"));
         }
         if let Err(e) = self.render_box() {
             return fail(format!("box: {e}"));
@@ -291,26 +520,28 @@ impl SceneFile {
             return fail(format!("camera: {e}"));
         }
         if self.render.samples == 0 {
-            return fail("render.samples must be at least 1".to_string());
+            return fail("output.samples must be at least 1".to_string());
         }
         if self.image.bits != 8 && self.image.bits != 16 {
             return fail(format!(
-                "image.bits must be 8 or 16, not {}",
+                "advanced.bits must be 8 or 16, not {}",
                 self.image.bits
             ));
         }
-        let sun_finite = match self.render.sun {
-            Sun::Time(ticks) => ticks.is_finite(),
-            Sun::Angles { azimuth, altitude } => azimuth.is_finite() && altitude.is_finite(),
-        };
-        if !sun_finite {
-            return fail("render.sun must be a finite number".to_string());
+        match self.render.sun {
+            Sun::Time(ticks) if !ticks.is_finite() => {
+                return fail("time must be a finite number".to_string());
+            }
+            Sun::Angles { azimuth, altitude } if !(azimuth.is_finite() && altitude.is_finite()) => {
+                return fail("advanced.sun must be finite numbers".to_string());
+            }
+            _ => {}
         }
         if !self.render.exposure.is_finite() {
-            return fail("render.exposure must be a finite number".to_string());
+            return fail("brightness must be a finite number".to_string());
         }
         if !(self.render.fog.is_finite() && self.render.fog >= 0.0) {
-            return fail("render.fog must be a number of blocks, 0 or more".to_string());
+            return fail("fog must be a number of blocks, 0 or more".to_string());
         }
         Ok(())
     }
@@ -422,8 +653,11 @@ fn parse(bytes: &[u8]) -> Result<SceneFile, String> {
     // The version comes first: a newer file must say so, not that a field of it is unknown.
     let value: Value =
         serde_json::from_slice(bytes).map_err(|e| format!("cannot read the JSON: {e}"))?;
-    let Some(version) = value.get("lumlith_scene") else {
-        return Err("not a Lumlith scene file (it has no lumlith_scene)".to_string());
+    if value.get("format").and_then(Value::as_str) != Some(FORMAT) {
+        return Err("not a Lumlith scene file".to_string());
+    }
+    let Some(version) = value.get("version") else {
+        return Err("missing field `version`".to_string());
     };
     match version.as_u64() {
         Some(v) if v == u64::from(VERSION) => {}
@@ -432,10 +666,11 @@ fn parse(bytes: &[u8]) -> Result<SceneFile, String> {
                 "scene file version {v} is newer than version {VERSION}, the newest this program reads"
             ));
         }
-        _ => return Err(format!("lumlith_scene must be {VERSION}, not {version}")),
+        _ => return Err(format!("version must be {VERSION}, not {version}")),
     }
     // Read again from the bytes, not from `value`, so that errors have a line and a column.
-    let scene: SceneFile = serde_json::from_slice(bytes).map_err(|e| describe(bytes, &e))?;
+    let form: Form = serde_json::from_slice(bytes).map_err(|e| describe(bytes, &e))?;
+    let scene = form.scene()?;
     scene.validate().map_err(|e| e.to_string())?;
     Ok(scene)
 }
@@ -543,7 +778,6 @@ mod tests {
                 exposure: 0.0,
                 tone: Tone::Shoulder,
                 aimed_rays: true,
-                clean: true,
                 fog: 0.0,
                 clouds: true,
             },
@@ -552,7 +786,8 @@ mod tests {
     }
 
     const SAMPLE_TEXT: &str = r#"{
-  "lumlith_scene": 1,
+  "format": "lumlith-scene",
+  "version": 1,
   "world": "big-town",
   "dimension": "overworld",
   "box": {
@@ -568,40 +803,26 @@ mod tests {
     ]
   },
   "camera": {
-    "eye": [
+    "position": [
       33.6,
       -55.98,
       208.5
     ],
     "yaw": 179.5,
     "pitch": 60.75,
-    "lens": {
-      "perspective": {
-        "fov": 104.0,
-        "axis": "vertical"
-      }
-    }
+    "field_of_view": 104.0
   },
-  "image": {
-    "width": 1280,
-    "height": 618,
-    "bits": 8
-  },
-  "render": {
-    "mode": "path",
-    "samples": 64,
-    "seed": 0,
-    "depth": 5,
-    "sun": {
-      "time": 6000.0
-    },
-    "exposure": 0.0,
-    "tone": "shoulder",
-    "aimed_rays": true,
-    "clean": true,
-    "clouds": true
-  },
-  "biome": null
+  "time": 6000,
+  "clouds": true,
+  "brightness": 0.0,
+  "fog": 0,
+  "output": {
+    "resolution": [
+      1280,
+      618
+    ],
+    "samples": 64
+  }
 }
 "#;
 
@@ -612,11 +833,37 @@ mod tests {
     }
 
     #[test]
-    fn an_older_file_without_clean_or_clouds_has_them_on() {
-        let older = SAMPLE_TEXT.replace(",\n    \"clean\": true,\n    \"clouds\": true", "");
-        assert_ne!(older, SAMPLE_TEXT);
-        let render = SceneFile::from_text(&older).unwrap().render;
-        assert!(render.clean && render.clouds);
+    fn advanced_holds_only_what_differs() {
+        let mut scene = sample();
+        scene.render.seed = 3;
+        scene.render.sun = Sun::Angles {
+            azimuth: 315.0,
+            altitude: 55.0,
+        };
+        scene.camera.lens = Lens::Orthographic { height: 40.0 };
+        let text = scene.to_text().unwrap();
+        let written: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            written["advanced"],
+            serde_json::json!({
+                "seed": 3,
+                "sun": { "azimuth": 315.0, "altitude": 55.0 },
+                "orthographic_height": 40.0
+            })
+        );
+        assert!(written.get("time").is_none());
+        assert!(written["camera"].get("field_of_view").is_none());
+        assert_eq!(SceneFile::from_text(&text).unwrap(), scene);
+    }
+
+    #[test]
+    fn numbers_without_a_fraction_may_be_written_either_way() {
+        let text = SAMPLE_TEXT
+            .replace("\"time\": 6000", "\"time\": 6000.0")
+            .replace("\"fog\": 0", "\"fog\": 0.0")
+            .replace("\"brightness\": 0.0", "\"brightness\": 0")
+            .replace("104.0", "104");
+        assert_eq!(SceneFile::from_text(&text).unwrap(), sample());
     }
 
     #[test]
@@ -624,7 +871,7 @@ mod tests {
         let mut scene = sample();
         scene.render.fog = 300.0;
         let text = scene.to_text().unwrap();
-        assert!(text.contains("\"fog\": 300.0"), "{text}");
+        assert!(text.contains("\"fog\": 300,"), "{text}");
         assert_eq!(SceneFile::from_text(&text).unwrap(), scene);
         assert_eq!(scene.path_settings().fog, 300.0);
         scene.render.fog = -1.0;
@@ -641,6 +888,10 @@ mod tests {
         awkward.render.seed = u64::MAX;
         awkward.render.sun = Sun::Time(5_999.999_999_999_999);
         awkward.render.exposure = 0.333_333_3;
+        awkward.render.fog = 0.1;
+        let mut zeros = sample();
+        zeros.render.sun = Sun::Time(-0.0);
+        (zeros.render.fog, zeros.render.exposure) = (-0.0, -0.0);
         let mut other = sample();
         other.dimension = Dimension::Nether;
         other.camera.lens = Lens::Orthographic { height: 120.0 };
@@ -652,7 +903,6 @@ mod tests {
         };
         other.render.tone = Tone::None;
         other.render.aimed_rays = false;
-        other.render.clean = false;
         other.render.clouds = false;
         other.biome = Some("swampland".to_string());
         let mut wide = sample();
@@ -661,10 +911,13 @@ mod tests {
             fov: 120.0,
             axis: Axis::Horizontal,
         };
-        for (i, scene) in [sample(), awkward, other, wide].iter().enumerate() {
+        for (i, scene) in [sample(), awkward, zeros, other, wide].iter().enumerate() {
             let path = tmp.0.join("new").join(format!("{i}.json"));
             scene.save(&path).unwrap();
-            assert_eq!(&SceneFile::load(&path).unwrap(), scene);
+            let read = SceneFile::load(&path).unwrap();
+            assert_eq!(&read, scene);
+            // Equal bits, also of a zero's sign.
+            assert_eq!(format!("{read:?}"), format!("{scene:?}"));
         }
     }
 
@@ -694,35 +947,35 @@ mod tests {
     #[test]
     fn broken_json() {
         let tmp = Temp::new("cut");
-        let error = load_error(&tmp, "{\n  \"lumlith_scene\": 1,\n");
+        let error = load_error(&tmp, "{\n  \"format\": \"lumlith-scene\",\n");
         assert!(error.starts_with("cannot read the JSON: "), "{error}");
         assert!(error.contains("line 3"), "{error}");
     }
 
     #[test]
-    fn no_version() {
-        let tmp = Temp::new("nover");
-        for text in [edited("  \"lumlith_scene\": 1,\n", ""), "[1]".to_string()] {
-            assert_eq!(
-                load_error(&tmp, &text),
-                "not a Lumlith scene file (it has no lumlith_scene)"
-            );
+    fn no_format() {
+        let tmp = Temp::new("noformat");
+        for text in [
+            edited("  \"format\": \"lumlith-scene\",\n", ""),
+            edited("lumlith-scene", "other"),
+            "[1]".to_string(),
+        ] {
+            assert_eq!(load_error(&tmp, &text), "not a Lumlith scene file");
         }
     }
 
     #[test]
     fn newer_or_odd_version() {
         let tmp = Temp::new("newer");
-        let text = edited("\"lumlith_scene\": 1", "\"lumlith_scene\": 2, \"new\": 0");
+        let text = edited("\"version\": 1", "\"version\": 2, \"new\": 0");
         assert_eq!(
             load_error(&tmp, &text),
             "scene file version 2 is newer than version 1, the newest this program reads"
         );
-        let text = edited("\"lumlith_scene\": 1", "\"lumlith_scene\": \"1\"");
-        assert_eq!(
-            load_error(&tmp, &text),
-            "lumlith_scene must be 1, not \"1\""
-        );
+        let text = edited("\"version\": 1", "\"version\": \"1\"");
+        assert_eq!(load_error(&tmp, &text), "version must be 1, not \"1\"");
+        let text = edited("  \"version\": 1,\n", "");
+        assert_eq!(load_error(&tmp, &text), "missing field `version`");
     }
 
     #[test]
@@ -732,34 +985,52 @@ mod tests {
             (
                 "\"samples\": 64",
                 "\"samples\": \"8\"",
-                "field \"samples\": invalid type: string \"8\", expected u32 at line 39 column ",
+                "field \"samples\": invalid type: string \"8\", expected u32 at line 37 column ",
             ),
             (
                 "-55.98,",
                 "\"a\",",
-                "field \"eye\": invalid type: string \"a\", expected f64 at line 20 column ",
-            ),
-            (
-                "\"path\"",
-                "\"pathh\"",
-                "field \"mode\": unknown variant `pathh`",
+                "field \"position\": invalid type: string \"a\", expected f64 at line 21 column ",
             ),
             (
                 "\"overworld\"",
                 "\"moon\"",
                 "field \"dimension\": unknown variant `moon`",
             ),
-            ("    \"seed\": 0,\n", "", "missing field `seed` at line "),
-            (",\n  \"biome\": null", "", "missing field `biome` at line "),
+            (
+                "  \"clouds\": true,\n",
+                "",
+                "missing field `clouds` at line ",
+            ),
             (
                 "\"yaw\"",
                 "\"yawn\"",
                 "unknown field `yawn`, expected one of ",
             ),
+            (
+                "\"samples\": 64\n  }",
+                "\"samples\": 64\n  },\n  \"advanced\": { \"mode\": \"pathh\" }",
+                "field \"mode\": unknown variant `pathh`",
+            ),
         ] {
             let error = load_error(&tmp, &edited(from, to));
             assert!(error.starts_with(start), "{error}");
             assert!(error.contains(" column "), "{error}");
+        }
+        for (from, to, expected) in [
+            ("  \"time\": 6000,\n", "", "missing field `time`"),
+            (
+                ",\n    \"field_of_view\": 104.0",
+                "",
+                "missing field `field_of_view`",
+            ),
+            (
+                "\"samples\": 64\n  }",
+                "\"samples\": 64\n  },\n  \"advanced\": { \"sun\": { \"azimuth\": 1, \"altitude\": 2 } }",
+                "time and advanced.sun cannot both be given",
+            ),
+        ] {
+            assert_eq!(load_error(&tmp, &edited(from, to)), expected);
         }
     }
 
@@ -770,22 +1041,22 @@ mod tests {
             (
                 "\"samples\": 64",
                 "\"samples\": 0",
-                "render.samples must be at least 1",
+                "output.samples must be at least 1",
             ),
             (
-                "\"bits\": 8",
-                "\"bits\": 12",
-                "image.bits must be 8 or 16, not 12",
+                "\"samples\": 64\n  }",
+                "\"samples\": 64\n  },\n  \"advanced\": { \"bits\": 12 }",
+                "advanced.bits must be 8 or 16, not 12",
             ),
             (
-                "\"fov\": 104.0",
-                "\"fov\": 190.0",
+                "\"field_of_view\": 104.0",
+                "\"field_of_view\": 190.0",
                 "camera: the field of view must be between 0 and 180 degrees",
             ),
             (
-                "\"exposure\": 0.0",
-                "\"exposure\": 1e39",
-                "field \"exposure\": number out of range at line 45 column 20",
+                "\"brightness\": 0.0",
+                "\"brightness\": 1e39",
+                "field \"brightness\": number out of range at line 30 column 20",
             ),
         ] {
             assert_eq!(load_error(&tmp, &edited(from, to)), expected);
@@ -802,7 +1073,7 @@ mod tests {
         assert_eq!(SceneFile::load(&path).unwrap(), sample());
         // Lines and columns are those of the text without the mark, as an editor shows them.
         for text in [
-            "{\"lumlith_scene\": 1, \"x\": 0}".to_string(),
+            "{\"format\": \"lumlith-scene\", \"version\": 1, \"x\": 0}".to_string(),
             edited("\"samples\": 64", "\"samples\": \"8\""),
         ] {
             assert_eq!(
@@ -866,7 +1137,7 @@ mod tests {
         let error = scene.save(&path).unwrap_err().to_string();
         assert_eq!(
             error,
-            format!("{}: render.sun must be a finite number", path.display())
+            format!("{}: time must be a finite number", path.display())
         );
         assert_eq!(fs::read_dir(&tmp.0).unwrap().count(), 0);
     }

@@ -45,9 +45,8 @@ impl MapScreen {
         if let Some(at) = pointer {
             self.boxes.drag(at, point(at));
         }
-        if !down && self.boxes.release() {
-            let settings = self.settings.entry(self.of.dim).or_default();
-            settings.start_from(&self.usual);
+        if !down {
+            self.boxes.release();
         }
         let cursor = if self.boxes.holding() {
             self.boxes.cursor()

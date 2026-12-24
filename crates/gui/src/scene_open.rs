@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui;
-use project::{Lens, SceneFile, Sun};
+use project::{Axis, Lens, SceneFile, Sun};
 
 use crate::ask_path::AskPath;
 use crate::opening::{self, Answer, Held, Job, Opener, World};
@@ -225,17 +225,26 @@ fn unshown(scene: &SceneFile) -> Option<&'static str> {
     let usual = SceneFile::for_box(String::new(), scene.dimension, scene.bounds);
     let (render, ours) = (&scene.render, &usual.render);
     let orthographic = matches!(scene.camera.lens, Lens::Orthographic { .. });
+    let horizontal = matches!(
+        scene.camera.lens,
+        Lens::Perspective {
+            axis: Axis::Horizontal,
+            ..
+        }
+    );
     let angles = matches!(render.sun, Sun::Angles { .. });
+    // By their names in the scene file.
     [
-        (render.mode != ours.mode, "albedo mode"),
-        (orthographic, "orthographic camera"),
-        (scene.image.bits != usual.image.bits, "16 bit picture"),
+        (render.mode != ours.mode, "mode"),
+        (orthographic, "orthographic_height"),
+        (horizontal, "horizontal_field_of_view"),
+        (scene.image.bits != usual.image.bits, "bits"),
         (scene.biome.is_some(), "biome"),
         (render.tone != ours.tone, "tone"),
         (render.depth != ours.depth, "depth"),
         (render.seed != ours.seed, "seed"),
-        (render.aimed_rays != ours.aimed_rays, "aimed rays"),
-        (angles, "sun angles"),
+        (render.aimed_rays != ours.aimed_rays, "aimed_rays"),
+        (angles, "sun"),
     ]
     .into_iter()
     .find_map(|(other, name)| other.then_some(name))

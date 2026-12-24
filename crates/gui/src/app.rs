@@ -367,6 +367,7 @@ impl App {
         light::set(ctx, light);
         switch::set_path_tracing(ctx, kept.path_tracing);
         switch::set_shading(ctx, kept.iso_shading);
+        switch::set_remove_noise(ctx, kept.remove_noise);
     }
 
     /// Has the switches the user turned remembered.
@@ -377,6 +378,7 @@ impl App {
             water_depth: light.water,
             iso_shading: switch::shading(ctx),
             path_tracing: switch::path_tracing(ctx),
+            remove_noise: switch::remove_noise(ctx),
         });
     }
 
@@ -556,10 +558,9 @@ impl App {
 
     /// Ends the screen of the opened world, keeping how it was left.
     fn close_map(&mut self) {
-        let Some(mut map) = self.map.take() else {
+        let Some(map) = self.map.take() else {
             return;
         };
-        map.keep_choices(&mut self.saving);
         let key = map.key().to_path_buf();
         let (worker, preview, iso, textures, kept) = map.close();
         if let Some(kept) = kept {
@@ -704,8 +705,7 @@ impl App {
     /// [`LEAVE_WAIT`]: one that the graphics driver holds longer, building a pipeline, ends with
     /// the program.
     fn write_what_is_kept(&mut self) {
-        if let Some(mut map) = self.map.take() {
-            map.keep_choices(&mut self.saving);
+        if let Some(map) = self.map.take() {
             let (worker, preview, iso, ..) = map.close();
             self.leaving.push(worker);
             self.leaving_previews.extend(preview);

@@ -160,6 +160,7 @@ impl Setup {
             folder: folder.to_path_buf(),
             stem: stem.to_string(),
             scene_file: true,
+            remove_noise: true,
             picture: None,
             world: None,
         })
@@ -221,7 +222,7 @@ fn job_png(setup: &Setup, scene: &SceneFile, dir: &Temp) -> Vec<u8> {
         mode: scene.mode(),
         device: Device::Open(setup.device.clone()),
         aimed: scene.render.aimed_rays,
-        clean: scene.render.clean,
+        clean: true,
         outputs: Outputs {
             png: png.clone(),
             depth: scene.png_depth(),
@@ -345,6 +346,7 @@ fn a_render_reads_the_world_it_was_added_with() {
         folder: dir.0.clone(),
         stem: stem.to_string(),
         scene_file: true,
+        remove_noise: true,
         picture: None,
         world: Some(Arc::clone(&held)),
     };

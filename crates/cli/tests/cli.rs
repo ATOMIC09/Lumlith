@@ -148,7 +148,7 @@ usage: lumlith worlds [--worlds-dir <dir>]
                         an emitter receives its light with weight 1
   --clean               render, --mode path --gpu: take the noise out of the PNG and print the filter's
                         times; the EXR keeps the light as rendered, --reference measures the cleaned light
-  --no-clean            render: keep the noise; a scene file that asks for the filter gets it with --gpu
+  --no-clean            render: keep the noise; a scene file's picture has it taken out with --gpu
   --reference <file>    render, --mode path: also print rms_vs_reference, the root mean square of the linear
                         difference (render minus reference) over all pixels and channels, against a linear EXR
                         written by --exr with the same view and size
@@ -774,16 +774,18 @@ fn albedo_scene(tmp: &Temp, world: &str, samples: u32, bits: u32, biome: &str) -
     let path = tmp.0.join(format!("{samples}-{bits}.json"));
     let text = format!(
         r#"{{
-  "lumlith_scene": 1,
+  "format": "lumlith-scene",
+  "version": 1,
   "world": "{world}",
   "dimension": "overworld",
   "box": {{ "min": [-32, 0, -32], "max": [32, 128, 32] }},
-  "camera": {{ "eye": [0, 90, 60], "yaw": 180, "pitch": 30,
-              "lens": {{ "perspective": {{ "fov": 70, "axis": "vertical" }} }} }},
-  "image": {{ "width": 64, "height": 36, "bits": {bits} }},
-  "render": {{ "mode": "albedo", "samples": {samples}, "seed": 0, "depth": 5,
-              "sun": {{ "time": 6000 }}, "exposure": 0, "tone": "shoulder", "aimed_rays": false }},
-  "biome": {biome}
+  "camera": {{ "position": [0, 90, 60], "yaw": 180, "pitch": 30, "field_of_view": 70 }},
+  "time": 6000,
+  "clouds": true,
+  "brightness": 0,
+  "fog": 0,
+  "output": {{ "resolution": [64, 36], "samples": {samples} }},
+  "advanced": {{ "mode": "albedo", "aimed_rays": false, "bits": {bits}, "biome": {biome} }}
 }}
 "#
     );
@@ -810,27 +812,27 @@ fn scene_errors_name_the_field_of_the_file() {
         (
             &many,
             &["--gpu"][..],
-            "--gpu draws albedo with one sample: the scene file has render.samples 8",
+            "--gpu draws albedo with one sample: the scene file has output.samples 8",
         ),
         (
             &deep,
             &["--gpu"][..],
-            "--gpu writes albedo as an 8-bit PNG: the scene file has image.bits 16",
+            "--gpu writes albedo as an 8-bit PNG: the scene file has advanced.bits 16",
         ),
         (
             &one,
             &["--gpu", "--exr", "x.exr"][..],
-            "--exr with --gpu needs a path render: the scene file has render.mode albedo",
+            "--exr with --gpu needs a path render: the scene file has advanced.mode albedo",
         ),
         (
             &one,
             &["--reference", "x.exr"][..],
-            "--reference needs a path render: the scene file has render.mode albedo",
+            "--reference needs a path render: the scene file has advanced.mode albedo",
         ),
         (
             &one,
             &["--gpu", "--bench", "counts"][..],
-            "--bench needs a path render: the scene file has render.mode albedo",
+            "--bench needs a path render: the scene file has advanced.mode albedo",
         ),
         (
             &one,
