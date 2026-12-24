@@ -130,15 +130,14 @@ The user wants more than one milestone done in one night, in two usage windows o
 | --- | --- |
 | `out/release/1.0.0/lumlith-app-1.0.0-windows-x64.exe` | `87dc92a9` |
 | `out/release/1.0.0/lumlith-cli-1.0.0-windows-x64.exe` | `eeca4968` |
-| `out/release/1.0.0/lumlith-setup-1.0.0-windows-x64.msi` | `998902e6` |
-| `out/release/1.0.0-open/lumlith-setup-1.0.0-windows-x64.msi`, with the tick "Open Lumlith" | `1ff1630a` |
+| `out/release/1.0.0/lumlith-setup-1.0.0-windows-x64.msi`, with the tick "Open Lumlith" (289); 0 of 63 at VirusTotal | `1ff1630a` |
 
 Checked on this state: 57 of 57 groups, 1,231 tests, 0 failed (after the last change of `gui` its 285 tests with `xtask` again); fmt, clippy, licences; `map-check` 2 columns off on both towns (known: x 145 z 190, x 117 z 296), `iso-check` equal; 42 runs of the graphics loop in 8 minutes, no crash; a night render equal to the byte to the one before; all world manifests. Installer under the test name: all cases of 288, 25 removals in a row on a busy computer, nothing left; Defender finds nothing. Pictures of the real pages: `out/installer/pages.png`.
 
 Not tried: the removal by a click in Windows' settings (the same command was run), the pages at 150% and 200%.
 
 Order from here:
-1. The user scans the four files at VirusTotal. If the installer with "Open Lumlith" is clean, that one is released: copy it over the other, set `OPEN_AT_END` to true for later builds (a coder's task), checksums again from `out/release/release-notes-template.md`. A build made again is another file, so nothing is built again.
+1. The user scans the window and the command line at VirusTotal too (the builds before were clean). Nothing is built again: a build made again is another file. After the release a coder sets `OPEN_AT_END` to true (289).
 2. Then the user: `git push origin main v1.0.0`; draft the release from the tag `v1.0.0`, title `Lumlith 1.0.0`, with the text of `out/release/release-notes.md` and the three files; make the repository public; publish; look at the page without being signed in (pictures, downloads, licence links) and start the program: the panel says "up to date".
 3. After the release, by [release.md](release.md) (agreed with the user): first the automated build on GitHub, started by a tag, which makes a draft release; then the application for free signing (275), then self-update and the row "What's new" for 1.1.0 (274). Later: one bar with the title bar, other systems. New parts of the window are shown as a drawing before they are built.
 4. Tidying up, with the user's yes: the worktrees and branches of 1.0.0 (`msi`, `join`, `uninstall`, `setup-6` and older), `out/review`, `out/tools`, the old folders `ChunkRay` in the local app data and the documents (the user's own).
