@@ -124,6 +124,12 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
+**Next session, start here (written 2026-12-25, at night): 1.0.0 waits for Microsoft.** The installer and the command line are clean at VirusTotal; the window is flagged by Microsoft alone (`Wacatac.C!ml`, 1 of 62, the same after "Reanalyze"). The user has filled in Microsoft's form for a wrongly detected file (as software developer, text in `out/release/microsoft-report.txt`); that it was sent is not confirmed yet. Microsoft writes to the user by email; the state is at `https://www.microsoft.com/wdsi/submissionhistory`.
+1. Ask the user what Microsoft answered and what "Reanalyze" shows now.
+2. Clean: the user pushes and publishes (steps below). Nothing is built again, the files in `out/release/1.0.0` stay as they are.
+3. Microsoft says no, or nothing in about a week: decide together what to do. Not tried and not advised so far: a build made only to change the verdict (284, 285).
+4. Still to be tried by the user, 2 minutes: install, turn Remove noise off, close and open again, uninstall in Windows' settings.
+
 **Newest (2026-12-25): version 1.0.0 is built with all of 272 to 294 and waits for the user's scan; nothing is pushed, nothing published.** The tag `v1.0.0` is on `bac0652`, the commit the files are built from; later commits change only docs. The repository on GitHub is renamed to `Lumlith` and private until the release; the local remote is set. The folder on the user's computer keeps its old name, as the worktrees depend on it. No coder is at work; `scene-split` and `string` are joined.
 
 | File in `out/release/1.0.0`, git-ignored | SHA-256 begins with |
@@ -145,7 +151,7 @@ Not tried: a game really installed on another drive, the system's folder window 
 The user said yes to the "Portable" line for the window's file (it stands in the release notes) and to deleting the Inno Setup tools (done). The licence links of the panel and the notes open the files of the repository at the tag, so the release needs no licence files. Idea for later: block names from the game's own language files.
 
 Order from here:
-1. The user scans the three files at VirusTotal. Nothing is built again: a build made again is another file.
+1. The three files are scanned; the window waits for Microsoft (see "start here" above). Nothing is built again: a build made again is another file.
 2. Then the user: `git push origin main v1.0.0`; draft the release from the tag `v1.0.0`, title `Lumlith 1.0.0`, with the text of `out/release/release-notes.md` and the three files; make the repository public; publish; look at the page without being signed in (pictures, downloads, licence links) and start the program: the panel says "up to date".
 3. After the release, by [release.md](release.md) (agreed with the user): first the automated build on GitHub, started by a tag, which makes a draft release; then the application for free signing (275), then self-update and the row "What's new" for 1.1.0 (274). Later: one bar with the title bar, other systems. New parts of the window are shown as a drawing before they are built.
 4. Tidying up, with the user's yes: the worktrees and branches of 1.0.0 (`msi`, `join`, `uninstall`, `setup-6`, `scene-split`, `string` and older), the old folders `ChunkRay` in the local app data and the documents (the user's own).
