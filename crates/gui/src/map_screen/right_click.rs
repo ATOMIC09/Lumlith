@@ -3,8 +3,9 @@
 
 use eframe::egui::{self, Color32, Pos2, Rect};
 use map::{MapLevel, TileKey};
-use world::RegionPos;
+use world::{Dimension, RegionPos};
 
+use super::places::land_near;
 use super::{MapScreen, blocks};
 use crate::areas::{Areas, message};
 use crate::column;
@@ -190,6 +191,25 @@ impl MapScreen {
         let tops = self.tops.get(self.of, region);
         if let Some(y) = tops.and_then(|t| column::top_at(&t.tops, [x, z])) {
             self.block_menu(at, [x, y, z]);
+        }
+    }
+
+    /// Opens the 3D view when there is no box yet: makes one around the block in the middle of
+    /// what is shown, or around land near it.
+    pub(super) fn open_in_view(&mut self) {
+        // The isometric view's place becomes the map's first.
+        if self.tab == Tab::Iso {
+            self.follow_iso();
+        }
+        let Some(view) = &self.view else {
+            return;
+        };
+        let middle = view.centre().map(|c| c.floor() as i32);
+        // The spawn is a place of the overworld.
+        let spawn = self.spawn.filter(|_| self.of.dim == Dimension::Overworld);
+        let land = land_near(&self.chunks, view.area(), middle, spawn, self.bounds);
+        if let Some([x, z]) = land {
+            self.open_here([x, 0, z]);
         }
     }
 

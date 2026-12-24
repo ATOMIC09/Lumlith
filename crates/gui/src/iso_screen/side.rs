@@ -92,7 +92,8 @@ impl IsoScreen {
         let held = dial::ui(&mut part, square, self.yaw, self.ticks, &mut self.sun_turn);
         self.strip_held |= held;
         let row = first.translate(vec2(0.0, switch::HEIGHT));
-        switch::path_row(&mut dimmed(ui, row, shaded), row, drawn);
+        let mut part = dimmed(ui, row, shaded);
+        switch::path_row(&mut part, row, switch::PATH_TRACING, drawn);
         let mut below = region;
         below.min.y = block.bottom() + 24.0;
         below

@@ -6,6 +6,7 @@ use eframe::egui::{self, Align, Color32, CursorIcon, Rect, Sense, pos2, vec2};
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::menu::coordinates;
+use crate::status::{AFTER_POSITION, position};
 use crate::{text, theme};
 
 /// How to move, until a movement key was pressed once.
@@ -67,59 +68,57 @@ impl Plate {
     }
 }
 
-/// With path tracing, the samples so far and their goal or that a render holds them up; and the
-/// button that puts the first camera back, true when that is clicked.
+/// The block the camera is in; with path tracing, the samples so far and their goal or that a
+/// render holds them up, where there is room; and the button that puts the first camera back, true
+/// when that is clicked.
 pub fn status(
     ui: &mut egui::Ui,
     bar: Rect,
+    camera: [f64; 3],
     path: Option<[u32; 2]>,
     paused: bool,
     moved: bool,
     drawn: &mut Vec<String>,
 ) -> bool {
     let middle = bar.center().y;
+    position(ui, bar, camera.map(|v| Some(v.floor() as i32)), drawn);
+
     let painter = ui.painter();
-    let left = pos2(bar.left() + 16.0, middle);
+    let button = moved.then(|| {
+        let words = "Show whole box";
+        let galley = painter.layout_no_wrap(words.to_string(), regular(14.0), theme::TEXT);
+        let size = vec2(galley.size().x.ceil() + 16.0, 28.0);
+        let min = pos2(bar.right() - 8.0 - size.x, middle - size.y / 2.0);
+        (words, galley, Rect::from_min_size(min.round(), size))
+    });
+    // A narrow bar leaves out the samples first.
+    let end = button.as_ref().map_or(bar.right() - 8.0, |b| b.2.left()) - 8.0;
+
+    let lay = |words: &str, font, colour| painter.layout_no_wrap(words.to_string(), font, colour);
+    let left = pos2(bar.left() + AFTER_POSITION, middle);
     if path.is_some() && paused {
         let words = "Paused while a render runs";
-        text::line(
-            painter,
-            left,
-            Align::Min,
-            words,
-            regular(14.0),
-            theme::QUIET,
-        );
-        drawn.push(words.to_string());
+        let galley = lay(words, regular(14.0), theme::QUIET);
+        if left.x + galley.size().x <= end {
+            text::galley(painter, left, Align::Min, galley, theme::QUIET);
+            drawn.push(words.to_string());
+        }
     } else if let Some([samples, goal]) = path {
         // Fewer may be asked for than the picture has already.
         let value = format!("{} of {goal}", samples.min(goal));
-        let name = text::line(
-            painter,
-            left,
-            Align::Min,
-            "Samples",
-            regular(14.0),
-            theme::QUIET,
-        );
-        text::line(
-            painter,
-            pos2(name.right() + 8.0, middle),
-            Align::Min,
-            &value,
-            semibold(14.0),
-            theme::TEXT,
-        );
-        drawn.push(format!("Samples {value}"));
+        let name = lay("Samples", regular(14.0), theme::QUIET);
+        let number = lay(&value, semibold(14.0), theme::TEXT);
+        let after = left + vec2(name.size().x.ceil() + 8.0, 0.0);
+        if after.x + number.size().x <= end {
+            text::galley(painter, left, Align::Min, name, theme::QUIET);
+            text::galley(painter, after, Align::Min, number, theme::TEXT);
+            drawn.push(format!("Samples {value}"));
+        }
     }
-    if !moved {
+
+    let Some((words, galley, rect)) = button else {
         return false;
-    }
-    let words = "Show whole box";
-    let galley = painter.layout_no_wrap(words.to_string(), regular(14.0), theme::TEXT);
-    let size = vec2(galley.size().x.ceil() + 16.0, 28.0);
-    let min = pos2(bar.right() - 8.0 - size.x, middle - size.y / 2.0);
-    let rect = Rect::from_min_size(min.round(), size);
+    };
     let response = ui.interact(rect, egui::Id::unique("whole box"), Sense::click());
     focus::stop(ui.ctx(), Region::Status, response.id, rect);
     let painter = ui.painter();

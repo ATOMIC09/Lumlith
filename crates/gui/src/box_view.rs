@@ -38,7 +38,9 @@ pub fn button(
     } else if has_box {
         ("Draw box", theme::BUTTON, regular(14.0), theme::TEXT)
     } else {
-        ("Draw box", theme::ACCENT, semibold(14.0), theme::DARK)
+        // The first box is the way into 3D, which the words say.
+        let font = semibold(14.0);
+        ("Draw box for 3D", theme::ACCENT, font, theme::DARK)
     };
     ui.painter().rect_filled(rect, 3.0, fill);
     text::line(

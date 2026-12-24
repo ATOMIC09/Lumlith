@@ -14,8 +14,10 @@ pub const HEIGHT: f32 = 32.0;
 const TRACK: egui::Vec2 = vec2(36.0, 20.0);
 /// Room between the track's edge and the knob.
 const INSET: f32 = 3.0;
-/// What the path tracing switch says.
-const PATH_TRACING: &str = "Path tracing";
+/// What the path tracing switch says in the isometric view, where there is no other picture.
+pub const PATH_TRACING: &str = "Path tracing";
+/// What it says beside the preview's render, which is path traced in any case.
+pub const PATH_PREVIEW: &str = "Path traced preview";
 /// What the remove noise switch says.
 const REMOVE_NOISE: &str = "Remove noise";
 /// What the clouds switch says.
@@ -122,10 +124,10 @@ pub fn set_path_tracing(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(path_id(), on));
 }
 
-/// The path tracing switch in `row`; returns whether it is on.
-pub fn path_row(ui: &mut egui::Ui, row: Rect, drawn: &mut Vec<String>) -> bool {
+/// The path tracing switch in `row`, saying `label`; returns whether it is on.
+pub fn path_row(ui: &mut egui::Ui, row: Rect, label: &str, drawn: &mut Vec<String>) -> bool {
     let mut on = path_tracing(ui.ctx());
-    if self::ui(ui, row, PATH_TRACING, &mut on, Region::Side, drawn) {
+    if self::ui(ui, row, label, &mut on, Region::Side, drawn) {
         set_path_tracing(ui.ctx(), on);
     }
     on

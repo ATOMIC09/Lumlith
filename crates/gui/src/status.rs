@@ -11,9 +11,11 @@ use crate::{pixels, text, theme};
 const LENGTH: f32 = 128.0;
 /// Width of one of the position's slots.
 const SLOT: f32 = 100.0;
+/// Where what follows the position's three slots begins, from the bar's left edge.
+pub const AFTER_POSITION: f32 = 16.0 + 3.0 * SLOT;
 
 /// Room left of the zoom group: the position's margin, its three slots and a gap.
-const POSITION: f32 = 16.0 + 3.0 * SLOT + 8.0;
+const POSITION: f32 = AFTER_POSITION + 8.0;
 
 /// Where the zoom group goes, in points from the bar's left edge.
 #[derive(Debug, PartialEq)]
@@ -68,6 +70,35 @@ fn length_text(level: MapLevel) -> String {
     format!("{blocks} blocks")
 }
 
+/// Writes X, Y and Z at the left end of the status bar `rect`, each in a place of its own.
+pub fn position(ui: &egui::Ui, rect: Rect, block: [Option<i32>; 3], drawn: &mut Vec<String>) {
+    let middle = rect.center().y;
+    for (i, (name, value)) in ["X", "Y", "Z"].into_iter().zip(block).enumerate() {
+        let Some(value) = value else {
+            continue;
+        };
+        let left = rect.left() + 16.0 + SLOT * i as f32;
+        let painter = ui.painter();
+        text::line(
+            painter,
+            pos2(left, middle),
+            Align::Min,
+            name,
+            regular(14.0),
+            theme::QUIET,
+        );
+        text::line(
+            painter,
+            pos2(left + 16.0, middle),
+            Align::Min,
+            value,
+            semibold(14.0),
+            theme::TEXT,
+        );
+        drawn.push(format!("{name} {value}"));
+    }
+}
+
 /// Draws the bar in `rect`, with the name of the block under the pointer; returns the levels to go closer, negative for farther.
 pub fn status_named(
     ui: &mut egui::Ui,
@@ -80,31 +111,7 @@ pub fn status_named(
     let ppp = ui.ctx().pixels_per_point();
     let middle = rect.center().y;
     if let Some(under) = under {
-        let values = [("X", Some(under.x)), ("Y", under.y), ("Z", Some(under.z))];
-        for (i, (name, value)) in values.into_iter().enumerate() {
-            let Some(value) = value else {
-                continue;
-            };
-            let left = rect.left() + 16.0 + SLOT * i as f32;
-            let painter = ui.painter();
-            text::line(
-                painter,
-                pos2(left, middle),
-                Align::Min,
-                name,
-                regular(14.0),
-                theme::QUIET,
-            );
-            text::line(
-                painter,
-                pos2(left + 16.0, middle),
-                Align::Min,
-                value,
-                semibold(14.0),
-                theme::TEXT,
-            );
-            drawn.push(format!("{name} {value}"));
-        }
+        position(ui, rect, [Some(under.x), under.y, Some(under.z)], drawn);
     }
 
     let size = vec2(24.0, 24.0);
@@ -124,7 +131,7 @@ pub fn status_named(
         let painter = ui.painter();
         let galley = painter.layout_no_wrap(name.clone(), semibold(14.0), theme::TEXT);
         if name_fits(&places, galley.size().x.ceil()) {
-            let at = pos2(rect.left() + 16.0 + SLOT * 3.0, middle);
+            let at = pos2(rect.left() + AFTER_POSITION, middle);
             text::galley(painter, at, Align::Min, galley, theme::TEXT);
             drawn.push(name);
         }

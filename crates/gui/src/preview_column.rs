@@ -11,7 +11,7 @@ use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::output_fields::{OutputFields, estimate};
 use crate::renders::Renders;
-use crate::{text, theme};
+use crate::{switch, text, theme};
 
 /// Said when there is no folder for the renders.
 const NO_FOLDER: &str = "No documents folder was found.";
@@ -30,18 +30,21 @@ pub struct Aside<'a> {
 
 /// What the column's upper part leaves and tells.
 pub struct Upper {
-    /// "Add to queue" was clicked.
+    /// "Render" was clicked.
     pub add: bool,
     /// Where the queue's list begins.
     pub list_top: f32,
 }
 
-/// The size and samples, how long a render takes at `rate`, and the button, from `top` down.
+/// What only the render and its queue have: the size and samples, "Remove noise" in a row `high`,
+/// how long a render takes at `rate`, and the button, from `top` down. "Remove noise" acts on a
+/// path traced preview too.
 #[allow(clippy::too_many_arguments)]
 pub fn upper(
     ui: &mut egui::Ui,
     side: Rect,
     top: f32,
+    high: f32,
     fields: &mut OutputFields,
     settings: &mut BoxSettings,
     scene: &SceneFile,
@@ -53,6 +56,9 @@ pub fn upper(
     let size = [scene.image.width, scene.image.height];
     let samples = scene.render.samples;
     let bottom = fields.ui(ui, [left, top], settings, size, samples, drawn);
+    let row = Rect::from_min_size(pos2(left, bottom + 4.0), vec2(width, high));
+    switch::clean_row(ui, row, &mut settings.keep_noise, drawn);
+    let bottom = row.bottom();
     // Just typed numbers count at once.
     let size = settings.size.unwrap_or(size);
     let samples = settings.samples.unwrap_or(samples);
@@ -71,12 +77,12 @@ pub fn upper(
     }
     let min = pos2(left, bottom + 8.0 + 20.0 + 16.0).round();
     let button = Rect::from_min_size(min, vec2(width, 36.0));
-    let response = ui.interact(button, egui::Id::unique("add to queue"), Sense::click());
+    let response = ui.interact(button, egui::Id::unique("render"), Sense::click());
     focus::stop(ui.ctx(), Region::Side, response.id, button);
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    let words = "Add to queue";
+    let words = "Render";
     ui.painter().rect_filled(button, 3.0, theme::ACCENT);
     text::line(
         ui.painter(),

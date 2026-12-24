@@ -67,13 +67,11 @@ pub enum Tab {
     Preview,
 }
 
-/// The tabs in the middle of the top bar, the preview's only with `boxed`; returns the one
-/// clicked and the room they take.
+/// The tabs in the middle of the top bar; returns the one clicked and the room they take.
 pub fn tabs(
     ui: &mut egui::Ui,
     bar: Rect,
     chosen: Tab,
-    boxed: bool,
     drawn: &mut Vec<String>,
 ) -> (Option<Tab>, Rect) {
     /// Space between the two words.
@@ -81,9 +79,8 @@ pub fn tabs(
     let words = [
         (Tab::Map, "Map"),
         (Tab::Iso, "Isometric"),
-        (Tab::Preview, "Preview"),
+        (Tab::Preview, "3D"),
     ];
-    let words = &words[..if boxed { 3 } else { 2 }];
     // The room of the semibold word, so that nothing moves with the choice.
     let widths: Vec<f32> = words
         .iter()

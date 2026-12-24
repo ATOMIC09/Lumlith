@@ -111,6 +111,54 @@ pub(super) fn unseen_target(
     nearest.map(|c| [c.x * 16 + 8, c.z * 16 + 8])
 }
 
+/// The block column a box is made around when none was pointed at: `middle` if it has land, else
+/// the nearest land in the view's block `area`, else the `spawn` if it has land, else the land
+/// nearest the middle of the world's `bounds`. `None` without any land.
+pub(super) fn land_near(
+    chunks: &[ChunkPos],
+    area: [i32; 4],
+    middle: [i32; 2],
+    spawn: Option<[i32; 2]>,
+    bounds: [i32; 4],
+) -> Option<[i32; 2]> {
+    let land = |[x, z]: [i32; 2]| {
+        let chunk = ChunkPos {
+            x: x.div_euclid(16),
+            z: z.div_euclid(16),
+        };
+        chunks.contains(&chunk)
+    };
+    if land(middle) {
+        return Some(middle);
+    }
+    let [x0, z0, x1, z1] = area;
+    let distance = |at: &[i32; 2]| {
+        let [x, z] = [0, 1].map(|i| i128::from(at[i]) - i128::from(middle[i]));
+        x * x + z * z
+    };
+    // Of each chunk in view, the block in view that is nearest to the middle.
+    let seen = chunks.iter().filter_map(|c| {
+        let (x, z) = (c.x * 16, c.z * 16);
+        let (left, right) = (x.max(x0), (x + 16).min(x1));
+        let (top, bottom) = (z.max(z0), (z + 16).min(z1));
+        (left < right && top < bottom).then(|| {
+            [
+                middle[0].clamp(left, right - 1),
+                middle[1].clamp(top, bottom - 1),
+            ]
+        })
+    });
+    seen.min_by_key(distance)
+        .or_else(|| spawn.filter(|&at| land(at)))
+        .or_else(|| {
+            let centre =
+                [0, 1].map(|i| ((i64::from(bounds[i]) + i64::from(bounds[i + 2])) / 2) as i32);
+            // An area with nothing in it asks for the nearest chunk.
+            let nearest = unseen_target(chunks, [0; 4], centre);
+            Some(centre).filter(|&at| land(at)).or(nearest)
+        })
+}
+
 /// The finished share of the missing regions.
 pub(super) fn share(missing: Option<usize>, peak: usize) -> f32 {
     match missing {
