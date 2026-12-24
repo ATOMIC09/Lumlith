@@ -214,7 +214,7 @@ pub fn estimate(rate: f64, size: [u32; 2], samples: u32) -> String {
     } else {
         ((seconds / 3600.0).round(), "h")
     };
-    format!("About {number} {unit} to render")
+    format!("About {number} {unit} to render, path traced")
 }
 
 #[cfg(test)]
@@ -258,9 +258,9 @@ mod tests {
     #[test]
     fn says_how_long_it_takes() {
         let at = |samples| estimate(1000.0, [10, 100], samples);
-        assert_eq!(at(1), "About 1 s to render");
-        assert_eq!(at(8), "About 8 s to render");
-        assert_eq!(at(180), "About 3 min to render");
-        assert_eq!(at(7200), "About 2 h to render");
+        assert_eq!(at(1), "About 1 s to render, path traced");
+        assert_eq!(at(8), "About 8 s to render, path traced");
+        assert_eq!(at(180), "About 3 min to render, path traced");
+        assert_eq!(at(7200), "About 2 h to render, path traced");
     }
 }

@@ -28,6 +28,10 @@ use crate::time_strip;
 use crate::view_keys;
 use crate::{pixels, theme};
 
+/// The side column's height under which its rows are closer, so that the button still shows.
+const LOW: f32 = 480.0;
+/// The height of a row there.
+const LOW_ROW: f32 = 28.0;
 /// The most samples the preview itself goes to.
 const MOST_SAMPLES: u32 = 1024;
 /// Seconds after a drag movement in which the camera or the time still counts as moving.
@@ -323,30 +327,26 @@ impl PreviewScreen {
             scene.render.sun = Sun::Time(ticks);
         }
 
-        let row = Rect::from_min_size(
+        // What the preview and the render both have, then the preview's own switch, then the
+        // render. A low window has the rows closer.
+        let low = areas.side.height() < LOW;
+        let high = if low { LOW_ROW } else { switch::HEIGHT };
+        let width = areas.side.width() - 2.0 * theme::SIDE_PADDING;
+        let mut row = Rect::from_min_size(
             pos2(
                 areas.side.left() + theme::SIDE_PADDING,
                 (strip.bottom + 12.0).round(),
             ),
-            vec2(
-                areas.side.width() - 2.0 * theme::SIDE_PADDING,
-                switch::HEIGHT,
-            ),
+            vec2(width, high),
         );
-        let path = switch::path_row(ui, row, drawn);
-        let mut row = row.translate(vec2(0.0, switch::HEIGHT));
-        if path {
-            switch::clean_row(ui, row, &mut settings.keep_noise, drawn);
-            row = row.translate(vec2(0.0, switch::HEIGHT));
-        }
         // Only the overworld has clouds.
         if of.0 == Dimension::Overworld {
             let above = scene.camera.eye[1] >= project::CLOUD_BASE;
             switch::clouds_row(ui, row, &mut settings.no_clouds, above, drawn);
-            row = row.translate(vec2(0.0, switch::HEIGHT));
+            row = row.translate(vec2(0.0, high));
         }
         settings.exposure = BRIGHTNESS.ui(ui, row, settings.exposure, drawn);
-        let row = row.translate(vec2(0.0, switch::HEIGHT));
+        row = row.translate(vec2(0.0, high));
         let fov = match scene.camera.lens {
             Lens::Perspective { fov, .. } => fov as f32,
             // The window makes no such scene.
@@ -358,18 +358,33 @@ impl PreviewScreen {
             // Like a moving camera: quick light until the slider rests.
             self.dragged_at = now;
         }
-        let row = row.translate(vec2(0.0, switch::HEIGHT));
+        row = row.translate(vec2(0.0, high));
         let place = fog_place(settings.fog);
         let new = FOG.ui(ui, row, place, drawn);
         if new != place {
             settings.fog = fog_blocks(new);
             self.dragged_at = now;
         }
+        row = row.translate(vec2(0.0, high));
+        let path = switch::path_row(ui, row, switch::PATH_PREVIEW, drawn);
+
+        // The line between the preview's part and the render's.
+        let gap = if low { 16.0 } else { 24.0 };
+        let thick = pixels::width(ppp, 1.0);
+        let line = Rect::from_min_size(
+            pos2(
+                areas.side.left(),
+                pixels::edge(ppp, row.bottom() + gap / 2.0),
+            ),
+            vec2(areas.side.width(), thick),
+        );
+        ui.painter().rect_filled(line, 0.0, theme::LINE);
 
         let column = preview_column::upper(
             ui,
             areas.side,
-            row.bottom() + 12.0,
+            row.bottom() + gap,
+            high,
             &mut self.fields,
             settings,
             &scene,
