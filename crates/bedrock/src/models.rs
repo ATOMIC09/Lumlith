@@ -36,6 +36,7 @@ mod end_portal_frame;
 mod fire;
 mod fronts;
 pub(crate) mod heads;
+mod hook;
 mod item_frame;
 mod openwork;
 mod parts;
@@ -2312,16 +2313,7 @@ fn attached_model(
         return Some(parts_model(parts));
     }
     if name == "tripwire_hook" {
-        let side = hook_side(int_property(state, "direction", 0));
-        let plate = slot_part(
-            name,
-            &entry,
-            against(side, [0.0, 2.0], [6.0, 10.0], [1.0, 9.0]),
-            Face::Up,
-            0,
-            cutout,
-        )?;
-        return Some(parts_model(vec![plate]));
+        return hook::model(resolve, name, state);
     }
     if name.ends_with("pressure_plate") {
         let height = if int_property(state, "redstone_signal", 0) > 0 {
@@ -2955,6 +2947,22 @@ fn flat_face(entry: &ResolvedBlock, slot: Face) -> Option<(ModelFace, Option<Rgb
 const STRING_Y: f32 = 3.5;
 const STRING_EDGES: [f32; 2] = [7.75, 8.25];
 
+/// One quad of a strand along x or z, between two ends `[x or z, height]`, the lower coordinate
+/// first. Along x the image runs towards east with its first row on the north side; along z it
+/// runs towards north with its first row on the west side.
+fn strand(along_x: bool, [a, ya]: [f32; 2], [b, yb]: [f32; 2], face: &ModelFace) -> Shape {
+    let [lo, hi] = STRING_EDGES;
+    let corners = if along_x {
+        [[a, ya, lo], [b, yb, lo], [b, yb, hi], [a, ya, hi]]
+    } else {
+        [[lo, yb, b], [lo, ya, a], [hi, ya, a], [hi, yb, b]]
+    };
+    Shape::Quad {
+        corners,
+        face: face.clone(),
+    }
+}
+
 /// The strands of a string joined on `sides` (North, South, East, West). A strand is one quad per
 /// quarter of the cell, as each quarter shows the whole width of the two rows of `face`.
 ///
@@ -2976,24 +2984,15 @@ fn string_strands(face: &ModelFace, sides: [bool; 4]) -> Vec<Shape> {
         _ => {}
     }
     let y = STRING_Y;
-    let [lo, hi] = STRING_EDGES;
     let mut shapes = Vec::new();
     for quarter in 0..4 {
         let a = quarter as f32 * 4.0;
         let b = a + 4.0;
-        // The image runs towards east, its first row on the north side.
         if along_x[quarter] {
-            shapes.push(Shape::Quad {
-                corners: [[a, y, lo], [b, y, lo], [b, y, hi], [a, y, hi]],
-                face: face.clone(),
-            });
+            shapes.push(strand(true, [a, y], [b, y], face));
         }
-        // The image runs towards north, its first row on the west side.
         if along_z[quarter] {
-            shapes.push(Shape::Quad {
-                corners: [[lo, y, b], [lo, y, a], [hi, y, a], [hi, y, b]],
-                face: face.clone(),
-            });
+            shapes.push(strand(false, [a, y], [b, y], face));
         }
     }
     shapes
@@ -8358,21 +8357,137 @@ mod tests {
     #[test]
     fn tripwire_hooks_sit_against_their_side() {
         let cases: [(i32, Bx); 4] = [
-            (0, ([6.0, 1.0, 0.0], [10.0, 9.0, 2.0])),
-            (1, ([14.0, 1.0, 6.0], [16.0, 9.0, 10.0])),
-            (2, ([6.0, 1.0, 14.0], [10.0, 9.0, 16.0])),
-            (3, ([0.0, 1.0, 6.0], [2.0, 9.0, 10.0])),
+            (0, ([6.0, 0.8, 0.0], [10.0, 8.8, 2.0])),
+            (1, ([14.0, 0.8, 6.0], [16.0, 8.8, 10.0])),
+            (2, ([6.0, 0.8, 14.0], [10.0, 8.8, 16.0])),
+            (3, ([0.0, 0.8, 6.0], [2.0, 8.8, 10.0])),
         ];
         for (direction, expected) in cases {
-            assert_eq!(boxes(&hook(direction)), vec![expected], "{direction}");
+            let b = hook(direction);
+            let (min, max, _) = box_of(&b.model.parts[0]);
+            assert_eq!((min, max), expected, "{direction}");
+            // The end of the arm is 5.2 from the wall, outwards.
+            let end = middle(quad_corners(&b.model.parts[5]));
+            let want = match direction {
+                0 => [8.0, 9.0, 5.2],
+                1 => [10.8, 9.0, 8.0],
+                2 => [8.0, 9.0, 10.8],
+                _ => [5.2, 9.0, 8.0],
+            };
+            assert!(same_point(end, want), "{direction}: {end:?}");
         }
         let b = hook(3);
         let p = &b.model.parts[0];
-        for face in Face::ALL {
-            assert_eq!(shows(p, face), "up");
-        }
         assert_eq!(p.material, Material::plain(Opacity::Cutout));
         assert_eq!(face_of(p, Face::West).cull, Some(Face::West));
+    }
+
+    /// True when two points are all but the same.
+    fn same_point(a: [f32; 3], b: [f32; 3]) -> bool {
+        a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4)
+    }
+
+    /// A hook on the west side of its cell, so that `d` is x.
+    fn posed(tied: bool, powered: bool) -> Built {
+        let state = st(
+            "tripwire_hook",
+            vec![
+                ("direction", PropValue::Int(3)),
+                ("attached_bit", PropValue::Bool(tied)),
+                ("powered_bit", PropValue::Bool(powered)),
+            ],
+        );
+        build(&state, entry(IMAGES))
+    }
+
+    #[test]
+    fn a_tripwire_hook_has_three_poses() {
+        let cases = [
+            (false, false, [5.2, 9.0], 38.0f32, [5.95, 7.85], -50.6f32),
+            (false, true, [5.2, 9.0], 38.0, [5.95, 7.85], -50.6),
+            (true, false, [5.95, 5.4], -15.8, [7.4, 5.55], -9.1),
+            (true, true, [5.8, 3.35], -30.6, [7.15, 3.75], 2.2),
+        ];
+        for (tied, powered, arm, arm_angle, ring, ring_angle) in cases {
+            let b = posed(tied, powered);
+            let parts = &b.model.parts;
+            // The far end of the arm, and the middle between the two broad sides of the ring.
+            assert!(same_point(
+                middle(quad_corners(&parts[5])),
+                [arm[0], arm[1], 8.0]
+            ));
+            let (upper, lower) = (
+                middle(quad_corners(&parts[6])),
+                middle(quad_corners(&parts[7])),
+            );
+            let both = std::array::from_fn(|i| (upper[i] + lower[i]) / 2.0);
+            assert!(same_point(both, [ring[0], ring[1], 8.0]), "{both:?}");
+            // A long side of the arm, and the ring, from the near end to the far end.
+            for (part, angle) in [(&parts[1], arm_angle), (&parts[6], ring_angle)] {
+                let c = quad_corners(part);
+                let rise = (c[0][1] - c[3][1]).atan2(c[0][0] - c[3][0]).to_degrees();
+                assert!((rise - angle).abs() < 0.01, "{rise} {angle}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tripwire_hook_takes_its_textures_from_their_slots() {
+        let b = posed(false, false);
+        for face in Face::ALL {
+            assert_eq!(shows(&b.model.parts[0], face), "down");
+        }
+        let uvs: Vec<[f32; 4]> = b.model.parts[1..]
+            .iter()
+            .map(|p| {
+                assert_eq!(quad_face(p).image, "textures/blocks/up");
+                quad_face(p).uv
+            })
+            .collect();
+        assert_eq!(uvs[0], [7.0, 9.0, 9.0, 16.0]);
+        assert_eq!(uvs[4], [7.0, 10.0, 9.0, 12.0]);
+        assert_eq!(uvs[5], [5.0, 3.0, 11.0, 9.0]);
+        assert_eq!(uvs.len(), 11);
+        // The holes of the two sides of the ring meet.
+        let (upper, lower) = (
+            quad_corners(&b.model.parts[6]),
+            quad_corners(&b.model.parts[7]),
+        );
+        for (u, l) in upper.iter().zip(lower) {
+            assert!((u[0] - l[0]).hypot(u[1] - l[1]) < 0.5001 && u[2] == l[2]);
+        }
+        // Column 5 is on the left, seen from the wall outwards (north when that is east).
+        assert!(upper[0][2] < upper[1][2]);
+    }
+
+    #[test]
+    fn only_a_tied_tripwire_hook_has_the_string() {
+        assert_eq!(posed(false, false).model.parts.len(), 12);
+        assert_eq!(posed(false, true).model.parts.len(), 12);
+        for (powered, end) in [(false, 5.0), (true, 3.5)] {
+            let b = posed(true, powered);
+            let strands = &b.model.parts[12..];
+            assert_eq!(strands.len(), 2);
+            assert_eq!(
+                quad_corners(&strands[0]),
+                [
+                    [12.0, 3.5, 7.75],
+                    [16.0, 3.5, 7.75],
+                    [16.0, 3.5, 8.25],
+                    [12.0, 3.5, 8.25]
+                ]
+            );
+            assert_eq!(
+                quad_corners(&strands[1]),
+                [
+                    [8.0, end, 7.75],
+                    [12.0, 3.5, 7.75],
+                    [12.0, 3.5, 8.25],
+                    [8.0, end, 8.25]
+                ]
+            );
+            assert_eq!(quad_face(&strands[1]).uv, [0.0, 2.0, 16.0, 4.0]);
+        }
     }
 
     fn door(name: &str, props: Vec<(&str, PropValue)>) -> Built {
