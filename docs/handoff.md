@@ -124,21 +124,21 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**State (2026-12-24, 17:15).** `main` holds everything tested for v1.0.0 so far, last the new name (268) and the deletion of world copies (271; 1,149 tests). The new parts of the window and the setup program (272 to 275) are being built on branches that are not in `main` yet. The user approved all of it, so no further go is needed for X1 to X5; they want to be shown a design before anything else new is built. **They asked for one build and one test at the end, and a list to try in 2 minutes.**
+**State (2026-12-24, evening).** `main` holds everything tested for v1.0.0 so far, last the new name (268) and the deletion of world copies (271; 1,149 tests). The new parts of the window and the setup program (272 to 276) are being built on branches that are not in `main` yet. The user approved all of it, so no further go is needed for X1 to X5; they want to be shown a design before anything else new is built. **They asked for one build and one test at the end, and a list to try in 2 minutes.**
 
 | Part | Branch, worktree | State |
 | --- | --- | --- |
-| X1 "Save to", "Save scene file too", settings file | `save-to` `890b848`, `m6t11-gui` | done, code and pictures reviewed, full suite not run yet |
-| X2 top bar, panel, "Free up" | `about` `8db5aa6`, `m7-pages` | done, pictures reviewed; **still to review: the deleting code in `map_cache.rs`, `source.rs` and `build.rs`** |
-| X3 "Open scene" | to be made from the join of both | prompt ready: `out/prompts/x3.md` |
-| X4 setup program | `setup`, `agent-a1785f00e320d7b17` | a coder works on it; NSIS is in `out/tools/nsis-3.13`, `LUMLITH_NSIS` names it |
+| X1 "Save to", "Save scene file too", settings file | `open-scene` `6972b52`, `m6t11-gui` | done, code and pictures reviewed, full suite not run yet |
+| X2 top bar, panel, "Free up" | `open-scene` `1c9bef7`, on top of X1 | done, code (also the deleting) and pictures reviewed, full suite not run yet |
+| X3 "Open scene" | `open-scene`, `m6t11-gui` | a coder works on it by `out/prompts/x3-final.md`; first it makes sure that X1 and X2 work together |
+| X4 setup program | `setup`, `agent-a1785f00e320d7b17` | a coder makes it with Inno Setup (276) by `out/prompts/x4b.md`; the tool is in `out/tools/inno-7.1.1`, `LUMLITH_INNO` names it |
 | X5 look for updates | after X3 | prompt ready: `out/prompts/x5.md` |
 
 Order from here:
-1. Join `about` into `save-to` (both changed `app.rs`, `main.rs`, `lib.rs`, `opened.rs`; `one_line` is public in both), tests of `gui` and `project`, then X3, X5; review and join `setup`.
-2. Known and open from X2: a cache write that falls into the moment of "Free up" fails once; it could show as a map error in another window. Decide whether `map` and `iso` should make the folder again and retry.
+1. Review X3, then X5 on the same branch; review `setup` and join it.
+2. With X5: `write_atomic` in `crates/map/src/cache.rs` tries once more, from making the folder on, when the folder or its temporary file is gone (`NotFound`): a cache write in the moment of "Free up" in another window would else show as a map error.
 3. Docs: `design.md` (first screen, panel, 3D rows, keyboard), `README.md` (setup, opening scenes, "Save to", one sentence on the update check; keep the user's text), `out/release/release-notes.md` (three files, checksums), `THIRD-PARTY-LICENCES.txt` anew (`rfd` and what X5 adds).
-4. Everything once: `bash out/check/pool.sh 5`, clippy, fmt, `cargo deny check`, `map-check` and `iso-check` on both towns, manifests, the graphics tests repeatedly (`out/crash/loop5.sh 480`), every picture; `main` with `--ff-only`; the main folder's build (the user's window must be closed); `LUMLITH_NSIS=... LUMLITH_SOURCE=<https address with the new name> cargo run -p xtask -- release`; each file tried alone; the setup only under its test name, or in the Windows Sandbox if the user allows it.
+4. Everything once: `bash out/check/pool.sh 5`, clippy, fmt, `cargo deny check`, `map-check` and `iso-check` on both towns, manifests, the graphics tests repeatedly (`out/crash/loop5.sh 480`), every picture; `main` with `--ff-only`; the main folder's build (the user's window must be closed); `LUMLITH_INNO=... LUMLITH_SOURCE=<https address with the new name> cargo run -p xtask -- release`; each file tried alone; the setup only under its test name, or in the Windows Sandbox if the user allows it.
 5. The user tries for 2 minutes: turn buttons, W A S D, the panel, "Free up", "Save to" with the real folder window (never opened by a script; also close the program while it is open), "Open scene" and dropping one, the setup.
 6. The user, who does all of it: rename the repository on GitHub to `Lumlith` (then `git remote set-url origin`), `git push origin main` (only `main`), make it public, have the three files checked by VirusTotal, draft the release `v1.0.0` with title `Lumlith 1.0.0`, the text of `out/release/release-notes.md` and the three files, publish; then look at the page without being signed in: pictures, download, licence links, and whether the panel says "up to date".
 7. After the release: an automated build on GitHub and the application for free signing (275), then self-update for 1.1.0 (274). Later: one bar with the title bar, other systems.
