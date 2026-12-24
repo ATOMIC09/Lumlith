@@ -154,7 +154,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Queue row: picture (112 x 63), state, size and samples | Tells the renders apart |
 | Progress bar with samples, on the running row only | Shows whether to wait |
 | Open and "Show in folder"; cancel; up and down | The actions of a done, a running or a waiting render |
-| "Samples 64 of 256", or "Paused while a render runs", with path tracing on; left out first in a narrow window | Says how settled the preview is and why it stopped |
+| "Samples 64 of 1024", or "Paused while a render runs", with path tracing on; left out first in a narrow window | Says how settled the preview is and why it stopped |
 | Menu on right click: "Turn around this block", "Copy coordinates"; "Turning around 12 64 -3" while that is on | To look at one building from all sides |
 | Show whole box, once the camera was moved | The way back when lost |
 
