@@ -14,7 +14,7 @@ The look of the window, picked by the user from the M6 T1 mockups (decision 121)
 
 **The window never sends anybody to the command line.** What is missing or was not found is chosen in the window, right where it says so.
 
-**What the user sets stays set.** Switches, sizes and folders are the same at the next start. Only what belongs to one picture starts anew: box, camera, time of day, sun, brightness, field of view, fog, height cut. A scene file keeps those.
+**A setting is in the scene or in the app, never in both.** The scene is what belongs to one picture: world, box, camera, time, clouds, brightness, field of view, fog, resolution, samples. It stands under "Scene" and in the scene file, and a newly opened world starts with the usual values. The settings are what belongs to the app: path tracing, remove noise, save scene file too, folders, shading, water depth, updates. They stand under "Settings" and in the menu, and are the same at the next start. Opening a scene never changes a setting.
 
 ## Colours
 
@@ -145,14 +145,15 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Drag to look, W A S D to fly, E and Q for up and down, Ctrl for faster", until a movement key was used once | The keys cannot be guessed |
 | "Speed: 40 blocks per second", for a moment after the wheel | Shows what the wheel did |
 | X, Y and Z of the camera, in whole blocks, at the left of the status bar | Says where one stands, as the map does under the pointer |
+| Heading "Scene" with the button "Save scene" | Says what the file keeps: all that stands below it down to the line |
 | Time of day strip and clock | Sets the sun; the colours show where night starts |
-| "Clouds", in the overworld; on at the first start, remembered. Greyed above height 192, with the hint "Fly below 192 to see the clouds" | Whether the sky is empty; from above they would hide the land, so there they are not drawn |
+| "Clouds", in the overworld; on in a new scene. Greyed above height 192, with the hint "Fly below 192 to see the clouds" | Whether the sky is empty; from above they would hide the land, so there they are not drawn |
 | "Brightness" | Makes a dark place readable, or a bright one softer |
 | "Field of view", 30 to 110 degrees | How much of the scene the picture takes in; a wide angle for rooms, a narrow one for far buildings |
 | "Fog": "Off", or the distance where nothing but fog is left, 2048 to 64 blocks | Lets the cut edge of a box melt into the sky, and gives depth |
 | "Path traced preview" | Changes only the picture on screen; a render is always path traced. Off shows a quick light without noise and leaves the graphics card at rest; on shows the light of the render |
-| A line | What stands above it sets the picture, what stands below only the render and its queue |
-| Size, Samples; remembered | What the render needs |
+| A line and the heading "Settings" | What stands below is the same for every scene |
+| "Resolution", "Samples" | The output of this scene |
 | "Remove noise"; on at the first start, remembered | Takes the grain out of renders and of a path traced preview; off for those who clean pictures elsewhere or want the finest texture of light |
 | "Save scene file too"; off at the start, remembered | Writes the settings beside the picture for those who want to render it again; for the others it would fill the folder |
 | "Save to" and the folder's name, the whole path as a hint | Chooses where renders go; remembered. Screenshots and scenes have folders of their own, so that one of them does not send the next render elsewhere |
