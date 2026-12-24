@@ -138,7 +138,7 @@ Checked on this state: 1,260 tests of 57 groups, none failed; fmt, clippy, licen
 
 The night render is `9c5b8817a8cc` now (`out/release/try/night-new.json`, the scene in its new form; `render --scene ... --gpu --no-clean`). It was `623ef1aa10ef` and still is with the scene split alone. The difference is the string in the box: of 16 parts of the box, 14 are the same to the byte with the program before and after, and in the other two only string changed.
 
-VirusTotal by the user (2026-12-25): installer and command line clean; the window 1 of 62, Microsoft with `Trojan:Win32/Wacatac.C!ml`, a guess by machine learning, as with the old setup (284). An earlier window was 0 of 70. Defender on this computer, cloud on, finds nothing in the same file, also in a copy marked as downloaded and started outside the project folder. Advised: "Reanalyze" after some hours; if it stays, report it to Microsoft as wrongly detected; no build made only to change the verdict.
+VirusTotal by the user (2026-12-25): installer and command line clean; the window 1 of 62, Microsoft with `Trojan:Win32/Wacatac.C!ml`, a guess by machine learning, as with the old setup (284). An earlier window was 0 of 70. Defender on this computer, cloud on, finds nothing in the same file, also in a copy marked as downloaded and started outside the project folder. "Reanalyze" gave the same. Next: the user reports it to Microsoft as wrongly detected with the text in `out/release/microsoft-report.txt`, then "Reanalyze" and publishing; no build made only to change the verdict.
 
 Not tried: a game really installed on another drive, the system's folder window by a person, the removal by a click in Windows' settings, the installer's pages at 150% and 200%.
 
