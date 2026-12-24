@@ -221,14 +221,34 @@ pub fn open(
 
 /// Writes `bytes` to `path` through a `.tmp` file, making the folder if needed.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+    write_watched(path, bytes, |_| {})
+}
+
+/// How far a write has come; a test empties the cache there.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Done {
+    Folder,
+    File,
+}
+
+fn write_watched(path: &Path, bytes: &[u8], mut done: impl FnMut(Done)) -> std::io::Result<()> {
     let mut tmp = path.as_os_str().to_os_string();
     tmp.push(".tmp");
     let tmp = Path::new(&tmp);
-    std::fs::write(tmp, bytes)?;
-    std::fs::rename(tmp, path)
+    let mut once = || {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        done(Done::Folder);
+        std::fs::write(tmp, bytes)?;
+        done(Done::File);
+        std::fs::rename(tmp, path)
+    };
+    match once() {
+        // Another window may have emptied the cache in between: once more.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => once(),
+        written => written,
+    }
 }
 
 /// The bytes of the cache file of `r` for a world with `stamp`, scanned with `start`.
@@ -481,5 +501,46 @@ impl RegionCache {
         let bytes = encode(columns, &self.stamp, self.start);
         write_atomic(&self.path(dim, columns.region), &bytes)?;
         Ok(bytes.len() as u64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Writes into a new folder that is emptied the first `times` it comes to `when`.
+    fn emptied(tag: &str, when: Done, times: u32) -> std::io::Result<()> {
+        let name = format!("lumlith-map-write-{tag}-{}", std::process::id());
+        let root = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&root);
+        let path = root.join("world").join("r.0.0.map");
+        let mut left = times;
+        let written = write_watched(&path, b"region", |done| {
+            if done == when && left > 0 {
+                left -= 1;
+                std::fs::remove_dir_all(&root).unwrap();
+            }
+        });
+        if written.is_ok() {
+            assert_eq!(std::fs::read(&path).unwrap(), b"region");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        written
+    }
+
+    #[test]
+    fn a_folder_removed_before_the_write_is_made_again() {
+        emptied("before-write", Done::Folder, 1).unwrap();
+    }
+
+    #[test]
+    fn a_file_removed_before_the_rename_is_written_again() {
+        emptied("before-rename", Done::File, 1).unwrap();
+    }
+
+    #[test]
+    fn it_is_tried_only_once_more() {
+        let error = emptied("twice", Done::Folder, 2).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     }
 }
