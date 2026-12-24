@@ -39,10 +39,12 @@ fn is_product_code(code: &str) -> bool {
 }
 
 /// Windows' removal of the product, with its small progress window. `system` is the system folder.
+/// `/qb-` asks nothing: this program may still be ending when Windows looks for open files, and
+/// with `/qb` Windows would then ask for it to be closed.
 fn removal(system: &Path, code: &str) -> Command {
     let mut command = Command::new(system.join("msiexec.exe"));
     // Not in the program's own folder, which is to be removed.
-    command.args(["/x", code, "/qb"]).current_dir(system);
+    command.args(["/x", code, "/qb-"]).current_dir(system);
     command
 }
 
@@ -146,7 +148,7 @@ mod tests {
         let code = "{01234567-89ab-cdef-0123-456789abcdef}";
         let command = removal(system, code);
         assert_eq!(command.get_program(), system.join("msiexec.exe"));
-        assert!(command.get_args().eq(["/x", code, "/qb"]));
+        assert!(command.get_args().eq(["/x", code, "/qb-"]));
         assert_eq!(command.get_current_dir(), Some(system));
     }
 
