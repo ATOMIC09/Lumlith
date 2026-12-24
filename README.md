@@ -46,7 +46,7 @@ At each start Lumlith asks GitHub for the newest version number. It sends only i
 | `W` `A` `S` `D` | Move the view (Map, Isometric), fly (3D) |
 | `E` / `Q` | Up / down (3D), turn the view (Isometric) |
 | `Ctrl` | Move faster |
-| `P` | Save the picture |
+| `P` | Screenshot |
 | `Home` | Back to the start |
 
 ### Command line

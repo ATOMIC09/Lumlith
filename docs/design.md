@@ -62,7 +62,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 - Enter and Space press the focused button. Left and right change a segment, a tab or the time of day (5 minutes, with Shift an hour); up and down change a height or a number by 1 (with Shift by 10).
 - In 3D W and S fly along the view, A and D sideways, E and Q (or Space and Shift) straight up and down, Ctrl makes it 5 times faster; with a focused button Space presses it.
 - On the map and in the isometric view W, A, S and D slide the view up, left, down and right on the screen while they are held: 0.6 of its longer side a second at every zoom, with Ctrl 5 times faster. They rest while a number is typed or a menu is open. The map does not turn: north stays up.
-- P saves the picture. Home goes back to the place a tab opened with; in the isometric view Q and E turn it. The wheel over the height scale moves a line by one block, with Shift by 10.
+- P takes a screenshot. Home goes back to the place a tab opened with; in the isometric view Q and E turn it. The wheel over the height scale moves a line by one block, with Shift by 10.
 - Escape first takes the focus away, then goes back one screen. The close question keeps the focus until it is answered.
 
 ## Screens, and the reason for each part
@@ -102,7 +102,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Grey shape of the world, until its map is drawn over it | Tells land still being read from land that does not exist |
 | Accent line under the top bar, while parts in view are missing | Shows whether to wait: a cut that has not reached a roof yet looks like a finished map |
 | Back arrow; tabs Map, Isometric and 3D | The only way between the screens. 3D without a box makes one around the middle of the view, on the nearest land, so that nobody has to know of boxes first |
-| Save scene (top bar, once there is a box; also in 3D) and where it was saved | Writes the scene file; the text helps to find it |
+| "Save scene" (top bar, once there is a box; also in 3D) and where it was saved | Writes the scene file where the user chooses in the system's window, which starts in the folder used last; the text helps to find it |
 | "Draw box for 3D", the main button, until the dimension has a box, then "Draw box"; "Drag on the map" while it waits | Starts a box; any other drag moves the map |
 | Box with eight handles and a grip | Resize and move; the map outside is darkened only while the box changes |
 | Two size labels on its edges | The size of what will be rendered, and where the largest is reached |
@@ -112,7 +112,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Sun dial | The sky seen from above, north up: the direction of the dot is where the sun stands, its distance from the middle how high. Low sun shows relief, high sun shows colours |
 | "Shading", "Water depth" | Off shows the plain colours of the blocks, or the ground under the water |
 | X, Y and Z under the pointer, and the block's name | Finds a place by its coordinates; Y tells the height to cut at; the name says what one looks at |
-| "Save picture" | Keeps what is on the screen, without box and marks |
+| "Screenshot" | Keeps what is on the screen, without box and marks, where the user chooses, as for a scene. Not "picture": that reads like the finished render |
 | Menu on right click: "Open 3D here", "Hide above this block", "Hide this block and above", "Copy coordinates" | Acts on the block under the pointer without a way through the side column; only entries that can act are listed |
 | Minus, length bar, plus | For those without a wheel; the bar shows how long 8 to 2048 blocks are on the screen, which gives the size of things. In a narrow window the bar is left out, the buttons stay |
 
@@ -148,12 +148,12 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Size, Samples | What the render needs |
 | "Remove noise"; on at the start | Takes the grain out of renders and of a path traced preview; off for those who clean pictures elsewhere or want the finest texture of light |
 | "Save scene file too"; off at the start, remembered | Writes the settings beside the picture for those who want to render it again; for the others it would fill the folder |
-| "Save to" and the folder's name, the whole path as a hint | Chooses where renders, pictures and scenes go; remembered |
+| "Save to" and the folder's name, the whole path as a hint | Chooses where renders go; remembered. Screenshots and scenes have folders of their own, so that one of them does not send the next render elsewhere |
 | "About 8 s to render, path traced" | The user lowers size or samples when it is too long, and sees how the picture is made |
 | Render | Starts a render; more clicks make a queue |
 | Queue row: picture (112 x 63), state, size and samples | Tells the renders apart |
 | Progress bar with samples, on the running row only | Shows whether to wait |
-| Open; cancel; up and down | The actions of a done, a running or a waiting render |
+| Open and "Show in folder"; cancel; up and down | The actions of a done, a running or a waiting render |
 | "Samples 64 of 256", or "Paused while a render runs", with path tracing on; left out first in a narrow window | Says how settled the preview is and why it stopped |
 | Menu on right click: "Turn around this block", "Copy coordinates"; "Turning around 12 64 -3" while that is on | To look at one building from all sides |
 | Show whole box, once the camera was moved | The way back when lost |
