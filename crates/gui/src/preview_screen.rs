@@ -412,6 +412,7 @@ impl PreviewScreen {
         if status(
             ui,
             areas.status,
+            scene.camera.eye,
             path.then_some([self.samples, samples]),
             paused,
             moved,
