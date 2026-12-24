@@ -51,7 +51,7 @@ pub struct SwingAsk {
     pub origin: [i64; 2],
     /// The point of the world that stays in the middle.
     pub focus: [f64; 3],
-    /// The click turned clockwise; only a half turn needs to know.
+    /// The yaw goes clockwise; only a half turn needs to know.
     pub clockwise: bool,
     pub size: [u32; 2],
     pub pixels_per_block: f64,
