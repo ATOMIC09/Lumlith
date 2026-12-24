@@ -360,6 +360,11 @@ fn a_render_reads_the_world_it_was_added_with() {
         let state = &row(&rows, id).state;
         assert!(matches!(state, RenderState::Done { .. }), "{state:?}");
     }
+    // A row is done a moment before the queue's thread lets go of the world.
+    let until = Instant::now() + Duration::from_secs(10);
+    while kept.upgrade().is_some() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(kept.upgrade().is_none(), "a finished render lets go");
 }
 
