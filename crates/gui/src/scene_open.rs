@@ -35,7 +35,7 @@ pub enum Source {
 pub enum News {
     /// The world is open: show this scene.
     Open(Box<SceneFile>),
-    /// The scene's world was not found.
+    /// The scene still waits for its world.
     Missing(Box<Waiting>),
 }
 
@@ -136,7 +136,7 @@ impl Scenes {
         }
     }
 
-    /// After a failed opening: keeps the scene whose world was not found.
+    /// After a failed opening: keeps the scene that still waits for its world.
     pub fn keep_missing(&mut self) {
         if let Some(Ok(News::Missing(waiting))) = self.news.as_ref().map(Receiver::try_recv) {
             self.waiting = Some(waiting);
@@ -162,6 +162,8 @@ fn work(
 
 /// The news and the answer of opening `source`.
 fn read(opener: &Opener, held: &mut Held, source: Source) -> (Option<News>, Answer<Arc<World>>) {
+    // A scene that waited goes on waiting when the folder dropped for it will not do.
+    let waited = matches!(source, Source::Folder(..));
     let (waiting, spec) = match source {
         Source::Plain(spec) => return (None, opening::open(opener, held, &spec)),
         Source::Folder(waiting, folder) => (waiting, folder),
@@ -180,7 +182,9 @@ fn read(opener: &Opener, held: &mut Held, source: Source) -> (Option<News>, Answ
     };
     let (name, world) = match opening::open(opener, held, &spec) {
         Ok(opened) => opened,
-        Err(message) => return (None, Err(message)),
+        Err(message) => {
+            return (waited.then_some(News::Missing(waiting)), Err(message));
+        }
     };
     let dim = waiting.scene.dimension;
     let source = world.open.source();
@@ -190,7 +194,7 @@ fn read(opener: &Opener, held: &mut Held, source: Source) -> (Option<News>, Answ
             waiting.file,
             project::dimension_name(dim)
         );
-        return (None, Err(message));
+        return (waited.then_some(News::Missing(waiting)), Err(message));
     }
     let scene = Box::new(waiting.scene);
     (Some(News::Open(scene)), Ok((name, world)))

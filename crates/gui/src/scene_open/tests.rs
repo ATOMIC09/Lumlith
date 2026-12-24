@@ -133,6 +133,30 @@ fn a_world_that_is_not_there_waits_for_its_folder() {
 }
 
 #[test]
+fn a_folder_that_cannot_be_opened_leaves_the_scene_waiting() {
+    let temp = Temp::new("again");
+    let saved = scene("gone");
+    let path = temp.write("g.json", &saved.to_text().unwrap());
+    let mut scenes = scenes();
+    open(&mut scenes, &temp, Source::File(path));
+    scenes.keep_missing();
+    // A folder that is no world.
+    let no_world = temp.0.join("empty");
+    std::fs::create_dir(&no_world).unwrap();
+    let source = scenes.dropped(&no_world);
+    let screen = open(&mut scenes, &temp, source);
+    assert!(matches!(screen, Screen::Failed { .. }));
+    scenes.keep_missing();
+    let source = scenes.dropped(Path::new("synthetic:demo"));
+    assert!(matches!(source, Source::Folder(..)));
+    assert!(matches!(
+        open(&mut scenes, &temp, source),
+        Screen::Opened { .. }
+    ));
+    assert_eq!(*scenes.take_scene().unwrap(), saved);
+}
+
+#[test]
 fn the_folder_must_have_the_dimension_of_the_scene() {
     // The made-up world has every dimension, so a copy of a small real one.
     let Some(data) = std::env::var_os("LUMLITH_DATA") else {
@@ -160,7 +184,9 @@ fn the_folder_must_have_the_dimension_of_the_scene() {
         message(&screen),
         "The scene \"n.json\" is of the nether, which this world does not have."
     );
-    assert!(scenes.take_scene().is_none());
+    // It goes on waiting for a folder that has it.
+    scenes.keep_missing();
+    assert!(matches!(scenes.dropped(Path::new("w")), Source::Folder(..)));
     drop((screen, scenes));
     project::finish_removals();
 }
