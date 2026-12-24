@@ -1,7 +1,8 @@
 //! Snapshot copies of worlds, so the game's own files are never read directly.
 //!
-//! A copy lives as long as its [`Hold`]; then its folder and its lock file are deleted. Copies
-//! that a crash or a hard exit left behind are deleted when the next copy is made.
+//! A copy lives as long as its [`Hold`]; then its folder and its lock file are deleted. A program
+//! that ends without dropping its holds deletes their copies with [`delete_held_before_exit`].
+//! Copies that a crash or a hard exit left behind are deleted when the next copy is made.
 //!
 //! Who may delete: only the one who has locked `<copy>.lock`. On Windows a lock file is opened so
 //! that nobody can delete it while anyone else has it open; elsewhere whoever has locked one looks
@@ -10,7 +11,8 @@
 use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -26,28 +28,91 @@ const MOST_COPIES: u32 = 64;
 /// How long deleting waits for another program to let go of a file.
 const REMOVE_LIMIT: Duration = Duration::from_secs(1);
 
+/// The longest the end of the program waits for [`delete_held_before_exit`].
+const EXIT_LIMIT: Duration = Duration::from_secs(1);
+
 /// One snapshot copy in use: while it lives, the copy is neither replaced nor removed, also by
 /// other runs of the program. Dropping it deletes the copy, on a thread of its own (see
 /// [`finish_removals`]). Only making a copy makes one.
 pub struct Hold {
-    root: PathBuf,
-    copy: String,
-    /// The locked lock file; `None` once handed on.
-    lock: Option<File>,
+    /// Set when the copy is deleted before the process ends; tells its entry in [`HELD`].
+    going: Arc<AtomicBool>,
+}
+
+impl Hold {
+    /// Takes the copy out of the list; `None` when it has been taken already.
+    fn take(&self) -> Option<Held> {
+        let mut list = held_list();
+        let at = list
+            .iter()
+            .position(|h| Arc::ptr_eq(&h.going, &self.going))?;
+        Some(list.swap_remove(at))
+    }
+
+    /// For a reader of the copy whose read failed. When the copy was deleted because the process
+    /// is ending, the thread waits here for that end, so that the failure is neither shown nor
+    /// taken for a part of the world that is not there.
+    pub(crate) fn wait_out_the_end(&self) {
+        while self.going.load(Ordering::SeqCst) {
+            thread::park();
+        }
+    }
 }
 
 impl Drop for Hold {
     fn drop(&mut self) {
-        let Some(lock) = self.lock.take() else {
-            return;
-        };
-        let root = std::mem::take(&mut self.root);
-        let copy = std::mem::take(&mut self.copy);
-        in_background(move || {
-            remove_copy(&root.join(&copy));
-            release(&root, &copy, lock);
-        });
+        if let Some(held) = self.take() {
+            in_background(move || held.delete());
+        }
     }
+}
+
+/// A copy this process holds.
+struct Held {
+    going: Arc<AtomicBool>,
+    root: PathBuf,
+    copy: String,
+    /// The locked lock file.
+    lock: File,
+}
+
+impl Held {
+    fn delete(self) {
+        remove_copy(&self.root.join(&self.copy));
+        release(&self.root, &self.copy, self.lock);
+    }
+}
+
+/// The copies this process holds. Never locked while a file is touched.
+static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+
+fn held_list() -> MutexGuard<'static, Vec<Held>> {
+    HELD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Deletes the copies this process still holds, although they are in use, and waits at most a
+/// second for that and for the deletions already under way. **Only for the moment before the
+/// process ends:** a thread that then reads such a copy and finds it gone is stopped for good.
+/// What is not done in time is left for the next copy that is made.
+pub fn delete_held_before_exit() {
+    delete_held(EXIT_LIMIT, |_| true);
+}
+
+/// [`delete_held_before_exit`] with the wait and the snapshot folders as parameters.
+fn delete_held(limit: Duration, root: impl Fn(&Path) -> bool) {
+    let start = Instant::now();
+    let taken: Vec<Held> = held_list().extract_if(.., |h| root(&h.root)).collect();
+    // All are marked before anything is deleted.
+    for held in &taken {
+        held.going.store(true, Ordering::SeqCst);
+    }
+    for held in taken {
+        in_background(move || held.delete());
+    }
+    let count = REMOVING.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let _ = REMOVING
+        .1
+        .wait_timeout_while(count, limit.saturating_sub(start.elapsed()), |n| *n > 0);
 }
 
 /// How many deletions are under way, and the signal that one has ended.
@@ -262,7 +327,7 @@ fn release(root: &Path, copy: &str, lock: File) {
 }
 
 /// Deletes the copies in `root` that nobody holds: what a crash or a hard exit left behind.
-/// Only folders with their lock file beside them are looked at. Best effort.
+/// Only folders with their lock file beside them are looked at, and lock files. Best effort.
 fn sweep(root: &Path) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
@@ -282,14 +347,15 @@ fn sweep(root: &Path) {
         if !entry.metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
             continue;
         }
-        let folders = [root.join(copy), root.join(format!("{copy}.tmp"))];
-        if !folders.iter().any(|f| is_there(f)) {
-            continue;
-        }
         let Ok(Some(held)) = lock(&entry.path(), false) else {
             continue;
         };
-        folders.iter().for_each(|f| remove_copy(f));
+        remove_copy(&root.join(copy));
+        remove_copy(&root.join(format!("{copy}.tmp")));
+        // Also deletes a lock file that stands alone. A run about to make this copy creates no
+        // folder before it has the lock: either it has it, and we do not get here, or it finds
+        // the lock held and takes the next name, or the file stays or is made anew, see
+        // `release`.
         release(root, copy, held);
     }
 }
@@ -514,12 +580,15 @@ fn snapshot_with(
         release(&root_real, &copy, held);
         return Err(e);
     }
-    // Made before the sweep starts; its own lock keeps the sweep away from it.
-    let hold = Hold {
+    // Its lock keeps the sweep away from it.
+    let going = Arc::new(AtomicBool::new(false));
+    held_list().push(Held {
+        going: Arc::clone(&going),
         root: root_real.clone(),
         copy,
-        lock: Some(held),
-    };
+        lock: held,
+    });
+    let hold = Hold { going };
     in_background(move || sweep(&root_real));
     Ok((dest, hold))
 }
@@ -549,10 +618,10 @@ mod tests {
 
     /// A copy that is left behind without a holder, as by a crash.
     fn snapshot_world(world: &Path, root: &Path) -> Result<PathBuf, WorldError> {
-        let (dir, mut hold) = snapshot_held(world, root)?;
+        let (dir, hold) = snapshot_held(world, root)?;
         // The sweep first: once let go, the copy would be a leftover to it.
         finish_removals();
-        hold.lock = None;
+        drop(hold.take());
         Ok(dir)
     }
 
@@ -905,6 +974,79 @@ mod tests {
         assert_eq!(names(&root.join("inner")), ["db"]);
         assert_eq!(tree(&outside), before);
         assert_eq!(tree(&world).len(), 7);
+    }
+
+    /// [`delete_held_before_exit`] for the copies under `root` only, as other tests hold theirs.
+    fn delete_held_in(root: &Path, limit: Duration) {
+        let root = root.canonicalize().unwrap();
+        delete_held(limit, |r| r == root);
+    }
+
+    #[test]
+    fn held_copies_go_before_the_end() {
+        let tmp = Temp::new("snap-exit");
+        let world = tmp.0.join("worlds").join("abc");
+        fake_world(&world);
+        let root = tmp.0.join("snaps");
+        let (copy, hold) = snapshot_held(&world, &root).unwrap();
+        let (second, also) = snapshot_held(&world, &root).unwrap();
+        // Held as another run of the program holds it: not in this one's list.
+        fs::create_dir_all(root.join("theirs").join("db")).unwrap();
+        fs::write(root.join("theirs").join("level.dat"), b"x").unwrap();
+        let theirs = lock(&root.join("theirs.lock"), true).unwrap().unwrap();
+        delete_held_in(&root, EXIT_LIMIT);
+        assert!(!copy.exists() && !second.exists());
+        assert_eq!(names(&root), ["theirs", "theirs.lock"]);
+        // The holds are dropped late, after copies of the same names were made.
+        let (again, new) = snapshot_held(&world, &root).unwrap();
+        assert_eq!(again, copy);
+        drop((hold, also));
+        finish_removals();
+        assert_eq!(tree(&again).len(), 4);
+        drop((new, theirs));
+        finish_removals();
+        assert_eq!(tree(&world).len(), 7);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_held_file_does_not_hold_up_the_end() {
+        let tmp = Temp::new("snap-exit-held");
+        let world = tmp.0.join("worlds").join("abc");
+        fake_world(&world);
+        let root = tmp.0.join("snaps");
+        let (copy, kept) = snapshot_held(&world, &root).unwrap();
+        finish_removals();
+        let file = hold(&copy.join("db/000001.ldb"));
+        let limit = Duration::from_millis(200);
+        let start = Instant::now();
+        delete_held_in(&root, limit);
+        let took = start.elapsed();
+        assert!(took >= limit && took < REMOVE_LIMIT, "{took:?}");
+        assert!(copy.join("db/000001.ldb").exists());
+        drop(file);
+        drop(kept);
+        finish_removals();
+    }
+
+    #[test]
+    fn a_lone_lock_file_goes_unless_held() {
+        let tmp = Temp::new("snap-lone");
+        let world = tmp.0.join("worlds").join("abc");
+        fake_world(&world);
+        let root = tmp.0.join("snaps");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("lone.lock"), b"").unwrap();
+        fs::write(root.join("theirs.lock"), b"theirs").unwrap();
+        let held = lock(&root.join("held.lock"), true).unwrap().unwrap();
+        let (_, hold) = snapshot_held(&world, &root).unwrap();
+        finish_removals();
+        assert_eq!(
+            names(&root),
+            ["abc", "abc.lock", "held.lock", "theirs.lock"]
+        );
+        drop((hold, held));
+        finish_removals();
     }
 
     #[test]

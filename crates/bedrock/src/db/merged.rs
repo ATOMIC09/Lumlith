@@ -252,7 +252,12 @@ impl Db {
                     .tables
                     .get(file as usize)
                     .ok_or_else(|| WorldError::Corrupt("entry names an unknown table".into()))?;
-                block = self.blocks.get(file, path, handle)?;
+                block = self.blocks.get(file, path, handle).inspect_err(|_| {
+                    // The only read of a snapshot copy after it is opened.
+                    if let Some(hold) = &self.hold {
+                        hold.wait_out_the_end();
+                    }
+                })?;
                 block.record(n)?
             }
             Location::Log { file, op } => {

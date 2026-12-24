@@ -8,8 +8,8 @@ use bedrock::chest_halves::{ChunkEntities, ViewSource};
 pub use bedrock::discover::{WorldEntry, open_in_game};
 use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
 use bedrock::packs::{PackStack, default_packs_dir};
-pub use bedrock::snapshot::finish_removals;
 use bedrock::snapshot::{Marks, default_snapshot_dir, marks, snapshot_held};
+pub use bedrock::snapshot::{delete_held_before_exit, finish_removals};
 use bedrock::tints::BiomeTints;
 use world::{Dimension, SyntheticWorld, WorldError, WorldSource};
 

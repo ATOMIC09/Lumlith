@@ -642,6 +642,8 @@ impl eframe::App for App {
             return;
         }
         self.write_what_is_kept();
+        // The world on screen is never dropped, so its copy is deleted here.
+        project::delete_held_before_exit();
         crate::end(self.lasting.scripted, &self.outcome);
     }
 
