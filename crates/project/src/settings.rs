@@ -1,0 +1,166 @@
+//! What the program remembers from one start to the next, in a small JSON file.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+use serde::{Deserialize, Serialize};
+
+/// The version of the file's layout.
+const VERSION: u32 = 1;
+
+/// The remembered choices; one that was never made is `None`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Settings {
+    /// The folder renders, pictures and scenes are saved in.
+    pub folder: Option<PathBuf>,
+    /// Whether a render writes its scene file too.
+    pub scene_file: Option<bool>,
+}
+
+/// The file as it is written; fields it does not know are passed over.
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    lumlith_settings: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scene_file: Option<bool>,
+}
+
+impl Settings {
+    /// The settings in `file`; the defaults for a missing, unreadable or newer one.
+    pub fn load(file: &Path) -> Settings {
+        let stored = fs::read(file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Stored>(&bytes).ok())
+            .filter(|stored| stored.lumlith_settings == VERSION);
+        stored.map_or_else(Settings::default, |stored| Settings {
+            folder: stored.folder.filter(|f| !f.as_os_str().is_empty()),
+            scene_file: stored.scene_file,
+        })
+    }
+
+    /// Writes the settings to `file` through a temporary file, making its folder.
+    pub fn save(&self, file: &Path) -> io::Result<()> {
+        let stored = Stored {
+            lumlith_settings: VERSION,
+            // A path that is no text cannot be written; it is then not remembered.
+            folder: self.folder.clone().filter(|f| f.to_str().is_some()),
+            scene_file: self.scene_file,
+        };
+        let text = serde_json::to_vec_pretty(&stored)?;
+        if let Some(folder) = file.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let mut part = OsString::from(file);
+        part.push(format!(".{}.part", std::process::id()));
+        let written = fs::write(&part, text).and_then(|()| fs::rename(&part, file));
+        if written.is_err() {
+            // Best effort; the write's error is the one to tell.
+            let _ = fs::remove_file(&part);
+        }
+        written
+    }
+}
+
+/// Where the user's settings file is, or `None` when the needed variable is not set.
+pub fn settings_path() -> Option<PathBuf> {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    let folder = if cfg!(windows) {
+        PathBuf::from(var("LOCALAPPDATA")?).join("Lumlith")
+    } else if cfg!(target_os = "macos") {
+        PathBuf::from(var("HOME")?)
+            .join("Library")
+            .join("Application Support")
+            .join("Lumlith")
+    } else {
+        match var("XDG_CONFIG_HOME") {
+            Some(config) => PathBuf::from(config).join("lumlith"),
+            None => PathBuf::from(var("HOME")?).join(".config").join("lumlith"),
+        }
+    };
+    Some(folder.join("settings.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A temporary folder, removed when dropped.
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new(tag: &str) -> Temp {
+            let name = format!("lumlith-settings-{tag}-{}", std::process::id());
+            let dir = std::env::temp_dir().join(name);
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Temp(dir)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn written_and_read_again() {
+        let temp = Temp::new("round");
+        let file = temp.0.join("new").join("settings.json");
+        for settings in [
+            Settings {
+                folder: Some(temp.0.join("renders")),
+                scene_file: Some(true),
+            },
+            // The second write replaces the first.
+            Settings {
+                folder: None,
+                scene_file: Some(false),
+            },
+            Settings::default(),
+        ] {
+            settings.save(&file).unwrap();
+            assert_eq!(Settings::load(&file), settings);
+        }
+        let left = fs::read_dir(file.parent().unwrap()).unwrap().count();
+        assert_eq!(left, 1, "no temporary file stays");
+        assert!(
+            fs::read_to_string(&file)
+                .unwrap()
+                .contains("\"lumlith_settings\": 1")
+        );
+    }
+
+    #[test]
+    fn defaults_for_what_cannot_be_used() {
+        let temp = Temp::new("broken");
+        let file = temp.0.join("settings.json");
+        assert_eq!(Settings::load(&file), Settings::default());
+        for text in [
+            "",
+            "{",
+            "[]",
+            r#"{"scene_file": true}"#,
+            r#"{"lumlith_settings": 2, "scene_file": true}"#,
+            r#"{"lumlith_settings": 1, "scene_file": "yes"}"#,
+        ] {
+            fs::write(&file, text).unwrap();
+            assert_eq!(Settings::load(&file), Settings::default(), "{text}");
+        }
+        let text = r#"{"lumlith_settings": 1, "scene_file": true, "colour": 3}"#;
+        fs::write(&file, text).unwrap();
+        assert_eq!(Settings::load(&file).scene_file, Some(true));
+    }
+
+    #[test]
+    fn the_users_file_is_in_a_folder_of_its_own() {
+        // No path is printed: it holds the user's name.
+        let ends = settings_path().is_none_or(|p| {
+            p.ends_with("Lumlith/settings.json") || p.ends_with("lumlith/settings.json")
+        });
+        assert!(ends);
+    }
+}

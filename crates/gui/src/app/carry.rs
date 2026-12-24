@@ -189,7 +189,7 @@ impl App {
 
         let begin = Begin {
             folders: self.lasting.folders.clone(),
-            scenes_dir: self.scenes_dir.clone(),
+            saving: std::mem::take(&mut self.saving),
             items: std::mem::take(&mut self.items),
             world: None,
             fonts: self.lasting.fonts.clone(),

@@ -7,14 +7,17 @@ use project::Folders;
 
 /// The text of `--help`.
 pub const USAGE: &str = "\
-usage: lumlith-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--packs-dir <dir>] [--cache-dir <dir>] [--scenes-dir <dir>] [--adapter <text>] [--script <file>]
+usage: lumlith-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--packs-dir <dir>] [--cache-dir <dir>] [--scenes-dir <dir>] [--settings <file>] [--adapter <text>] [--script <file>]
 
   <world>               a world to open at once: a world folder or its name
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
   --packs-dir <dir>     the game's resource packs folder (default: the game's own folder)
   --cache-dir <dir>     where map caches are kept (default: a cache folder)
-  --scenes-dir <dir>    where scenes are saved (default: Lumlith in the documents folder)
+  --scenes-dir <dir>    where files are saved, for this run (default: the folder last chosen,
+                        else Lumlith in the documents folder)
+  --settings <file>     where the choices are remembered (default: a file in the app data
+                        folder, which a script run neither reads nor writes)
   --adapter <text>      the GPU whose name contains the text (default: the best real GPU)
   --script <file>       drives the window, one step per line, and ends:
                         size <w> <h>, wait, move <x> <y>, click <x> <y>, scroll <points>,
@@ -22,6 +25,7 @@ usage: lumlith-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--pack
                         key <name>, type <text>, shot <file.png>, hover <path>, unhover,
                         drop <path>, focus, expect <text>, mark <label>, visible,
                         hold <key>|Shift <frames>, samples <n> (of the preview);
+                        pick <folder>|cancel (answers the next question for a folder);
                         several paths are split by |; # starts a comment";
 
 /// What the command line asks for.
@@ -40,6 +44,8 @@ pub struct Options {
     pub folders: Folders,
     /// Where scenes are saved; `None` for the default folder.
     pub scenes_dir: Option<PathBuf>,
+    /// The settings file to use instead of the user's own.
+    pub settings: Option<PathBuf>,
     /// Part of the name of the GPU to use.
     pub adapter: Option<String>,
     /// The script to run.
@@ -64,6 +70,7 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
             "--packs-dir" => options.folders.packs_dir = Some(value()?.into()),
             "--cache-dir" => options.folders.cache_dir = Some(value()?.into()),
             "--scenes-dir" => options.scenes_dir = Some(value()?.into()),
+            "--settings" => options.settings = Some(value()?.into()),
             "--adapter" => options.adapter = Some(value()?.to_string_lossy().into_owned()),
             "--script" => options.script = Some(value()?.into()),
             _ if name.starts_with('-') => return Err(format!("unknown option '{name}'")),
@@ -95,6 +102,8 @@ mod tests {
             "c",
             "--scenes-dir",
             "n",
+            "--settings",
+            "t",
             "--adapter",
             "intel",
             "--script",
@@ -107,6 +116,7 @@ mod tests {
         assert_eq!(o.folders.packs_dir, Some(PathBuf::from("p")));
         assert_eq!(o.folders.cache_dir, Some(PathBuf::from("c")));
         assert_eq!(o.scenes_dir, Some(PathBuf::from("n")));
+        assert_eq!(o.settings, Some(PathBuf::from("t")));
         assert_eq!(o.adapter.as_deref(), Some("intel"));
         assert_eq!(o.script, Some(PathBuf::from("f.txt")));
     }

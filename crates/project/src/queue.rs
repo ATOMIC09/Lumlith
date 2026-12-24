@@ -49,6 +49,8 @@ pub struct RenderOrder {
     pub folder: PathBuf,
     /// The files' name without an extension.
     pub stem: String,
+    /// Whether the scene file is written beside the PNG.
+    pub scene_file: bool,
     /// A picture to show until there is a result.
     pub picture: Option<Arc<Picture>>,
     /// The opened world the render reads, as it was then; `None` opens the scene's world when
@@ -74,7 +76,7 @@ pub enum RenderState {
     Writing,
     /// The files are written.
     Done {
-        /// The PNG; the scene file beside it has the same stem.
+        /// The PNG; a scene file written beside it has the same stem.
         png: PathBuf,
         /// Seconds the whole job took.
         seconds: f64,

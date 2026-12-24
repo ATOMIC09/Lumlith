@@ -19,6 +19,15 @@ fn every_step() {
 }
 
 #[test]
+fn pick_steps() {
+    let text = "pick out/a b\npick cancel";
+    let steps: Vec<Step> = parse(text).unwrap().into_iter().map(|s| s.1).collect();
+    let folder = Step::Pick(Some(PathBuf::from("out/a b")));
+    assert_eq!(steps, [folder, Step::Pick(None)]);
+    assert!(parse("pick").is_err());
+}
+
+#[test]
 fn a_right_click() {
     let steps = parse("rclick 3 4").unwrap();
     assert_eq!(steps, [(1, Step::RightClick(pos2(3.0, 4.0)))]);

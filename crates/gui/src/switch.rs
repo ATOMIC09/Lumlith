@@ -1,6 +1,6 @@
 //! A switch: a row with a label on the left and, at its right end, a track whose knob lies to
-//! the right when on. And the settings that have one: shading, path tracing, remove noise and
-//! clouds.
+//! the right when on. And the settings that have one: shading, path tracing, remove noise, the
+//! scene file and clouds.
 
 use eframe::egui::{self, Align, CursorIcon, Rect, Sense, pos2, vec2};
 
@@ -20,6 +20,8 @@ pub const PATH_TRACING: &str = "Path tracing";
 pub const PATH_PREVIEW: &str = "Path traced preview";
 /// What the remove noise switch says.
 const REMOVE_NOISE: &str = "Remove noise";
+/// What the switch for the scene file says.
+const SCENE_FILE: &str = "Save scene file too";
 /// What the clouds switch says.
 const CLOUDS: &str = "Clouds";
 /// Said over the clouds switch while the camera is too high to see them.
@@ -138,6 +140,16 @@ pub fn clean_row(ui: &mut egui::Ui, row: Rect, keep: &mut bool, drawn: &mut Vec<
     let mut on = !*keep;
     self::ui(ui, row, REMOVE_NOISE, &mut on, Region::Side, drawn);
     *keep = !on;
+}
+
+/// The switch for a render's scene file in `row`; returns whether it was turned.
+pub fn scene_file_row(
+    ui: &mut egui::Ui,
+    row: Rect,
+    on: &mut bool,
+    drawn: &mut Vec<String>,
+) -> bool {
+    self::ui(ui, row, SCENE_FILE, on, Region::Side, drawn)
 }
 
 /// The clouds switch of the box in `row`, `off` being its opposite; greyed when the camera is

@@ -18,6 +18,8 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 jiff = "1.1.1"
 map = { path = "../map" }
 project = { path = "../project" }
+# The system's window for choosing a folder; on Linux through the portal, without GTK.
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"] }
 world = { path = "../world" }
 
 [build-dependencies]

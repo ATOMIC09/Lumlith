@@ -5,6 +5,7 @@
 
 mod app;
 mod areas;
+mod ask_path;
 mod block_name;
 mod box_settings;
 mod box_view;
@@ -15,6 +16,7 @@ mod column;
 mod dates;
 mod fly;
 mod focus;
+mod folder_field;
 mod fonts;
 mod icon;
 mod iso_pick;
@@ -50,6 +52,7 @@ mod renders;
 mod res;
 mod save;
 mod save_picture;
+mod saving;
 mod scan;
 mod script;
 mod shelf;
@@ -130,9 +133,21 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
     // How a script run ended; stays `None` if the window closes before the end.
     let outcome: Arc<Mutex<Option<Result<(), String>>>> = Arc::default();
 
+    // A script neither reads nor writes the user's own settings.
+    let settings = options
+        .settings
+        .clone()
+        .or_else(|| project::settings_path().filter(|_| !scripted));
+    let saving = saving::Saving::new(
+        options.scenes_dir.clone(),
+        project::scenes_dir(),
+        settings,
+        scripted,
+    );
+
     let begin = app::Begin {
         folders: options.folders.clone(),
-        scenes_dir: options.scenes_dir.clone().or_else(project::scenes_dir),
+        saving,
         items,
         world: options.world.clone(),
         fonts,

@@ -15,10 +15,8 @@ const MOST_PIXELS: u64 = 11_184_810;
 const MOST_SAMPLES: u64 = 65536;
 /// Width of a field.
 const FIELD: f32 = 72.0;
-/// Height of a field.
-const HEIGHT: f32 = 34.0;
 /// From the left edge to the fields, past the labels.
-const LABEL: f32 = 80.0;
+pub const LABEL: f32 = 80.0;
 
 /// Which number a field holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,20 +74,21 @@ impl OutputFields {
         }
     }
 
-    /// The two rows from `top` down, for the picture's `size` and `samples`; returns their lower
-    /// edge.
+    /// The two rows from `top` down, with fields `high` and `gap` between the rows, for the
+    /// picture's `size` and `samples`; returns their lower edge.
     #[allow(clippy::too_many_arguments)]
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
         [left, top]: [f32; 2],
+        [high, gap]: [f32; 2],
         settings: &mut BoxSettings,
         size: [u32; 2],
         samples: u32,
         drawn: &mut Vec<String>,
     ) -> f32 {
-        let second = top + HEIGHT + 8.0;
-        let field = |x, y| Rect::from_min_size(pos2(x, y), vec2(FIELD, HEIGHT));
+        let second = top + high + gap;
+        let field = |x, y| Rect::from_min_size(pos2(x, y), vec2(FIELD, high));
         let width = field(left + LABEL, top);
         let height = field(width.right() + 24.0, top);
         let count = field(left + LABEL, second);

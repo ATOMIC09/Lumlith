@@ -28,10 +28,6 @@ use crate::time_strip;
 use crate::view_keys;
 use crate::{pixels, theme};
 
-/// The side column's height under which its rows are closer, so that the button still shows.
-const LOW: f32 = 480.0;
-/// The height of a row there.
-const LOW_ROW: f32 = 28.0;
 /// The most samples the preview itself goes to.
 const MOST_SAMPLES: u32 = 1024;
 /// Seconds after a drag movement in which the camera or the time still counts as moving.
@@ -329,13 +325,13 @@ impl PreviewScreen {
 
         // What the preview and the render both have, then the preview's own switch, then the
         // render. A low window has the rows closer.
-        let low = areas.side.height() < LOW;
-        let high = if low { LOW_ROW } else { switch::HEIGHT };
+        let space = preview_column::spacing(areas.side.height());
+        let high = space.row;
         let width = areas.side.width() - 2.0 * theme::SIDE_PADDING;
         let mut row = Rect::from_min_size(
             pos2(
                 areas.side.left() + theme::SIDE_PADDING,
-                (strip.bottom + 12.0).round(),
+                (strip.bottom + space.above).round(),
             ),
             vec2(width, high),
         );
@@ -369,7 +365,7 @@ impl PreviewScreen {
         let path = switch::path_row(ui, row, switch::PATH_PREVIEW, drawn);
 
         // The line between the preview's part and the render's.
-        let gap = if low { 16.0 } else { 24.0 };
+        let gap = space.line_gap;
         let thick = pixels::width(ppp, 1.0);
         let line = Rect::from_min_size(
             pos2(
@@ -384,9 +380,10 @@ impl PreviewScreen {
             ui,
             areas.side,
             row.bottom() + gap,
-            high,
+            space,
             &mut self.fields,
             settings,
+            aside.saving,
             &scene,
             self.rate,
             drawn,

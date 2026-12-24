@@ -65,7 +65,8 @@ impl Renders {
         self.queue.busy() || self.queue.rows().iter().any(|row| unfinished(&row.state))
     }
 
-    /// Adds the view `scene` of `world`, named `world_name`, to be written into `folder`; the
+    /// Adds the view `scene` of `world`, named `world_name`, to be written into `folder`, with
+    /// its scene file if `scene_file` says so; the
     /// render reads the world as it is held now, whatever happens to it meanwhile. Returns the queue, to give the row its picture later.
     pub fn add(
         &self,
@@ -73,6 +74,7 @@ impl Renders {
         world_name: &str,
         folder: &Path,
         world: Arc<OpenWorld>,
+        scene_file: bool,
     ) -> (RenderId, Arc<RenderQueue>) {
         let name = scene_file_name(world_name, &file_time_now());
         let stem = name.strip_suffix(".json").unwrap_or(&name).to_string();
@@ -81,6 +83,7 @@ impl Renders {
             name: world_name.to_string(),
             folder: folder.to_path_buf(),
             stem,
+            scene_file,
             picture: None,
             world: Some(world),
         });

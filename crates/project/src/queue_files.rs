@@ -28,15 +28,18 @@ impl Parts {
         }
     }
 
-    /// Gives the written PNG and then the scene file their names, `<stem>.png` and `<stem>.json`,
-    /// with a number behind the stem when either is taken; returns the PNG's path.
+    /// Gives the written PNG and then the scene file, if one is wanted, their names,
+    /// `<stem>.png` and `<stem>.json`, with a number behind the stem when either is taken, also
+    /// without a scene file; returns the PNG's path.
     pub(crate) fn place(
         &self,
         folder: &Path,
         stem: &str,
-        scene: &SceneFile,
+        scene: Option<&SceneFile>,
     ) -> Result<PathBuf, Error> {
-        scene.save(&self.json)?;
+        if let Some(scene) = scene {
+            scene.save(&self.json)?;
+        }
         let failed = |e: io::Error| {
             Error::Other(format!(
                 "cannot write into the folder {}: {e}; choose another folder",
@@ -57,7 +60,9 @@ impl Parts {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
                 moved => moved.map_err(failed)?,
             }
-            if let Err(e) = move_new(&self.json, &json) {
+            if scene.is_some()
+                && let Err(e) = move_new(&self.json, &json)
+            {
                 // Both or neither.
                 fs::rename(&png, &self.png).map_err(failed)?;
                 if e.kind() == ErrorKind::AlreadyExists {
@@ -151,7 +156,46 @@ pub(crate) fn thumbnail(width: u32, height: u32, rgb: &[u8]) -> Picture {
 
 #[cfg(test)]
 mod tests {
-    use super::thumbnail;
+    use std::fs;
+
+    use world::Dimension;
+
+    use super::{Parts, thumbnail};
+    use crate::{SceneBox, SceneFile};
+
+    #[test]
+    fn a_scene_file_only_when_asked_and_both_endings_take_a_name() {
+        let name = format!("lumlith-parts-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let bounds = SceneBox {
+            min: [0; 3],
+            max: [16; 3],
+        };
+        let scene = SceneFile::for_box("w".to_string(), Dimension::Overworld, bounds);
+        let place = |tag, scene: Option<&SceneFile>| {
+            let parts = Parts::new(&dir, "w", tag);
+            fs::write(&parts.png, "png").unwrap();
+            let png = parts.place(&dir, "w", scene).unwrap();
+            png.file_name().unwrap().to_string_lossy().into_owned()
+        };
+        let there = |name: &str| dir.join(name).exists();
+        assert_eq!(place(0, None), "w.png");
+        assert!(!there("w.json"));
+        assert_eq!(place(1, Some(&scene)), "w 2.png");
+        assert!(there("w 2.json"));
+        // A scene file alone takes its name, with and without a new one.
+        fs::write(dir.join("w 3.json"), "x").unwrap();
+        assert_eq!(place(2, None), "w 4.png");
+        fs::write(dir.join("w 5.json"), "x").unwrap();
+        assert_eq!(place(3, Some(&scene)), "w 6.png");
+        assert!(there("w 6.json") && !there("w 4.json"));
+        // No temporary file stays.
+        let parts = |e: fs::DirEntry| e.path().extension().is_some_and(|x| x == "part");
+        assert!(!fs::read_dir(&dir).unwrap().any(|e| parts(e.unwrap())));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_thumbnail_fits_and_averages_linear_light() {

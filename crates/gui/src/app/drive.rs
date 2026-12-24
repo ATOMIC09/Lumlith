@@ -69,6 +69,9 @@ impl App {
         // A script waits for the queue too.
         let changing = changing || self.renders.unfinished();
         let ended = script.advance(ctx, changing, &self.drawn, map.as_deref());
+        if let Some(answer) = script.take_pick() {
+            self.saving.answer_next(answer);
+        }
         if let Some(on) = script.take_path_tracing() {
             switch::set_path_tracing(ctx, on);
         }

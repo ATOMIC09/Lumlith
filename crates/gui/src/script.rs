@@ -192,6 +192,8 @@ pub enum Step {
     Unhover,
     /// Drops folders on the window.
     Drop(Vec<PathBuf>),
+    /// Answers the next question for a folder; `None` cancels it.
+    Pick(Option<PathBuf>),
     /// Gives the window the focus back.
     Focus,
     /// Asks the window to close, as its close button does.
@@ -305,6 +307,8 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "hover" => paths(rest).map(Step::Hover),
         "unhover" if rest.is_empty() => Some(Step::Unhover),
         "drop" => paths(rest).map(Step::Drop),
+        "pick" if rest == "cancel" => Some(Step::Pick(None)),
+        "pick" if !rest.is_empty() => Some(Step::Pick(Some(PathBuf::from(rest)))),
         "focus" if rest.is_empty() => Some(Step::Focus),
         "close" if rest.is_empty() => Some(Step::Close),
         "visible" if rest.is_empty() => Some(Step::Visible),
@@ -555,6 +559,7 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         | Step::Sleep(_)
         | Step::Fault(_)
         | Step::Close
+        | Step::Pick(_)
         // Needs the place of the press, which the runner holds.
         | Step::Release
         | Step::Visible => VecDeque::new(),
@@ -575,6 +580,8 @@ pub struct Script {
     samples: Option<u32>,
     /// What a step asks the path tracing switch to be.
     path_tracing: Option<bool>,
+    /// What a step answers the next question for a folder with.
+    pick: Option<Option<PathBuf>>,
     /// The isometric view's sun turn, once a step has set it.
     sun_turn: Option<u16>,
     /// The pixels per point of the run.
@@ -622,6 +629,7 @@ impl Script {
             calm: 0,
             samples: None,
             path_tracing: None,
+            pick: None,
             sun_turn: None,
             scale: 1.0,
             shown: 0,
@@ -644,6 +652,11 @@ impl Script {
     /// The value of the path tracing switch a step has asked for since the last call.
     pub fn take_path_tracing(&mut self) -> Option<bool> {
         self.path_tracing.take()
+    }
+
+    /// The answer a step has set for the next question for a folder, taken once.
+    pub fn take_pick(&mut self) -> Option<Option<PathBuf>> {
+        self.pick.take()
     }
 
     /// Makes ready to go on in a new window; the step in hand starts again.
@@ -863,6 +876,10 @@ impl Script {
             }
             Step::Samples(n) => {
                 self.samples = Some(*n);
+                Ok(true)
+            }
+            Step::Pick(answer) => {
+                self.pick = Some(answer.clone());
                 Ok(true)
             }
             Step::PathTrace(on) => {

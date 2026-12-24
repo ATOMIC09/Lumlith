@@ -93,7 +93,8 @@ pub(super) fn render(
     }
     let image = &result.image;
     let picture = thumbnail(image.width, image.height, &image.rgb);
-    let png = parts.place(&order.folder, &order.stem, scene)?;
+    let file = order.scene_file.then_some(scene);
+    let png = parts.place(&order.folder, &order.stem, file)?;
     Ok(Some(Written {
         png,
         picture,

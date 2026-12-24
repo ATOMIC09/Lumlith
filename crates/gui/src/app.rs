@@ -33,6 +33,7 @@ use crate::preview_worker::PreviewWorker;
 use crate::queue_host::Host;
 use crate::renders::Renders;
 use crate::save_picture;
+use crate::saving::Saving;
 use crate::scan::{Found, Item, Scanner};
 use crate::script::Script;
 use crate::theme;
@@ -45,8 +46,8 @@ pub type Outcome = Arc<Mutex<Option<Result<(), String>>>>;
 pub struct Begin {
     /// Where worlds are.
     pub folders: Folders,
-    /// Where scenes are saved.
-    pub scenes_dir: Option<PathBuf>,
+    /// Where files are saved, and whether a render writes its scene file.
+    pub saving: Saving,
     /// The worlds read before the window opened.
     pub items: Vec<Item>,
     /// A world to open at once.
@@ -89,7 +90,7 @@ const IN_USE: Duration = Duration::from_secs(1);
 pub struct App {
     render: RenderState,
     gpu: gpu::Gpu,
-    scenes_dir: Option<PathBuf>,
+    saving: Saving,
     /// How the worlds closed in this run were left.
     kept: HashMap<PathBuf, Kept>,
     items: Vec<Item>,
@@ -203,7 +204,7 @@ impl App {
         let mut app = App {
             render,
             gpu,
-            scenes_dir: begin.scenes_dir,
+            saving: begin.saving,
             kept: HashMap::new(),
             items: begin.items,
             pictures: Pictures::default(),
@@ -335,7 +336,6 @@ impl App {
             self.map = Some(MapScreen::new(
                 Arc::clone(world),
                 name.clone(),
-                self.scenes_dir.clone(),
                 self.kept.remove(&world.key),
                 Arc::clone(&self.packs),
                 self.gpu.clone(),
@@ -483,6 +483,7 @@ impl App {
                     screen.bar,
                     &self.packs,
                     &mut self.renders,
+                    &mut self.saving,
                     &mut self.drawn,
                 )
             });
@@ -686,7 +687,7 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let begun = Instant::now();
         let ctx = ui.ctx().clone();
         // Nothing more is done with a lost device; the window closes.
@@ -703,6 +704,7 @@ impl eframe::App for App {
             }
         }
         self.time_frame();
+        self.saving.poll();
         self.take_over(&ctx);
         let world = match &self.screen {
             Screen::Opened { world, .. } => Some(&world.open),
@@ -716,6 +718,7 @@ impl eframe::App for App {
             || self.pictures.pending() > 0
             || self.scanner.busy()
             || self.screen.is_opening();
+        self.saving.open(frame, &ctx);
         self.menu(&ctx);
         // Whatever took the preview off the screen, or the pointer's button up.
         look_hold::sweep(&ctx);

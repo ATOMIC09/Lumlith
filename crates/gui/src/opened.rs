@@ -170,7 +170,7 @@ fn arrow(painter: &egui::Painter, at: Pos2) {
 }
 
 /// One line of semibold text, cut with `…` at `width`.
-fn one_line(
+pub fn one_line(
     painter: &egui::Painter,
     text: &str,
     size: f32,

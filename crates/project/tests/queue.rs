@@ -159,6 +159,7 @@ impl Setup {
             name: stem.to_string(),
             folder: folder.to_path_buf(),
             stem: stem.to_string(),
+            scene_file: true,
             picture: None,
             world: None,
         })
@@ -343,6 +344,7 @@ fn a_render_reads_the_world_it_was_added_with() {
         name: stem.to_string(),
         folder: dir.0.clone(),
         stem: stem.to_string(),
+        scene_file: true,
         picture: None,
         world: Some(Arc::clone(&held)),
     };

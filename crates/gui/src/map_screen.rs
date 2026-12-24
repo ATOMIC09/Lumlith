@@ -27,6 +27,7 @@ use crate::render_box::{BlockRect, Boxes, RenderBox};
 use crate::renders::Renders;
 use crate::save::Saved;
 use crate::save_picture::{SavedPicture, Saves};
+use crate::saving::Saving;
 use crate::shelf::{self, Shelf, Tops};
 use crate::slide::Slide;
 use crate::theme;
@@ -145,7 +146,6 @@ impl MapScreen {
     pub fn new(
         world: Arc<World>,
         name: String,
-        scenes_dir: Option<PathBuf>,
         kept: Option<Kept>,
         packs: SharedPacks,
         gpu: gpu::Gpu,
@@ -169,7 +169,7 @@ impl MapScreen {
         let mut screen = MapScreen {
             world,
             name,
-            scenes_dir,
+            scenes_dir: None,
             saved: None,
             saved_picture: None,
             saves: Saves::default(),
@@ -347,6 +347,7 @@ impl MapScreen {
 
     /// Moves and draws the map with its column and status bar in `below`, under the top bar
     /// `bar`; true while something is still changing.
+    #[allow(clippy::too_many_arguments)]
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -354,8 +355,10 @@ impl MapScreen {
         bar: Rect,
         packs: &SharedPacks,
         renders: &mut Renders,
+        saving: &mut Saving,
         drawn: &mut Vec<String>,
     ) -> bool {
+        self.scenes_dir = saving.folder().map(Path::to_path_buf);
         let ctx = ui.ctx().clone();
         let ppp = ctx.pixels_per_point();
         self.of.light = light::current(&ctx);
@@ -419,7 +422,7 @@ impl MapScreen {
             let of = (self.of.dim, bounds);
             let aside = Aside {
                 name: &self.name,
-                folder: self.scenes_dir.as_deref(),
+                saving,
                 renders,
                 world: &self.world.open,
             };

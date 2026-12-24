@@ -35,6 +35,7 @@ mod queue_files;
 mod render;
 mod scene_file;
 mod scene_path;
+mod settings;
 
 pub use column_tints::column_tints;
 pub use iso_pick::{IsoBlocks, IsoHit, IsoTops};
@@ -60,6 +61,7 @@ pub use scene_file::{
     Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneImage, SceneMode, SceneRender, Sun,
 };
 pub use scene_path::{scene_file_name, scenes_dir};
+pub use settings::{Settings, settings_path};
 /// The height of the clouds; a camera above it sees none.
 pub use trace::CLOUD_BASE;
 
