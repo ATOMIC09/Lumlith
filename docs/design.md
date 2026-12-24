@@ -32,6 +32,7 @@ The look of the window, picked by the user from the M6 T1 mockups (decision 121)
 | Quiet text and icons | `#AAB1BA` |
 | Accent: main button, render box, progress, handles, chosen tab, focus line | `#F5C542` |
 | Text on the accent, dark edge around accent parts | `#1F1A08` |
+| Missing, and nothing works without it; white text on it | `#D13438` |
 | Map outside the render box | black at 40% |
 
 Time of day strip: `#F2A65A` at sunrise and sunset, `#8EC5F2` by day, `#1B2440` by night.
@@ -87,7 +88,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Open scene" | Opens a saved scene file: its world in 3D, with its box, camera, time and settings. When the world is not found, the drop tile asks for its folder and keeps the scene until it is there; a scene with a setting the window has no control for is not opened, and the setting is named |
 | Icon, "Lumlith" and arrow | Opens the panel below |
 | Label "New version" after the name, only when there is one | The program does not update itself, so it has to say that there is something to fetch. It never opens a window or a message for it |
-| Label "Game not found" at the same place, before "New version", and the row "Game folder" of the menu filled with the accent, "Not found, choose"; only while it is so | Without the game nothing can be drawn, so it has to be seen before a world is opened |
+| Label "Game not found" at the same place, before "New version", and the row "Game folder" of the menu, "Not found, choose", both in red; only while it is so | Without the game nothing can be drawn, so it has to be seen before a world is opened |
 
 **Panel under the name.** Closes with a click beside it or Escape.
 
