@@ -124,7 +124,24 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**Newest (2026-12-25): one more change before the release, so 1.0.0 is built and scanned once more.** Scene and settings are separated (292): a coder works on the branch `scene-split`, worktree `m6t11-gui`, by `out/prompts/scene-split.md`. A second coder draws string and the tripwire hook as measured (293): branch `string`, worktree `agent-a1785f00e320d7b17`, `out/prompts/string.md` and `hook.md`; measuring scripts in `out/check/wire`. Then: review, join, full test, installer tests, `xtask release`, tag, checksums from `out/release/release-notes-template.md`, three scans. The files in `out/release/1.0.0` are the build before, not to be released. The state before that:
+**Newest (2026-12-25): 1.0.0 gets two more changes before the release, so it is built and scanned once more. Nothing is pushed, nothing published; the user knows to wait.** Two coders work side by side (memory is short: together at most about 8 cargo jobs):
+
+| Part | Branch, worktree | Task | State |
+| --- | --- | --- | --- |
+| Scene and settings separated (292) | `scene-split`, `m6t11-gui` | `out/prompts/scene-split.md`, drawing `out/v1-mockups/design-17-scene-settings.png` | commit 1 of 4 (`26cec3b`, settings file) done |
+| String, then the tripwire hook (293) | `string`, `agent-a1785f00e320d7b17` | `out/prompts/string.md`, `hook.md` | string in work, the hook after it, both reported together |
+
+Order from here:
+1. Review each: the diff, the sheets (`out/split/review.png`; `out/string/review.png`, `review-hooks.png`) against the drawing and the user's game pictures in `out/string`. Check for the split: nothing in both files, both files as approved in 292, opening a scene leaves the settings alone, a new world starts with the usual scene values, the smallest window.
+2. Join both on `main` (rebase, `merge --ff-only`). `README.md`: "Save scene keeps the box, camera and settings in a file" no longer fits, as "settings" are now the app's: say "keeps everything under Scene". `design.md` where the build differs.
+3. The full test in `m6t11-gui` on the joined state: `CARGO_BUILD_JOBS=5 bash out/check/pool.sh 4`, clippy, fmt, `cargo deny check`, all manifests with `test-string` and `test-hooks`; with the release program `out/check/final/worlds.sh <map|iso> <world>` (main folder), the night render (`out/release/try/night.json` is of the old scene form: write it anew first, the picture must stay `623ef1aa10ef`), then `out/crash/loop6.sh 480`.
+4. `LUMLITH_SOURCE=<https address> CARGO_BUILD_JOBS=8 cargo run -p xtask -- release` in the main folder (writes over `out/release/1.0.0`, which is a build in between, not to be released), then `setup-test` and `setup-test 1.0.1`; copy the two test packages over `out/join/t100.msi` and `t101.msi` in `agent-a1785f00e320d7b17` and run there `hidden.ps1 -script uninst.ps1`, once as it is and once with `-rest "-log x.log -rounds 12"`; Defender on the three files.
+5. The tag `v1.0.0` on the commit the files are built from (it is on `b17287a` now), checksums from `out/release/release-notes-template.md` into `release-notes.md`, this file. The user scans three files, tries the install, the folder choice and the removal in Windows' settings, then pushes and publishes (steps below).
+6. After clean scans: delete `out/release/old/scanned`.
+
+Asked and not answered by the user: "Portable: runs without installing. Settings and maps are saved in `%LOCALAPPDATA%\Lumlith`" for the window's line in the release notes; deleting the Inno Setup tools in `out/tools`. Idea told or to be told later: block names from the game's own language files.
+
+The state before these two changes:
 
 **State (2026-12-24, late night): version 1.0.0 is built with all of 272 to 291 and waits for the user's scan; nothing is pushed.** The tag `v1.0.0` is on `b17287a`, the commit the files are built from; later commits change only docs. The repository on GitHub is renamed to `Lumlith` and private until the release; the local remote is set. The folder on the user's computer keeps its old name, as the worktrees depend on it.
 
