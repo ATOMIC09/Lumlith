@@ -67,6 +67,6 @@ This builds `chunkray-app` (window) and `chunkray` (command line) in `target/rel
 
 ## Licence
 
-[AGPL-3.0](LICENSE)
+[AGPL-3.0](LICENSE). Libraries inside the programs: [THIRD-PARTY-LICENCES.txt](THIRD-PARTY-LICENCES.txt)
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
