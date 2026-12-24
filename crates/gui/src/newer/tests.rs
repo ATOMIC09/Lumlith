@@ -7,22 +7,38 @@ use super::*;
 /// A server on this computer that answers one request with `answer`; returns its address and
 /// what it was asked.
 fn server(answer: Vec<u8>) -> (String, JoinHandle<String>) {
+    let (url, asked) = server_of(vec![answer]);
+    let first = std::thread::spawn(move || asked.join().unwrap().remove(0));
+    (url, first)
+}
+
+/// Such a server for one request after another, each on a connection of its own.
+fn server_of(answers: Vec<Vec<u8>>) -> (String, JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/latest", listener.local_addr().unwrap());
     let asked = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut asked = Vec::new();
-        let mut part = [0; 1024];
-        while !asked.windows(4).any(|w| w == b"\r\n\r\n") {
-            let n = stream.read(&mut part).unwrap();
-            assert!(n > 0);
-            asked.extend_from_slice(&part[..n]);
-        }
-        // The asker may stop reading early.
-        let _ = stream.write_all(&answer);
-        String::from_utf8(asked).unwrap()
+        let answer_one = |answer: Vec<u8>| {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut asked = Vec::new();
+            let mut part = [0; 1024];
+            while !asked.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut part).unwrap();
+                assert!(n > 0);
+                asked.extend_from_slice(&part[..n]);
+            }
+            // The asker may stop reading early.
+            let _ = stream.write_all(&answer);
+            String::from_utf8(asked).unwrap()
+        };
+        answers.into_iter().map(answer_one).collect()
     });
     (url, asked)
+}
+
+/// A redirect to `/to` on the same server.
+fn moved(status: &str) -> Vec<u8> {
+    format!("HTTP/1.1 {status}\r\nLocation: /to\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        .into_bytes()
 }
 
 fn reply(status: &str, body: &str) -> Vec<u8> {
@@ -60,9 +76,39 @@ fn what_is_no_release_is_no_answer() {
     assert_eq!(asked_of(reply("404 Not Found", RELEASE)), None);
     assert_eq!(asked_of(reply("500 Internal Server Error", "")), None);
     assert_eq!(asked_of(reply("200 OK", "not JSON")), None);
-    // A redirect is not followed: one request only.
-    let moved = b"HTTP/1.1 301 Moved\r\nLocation: /other\r\nContent-Length: 0\r\n\r\n";
-    assert_eq!(asked_of(moved.to_vec()), None);
+}
+
+#[test]
+fn a_redirect_is_followed() {
+    for status in ["301 Moved Permanently", "307 Temporary Redirect"] {
+        let (url, asked) = server_of(vec![moved(status), reply("200 OK", RELEASE)]);
+        assert_eq!(ask(&url, TIME_LIMIT), Some([1, 2, 10]), "{status}");
+        let asked = asked.join().unwrap();
+        assert!(asked[1].starts_with("GET /to "), "{status}");
+    }
+    // To nowhere.
+    let (url, asked) = server_of(vec![moved("301 Moved"), reply("404 Not Found", "")]);
+    assert_eq!(ask(&url, TIME_LIMIT), None);
+    asked.join().unwrap();
+}
+
+#[test]
+fn too_many_redirects_are_no_answer() {
+    // As many as are followed lead to the release; one more is given up.
+    let chain = |redirects: u32| {
+        let mut answers = vec![moved("301 Moved"); redirects as usize];
+        answers.push(reply("200 OK", RELEASE));
+        answers
+    };
+    let (url, asked) = server_of(chain(MOST_REDIRECTS));
+    assert_eq!(ask(&url, TIME_LIMIT), Some([1, 2, 10]));
+    asked.join().unwrap();
+    // The server is left waiting for a request that does not come.
+    let mut answers = chain(MOST_REDIRECTS + 1);
+    answers.pop();
+    let (url, asked) = server_of(answers);
+    assert_eq!(ask(&url, TIME_LIMIT), None);
+    asked.join().unwrap();
 }
 
 #[test]

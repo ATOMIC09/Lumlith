@@ -16,6 +16,8 @@ pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const TIME_LIMIT: Duration = Duration::from_secs(10);
 /// The most bytes of an answer that are read.
 const MOST_BYTES: u64 = 1 << 20;
+/// The most redirects followed: GitHub sends one for a renamed or moved repository.
+const MOST_REDIRECTS: u32 = 3;
 
 /// What is known of the newest release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +72,8 @@ fn answered(answer: &[u8]) -> Option<Version> {
     tagged(answer.get("tag_name")?.as_str()?)
 }
 
-/// Asks `url` once; no redirect is followed. Sends nothing of the user or the computer.
+/// Asks `url` once, following a few redirects, all within `limit`. Sends nothing of the user or
+/// the computer. Of the answer only a number is taken; nothing in it is opened.
 fn ask(url: &str, limit: Duration) -> Option<Version> {
     // The system's own TLS and certificates.
     let tls = TlsConfig::builder()
@@ -80,7 +83,7 @@ fn ask(url: &str, limit: Duration) -> Option<Version> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(tls)
         .timeout_global(Some(limit))
-        .max_redirects(0)
+        .max_redirects(MOST_REDIRECTS)
         .user_agent(format!("Lumlith/{CURRENT}"))
         .build()
         .into();
