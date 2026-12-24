@@ -1,4 +1,4 @@
-//! The two programs of a release and the setup, with no path of this computer in them.
+//! The two programs of a release and the installer, with no path of this computer in them.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -43,17 +43,22 @@ fn version(workspace: &Workspace) -> Result<&str, String> {
         .ok_or_else(|| "cargo metadata has no version".to_string())
 }
 
-/// Builds the setup that installs under `name`, and returns where it lies.
+/// Whether the released package offers to open Lumlith at its end. Without it the package
+/// runs no program at all.
+const OPEN_AT_END: bool = false;
+
+/// Writes the package that installs under `name` into `folder`, from the program a release
+/// has built, and searches it for paths of this computer.
 fn make_setup(
-    iscc: &Path,
     workspace: &Workspace,
     name: &str,
+    version: &str,
     folder: &str,
-) -> Result<PathBuf, String> {
-    let version = version(workspace)?;
+    open: bool,
+) -> Result<(), String> {
     let root = &workspace.root;
     let program = format!("{}-setup", name.to_lowercase());
-    let file = release_name(&program, version, TARGET)?;
+    let file = installer_name(&program, version)?;
     let output = root.join(folder).join(&file);
     let app = root
         .join(TARGET_DIR)
@@ -63,35 +68,50 @@ fn make_setup(
     if !app.is_file() {
         return Err("there is no release program yet: run the release command first".to_string());
     }
-    setup::build(
-        iscc,
-        &setup::Setup {
-            name,
-            version,
-            root,
-            app: &app,
-            pictures: &root.join(TARGET_DIR).join("setup-pictures"),
-            output: &output,
-        },
-    )?;
+    std::fs::create_dir_all(root.join(folder)).map_err(|e| format!("cannot make {folder}: {e}"))?;
+    setup::build(&setup::Setup {
+        name,
+        version,
+        root,
+        app: &app,
+        output: &output,
+        open,
+    })?;
     let size = std::fs::metadata(&output)
         .map_err(|e| format!("cannot find {file}: {e}"))?
         .len();
     println!("{folder}/{file}: {size} bytes");
-    Ok(output)
+    // As it is, and unpacked.
+    search_files(std::slice::from_ref(&output))?;
+    search(&setup::unpack(&output)?)
 }
 
-/// Builds a setup under the name `LumlithTest`, which touches nothing of an installed Lumlith.
-pub fn test_setup(workspace: &Workspace) -> Result<(), String> {
-    let iscc = setup::find()?;
-    make_setup(&iscc, workspace, "LumlithTest", TARGET_DIR).map(drop)
+/// The file name of a package: that of a program, ending in `.msi`.
+fn installer_name(program: &str, version: &str) -> Result<String, String> {
+    let name = release_name(program, version, TARGET)?;
+    Ok(format!("{}.msi", name.trim_end_matches(".exe")))
+}
+
+/// Writes the package of the test name `LumlithTest`, which touches nothing of an installed
+/// Lumlith; under another version if one is given, to try replacing.
+pub fn test_setup(workspace: &Workspace, other: Option<&str>) -> Result<(), String> {
+    let version = match other {
+        Some(version) => version,
+        None => version(workspace)?,
+    };
+    make_setup(workspace, "LumlithTest", version, TARGET_DIR, OPEN_AT_END)
+}
+
+/// Writes the package that offers to open Lumlith, beside the release, from the same program.
+pub fn open_setup(workspace: &Workspace) -> Result<(), String> {
+    let version = version(workspace)?;
+    let folder = format!("out/release/{version}-open");
+    make_setup(workspace, "Lumlith", version, &folder, true)
 }
 
 /// Builds both programs, checks them and copies them to the release folder of their version,
-/// with the setup.
+/// with the installer.
 pub fn run(workspace: &Workspace) -> Result<(), String> {
-    // Looked for first: without it the release fails before the long build.
-    let iscc = setup::find()?;
     licences::write(workspace)?;
     let version = version(workspace)?;
     let root = &workspace.root;
@@ -110,8 +130,7 @@ pub fn run(workspace: &Workspace) -> Result<(), String> {
             .map_err(|e| format!("cannot write {name}: {e}"))?;
         println!("{name}: {size} bytes");
     }
-    let setup = make_setup(&iscc, workspace, "Lumlith", &folder)?;
-    search_files(&[setup])
+    make_setup(workspace, "Lumlith", version, &folder, OPEN_AT_END)
 }
 
 /// Builds the programs in release mode with the paths of this computer replaced.
@@ -179,6 +198,17 @@ fn check_imports(programs: &[PathBuf]) -> Result<(), String> {
 
 /// Fails if a file holds a path with the user's folder name in it, or the home path.
 pub fn search_files(files: &[PathBuf]) -> Result<(), String> {
+    let mut parts = Vec::new();
+    for file in files {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let bytes = std::fs::read(file).map_err(|e| format!("cannot read {name}: {e}"))?;
+        parts.push((name.into_owned(), bytes));
+    }
+    search(&parts)
+}
+
+/// Searches named pieces of data as [`search_files`] searches files.
+fn search(parts: &[(String, Vec<u8>)]) -> Result<(), String> {
     let home = home()?;
     let user = home
         .file_name()
@@ -198,17 +228,15 @@ pub fn search_files(files: &[PathBuf]) -> Result<(), String> {
         ),
     ];
     let mut all = 0;
-    for file in files {
-        let name = file.file_name().unwrap_or_default().to_string_lossy();
-        let bytes = std::fs::read(file).map_err(|e| format!("cannot read {name}: {e}"))?;
+    for (name, bytes) in parts {
         for (what, needle) in &needles {
-            let found = search::count(&bytes, needle);
+            let found = search::count(bytes, needle);
             println!("{name}: {what}: {found}");
             all += found;
         }
     }
     if all > 0 {
-        return Err("the programs hold paths or names of this computer".to_string());
+        return Err("the files hold paths or names of this computer".to_string());
     }
     Ok(())
 }

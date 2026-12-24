@@ -14,9 +14,12 @@ usage: cargo run -p xtask -- <command>
   licences          writes THIRD-PARTY-LICENCES.txt in the workspace's root
   release           writes that list, builds both programs, checks them and copies them to
                     out/release/<version>, with the version and the system in their names, with
-                    a setup program (Inno Setup 7: LUMLITH_INNO names its folder, or PATH)
-  setup-test        builds the setup of a test name, LumlithTest, from the program a release
-                    has built, into target/dist
+                    the installer (a Windows Installer package)
+  setup-test [version]
+                    writes the installer of a test name, LumlithTest, from the program a
+                    release has built, into target/dist
+  setup-open        writes the installer that offers to open Lumlith at its end, from the same
+                    program, to out/release/<version>-open
   search <file>...  looks for this computer's user folder in the files";
 
 /// The system the programs are released for.
@@ -27,7 +30,10 @@ fn main() -> ExitCode {
     let done = match args.first().map(String::as_str) {
         Some("licences") if args.len() == 1 => workspace().and_then(|w| licences::write(&w)),
         Some("release") if args.len() == 1 => workspace().and_then(|w| release::run(&w)),
-        Some("setup-test") if args.len() == 1 => workspace().and_then(|w| release::test_setup(&w)),
+        Some("setup-test") if args.len() <= 2 => {
+            workspace().and_then(|w| release::test_setup(&w, args.get(1).map(String::as_str)))
+        }
+        Some("setup-open") if args.len() == 1 => workspace().and_then(|w| release::open_setup(&w)),
         Some("search") if args.len() > 1 => {
             release::search_files(&args[1..].iter().map(PathBuf::from).collect::<Vec<_>>())
         }
