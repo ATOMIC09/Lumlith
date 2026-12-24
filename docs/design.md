@@ -12,6 +12,10 @@ The look of the window, picked by the user from the M6 T1 mockups (decision 121)
 - text that describes the page, and controls for things that do not work yet;
 - scrollbars inside a panel (the world list may scroll as a page).
 
+**The window never sends anybody to the command line.** What is missing or was not found is chosen in the window, right where it says so.
+
+**What the user sets stays set.** Switches, sizes and folders are the same at the next start. Only what belongs to one picture starts anew: box, camera, time of day, sun, brightness, field of view, fog, height cut. A scene file keeps those.
+
 ## Colours
 
 | Use | Colour |
@@ -125,7 +129,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Sky colour where no land is | Belongs to the time of day |
 | Time of day strip and clock | Sets sun, shadows and lamps |
 | "Shading" | Off shows the plain colours with a fixed shade per side |
-| "Path tracing", off at the start | The light of a finished render; costs time and power, so only on request. One switch for this tab and 3D |
+| "Path tracing", off at the first start, remembered | The light of a finished render; costs time and power, so only on request. One switch for this tab and 3D |
 | Turn left, the direction one looks to ("North-west"), turn right | Shows what stands behind; the word says how the picture lies against the map. The picture spins the way the arrow points. The view swings round in 0.3 s, so that the eye can follow where each thing went |
 | Height scale with "Hide above" | Opens roofs; its value is the map's |
 | "This part is too dense for this zoom. Zoom in." | Says why a part stays empty |
@@ -139,14 +143,14 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Speed: 40 blocks per second", for a moment after the wheel | Shows what the wheel did |
 | X, Y and Z of the camera, in whole blocks, at the left of the status bar | Says where one stands, as the map does under the pointer |
 | Time of day strip and clock | Sets the sun; the colours show where night starts |
-| "Clouds", in the overworld; on at the start. Greyed above height 192, with the hint "Fly below 192 to see the clouds" | Whether the sky is empty; from above they would hide the land, so there they are not drawn |
+| "Clouds", in the overworld; on at the first start, remembered. Greyed above height 192, with the hint "Fly below 192 to see the clouds" | Whether the sky is empty; from above they would hide the land, so there they are not drawn |
 | "Brightness" | Makes a dark place readable, or a bright one softer |
 | "Field of view", 30 to 110 degrees | How much of the scene the picture takes in; a wide angle for rooms, a narrow one for far buildings |
 | "Fog": "Off", or the distance where nothing but fog is left, 2048 to 64 blocks | Lets the cut edge of a box melt into the sky, and gives depth |
 | "Path traced preview" | Changes only the picture on screen; a render is always path traced. Off shows a quick light without noise and leaves the graphics card at rest; on shows the light of the render |
 | A line | What stands above it sets the picture, what stands below only the render and its queue |
-| Size, Samples | What the render needs |
-| "Remove noise"; on at the start | Takes the grain out of renders and of a path traced preview; off for those who clean pictures elsewhere or want the finest texture of light |
+| Size, Samples; remembered | What the render needs |
+| "Remove noise"; on at the first start, remembered | Takes the grain out of renders and of a path traced preview; off for those who clean pictures elsewhere or want the finest texture of light |
 | "Save scene file too"; off at the start, remembered | Writes the settings beside the picture for those who want to render it again; for the others it would fill the folder |
 | "Save to" and the folder's name, the whole path as a hint | Chooses where renders go; remembered. Screenshots and scenes have folders of their own, so that one of them does not send the next render elsewhere |
 | "About 8 s to render, path traced" | The user lowers size or samples when it is too long, and sees how the picture is made |

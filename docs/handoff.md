@@ -124,6 +124,8 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
+**Newest (2026-12-24, late night): 1.0.0 gets three more things before the release, so its files are built and scanned once more.** The game is found on every drive (290, in `main`, reviewed). A coder builds the choice of folders in the window and the remembered switches (291) on the branch `folders`, worktree `m6t11-gui`, by `out/prompts/folders.md`. Then: review, join, full test, installer tests, `xtask release` (it writes the installer with "Open Lumlith" itself), move the tag, checksums from `out/release/release-notes-template.md`, three scans by the user. The three files scanned before are kept in `out/release/old/scanned` until the new ones are clean; those in `out/release/1.0.0` are a build in between, not to be released. The text below is the state before that.
+
 **State (2026-12-24, night): version 1.0.0 is built and waits for the user's scan; nothing is pushed.** All parts of 272 to 288 are in `main`. The tag `v1.0.0` is on `d1bbc14`, the commit the files are built from; later commits change only docs. The repository on GitHub is renamed to `Lumlith` and private until the release; the local remote is set. The folder on the user's computer keeps its old name, as the worktrees depend on it.
 
 | File, git-ignored | SHA-256 begins with |
