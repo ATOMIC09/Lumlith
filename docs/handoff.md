@@ -126,7 +126,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 **State (2026-12-24, 08:40): `main` holds all that goes into v1.0.0**: the night's work, the layout for new users (256), the crash fix (257), Vulkan only with a page that says so (258, 260), and two closer zoom levels (261). All tests passed on it (262). The release build in the main folder is from it. Nothing is pushed. No coder is working; all lanes are free (A `m6t11-gui`, B `m7-pages`, C `agent-a1785f00e320d7b17`, D `agent-a3103e66df79f6562`).
 
-**The user talks about the release in the next session.** Of the steps below, 1 and 3 are done (263; the zip is `out/release/ChunkRay-1.0.0-windows-x64.zip`, built from the code of `05dd33a`; build it again if any code changes). Open: 2, the user's look at the build in the main folder (3D without a box, X Y Z of the camera, the render's settings, the two closest zooms, two minutes of flying with `Path traced preview` on, one render), and their word that it may go out. Then step 4, all done by the user:
+**The user talks about the release in the next session.** Of the steps below, 1 and 3 are done (263; the zip is `out/release/ChunkRay-1.0.0-windows-x64.zip`, built from the code of `05dd33a`; build it again if any code changes). Step 2 is done: the user checked the build in the main folder and says it is good (2026-12-24). Open is only step 4, all done by the user:
 - `git push origin main` (only `main`; the other branches are working lanes and stay here);
 - on GitHub: Settings, General, Danger Zone, Change visibility, Public;
 - on GitHub: Releases, Draft a new release, new tag `v1.0.0` on `main`, title `ChunkRay 1.0.0`, the text of `out/release/release-notes.md`, the zip as attached file, Publish;
