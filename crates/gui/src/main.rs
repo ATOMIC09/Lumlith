@@ -70,6 +70,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
+use eframe::wgpu::Backends;
 
 use app::{Carried, Geometry, Slot};
 use card::{Card, Losses, Waiting};
@@ -82,6 +83,13 @@ const LEAST_SIZE: [f32; 2] = [800.0, 500.0];
 const NEXT_TRY: Duration = Duration::from_secs(1);
 /// Said when the program gives up.
 const TOO_OFTEN: &str = "The graphics card was reset too often, so ChunkRay has stopped.";
+/// The graphics APIs a window is tried with, one try after the other until one makes it. A later
+/// API's driver is loaded only when it is needed: DirectX 12's beside Vulkan's can crash.
+const TRIES: [Backends; 3] = [
+    Backends::VULKAN.union(Backends::METAL),
+    Backends::PRIMARY,
+    Backends::PRIMARY.union(Backends::GL),
+];
 /// The size of the window's icon; the system scales it down.
 const ICON_SIZE: u32 = 256;
 
@@ -170,15 +178,16 @@ fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(),
     let mut losses = Losses::default();
     let mut waiting = Waiting::default();
     let mut lost_before = false;
-    // Asked only when no window can be made without it, to keep its driver out otherwise.
-    let mut opengl = false;
+    // The try of [`TRIES`] in hand, and the one that last made a window.
+    let mut try_at = 0;
+    let mut worked = 0;
     loop {
         let window = slot.lock().ok().and_then(|carried| {
             let old = carried.as_ref()?.old.as_ref()?;
             old.window
         });
         let card = Arc::new(Card::default());
-        let native = native_options(adapter, opengl, scripted, window, &card);
+        let native = native_options(adapter, TRIES[try_at], scripted, window, &card);
         let (theirs, watched) = (Arc::clone(slot), Arc::clone(&card));
         let ran = catch_unwind(AssertUnwindSafe(|| {
             eframe::run_native(
@@ -187,13 +196,16 @@ fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(),
                 Box::new(move |cc| Ok(Box::new(app::App::new(cc, theirs, watched)?))),
             )
         }));
-        if !opengl && matches!(ran, Ok(Err(eframe::Error::Wgpu(_)))) {
-            opengl = true;
+        if try_at + 1 < TRIES.len() && matches!(ran, Ok(Err(eframe::Error::Wgpu(_)))) {
+            try_at += 1;
             card.release();
             continue;
         }
-        // The next window starts without it again.
-        opengl = false;
+        if !matches!(ran, Ok(Err(_))) {
+            worked = try_at;
+        }
+        // The next window starts with the try that made one.
+        try_at = worked;
         // A window that ends for the loss of its device leaves the slot filled.
         let left = slot.lock().is_ok_and(|carried| carried.is_some());
         match ran {
@@ -227,10 +239,10 @@ fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(),
     }
 }
 
-/// How a window and its device are made: the same way each time, with or without OpenGL.
+/// How a window and its device are made: the same way each time, on the graphics APIs given.
 fn native_options(
     adapter: Option<&str>,
-    opengl: bool,
+    backends: Backends,
     scripted: bool,
     window: Option<Geometry>,
     card: &Arc<Card>,
@@ -264,12 +276,8 @@ fn native_options(
 
     let adapter = adapter.map(str::to_string);
     let mut setup = WgpuSetupCreateNew::without_display_handle();
-    if !opengl {
-        setup
-            .instance_descriptor
-            .backends
-            .remove(eframe::wgpu::Backends::GL);
-    }
+    // What the environment asks for (WGPU_BACKEND) stays in force.
+    setup.instance_descriptor.backends &= backends;
     setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
         gpu::choose_from(adapters, adapter.as_deref(), surface)
     }));
