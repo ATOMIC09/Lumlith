@@ -34,7 +34,7 @@ const FLAT: Pixel = Pixel {
 fn clean(pixel: impl Fn(u32, u32) -> Pixel, window_pixels: u64) -> Option<(Vec<f32>, Vec<f32>)> {
     let gpu = match Gpu::open(None) {
         Ok(g) => g,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("skipped: {e}");
             return None;
         }

@@ -19,7 +19,7 @@ fn the_gpu_albedo_matches_the_cpu() {
     let packed = tracer.pack().unwrap();
     let device = match gpu::Gpu::open(None) {
         Ok(g) => g,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("skipped: {e}");
             return;
         }
@@ -67,7 +67,7 @@ fn a_wall_behind_many_empty_bricks_matches_the_cpu() {
     let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
     let device = match gpu::Gpu::open(None) {
         Ok(g) => g,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("skipped: {e}");
             return;
         }
@@ -109,7 +109,7 @@ fn the_page_size_does_not_change_the_image() {
         .with_column_tints(column_tints());
     let device = match gpu::Gpu::open(None) {
         Ok(g) => g,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("skipped: {e}");
             return;
         }
@@ -148,7 +148,7 @@ fn parts_that_reach_out_of_their_cell_are_cut_off_on_both() {
     let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
     let device = match gpu::Gpu::open(None) {
         Ok(g) => g,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("skipped: {e}");
             return;
         }

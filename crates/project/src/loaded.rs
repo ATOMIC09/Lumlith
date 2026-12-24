@@ -303,7 +303,7 @@ mod tests {
         let _guard = gpu::test_lock();
         let device = match gpu::Gpu::open(None) {
             Ok(device) => device,
-            Err(e) if e.contains("no GPU adapter") => {
+            Err(e) if e.contains("no graphics card") => {
                 eprintln!("no GPU adapter; skipping");
                 return;
             }

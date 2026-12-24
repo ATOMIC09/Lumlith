@@ -341,7 +341,7 @@ mod tests {
         };
         let gpu = match gpu::Gpu::open(None) {
             Ok(gpu) => gpu,
-            Err(e) if e.contains("no GPU adapter") => {
+            Err(e) if e.contains("no graphics card") => {
                 eprintln!("no GPU adapter; skipping");
                 return;
             }

@@ -9,7 +9,7 @@ fn open_once(go: usize) -> Option<f64> {
     let start = Instant::now();
     let gpu = match gpu::Gpu::open(None) {
         Ok(gpu) => gpu,
-        Err(e) if e.contains("no GPU adapter") => return None,
+        Err(e) if e.contains("no graphics card") => return None,
         Err(e) => panic!("{e}"),
     };
     let ms = start.elapsed().as_secs_f64() * 1000.0;

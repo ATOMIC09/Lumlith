@@ -86,7 +86,7 @@ fn setup() -> Option<Setup> {
     };
     let device = match gpu::Gpu::open(None) {
         Ok(g) => g,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("no GPU adapter; skipping");
             return None;
         }

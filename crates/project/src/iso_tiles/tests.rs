@@ -39,7 +39,7 @@ fn another_number_of_samples_needs_no_region_again() {
     };
     let gpu = match gpu::Gpu::open(None) {
         Ok(gpu) => gpu,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("no GPU adapter; skipping");
             return;
         }
@@ -180,7 +180,7 @@ fn flat_light_loads_no_region_again_and_fewer_at_first() {
     };
     let gpu = match gpu::Gpu::open(None) {
         Ok(gpu) => gpu,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("no GPU adapter; skipping");
             return;
         }
@@ -291,7 +291,7 @@ fn a_draft_has_holes_until_all_regions_are_there() {
     };
     let gpu = match gpu::Gpu::open(None) {
         Ok(gpu) => gpu,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("no GPU adapter; skipping");
             return;
         }
@@ -359,7 +359,7 @@ fn a_tile_of_one_side_regions_is_drawn_once_more() {
     };
     let gpu = match gpu::Gpu::open(None) {
         Ok(gpu) => gpu,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("no GPU adapter; skipping");
             return;
         }
@@ -448,7 +448,7 @@ fn the_picture_of_a_whole_view_lies_on_the_pixels_of_the_tiles() {
     };
     let gpu = match gpu::Gpu::open(None) {
         Ok(gpu) => gpu,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("no GPU adapter; skipping");
             return;
         }

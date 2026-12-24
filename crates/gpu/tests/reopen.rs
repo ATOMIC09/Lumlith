@@ -5,7 +5,7 @@ fn opens_again_after_a_lost_device() {
     let _guard = gpu::test_lock();
     let first = match gpu::Gpu::open(None) {
         Ok(gpu) => gpu,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("skipped: {e}");
             return;
         }

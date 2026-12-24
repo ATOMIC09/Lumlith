@@ -134,7 +134,7 @@ fn area_of(keys: &[TileKey]) -> [i32; 4] {
 fn device() -> Option<gpu::Gpu> {
     match gpu::Gpu::open(None) {
         Ok(gpu) => Some(gpu),
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("no GPU adapter; skipping");
             None
         }

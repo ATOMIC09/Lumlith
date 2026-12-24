@@ -111,7 +111,7 @@ fn an_open_device_renders_the_same_bytes_job_after_job() {
     let _guard = gpu::test_lock();
     let open = match gpu::Gpu::open(None) {
         Ok(open) => open,
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("no GPU adapter; skipping");
             return;
         }
@@ -217,7 +217,7 @@ fn a_gpu_job_cancelled_while_rendering_writes_nothing() {
     let _guard = gpu::test_lock();
     match gpu::Gpu::open(None) {
         Ok(_) => {}
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("no GPU adapter; skipping");
             return;
         }

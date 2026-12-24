@@ -121,7 +121,7 @@ fn differing(a: &[Option<Vec<u8>>], b: &[Option<Vec<u8>>]) -> usize {
 fn device() -> Option<gpu::Gpu> {
     match gpu::Gpu::open(None) {
         Ok(gpu) => Some(gpu),
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("no GPU adapter; skipping");
             None
         }

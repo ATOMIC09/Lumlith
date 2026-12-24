@@ -78,7 +78,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         let _guard = test_lock();
         let gpu = match Gpu::open(None) {
             Ok(g) => g,
-            Err(e) if e.contains("no GPU adapter") => {
+            Err(e) if e.contains("no graphics card") => {
                 eprintln!("skipped: {e}");
                 return;
             }

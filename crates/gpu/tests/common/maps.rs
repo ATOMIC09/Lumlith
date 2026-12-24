@@ -13,7 +13,7 @@ use world::{BlockState, RegionPos};
 pub fn open_gpu() -> Option<gpu::Gpu> {
     match gpu::Gpu::open(None) {
         Ok(g) => Some(g),
-        Err(e) if e.contains("no GPU adapter") => {
+        Err(e) if e.contains("no graphics card") => {
             eprintln!("skipped: {e}");
             None
         }
