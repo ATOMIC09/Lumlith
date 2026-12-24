@@ -1,9 +1,9 @@
-//! The two programs of a release, with no path of this computer in them.
+//! The two programs of a release and the setup, with no path of this computer in them.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{TARGET, Workspace, licences, pe, search, sysroot};
+use crate::{TARGET, Workspace, licences, pe, search, setup, sysroot};
 
 /// The build folder of its own, under the workspace.
 const TARGET_DIR: &str = "target/dist";
@@ -32,16 +32,68 @@ fn release_name(program: &str, version: &str, target: &str) -> Result<String, St
     Ok(format!("{program}-{version}-{system}-{arch}{ending}"))
 }
 
-/// Builds both programs, checks them and copies them to the release folder of their version.
-pub fn run(workspace: &Workspace) -> Result<(), String> {
-    licences::write(workspace)?;
-    let version = workspace.metadata["packages"]
+/// The version of the window, which is that of the release.
+fn version(workspace: &Workspace) -> Result<&str, String> {
+    workspace.metadata["packages"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|p| p["name"] == "gui")
         .and_then(|p| p["version"].as_str())
-        .ok_or("cargo metadata has no version")?;
+        .ok_or_else(|| "cargo metadata has no version".to_string())
+}
+
+/// Builds the setup that installs under `name`, and returns where it lies.
+fn make_setup(
+    iscc: &Path,
+    workspace: &Workspace,
+    name: &str,
+    folder: &str,
+) -> Result<PathBuf, String> {
+    let version = version(workspace)?;
+    let root = &workspace.root;
+    let program = format!("{}-setup", name.to_lowercase());
+    let file = release_name(&program, version, TARGET)?;
+    let output = root.join(folder).join(&file);
+    let app = root
+        .join(TARGET_DIR)
+        .join(TARGET)
+        .join("release")
+        .join(PROGRAMS[0].0);
+    if !app.is_file() {
+        return Err("there is no release program yet: run the release command first".to_string());
+    }
+    setup::build(
+        iscc,
+        &setup::Setup {
+            name,
+            version,
+            root,
+            app: &app,
+            pictures: &root.join(TARGET_DIR).join("setup-pictures"),
+            output: &output,
+        },
+    )?;
+    let size = std::fs::metadata(&output)
+        .map_err(|e| format!("cannot find {file}: {e}"))?
+        .len();
+    println!("{folder}/{file}: {size} bytes");
+    Ok(output)
+}
+
+/// Builds a setup under the name `LumlithTest`, which touches nothing of an installed Lumlith.
+pub fn test_setup(workspace: &Workspace) -> Result<(), String> {
+    let iscc = setup::find()?;
+    make_setup(&iscc, workspace, "LumlithTest", TARGET_DIR).map(drop)
+}
+
+/// Builds both programs, checks them and copies them to the release folder of their version,
+/// with the setup.
+pub fn run(workspace: &Workspace) -> Result<(), String> {
+    // Looked for first: without it the release fails before the long build.
+    let iscc = setup::find()?;
+    licences::write(workspace)?;
+    let version = version(workspace)?;
     let root = &workspace.root;
     build(root)?;
     let built = root.join(TARGET_DIR).join(TARGET).join("release");
@@ -58,7 +110,8 @@ pub fn run(workspace: &Workspace) -> Result<(), String> {
             .map_err(|e| format!("cannot write {name}: {e}"))?;
         println!("{name}: {size} bytes");
     }
-    Ok(())
+    let setup = make_setup(&iscc, workspace, "Lumlith", &folder)?;
+    search_files(&[setup])
 }
 
 /// Builds the programs in release mode with the paths of this computer replaced.
