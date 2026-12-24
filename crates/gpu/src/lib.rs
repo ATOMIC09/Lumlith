@@ -199,7 +199,7 @@ impl Gpu {
             .max(limits.max_storage_buffer_binding_size);
         limits.max_buffer_size = offered.max_buffer_size.min(cap).max(limits.max_buffer_size);
         wgpu::DeviceDescriptor {
-            label: Some("chunkray"),
+            label: Some("lumlith"),
             required_features: wgpu::Features::empty(),
             required_limits: limits,
             ..Default::default()
@@ -357,7 +357,7 @@ pub fn smoke_named(
     Ok((gpu.adapter.get_info().name, rgb))
 }
 
-/// The text of `chunkray gpu-info`: every adapter, the chosen one and the device limits.
+/// The text of `lumlith gpu-info`: every adapter, the chosen one and the device limits.
 pub fn info_text(name: Option<&str>) -> Result<String, String> {
     use std::fmt::Write;
     let mut text = String::new();

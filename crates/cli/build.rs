@@ -1,4 +1,4 @@
-//! Gives `chunkray.exe` its version details. It has no icon, so that one sees which of the two
+//! Gives `lumlith.exe` its version details. It has no icon, so that one sees which of the two
 //! programs to open.
 
 #[path = "../gui/src/res.rs"]
@@ -23,12 +23,12 @@ fn main() {
             part("CARGO_PKG_VERSION_PATCH"),
         ],
         text: &text,
-        product: "ChunkRay",
-        description: "ChunkRay command line",
-        file: "chunkray.exe",
+        product: "Lumlith",
+        description: "Lumlith command line",
+        file: "lumlith.exe",
         copyright: "AGPL-3.0",
     };
-    let path = PathBuf::from(var("OUT_DIR")).join("chunkray.res");
+    let path = PathBuf::from(var("OUT_DIR")).join("lumlith.res");
     std::fs::write(&path, res::file(&[], &version)).expect("the .res file can be written");
     println!("cargo:rustc-link-arg-bins={}", path.display());
 }

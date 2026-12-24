@@ -1,4 +1,4 @@
-//! `chunkray map`: runs a map job and reports it.
+//! `lumlith map`: runs a map job and reports it.
 
 use std::fmt::Write;
 use std::path::Path;

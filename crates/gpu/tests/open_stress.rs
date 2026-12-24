@@ -1,6 +1,6 @@
 //! Opens and drops the card many times in one process: one after another, each time on a new
 //! thread as the test harness does, or on many threads at once without a lock. Run one with:
-//! `CHUNKRAY_STRESS_OPENS=200 cargo test -p gpu --test open_stress at_once -- --ignored --nocapture`
+//! `LUMLITH_STRESS_OPENS=200 cargo test -p gpu --test open_stress at_once -- --ignored --nocapture`
 
 use std::time::Instant;
 
@@ -21,7 +21,7 @@ fn open_once(go: usize) -> Option<f64> {
 
 /// How many opens a test is to make.
 fn opens() -> usize {
-    std::env::var("CHUNKRAY_STRESS_OPENS")
+    std::env::var("LUMLITH_STRESS_OPENS")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(100)

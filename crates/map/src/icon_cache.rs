@@ -27,7 +27,7 @@ use rayon::prelude::*;
 use trace::{Icon, IconLevel, IconTerm, SplitIcon, Vary};
 
 /// The first bytes of the file.
-const MAGIC: &[u8; 8] = b"CRICONS\0";
+const MAGIC: &[u8; 8] = b"LLICONS\0";
 /// The layout of the file; change it whenever the layout changes.
 const FORMAT_VERSION: u32 = 7;
 /// The version of the icon maker; it is part of every key, so change it whenever the tracer or
@@ -998,8 +998,7 @@ mod tests {
 
     /// A folder of its own for one test, empty.
     fn folder(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("chunkray-icons-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lumlith-icons-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

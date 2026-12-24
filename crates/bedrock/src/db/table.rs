@@ -553,7 +553,7 @@ mod tests {
     #[test]
     fn read_entry_matches_scan() {
         let file = build_table(&[(0, block_a()), (4, block_b()), (2, block_a())]);
-        let dir = std::env::temp_dir().join(format!("chunkray-table-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lumlith-table-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("000001.ldb");

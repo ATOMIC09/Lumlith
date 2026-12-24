@@ -5,9 +5,9 @@ use std::path::PathBuf;
 /// The most characters of a world's name kept in a file name.
 const NAME_CHARS: usize = 80;
 
-/// The folder scene files are saved in, `ChunkRay` in the user's documents; it is not created.
+/// The folder scene files are saved in, `Lumlith` in the user's documents; it is not created.
 pub fn scenes_dir() -> Option<PathBuf> {
-    documents_dir().map(|dir| dir.join("ChunkRay"))
+    documents_dir().map(|dir| dir.join("Lumlith"))
 }
 
 /// The documents folder as Windows knows it: the user may have moved it.
@@ -138,9 +138,9 @@ mod tests {
         // No path is printed: it holds the user's name.
         let dir = scenes_dir();
         if cfg!(windows) {
-            assert!(dir.is_some_and(|d| d.is_absolute() && d.ends_with("ChunkRay")));
+            assert!(dir.is_some_and(|d| d.is_absolute() && d.ends_with("Lumlith")));
         } else {
-            assert!(dir.is_none_or(|d| d.ends_with("Documents/ChunkRay")));
+            assert!(dir.is_none_or(|d| d.ends_with("Documents/Lumlith")));
         }
     }
 }

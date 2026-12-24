@@ -1,4 +1,4 @@
-//! Map tiles on the synthetic world (needs `CHUNKRAY_PACKS`).
+//! Map tiles on the synthetic world (needs `LUMLITH_PACKS`).
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -22,10 +22,10 @@ struct Setup {
 }
 
 impl Setup {
-    /// `None` when `CHUNKRAY_PACKS` is not set.
+    /// `None` when `LUMLITH_PACKS` is not set.
     fn new() -> Option<Setup> {
-        let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
-            eprintln!("CHUNKRAY_PACKS is not set; skipping");
+        let Some(dir) = std::env::var_os("LUMLITH_PACKS") else {
+            eprintln!("LUMLITH_PACKS is not set; skipping");
             return None;
         };
         let folders = Folders {

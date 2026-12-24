@@ -1,4 +1,4 @@
-//! Reads the big-town `level.dat` when `CHUNKRAY_DATA` is set.
+//! Reads the big-town `level.dat` when `LUMLITH_DATA` is set.
 
 use std::path::PathBuf;
 
@@ -7,8 +7,8 @@ use bedrock::nbt::{Tag, read_root};
 
 #[test]
 fn big_town_level_dat() {
-    let Some(dir) = std::env::var_os("CHUNKRAY_DATA") else {
-        println!("CHUNKRAY_DATA is not set: skipping big-town level.dat test");
+    let Some(dir) = std::env::var_os("LUMLITH_DATA") else {
+        println!("LUMLITH_DATA is not set: skipping big-town level.dat test");
         return;
     };
     let world = PathBuf::from(dir).join("big-town");

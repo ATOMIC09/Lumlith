@@ -1,5 +1,5 @@
-//! The column tints against a plain way of making them (needs `CHUNKRAY_DATA` and
-//! `CHUNKRAY_PACKS`).
+//! The column tints against a plain way of making them (needs `LUMLITH_DATA` and
+//! `LUMLITH_PACKS`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -76,10 +76,10 @@ fn plain(
 #[test]
 fn the_tints_equal_the_plain_way() {
     let (Some(data), Some(packs)) = (
-        std::env::var_os("CHUNKRAY_DATA"),
-        std::env::var_os("CHUNKRAY_PACKS"),
+        std::env::var_os("LUMLITH_DATA"),
+        std::env::var_os("LUMLITH_PACKS"),
     ) else {
-        eprintln!("CHUNKRAY_DATA or CHUNKRAY_PACKS is not set; skipping");
+        eprintln!("LUMLITH_DATA or LUMLITH_PACKS is not set; skipping");
         return;
     };
     let folders = Folders {

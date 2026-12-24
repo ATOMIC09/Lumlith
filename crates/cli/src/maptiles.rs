@@ -1,4 +1,4 @@
-//! `chunkray map --gpu --tiles`: draws a map through the tiles of a view and reports it.
+//! `lumlith map --gpu --tiles`: draws a map through the tiles of a view and reports it.
 
 use std::fmt::Write;
 use std::path::Path;

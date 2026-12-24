@@ -9,7 +9,7 @@ use crate::app::Slot;
 use crate::fonts::{regular, semibold};
 use crate::{ICON_SIZE, LEAST_SIZE, icon, text, theme};
 
-const HEADING: &str = "ChunkRay needs a graphics card with Vulkan.";
+const HEADING: &str = "Lumlith needs a graphics card with Vulkan.";
 const HELP: &str = "None was found on this computer. A newer driver from the maker of the card \
                     may help.";
 
@@ -38,7 +38,7 @@ pub fn show(slot: &Slot) {
     }));
     let mut native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("ChunkRay")
+            .with_title("Lumlith")
             .with_icon(egui::IconData {
                 rgba: icon::rgba(ICON_SIZE),
                 width: ICON_SIZE,
@@ -49,7 +49,7 @@ pub fn show(slot: &Slot) {
     };
     native.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(setup);
     let _ = eframe::run_native(
-        "ChunkRay",
+        "Lumlith",
         native,
         Box::new(move |cc| {
             cc.egui_ctx.set_fonts(fonts);

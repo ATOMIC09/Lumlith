@@ -125,7 +125,7 @@ pub fn write(workspace: &Workspace) -> Result<(), String> {
     }
 
     let mut out = String::from(
-        "ChunkRay contains the work of others: the libraries listed here and the Rust standard \
+        "Lumlith contains the work of others: the libraries listed here and the Rust standard \
          library.\nTheir licences and copyright notices follow.\n\n\
          Libraries (name, version, licence, source)\n\n",
     );

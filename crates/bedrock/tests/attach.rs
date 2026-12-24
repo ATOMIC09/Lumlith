@@ -1,5 +1,5 @@
 //! The attachment check on big-town: the side of the cell with a solid block is the side the
-//! cover is on (needs `CHUNKRAY_DATA`).
+//! cover is on (needs `LUMLITH_DATA`).
 
 use std::path::PathBuf;
 
@@ -30,8 +30,8 @@ fn check_single(result: &AttachResult, key: &str, value: i32, side: Face) {
 
 #[test]
 fn big_town_attachment() {
-    let Some(data) = std::env::var_os("CHUNKRAY_DATA").map(PathBuf::from) else {
-        eprintln!("CHUNKRAY_DATA is not set; skipping");
+    let Some(data) = std::env::var_os("LUMLITH_DATA").map(PathBuf::from) else {
+        eprintln!("LUMLITH_DATA is not set; skipping");
         return;
     };
     let world = BedrockWorld::open(&data.join("big-town")).unwrap();

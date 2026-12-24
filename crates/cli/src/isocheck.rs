@@ -1,4 +1,4 @@
-//! `chunkray iso-check`: draws an area with all its bricks and with the hidden ones covered, from
+//! `lumlith iso-check`: draws an area with all its bricks and with the hidden ones covered, from
 //! the four sides of the isometric view, and counts the pixels that differ.
 //!
 //! The hidden bricks are found around the area, or taken from region cache files.

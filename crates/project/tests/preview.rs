@@ -1,5 +1,5 @@
-//! The preview of a scene against the render jobs of the same scene (needs `CHUNKRAY_PACKS`, and
-//! `CHUNKRAY_DATA` for the test world).
+//! The preview of a scene against the render jobs of the same scene (needs `LUMLITH_PACKS`, and
+//! `LUMLITH_DATA` for the test world).
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -15,8 +15,8 @@ const SIZE: [u32; 2] = [320, 180];
 
 /// The packs, tints and device; `None` when the packs or a GPU are missing.
 fn setup() -> Option<(Folders, Packs, BiomeTints, gpu::Gpu)> {
-    let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
-        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+    let Some(dir) = std::env::var_os("LUMLITH_PACKS") else {
+        eprintln!("LUMLITH_PACKS is not set; skipping");
         return None;
     };
     let device = match gpu::Gpu::open(None) {
@@ -49,7 +49,7 @@ fn job_bytes(
     (camera.width, camera.height) = (size[0], size[1]);
     let mut settings = scene.settings(None);
     settings.samples = samples;
-    let name = format!("chunkray-preview-{}.png", std::process::id());
+    let name = format!("lumlith-preview-{}.png", std::process::id());
     let png = std::env::temp_dir().join(name);
     let job = RenderJob {
         camera,
@@ -223,8 +223,8 @@ fn a_preview_of_the_synthetic_world_matches_the_jobs() {
 #[test]
 fn a_preview_of_a_test_world_matches_the_jobs() {
     let _guard = gpu::test_lock();
-    let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
-        eprintln!("CHUNKRAY_DATA is not set; skipping");
+    let Some(data) = std::env::var_os("LUMLITH_DATA") else {
+        eprintln!("LUMLITH_DATA is not set; skipping");
         return;
     };
     let Some((folders, packs, tints, device)) = setup() else {
@@ -245,14 +245,14 @@ fn a_preview_of_a_test_world_matches_the_jobs() {
     check(&opened, &packs, &tints, &device, &scene);
 }
 
-/// Prints the load time and the preview's speed for the scene file `CHUNKRAY_SCENE` names:
+/// Prints the load time and the preview's speed for the scene file `LUMLITH_SCENE` names:
 /// `cargo test --release -p project --test preview -- --ignored --nocapture`.
 #[test]
 #[ignore = "timing only"]
 fn print_the_preview_times() {
     let _guard = gpu::test_lock();
-    let Some(file) = std::env::var_os("CHUNKRAY_SCENE") else {
-        eprintln!("CHUNKRAY_SCENE is not set; skipping");
+    let Some(file) = std::env::var_os("LUMLITH_SCENE") else {
+        eprintln!("LUMLITH_SCENE is not set; skipping");
         return;
     };
     let Some((folders, packs, tints, device)) = setup() else {

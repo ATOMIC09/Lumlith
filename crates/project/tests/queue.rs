@@ -1,5 +1,5 @@
-//! The render queue against render jobs of the same scenes (needs `CHUNKRAY_PACKS` and a GPU, and
-//! `CHUNKRAY_DATA` for the test world).
+//! The render queue against render jobs of the same scenes (needs `LUMLITH_PACKS` and a GPU, and
+//! `LUMLITH_DATA` for the test world).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -17,7 +17,7 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new(tag: &str) -> Temp {
-        let dir = std::env::temp_dir().join(format!("chunkray-queue-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lumlith-queue-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Temp(dir)
@@ -80,8 +80,8 @@ struct Setup {
 }
 
 fn setup() -> Option<Setup> {
-    let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
-        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+    let Some(dir) = std::env::var_os("LUMLITH_PACKS") else {
+        eprintln!("LUMLITH_PACKS is not set; skipping");
         return None;
     };
     let device = match gpu::Gpu::open(None) {
@@ -300,8 +300,8 @@ fn queued_scenes_give_the_files_of_the_jobs() {
 #[test]
 fn a_queued_test_world_gives_the_files_of_the_jobs() {
     let _guard = gpu::test_lock();
-    let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
-        eprintln!("CHUNKRAY_DATA is not set; skipping");
+    let Some(data) = std::env::var_os("LUMLITH_DATA") else {
+        eprintln!("LUMLITH_DATA is not set; skipping");
         return;
     };
     let Some(setup) = setup() else {

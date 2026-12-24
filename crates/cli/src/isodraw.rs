@@ -1,4 +1,4 @@
-//! `chunkray iso`: a picture of the isometric view, drawn on the GPU from regions.
+//! `lumlith iso`: a picture of the isometric view, drawn on the GPU from regions.
 
 use std::fmt::Write;
 use std::path::PathBuf;

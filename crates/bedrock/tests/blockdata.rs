@@ -1,5 +1,5 @@
-//! Block textures of the installed game against a world (needs `CHUNKRAY_PACKS` and
-//! `CHUNKRAY_DATA`).
+//! Block textures of the installed game against a world (needs `LUMLITH_PACKS` and
+//! `LUMLITH_DATA`).
 
 use std::path::PathBuf;
 
@@ -19,7 +19,7 @@ fn env_dir(name: &str) -> Option<PathBuf> {
 
 #[test]
 fn big_town_texture_coverage() {
-    let (Some(packs), Some(data)) = (env_dir("CHUNKRAY_PACKS"), env_dir("CHUNKRAY_DATA")) else {
+    let (Some(packs), Some(data)) = (env_dir("LUMLITH_PACKS"), env_dir("LUMLITH_DATA")) else {
         return;
     };
     let stack = PackStack::open(&packs).unwrap();

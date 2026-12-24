@@ -1,4 +1,4 @@
-//! `chunkray entities`: the block entities and armor stands of a world.
+//! `lumlith entities`: the block entities and armor stands of a world.
 
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -138,7 +138,7 @@ fn stand_text(a: &ArmorStand) -> String {
     )
 }
 
-/// Builds the text printed by `chunkray entities`.
+/// Builds the text printed by `lumlith entities`.
 pub fn entities_command(spec: &str, opts: &Options) -> Result<String, String> {
     let start = Instant::now();
     let opened = folders(opts).open_world(spec).map_err(error_text)?;

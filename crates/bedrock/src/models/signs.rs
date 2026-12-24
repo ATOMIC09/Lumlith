@@ -81,7 +81,7 @@ pub(crate) const SIGN_THICK: f32 = 4.0 / 3.0;
 
 /// The turn of a wall sign or a hanging sign on a wall, in sixteenths: the face the sign looks
 /// at is named by `facing_direction` (2 north, 3 south, 4 west, 5 east); the sign stands against
-/// the opposite wall (checked with `chunkray attach`).
+/// the opposite wall (checked with `lumlith attach`).
 pub(crate) fn wall_turn(state: &BlockState) -> Option<i32> {
     let front = facing_in(state, &DROPPER_FACES)?;
     Some(4 * TURN.iter().position(|f| *f == front)? as i32)

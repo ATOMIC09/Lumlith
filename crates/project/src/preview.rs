@@ -332,11 +332,11 @@ mod tests {
     use super::Preview;
     use crate::{Folders, JobState, SceneBox, SceneFile};
 
-    /// Needs `CHUNKRAY_PACKS` and a graphics card.
+    /// Needs `LUMLITH_PACKS` and a graphics card.
     #[test]
     fn measuring_the_speed_leaves_the_next_samples_as_they_were() {
-        let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
-            eprintln!("CHUNKRAY_PACKS is not set; skipping");
+        let Some(dir) = std::env::var_os("LUMLITH_PACKS") else {
+            eprintln!("LUMLITH_PACKS is not set; skipping");
             return;
         };
         let gpu = match gpu::Gpu::open(None) {
@@ -388,16 +388,16 @@ mod tests {
     }
 
     /// Prints how far the town's quick picture of 1, 4 and 16 rays per pixel is from one of 256
-    /// (needs `CHUNKRAY_PACKS`, `CHUNKRAY_DATA` and a graphics card):
+    /// (needs `LUMLITH_PACKS`, `LUMLITH_DATA` and a graphics card):
     /// `cargo test --release -p project --lib smooth -- --ignored --nocapture`.
     #[test]
     #[ignore = "a measurement"]
     fn print_the_smoothness_of_the_preview() {
         let (Some(packs), Some(data)) = (
-            std::env::var_os("CHUNKRAY_PACKS"),
-            std::env::var_os("CHUNKRAY_DATA"),
+            std::env::var_os("LUMLITH_PACKS"),
+            std::env::var_os("LUMLITH_DATA"),
         ) else {
-            eprintln!("CHUNKRAY_PACKS or CHUNKRAY_DATA is not set; skipping");
+            eprintln!("LUMLITH_PACKS or LUMLITH_DATA is not set; skipping");
             return;
         };
         let gpu = gpu::Gpu::open(None).unwrap();

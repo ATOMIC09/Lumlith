@@ -1,32 +1,32 @@
-//! Runs the built `chunkray` binary.
+//! Runs the built `lumlith` binary.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const USAGE: &str = "\
-usage: chunkray worlds [--worlds-dir <dir>]
-       chunkray info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray entities <world> [--dim overworld|nether|end|all] [--box <dim> <x0> <y0> <z0> <x1> <y1> <z1>] [--kind <k>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--no-clean] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--water-depth <0 to 1>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--side <yaw>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--side <yaw>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--no-clean] [--top <y>] [--ceiling <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray packs [--packs-dir <dir>] [--dump <texture>]
-       chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
-       chunkray gpu-info [--adapter <text>]
-       chunkray gpu-test [--adapter <text>] [--size <W>x<H>] [--out <file>]
+usage: lumlith worlds [--worlds-dir <dir>]
+       lumlith info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith entities <world> [--dim overworld|nether|end|all] [--box <dim> <x0> <y0> <z0> <x1> <y1> <z1>] [--kind <k>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--no-clean] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--water-depth <0 to 1>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--side <yaw>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--side <yaw>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--no-clean] [--top <y>] [--ceiling <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith packs [--packs-dir <dir>] [--dump <texture>]
+       lumlith biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
+       lumlith gpu-info [--adapter <text>]
+       lumlith gpu-test [--adapter <text>] [--size <W>x<H>] [--out <file>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
@@ -184,10 +184,10 @@ usage: chunkray worlds [--worlds-dir <dir>]
 ";
 
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_chunkray"))
+    Command::new(env!("CARGO_BIN_EXE_lumlith"))
         .args(args)
         .output()
-        .expect("run chunkray")
+        .expect("run lumlith")
 }
 
 fn assert_fails_silently(args: &[&str]) {
@@ -236,7 +236,7 @@ fn bad_invocations_exit_one() {
 
 #[test]
 fn folder_without_level_dat_is_rejected() {
-    let dir = std::env::temp_dir().join(format!("chunkray-cli-empty-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lumlith-cli-empty-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let spec = dir.to_str().unwrap().to_string();
     let out = run(&["info", &spec]);
@@ -297,8 +297,8 @@ fn neighbours_with_bad_arguments_exits_one() {
 
 #[test]
 fn neighbours_bedrock_world() {
-    let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
-        eprintln!("CHUNKRAY_DATA is not set; skipping");
+    let Some(data) = std::env::var_os("LUMLITH_DATA") else {
+        eprintln!("LUMLITH_DATA is not set; skipping");
         return;
     };
     let world = Path::new(&data).join("test-blocks");
@@ -333,8 +333,8 @@ water	"
 
 #[test]
 fn attach_bedrock_world() {
-    let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
-        eprintln!("CHUNKRAY_DATA is not set; skipping");
+    let Some(data) = std::env::var_os("LUMLITH_DATA") else {
+        eprintln!("LUMLITH_DATA is not set; skipping");
         return;
     };
     let world = Path::new(&data).join("test-blocks");
@@ -359,8 +359,8 @@ chunks  "
 
 #[test]
 fn info_bedrock_world() {
-    let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
-        eprintln!("CHUNKRAY_DATA is not set; skipping");
+    let Some(data) = std::env::var_os("LUMLITH_DATA") else {
+        eprintln!("LUMLITH_DATA is not set; skipping");
         return;
     };
     let world = std::path::Path::new(&data).join("test-blocks");
@@ -375,7 +375,7 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new(tag: &str) -> Temp {
-        let dir = std::env::temp_dir().join(format!("chunkray-cli-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lumlith-cli-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Temp(dir)
@@ -453,8 +453,8 @@ fn chunk_lines(text: &str) -> Vec<&str> {
 
 #[test]
 fn info_makes_a_snapshot_copy() {
-    let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
-        eprintln!("CHUNKRAY_DATA is not set; skipping");
+    let Some(data) = std::env::var_os("LUMLITH_DATA") else {
+        eprintln!("LUMLITH_DATA is not set; skipping");
         return;
     };
     let source = Path::new(&data).join("test-blocks");
@@ -500,8 +500,8 @@ source  in place
 
 #[test]
 fn census_bedrock_world() {
-    let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
-        eprintln!("CHUNKRAY_DATA is not set; skipping");
+    let Some(data) = std::env::var_os("LUMLITH_DATA") else {
+        eprintln!("LUMLITH_DATA is not set; skipping");
         return;
     };
     let world = Path::new(&data).join("test-blocks");
@@ -552,10 +552,10 @@ fn packs_dump_unknown_texture_exits_one() {
 #[test]
 fn scene_words_pack_and_unpack_equal() {
     let (Some(data), Some(packs)) = (
-        std::env::var_os("CHUNKRAY_DATA"),
-        std::env::var_os("CHUNKRAY_PACKS"),
+        std::env::var_os("LUMLITH_DATA"),
+        std::env::var_os("LUMLITH_PACKS"),
     ) else {
-        eprintln!("CHUNKRAY_DATA or CHUNKRAY_PACKS is not set; skipping");
+        eprintln!("LUMLITH_DATA or LUMLITH_PACKS is not set; skipping");
         return;
     };
     let world = Path::new(&data).join("4-chunks");
@@ -595,14 +595,14 @@ fn scene_words_pack_and_unpack_equal() {
 #[test]
 fn render_compares_with_a_reference_exr() {
     let (Some(data), Some(packs)) = (
-        std::env::var_os("CHUNKRAY_DATA"),
-        std::env::var_os("CHUNKRAY_PACKS"),
+        std::env::var_os("LUMLITH_DATA"),
+        std::env::var_os("LUMLITH_PACKS"),
     ) else {
-        eprintln!("CHUNKRAY_DATA or CHUNKRAY_PACKS is not set; skipping");
+        eprintln!("LUMLITH_DATA or LUMLITH_PACKS is not set; skipping");
         return;
     };
     let world = Path::new(&data).join("test-blocks5");
-    let dir = std::env::temp_dir().join(format!("chunkray-ref-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lumlith-ref-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let exr = dir.join("ref.exr");
     let png = dir.join("out.png");
@@ -722,8 +722,8 @@ fn scene_takes_no_world_and_no_view_options() {
 
 #[test]
 fn saved_scene_renders_the_same_image() {
-    let Some(packs) = std::env::var_os("CHUNKRAY_PACKS") else {
-        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+    let Some(packs) = std::env::var_os("LUMLITH_PACKS") else {
+        eprintln!("LUMLITH_PACKS is not set; skipping");
         return;
     };
     let tmp = Temp::new("scene");
@@ -774,7 +774,7 @@ fn albedo_scene(tmp: &Temp, world: &str, samples: u32, bits: u32, biome: &str) -
     let path = tmp.0.join(format!("{samples}-{bits}.json"));
     let text = format!(
         r#"{{
-  "chunkray_scene": 1,
+  "lumlith_scene": 1,
   "world": "{world}",
   "dimension": "overworld",
   "box": {{ "min": [-32, 0, -32], "max": [32, 128, 32] }},
@@ -853,8 +853,8 @@ fn scene_errors_name_the_field_of_the_file() {
 
 #[test]
 fn scene_biome_and_world_errors_name_the_field() {
-    let Some(packs) = std::env::var_os("CHUNKRAY_PACKS") else {
-        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+    let Some(packs) = std::env::var_os("LUMLITH_PACKS") else {
+        eprintln!("LUMLITH_PACKS is not set; skipping");
         return;
     };
     let packs = packs.to_str().unwrap();

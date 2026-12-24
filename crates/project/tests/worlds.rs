@@ -14,8 +14,7 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new(tag: &str) -> Temp {
-        let dir =
-            std::env::temp_dir().join(format!("chunkray-worlds-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lumlith-worlds-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Temp(dir)
@@ -217,8 +216,8 @@ fn a_damaged_picture_is_an_error() {
 
 #[test]
 fn the_spawn_point_of_a_real_world() {
-    let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
-        eprintln!("skipped: CHUNKRAY_DATA is not set");
+    let Some(data) = std::env::var_os("LUMLITH_DATA") else {
+        eprintln!("skipped: LUMLITH_DATA is not set");
         return;
     };
     let tmp = Temp::new("spawn");

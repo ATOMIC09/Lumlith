@@ -1,4 +1,4 @@
-//! Decodes every sub-chunk of the test worlds when `CHUNKRAY_DATA` is set.
+//! Decodes every sub-chunk of the test worlds when `LUMLITH_DATA` is set.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -13,10 +13,10 @@ use world::{ChunkPos, Dimension};
 const DIMS: [Dimension; 3] = [Dimension::Overworld, Dimension::Nether, Dimension::End];
 
 fn data_dir() -> Option<PathBuf> {
-    match std::env::var_os("CHUNKRAY_DATA") {
+    match std::env::var_os("LUMLITH_DATA") {
         Some(dir) => Some(PathBuf::from(dir)),
         None => {
-            eprintln!("CHUNKRAY_DATA is not set; skipping");
+            eprintln!("LUMLITH_DATA is not set; skipping");
             None
         }
     }

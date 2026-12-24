@@ -1,5 +1,5 @@
-//! Isometric tiles on the synthetic world (needs `CHUNKRAY_PACKS`) and on the town (needs
-//! `CHUNKRAY_DATA` too).
+//! Isometric tiles on the synthetic world (needs `LUMLITH_PACKS`) and on the town (needs
+//! `LUMLITH_DATA` too).
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -23,8 +23,8 @@ struct Setup {
 impl Setup {
     /// `None` when the packs, or the folder a test world is in, are not given.
     fn new(world: Option<&str>) -> Option<Setup> {
-        let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
-            eprintln!("CHUNKRAY_PACKS is not set; skipping");
+        let Some(dir) = std::env::var_os("LUMLITH_PACKS") else {
+            eprintln!("LUMLITH_PACKS is not set; skipping");
             return None;
         };
         let folders = Folders {
@@ -34,8 +34,8 @@ impl Setup {
         let spec = match world {
             None => "synthetic:demo".to_string(),
             Some(name) => {
-                let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
-                    eprintln!("CHUNKRAY_DATA is not set; skipping");
+                let Some(data) = std::env::var_os("LUMLITH_DATA") else {
+                    eprintln!("LUMLITH_DATA is not set; skipping");
                     return None;
                 };
                 PathBuf::from(data).join(name).display().to_string()
@@ -250,7 +250,7 @@ fn a_town_tile_does_not_depend_on_what_was_loaded_before() {
         return;
     };
     let town = IsoSettings {
-        cache_dir: Some(std::env::temp_dir().join("chunkray-iso-tiles-test")),
+        cache_dir: Some(std::env::temp_dir().join("lumlith-iso-tiles-test")),
         ..settings(4)
     };
     // The town's middle, about (150, 64, 200), at 1 pixel per block.

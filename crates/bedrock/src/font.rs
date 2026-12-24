@@ -680,8 +680,8 @@ pub(crate) mod tests {
 
     #[test]
     fn signs_break_as_in_the_game() {
-        let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
-            eprintln!("CHUNKRAY_PACKS is not set; skipping");
+        let Some(dir) = std::env::var_os("LUMLITH_PACKS") else {
+            eprintln!("LUMLITH_PACKS is not set; skipping");
             return;
         };
         let stack = PackStack::open(dir.as_ref()).unwrap();

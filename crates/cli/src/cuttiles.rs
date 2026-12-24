@@ -1,4 +1,4 @@
-//! The second part of `chunkray columns --bench cuts`: the map's tiles following a height cut
+//! The second part of `lumlith columns --bench cuts`: the map's tiles following a height cut
 //! that is dragged, around the spawn point, and their check against tiles made for one height.
 
 use std::fmt::Write;

@@ -1,5 +1,5 @@
 //! Times and checks of the tiles while the height cut is dragged over a real world (ignored; needs
-//! `CHUNKRAY_DATA` and `CHUNKRAY_PACKS`, writes to `out/`).
+//! `LUMLITH_DATA` and `LUMLITH_PACKS`, writes to `out/`).
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -33,12 +33,12 @@ fn out() -> PathBuf {
 fn setup() -> Setup {
     let var = |name| PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("set {name}")));
     let folders = Folders {
-        packs_dir: Some(var("CHUNKRAY_PACKS")),
+        packs_dir: Some(var("LUMLITH_PACKS")),
         ..Folders::default()
     };
     let packs = folders.open_packs().unwrap();
     let tints = packs.load_tints().unwrap();
-    let world = var("CHUNKRAY_DATA").join("big-town");
+    let world = var("LUMLITH_DATA").join("big-town");
     Setup {
         opened: folders.open_world(world.to_str().unwrap()).unwrap(),
         packs,

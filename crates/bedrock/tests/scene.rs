@@ -1,4 +1,4 @@
-//! A scene of 4-chunks against the chunks themselves (needs `CHUNKRAY_DATA`).
+//! A scene of 4-chunks against the chunks themselves (needs `LUMLITH_DATA`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -53,8 +53,8 @@ impl Rng {
 
 #[test]
 fn four_chunks_cells_match_read_chunk() {
-    let Some(data) = std::env::var_os("CHUNKRAY_DATA").map(PathBuf::from) else {
-        eprintln!("CHUNKRAY_DATA is not set; skipping");
+    let Some(data) = std::env::var_os("LUMLITH_DATA").map(PathBuf::from) else {
+        eprintln!("LUMLITH_DATA is not set; skipping");
         return;
     };
     let world = BedrockWorld::open(&data.join("4-chunks")).unwrap();

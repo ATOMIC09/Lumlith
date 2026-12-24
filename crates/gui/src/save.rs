@@ -98,7 +98,7 @@ mod tests {
 
     impl Temp {
         fn new(tag: &str) -> Temp {
-            let name = format!("chunkray-gui-{tag}-{}", std::process::id());
+            let name = format!("lumlith-gui-{tag}-{}", std::process::id());
             let dir = std::env::temp_dir().join(name);
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
@@ -130,7 +130,7 @@ mod tests {
     #[test]
     fn saves_the_box_and_says_where() {
         let temp = Temp::new("save");
-        let dir = temp.0.join("Documents").join("ChunkRay");
+        let dir = temp.0.join("Documents").join("Lumlith");
         let dim = Dimension::Nether;
         let saved = save(Some(&dir), "My World", scene("some/world", dim));
         let path = saved.path().unwrap();
@@ -140,7 +140,7 @@ mod tests {
         let read = SceneFile::load(path).unwrap();
         assert_eq!((read.world.as_str(), read.dimension), ("some/world", dim));
         assert_eq!(read.bounds, BOUNDS);
-        let folder = Path::new("Documents").join("ChunkRay");
+        let folder = Path::new("Documents").join("Lumlith");
         let text = format!("Saved in {}", folder.display());
         assert_eq!(saved.note(), (text, theme::QUIET));
         assert!(saved.is_of(&scene("some/world", dim)));

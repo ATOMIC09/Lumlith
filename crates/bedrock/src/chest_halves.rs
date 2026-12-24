@@ -1,5 +1,5 @@
 //! For the views that read block states only: what block entities hold goes into the states, as
-//! properties of our own. The chests of a large chest get `chunkray:half`, which says which half
+//! properties of our own. The chests of a large chest get `lumlith:half`, which says which half
 //! they are; what other blocks and armor stands show goes in as [`view_data`] says.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -19,7 +19,7 @@ use crate::packs::PackStack;
 use crate::view_data::{self, Source};
 
 /// The name of the property. It is never in a world's own states.
-pub const HALF: &str = "chunkray:half";
+pub const HALF: &str = "lumlith:half";
 /// The value of [`HALF`] for the half a viewer in front sees on the left.
 pub const LEFT: &str = "left";
 const RIGHT: &str = "right";

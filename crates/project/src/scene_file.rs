@@ -21,7 +21,7 @@ const VERSION: u32 = 1;
 #[serde(deny_unknown_fields)]
 pub struct SceneFile {
     /// The version of the file form; 1.
-    #[serde(rename = "chunkray_scene")]
+    #[serde(rename = "lumlith_scene")]
     pub version: u32,
     /// The world, as the user named it.
     pub world: String,
@@ -282,7 +282,7 @@ impl SceneFile {
     pub fn validate(&self) -> Result<(), Error> {
         let fail = |text: String| Err(Error::Other(text));
         if self.version != VERSION {
-            return fail(format!("chunkray_scene must be {VERSION}"));
+            return fail(format!("lumlith_scene must be {VERSION}"));
         }
         if let Err(e) = self.render_box() {
             return fail(format!("box: {e}"));
@@ -422,8 +422,8 @@ fn parse(bytes: &[u8]) -> Result<SceneFile, String> {
     // The version comes first: a newer file must say so, not that a field of it is unknown.
     let value: Value =
         serde_json::from_slice(bytes).map_err(|e| format!("cannot read the JSON: {e}"))?;
-    let Some(version) = value.get("chunkray_scene") else {
-        return Err("not a ChunkRay scene file (it has no chunkray_scene)".to_string());
+    let Some(version) = value.get("lumlith_scene") else {
+        return Err("not a Lumlith scene file (it has no lumlith_scene)".to_string());
     };
     match version.as_u64() {
         Some(v) if v == u64::from(VERSION) => {}
@@ -432,7 +432,7 @@ fn parse(bytes: &[u8]) -> Result<SceneFile, String> {
                 "scene file version {v} is newer than version {VERSION}, the newest this program reads"
             ));
         }
-        _ => return Err(format!("chunkray_scene must be {VERSION}, not {version}")),
+        _ => return Err(format!("lumlith_scene must be {VERSION}, not {version}")),
     }
     // Read again from the bytes, not from `value`, so that errors have a line and a column.
     let scene: SceneFile = serde_json::from_slice(bytes).map_err(|e| describe(bytes, &e))?;
@@ -498,7 +498,7 @@ mod tests {
     impl Temp {
         fn new(tag: &str) -> Temp {
             let dir =
-                std::env::temp_dir().join(format!("chunkray-scene-{tag}-{}", std::process::id()));
+                std::env::temp_dir().join(format!("lumlith-scene-{tag}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             Temp(dir)
@@ -552,7 +552,7 @@ mod tests {
     }
 
     const SAMPLE_TEXT: &str = r#"{
-  "chunkray_scene": 1,
+  "lumlith_scene": 1,
   "world": "big-town",
   "dimension": "overworld",
   "box": {
@@ -694,7 +694,7 @@ mod tests {
     #[test]
     fn broken_json() {
         let tmp = Temp::new("cut");
-        let error = load_error(&tmp, "{\n  \"chunkray_scene\": 1,\n");
+        let error = load_error(&tmp, "{\n  \"lumlith_scene\": 1,\n");
         assert!(error.starts_with("cannot read the JSON: "), "{error}");
         assert!(error.contains("line 3"), "{error}");
     }
@@ -702,10 +702,10 @@ mod tests {
     #[test]
     fn no_version() {
         let tmp = Temp::new("nover");
-        for text in [edited("  \"chunkray_scene\": 1,\n", ""), "[1]".to_string()] {
+        for text in [edited("  \"lumlith_scene\": 1,\n", ""), "[1]".to_string()] {
             assert_eq!(
                 load_error(&tmp, &text),
-                "not a ChunkRay scene file (it has no chunkray_scene)"
+                "not a Lumlith scene file (it has no lumlith_scene)"
             );
         }
     }
@@ -713,15 +713,15 @@ mod tests {
     #[test]
     fn newer_or_odd_version() {
         let tmp = Temp::new("newer");
-        let text = edited("\"chunkray_scene\": 1", "\"chunkray_scene\": 2, \"new\": 0");
+        let text = edited("\"lumlith_scene\": 1", "\"lumlith_scene\": 2, \"new\": 0");
         assert_eq!(
             load_error(&tmp, &text),
             "scene file version 2 is newer than version 1, the newest this program reads"
         );
-        let text = edited("\"chunkray_scene\": 1", "\"chunkray_scene\": \"1\"");
+        let text = edited("\"lumlith_scene\": 1", "\"lumlith_scene\": \"1\"");
         assert_eq!(
             load_error(&tmp, &text),
-            "chunkray_scene must be 1, not \"1\""
+            "lumlith_scene must be 1, not \"1\""
         );
     }
 
@@ -802,7 +802,7 @@ mod tests {
         assert_eq!(SceneFile::load(&path).unwrap(), sample());
         // Lines and columns are those of the text without the mark, as an editor shows them.
         for text in [
-            "{\"chunkray_scene\": 1, \"x\": 0}".to_string(),
+            "{\"lumlith_scene\": 1, \"x\": 0}".to_string(),
             edited("\"samples\": 64", "\"samples\": \"8\""),
         ] {
             assert_eq!(

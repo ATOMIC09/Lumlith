@@ -1,4 +1,4 @@
-//! `chunkray iso-scan`: per region, how many bricks the isometric view has to keep, and the
+//! `lumlith iso-scan`: per region, how many bricks the isometric view has to keep, and the
 //! region cache files.
 
 use std::collections::BTreeMap;

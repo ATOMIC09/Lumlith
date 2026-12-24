@@ -1,4 +1,4 @@
-//! The worker on the synthetic world (needs `CHUNKRAY_PACKS` and a graphics device).
+//! The worker on the synthetic world (needs `LUMLITH_PACKS` and a graphics device).
 
 use std::path::PathBuf;
 use std::sync::mpsc::RecvTimeoutError;
@@ -27,8 +27,8 @@ fn want(cut: Option<i32>, tiles: &[TileKey], dragging: bool) -> Want {
 #[test]
 fn one_maker_serves_two_heights_and_sleeps_between_them() {
     let _guard = gpu::test_lock();
-    let Some(packs_dir) = std::env::var_os("CHUNKRAY_PACKS") else {
-        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+    let Some(packs_dir) = std::env::var_os("LUMLITH_PACKS") else {
+        eprintln!("LUMLITH_PACKS is not set; skipping");
         return;
     };
     let Ok(device) = gpu::Gpu::open(None) else {
@@ -113,8 +113,8 @@ fn one_maker_serves_two_heights_and_sleeps_between_them() {
 #[test]
 fn names_the_top_block_shown() {
     let _guard = gpu::test_lock();
-    let Some(packs_dir) = std::env::var_os("CHUNKRAY_PACKS") else {
-        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+    let Some(packs_dir) = std::env::var_os("LUMLITH_PACKS") else {
+        eprintln!("LUMLITH_PACKS is not set; skipping");
         return;
     };
     let Ok(device) = gpu::Gpu::open(None) else {

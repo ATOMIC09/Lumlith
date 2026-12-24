@@ -1,5 +1,5 @@
 //! No block of the installed game whose image has holes is drawn as a full opaque cube (needs
-//! `CHUNKRAY_PACKS`).
+//! `LUMLITH_PACKS`).
 
 use std::path::PathBuf;
 
@@ -10,8 +10,8 @@ use blocks::{Opacity, Shape};
 use world::{BlockState, PropValue};
 
 fn stack() -> Option<PackStack> {
-    let Some(packs) = std::env::var_os("CHUNKRAY_PACKS").map(PathBuf::from) else {
-        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+    let Some(packs) = std::env::var_os("LUMLITH_PACKS").map(PathBuf::from) else {
+        eprintln!("LUMLITH_PACKS is not set; skipping");
         return None;
     };
     Some(PackStack::open(&packs).unwrap())

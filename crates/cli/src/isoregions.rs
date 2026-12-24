@@ -1,4 +1,4 @@
-//! `chunkray iso-check --gpu-regions`: the regions held one by one on the GPU against one box made
+//! `lumlith iso-check --gpu-regions`: the regions held one by one on the GPU against one box made
 //! of the same regions, and against the CPU tracer.
 
 use std::fmt::Write;

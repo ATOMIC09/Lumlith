@@ -482,7 +482,7 @@ fn two_writes_give_the_same_bytes() {
 
 #[test]
 fn a_file_with_another_stamp_is_scanned_again() {
-    let dir = std::env::temp_dir().join(format!("chunkray-cache-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lumlith-cache-test-{}", std::process::id()));
     let r = sample_region();
     let cache = crate::RegionCache::new(&dir, b"one".to_vec(), crate::ScanStart::Top);
     cache.store(Dimension::Overworld, &r).unwrap();
@@ -1420,7 +1420,7 @@ fn runs_stay_within_their_limit() {
 #[test]
 fn without_scans_a_store_scans_nothing_and_writes_nothing() {
     let (w, wanted) = three_regions();
-    let dir = std::env::temp_dir().join(format!("chunkray-drag-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lumlith-drag-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let start = crate::ScanStart::Cut(6);
     let cache = RegionCache::new(&dir, vec![1], start);

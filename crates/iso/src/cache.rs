@@ -11,7 +11,7 @@ use crate::region::{BIOME_SIDE, GRID_SIDE, HIDDEN, UNIFORM, heights};
 use crate::{ALL_SIDES, Counts, Entry, Region};
 
 /// The first bytes of every file.
-const MAGIC: &[u8; 6] = b"CRISO\0";
+const MAGIC: &[u8; 6] = b"LLISO\0";
 /// The layout of the files; change it whenever the layout or what is stored changes.
 pub const FORMAT_VERSION: u32 = 12;
 /// The compression level of the files (0 to 9).

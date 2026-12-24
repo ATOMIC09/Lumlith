@@ -1,4 +1,4 @@
-//! `chunkray iso --tiles`: draws a picture of the isometric view through the tiles of a view,
+//! `lumlith iso --tiles`: draws a picture of the isometric view through the tiles of a view,
 //! times it, and can check the tiles against a scene with all regions loaded.
 
 use std::collections::HashMap;

@@ -21,7 +21,7 @@ use crate::scan::{Layer, PaletteEntry, RegionColumns, ScanStart, ScanStats};
 use crate::table::Class;
 
 /// The first bytes of every cache file.
-const MAGIC: &[u8; 6] = b"CRMAP\0";
+const MAGIC: &[u8; 6] = b"LLMAP\0";
 /// The layout of the files; change it whenever the layout or what is stored changes.
 pub const FORMAT_VERSION: u32 = 15;
 /// The most bytes a payload may unpack to; a guard against damaged files.

@@ -1,4 +1,4 @@
-//! Gives `chunkray-app.exe` its icon and version details.
+//! Gives `lumlith-app.exe` its icon and version details.
 
 #[path = "src/icon.rs"]
 mod icon;
@@ -42,12 +42,12 @@ fn main() {
             part("CARGO_PKG_VERSION_PATCH"),
         ],
         text: &text,
-        product: "ChunkRay",
-        description: "ChunkRay",
-        file: "chunkray-app.exe",
+        product: "Lumlith",
+        description: "Lumlith",
+        file: "lumlith-app.exe",
         copyright: "AGPL-3.0",
     };
-    let path = PathBuf::from(var("OUT_DIR")).join("chunkray-app.res");
+    let path = PathBuf::from(var("OUT_DIR")).join("lumlith-app.res");
     std::fs::write(&path, res::file(&icons, &version)).expect("the .res file can be written");
     println!("cargo:rustc-link-arg-bins={}", path.display());
 }

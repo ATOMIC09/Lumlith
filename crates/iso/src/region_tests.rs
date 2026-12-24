@@ -297,10 +297,10 @@ fn damaged_and_foreign_files_are_refused() {
 
     // A sound container around a payload that does not parse.
     let tag = &bytes[10..19];
-    let payload = open(&bytes, b"CRISO\0", FORMAT_VERSION, tag, b"stamp").unwrap();
+    let payload = open(&bytes, b"LLISO\0", FORMAT_VERSION, tag, b"stamp").unwrap();
     for len in [0, 1, 9, 14, 30, payload.len() / 2, payload.len() - 1] {
         let file = seal(
-            b"CRISO\0",
+            b"LLISO\0",
             FORMAT_VERSION,
             tag,
             b"stamp",
@@ -312,7 +312,7 @@ fn damaged_and_foreign_files_are_refused() {
     for at in [0, 1, 4, 9, 14, 15, 16] {
         let mut bad = payload.clone();
         bad[at] = 0xff;
-        let file = seal(b"CRISO\0", FORMAT_VERSION, tag, b"stamp", &bad, 1);
+        let file = seal(b"LLISO\0", FORMAT_VERSION, tag, b"stamp", &bad, 1);
         // Refused or read as something else; never a panic.
         let _ = decode(&file, b"stamp", Some(CUT), MARGIN);
     }
@@ -320,7 +320,7 @@ fn damaged_and_foreign_files_are_refused() {
 
 #[test]
 fn the_cache_stores_and_loads() {
-    let dir = std::env::temp_dir().join(format!("chunkray-isocache-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lumlith-isocache-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let region = scan(&world(), 0, -1);
     let cache = IsoCache::new(&dir, b"one".to_vec(), Some(CUT), MARGIN);
@@ -354,7 +354,7 @@ fn a_region_of_one_side_keeps_part_of_the_whole_and_has_no_file() {
     let w = world();
     let whole = scan(&w, 0, 0);
     assert!(whole.is_complete());
-    let dir = std::env::temp_dir().join("chunkray-iso-one-side-test");
+    let dir = std::env::temp_dir().join("lumlith-iso-one-side-test");
     let cache = IsoCache::new(&dir, vec![1], Some(CUT), MARGIN);
     for direction in DIRECTIONS {
         let mut cells = Cells::new();

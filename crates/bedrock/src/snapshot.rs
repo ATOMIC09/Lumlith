@@ -103,18 +103,13 @@ fn remove_spares(root: &Path, name: &str, kept: u32) {
 pub fn default_cache_root() -> Option<PathBuf> {
     let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
     if cfg!(windows) {
-        var("LOCALAPPDATA").map(|p| Path::new(&p).join("ChunkRay"))
+        var("LOCALAPPDATA").map(|p| Path::new(&p).join("Lumlith"))
     } else if cfg!(target_os = "macos") {
-        var("HOME").map(|p| {
-            Path::new(&p)
-                .join("Library")
-                .join("Caches")
-                .join("ChunkRay")
-        })
+        var("HOME").map(|p| Path::new(&p).join("Library").join("Caches").join("Lumlith"))
     } else {
         match var("XDG_CACHE_HOME") {
-            Some(p) => Some(Path::new(&p).join("chunkray")),
-            None => var("HOME").map(|p| Path::new(&p).join(".cache").join("chunkray")),
+            Some(p) => Some(Path::new(&p).join("lumlith")),
+            None => var("HOME").map(|p| Path::new(&p).join(".cache").join("lumlith")),
         }
     }
 }
@@ -329,7 +324,7 @@ mod tests {
     impl Temp {
         fn new(tag: &str) -> Temp {
             let dir =
-                std::env::temp_dir().join(format!("chunkray-bedrock-{tag}-{}", std::process::id()));
+                std::env::temp_dir().join(format!("lumlith-bedrock-{tag}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             Temp(dir)

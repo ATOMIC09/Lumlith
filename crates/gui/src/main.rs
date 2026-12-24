@@ -1,4 +1,4 @@
-//! The `chunkray-app` window.
+//! The `lumlith-app` window.
 
 // No console window when started from the desktop.
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -84,7 +84,7 @@ const LEAST_SIZE: [f32; 2] = [800.0, 500.0];
 /// The wait before a window that could not be made after a loss is tried again.
 const NEXT_TRY: Duration = Duration::from_secs(1);
 /// Said when the program gives up.
-const TOO_OFTEN: &str = "The graphics card was reset too often, so ChunkRay has stopped.";
+const TOO_OFTEN: &str = "The graphics card was reset too often, so Lumlith has stopped.";
 /// The size of the window's icon; the system scales it down.
 const ICON_SIZE: u32 = 256;
 
@@ -183,7 +183,7 @@ fn run_windows(slot: &Slot, adapter: Option<&str>, scripted: bool) -> Result<(),
         let (theirs, watched) = (Arc::clone(slot), Arc::clone(&card));
         let ran = catch_unwind(AssertUnwindSafe(|| {
             eframe::run_native(
-                "ChunkRay",
+                "Lumlith",
                 native,
                 Box::new(move |cc| Ok(Box::new(app::App::new(cc, theirs, watched)?))),
             )
@@ -250,7 +250,7 @@ fn native_options(
     card: &Arc<Card>,
 ) -> eframe::NativeOptions {
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("ChunkRay")
+        .with_title("Lumlith")
         .with_icon(egui::IconData {
             rgba: icon::rgba(ICON_SIZE),
             width: ICON_SIZE,

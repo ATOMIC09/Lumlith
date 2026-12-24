@@ -1,5 +1,5 @@
 //! The views that read block states only against the 3D scene, cell by cell (needs
-//! `CHUNKRAY_PACKS`, and `CHUNKRAY_DATA` for the world test).
+//! `LUMLITH_PACKS`, and `LUMLITH_DATA` for the world test).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -29,8 +29,8 @@ const DIM: Dimension = Dimension::Overworld;
 const MAP_PICTURE: &str = "world/map/7/0000000000000000";
 
 fn packs() -> Option<(PathBuf, PackStack)> {
-    let Some(dir) = std::env::var_os("CHUNKRAY_PACKS").map(PathBuf::from) else {
-        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+    let Some(dir) = std::env::var_os("LUMLITH_PACKS").map(PathBuf::from) else {
+        eprintln!("LUMLITH_PACKS is not set; skipping");
         return None;
     };
     let stack = PackStack::open(&dir).unwrap();
@@ -498,8 +498,8 @@ fn armor_stands_look_as_in_the_3d_scene() {
 /// The rows of stands of the second town: with armor, and with dragon heads.
 #[test]
 fn stands_of_a_town_look_as_in_the_3d_scene() {
-    let Some(data) = std::env::var_os("CHUNKRAY_DATA").map(PathBuf::from) else {
-        eprintln!("CHUNKRAY_DATA is not set; skipping");
+    let Some(data) = std::env::var_os("LUMLITH_DATA").map(PathBuf::from) else {
+        eprintln!("LUMLITH_DATA is not set; skipping");
         return;
     };
     let Some(packs) = packs() else { return };
@@ -528,8 +528,8 @@ fn stands_of_a_town_look_as_in_the_3d_scene() {
 
 #[test]
 fn test_blocks5_looks_as_in_the_3d_scene() {
-    let Some(data) = std::env::var_os("CHUNKRAY_DATA").map(PathBuf::from) else {
-        eprintln!("CHUNKRAY_DATA is not set; skipping");
+    let Some(data) = std::env::var_os("LUMLITH_DATA").map(PathBuf::from) else {
+        eprintln!("LUMLITH_DATA is not set; skipping");
         return;
     };
     let Some(packs) = packs() else { return };

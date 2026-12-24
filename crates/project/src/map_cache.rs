@@ -110,8 +110,8 @@ mod tests {
 
     impl Temp {
         fn new(tag: &str) -> Temp {
-            let dir = std::env::temp_dir()
-                .join(format!("chunkray-mapcache-{tag}-{}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("lumlith-mapcache-{tag}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             Temp(dir)

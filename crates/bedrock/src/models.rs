@@ -18,7 +18,7 @@
 //! Texture orientation follows the convention written on `blocks::ModelFace`: the image top is
 //! towards +y on the four side faces; on Up and Down its vertical direction runs along z (top
 //! towards North). Rotations are clockwise as seen from outside the block. These are our own
-//! rules, checked on the model sheet (`chunkray models`).
+//! rules, checked on the model sheet (`lumlith models`).
 
 mod bamboo;
 mod banner;

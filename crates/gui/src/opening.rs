@@ -366,7 +366,7 @@ mod tests {
 
     #[test]
     fn one_folder_is_one_world_however_named() {
-        let dir = std::env::temp_dir().join(format!("chunkray-gui-key-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lumlith-gui-key-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("w")).unwrap();
         let key = |path: PathBuf| world_key(Some(&path), "spec");
         assert_eq!(key(dir.join("w")), key(dir.join("w").join("..").join("w")));
@@ -402,11 +402,11 @@ mod tests {
 
     #[test]
     fn a_changed_world_is_read_anew_and_the_old_one_stays() {
-        let Some(data) = std::env::var_os("CHUNKRAY_DATA") else {
-            eprintln!("CHUNKRAY_DATA is not set; skipping");
+        let Some(data) = std::env::var_os("LUMLITH_DATA") else {
+            eprintln!("LUMLITH_DATA is not set; skipping");
             return;
         };
-        let dir = std::env::temp_dir().join(format!("chunkray-gui-again-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lumlith-gui-again-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let world = dir.join("worlds").join("w");
         std::fs::create_dir_all(world.join("db")).unwrap();

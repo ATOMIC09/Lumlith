@@ -1,4 +1,4 @@
-//! Loads the biome tints of the installed game when `CHUNKRAY_PACKS` is set.
+//! Loads the biome tints of the installed game when `LUMLITH_PACKS` is set.
 //!
 //! The behaviour packs are read from the folder `behavior_packs` beside it.
 
@@ -8,10 +8,10 @@ use bedrock::packs::PackStack;
 use bedrock::tints::BiomeTints;
 
 fn packs_dir() -> Option<PathBuf> {
-    match std::env::var_os("CHUNKRAY_PACKS") {
+    match std::env::var_os("LUMLITH_PACKS") {
         Some(dir) => Some(PathBuf::from(dir)),
         None => {
-            eprintln!("CHUNKRAY_PACKS is not set; skipping");
+            eprintln!("LUMLITH_PACKS is not set; skipping");
             None
         }
     }

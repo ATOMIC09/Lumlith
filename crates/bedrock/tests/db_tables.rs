@@ -1,4 +1,4 @@
-//! Scans every live table of the test worlds when `CHUNKRAY_DATA` is set.
+//! Scans every live table of the test worlds when `LUMLITH_DATA` is set.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -87,8 +87,8 @@ fn scan_world(world: &str, db: &Path) -> Totals {
 
 #[test]
 fn live_tables_of_test_worlds() {
-    let Some(dir) = std::env::var_os("CHUNKRAY_DATA") else {
-        println!("CHUNKRAY_DATA is not set: skipping db table test");
+    let Some(dir) = std::env::var_os("LUMLITH_DATA") else {
+        println!("LUMLITH_DATA is not set: skipping db table test");
         return;
     };
     let data = PathBuf::from(dir);

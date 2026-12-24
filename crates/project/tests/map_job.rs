@@ -1,4 +1,4 @@
-//! Map jobs on the synthetic world (needs `CHUNKRAY_PACKS`).
+//! Map jobs on the synthetic world (needs `LUMLITH_PACKS`).
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -16,7 +16,7 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new(tag: &str) -> Temp {
-        let dir = std::env::temp_dir().join(format!("chunkray-map-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lumlith-map-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Temp(dir)
@@ -37,10 +37,10 @@ struct Setup {
 }
 
 impl Setup {
-    /// `None` when `CHUNKRAY_PACKS` is not set.
+    /// `None` when `LUMLITH_PACKS` is not set.
     fn new() -> Option<Setup> {
-        let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
-            eprintln!("CHUNKRAY_PACKS is not set; skipping");
+        let Some(dir) = std::env::var_os("LUMLITH_PACKS") else {
+            eprintln!("LUMLITH_PACKS is not set; skipping");
             return None;
         };
         let folders = Folders {

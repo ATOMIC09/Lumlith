@@ -178,7 +178,7 @@ mod tests {
 
     /// A world folder under the temporary folder whose map 7 is filled with `colour`.
     fn world(name: &str, colour: u8) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("chunkray-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lumlith-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("db")).unwrap();
         // An empty level.dat compound behind its version and length.
@@ -201,8 +201,8 @@ mod tests {
 
     #[test]
     fn two_worlds_with_the_same_id_keep_their_own_picture() {
-        let Some(packs) = std::env::var_os("CHUNKRAY_PACKS") else {
-            eprintln!("CHUNKRAY_PACKS is not set; skipping");
+        let Some(packs) = std::env::var_os("LUMLITH_PACKS") else {
+            eprintln!("LUMLITH_PACKS is not set; skipping");
             return;
         };
         let stack = PackStack::open(packs.as_ref()).unwrap();

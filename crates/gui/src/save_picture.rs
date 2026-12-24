@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn a_picture_never_takes_a_file() {
-        let dir = std::env::temp_dir().join(format!("chunkray-gui-pic-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lumlith-gui-pic-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let pixels = || Pixels {
             size: [1, 1],

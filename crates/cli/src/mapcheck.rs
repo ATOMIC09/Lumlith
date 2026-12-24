@@ -1,4 +1,4 @@
-//! `chunkray map-check`: measures, column by column, how far the textured map is from the
+//! `lumlith map-check`: measures, column by column, how far the textured map is from the
 //! orthographic albedo render seen from straight above.
 
 use std::collections::HashMap;

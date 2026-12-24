@@ -1,4 +1,4 @@
-//! Emission of the models of the light table (needs `CHUNKRAY_PACKS`).
+//! Emission of the models of the light table (needs `LUMLITH_PACKS`).
 
 use std::path::PathBuf;
 
@@ -19,8 +19,8 @@ fn state(name: &str, props: &[(&str, PropValue)]) -> BlockState {
 
 #[test]
 fn light_table_names_with_real_models_emit() {
-    let Some(packs) = std::env::var_os("CHUNKRAY_PACKS").map(PathBuf::from) else {
-        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+    let Some(packs) = std::env::var_os("LUMLITH_PACKS").map(PathBuf::from) else {
+        eprintln!("LUMLITH_PACKS is not set; skipping");
         return;
     };
     let stack = PackStack::open(&packs).unwrap();

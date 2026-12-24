@@ -1,4 +1,4 @@
-//! Builds the merged view of the test worlds when `CHUNKRAY_DATA` is set and
+//! Builds the merged view of the test worlds when `LUMLITH_DATA` is set and
 //! compares it with a single-threaded oracle that does not use `Db::index`.
 
 use std::collections::HashMap;
@@ -117,8 +117,8 @@ fn check_world(world: &str, db_dir: &Path) -> Result {
 
 #[test]
 fn merged_view_of_test_worlds() {
-    let Some(dir) = std::env::var_os("CHUNKRAY_DATA") else {
-        println!("CHUNKRAY_DATA is not set: skipping db merged test");
+    let Some(dir) = std::env::var_os("LUMLITH_DATA") else {
+        println!("LUMLITH_DATA is not set: skipping db merged test");
         return;
     };
     let data = PathBuf::from(dir);

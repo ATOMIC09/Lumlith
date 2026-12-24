@@ -1,4 +1,4 @@
-//! Reads the biome ids of the test worlds when `CHUNKRAY_DATA` is set.
+//! Reads the biome ids of the test worlds when `LUMLITH_DATA` is set.
 
 use std::path::PathBuf;
 
@@ -7,10 +7,10 @@ use bedrock::biomes::{census, read_chunk_biomes, table_text};
 use world::{Dimension, WorldSource};
 
 fn data_dir() -> Option<PathBuf> {
-    match std::env::var_os("CHUNKRAY_DATA") {
+    match std::env::var_os("LUMLITH_DATA") {
         Some(dir) => Some(PathBuf::from(dir)),
         None => {
-            eprintln!("CHUNKRAY_DATA is not set; skipping");
+            eprintln!("LUMLITH_DATA is not set; skipping");
             None
         }
     }

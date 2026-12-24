@@ -1,4 +1,4 @@
-//! The `chunkray` command line.
+//! The `lumlith` command line.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -42,29 +42,29 @@ mod mapcheck;
 mod maptiles;
 
 const USAGE: &str = "\
-usage: chunkray worlds [--worlds-dir <dir>]
-       chunkray info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray entities <world> [--dim overworld|nether|end|all] [--box <dim> <x0> <y0> <z0> <x1> <y1> <z1>] [--kind <k>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--no-clean] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--water-depth <0 to 1>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--side <yaw>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--side <yaw>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--no-clean] [--top <y>] [--ceiling <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray packs [--packs-dir <dir>] [--dump <texture>]
-       chunkray biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       chunkray tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
-       chunkray gpu-info [--adapter <text>]
-       chunkray gpu-test [--adapter <text>] [--size <W>x<H>] [--out <file>]
+usage: lumlith worlds [--worlds-dir <dir>]
+       lumlith info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith entities <world> [--dim overworld|nether|end|all] [--box <dim> <x0> <y0> <z0> <x1> <y1> <z1>] [--kind <k>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--no-clean] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--water-depth <0 to 1>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--side <yaw>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--side <yaw>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--no-clean] [--top <y>] [--ceiling <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith packs [--packs-dir <dir>] [--dump <texture>]
+       lumlith biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
+       lumlith gpu-info [--adapter <text>]
+       lumlith gpu-test [--adapter <text>] [--size <W>x<H>] [--out <file>]
   <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
@@ -977,7 +977,7 @@ fn error_text(e: project::Error) -> String {
     format!("{e}; use {option} <dir>")
 }
 
-/// Builds the text printed by `chunkray worlds`.
+/// Builds the text printed by `lumlith worlds`.
 fn worlds(opts: &Options) -> Result<String, String> {
     let found = folders(opts).list_worlds().map_err(error_text)?;
     let count = found.len();
@@ -1005,7 +1005,7 @@ fn count_text(n: usize) -> String {
     }
 }
 
-/// Builds the text printed by `chunkray info`.
+/// Builds the text printed by `lumlith info`.
 fn info(spec: &str, opts: &Options) -> Result<String, String> {
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
     let (world, bedrock) = (opened.source(), opened.bedrock());
@@ -1051,7 +1051,7 @@ fn info(spec: &str, opts: &Options) -> Result<String, String> {
     Ok(out)
 }
 
-/// Builds the text printed by `chunkray census` and writes the state count table.
+/// Builds the text printed by `lumlith census` and writes the state count table.
 fn census_command(spec: &str, opts: &Options) -> Result<String, String> {
     let start = Instant::now();
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
@@ -1127,7 +1127,7 @@ fn census_command(spec: &str, opts: &Options) -> Result<String, String> {
     Ok(out)
 }
 
-/// Builds the text printed by `chunkray biomes` and writes the id table.
+/// Builds the text printed by `lumlith biomes` and writes the id table.
 fn biomes_command(spec: &str, opts: &Options) -> Result<String, String> {
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
     let Some(world) = opened.bedrock() else {
@@ -1199,7 +1199,7 @@ fn write_file(path: &Path, text: &str) -> Result<(), String> {
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Builds the text printed by `chunkray tints` and writes the table of all biomes.
+/// Builds the text printed by `lumlith tints` and writes the table of all biomes.
 fn tints_command(opts: &Options) -> Result<String, String> {
     let packs = folders(opts).open_packs().map_err(error_text)?;
     let all = packs.load_tints().map_err(error_text)?;
@@ -1230,7 +1230,7 @@ fn tints_command(opts: &Options) -> Result<String, String> {
     Ok(out)
 }
 
-/// Builds the text printed by `chunkray blocks` and writes the texture table.
+/// Builds the text printed by `lumlith blocks` and writes the texture table.
 fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
     let Some(world) = opened.bedrock() else {
@@ -1459,7 +1459,7 @@ fn models_text(rows: &[models::StateRow], s: &models::Summary) -> String {
     out
 }
 
-/// Builds the text printed by `chunkray models` and writes the model sheet and its index table.
+/// Builds the text printed by `lumlith models` and writes the model sheet and its index table.
 fn models_command(spec: &str, opts: &Options) -> Result<String, String> {
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
     let Some(world) = opened.bedrock() else {
@@ -1493,7 +1493,7 @@ table  {table_name}
     ))
 }
 
-/// Builds the text printed by `chunkray attach`.
+/// Builds the text printed by `lumlith attach`.
 fn attach_command(spec: &str, opts: &Options) -> Result<String, String> {
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
     let Some(world) = opened.bedrock() else {
@@ -1510,7 +1510,7 @@ fn attach_command(spec: &str, opts: &Options) -> Result<String, String> {
     Ok(attach::table_text(&label, &result))
 }
 
-/// Builds the text printed by `chunkray neighbours`.
+/// Builds the text printed by `lumlith neighbours`.
 fn neighbours_command(spec: &str, opts: &Options) -> Result<String, String> {
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
     let Some(world) = opened.bedrock() else {
@@ -1605,7 +1605,7 @@ fn scene_from_options(spec: &str, opts: &Options) -> Result<SceneFile, String> {
     })
 }
 
-/// Builds the text printed by `chunkray render` and writes the image.
+/// Builds the text printed by `lumlith render` and writes the image.
 ///
 /// Without a world, the view comes from the `--scene` file.
 fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> {
@@ -2036,7 +2036,7 @@ checksum {:016x}
     )
 }
 
-/// Builds the text printed by `chunkray gpu-test`: the GPU smoke image against the CPU one.
+/// Builds the text printed by `lumlith gpu-test`: the GPU smoke image against the CPU one.
 fn gpu_test_command(opts: &Options) -> Result<String, String> {
     let (w, h) = opts.size.unwrap_or((512, 256));
     let start = Instant::now();
@@ -2084,7 +2084,7 @@ fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
     h
 }
 
-/// Builds the text printed by `chunkray icons`: one top-down icon per model of the box.
+/// Builds the text printed by `lumlith icons`: one top-down icon per model of the box.
 fn icons_command(spec: &str, opts: &Options) -> Result<String, String> {
     let (dim, min, max) = opts.bbox.ok_or("icons needs --box")?;
     let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
@@ -2205,7 +2205,7 @@ checksum  {checksum:016x}
     Ok(text)
 }
 
-/// Builds the text printed by `chunkray columns`.
+/// Builds the text printed by `lumlith columns`.
 fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
     let packs = folders(opts).open_packs().map_err(error_text)?;
     let stack = packs.stack();
@@ -2246,7 +2246,7 @@ fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
     )
 }
 
-/// Builds the text printed by `chunkray map`.
+/// Builds the text printed by `lumlith map`.
 fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
     let packs = folders(opts).open_packs().map_err(error_text)?;
     let biome_tints = packs.load_tints().map_err(error_text)?;
@@ -2354,7 +2354,7 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
     }
 }
 
-/// Builds the text printed by `chunkray map-check`.
+/// Builds the text printed by `lumlith map-check`.
 fn map_check_command(spec: &str, opts: &Options) -> Result<String, String> {
     let packs = folders(opts).open_packs().map_err(error_text)?;
     let stack = packs.stack();
@@ -2572,7 +2572,7 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
     }
 }
 
-/// Builds the text printed by `chunkray scene`.
+/// Builds the text printed by `lumlith scene`.
 fn scene_command(spec: &str, opts: &Options) -> Result<String, String> {
     let (dim, min, max) = opts.bbox.ok_or("scene needs --box")?;
     let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
@@ -2648,7 +2648,7 @@ checksum {:016x}
     Ok(out)
 }
 
-/// The `--words` lines of `chunkray scene`: the tracer's tables packed as words, checked against
+/// The `--words` lines of `lumlith scene`: the tracer's tables packed as words, checked against
 /// the tracer's own data.
 fn words_text(
     scene: &Scene,
@@ -2841,7 +2841,7 @@ fn probe_text(
     ))
 }
 
-/// Builds the text printed by `chunkray packs`.
+/// Builds the text printed by `lumlith packs`.
 fn packs_command(opts: &Options) -> Result<String, String> {
     let packs = folders(opts).open_packs().map_err(error_text)?;
     let stack = packs.stack();

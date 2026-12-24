@@ -1,4 +1,4 @@
-//! Progress and cancel of loading a town (needs `CHUNKRAY_DATA` and `CHUNKRAY_PACKS`).
+//! Progress and cancel of loading a town (needs `LUMLITH_DATA` and `LUMLITH_PACKS`).
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -12,10 +12,10 @@ use world::Dimension;
 #[test]
 fn loading_a_town_counts_and_can_be_cancelled() {
     let (Some(data), Some(packs)) = (
-        std::env::var_os("CHUNKRAY_DATA"),
-        std::env::var_os("CHUNKRAY_PACKS"),
+        std::env::var_os("LUMLITH_DATA"),
+        std::env::var_os("LUMLITH_PACKS"),
     ) else {
-        eprintln!("CHUNKRAY_DATA or CHUNKRAY_PACKS is not set; skipping");
+        eprintln!("LUMLITH_DATA or LUMLITH_PACKS is not set; skipping");
         return;
     };
     let folders = Folders {

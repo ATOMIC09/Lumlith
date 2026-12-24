@@ -741,7 +741,7 @@ fn bright_path_render() -> trace::Render {
 #[test]
 fn exr_reads_back_the_linear_image_exactly() {
     let out = bright_path_render();
-    let dir = std::env::temp_dir().join("chunkray-trace-exr-test");
+    let dir = std::env::temp_dir().join("lumlith-trace-exr-test");
     let file = dir.join("linear.exr");
     trace::write_exr(&file, 48, 32, &out.linear).unwrap();
     let image = exr::prelude::read_first_rgba_layer_from_file(
@@ -1416,7 +1416,7 @@ fn names_in(dir: &std::path::Path) -> Vec<String> {
 
 #[test]
 fn the_writers_leave_a_whole_file_or_none() {
-    let dir = std::env::temp_dir().join(format!("chunkray-trace-write-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("lumlith-trace-write-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let image = trace::Image {
         width: 2,

@@ -1,4 +1,4 @@
-//! `chunkray columns --bench cuts`: measures what a new height cut costs when a region is kept
+//! `lumlith columns --bench cuts`: measures what a new height cut costs when a region is kept
 //! in memory, and checks that the kept region gives the columns of a scan.
 
 use std::collections::BTreeMap;

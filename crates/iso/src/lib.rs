@@ -66,7 +66,7 @@ pub fn visible_bricks(scene: &Scene, occluding: &[bool]) -> BrickSet {
 
 /// Adds the opaque black cube that covers hidden bricks to `registry`.
 pub fn cover_model(registry: &mut Registry) -> ModelId {
-    registry.model(&BlockState::new("chunkray:hidden", Vec::new()), |_| {
+    registry.model(&BlockState::new("lumlith:hidden", Vec::new()), |_| {
         let faces = Face::ALL.map(|_| {
             let mut face = ModelFace::new(COVER_IMAGE);
             face.tint = Tint::Fixed(Rgb([0, 0, 0]));

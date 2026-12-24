@@ -932,7 +932,7 @@ mod tests {
     impl Temp {
         fn new(tag: &str) -> Temp {
             let dir =
-                std::env::temp_dir().join(format!("chunkray-packs-{tag}-{}", std::process::id()));
+                std::env::temp_dir().join(format!("lumlith-packs-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Temp(dir)

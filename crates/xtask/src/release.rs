@@ -7,19 +7,19 @@ use crate::{TARGET, Workspace, licences, pe, search, sysroot, zip};
 
 /// The build folder of its own, under the workspace.
 const TARGET_DIR: &str = "target/dist";
-const PROGRAMS: [&str; 2] = ["chunkray-app.exe", "chunkray.exe"];
+const PROGRAMS: [&str; 2] = ["lumlith-app.exe", "lumlith.exe"];
 /// The README.txt of the zip, up to the address of the source that ends it.
 const README: &str = "\
-ChunkRay renders Minecraft Bedrock worlds as maps, isometric views and path-traced pictures.
+Lumlith renders Minecraft Bedrock worlds as maps, isometric views and path-traced pictures.
 
-Start chunkray-app.exe (double click it).
+Start lumlith-app.exe (double click it).
 
 What you need:
   - Windows 10 or 11
   - a graphics card with Vulkan
   - Minecraft for Windows, installed
 
-ChunkRay reads the textures and models from the installed game. They are not part of ChunkRay.
+Lumlith reads the textures and models from the installed game. They are not part of Lumlith.
 If it does not find them, start it with --packs-dir <the game's resource_packs folder>.
 
 Your worlds are found in the game's own folders:
@@ -27,7 +27,7 @@ Your worlds are found in the game's own folders:
   %LOCALAPPDATA%\\Packages\\Microsoft.MinecraftUWP_8wekyb3d8bbwe\\LocalState\\games\\com.mojang\\minecraftWorlds
 For worlds in another folder, use --worlds-dir <folder>. Worlds are only read, never changed.
 
-Command line: chunkray.exe, run in a terminal. `.\\chunkray --help` lists what it does.
+Command line: lumlith.exe, run in a terminal. `.\\lumlith --help` lists what it does.
 
 Licence: GNU Affero General Public License, version 3 (LICENSE.txt). The licences of the libraries
 inside the programs are in THIRD-PARTY-LICENCES.txt.
@@ -89,10 +89,10 @@ pub fn run(workspace: &Workspace, source: &str) -> Result<(), String> {
     ));
     files.push(("README.txt".to_string(), readme(source).into_bytes()));
     for (name, _) in &mut files {
-        *name = format!("ChunkRay/{name}");
+        *name = format!("Lumlith/{name}");
     }
 
-    let name = format!("out/release/ChunkRay-{version}-windows-x64.zip");
+    let name = format!("out/release/Lumlith-{version}-windows-x64.zip");
     let bytes = zip::write(&files, std::time::SystemTime::now())
         .map_err(|e| format!("cannot pack the files: {e}"))?;
     std::fs::write(root.join(&name), &bytes).map_err(|e| format!("cannot write {name}: {e}"))?;
@@ -113,7 +113,7 @@ fn build(root: &Path) -> Result<(), String> {
         (home, "home"),
         (cargo_home, "cargo"),
         (sysroot()?, "rust"),
-        (root.to_path_buf(), "chunkray"),
+        (root.to_path_buf(), "lumlith"),
     ];
     let mut flags: Vec<String> = remaps
         .iter()

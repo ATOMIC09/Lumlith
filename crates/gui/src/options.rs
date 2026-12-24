@@ -7,14 +7,14 @@ use project::Folders;
 
 /// The text of `--help`.
 pub const USAGE: &str = "\
-usage: chunkray-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--packs-dir <dir>] [--cache-dir <dir>] [--scenes-dir <dir>] [--adapter <text>] [--script <file>]
+usage: lumlith-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--packs-dir <dir>] [--cache-dir <dir>] [--scenes-dir <dir>] [--adapter <text>] [--script <file>]
 
   <world>               a world to open at once: a world folder or its name
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
   --packs-dir <dir>     the game's resource packs folder (default: the game's own folder)
   --cache-dir <dir>     where map caches are kept (default: a cache folder)
-  --scenes-dir <dir>    where scenes are saved (default: ChunkRay in the documents folder)
+  --scenes-dir <dir>    where scenes are saved (default: Lumlith in the documents folder)
   --adapter <text>      the GPU whose name contains the text (default: the best real GPU)
   --script <file>       drives the window, one step per line, and ends:
                         size <w> <h>, wait, move <x> <y>, click <x> <y>, scroll <points>,

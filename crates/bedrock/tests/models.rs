@@ -1,4 +1,4 @@
-//! Models of the states of a world (needs `CHUNKRAY_PACKS` and `CHUNKRAY_DATA`).
+//! Models of the states of a world (needs `LUMLITH_PACKS` and `LUMLITH_DATA`).
 
 use std::path::PathBuf;
 
@@ -24,7 +24,7 @@ fn env_dir(name: &str) -> Option<PathBuf> {
 
 #[test]
 fn big_town_models() {
-    let (Some(packs), Some(data)) = (env_dir("CHUNKRAY_PACKS"), env_dir("CHUNKRAY_DATA")) else {
+    let (Some(packs), Some(data)) = (env_dir("LUMLITH_PACKS"), env_dir("LUMLITH_DATA")) else {
         return;
     };
     let stack = PackStack::open(&packs).unwrap();
@@ -154,7 +154,7 @@ fn big_town_models() {
 
 #[test]
 fn big_town_atlas() {
-    let (Some(packs), Some(data)) = (env_dir("CHUNKRAY_PACKS"), env_dir("CHUNKRAY_DATA")) else {
+    let (Some(packs), Some(data)) = (env_dir("LUMLITH_PACKS"), env_dir("LUMLITH_DATA")) else {
         return;
     };
     let stack = PackStack::open(&packs).unwrap();

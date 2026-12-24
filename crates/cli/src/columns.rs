@@ -1,4 +1,4 @@
-//! `chunkray columns`: scans regions into map columns and measures it.
+//! `lumlith columns`: scans regions into map columns and measures it.
 
 use std::fmt::Write;
 use std::time::Instant;

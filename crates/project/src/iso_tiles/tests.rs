@@ -1,4 +1,4 @@
-//! On the synthetic world; needs `CHUNKRAY_PACKS` and a graphics card.
+//! On the synthetic world; needs `LUMLITH_PACKS` and a graphics card.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -33,8 +33,8 @@ fn regions(tiles: &IsoTiles) -> [u64; 3] {
 
 #[test]
 fn another_number_of_samples_needs_no_region_again() {
-    let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
-        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+    let Some(dir) = std::env::var_os("LUMLITH_PACKS") else {
+        eprintln!("LUMLITH_PACKS is not set; skipping");
         return;
     };
     let gpu = match gpu::Gpu::open(None) {
@@ -96,16 +96,16 @@ fn another_number_of_samples_needs_no_region_again() {
 }
 
 /// Prints how far the town's isometric tiles of 1, 4 and 16 rays per pixel, at 1 pixel per block,
-/// are from tiles of 256 (needs `CHUNKRAY_DATA` too):
+/// are from tiles of 256 (needs `LUMLITH_DATA` too):
 /// `cargo test --release -p project --lib smooth -- --ignored --nocapture`.
 #[test]
 #[ignore = "a measurement"]
 fn print_the_smoothness_of_the_isometric_view() {
     let (Some(packs), Some(data)) = (
-        std::env::var_os("CHUNKRAY_PACKS"),
-        std::env::var_os("CHUNKRAY_DATA"),
+        std::env::var_os("LUMLITH_PACKS"),
+        std::env::var_os("LUMLITH_DATA"),
     ) else {
-        eprintln!("CHUNKRAY_PACKS or CHUNKRAY_DATA is not set; skipping");
+        eprintln!("LUMLITH_PACKS or LUMLITH_DATA is not set; skipping");
         return;
     };
     let gpu = gpu::Gpu::open(None).unwrap();
@@ -174,8 +174,8 @@ fn print_the_smoothness_of_the_isometric_view() {
 
 #[test]
 fn flat_light_loads_no_region_again_and_fewer_at_first() {
-    let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
-        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+    let Some(dir) = std::env::var_os("LUMLITH_PACKS") else {
+        eprintln!("LUMLITH_PACKS is not set; skipping");
         return;
     };
     let gpu = match gpu::Gpu::open(None) {
@@ -285,8 +285,8 @@ fn what_shows_is_asked_for_first_and_nearest_the_middle() {
 
 #[test]
 fn a_draft_has_holes_until_all_regions_are_there() {
-    let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
-        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+    let Some(dir) = std::env::var_os("LUMLITH_PACKS") else {
+        eprintln!("LUMLITH_PACKS is not set; skipping");
         return;
     };
     let gpu = match gpu::Gpu::open(None) {
@@ -353,8 +353,8 @@ fn a_draft_has_holes_until_all_regions_are_there() {
 
 #[test]
 fn a_tile_of_one_side_regions_is_drawn_once_more() {
-    let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
-        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+    let Some(dir) = std::env::var_os("LUMLITH_PACKS") else {
+        eprintln!("LUMLITH_PACKS is not set; skipping");
         return;
     };
     let gpu = match gpu::Gpu::open(None) {
@@ -442,8 +442,8 @@ fn a_tile_of_one_side_regions_is_drawn_once_more() {
 
 #[test]
 fn the_picture_of_a_whole_view_lies_on_the_pixels_of_the_tiles() {
-    let Some(dir) = std::env::var_os("CHUNKRAY_PACKS") else {
-        eprintln!("CHUNKRAY_PACKS is not set; skipping");
+    let Some(dir) = std::env::var_os("LUMLITH_PACKS") else {
+        eprintln!("LUMLITH_PACKS is not set; skipping");
         return;
     };
     let gpu = match gpu::Gpu::open(None) {

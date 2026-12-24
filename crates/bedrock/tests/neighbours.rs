@@ -1,5 +1,5 @@
 //! The neighbour pass on big-town: stored stair corners, fence and pane connections against the
-//! computed ones (needs `CHUNKRAY_DATA`).
+//! computed ones (needs `LUMLITH_DATA`).
 
 use std::path::PathBuf;
 
@@ -10,8 +10,8 @@ use world::Dimension;
 
 #[test]
 fn big_town_stairs_liquids_fences_panes_and_gates() {
-    let Some(data) = std::env::var_os("CHUNKRAY_DATA").map(PathBuf::from) else {
-        eprintln!("CHUNKRAY_DATA is not set; skipping");
+    let Some(data) = std::env::var_os("LUMLITH_DATA").map(PathBuf::from) else {
+        eprintln!("LUMLITH_DATA is not set; skipping");
         return;
     };
     let world = BedrockWorld::open(&data.join("big-town")).unwrap();

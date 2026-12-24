@@ -219,7 +219,7 @@ mod tests {
 
     #[test]
     fn says_what_a_drop_would_do() {
-        let dir = std::env::temp_dir().join(format!("chunkray-gui-held-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lumlith-gui-held-{}", std::process::id()));
         let world = dir.join("made-up");
         std::fs::create_dir_all(world.join("db")).unwrap();
         assert_eq!(held_text(std::slice::from_ref(&world)), NOT_A_WORLD);

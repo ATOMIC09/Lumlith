@@ -19,12 +19,12 @@ use crate::models::{build_model, build_model_in, heads, sign_kind};
 use crate::packs::{PackStack, RgbaImage, read_latest};
 
 /// The property with the data of the block itself. It is never in a world's own states.
-pub const DATA: &str = "chunkray:data";
+pub const DATA: &str = "lumlith:data";
 /// The property with the blocks and armor stands whose parts reach into this cell.
-pub const REACH: &str = "chunkray:reach";
+pub const REACH: &str = "lumlith:reach";
 /// The name of an air cell that shows such parts. It holds no block: views give it no name and
 /// its neighbours take it for air.
-pub const AIR: &str = "chunkray:air";
+pub const AIR: &str = "lumlith:air";
 
 /// The parts of a stand, each with the cell it lies in, counted from the stand's cell.
 type StandParts = Arc<Vec<([i32; 3], Part)>>;

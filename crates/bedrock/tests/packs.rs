@@ -1,14 +1,14 @@
-//! Reads the game's resource packs when `CHUNKRAY_PACKS` is set.
+//! Reads the game's resource packs when `LUMLITH_PACKS` is set.
 
 use std::path::PathBuf;
 
 use bedrock::packs::PackStack;
 
 fn packs_dir() -> Option<PathBuf> {
-    match std::env::var_os("CHUNKRAY_PACKS") {
+    match std::env::var_os("LUMLITH_PACKS") {
         Some(dir) => Some(PathBuf::from(dir)),
         None => {
-            eprintln!("CHUNKRAY_PACKS is not set; skipping");
+            eprintln!("LUMLITH_PACKS is not set; skipping");
             None
         }
     }
