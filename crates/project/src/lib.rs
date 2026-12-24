@@ -66,7 +66,9 @@ pub use scene_file::{
     Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneImage, SceneMode, SceneRender, Sun,
 };
 pub use scene_path::{scene_file_name, scenes_dir};
-pub use settings::{Settings, settings_path};
+pub use settings::{
+    IsoSwitches, MapSwitches, RenderSwitches, SavedFolders, Settings, settings_path,
+};
 /// The height of the clouds; a camera above it sees none.
 pub use trace::CLOUD_BASE;
 

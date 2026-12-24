@@ -307,13 +307,13 @@ mod tests {
         let change = choose.take(of, &dir.join("worlds"), &mut saving);
         assert_eq!(change, Some(Change::Worlds));
         let kept = project::Settings::load(&file);
-        assert_eq!(kept.game_folder, Some(dir.join("game")));
-        assert_eq!(kept.worlds_folder, Some(dir.join("worlds")));
+        assert_eq!(kept.folders.game, Some(dir.join("game")));
+        assert_eq!(kept.folders.worlds, Some(dir.join("worlds")));
 
         choose.back(Which::Game);
         assert_eq!(choose.poll(&mut saving), Some(Change::Game));
         assert!(places.game().is_none());
-        assert_eq!(project::Settings::load(&file).game_folder, None);
+        assert_eq!(project::Settings::load(&file).folders.game, None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

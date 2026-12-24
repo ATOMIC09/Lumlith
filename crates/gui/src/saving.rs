@@ -10,7 +10,6 @@ use project::Settings;
 use crate::ask_path::{AskPath, Reply, SaveAs};
 use crate::box_settings::BoxSettings;
 use crate::choose::Which;
-use crate::output_fields::{takes_samples, takes_size};
 
 /// The two files whose place is asked for each time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,13 +96,13 @@ impl Saving {
             folder.or_else(|| first.clone())
         };
         Saving {
-            screenshot: last(&kept.screenshot_folder),
-            scene: last(&kept.scene_folder),
+            screenshot: last(&kept.folders.screenshots),
+            scene: last(&kept.folders.scenes),
             first: first.clone(),
             remember,
             save_wanted: None,
             save_open: None,
-            folder: option.or_else(|| kept.folder.clone()).or(usual),
+            folder: option.or_else(|| kept.folders.renders.clone()).or(usual),
             kept,
             file,
             ask: AskPath::new(scripted),
@@ -118,72 +117,55 @@ impl Saving {
 
     /// Whether a render writes its scene file too.
     pub fn scene_file(&self) -> bool {
-        self.kept.scene_file.unwrap_or(false)
+        self.kept.render.save_scene_file
     }
 
     /// Turns the scene file of renders on or off.
     pub fn set_scene_file(&mut self, on: bool) {
-        self.kept.scene_file = Some(on);
+        self.kept.render.save_scene_file = on;
         self.store();
     }
 
     /// Whether the window looks for a newer version when it starts; on at first.
     pub fn updates(&self) -> bool {
-        self.kept.updates.unwrap_or(true)
+        self.kept.check_for_updates
     }
 
     /// Turns the look for a newer version on or off.
     pub fn set_updates(&mut self, on: bool) {
-        self.kept.updates = Some(on);
+        self.kept.check_for_updates = on;
         self.store();
     }
 
     /// The folder the user chose for the game or the worlds.
     pub fn chosen(&self, which: Which) -> Option<&Path> {
         match which {
-            Which::Game => self.kept.game_folder.as_deref(),
-            Which::Worlds => self.kept.worlds_folder.as_deref(),
+            Which::Game => self.kept.folders.game.as_deref(),
+            Which::Worlds => self.kept.folders.worlds.as_deref(),
         }
     }
 
     /// Keeps the folder chosen for the game or the worlds; `None` for automatic.
     pub fn set_chosen(&mut self, which: Which, folder: Option<PathBuf>) {
         match which {
-            Which::Game => self.kept.game_folder = folder,
-            Which::Worlds => self.kept.worlds_folder = folder,
+            Which::Game => self.kept.folders.game = folder,
+            Which::Worlds => self.kept.folders.worlds = folder,
         }
         self.store();
     }
 
-    /// What a new box starts with; what the fields would not take is passed over.
+    /// What a new box starts with.
     pub fn usual(&self) -> BoxSettings {
-        let kept = &self.kept;
         BoxSettings {
-            size: kept.size.filter(|&s| takes_size(s)),
-            samples: kept.samples.filter(|&n| takes_samples(n)),
-            keep_noise: !kept.remove_noise.unwrap_or(true),
-            no_clouds: !kept.clouds.unwrap_or(true),
+            keep_noise: !self.kept.render.remove_noise,
             ..BoxSettings::default()
         }
     }
 
-    /// Keeps what the user changed of a box from `before` to `after`, and only that.
+    /// Keeps "Remove noise" if the user turned it, from `before` to `after`.
     pub fn remember_box(&mut self, before: BoxSettings, after: BoxSettings) {
-        let (old, new) = (before.shown_output(), after.shown_output());
-        let mut changed = false;
-        if old.0 != new.0 {
-            (self.kept.size, changed) = (Some(new.0), true);
-        }
-        if old.1 != new.1 {
-            (self.kept.samples, changed) = (Some(new.1), true);
-        }
         if before.keep_noise != after.keep_noise {
-            (self.kept.remove_noise, changed) = (Some(!after.keep_noise), true);
-        }
-        if before.no_clouds != after.no_clouds {
-            (self.kept.clouds, changed) = (Some(!after.no_clouds), true);
-        }
-        if changed {
+            self.kept.render.remove_noise = !after.keep_noise;
             self.store();
         }
     }
@@ -192,33 +174,23 @@ impl Saving {
     pub fn switches(&self) -> Switches {
         let kept = &self.kept;
         Switches {
-            shading: kept.shading.unwrap_or(true),
-            water_depth: kept.water_depth.unwrap_or(true),
-            iso_shading: kept.iso_shading.unwrap_or(true),
-            path_tracing: kept.path_tracing.unwrap_or(false),
+            shading: kept.map.shading,
+            water_depth: kept.map.water_depth,
+            iso_shading: kept.isometric.shading,
+            path_tracing: kept.path_tracing,
         }
     }
 
     /// Keeps the switches that are no longer as remembered.
     pub fn remember_switches(&mut self, now: Switches) {
-        let before = self.switches();
-        if before == now {
+        if self.switches() == now {
             return;
         }
-        let changed = |old: bool, new: bool, kept: &mut Option<bool>| {
-            if old != new {
-                *kept = Some(new);
-            }
-        };
         let kept = &mut self.kept;
-        changed(before.shading, now.shading, &mut kept.shading);
-        changed(before.water_depth, now.water_depth, &mut kept.water_depth);
-        changed(before.iso_shading, now.iso_shading, &mut kept.iso_shading);
-        changed(
-            before.path_tracing,
-            now.path_tracing,
-            &mut kept.path_tracing,
-        );
+        kept.map.shading = now.shading;
+        kept.map.water_depth = now.water_depth;
+        kept.isometric.shading = now.iso_shading;
+        kept.path_tracing = now.path_tracing;
         self.store();
     }
 
@@ -305,8 +277,8 @@ impl Saving {
         };
         if let Some(folder) = path.parent().map(Path::to_path_buf) {
             let (last, kept) = match save.kind {
-                Kind::Screenshot => (&mut self.screenshot, &mut self.kept.screenshot_folder),
-                Kind::Scene => (&mut self.scene, &mut self.kept.scene_folder),
+                Kind::Screenshot => (&mut self.screenshot, &mut self.kept.folders.screenshots),
+                Kind::Scene => (&mut self.scene, &mut self.kept.folders.scenes),
             };
             *last = Some(folder.clone());
             if self.remember {
@@ -349,7 +321,7 @@ impl Saving {
 
     fn choose(&mut self, folder: PathBuf) {
         let folder = std::path::absolute(&folder).unwrap_or(folder);
-        self.kept.folder = Some(folder.clone());
+        self.kept.folders.renders = Some(folder.clone());
         self.folder = Some(folder);
         self.store();
     }
@@ -380,24 +352,16 @@ mod tests {
         saving.remember_box(saving.usual(), saving.usual());
         assert!(!file.exists());
 
-        // A scene's values, of which the user changes the samples.
-        let scene = BoxSettings {
-            size: Some([333, 222]),
-            samples: Some(7),
+        // "Remove noise" is the one value of a box that is kept.
+        let changed = BoxSettings {
             keep_noise: true,
+            samples: Some(300),
             ..BoxSettings::default()
         };
-        let changed = BoxSettings {
-            samples: Some(300),
-            ..scene
-        };
-        saving.remember_box(scene, changed);
-        let kept = Settings::load(&file);
-        assert_eq!(kept.samples, Some(300));
-        assert_eq!(
-            (kept.size, kept.remove_noise, kept.clouds),
-            (None, None, None)
-        );
+        saving.remember_box(BoxSettings::default(), changed);
+        assert!(!Settings::load(&file).render.remove_noise);
+        let usual = new().usual();
+        assert_eq!((usual.keep_noise, usual.samples), (true, None));
 
         let water_off = Switches {
             water_depth: false,
@@ -405,16 +369,7 @@ mod tests {
         };
         saving.remember_switches(water_off);
         assert_eq!(new().switches(), water_off);
-        assert_eq!(Settings::load(&file).shading, None);
-
-        // What the fields would not take is passed over, and the rest stays.
-        let text = r#"{"lumlith_settings": 1, "size": [1, 1], "samples": 0, "clouds": false}"#;
-        std::fs::write(&file, text).unwrap();
-        let usual = new().usual();
-        assert_eq!(
-            (usual.size, usual.samples, usual.no_clouds),
-            (None, None, true)
-        );
+        assert!(Settings::load(&file).map.shading);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

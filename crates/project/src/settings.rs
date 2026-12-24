@@ -4,147 +4,157 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::Serialize;
+use serde_json::Value;
 
 /// The version of the file's layout.
 const VERSION: u32 = 1;
 
-/// The remembered choices; one that was never made is `None`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// What the program remembers; the defaults are those of a first start.
+// The fields are written in the order they are declared in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Settings {
-    /// The folder renders are saved in.
-    pub folder: Option<PathBuf>,
-    /// The folder a screenshot was last saved in.
-    pub screenshot_folder: Option<PathBuf>,
-    /// The folder a scene was last saved in.
-    pub scene_folder: Option<PathBuf>,
-    /// Whether a render writes its scene file too.
-    pub scene_file: Option<bool>,
     /// Whether the window looks for a newer version when it starts.
-    pub updates: Option<bool>,
-    /// The folder the user chose for the game.
-    pub game_folder: Option<PathBuf>,
-    /// The folder the user chose for further worlds.
-    pub worlds_folder: Option<PathBuf>,
-    /// The map's "Shading" switch.
-    pub shading: Option<bool>,
-    /// The map's "Water depth" switch.
-    pub water_depth: Option<bool>,
-    /// The isometric view's "Shading" switch.
-    pub iso_shading: Option<bool>,
+    pub check_for_updates: bool,
+    /// The folders that were chosen or saved in.
+    pub folders: SavedFolders,
+    /// The map's switches.
+    pub map: MapSwitches,
+    /// The isometric view's switches.
+    pub isometric: IsoSwitches,
     /// The path tracing switch of the isometric view and 3D.
-    pub path_tracing: Option<bool>,
-    /// The "Clouds" switch of 3D.
-    pub clouds: Option<bool>,
-    /// The "Remove noise" switch of 3D.
-    pub remove_noise: Option<bool>,
-    /// The width and height of a render.
-    pub size: Option<[u32; 2]>,
-    /// The samples per pixel of a render.
-    pub samples: Option<u32>,
+    pub path_tracing: bool,
+    /// How 3D renders.
+    pub render: RenderSwitches,
 }
 
-/// The file as it is written; fields it does not know are passed over.
-#[derive(Serialize, Deserialize)]
-struct Stored {
-    lumlith_settings: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    folder: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    screenshot_folder: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    scene_folder: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    scene_file: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    updates: Option<bool>,
-    #[serde(default, deserialize_with = "lenient")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    game_folder: Option<PathBuf>,
-    #[serde(default, deserialize_with = "lenient")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    worlds_folder: Option<PathBuf>,
-    #[serde(default, deserialize_with = "lenient")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    shading: Option<bool>,
-    #[serde(default, deserialize_with = "lenient")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    water_depth: Option<bool>,
-    #[serde(default, deserialize_with = "lenient")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    iso_shading: Option<bool>,
-    #[serde(default, deserialize_with = "lenient")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    path_tracing: Option<bool>,
-    #[serde(default, deserialize_with = "lenient")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    clouds: Option<bool>,
-    #[serde(default, deserialize_with = "lenient")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    remove_noise: Option<bool>,
-    #[serde(default, deserialize_with = "lenient")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    size: Option<[u32; 2]>,
-    #[serde(default, deserialize_with = "lenient")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    samples: Option<u32>,
+/// The remembered folders; `None` for the automatic or usual one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct SavedFolders {
+    /// The folder the user chose for the game.
+    pub game: Option<PathBuf>,
+    /// The folder the user chose for further worlds.
+    pub worlds: Option<PathBuf>,
+    /// The folder renders are saved in.
+    pub renders: Option<PathBuf>,
+    /// The folder a screenshot was last saved in.
+    pub screenshots: Option<PathBuf>,
+    /// The folder a scene was last saved in.
+    pub scenes: Option<PathBuf>,
 }
 
-/// A value of the wrong kind is passed over, and the others stay.
-fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Option<T>, D::Error> {
-    let value = serde_json::Value::deserialize(from)?;
-    Ok(serde_json::from_value(value).ok())
+/// The switches of the map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct MapSwitches {
+    /// "Shading".
+    pub shading: bool,
+    /// "Water depth".
+    pub water_depth: bool,
+}
+
+/// The switches of the isometric view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct IsoSwitches {
+    /// "Shading".
+    pub shading: bool,
+}
+
+/// The switches of a render.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct RenderSwitches {
+    /// "Remove noise".
+    pub remove_noise: bool,
+    /// "Save scene file too".
+    pub save_scene_file: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            check_for_updates: true,
+            folders: SavedFolders::default(),
+            map: MapSwitches {
+                shading: true,
+                water_depth: true,
+            },
+            isometric: IsoSwitches { shading: true },
+            path_tracing: false,
+            render: RenderSwitches {
+                remove_noise: true,
+                save_scene_file: false,
+            },
+        }
+    }
+}
+
+/// The file as it is written.
+#[derive(Serialize)]
+struct Stored<'a> {
+    version: u32,
+    #[serde(flatten)]
+    settings: &'a Settings,
 }
 
 impl Settings {
-    /// The settings in `file`; the defaults for a missing, unreadable or newer one.
+    /// The settings in `file`; the defaults for a missing, unreadable or newer one. A field that
+    /// is missing or of the wrong kind has its default, and the others stay.
     pub fn load(file: &Path) -> Settings {
-        let stored = fs::read(file)
+        let value = fs::read(file)
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<Stored>(&bytes).ok())
-            .filter(|stored| stored.lumlith_settings == VERSION);
-        let named = |folder: Option<PathBuf>| folder.filter(|f| !f.as_os_str().is_empty());
-        stored.map_or_else(Settings::default, |stored| Settings {
-            folder: named(stored.folder),
-            screenshot_folder: named(stored.screenshot_folder),
-            scene_folder: named(stored.scene_folder),
-            scene_file: stored.scene_file,
-            updates: stored.updates,
-            game_folder: named(stored.game_folder),
-            worlds_folder: named(stored.worlds_folder),
-            shading: stored.shading,
-            water_depth: stored.water_depth,
-            iso_shading: stored.iso_shading,
-            path_tracing: stored.path_tracing,
-            clouds: stored.clouds,
-            remove_noise: stored.remove_noise,
-            size: stored.size,
-            samples: stored.samples,
-        })
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .filter(|v| v.get("version").and_then(Value::as_u64) == Some(u64::from(VERSION)));
+        let Some(value) = value else {
+            return Settings::default();
+        };
+        let flag =
+            |at: &str, usual: bool| value.pointer(at).and_then(Value::as_bool).unwrap_or(usual);
+        let folder = |at: &str| {
+            let text = value.pointer(at).and_then(Value::as_str);
+            text.filter(|t| !t.is_empty()).map(PathBuf::from)
+        };
+        let usual = Settings::default();
+        Settings {
+            check_for_updates: flag("/check_for_updates", usual.check_for_updates),
+            folders: SavedFolders {
+                game: folder("/folders/game"),
+                worlds: folder("/folders/worlds"),
+                renders: folder("/folders/renders"),
+                screenshots: folder("/folders/screenshots"),
+                scenes: folder("/folders/scenes"),
+            },
+            map: MapSwitches {
+                shading: flag("/map/shading", usual.map.shading),
+                water_depth: flag("/map/water_depth", usual.map.water_depth),
+            },
+            isometric: IsoSwitches {
+                shading: flag("/isometric/shading", usual.isometric.shading),
+            },
+            path_tracing: flag("/path_tracing", usual.path_tracing),
+            render: RenderSwitches {
+                remove_noise: flag("/render/remove_noise", usual.render.remove_noise),
+                save_scene_file: flag("/render/save_scene_file", usual.render.save_scene_file),
+            },
+        }
     }
 
     /// Writes the settings to `file` through a temporary file, making its folder.
     pub fn save(&self, file: &Path) -> io::Result<()> {
         // A path that is no text cannot be written; it is then not remembered.
         let text = |folder: &Option<PathBuf>| folder.clone().filter(|f| f.to_str().is_some());
+        let folders = &self.folders;
+        let written = Settings {
+            folders: SavedFolders {
+                game: text(&folders.game),
+                worlds: text(&folders.worlds),
+                renders: text(&folders.renders),
+                screenshots: text(&folders.screenshots),
+                scenes: text(&folders.scenes),
+            },
+            ..self.clone()
+        };
         let stored = Stored {
-            lumlith_settings: VERSION,
-            folder: text(&self.folder),
-            screenshot_folder: text(&self.screenshot_folder),
-            scene_folder: text(&self.scene_folder),
-            scene_file: self.scene_file,
-            updates: self.updates,
-            game_folder: text(&self.game_folder),
-            worlds_folder: text(&self.worlds_folder),
-            shading: self.shading,
-            water_depth: self.water_depth,
-            iso_shading: self.iso_shading,
-            path_tracing: self.path_tracing,
-            clouds: self.clouds,
-            remove_noise: self.remove_noise,
-            size: self.size,
-            samples: self.samples,
+            version: VERSION,
+            settings: &written,
         };
         let text = serde_json::to_vec_pretty(&stored)?;
         if let Some(folder) = file.parent() {
@@ -207,45 +217,64 @@ mod tests {
     fn written_and_read_again() {
         let temp = Temp::new("round");
         let file = temp.0.join("new").join("settings.json");
-        for settings in [
-            Settings {
-                folder: Some(temp.0.join("renders")),
-                screenshot_folder: Some(temp.0.join("shots")),
-                scene_folder: Some(temp.0.join("scenes")),
-                scene_file: Some(true),
-                updates: Some(false),
-                game_folder: Some(temp.0.join("game")),
-                worlds_folder: Some(temp.0.join("worlds")),
-                shading: Some(false),
-                water_depth: Some(false),
-                iso_shading: Some(false),
-                path_tracing: Some(true),
-                clouds: Some(false),
-                remove_noise: Some(false),
-                size: Some([800, 600]),
-                samples: Some(300),
+        let other = Settings {
+            check_for_updates: false,
+            folders: SavedFolders {
+                game: Some(temp.0.join("game")),
+                worlds: Some(temp.0.join("worlds")),
+                renders: Some(temp.0.join("renders")),
+                screenshots: Some(temp.0.join("shots")),
+                scenes: Some(temp.0.join("scenes")),
             },
-            // The second write replaces the first.
-            Settings {
-                folder: None,
-                screenshot_folder: None,
-                scene_folder: None,
-                scene_file: Some(false),
-                updates: None,
-                ..Settings::default()
+            map: MapSwitches {
+                shading: false,
+                water_depth: false,
             },
-            Settings::default(),
-        ] {
+            isometric: IsoSwitches { shading: false },
+            path_tracing: true,
+            render: RenderSwitches {
+                remove_noise: false,
+                save_scene_file: true,
+            },
+        };
+        // The second write replaces the first.
+        for settings in [other, Settings::default()] {
             settings.save(&file).unwrap();
             assert_eq!(Settings::load(&file), settings);
         }
         let left = fs::read_dir(file.parent().unwrap()).unwrap().count();
         assert_eq!(left, 1, "no temporary file stays");
-        assert!(
-            fs::read_to_string(&file)
-                .unwrap()
-                .contains("\"lumlith_settings\": 1")
-        );
+    }
+
+    #[test]
+    fn the_form_of_a_first_start() {
+        let temp = Temp::new("form");
+        let file = temp.0.join("settings.json");
+        Settings::default().save(&file).unwrap();
+        let expected = r#"{
+  "version": 1,
+  "check_for_updates": true,
+  "folders": {
+    "game": null,
+    "worlds": null,
+    "renders": null,
+    "screenshots": null,
+    "scenes": null
+  },
+  "map": {
+    "shading": true,
+    "water_depth": true
+  },
+  "isometric": {
+    "shading": true
+  },
+  "path_tracing": false,
+  "render": {
+    "remove_noise": true,
+    "save_scene_file": false
+  }
+}"#;
+        assert_eq!(fs::read_to_string(&file).unwrap(), expected);
     }
 
     #[test]
@@ -257,25 +286,25 @@ mod tests {
             "",
             "{",
             "[]",
-            r#"{"scene_file": true}"#,
-            r#"{"lumlith_settings": 2, "scene_file": true}"#,
-            r#"{"lumlith_settings": 1, "scene_file": "yes"}"#,
+            r#"{"path_tracing": true}"#,
+            r#"{"lumlith_settings": 1, "path_tracing": true}"#,
+            r#"{"version": 2, "path_tracing": true}"#,
+            r#"{"version": 1, "path_tracing": "yes"}"#,
         ] {
             fs::write(&file, text).unwrap();
             assert_eq!(Settings::load(&file), Settings::default(), "{text}");
         }
-        let text = r#"{"lumlith_settings": 1, "game_folder": 3, "size": [1], "samples": -1,
-            "clouds": "no", "shading": false, "scene_file": true}"#;
+        let text = r#"{"version": 1, "folders": {"game": 3, "worlds": "w"}, "map": 1,
+            "render": {"remove_noise": "no", "save_scene_file": true}, "colour": 3,
+            "path_tracing": true}"#;
         fs::write(&file, text).unwrap();
-        let kept = Settings {
-            scene_file: Some(true),
-            shading: Some(false),
+        let mut kept = Settings {
+            path_tracing: true,
             ..Settings::default()
         };
+        kept.folders.worlds = Some(PathBuf::from("w"));
+        kept.render.save_scene_file = true;
         assert_eq!(Settings::load(&file), kept);
-        let text = r#"{"lumlith_settings": 1, "scene_file": true, "colour": 3}"#;
-        fs::write(&file, text).unwrap();
-        assert_eq!(Settings::load(&file).scene_file, Some(true));
     }
 
     #[test]
