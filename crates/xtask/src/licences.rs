@@ -21,8 +21,8 @@ const FILE_NAMES: [&str; 6] = [
 ];
 /// Folders of a crate that are not built into the programs.
 const NOT_BUILT: [&str; 4] = ["tests", "test", "examples", "benches"];
-/// Where the list is written, under the workspace.
-pub const FILE: &str = "out/release/THIRD-PARTY-LICENCES.txt";
+/// Where the list is written, in the workspace's root; git shows when it changes.
+pub const FILE: &str = "THIRD-PARTY-LICENCES.txt";
 
 /// A crate of another author that ends up in a program.
 #[derive(Debug)]
@@ -148,10 +148,7 @@ pub fn write(workspace: &Workspace) -> Result<(), String> {
         }
         out += &format!("\n{text}\n");
     }
-    let path = workspace.root.join(FILE);
-    let folder = path.parent().ok_or("no folder for the list")?;
-    std::fs::create_dir_all(folder)
-        .and_then(|()| std::fs::write(&path, &out))
+    std::fs::write(workspace.root.join(FILE), &out)
         .map_err(|e| format!("cannot write {FILE}: {e}"))?;
 
     println!(

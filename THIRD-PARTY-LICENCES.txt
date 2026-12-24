@@ -1,4 +1,4 @@
-ChunkRay contains the work of others: the libraries listed here and the Rust standard library.
+Lumlith contains the work of others: the libraries listed here and the Rust standard library.
 Their licences and copyright notices follow.
 
 Libraries (name, version, licence, source)

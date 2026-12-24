@@ -4,17 +4,15 @@ mod licences;
 mod pe;
 mod release;
 mod search;
-mod zip;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "\
 usage: cargo run -p xtask -- <command>
-  licences          writes out/release/THIRD-PARTY-LICENCES.txt
-  release --source <address>
-                    builds both programs and writes the zip to out/release; the https:// address
-                    of the source goes into its README.txt
+  licences          writes THIRD-PARTY-LICENCES.txt in the workspace's root
+  release           writes that list, builds both programs, checks them and copies them to
+                    out/release/<version>, with the version and the system in their names
   search <file>...  looks for this computer's user folder in the files";
 
 /// The system the programs are released for.
@@ -24,9 +22,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let done = match args.first().map(String::as_str) {
         Some("licences") if args.len() == 1 => workspace().and_then(|w| licences::write(&w)),
-        // The arguments are looked at first: nothing is built without the address.
-        Some("release") => release::source_address(&args[1..])
-            .and_then(|source| workspace().and_then(|w| release::run(&w, source))),
+        Some("release") if args.len() == 1 => workspace().and_then(|w| release::run(&w)),
         Some("search") if args.len() > 1 => {
             release::search_files(&args[1..].iter().map(PathBuf::from).collect::<Vec<_>>())
         }

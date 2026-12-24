@@ -1,70 +1,40 @@
-//! The zip of a release, with no path of this computer in the programs.
+//! The two programs of a release, with no path of this computer in them.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{TARGET, Workspace, licences, pe, search, sysroot, zip};
+use crate::{TARGET, Workspace, licences, pe, search, sysroot};
 
 /// The build folder of its own, under the workspace.
 const TARGET_DIR: &str = "target/dist";
-const PROGRAMS: [&str; 2] = ["lumlith-app.exe", "lumlith.exe"];
-/// The README.txt of the zip, up to the address of the source that ends it.
-const README: &str = "\
-Lumlith renders Minecraft Bedrock worlds as maps, isometric views and path-traced pictures.
+/// The programs as built, and the names they are released under.
+const PROGRAMS: [(&str, &str); 2] = [
+    ("lumlith-app.exe", "lumlith-app"),
+    ("lumlith.exe", "lumlith-cli"),
+];
 
-Start lumlith-app.exe (double click it).
-
-What you need:
-  - Windows 10 or 11
-  - a graphics card with Vulkan
-  - Minecraft for Windows, installed
-
-Lumlith reads the textures and models from the installed game. They are not part of Lumlith.
-If it does not find them, start it with --packs-dir <the game's resource_packs folder>.
-
-Your worlds are found in the game's own folders:
-  %APPDATA%\\Minecraft Bedrock\\Users\\<user>\\games\\com.mojang\\minecraftWorlds
-  %LOCALAPPDATA%\\Packages\\Microsoft.MinecraftUWP_8wekyb3d8bbwe\\LocalState\\games\\com.mojang\\minecraftWorlds
-For worlds in another folder, use --worlds-dir <folder>. Worlds are only read, never changed.
-
-Command line: lumlith.exe, run in a terminal. `.\\lumlith --help` lists what it does.
-
-Licence: GNU Affero General Public License, version 3 (LICENSE.txt). The licences of the libraries
-inside the programs are in THIRD-PARTY-LICENCES.txt.
-
-Source code:
-";
-
-/// The address of the source from the arguments of `release`; no address is kept here.
-pub fn source_address(args: &[String]) -> Result<&str, String> {
-    let needs = "release needs --source <address>: where the source is, for the README.txt";
-    let [option, address] = args else {
-        return Err(needs.to_string());
+/// The file name a program is released under, with the system of the target triple in it.
+fn release_name(program: &str, version: &str, target: &str) -> Result<String, String> {
+    let unknown = || format!("no name for the system of the target {target}");
+    let mut parts = target.split('-');
+    let arch = match parts.next() {
+        Some("x86_64") => "x64",
+        Some("aarch64") => "arm64",
+        _ => return Err(unknown()),
     };
-    if option != "--source" {
-        return Err(needs.to_string());
-    }
-    match address.strip_prefix("https://") {
-        Some(rest) if !rest.is_empty() && !address.contains(char::is_whitespace) => Ok(address),
-        _ => Err("the address of --source must start with https:// and have no spaces".to_string()),
-    }
+    // The vendor lies between the processor and the system.
+    let (system, ending) = match parts.nth(1) {
+        Some("windows") => ("windows", ".exe"),
+        Some("linux") => ("linux", ""),
+        Some("darwin") => ("macos", ""),
+        _ => return Err(unknown()),
+    };
+    Ok(format!("{program}-{version}-{system}-{arch}{ending}"))
 }
 
-/// The whole README.txt, with the line ends of Windows.
-fn readme(source: &str) -> String {
-    format!("{README}  {source}\n").replace('\n', "\r\n")
-}
-
-/// Builds both programs, checks them and writes the zip.
-pub fn run(workspace: &Workspace, source: &str) -> Result<(), String> {
+/// Builds both programs, checks them and copies them to the release folder of their version.
+pub fn run(workspace: &Workspace) -> Result<(), String> {
     licences::write(workspace)?;
-    let root = &workspace.root;
-    build(root)?;
-    let built = root.join(TARGET_DIR).join(TARGET).join("release");
-    let programs = PROGRAMS.map(|p| built.join(p));
-    search_files(&programs)?;
-    check_imports(&programs)?;
-
     let version = workspace.metadata["packages"]
         .as_array()
         .into_iter()
@@ -72,33 +42,21 @@ pub fn run(workspace: &Workspace, source: &str) -> Result<(), String> {
         .find(|p| p["name"] == "gui")
         .and_then(|p| p["version"].as_str())
         .ok_or("cargo metadata has no version")?;
-    let read = |path: PathBuf| {
-        std::fs::read(&path).map_err(|e| {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            format!("cannot read {name}: {e}")
-        })
-    };
-    let mut files = Vec::new();
-    for program in PROGRAMS {
-        files.push((program.to_string(), read(built.join(program))?));
-    }
-    files.push(("LICENSE.txt".to_string(), read(root.join("LICENSE"))?));
-    files.push((
-        "THIRD-PARTY-LICENCES.txt".to_string(),
-        read(root.join(licences::FILE))?,
-    ));
-    files.push(("README.txt".to_string(), readme(source).into_bytes()));
-    for (name, _) in &mut files {
-        *name = format!("Lumlith/{name}");
-    }
+    let root = &workspace.root;
+    build(root)?;
+    let built = root.join(TARGET_DIR).join(TARGET).join("release");
+    let programs = PROGRAMS.map(|(program, _)| built.join(program));
+    search_files(&programs)?;
+    check_imports(&programs)?;
 
-    let name = format!("out/release/Lumlith-{version}-windows-x64.zip");
-    let bytes = zip::write(&files, std::time::SystemTime::now())
-        .map_err(|e| format!("cannot pack the files: {e}"))?;
-    std::fs::write(root.join(&name), &bytes).map_err(|e| format!("cannot write {name}: {e}"))?;
-    println!("{name}: {} bytes", bytes.len());
-    for (file, data) in &files {
-        println!("  {file}: {} bytes", data.len());
+    let folder = format!("out/release/{version}");
+    std::fs::create_dir_all(root.join(&folder))
+        .map_err(|e| format!("cannot make {folder}: {e}"))?;
+    for (from, (_, program)) in programs.iter().zip(PROGRAMS) {
+        let name = format!("{folder}/{}", release_name(program, version, TARGET)?);
+        let size = std::fs::copy(from, root.join(&name))
+            .map_err(|e| format!("cannot write {name}: {e}"))?;
+        println!("{name}: {size} bytes");
     }
     Ok(())
 }
@@ -206,28 +164,16 @@ pub fn search_files(files: &[PathBuf]) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn read(args: &[&str]) -> Result<String, String> {
-        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-        source_address(&args).map(str::to_string)
-    }
-
     #[test]
-    fn release_needs_an_https_address() {
-        let address = "https://example.com/source";
-        assert_eq!(read(&["--source", address]).unwrap(), address);
-        assert!(read(&[]).unwrap_err().contains("--source <address>"));
-        assert!(read(&["--source"]).is_err());
-        assert!(read(&["--other", address]).is_err());
-        assert!(read(&["--source", address, "more"]).is_err());
-        assert!(read(&["--source", "http://example.com"]).is_err());
-        assert!(read(&["--source", "https://"]).is_err());
-        assert!(read(&["--source", "https://example.com/a b"]).is_err());
-    }
-
-    #[test]
-    fn readme_ends_with_the_address() {
-        let text = readme("https://example.com/source");
-        assert!(text.ends_with("\r\n  https://example.com/source\r\n"));
-        assert!(!text.replace("\r\n", "").contains(['\r', '\n']));
+    fn names_say_the_system() {
+        for (target, name) in [
+            ("x86_64-pc-windows-msvc", "a-1.2.3-windows-x64.exe"),
+            ("aarch64-pc-windows-msvc", "a-1.2.3-windows-arm64.exe"),
+            ("x86_64-unknown-linux-gnu", "a-1.2.3-linux-x64"),
+            ("aarch64-apple-darwin", "a-1.2.3-macos-arm64"),
+        ] {
+            assert_eq!(release_name("a", "1.2.3", target).unwrap(), name);
+        }
+        assert!(release_name("a", "1.2.3", "riscv64gc-unknown-none-elf").is_err());
     }
 }
