@@ -8,29 +8,55 @@ use crate::{TARGET, Workspace, licences, pe, search, sysroot, zip};
 /// The build folder of its own, under the workspace.
 const TARGET_DIR: &str = "target/dist";
 const PROGRAMS: [&str; 2] = ["chunkray-app.exe", "chunkray.exe"];
-/// Where the source is published; set once the project has a public page.
-const SOURCE_ADDRESS: &str = "<source address>";
-
+/// The README.txt of the zip, up to the address of the source that ends it.
 const README: &str = "\
-ChunkRay renders Minecraft worlds.
+ChunkRay renders Minecraft Bedrock worlds as maps, isometric views and path-traced pictures.
 
-chunkray-app.exe  the window: open it with a double click.
-chunkray.exe      the command line: run it in a terminal; `chunkray --help` lists what it does.
+Start chunkray-app.exe (double click it).
 
-The game's files (textures and models) are read from an installed Minecraft for Windows. They are
-not part of ChunkRay. Another packs folder can be given with --packs-dir.
+What you need:
+  - Windows 10 or 11
+  - a graphics card with Vulkan or DirectX 12
+  - Minecraft for Windows, installed
 
-Worlds are found in the game's own folders:
+ChunkRay reads the textures and models from the installed game. They are not part of ChunkRay.
+If it does not find them, start it with --packs-dir <the game's resource_packs folder>.
+
+Your worlds are found in the game's own folders:
   %APPDATA%\\Minecraft Bedrock\\Users\\<user>\\games\\com.mojang\\minecraftWorlds
   %LOCALAPPDATA%\\Packages\\Microsoft.MinecraftUWP_8wekyb3d8bbwe\\LocalState\\games\\com.mojang\\minecraftWorlds
-Another folder can be given with --worlds-dir. Worlds are only read.
+For worlds in another folder, use --worlds-dir <folder>. Worlds are only read, never changed.
+
+Command line: chunkray.exe, run in a terminal. `.\\chunkray --help` lists what it does.
 
 Licence: GNU Affero General Public License, version 3 (LICENSE.txt). The licences of the libraries
-inside the programs are in THIRD-PARTY-LICENCES.txt. The source is on the project's page:
+inside the programs are in THIRD-PARTY-LICENCES.txt.
+
+Source code:
 ";
 
+/// The address of the source from the arguments of `release`; no address is kept here.
+pub fn source_address(args: &[String]) -> Result<&str, String> {
+    let needs = "release needs --source <address>: where the source is, for the README.txt";
+    let [option, address] = args else {
+        return Err(needs.to_string());
+    };
+    if option != "--source" {
+        return Err(needs.to_string());
+    }
+    match address.strip_prefix("https://") {
+        Some(rest) if !rest.is_empty() && !address.contains(char::is_whitespace) => Ok(address),
+        _ => Err("the address of --source must start with https:// and have no spaces".to_string()),
+    }
+}
+
+/// The whole README.txt, with the line ends of Windows.
+fn readme(source: &str) -> String {
+    format!("{README}  {source}\n").replace('\n', "\r\n")
+}
+
 /// Builds both programs, checks them and writes the zip.
-pub fn run(workspace: &Workspace) -> Result<(), String> {
+pub fn run(workspace: &Workspace, source: &str) -> Result<(), String> {
     licences::write(workspace)?;
     let root = &workspace.root;
     build(root)?;
@@ -61,8 +87,7 @@ pub fn run(workspace: &Workspace) -> Result<(), String> {
         "THIRD-PARTY-LICENCES.txt".to_string(),
         read(root.join(licences::FILE))?,
     ));
-    let readme = format!("{README}{SOURCE_ADDRESS}\n").replace('\n', "\r\n");
-    files.push(("README.txt".to_string(), readme.into_bytes()));
+    files.push(("README.txt".to_string(), readme(source).into_bytes()));
     for (name, _) in &mut files {
         *name = format!("ChunkRay/{name}");
     }
@@ -175,4 +200,34 @@ pub fn search_files(files: &[PathBuf]) -> Result<(), String> {
         return Err("the programs hold paths or names of this computer".to_string());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(args: &[&str]) -> Result<String, String> {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        source_address(&args).map(str::to_string)
+    }
+
+    #[test]
+    fn release_needs_an_https_address() {
+        let address = "https://example.com/source";
+        assert_eq!(read(&["--source", address]).unwrap(), address);
+        assert!(read(&[]).unwrap_err().contains("--source <address>"));
+        assert!(read(&["--source"]).is_err());
+        assert!(read(&["--other", address]).is_err());
+        assert!(read(&["--source", address, "more"]).is_err());
+        assert!(read(&["--source", "http://example.com"]).is_err());
+        assert!(read(&["--source", "https://"]).is_err());
+        assert!(read(&["--source", "https://example.com/a b"]).is_err());
+    }
+
+    #[test]
+    fn readme_ends_with_the_address() {
+        let text = readme("https://example.com/source");
+        assert!(text.ends_with("\r\n  https://example.com/source\r\n"));
+        assert!(!text.replace("\r\n", "").contains(['\r', '\n']));
+    }
 }
