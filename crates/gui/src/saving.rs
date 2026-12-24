@@ -190,16 +190,20 @@ impl Saving {
         (missing && std::fs::create_dir_all(start).is_ok()).then(|| start.clone())
     }
 
-    /// Saves at the path chosen, or takes back after a cancel what was made for the window.
+    /// Saves at the path chosen, if one was, and takes back the folder made for the window
+    /// when nothing is to go into it.
     fn finish(&mut self, save: Save, chosen: Option<PathBuf>) {
-        let Some(path) = chosen else {
-            if let Some(made) = save.made {
+        let chosen = chosen.map(|path| std::path::absolute(&path).unwrap_or(path));
+        if let Some(made) = save.made {
+            let made = std::path::absolute(&made).unwrap_or(made);
+            if !chosen.as_ref().is_some_and(|path| path.starts_with(&made)) {
                 // Only an empty folder goes.
                 let _ = std::fs::remove_dir(made);
             }
+        }
+        let Some(path) = chosen else {
             return;
         };
-        let path = std::path::absolute(&path).unwrap_or(path);
         if let Some(folder) = path.parent().map(Path::to_path_buf) {
             let (last, kept) = match save.kind {
                 Kind::Screenshot => (&mut self.screenshot, &mut self.kept.screenshot_folder),
@@ -319,11 +323,18 @@ mod tests {
         std::fs::create_dir_all(&usual).unwrap();
         save(&mut saving, Kind::Scene, None);
         assert!(usual.exists());
+        // Saved in it, it stays for the file; saved elsewhere, it goes while empty.
+        std::fs::remove_dir(&usual).unwrap();
+        save(&mut saving, Kind::Scene, Some(usual.join("a.json")));
+        assert!(usual.exists());
+        std::fs::remove_dir(&usual).unwrap();
+        saving.scene = Some(usual.clone());
         save(
             &mut saving,
             Kind::Screenshot,
             Some(dir.join("shots").join("a.png")),
         );
+        assert!(!usual.exists());
         save(
             &mut saving,
             Kind::Scene,
