@@ -1,8 +1,16 @@
 //! Snapshot copies of worlds, so the game's own files are never read directly.
+//!
+//! A copy lives as long as its [`Hold`]; then its folder and its lock file are deleted. Copies
+//! that a crash or a hard exit left behind are deleted when the next copy is made.
+//!
+//! Who may delete: only the one who has locked `<copy>.lock`. On Windows a lock file is opened so
+//! that nobody can delete it while anyone else has it open; elsewhere whoever has locked one looks
+//! whether it is still the file of that name. So two never hold one copy.
 
 use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -15,10 +23,71 @@ const REPLACE_PAUSE: Duration = Duration::from_millis(50);
 /// The most copies of one world that can be held at once.
 const MOST_COPIES: u32 = 64;
 
-/// Keeps one snapshot folder from being replaced or removed for as long as it lives, also
-/// against other runs of the program.
+/// How long deleting waits for another program to let go of a file.
+const REMOVE_LIMIT: Duration = Duration::from_secs(1);
+
+/// One snapshot copy in use: while it lives, the copy is neither replaced nor removed, also by
+/// other runs of the program. Dropping it deletes the copy, on a thread of its own (see
+/// [`finish_removals`]). Only making a copy makes one.
 pub struct Hold {
-    _lock: File,
+    root: PathBuf,
+    copy: String,
+    /// The locked lock file; `None` once handed on.
+    lock: Option<File>,
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let Some(lock) = self.lock.take() else {
+            return;
+        };
+        let root = std::mem::take(&mut self.root);
+        let copy = std::mem::take(&mut self.copy);
+        in_background(move || {
+            remove_copy(&root.join(&copy));
+            release(&root, &copy, lock);
+        });
+    }
+}
+
+/// How many deletions are under way, and the signal that one has ended.
+static REMOVING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// Counts one deletion as under way for as long as it lives.
+struct Removing;
+
+impl Removing {
+    fn start() -> Removing {
+        *REMOVING.0.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        Removing
+    }
+}
+
+impl Drop for Removing {
+    fn drop(&mut self) {
+        *REMOVING.0.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        REMOVING.1.notify_all();
+    }
+}
+
+/// Runs `work` on a thread of its own. Without a thread the work is left undone: the next copy
+/// that is made finds what was left.
+fn in_background(work: impl FnOnce() + Send + 'static) {
+    let counted = Removing::start();
+    let _ = thread::Builder::new().spawn(move || {
+        let _counted = counted;
+        work();
+    });
+}
+
+/// Waits until the deletions under way have ended. For a program without a window, before it
+/// ends; a window does not wait.
+pub fn finish_removals() {
+    let count = REMOVING.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let _count = REMOVING
+        .1
+        .wait_while(count, |n| *n > 0)
+        .unwrap_or_else(PoisonError::into_inner);
 }
 
 /// What a few files of a world say of the state it is in.
@@ -63,17 +132,165 @@ pub fn marks(world_dir: &Path) -> Option<Marks> {
     marks.collect::<Option<_>>().map(Marks)
 }
 
-/// Locks the file at `path`; `None` when another holds it.
-fn lock(path: &Path) -> io::Result<Option<Hold>> {
-    let file = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(Hold { _lock: file })),
-        Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(e)) => Err(e),
+/// Opens a lock file. On Windows nobody can delete it for as long as it is open.
+fn open_lock(path: &Path, create: bool) -> io::Result<File> {
+    let mut options = File::options();
+    options.create(create).truncate(false).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Others may read and write, but not delete.
+        options.share_mode(0x1 | 0x2);
+    }
+    options.open(path)
+}
+
+/// False when the locked `file` was deleted before it was locked, so that `path` now names
+/// another file or none. Windows does not let that happen, see [`open_lock`].
+#[cfg(unix)]
+fn is_at(file: &File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (file.metadata(), fs::metadata(path)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn is_at(_file: &File, _path: &Path) -> bool {
+    true
+}
+
+/// Locks the file at `path`; `None` when another holds it. Unless `create`, it must be there.
+fn lock(path: &Path, create: bool) -> io::Result<Option<File>> {
+    loop {
+        // It cannot be opened in the moment another run deletes it.
+        let file = persist(|| open_lock(path, create))?;
+        match file.try_lock() {
+            Ok(()) if is_at(&file, path) => return Ok(Some(file)),
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
+    }
+}
+
+/// Tries `op` again for a short time while another program holds the file.
+fn persist<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let start = Instant::now();
+    loop {
+        match op() {
+            Err(e) if is_held(&e) && start.elapsed() < REMOVE_LIMIT => thread::sleep(REPLACE_PAUSE),
+            done => return done,
+        }
+    }
+}
+
+/// True when something of this name is there, a link that leads nowhere included.
+fn is_there(path: &Path) -> bool {
+    !matches!(fs::symlink_metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound)
+}
+
+/// The files of the copy in `dir`, when it is a folder that holds nothing but what a copy holds:
+/// `level.dat`, `levelname.txt` and `db/` with plain files. `None` for anything else, links and
+/// junctions included, none of which is followed.
+fn copy_files_in(dir: &Path) -> Option<Vec<PathBuf>> {
+    // Neither looks behind a link: a link is no folder and no file.
+    if !fs::symlink_metadata(dir).ok()?.is_dir() {
+        return None;
+    }
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).ok()? {
+        let entry = entry.ok()?;
+        let kind = entry.file_type().ok()?;
+        let name = entry.file_name();
+        if kind.is_file() && (name == "level.dat" || name == "levelname.txt") {
+            files.push(entry.path());
+        } else if kind.is_dir() && name == "db" {
+            for entry in fs::read_dir(entry.path()).ok()? {
+                let entry = entry.ok()?;
+                if !entry.file_type().ok()?.is_file() {
+                    return None;
+                }
+                files.push(entry.path());
+            }
+        } else {
+            return None;
+        }
+    }
+    Some(files)
+}
+
+/// Deletes the copy in `dir` if it is one, one name at a time, so that nothing that was not
+/// looked at goes with it. Best effort.
+fn remove_copy(dir: &Path) {
+    let Some(files) = copy_files_in(dir) else {
+        return;
+    };
+    for file in files {
+        if persist(|| fs::remove_file(&file)).is_err() {
+            return;
+        }
+    }
+    // Both fail for a folder that is not empty.
+    let _ = persist(|| fs::remove_dir(dir.join("db")));
+    let _ = persist(|| fs::remove_dir(dir));
+}
+
+/// Lets go of the lock of `copy`, and deletes its lock file if no folder is left beside it.
+fn release(root: &Path, copy: &str, lock: File) {
+    let path = root.join(format!("{copy}.lock"));
+    let folders = [root.join(copy), root.join(format!("{copy}.tmp"))];
+    let gone = || !folders.iter().any(|f| is_there(f));
+    if !gone() {
+        return;
+    }
+    // Windows refuses to delete a file that is open, so the lock is let go first; the deletion
+    // then fails if another run has opened the file meanwhile. Elsewhere the file is deleted
+    // while it is locked, and a run that had it open sees that with `is_at`.
+    #[cfg(windows)]
+    drop(lock);
+    let _ = persist(|| {
+        if gone() {
+            fs::remove_file(&path)
+        } else {
+            Ok(())
+        }
+    });
+    #[cfg(not(windows))]
+    drop(lock);
+}
+
+/// Deletes the copies in `root` that nobody holds: what a crash or a hard exit left behind.
+/// Only folders with their lock file beside them are looked at. Best effort.
+fn sweep(root: &Path) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some(copy) = name.strip_suffix(".lock") else {
+            continue;
+        };
+        // No name that stands for another folder; `x.tmp` belongs to the lock of `x`.
+        if copy.is_empty() || copy.ends_with(['.', ' ']) || copy.ends_with(".tmp") {
+            continue;
+        }
+        // The program's lock files are empty: another's is not taken for one.
+        if !entry.metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
+            continue;
+        }
+        let folders = [root.join(copy), root.join(format!("{copy}.tmp"))];
+        if !folders.iter().any(|f| is_there(f)) {
+            continue;
+        }
+        let Ok(Some(held)) = lock(&entry.path(), false) else {
+            continue;
+        };
+        folders.iter().for_each(|f| remove_copy(f));
+        release(root, copy, held);
     }
 }
 
@@ -83,19 +300,6 @@ fn copy_name(name: &str, n: u32) -> String {
         name.to_string()
     } else {
         format!("{name}.copy{n}")
-    }
-}
-
-/// Removes the copies of `name` after number `kept` that nobody holds. Best effort.
-fn remove_spares(root: &Path, name: &str, kept: u32) {
-    for n in kept + 1..=MOST_COPIES {
-        let spare = copy_name(name, n);
-        let dir = root.join(&spare);
-        if dir.is_dir()
-            && let Ok(Some(_hold)) = lock(&root.join(format!("{spare}.lock")))
-        {
-            let _ = fs::remove_dir_all(dir);
-        }
     }
 }
 
@@ -246,18 +450,17 @@ fn replace(tmp: &Path, dest: &Path, limit: Duration) -> Result<(), WorldError> {
     }
 }
 
-/// Copies the needed files of `world_dir` to `<snapshot_root>/<folder name>/` and returns that folder.
+/// Copies the needed files of `world_dir` to `<snapshot_root>/<folder name>/` and returns that
+/// folder with its [`Hold`].
 ///
 /// Copies `level.dat`, `levelname.txt` and the files directly in `db/`
 /// except `LOCK`. The copy is made in a `.tmp` folder first and replaces
-/// an older snapshot only when it is complete. Nothing in `world_dir` is
+/// a leftover one only when it is complete. Nothing in `world_dir` is
 /// written, renamed or deleted.
-pub fn snapshot_world(world_dir: &Path, snapshot_root: &Path) -> Result<PathBuf, WorldError> {
-    snapshot_held(world_dir, snapshot_root).map(|(dir, _)| dir)
-}
-
-/// [`snapshot_world`] for a copy that stays in use: while the returned hold lives, no later
-/// snapshot touches its folder, and one of the same world goes to `<folder name>.copy2` and on.
+///
+/// While the hold lives, no later snapshot touches the folder, and one of the same world goes to
+/// `<folder name>.copy2` and on. Copies of `snapshot_root` that nobody holds are then deleted on
+/// a thread of their own.
 pub fn snapshot_held(
     world_dir: &Path,
     snapshot_root: &Path,
@@ -265,7 +468,7 @@ pub fn snapshot_held(
     snapshot_with(world_dir, snapshot_root, REPLACE_LIMIT, |_| {})
 }
 
-/// [`snapshot_world`] with the wait as a parameter; `copied` gets the folder of the new copy.
+/// [`snapshot_held`] with the wait as a parameter; `copied` gets the folder of the new copy.
 fn snapshot_with(
     world_dir: &Path,
     snapshot_root: &Path,
@@ -288,29 +491,36 @@ fn snapshot_with(
     let mut taken = None;
     for n in 1..=MOST_COPIES {
         let copy = copy_name(&name, n);
-        if let Some(hold) = lock(&root_real.join(format!("{copy}.lock")))? {
-            taken = Some((n, copy, hold));
+        if let Some(held) = lock(&root_real.join(format!("{copy}.lock")), true)? {
+            taken = Some((copy, held));
             break;
         }
     }
-    let Some((number, copy, hold)) = taken else {
+    let Some((copy, held)) = taken else {
         return Err(WorldError::InUse("too many copies are held".to_string()));
     };
     let tmp = root_real.join(format!("{copy}.tmp"));
     let dest = root_real.join(&copy);
-    // A leftover from an earlier failed run.
-    if tmp.exists() {
-        fs::remove_dir_all(&tmp)?;
-    }
-    if let Err(e) = copy_files(&world_real, &tmp, || copied(&tmp)) {
+    let make = || -> Result<(), WorldError> {
+        // A leftover from an earlier failed run.
+        if tmp.exists() {
+            fs::remove_dir_all(&tmp)?;
+        }
+        copy_files(&world_real, &tmp, || copied(&tmp))?;
+        replace(&tmp, &dest, limit)
+    };
+    if let Err(e) = make() {
         let _ = fs::remove_dir_all(&tmp);
+        release(&root_real, &copy, held);
         return Err(e);
     }
-    if let Err(e) = replace(&tmp, &dest, limit) {
-        let _ = fs::remove_dir_all(&tmp);
-        return Err(e);
-    }
-    remove_spares(&root_real, &name, number);
+    // Made before the sweep starts; its own lock keeps the sweep away from it.
+    let hold = Hold {
+        root: root_real.clone(),
+        copy,
+        lock: Some(held),
+    };
+    in_background(move || sweep(&root_real));
     Ok((dest, hold))
 }
 
@@ -334,6 +544,43 @@ mod tests {
     impl Drop for Temp {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A copy that is left behind without a holder, as by a crash.
+    fn snapshot_world(world: &Path, root: &Path) -> Result<PathBuf, WorldError> {
+        let (dir, mut hold) = snapshot_held(world, root)?;
+        // The sweep first: once let go, the copy would be a leftover to it.
+        finish_removals();
+        hold.lock = None;
+        Ok(dir)
+    }
+
+    /// The names in `dir`, sorted.
+    fn names(dir: &Path) -> Vec<String> {
+        let mut out: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Makes the folder `link` lead to the folder `to`; false where that cannot be done.
+    fn link_folder(to: &Path, link: &Path) -> bool {
+        #[cfg(windows)]
+        {
+            // A junction, which needs no rights, unlike a symbolic link.
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(to)
+                .output()
+                .is_ok_and(|o| o.status.success())
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(to, link).is_ok()
         }
     }
 
@@ -531,14 +778,133 @@ mod tests {
         assert_eq!(second.file_name().unwrap(), "abc.copy2");
         assert_eq!(fs::read(first.join("db/000001.ldb")).unwrap(), b"table");
         assert_eq!(fs::read(second.join("db/000001.ldb")).unwrap(), b"newer");
-        // Once let go, the first folder is used again and the spare goes; a held one stays.
+        // Each hold deletes its own copy and nothing else.
         drop(held);
+        finish_removals();
+        assert_eq!(names(&root), ["abc.copy2", "abc.copy2.lock"]);
         let (again, third) = snapshot_held(&world, &root).unwrap();
         assert_eq!(again, first);
+        finish_removals();
         assert!(second.is_dir(), "still held");
-        drop((also, third));
-        snapshot_world(&world, &root).unwrap();
-        assert!(!second.exists());
+        drop(also);
+        finish_removals();
+        assert_eq!(names(&root), ["abc", "abc.lock"]);
+        drop(third);
+        finish_removals();
+        assert!(names(&root).is_empty());
+    }
+
+    #[test]
+    fn the_copy_goes_with_its_hold_and_the_source_stays() {
+        let tmp = Temp::new("snap-drop");
+        let world = tmp.0.join("worlds").join("abc");
+        let sources = fake_world(&world);
+        let root = tmp.0.join("snaps");
+        let (copy, hold) = snapshot_held(&world, &root).unwrap();
+        finish_removals();
+        assert!(copy.join("level.dat").is_file());
+        drop(hold);
+        finish_removals();
+        assert!(names(&root).is_empty(), "{:?}", names(&root));
+        for (path, bytes) in sources {
+            assert_eq!(fs::read(path).unwrap(), bytes);
+        }
+        assert_eq!(tree(&world).len(), 7);
+    }
+
+    #[test]
+    fn leftovers_go_when_another_world_is_copied() {
+        let tmp = Temp::new("snap-left");
+        let worlds = tmp.0.join("worlds");
+        for name in ["left", "kept", "new"] {
+            fake_world(&worlds.join(name));
+        }
+        let root = tmp.0.join("snaps");
+        snapshot_world(&worlds.join("left"), &root).unwrap();
+        let (kept, held) = snapshot_held(&worlds.join("kept"), &root).unwrap();
+        // A copy that was broken off.
+        fs::create_dir_all(root.join("cut.tmp").join("db")).unwrap();
+        fs::write(root.join("cut.tmp").join("db/000001.ldb"), b"part").unwrap();
+        fs::write(root.join("cut.lock"), b"").unwrap();
+        // Without a lock file.
+        fs::create_dir_all(root.join("bare").join("db")).unwrap();
+        fs::write(root.join("bare").join("level.dat"), b"x").unwrap();
+        // With more than a copy holds, at each depth.
+        for (name, file) in [("top", "notes.txt"), ("deep", "db/more/notes.txt")] {
+            let dir = root.join(name);
+            fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            fs::create_dir_all(dir.join("db")).unwrap();
+            fs::write(dir.join("level.dat"), b"x").unwrap();
+            fs::write(dir.join("db/000001.ldb"), b"x").unwrap();
+            fs::write(dir.join(file), b"mine").unwrap();
+            fs::write(root.join(format!("{name}.lock")), b"").unwrap();
+        }
+        // A lock file of another program.
+        fs::create_dir_all(root.join("other")).unwrap();
+        fs::write(root.join("other.lock"), b"theirs").unwrap();
+        let foreign = [tree(&root.join("top")), tree(&root.join("deep"))];
+
+        let (new, also) = snapshot_held(&worlds.join("new"), &root).unwrap();
+        finish_removals();
+        assert_eq!(
+            names(&root),
+            [
+                "bare",
+                "deep",
+                "deep.lock",
+                "kept",
+                "kept.lock",
+                "new",
+                "new.lock",
+                "other",
+                "other.lock",
+                "top",
+                "top.lock",
+            ]
+        );
+        assert_eq!(foreign, [tree(&root.join("top")), tree(&root.join("deep"))]);
+        assert_eq!(tree(&kept).len(), 4, "held");
+        assert_eq!(tree(&new).len(), 4);
+        drop((held, also));
+        finish_removals();
+        assert!(!kept.exists() && !new.exists());
+        for name in ["left", "kept", "new"] {
+            assert_eq!(tree(&worlds.join(name)).len(), 7);
+        }
+    }
+
+    #[test]
+    fn links_are_not_followed() {
+        let tmp = Temp::new("snap-link");
+        let world = tmp.0.join("worlds").join("abc");
+        fake_world(&world);
+        let root = tmp.0.join("snaps");
+        // What the links lead to looks just like a copy.
+        let outside = tmp.0.join("outside");
+        fs::create_dir_all(outside.join("db")).unwrap();
+        fs::write(outside.join("level.dat"), b"mine").unwrap();
+        fs::write(outside.join("db/000001.ldb"), b"mine").unwrap();
+        let before = tree(&outside);
+        // The copy itself is a link, and the database of another is one.
+        fs::create_dir_all(root.join("inner")).unwrap();
+        fs::write(root.join("linked.lock"), b"").unwrap();
+        fs::write(root.join("inner.lock"), b"").unwrap();
+        if !link_folder(&outside, &root.join("linked"))
+            || !link_folder(&outside.join("db"), &root.join("inner").join("db"))
+        {
+            eprintln!("links cannot be made here; skipping");
+            return;
+        }
+        let (_, hold) = snapshot_held(&world, &root).unwrap();
+        drop(hold);
+        finish_removals();
+        assert_eq!(
+            names(&root),
+            ["inner", "inner.lock", "linked", "linked.lock"]
+        );
+        assert_eq!(names(&root.join("inner")), ["db"]);
+        assert_eq!(tree(&outside), before);
+        assert_eq!(tree(&world).len(), 7);
     }
 
     #[test]

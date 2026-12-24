@@ -448,6 +448,7 @@ mod tests {
             .read_chunk(world::Dimension::Overworld, chunk);
         assert!(read.unwrap().is_some(), "the old copy still reads");
         drop((first, second));
+        project::finish_removals();
         std::fs::remove_dir_all(dir).unwrap();
     }
 

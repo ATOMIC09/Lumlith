@@ -452,7 +452,7 @@ fn chunk_lines(text: &str) -> Vec<&str> {
 }
 
 #[test]
-fn info_makes_a_snapshot_copy() {
+fn info_reads_a_snapshot_copy_and_deletes_it() {
     let Some(data) = std::env::var_os("LUMLITH_DATA") else {
         eprintln!("LUMLITH_DATA is not set; skipping");
         return;
@@ -481,8 +481,8 @@ source  snapshot copy
         ),
         "{copied}"
     );
-    assert!(snaps.join("fakeid").join("level.dat").is_file());
-    assert!(!snaps.join("fakeid.tmp").exists());
+    // The copy was made there and is gone with the command.
+    assert_eq!(std::fs::read_dir(&snaps).unwrap().count(), 0);
 
     let direct = run(&["info", source.to_str().unwrap()]);
     assert_eq!(direct.status.code(), Some(0));

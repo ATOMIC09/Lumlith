@@ -929,6 +929,8 @@ fn main() -> ExitCode {
         },
         _ => return usage_error(),
     };
+    // The worlds are closed by now; their copies are deleted before the program ends.
+    project::finish_removals();
     match result {
         Ok(text) if text.contains("\nequal false\n") => {
             print!("{text}");

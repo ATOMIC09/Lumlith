@@ -16,6 +16,7 @@ use crate::key::{
 use crate::level::LevelDat;
 use crate::maps;
 use crate::nbt::Tag;
+use crate::snapshot::Hold;
 use crate::subchunk::decode_subchunk;
 
 /// The dimensions in listing order.
@@ -146,8 +147,21 @@ fn read_stamp(db_dir: &Path) -> Option<Vec<u8>> {
 impl BedrockWorld {
     /// Opens `world_dir` (with `level.dat` and `db/`), read-only, and lists its chunks.
     pub fn open(world_dir: &Path) -> Result<BedrockWorld, WorldError> {
+        BedrockWorld::open_with(world_dir, None)
+    }
+
+    /// [`BedrockWorld::open`] of a snapshot copy, which is deleted once nothing reads it.
+    pub fn open_snapshot(copy: &Path, hold: Hold) -> Result<BedrockWorld, WorldError> {
+        BedrockWorld::open_with(copy, Some(hold))
+    }
+
+    fn open_with(world_dir: &Path, hold: Option<Hold>) -> Result<BedrockWorld, WorldError> {
         let level = LevelDat::read(&world_dir.join("level.dat"))?;
-        let db = Db::open(&world_dir.join("db"))?;
+        let mut db = Db::open(&world_dir.join("db"))?;
+        // The database is what is read later, by the world and by its map records.
+        if let Some(hold) = hold {
+            db.keep(hold);
+        }
         let (index, db_stats) = db.index()?;
         let mut dims: [DimData; 3] = Default::default();
         let mut entity_lists = HashMap::new();

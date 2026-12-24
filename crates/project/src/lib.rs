@@ -8,7 +8,8 @@ use bedrock::chest_halves::{ChunkEntities, ViewSource};
 pub use bedrock::discover::{WorldEntry, open_in_game};
 use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
 use bedrock::packs::{PackStack, default_packs_dir};
-use bedrock::snapshot::{Hold, Marks, default_snapshot_dir, marks, snapshot_held};
+pub use bedrock::snapshot::finish_removals;
+use bedrock::snapshot::{Marks, default_snapshot_dir, marks, snapshot_held};
 use bedrock::tints::BiomeTints;
 use world::{Dimension, SyntheticWorld, WorldError, WorldSource};
 
@@ -175,13 +176,13 @@ impl Folders {
 
     /// Opens the world named by `spec`: `synthetic:...` or a Bedrock world.
     ///
-    /// A world inside a worlds folder is copied to the snapshot folder first.
+    /// A world inside a worlds folder is copied to the snapshot folder first; the copy is
+    /// deleted once the opened world is dropped (see [`finish_removals`]).
     pub fn open_world(&self, spec: &str) -> Result<OpenWorld, Error> {
         if let Some(world) = SyntheticWorld::from_spec(spec) {
             return Ok(OpenWorld {
                 kind: Kind::Synthetic(world),
                 origin: None,
-                _hold: None,
             });
         }
         let dirs = self.worlds_dirs();
@@ -190,22 +191,21 @@ impl Folders {
         };
         // Before the world is read, so that no later change is missed.
         let origin = marks(&dir).map(|marks| (dir.clone(), marks));
-        let (open_dir, hold) = if dirs.iter().any(|d| is_inside(&dir, d)) {
+        let copied = dirs.iter().any(|d| is_inside(&dir, d));
+        let world = if copied {
             let root = self
                 .snapshot_dir
                 .clone()
                 .or_else(default_snapshot_dir)
                 .ok_or(Error::NoSnapshotFolder)?;
             let (copy, hold) = snapshot_held(&dir, &root).map_err(world_error)?;
-            (copy, Some(hold))
+            BedrockWorld::open_snapshot(&copy, hold)
         } else {
-            (dir, None)
+            BedrockWorld::open(&dir)
         };
-        let world = BedrockWorld::open(&open_dir).map_err(world_error)?;
         Ok(OpenWorld {
-            kind: Kind::Bedrock(Box::new(world), hold.is_some()),
+            kind: Kind::Bedrock(Box::new(world.map_err(world_error)?), copied),
             origin,
-            _hold: hold,
         })
     }
 
@@ -234,8 +234,6 @@ pub struct OpenWorld {
     kind: Kind,
     /// The folder the world was read from and its marks then.
     origin: Option<(PathBuf, Marks)>,
-    /// Keeps the snapshot copy while the world is read from it.
-    _hold: Option<Hold>,
 }
 
 impl fmt::Debug for OpenWorld {
@@ -463,6 +461,75 @@ mod tests {
         assert!(matches!(world_error(make[2]()), Error::Damaged(_)));
         assert!(matches!(world_error(make[3]()), Error::Other(_)));
         assert!(matches!(world_error(make[4]()), Error::InUse(_)));
+    }
+
+    /// Copies the small test world to `to`; false without `LUMLITH_DATA`.
+    fn small_world(to: &Path) -> bool {
+        let Some(data) = std::env::var_os("LUMLITH_DATA") else {
+            eprintln!("LUMLITH_DATA is not set; skipping");
+            return false;
+        };
+        let from = Path::new(&data).join("4-chunks");
+        std::fs::create_dir_all(to.join("db")).unwrap();
+        std::fs::copy(from.join("level.dat"), to.join("level.dat")).unwrap();
+        for file in std::fs::read_dir(from.join("db")).unwrap() {
+            let file = file.unwrap();
+            std::fs::copy(file.path(), to.join("db").join(file.file_name())).unwrap();
+        }
+        true
+    }
+
+    #[test]
+    fn the_copy_stays_while_another_thread_uses_the_world() {
+        let tmp = Temp::new("copy-used");
+        if !small_world(&tmp.0.join("worlds").join("w")) {
+            return;
+        }
+        let folders = Folders {
+            worlds_dir: Some(tmp.0.join("worlds")),
+            snapshot_dir: Some(tmp.0.join("snaps")),
+            ..Folders::default()
+        };
+        let world = std::sync::Arc::new(folders.open_world("w").unwrap());
+        assert!(world.from_snapshot());
+        let theirs = std::sync::Arc::clone(&world);
+        let (go, wait) = std::sync::mpsc::channel();
+        let user = std::thread::spawn(move || {
+            wait.recv().unwrap();
+            let dim = Dimension::Overworld;
+            let chunk = theirs.source().chunks(dim).unwrap()[0];
+            assert!(theirs.source().read_chunk(dim, chunk).unwrap().is_some());
+        });
+        drop(world);
+        finish_removals();
+        let copy = tmp.0.join("snaps").join("w");
+        assert!(copy.join("level.dat").is_file(), "in use");
+        go.send(()).unwrap();
+        user.join().unwrap();
+        finish_removals();
+        assert!(!copy.exists() && !tmp.0.join("snaps").join("w.lock").exists());
+    }
+
+    #[test]
+    fn a_world_read_in_place_stays() {
+        let tmp = Temp::new("in-place");
+        let dir = tmp.0.join("w");
+        if !small_world(&dir) {
+            return;
+        }
+        let folders = Folders {
+            worlds_dir: Some(tmp.0.join("worlds")),
+            snapshot_dir: Some(tmp.0.join("snaps")),
+            ..Folders::default()
+        };
+        let files = || std::fs::read_dir(dir.join("db")).unwrap().count();
+        let before = files();
+        let world = folders.open_world(dir.to_str().unwrap()).unwrap();
+        assert!(!world.from_snapshot());
+        drop(world);
+        finish_removals();
+        assert!(dir.join("level.dat").is_file());
+        assert_eq!(files(), before);
     }
 
     #[test]

@@ -12,6 +12,7 @@ use super::block_cache::BlockCache;
 use super::logfile::read_records;
 use super::manifest::{Manifest, find_files};
 use super::table::{BlockHandle, Kind, Table};
+use crate::snapshot::Hold;
 
 /// Where a record is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +83,9 @@ pub struct Db {
     logs: Vec<Vec<LogOp>>,
     bad_batches: u64,
     blocks: BlockCache,
+    /// Keeps the folder read from, when it is a snapshot copy. Last, so that all that reads it
+    /// is dropped before the copy is deleted.
+    hold: Option<Hold>,
 }
 
 /// What scanning one table gives.
@@ -138,7 +142,13 @@ impl Db {
             logs,
             bad_batches,
             blocks: BlockCache::default(),
+            hold: None,
         })
+    }
+
+    /// Takes over the hold of the snapshot copy this database is read from.
+    pub(crate) fn keep(&mut self, hold: Hold) {
+        self.hold = Some(hold);
     }
 
     /// Number of live tables.
