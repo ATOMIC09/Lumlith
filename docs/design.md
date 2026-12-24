@@ -67,7 +67,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 
 ## Screens, and the reason for each part
 
-**World picker.** The window is a wall of the worlds' own pictures, edge to edge with gaps of 4. The newest world is two rows high; the others follow by date. The pictures are as large as they can be with all worlds in view; only when there are too many does the wall scroll, as a page. A click on a picture opens the world. No title and no headings.
+**World picker.** The window is a wall of the worlds' own pictures, edge to edge with gaps of 4. The newest world is two rows high; the others follow by date. The pictures are as large as they can be with all worlds in view; only when there are too many does the wall scroll, as a page. A click on a picture opens the world. No headings. Above the wall is the top bar of the other screens, with the program's name at the left and "Open scene" at the right.
 
 | Part | Reason |
 | --- | --- |
@@ -77,8 +77,22 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Date of the last change, on the picture | The order of the wall, and tells old copies from new ones |
 | Accent line on the picture under the pointer or with keyboard focus | Shows what a click or Enter opens |
 | "Open in Minecraft", on the picture | Only on a world the game has open: it must not be read then |
-| Drop tile, always the last | Opens a world outside the game's folder |
+| Drop tile, always the last: "Drop a world folder or scene file here" | Opens a world outside the game's folder, or a scene |
+| "No worlds found in Minecraft's folders" before that text, when there is no world | Says where was looked: the folder may lie elsewhere |
 | Error text, on the picture or the drop tile it belongs to | Says what to do next |
+| "Open scene" | Opens a saved scene file: its world in 3D, with its box, camera, time and settings. When the world is not found, the drop tile asks for its folder and keeps the scene until it is there; a scene with a setting the window has no control for is not opened, and the setting is named |
+| Icon, "Lumlith" and arrow | Opens the panel below |
+| Label "New version" after the name, only when there is one | The program does not update itself, so it has to say that there is something to fetch. It never opens a window or a message for it |
+
+**Panel under the name.** Closes with a click beside it or Escape.
+
+| Part | Reason |
+| --- | --- |
+| Version, with "up to date" once that is known | Needed for a report of a fault, and tells whether to look for a newer one |
+| Row in the accent colour, "Version 1.1.0 is available" | Leads to the page to download it from |
+| Source code, Licence, Library licences | The licence asks for them; each opens in the browser. Left out in a build that does not know its address |
+| Switch "Look for updates at start", on at the start | The only time the program goes online; whoever does not want that turns it off here |
+| Map cache: folder button, "Free up 243 MB", then "Empty" | The program never deletes it by itself, so its size is shown where it can be freed. The hint tells the cost: "Each map is drawn again when you next open its world" |
 
 **Map.** Map on the left, side column on the right, status bar under the map.
 
@@ -133,6 +147,8 @@ Everything but drawing and moving the box on the map works without a pointer.
 | A line | What stands above it sets the picture, what stands below only the render and its queue |
 | Size, Samples | What the render needs |
 | "Remove noise"; on at the start | Takes the grain out of renders and of a path traced preview; off for those who clean pictures elsewhere or want the finest texture of light |
+| "Save scene file too"; off at the start, remembered | Writes the settings beside the picture for those who want to render it again; for the others it would fill the folder |
+| "Save to" and the folder's name, the whole path as a hint | Chooses where renders, pictures and scenes go; remembered |
 | "About 8 s to render, path traced" | The user lowers size or samples when it is too long, and sees how the picture is made |
 | Render | Starts a render; more clicks make a queue |
 | Queue row: picture (112 x 63), state, size and samples | Tells the renders apart |
@@ -141,5 +157,15 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Samples 64 of 256", or "Paused while a render runs", with path tracing on; left out first in a narrow window | Says how settled the preview is and why it stopped |
 | Menu on right click: "Turn around this block", "Copy coordinates"; "Turning around 12 64 -3" while that is on | To look at one building from all sides |
 | Show whole box, once the camera was moved | The way back when lost |
+
+**Setup.** A short wizard in the system's light or dark colours; a page only where there is something to decide or to wait for.
+
+| Page | Reason |
+| --- | --- |
+| Folder, filled in; left out when an older version is installed | For another drive; an update goes where the program is |
+| Tick "Desktop shortcut" | A program one cannot find again is not used again |
+| Progress | Shows whether to wait |
+| "Lumlith is installed" with the tick "Open Lumlith" | Says that it is over, and leads on |
+| "Remove Lumlith? Your pictures and scenes stay." | The one question of the uninstaller; caches and settings go with the program |
 
 **On every screen.** "The graphics card was reset. A running render starts again.", for 8 seconds: the window has just opened again by itself. "Renders are not finished. Close anyway?": hours of work would be lost by a click.

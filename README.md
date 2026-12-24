@@ -33,9 +33,13 @@ Textures and models are loaded from the installed game. None are included here.
 
 ## Usage
 
-Download the `lumlith-app` file from [Releases](../../releases) and start it. Worlds of the installed game are listed at the start. Other world folders can be dropped into the window. A world must be closed in Minecraft before it is opened.
+Download `lumlith-setup` from [Releases](../../releases) to install Lumlith, or `lumlith-app` to run it without installing. Worlds of the installed game are listed at the start. Other world folders can be dropped into the window. A world must be closed in Minecraft before it is opened.
 
 To render an image, draw a box on the map, open **3D**, place the camera and press **Render**.
+
+**Save scene** keeps the box, camera and settings in a file. **Open scene** opens it again.
+
+At each start Lumlith asks GitHub for the newest version number. It sends only its own version. This can be turned off under **Lumlith** at the top left.
 
 | Keys | |
 | --- | --- |
