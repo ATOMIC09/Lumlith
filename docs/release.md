@@ -12,8 +12,9 @@ Agreed with the user on 2026-12-24. Version 1.0.0 is built by hand on the user's
 ## By hand (1.0.0)
 
 1. The full test on the final commit.
-2. `LUMLITH_INNO=<folder of Inno Setup 7> LUMLITH_SOURCE=<https address of the repository> cargo run -p xtask -- release` writes the setup, the window and the command line to `out/release/<version>`.
-3. The tag on that commit. The user pushes, has the files checked for viruses and publishes the release from that tag.
+2. `LUMLITH_INNO=<folder of Inno Setup 6.7> LUMLITH_SOURCE=<https address of the repository> cargo run -p xtask -- release` writes the setup, the window and the command line to `out/release/<version>`.
+3. The user has the files checked by VirusTotal before the tag is pushed. A new setup is likely to be flagged by a few scanners that guess; Microsoft among them is a reason not to publish it (decisions 284 and 285). The file that was scanned is the one that is released: another build may be judged otherwise.
+4. The tag on that commit. The user pushes and publishes the release from that tag.
 
 ## Automated (from the next version on)
 
@@ -21,8 +22,8 @@ First task after 1.0.0. The user pushes a tag, and a GitHub Action does the rest
 
 1. Only for tags `v*`, on a Windows runner: check that the tag fits the version in `Cargo.toml`.
 2. Formatting, clippy, licences and the tests that need neither the game's packs, nor the test worlds, nor a graphics card. **The full test stays on the user's computer, before the tag:** those three things are not there, and the worlds and the game's files must never be uploaded.
-3. Install Inno Setup 7 (a fixed version, checksum checked), then the same `xtask` command; the address comes from the Action's own variables.
-4. Make a release with the three files and their checksums, **as a draft**. The user edits the notes, tries the setup and publishes. Published means that everyone who starts the program sees "New version"; a draft is not seen by the look for updates.
+3. Install Inno Setup 6.7.4 (this version, checksum checked; 7.1.1 made Microsoft's scanner flag the setup, decision 285), then the same `xtask` command; the address comes from the Action's own variables.
+4. Make a release with the three files and their checksums, **as a draft**. The user has the files checked by VirusTotal, edits the notes, tries the setup and publishes. Published means that everyone who starts the program sees "New version"; a draft is not seen by the look for updates.
 
 It is free for public repositories. The free signing (decision 275) needs such a build and a project that is already released, so it is asked for once this works. Raising the version, commit and tag by one command (`cargo-release` or a command of `xtask`) can be added if wanted.
 
