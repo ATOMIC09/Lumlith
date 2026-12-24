@@ -128,8 +128,8 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 | Part | Branch, worktree | Task | State |
 | --- | --- | --- | --- |
-| Scene and settings separated (292) | `scene-split`, `m6t11-gui` | `out/prompts/scene-split.md`, drawing `out/v1-mockups/design-17-scene-settings.png` | commit 1 of 4 (`26cec3b`, settings file) done |
-| String, then the tripwire hook (293) | `string`, `agent-a1785f00e320d7b17` | `out/prompts/string.md`, `hook.md` | string in work, the hook after it, both reported together |
+| Scene and settings separated (292) | `scene-split`, `m6t11-gui` | `out/prompts/scene-split.md`, drawing `out/v1-mockups/design-17-scene-settings.png` | all 4 commits (`3093857`); diff and sheet reviewed and good, readme and `design.md` follow it; the coder's last checks and report are open |
+| String, then the tripwire hook (293) | `string`, `agent-a1785f00e320d7b17` | `out/prompts/string.md`, `hook.md`, then `string-map.md` | string `b6cfb8a` and hook `8275730` reviewed and good; the map shows no string (a strand lies between two of its pixels), so a third commit draws it one map pixel wide (`out/check/mapstring/options.png`, D): in work |
 
 Order from here:
 1. Review each: the diff, the sheets (`out/split/review.png`; `out/string/review.png`, `review-hooks.png`) against the drawing and the user's game pictures in `out/string`. Check for the split: nothing in both files, both files as approved in 292, opening a scene leaves the settings alone, a new world starts with the usual scene values, the smallest window.

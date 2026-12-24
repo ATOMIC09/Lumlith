@@ -85,7 +85,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Drop tile, always the last: "Drop a world folder or scene file here" | Opens a world outside the game's folder, or a scene |
 | Without any world: "No worlds found in Minecraft's folders.", the button "Choose worlds folder", "or drop a world folder or scene file here" | Says where was looked and offers the way on; the folder is remembered, its worlds stand beside the game's own |
 | Error text, on the picture or the drop tile it belongs to | Says what to do next |
-| "Open scene" | Opens a saved scene file: its world in 3D, with its box, camera, time and settings. When the world is not found, the drop tile asks for its folder and keeps the scene until it is there; a scene with a setting the window has no control for is not opened, and the setting is named |
+| "Open scene" | Opens a saved scene file: its world in 3D, with its box, camera and all that stands under "Scene". When the world is not found, the drop tile asks for its folder and keeps the scene until it is there; a scene with a setting the window has no control for is not opened, and the setting is named |
 | Icon, "Lumlith" and arrow | Opens the panel below |
 | Label "New version" after the name, only when there is one | The program does not update itself, so it has to say that there is something to fetch. It never opens a window or a message for it |
 | Label "Game not found" at the same place, before "New version", and the row "Game folder" of the menu, "Not found, choose", both in red; only while it is so | Without the game nothing can be drawn, so it has to be seen before a world is opened |
@@ -109,7 +109,6 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Grey shape of the world, until its map is drawn over it | Tells land still being read from land that does not exist |
 | Accent line under the top bar, while parts in view are missing | Shows whether to wait: a cut that has not reached a roof yet looks like a finished map |
 | Back arrow; tabs Map, Isometric and 3D | The only way between the screens. 3D without a box makes one around the middle of the view, on the nearest land, so that nobody has to know of boxes first |
-| "Save scene" (top bar, once there is a box; also in 3D) and where it was saved | Writes the scene file where the user chooses in the system's window, which starts in the folder used last; the text helps to find it |
 | "Draw box for 3D", the main button, until the dimension has a box, then "Draw box"; "Drag on the map" while it waits | Starts a box; any other drag moves the map |
 | Box with eight handles and a grip | Resize and move; the map outside is darkened only while the box changes |
 | Two size labels on its edges | The size of what will be rendered, and where the largest is reached |
@@ -145,21 +144,21 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Drag to look, W A S D to fly, E and Q for up and down, Ctrl for faster", until a movement key was used once | The keys cannot be guessed |
 | "Speed: 40 blocks per second", for a moment after the wheel | Shows what the wheel did |
 | X, Y and Z of the camera, in whole blocks, at the left of the status bar | Says where one stands, as the map does under the pointer |
-| Heading "Scene" with the button "Save scene" | Says what the file keeps: all that stands below it down to the line |
+| Heading "Scene" with the button "Save scene" | Says what the file keeps: all that stands below it down to the line, and the box. The button writes the scene file where the user chooses in the system's window, which starts in the folder used last; for a moment the top bar says where it was saved |
 | Time of day strip and clock | Sets the sun; the colours show where night starts |
 | "Clouds", in the overworld; on in a new scene. Greyed above height 192, with the hint "Fly below 192 to see the clouds" | Whether the sky is empty; from above they would hide the land, so there they are not drawn |
 | "Brightness" | Makes a dark place readable, or a bright one softer |
 | "Field of view", 30 to 110 degrees | How much of the scene the picture takes in; a wide angle for rooms, a narrow one for far buildings |
 | "Fog": "Off", or the distance where nothing but fog is left, 2048 to 64 blocks | Lets the cut edge of a box melt into the sky, and gives depth |
-| "Path traced preview" | Changes only the picture on screen; a render is always path traced. Off shows a quick light without noise and leaves the graphics card at rest; on shows the light of the render |
-| A line and the heading "Settings" | What stands below is the same for every scene |
 | "Resolution", "Samples" | The output of this scene |
+| A line and the heading "Settings" | What stands below is the same for every scene |
+| "Path traced preview" | Changes only the picture on screen; a render is always path traced. Off shows a quick light without noise and leaves the graphics card at rest; on shows the light of the render |
 | "Remove noise"; on at the first start, remembered | Takes the grain out of renders and of a path traced preview; off for those who clean pictures elsewhere or want the finest texture of light |
-| "Save scene file too"; off at the start, remembered | Writes the settings beside the picture for those who want to render it again; for the others it would fill the folder |
+| "Save scene file too"; off at the start, remembered | Writes the scene beside the picture for those who want to render it again; for the others it would fill the folder |
 | "Save to" and the folder's name, the whole path as a hint | Chooses where renders go; remembered. Screenshots and scenes have folders of their own, so that one of them does not send the next render elsewhere |
-| "About 8 s to render, path traced" | The user lowers size or samples when it is too long, and sees how the picture is made |
+| "About 8 s to render, path traced" | The user lowers resolution or samples when it is too long, and sees how the picture is made |
 | Render | Starts a render; more clicks make a queue |
-| Queue row: picture (112 x 63), state, size and samples | Tells the renders apart |
+| Queue row: picture (112 x 63), state, resolution and samples | Tells the renders apart |
 | Progress bar with samples, on the running row only | Shows whether to wait |
 | Open and "Show in folder"; cancel; up and down | The actions of a done, a running or a waiting render |
 | "Samples 64 of 1024", or "Paused while a render runs", with path tracing on; left out first in a narrow window | Says how settled the preview is and why it stopped |

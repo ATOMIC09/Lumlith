@@ -37,7 +37,7 @@ Download `lumlith-setup` from [Releases](../../releases) to install Lumlith, or 
 
 To render an image, draw a box on the map, open **3D**, place the camera and press **Render**.
 
-**Save scene** keeps the box, camera and settings in a file. **Open scene** opens it again.
+**Save scene** keeps the box, the camera and everything else under **Scene** in a file. **Open scene** opens it again.
 
 At each start Lumlith asks GitHub for the newest version number. It sends only its own version. This can be turned off under **Lumlith** at the top left.
 
