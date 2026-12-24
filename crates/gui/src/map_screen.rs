@@ -106,6 +106,10 @@ pub struct MapScreen {
     boxes: Boxes,
     /// What else belongs to each box.
     settings: HashMap<Dimension, BoxSettings>,
+    /// What a new box starts with: the remembered values.
+    usual: BoxSettings,
+    /// Changes made by ending a field, still to be remembered.
+    unkept: Vec<(BoxSettings, BoxSettings)>,
     tab: Tab,
     preview: PreviewScreen,
     iso: IsoScreen,
@@ -193,6 +197,8 @@ impl MapScreen {
             cut: Cut::default(),
             boxes: Boxes::default(),
             settings: HashMap::new(),
+            usual: BoxSettings::default(),
+            unkept: Vec::new(),
             tab: Tab::Map,
             preview,
             iso,
@@ -369,6 +375,8 @@ impl MapScreen {
         let area = areas.main;
         areas.paint(ui.painter());
         self.name_end = None;
+        self.keep_changes(saving);
+        self.usual = saving.usual();
 
         let failed = match (&self.error, packs.get()) {
             (_, Some(Err(e))) => Some(e.clone()),
@@ -421,7 +429,8 @@ impl MapScreen {
         if self.tab == Tab::Preview
             && let Some(bounds) = self.finished_box()
         {
-            let settings = self.settings.entry(self.of.dim).or_default();
+            let settings = self.settings.entry(self.of.dim).or_insert(self.usual);
+            let before = *settings;
             let of = (self.of.dim, bounds);
             let aside = Aside {
                 name: &self.name,
@@ -430,6 +439,7 @@ impl MapScreen {
                 world: &self.world.open,
             };
             let changing = self.preview.ui(ui, &areas, bar, of, settings, aside, drawn);
+            saving.remember_box(before, *settings);
             if let Some((at, block)) = self.preview.take_click() {
                 self.picture_menu(at, block);
             }

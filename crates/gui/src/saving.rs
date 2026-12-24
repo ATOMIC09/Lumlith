@@ -1,6 +1,5 @@
-//! Where files are saved, whether a render writes its scene file and whether the window looks
-//! for a newer version, remembered from one start to the next; and the questions for where to
-//! save one file.
+//! What is remembered from one start to the next: where files are saved, the chosen folders and
+//! the switches; and the questions for where to save one file.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -9,7 +8,9 @@ use eframe::egui;
 use project::Settings;
 
 use crate::ask_path::{AskPath, Reply, SaveAs};
+use crate::box_settings::BoxSettings;
 use crate::choose::Which;
+use crate::output_fields::{takes_samples, takes_size};
 
 /// The two files whose place is asked for each time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +29,19 @@ impl Kind {
             Kind::Scene => ("Save scene", ("Scene file", "json")),
         }
     }
+}
+
+/// The switches that are one setting for the whole program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Switches {
+    /// The map's "Shading".
+    pub shading: bool,
+    /// The map's "Water depth".
+    pub water_depth: bool,
+    /// The isometric view's "Shading".
+    pub iso_shading: bool,
+    /// Path tracing, in the isometric view and 3D.
+    pub path_tracing: bool,
 }
 
 /// Saves what it holds at the path chosen.
@@ -138,6 +152,73 @@ impl Saving {
             Which::Game => self.kept.game_folder = folder,
             Which::Worlds => self.kept.worlds_folder = folder,
         }
+        self.store();
+    }
+
+    /// What a new box starts with; what the fields would not take is passed over.
+    pub fn usual(&self) -> BoxSettings {
+        let kept = &self.kept;
+        BoxSettings {
+            size: kept.size.filter(|&s| takes_size(s)),
+            samples: kept.samples.filter(|&n| takes_samples(n)),
+            keep_noise: !kept.remove_noise.unwrap_or(true),
+            no_clouds: !kept.clouds.unwrap_or(true),
+            ..BoxSettings::default()
+        }
+    }
+
+    /// Keeps what the user changed of a box from `before` to `after`, and only that.
+    pub fn remember_box(&mut self, before: BoxSettings, after: BoxSettings) {
+        let (old, new) = (before.shown_output(), after.shown_output());
+        let mut changed = false;
+        if old.0 != new.0 {
+            (self.kept.size, changed) = (Some(new.0), true);
+        }
+        if old.1 != new.1 {
+            (self.kept.samples, changed) = (Some(new.1), true);
+        }
+        if before.keep_noise != after.keep_noise {
+            (self.kept.remove_noise, changed) = (Some(!after.keep_noise), true);
+        }
+        if before.no_clouds != after.no_clouds {
+            (self.kept.clouds, changed) = (Some(!after.no_clouds), true);
+        }
+        if changed {
+            self.store();
+        }
+    }
+
+    /// The switches as remembered.
+    pub fn switches(&self) -> Switches {
+        let kept = &self.kept;
+        Switches {
+            shading: kept.shading.unwrap_or(true),
+            water_depth: kept.water_depth.unwrap_or(true),
+            iso_shading: kept.iso_shading.unwrap_or(true),
+            path_tracing: kept.path_tracing.unwrap_or(false),
+        }
+    }
+
+    /// Keeps the switches that are no longer as remembered.
+    pub fn remember_switches(&mut self, now: Switches) {
+        let before = self.switches();
+        if before == now {
+            return;
+        }
+        let changed = |old: bool, new: bool, kept: &mut Option<bool>| {
+            if old != new {
+                *kept = Some(new);
+            }
+        };
+        let kept = &mut self.kept;
+        changed(before.shading, now.shading, &mut kept.shading);
+        changed(before.water_depth, now.water_depth, &mut kept.water_depth);
+        changed(before.iso_shading, now.iso_shading, &mut kept.iso_shading);
+        changed(
+            before.path_tracing,
+            now.path_tracing,
+            &mut kept.path_tracing,
+        );
         self.store();
     }
 
@@ -286,6 +367,56 @@ impl Saving {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_the_user_changes_is_kept() {
+        let name = format!("lumlith-gui-look-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("settings.json");
+        let new = || Saving::new(None, None, Some(file.clone()), true);
+        let mut saving = new();
+        saving.remember_switches(saving.switches());
+        saving.remember_box(saving.usual(), saving.usual());
+        assert!(!file.exists());
+
+        // A scene's values, of which the user changes the samples.
+        let scene = BoxSettings {
+            size: Some([333, 222]),
+            samples: Some(7),
+            keep_noise: true,
+            ..BoxSettings::default()
+        };
+        let changed = BoxSettings {
+            samples: Some(300),
+            ..scene
+        };
+        saving.remember_box(scene, changed);
+        let kept = Settings::load(&file);
+        assert_eq!(kept.samples, Some(300));
+        assert_eq!(
+            (kept.size, kept.remove_noise, kept.clouds),
+            (None, None, None)
+        );
+
+        let water_off = Switches {
+            water_depth: false,
+            ..saving.switches()
+        };
+        saving.remember_switches(water_off);
+        assert_eq!(new().switches(), water_off);
+        assert_eq!(Settings::load(&file).shading, None);
+
+        // What the fields would not take is passed over, and the rest stays.
+        let text = r#"{"lumlith_settings": 1, "size": [1, 1], "samples": 0, "clouds": false}"#;
+        std::fs::write(&file, text).unwrap();
+        let usual = new().usual();
+        assert_eq!(
+            (usual.size, usual.samples, usual.no_clouds),
+            (None, None, true)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn which_folder_wins_and_what_is_remembered() {

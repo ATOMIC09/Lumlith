@@ -27,6 +27,22 @@ pub struct Settings {
     pub game_folder: Option<PathBuf>,
     /// The folder the user chose for further worlds.
     pub worlds_folder: Option<PathBuf>,
+    /// The map's "Shading" switch.
+    pub shading: Option<bool>,
+    /// The map's "Water depth" switch.
+    pub water_depth: Option<bool>,
+    /// The isometric view's "Shading" switch.
+    pub iso_shading: Option<bool>,
+    /// The path tracing switch of the isometric view and 3D.
+    pub path_tracing: Option<bool>,
+    /// The "Clouds" switch of 3D.
+    pub clouds: Option<bool>,
+    /// The "Remove noise" switch of 3D.
+    pub remove_noise: Option<bool>,
+    /// The width and height of a render.
+    pub size: Option<[u32; 2]>,
+    /// The samples per pixel of a render.
+    pub samples: Option<u32>,
 }
 
 /// The file as it is written; fields it does not know are passed over.
@@ -49,6 +65,30 @@ struct Stored {
     #[serde(default, deserialize_with = "lenient")]
     #[serde(skip_serializing_if = "Option::is_none")]
     worlds_folder: Option<PathBuf>,
+    #[serde(default, deserialize_with = "lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shading: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    water_depth: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    iso_shading: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path_tracing: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clouds: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remove_noise: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    size: Option<[u32; 2]>,
+    #[serde(default, deserialize_with = "lenient")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    samples: Option<u32>,
 }
 
 /// A value of the wrong kind is passed over, and the others stay.
@@ -73,6 +113,14 @@ impl Settings {
             updates: stored.updates,
             game_folder: named(stored.game_folder),
             worlds_folder: named(stored.worlds_folder),
+            shading: stored.shading,
+            water_depth: stored.water_depth,
+            iso_shading: stored.iso_shading,
+            path_tracing: stored.path_tracing,
+            clouds: stored.clouds,
+            remove_noise: stored.remove_noise,
+            size: stored.size,
+            samples: stored.samples,
         })
     }
 
@@ -89,6 +137,14 @@ impl Settings {
             updates: self.updates,
             game_folder: text(&self.game_folder),
             worlds_folder: text(&self.worlds_folder),
+            shading: self.shading,
+            water_depth: self.water_depth,
+            iso_shading: self.iso_shading,
+            path_tracing: self.path_tracing,
+            clouds: self.clouds,
+            remove_noise: self.remove_noise,
+            size: self.size,
+            samples: self.samples,
         };
         let text = serde_json::to_vec_pretty(&stored)?;
         if let Some(folder) = file.parent() {
@@ -160,6 +216,14 @@ mod tests {
                 updates: Some(false),
                 game_folder: Some(temp.0.join("game")),
                 worlds_folder: Some(temp.0.join("worlds")),
+                shading: Some(false),
+                water_depth: Some(false),
+                iso_shading: Some(false),
+                path_tracing: Some(true),
+                clouds: Some(false),
+                remove_noise: Some(false),
+                size: Some([800, 600]),
+                samples: Some(300),
             },
             // The second write replaces the first.
             Settings {
@@ -200,9 +264,15 @@ mod tests {
             fs::write(&file, text).unwrap();
             assert_eq!(Settings::load(&file), Settings::default(), "{text}");
         }
-        let text = r#"{"lumlith_settings": 1, "game_folder": 3, "scene_file": true}"#;
+        let text = r#"{"lumlith_settings": 1, "game_folder": 3, "size": [1], "samples": -1,
+            "clouds": "no", "shading": false, "scene_file": true}"#;
         fs::write(&file, text).unwrap();
-        assert_eq!(Settings::load(&file).scene_file, Some(true));
+        let kept = Settings {
+            scene_file: Some(true),
+            shading: Some(false),
+            ..Settings::default()
+        };
+        assert_eq!(Settings::load(&file), kept);
         let text = r#"{"lumlith_settings": 1, "scene_file": true, "colour": 3}"#;
         fs::write(&file, text).unwrap();
         assert_eq!(Settings::load(&file).scene_file, Some(true));

@@ -154,7 +154,8 @@ impl App {
         let since = self.card.since().unwrap_or_else(Instant::now);
         let deadline = Instant::now() + WAIT;
         let mut tab = self.back.tab;
-        if let Some(map) = self.map.take() {
+        if let Some(mut map) = self.map.take() {
+            map.keep_choices(&mut self.saving);
             tab = Some(map.tab());
             let key = map.key().to_path_buf();
             let (worker, preview, iso, _, kept) = map.close();

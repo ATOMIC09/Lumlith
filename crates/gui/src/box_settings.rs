@@ -55,6 +55,26 @@ impl BoxSettings {
         }
     }
 
+    /// Takes from `usual` what is remembered from one box to the next, as a new box does.
+    pub fn start_from(&mut self, usual: &BoxSettings) {
+        self.size = usual.size;
+        self.samples = usual.samples;
+        self.keep_noise = usual.keep_noise;
+        self.no_clouds = usual.no_clouds;
+    }
+
+    /// The size and samples the fields show.
+    pub fn shown_output(&self) -> ([u32; 2], u32) {
+        // Those of a new scene, whatever its box.
+        let bounds = SceneBox {
+            min: [0; 3],
+            max: [1; 3],
+        };
+        let new = SceneFile::for_box(String::new(), Dimension::Overworld, bounds);
+        let size = self.size.unwrap_or([new.image.width, new.image.height]);
+        (size, self.samples.unwrap_or(new.render.samples))
+    }
+
     /// Sets the field of view; `camera`, the one on screen, keeps its eye and direction.
     pub fn set_fov(&mut self, fov: f64, camera: SceneCamera) {
         self.fov = Some(fov);

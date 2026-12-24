@@ -42,6 +42,18 @@ pub struct OutputFields {
     edit: Option<Edit>,
 }
 
+/// Whether the fields would take this size.
+pub fn takes_size(size: [u32; 2]) -> bool {
+    let side = |n: u32| (SIDES.0..=SIDES.1).contains(&u64::from(n));
+    let pixels = u64::from(size[0]) * u64::from(size[1]);
+    side(size[0]) && side(size[1]) && pixels <= MOST_PIXELS
+}
+
+/// Whether the field would take this many samples.
+pub fn takes_samples(samples: u32) -> bool {
+    (1..=MOST_SAMPLES).contains(&u64::from(samples))
+}
+
 /// Takes a typed number into the settings; anything that is no number changes nothing.
 fn take(settings: &mut BoxSettings, which: Which, text: &str, size: [u32; 2]) {
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {

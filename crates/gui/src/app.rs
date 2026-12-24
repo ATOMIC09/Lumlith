@@ -24,7 +24,7 @@ use crate::choose::{Change, Choose};
 use crate::close_ask::CloseAsk;
 use crate::focus::Keys;
 use crate::iso_worker::IsoWorker;
-use crate::light::Light;
+use crate::light::{self, Light};
 use crate::look_hold;
 use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
@@ -36,10 +36,11 @@ use crate::preview_worker::PreviewWorker;
 use crate::queue_host::Host;
 use crate::renders::Renders;
 use crate::save_picture;
-use crate::saving::Saving;
+use crate::saving::{Saving, Switches};
 use crate::scan::{Found, Item, Scanner};
 use crate::scene_open::{Scenes, Source};
 use crate::script::Script;
+use crate::switch;
 use crate::theme;
 use crate::wall::{Mark, WallView};
 
@@ -274,6 +275,8 @@ impl App {
             light: Light::default(),
             shading: true,
         };
+        // The window before, if there was one, has them as they were left.
+        app.recall_switches(&cc.egui_ctx);
         if let Some(old) = old {
             // The window was made where the old one was.
             app.first_frame = app.script.is_some();
@@ -351,6 +354,30 @@ impl App {
             );
         }
         self.frames = None;
+    }
+
+    /// Sets the switches as remembered.
+    fn recall_switches(&mut self, ctx: &egui::Context) {
+        let kept = self.saving.switches();
+        let light = Light {
+            shading: kept.shading,
+            water: kept.water_depth,
+            ..Light::default()
+        };
+        light::set(ctx, light);
+        switch::set_path_tracing(ctx, kept.path_tracing);
+        switch::set_shading(ctx, kept.iso_shading);
+    }
+
+    /// Has the switches the user turned remembered.
+    fn remember_switches(&mut self, ctx: &egui::Context) {
+        let light = light::current(ctx);
+        self.saving.remember_switches(Switches {
+            shading: light.shading,
+            water_depth: light.water,
+            iso_shading: switch::shading(ctx),
+            path_tracing: switch::path_tracing(ctx),
+        });
     }
 
     /// Acts on a folder the user chose.
@@ -529,9 +556,10 @@ impl App {
 
     /// Ends the screen of the opened world, keeping how it was left.
     fn close_map(&mut self) {
-        let Some(map) = self.map.take() else {
+        let Some(mut map) = self.map.take() else {
             return;
         };
+        map.keep_choices(&mut self.saving);
         let key = map.key().to_path_buf();
         let (worker, preview, iso, textures, kept) = map.close();
         if let Some(kept) = kept {
@@ -676,7 +704,8 @@ impl App {
     /// [`LEAVE_WAIT`]: one that the graphics driver holds longer, building a pipeline, ends with
     /// the program.
     fn write_what_is_kept(&mut self) {
-        if let Some(map) = self.map.take() {
+        if let Some(mut map) = self.map.take() {
+            map.keep_choices(&mut self.saving);
             let (worker, preview, iso, ..) = map.close();
             self.leaving.push(worker);
             self.leaving_previews.extend(preview);
@@ -839,6 +868,7 @@ impl eframe::App for App {
             || self.saving.asking()
             || self.choose.asking()
             || (self.map.is_some() && self.packs.get().is_none());
+        self.remember_switches(&ctx);
         self.saving.open(frame, &ctx);
         self.choose.ask(frame, &ctx);
         self.scenes.ask(frame, self.saving.scene_folder(), &ctx);
