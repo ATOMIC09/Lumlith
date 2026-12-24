@@ -18,8 +18,6 @@ usage: cargo run -p xtask -- <command>
   setup-test [version]
                     writes the installer of a test name, LumlithTest, from the program a
                     release has built, into target/dist
-  setup-open        writes the installer that offers to open Lumlith at its end, from the same
-                    program, to out/release/<version>-open
   search <file>...  looks for this computer's user folder in the files";
 
 /// The system the programs are released for.
@@ -33,7 +31,6 @@ fn main() -> ExitCode {
         Some("setup-test") if args.len() <= 2 => {
             workspace().and_then(|w| release::test_setup(&w, args.get(1).map(String::as_str)))
         }
-        Some("setup-open") if args.len() == 1 => workspace().and_then(|w| release::open_setup(&w)),
         Some("search") if args.len() > 1 => {
             release::search_files(&args[1..].iter().map(PathBuf::from).collect::<Vec<_>>())
         }

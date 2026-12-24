@@ -43,9 +43,9 @@ fn version(workspace: &Workspace) -> Result<&str, String> {
         .ok_or_else(|| "cargo metadata has no version".to_string())
 }
 
-/// Whether the released package offers to open Lumlith at its end. Without it the package
-/// runs no program at all.
-const OPEN_AT_END: bool = false;
+/// The released package offers to open Lumlith at its end. That is the only step of it that runs
+/// a program; checked with virus scanners.
+const OPEN_AT_END: bool = true;
 
 /// Writes the package that installs under `name` into `folder`, from the program a release
 /// has built, and searches it for paths of this computer.
@@ -54,7 +54,6 @@ fn make_setup(
     name: &str,
     version: &str,
     folder: &str,
-    open: bool,
 ) -> Result<(), String> {
     let root = &workspace.root;
     let program = format!("{}-setup", name.to_lowercase());
@@ -75,7 +74,7 @@ fn make_setup(
         root,
         app: &app,
         output: &output,
-        open,
+        open: OPEN_AT_END,
     })?;
     let size = std::fs::metadata(&output)
         .map_err(|e| format!("cannot find {file}: {e}"))?
@@ -99,14 +98,7 @@ pub fn test_setup(workspace: &Workspace, other: Option<&str>) -> Result<(), Stri
         Some(version) => version,
         None => version(workspace)?,
     };
-    make_setup(workspace, "LumlithTest", version, TARGET_DIR, OPEN_AT_END)
-}
-
-/// Writes the package that offers to open Lumlith, beside the release, from the same program.
-pub fn open_setup(workspace: &Workspace) -> Result<(), String> {
-    let version = version(workspace)?;
-    let folder = format!("out/release/{version}-open");
-    make_setup(workspace, "Lumlith", version, &folder, true)
+    make_setup(workspace, "LumlithTest", version, TARGET_DIR)
 }
 
 /// Builds both programs, checks them and copies them to the release folder of their version,
@@ -130,7 +122,7 @@ pub fn run(workspace: &Workspace) -> Result<(), String> {
             .map_err(|e| format!("cannot write {name}: {e}"))?;
         println!("{name}: {size} bytes");
     }
-    make_setup(workspace, "Lumlith", version, &folder, OPEN_AT_END)
+    make_setup(workspace, "Lumlith", version, &folder)
 }
 
 /// Builds the programs in release mode with the paths of this computer replaced.
