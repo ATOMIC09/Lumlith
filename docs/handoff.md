@@ -124,7 +124,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**State (2026-12-24, evening).** `main` holds everything tested for v1.0.0 so far, last the new name (268) and the deletion of world copies (271; 1,149 tests). The new parts of the window and the setup program (272 to 277) are being built on branches that are not in `main` yet. The user approved all of it, so no further go is needed for X1 to X5; they want to be shown a design before anything else new is built. **They asked for one build and one test at the end, and a list to try in 2 minutes.**
+**State (2026-12-24, evening).** `main` holds everything tested for v1.0.0 so far, last the new name (268) and the deletion of world copies (271; 1,149 tests). The new parts of the window and the setup program (272 to 278) are being built on branches that are not in `main` yet. The user approved all of it, so no further go is needed for X1 to X5; they want to be shown a design before anything else new is built. **They asked for one build and one test at the end, and a list to try in 2 minutes.**
 
 | Part | Branch, worktree | State |
 | --- | --- | --- |
@@ -132,7 +132,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 | X2 top bar, panel, "Free up" | `open-scene` `1c9bef7`, on top of X1 | done, code (also the deleting) and pictures reviewed, full suite not run yet |
 | X3 "Open scene" | `open-scene` `fb7c778`, `m6t11-gui` | done, code and pictures reviewed; window and command line give byte-identical pictures of three scenes (by id, by path, big town at night); 240 tests of `gui`, 120 of `project`, 25 of `cli`; full suite not run yet |
 | X4 setup program | `setup` `a394d80`, `agent-a1785f00e320d7b17` | done with Inno Setup (276), code and pictures reviewed; installed and uninstalled under the test name, with links planted in its data: only its own files went; no path of this computer in it. The tool is in `out/tools/inno-7.1.1`, `LUMLITH_INNO` names it. To join after X5. `out/release/1.0.0` there is older than the corrections |
-| X5 look for updates | `open-scene`, on top of X3 | a coder works on it by `out/prompts/x5.md`, with two small fixes (cache write, waiting scene) |
+| X5 look for updates | `open-scene`, on top of X3 | a coder works on it by `out/prompts/x5.md`, with small changes (cache write, waiting scene, text of the empty wall) |
 
 Order from here:
 1. Review X5, then join `setup` (one commit, only `crates/xtask`).
