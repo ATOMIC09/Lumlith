@@ -13,10 +13,12 @@ const GIVEN_UP: f64 = 5.0;
 
 /// A block's id in words: "minecraft:oak_planks" is "Oak planks".
 pub fn readable(id: &str) -> String {
-    let words = id
-        .strip_prefix("minecraft:")
-        .unwrap_or(id)
-        .replace('_', " ");
+    let name = id.strip_prefix("minecraft:").unwrap_or(id);
+    // The game calls the block of a laid string by the item's name.
+    if name == "trip_wire" {
+        return "String".to_string();
+    }
+    let words = name.replace('_', " ");
     let mut letters = words.chars();
     match letters.next() {
         Some(first) => first.to_uppercase().chain(letters).collect(),
@@ -231,6 +233,8 @@ mod tests {
         assert_eq!(readable("minecraft:oak_planks"), "Oak planks");
         assert_eq!(readable("minecraft:pink_petals"), "Pink petals");
         assert_eq!(readable("stone"), "Stone");
+        assert_eq!(readable("minecraft:trip_wire"), "String");
+        assert_eq!(readable("minecraft:tripwire_hook"), "Tripwire hook");
         assert_eq!(readable("made:block_2x_9"), "Made:block 2x 9");
         assert_eq!(readable("minecraft:2by2"), "2by2");
         assert_eq!(readable(""), "");

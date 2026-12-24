@@ -8,7 +8,7 @@
 //!
 //! Every other family gets the fallback model until its shapes are written.
 //!
-//! A few shapes depend on the neighbouring cells (a stair's corner or a fence's connections when
+//! A few shapes depend on the neighbouring cells (a stair's corner or a fence's or string's connections when
 //! the state does not store them, a liquid under the same liquid, a door's other half, a locked
 //! repeater). [`needs_neighbours`] tells which
 //! states those are,
@@ -501,7 +501,7 @@ fn build_plain(
         Family::CrossPlant | Family::DoublePlant | Family::Crop => {
             shaped(family, plant_model(resolve, name, family, state))
         }
-        Family::FlatCover | Family::Rail => shaped(family, flat_model(resolve, name, state)),
+        Family::FlatCover | Family::Rail => shaped(family, flat_model(resolve, name, state, ctx)),
         Family::Fence => shaped(family, fence_model(resolve, name, state, ctx)),
         Family::PaneBars => shaped(family, pane_model(resolve, name, state, ctx)),
         Family::Wall => shaped(family, wall_model(resolve, name, state)),
@@ -1550,13 +1550,16 @@ pub fn computed_connections<'a>(
 }
 
 /// True for the states whose model depends on the neighbouring cells: stairs without a stored
-/// corner, fences, panes and chorus plants without stored connections, water and lava, piston bases, doors and
+/// corner, fences, panes, strings and chorus plants without stored connections, water and lava, piston bases, doors and
 /// repeaters.
 pub fn needs_neighbours(state: &BlockState) -> bool {
     match rule_family(&state.name) {
         Some(Family::Liquid) => true,
         Some(Family::Stairs) => property(state, "minecraft:corner").is_none(),
         Some(Family::Fence | Family::PaneBars) => stored_connections(state).is_none(),
+        Some(Family::FlatCover) => {
+            short_name(&state.name) == "trip_wire" && stored_connections(state).is_none()
+        }
         Some(Family::Piston) => piston_role(&state.name).is_some_and(|(arm, _)| !arm),
         Some(Family::Door) => true,
         Some(Family::RedstoneGate) => is_repeater(&state.name),
@@ -1568,7 +1571,7 @@ pub fn needs_neighbours(state: &BlockState) -> bool {
 }
 
 /// The context value of one state (0 when its neighbours change nothing): the corner of a stair
-/// without a stored one ([`Corner::index`]), the connections of a fence or pane without stored
+/// without a stored one ([`Corner::index`]), the connections of a fence, pane or string without stored
 /// ones (bit 0 North, 1 South, 2 East, 3 West), for a liquid 1 when it is not full height and has
 /// the same liquid above, else its sloped corners (see [`liquid_corner_context`]), 1 for a piston
 /// base that is extended (see [`piston_extended`]), the connections of a chorus plant without stored
@@ -1588,6 +1591,8 @@ pub fn context_of<'a>(state: &BlockState, lookup: &dyn Fn(i32, i32, i32) -> Cell
         Some(Family::Fence | Family::PaneBars) => {
             u32::from(connection_bits(computed_connections(state, lookup)))
         }
+        // Only a string without stored connections gets here.
+        Some(Family::FlatCover) => u32::from(connection_bits(string_connections(lookup))),
         Some(Family::Piston) => u32::from(piston_extended(state, lookup)),
         Some(Family::Door) => door_context(state, lookup),
         Some(Family::RedstoneGate) => u32::from(repeater_locked(state, lookup)),
@@ -2945,11 +2950,74 @@ fn flat_face(entry: &ResolvedBlock, slot: Face) -> Option<(ModelFace, Option<Rgb
     Some((face, variant.tint))
 }
 
+/// The height of a strand of string and its two edges across, in 1/16 block. A string on the
+/// ground or tied to hooks lies the same way.
+const STRING_Y: f32 = 3.5;
+const STRING_EDGES: [f32; 2] = [7.75, 8.25];
+
+/// The strands of a string joined on `sides` (North, South, East, West). A strand is one quad per
+/// quarter of the cell, as each quarter shows the whole width of the two rows of `face`.
+///
+/// Each joined side reaches the middle. A single joined side goes one quarter further, and a
+/// string joined nowhere crosses the cell from north to south.
+fn string_strands(face: &ModelFace, sides: [bool; 4]) -> Vec<Shape> {
+    let [n, s, e, w] = sides;
+    // The quarters drawn, from low to high x and z.
+    let mut along_x = [w, w, e, e];
+    let mut along_z = [n, n, s, s];
+    match sides.iter().filter(|on| **on).count() {
+        0 => along_z = [true; 4],
+        1 => {
+            along_x[1] |= e;
+            along_x[2] |= w;
+            along_z[1] |= s;
+            along_z[2] |= n;
+        }
+        _ => {}
+    }
+    let y = STRING_Y;
+    let [lo, hi] = STRING_EDGES;
+    let mut shapes = Vec::new();
+    for quarter in 0..4 {
+        let a = quarter as f32 * 4.0;
+        let b = a + 4.0;
+        // The image runs towards east, its first row on the north side.
+        if along_x[quarter] {
+            shapes.push(Shape::Quad {
+                corners: [[a, y, lo], [b, y, lo], [b, y, hi], [a, y, hi]],
+                face: face.clone(),
+            });
+        }
+        // The image runs towards north, its first row on the west side.
+        if along_z[quarter] {
+            shapes.push(Shape::Quad {
+                corners: [[lo, y, b], [lo, y, a], [hi, y, a], [hi, y, b]],
+                face: face.clone(),
+            });
+        }
+    }
+    shapes
+}
+
+/// The sides a string without stored connections joins, in [`CONNECTION_SIDES`] order: those with
+/// a string, or with a hook that faces this one (it is held on the side of its cell away from it).
+fn string_connections<'a>(lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>) -> [bool; 4] {
+    CONNECTION_SIDES.map(|side| {
+        let (dx, dy, dz) = face_offset(side);
+        lookup(dx, dy, dz)[0].is_some_and(|other| match short_name(&other.name) {
+            "trip_wire" => true,
+            "tripwire_hook" => hook_side(int_property(other, "direction", 0)) == side,
+            _ => false,
+        })
+    })
+}
+
 /// The model of a flat cover or rail state; `None` when its textures fail to resolve.
 fn flat_model(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
     name: &str,
     state: &BlockState,
+    ctx: u32,
 ) -> Option<Model> {
     let entry = resolve(name).ok()?;
     let material = Material::plain(Opacity::Cutout);
@@ -3066,8 +3134,17 @@ fn flat_model(
             Some(model_of(shapes, material))
         }
         "trip_wire" => {
-            let (face, _) = flat_face(&entry, Face::Up)?;
-            Some(one(flat_corners(1.5), face))
+            let (mut face, _) = flat_face(&entry, Face::Up)?;
+            face.isotropic = false;
+            // A string tied to hooks shows the next two rows of the image.
+            let row = if bool_property(state, "attached_bit") {
+                2.0
+            } else {
+                0.0
+            };
+            face.uv = [0.0, row, 16.0, row + 2.0];
+            let shapes = string_strands(&face, connections_of(state, ctx));
+            Some(model_of(shapes, material))
         }
         "waterlily" => {
             let (mut face, tint) = flat_face(&entry, Face::Up)?;
@@ -6100,15 +6177,148 @@ mod tests {
         }
     }
 
-    #[test]
-    fn trip_wire_is_a_flat_quad() {
-        let b = build(
-            &st("trip_wire", vec![("attached_bit", PropValue::Bool(true))]),
-            entry(IMAGES),
-        );
+    /// The built string joined on `sides` (North, South, East, West), stored.
+    fn string(sides: [bool; 4]) -> Built {
+        let mut props = vec![("suspended_bit", PropValue::Bool(true))];
+        for (key, on) in CONNECTION_KEYS.into_iter().zip(sides) {
+            props.push((key, PropValue::Bool(on)));
+        }
+        let b = build(&st("trip_wire", props), entry(IMAGES));
         assert_eq!(b.family, Family::FlatCover);
-        assert!(quad_corners(&b.model.parts[0]).iter().all(|c| c[1] == 1.5));
-        assert_eq!(quad_face(&b.model.parts[0]).tint, Tint::None);
+        assert!(!b.error);
+        b
+    }
+
+    /// The quarters a string draws, along x and along z.
+    fn quarters(b: &Built) -> (Vec<u8>, Vec<u8>) {
+        let (mut x, mut z) = (Vec::new(), Vec::new());
+        for part in &b.model.parts {
+            let c = quad_corners(part);
+            if c[0][2] == c[1][2] {
+                x.push((c[0][0] / 4.0) as u8);
+            } else {
+                z.push((c[1][2] / 4.0) as u8);
+            }
+        }
+        x.sort_unstable();
+        z.sort_unstable();
+        (x, z)
+    }
+
+    #[test]
+    fn a_string_joined_nowhere_crosses_its_cell() {
+        let b = string([false; 4]);
+        assert_eq!(quarters(&b), (vec![], vec![0, 1, 2, 3]));
+    }
+
+    #[test]
+    fn a_string_joined_on_one_side_goes_a_quarter_past_the_middle() {
+        let [n, s, e, w] = [0, 1, 2, 3].map(|i| string(std::array::from_fn(|j| i == j)));
+        assert_eq!(quarters(&n), (vec![], vec![0, 1, 2]));
+        assert_eq!(quarters(&s), (vec![], vec![1, 2, 3]));
+        assert_eq!(quarters(&e), (vec![1, 2, 3], vec![]));
+        assert_eq!(quarters(&w), (vec![0, 1, 2], vec![]));
+    }
+
+    #[test]
+    fn a_string_joined_on_more_sides_ends_at_the_middle() {
+        let line = string([false, false, true, true]);
+        assert_eq!(quarters(&line), (vec![0, 1, 2, 3], vec![]));
+        let corner = string([false, true, true, false]);
+        assert_eq!(quarters(&corner), (vec![2, 3], vec![2, 3]));
+        let tee = string([true, true, false, true]);
+        assert_eq!(quarters(&tee), (vec![0, 1], vec![0, 1, 2, 3]));
+        let all = string([true; 4]);
+        assert_eq!(quarters(&all), (vec![0, 1, 2, 3], vec![0, 1, 2, 3]));
+    }
+
+    #[test]
+    fn a_strand_shows_two_rows_of_its_image_towards_east_and_north() {
+        let east = string([false, false, true, true]);
+        assert_eq!(
+            quad_corners(&east.model.parts[0]),
+            [
+                [0.0, 3.5, 7.75],
+                [4.0, 3.5, 7.75],
+                [4.0, 3.5, 8.25],
+                [0.0, 3.5, 8.25]
+            ]
+        );
+        let north = string([true, true, false, false]);
+        assert_eq!(
+            quad_corners(&north.model.parts[0]),
+            [
+                [7.75, 3.5, 4.0],
+                [7.75, 3.5, 0.0],
+                [8.25, 3.5, 0.0],
+                [8.25, 3.5, 4.0]
+            ]
+        );
+        for part in east.model.parts.iter().chain(&north.model.parts) {
+            assert_eq!(quad_face(part).uv, [0.0, 0.0, 16.0, 2.0]);
+            assert_eq!(quad_face(part).tint, Tint::None);
+        }
+    }
+
+    #[test]
+    fn a_tied_string_shows_the_next_two_rows() {
+        let state = st("trip_wire", vec![("attached_bit", PropValue::Bool(true))]);
+        let b = build(&state, entry(IMAGES));
+        for part in &b.model.parts {
+            assert_eq!(quad_face(part).uv, [0.0, 2.0, 16.0, 4.0]);
+            assert!(quad_corners(part).iter().all(|c| c[1] == 3.5));
+        }
+    }
+
+    #[test]
+    fn a_string_on_the_ground_has_the_same_height() {
+        for suspended in [false, true] {
+            let state = st(
+                "trip_wire",
+                vec![("suspended_bit", PropValue::Bool(suspended))],
+            );
+            let b = build(&state, entry(IMAGES));
+            for part in &b.model.parts {
+                assert!(quad_corners(part).iter().all(|c| c[1] == 3.5));
+            }
+        }
+    }
+
+    #[test]
+    fn a_string_without_stored_sides_joins_strings_and_hooks_that_face_it() {
+        let bare = st("trip_wire", vec![]);
+        assert!(needs_neighbours(&bare));
+        let other = st("trip_wire", vec![]);
+        // Held on the east side of its cell, so it faces a string west of it.
+        let facing = st("tripwire_hook", vec![("direction", PropValue::Int(1))]);
+        let turned = st("tripwire_hook", vec![("direction", PropValue::Int(3))]);
+        let stone = st("stone", vec![]);
+        let around = |east: &BlockState| {
+            context_of(&bare, &|x, y, z| match (x, y, z) {
+                (1, 0, 0) => [Some(east), None],
+                (0, 0, -1) => [Some(&other), None],
+                (0, 0, 1) => [Some(&stone), None],
+                _ => [None, None],
+            })
+        };
+        assert_eq!(around(&facing), 1 | 4);
+        assert_eq!(around(&turned), 1);
+        assert_eq!(around(&other), 1 | 4);
+        assert_eq!(context_of(&bare, &|_, _, _| [None, None]), 0);
+        let joined = build_in(&|_| Ok(entry(IMAGES)), &bare, 1 | 4);
+        assert_eq!(quarters(&joined), (vec![2, 3], vec![0, 1]));
+    }
+
+    #[test]
+    fn a_string_with_stored_sides_does_not_look_around() {
+        let keys = CONNECTION_KEYS.into_iter();
+        let stored = st(
+            "trip_wire",
+            keys.map(|k| (k, PropValue::Bool(false))).collect(),
+        );
+        assert!(!needs_neighbours(&stored));
+        let other = st("trip_wire", vec![]);
+        assert_eq!(context_of(&stored, &|_, _, _| [Some(&other), None]), 0);
     }
 
     #[test]

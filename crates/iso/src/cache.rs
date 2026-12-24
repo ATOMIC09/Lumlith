@@ -13,7 +13,7 @@ use crate::{ALL_SIDES, Counts, Entry, Region};
 /// The first bytes of every file.
 const MAGIC: &[u8; 6] = b"LLISO\0";
 /// The layout of the files; change it whenever the layout or what is stored changes.
-pub const FORMAT_VERSION: u32 = 12;
+pub const FORMAT_VERSION: u32 = 13;
 /// The compression level of the files (0 to 9).
 const LEVEL: u32 = 6;
 
