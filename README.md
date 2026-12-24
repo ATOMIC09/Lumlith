@@ -33,7 +33,7 @@ Textures and models are loaded from the installed game. None are included here.
 
 ## Usage
 
-Download the zip from [Releases](../../releases), unpack it and start `chunkray-app.exe`. Worlds of the installed game are listed at the start. Other world folders can be dropped into the window. A world must be closed in Minecraft before it is opened.
+Download `chunkray-app.exe` from [Releases](../../releases) and start it. Worlds of the installed game are listed at the start. Other world folders can be dropped into the window. A world must be closed in Minecraft before it is opened.
 
 To render an image, draw a box on the map, open **3D**, place the camera and press **Render**.
 
