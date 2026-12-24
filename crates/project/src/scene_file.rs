@@ -224,7 +224,7 @@ impl SceneFile {
             },
             render: SceneRender {
                 mode: SceneMode::Path,
-                samples: 256,
+                samples: 1024,
                 seed: 0,
                 depth: 5,
                 sun: Sun::Time(9000.0),
@@ -822,6 +822,7 @@ mod tests {
         ] {
             let bounds = SceneBox { min, max };
             let mut scene = SceneFile::for_box("w".to_string(), Dimension::Nether, bounds);
+            assert_eq!(scene.render.samples, 1024);
             // The same for a tall image, framed anew.
             let [width, height] = [600, 1600];
             (scene.image.width, scene.image.height) = (width, height);
