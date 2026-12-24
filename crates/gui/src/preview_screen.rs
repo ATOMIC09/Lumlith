@@ -12,7 +12,9 @@ use world::Dimension;
 
 use crate::areas::{Areas, message};
 use crate::box_settings::BoxSettings;
+use crate::box_view;
 use crate::fly;
+use crate::focus::Region;
 use crate::look_hold;
 use crate::map_screen::wheel_levels;
 use crate::map_worker::SharedPacks;
@@ -28,6 +30,11 @@ use crate::time_strip;
 use crate::view_keys;
 use crate::{pixels, theme};
 
+/// Height of the clock's line.
+const CLOCK: f32 = 22.0;
+/// Under the heading's row where the clock stands in it, and between the two words.
+const BELOW_HEAD: f32 = 6.0;
+const BESIDE: f32 = 12.0;
 /// The most samples the preview itself goes to.
 const MOST_SAMPLES: u32 = 1024;
 /// Seconds after a drag movement in which the camera or the time still counts as moving.
@@ -87,8 +94,10 @@ pub struct PreviewScreen {
     camera: Option<SceneCamera>,
     /// The time of day drawn, in game ticks.
     time: Option<f64>,
-    /// The size and samples fields.
+    /// The resolution and samples fields.
     fields: OutputFields,
+    /// "Save scene" was clicked.
+    save_wanted: bool,
     /// Samples of a pixel per second the resting preview reached.
     rate: Option<f64>,
     /// The block the camera turns around.
@@ -130,12 +139,18 @@ impl PreviewScreen {
             camera: None,
             time: None,
             fields: OutputFields::default(),
+            save_wanted: false,
             rate: None,
             around: None,
             picks: 0,
             asked: None,
             clicked: None,
         }
+    }
+
+    /// Whether "Save scene" was clicked since the last call.
+    pub fn take_save_scene(&mut self) -> bool {
+        std::mem::take(&mut self.save_wanted)
     }
 
     /// The size of the picture on screen, once there is one.
@@ -316,23 +331,49 @@ impl PreviewScreen {
             self.clicked = None;
         }
 
-        // First, so that this frame's picture is asked for with the time under the pointer.
-        let strip = time_strip::ui(ui, areas.side, &scene, drawn);
+        // A low window has the rows closer.
+        let space = preview_column::spacing(areas.side.height());
+        let left = areas.side.left() + theme::SIDE_PADDING;
+        let width = areas.side.width() - 2.0 * theme::SIDE_PADDING;
+
+        // What is under "Scene" goes into the scene file.
+        let head = Rect::from_min_size(
+            pos2(left, areas.side.top() + space.top),
+            vec2(width, space.head),
+        );
+        let y = head.center().y;
+        let named = preview_column::heading(ui, left, y, "Scene", drawn);
+        let at = pos2(head.right(), y);
+        let (_, save) = box_view::text_button(
+            ui,
+            at,
+            space.head,
+            "Save scene",
+            "save scene",
+            Region::Side,
+            drawn,
+        );
+        self.save_wanted |= save;
+        let (clock, strip_top) = match space.clock_gap {
+            Some(gap) => {
+                let middle = head.bottom() + gap + CLOCK / 2.0;
+                (
+                    pos2(left, middle),
+                    middle + CLOCK / 2.0 + time_strip::BELOW_CLOCK,
+                )
+            }
+            None => (pos2(left + named + BESIDE, y), head.bottom() + BELOW_HEAD),
+        };
+        // Before the picture is asked for, so that it has the time under the pointer.
+        let strip = time_strip::placed(ui, areas.side, clock, strip_top.round(), &scene, drawn);
         if let Some(ticks) = strip.picked {
             settings.time = Some(ticks);
             scene.render.sun = Sun::Time(ticks);
         }
 
-        // What the preview and the render both have, then the preview's own switch, then the
-        // render. A low window has the rows closer.
-        let space = preview_column::spacing(areas.side.height());
         let high = space.row;
-        let width = areas.side.width() - 2.0 * theme::SIDE_PADDING;
         let mut row = Rect::from_min_size(
-            pos2(
-                areas.side.left() + theme::SIDE_PADDING,
-                (strip.bottom + space.above).round(),
-            ),
+            pos2(left, (strip.bottom + space.above).round()),
             vec2(width, high),
         );
         // Only the overworld has clouds.
@@ -361,34 +402,41 @@ impl PreviewScreen {
             settings.fog = fog_blocks(new);
             self.dragged_at = now;
         }
-        row = row.translate(vec2(0.0, high));
-        let path = switch::path_row(ui, row, switch::PATH_PREVIEW, drawn);
+        let bottom = self.fields.ui(
+            ui,
+            [left, row.bottom() + space.field_gap],
+            [space.field, space.field_gap],
+            settings,
+            [scene.image.width, scene.image.height],
+            scene.render.samples,
+            drawn,
+        );
+        // Just typed numbers count at once.
+        scene = settings.scene(&self.world.named, of.0, of.1);
 
-        // The line between the preview's part and the render's.
-        let gap = space.line_gap;
+        // The line between the scene and the settings.
         let thick = pixels::width(ppp, 1.0);
         let line = Rect::from_min_size(
             pos2(
                 areas.side.left(),
-                pixels::edge(ppp, row.bottom() + gap / 2.0),
+                pixels::edge(ppp, bottom + space.over_line),
             ),
             vec2(areas.side.width(), thick),
         );
         ui.painter().rect_filled(line, 0.0, theme::LINE);
-
+        preview_column::heading(ui, left, line.top() + space.heading, "Settings", drawn);
         let column = preview_column::upper(
             ui,
             areas.side,
-            row.bottom() + gap,
+            line.top() + space.under_line,
             space,
-            &mut self.fields,
-            settings,
             aside.saving,
-            &scene,
+            [scene.image.width, scene.image.height],
+            scene.render.samples,
             self.rate,
             drawn,
         );
-        scene = settings.scene(&self.world.named, of.0, of.1);
+        let path = column.path;
 
         // Whole physical pixels, one for each pixel of the image.
         let corner = [(area.left() * ppp).ceil(), (area.top() * ppp).ceil()];

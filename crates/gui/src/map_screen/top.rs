@@ -1,4 +1,4 @@
-//! The top bar of an opened world: its tabs and the buttons that save.
+//! The top bar of an opened world: its tabs and what saves a scene or a screenshot.
 
 use std::path::{Path, PathBuf};
 
@@ -6,7 +6,7 @@ use eframe::egui::{self, Rect};
 use project::{SceneBox, SceneFile, scene_file_name};
 
 use super::MapScreen;
-use crate::box_view::{self, SaveButtons};
+use crate::box_view;
 use crate::dates::file_time_now;
 use crate::opened::Tab;
 use crate::save;
@@ -104,8 +104,8 @@ impl MapScreen {
         Some(settings.scene(&self.world.named, self.of.dim, bounds))
     }
 
-    /// The top bar's buttons that save the box's scene and a screenshot of what is shown, the key
-    /// P, and what became of the last save; the tabs are in `tab_room`.
+    /// The top bar's screenshot button, the key P, "Save scene" of the 3D column, and what became
+    /// of the last save; the tabs are in `tab_room`.
     pub(super) fn save_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -130,20 +130,16 @@ impl MapScreen {
         };
         let note = note.as_ref().map(|(text, colour)| (text.as_str(), *colour));
         let least = tab_room.map_or(bar.left() + 48.0, |r| r.right() + 16.0);
-        let there = SaveButtons {
-            scene: scene.is_some(),
-            picture: true,
-        };
-        let (clicked, end) = box_view::save_buttons(ui, bar, least, there, note, drawn);
+        let (clicked, end) = box_view::screenshot_button(ui, bar, least, note, drawn);
         let before_tabs = tab_room.map_or(end, |r| r.left() - 16.0);
         self.name_end = Some(end.min(before_tabs));
         let typing = self.editing();
-        if clicked.picture || ctx.input(|i| save_picture::key_pressed(&i.events, typing)) {
+        if clicked || ctx.input(|i| save_picture::key_pressed(&i.events, typing)) {
             self.finish_fields();
             self.save_picture(&ctx, saving);
         }
         self.picture_step(&ctx);
-        if !clicked.scene {
+        if !self.preview.take_save_scene() {
             return;
         }
         self.finish_fields();

@@ -55,53 +55,49 @@ pub fn button(
     clicked
 }
 
-/// Which of the top bar's two buttons there are, or were clicked.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SaveButtons {
-    /// "Save scene".
-    pub scene: bool,
-    /// "Screenshot".
-    pub picture: bool,
+/// A button with `words`, `high` high, whose right end and middle are at `at`; returns its
+/// rectangle and whether it was clicked.
+pub fn text_button(
+    ui: &mut egui::Ui,
+    at: Pos2,
+    high: f32,
+    words: &str,
+    id: &str,
+    region: Region,
+    drawn: &mut Vec<String>,
+) -> (Rect, bool) {
+    let painter = ui.painter();
+    let galley = painter.layout_no_wrap(words.to_string(), regular(14.0), theme::TEXT);
+    let size = vec2(galley.size().x.ceil() + 2.0 * 12.0, high);
+    let min = Pos2::new(at.x - size.x, at.y - size.y / 2.0);
+    let rect = Rect::from_min_size(min.round(), size);
+    painter.rect_filled(rect, 3.0, theme::BUTTON);
+    text::galley(painter, rect.center(), Align::Center, galley, theme::TEXT);
+    drawn.push(words.to_string());
+    let response = ui.interact(rect, egui::Id::unique(id), Sense::click());
+    focus::stop(ui.ctx(), region, response.id, rect);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    (rect, response.clicked())
 }
 
-/// The buttons that save, at the right end of the top bar `bar`, the scene's last, and `note`
-/// left of them, not beginning before `least`; returns which were clicked and where the world's
-/// name has to end.
-pub fn save_buttons(
+/// "Screenshot" at the right end of the top bar `bar`, and `note` left of it, not beginning
+/// before `least`; returns whether it was clicked and where the world's name has to end.
+pub fn screenshot_button(
     ui: &mut egui::Ui,
     bar: Rect,
     least: f32,
-    there: SaveButtons,
     note: Option<(&str, Color32)>,
     drawn: &mut Vec<String>,
-) -> (SaveButtons, f32) {
-    let mut right = bar.right() - 16.0;
-    let mut left = right;
-    let mut button = |ui: &mut egui::Ui, words: &str, id: &str, drawn: &mut Vec<String>| {
-        let painter = ui.painter();
-        let galley = painter.layout_no_wrap(words.to_string(), regular(14.0), theme::TEXT);
-        let size = vec2(galley.size().x.ceil() + 2.0 * 12.0, 32.0);
-        let at = Pos2::new(right - size.x, bar.center().y - size.y / 2.0);
-        let rect = Rect::from_min_size(at.round(), size);
-        (left, right) = (rect.left(), rect.left() - 8.0);
-        painter.rect_filled(rect, 3.0, theme::BUTTON);
-        text::galley(painter, rect.center(), Align::Center, galley, theme::TEXT);
-        drawn.push(words.to_string());
-        let response = ui.interact(rect, egui::Id::unique(id), Sense::click());
-        focus::stop(ui.ctx(), Region::Bar, response.id, rect);
-        if response.hovered() {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        }
-        response.clicked()
-    };
-    let clicked = SaveButtons {
-        scene: there.scene && button(ui, "Save scene", "save scene", drawn),
-        picture: there.picture && button(ui, "Screenshot", "screenshot", drawn),
-    };
-    let mut end = left - 16.0;
+) -> (bool, f32) {
+    let at = Pos2::new(bar.right() - 16.0, bar.center().y);
+    let (button, clicked) =
+        text_button(ui, at, 32.0, "Screenshot", "screenshot", Region::Bar, drawn);
+    let mut end = button.left() - 16.0;
     if let Some((note, colour)) = note {
         // A long reason stops short of what is left of it.
-        let right = left - 12.0;
+        let right = button.left() - 12.0;
         let room = (right - least).max(0.0);
         let mut job = LayoutJob::simple_singleline(note.to_string(), regular(14.0), colour);
         job.wrap = TextWrapping::truncate_at_width(room);

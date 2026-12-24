@@ -1,4 +1,4 @@
-//! The image size and samples in the preview's column, and how long a render will take.
+//! The resolution and samples in the preview's column, and how long a render will take.
 
 use eframe::egui::{self, Align, Rect, pos2, vec2};
 
@@ -93,7 +93,7 @@ impl OutputFields {
         let height = field(width.right() + 24.0, top);
         let count = field(left + LABEL, second);
         let painter = ui.painter();
-        for (label, rect) in [("Size", width), ("Samples", count)] {
+        for (label, rect) in [("Resolution", width), ("Samples", count)] {
             text::line(
                 painter,
                 pos2(left, rect.center().y),

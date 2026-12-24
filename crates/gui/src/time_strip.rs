@@ -3,7 +3,7 @@
 
 use eframe::egui::epaint::Mesh;
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, PointerButton, Rect, Sense, Shape, lerp, pos2, vec2,
+    self, Align2, Color32, CursorIcon, PointerButton, Pos2, Rect, Sense, Shape, lerp, pos2, vec2,
 };
 use project::{SceneFile, Sun};
 
@@ -11,14 +11,14 @@ use crate::focus::{self, Region};
 use crate::fonts::semibold;
 use crate::{pixels, theme};
 
+/// Space between the clock and the bar, where the one stands above the other.
+pub const BELOW_CLOCK: f32 = 8.0;
 /// Height of the bar.
 const BAR: f32 = 24.0;
 /// Corner radius of the bar.
 const CORNER: f32 = 3.0;
 /// Width and height of the handle.
 const HANDLE: egui::Vec2 = vec2(8.0, 32.0);
-/// Space between the clock and the bar.
-const BELOW_CLOCK: f32 = 8.0;
 /// Width of the parts the bar's colours are blended over.
 const PART: f32 = 2.0;
 /// Minutes in a day.
@@ -42,6 +42,27 @@ pub struct Strip {
 
 /// Draws the strip at the top of the side column `side` for the time of `scene`.
 pub fn ui(ui: &mut egui::Ui, side: Rect, scene: &SceneFile, drawn: &mut Vec<String>) -> Strip {
+    let line = ui
+        .painter()
+        .layout_no_wrap(clock(0), semibold(17.0), theme::TEXT)
+        .size()
+        .y;
+    let top = side.top() + theme::SIDE_PADDING;
+    let at = pos2(side.left() + theme::SIDE_PADDING, top + line / 2.0);
+    let bar = (top + line + BELOW_CLOCK).round();
+    placed(ui, side, at, bar, scene, drawn)
+}
+
+/// Draws the clock of `scene` with its left middle at `at`, and the strip from `top` down,
+/// across the side column `side`.
+pub fn placed(
+    ui: &mut egui::Ui,
+    side: Rect,
+    at: Pos2,
+    top: f32,
+    scene: &SceneFile,
+    drawn: &mut Vec<String>,
+) -> Strip {
     let left = side.left() + theme::SIDE_PADDING;
     let right = side.right() - theme::SIDE_PADDING;
     // The preview's scenes always give the sun as a time.
@@ -50,10 +71,6 @@ pub fn ui(ui: &mut egui::Ui, side: Rect, scene: &SceneFile, drawn: &mut Vec<Stri
         Sun::Angles { .. } => 0.0,
     };
 
-    let line = ui
-        .painter()
-        .layout_no_wrap(clock(minutes_of(ticks)), semibold(17.0), theme::TEXT);
-    let top = (side.top() + theme::SIDE_PADDING + line.size().y + BELOW_CLOCK).round();
     let bar = Rect::from_min_max(pos2(left, top), pos2(right, top + BAR));
 
     let around = bar.expand2((HANDLE - vec2(0.0, BAR)) / 2.0);
@@ -86,13 +103,7 @@ pub fn ui(ui: &mut egui::Ui, side: Rect, scene: &SceneFile, drawn: &mut Vec<Stri
     let now = minutes_of(picked.unwrap_or(ticks));
     let text = clock(now);
     let painter = ui.painter();
-    painter.text(
-        pos2(left, side.top() + theme::SIDE_PADDING),
-        Align2::LEFT_TOP,
-        &text,
-        semibold(17.0),
-        theme::TEXT,
-    );
+    painter.text(at, Align2::LEFT_CENTER, &text, semibold(17.0), theme::TEXT);
     drawn.push(text);
 
     // The height our own sun has at each time, asked of the scene.
