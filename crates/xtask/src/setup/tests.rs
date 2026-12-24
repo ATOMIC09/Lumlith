@@ -178,6 +178,16 @@ fn sequences_are_complete() {
 }
 
 #[test]
+fn no_restore_point_is_saved() {
+    let tables = all(false);
+    let at = column(&tables, "Property", "Property")
+        .iter()
+        .position(|p| p == "MSIFASTINSTALL")
+        .unwrap();
+    assert_eq!(column(&tables, "Property", "Value")[at], "1");
+}
+
+#[test]
 fn only_the_variant_that_opens_runs_a_program() {
     assert!(!all(false).iter().any(|t| t.name == "CustomAction"));
     let events = column(&all(false), "ControlEvent", "Event");

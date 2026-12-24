@@ -98,6 +98,9 @@ fn properties(product: &Product) -> Table {
         // The tick of the first page; see the pages for why the choice is another property.
         ("DESKTOP", "1".to_string()),
         ("RMOPTION", "UseRM".to_string()),
+        // No system restore point (bit 1): for a small program in the user's own folder,
+        // saving one takes far longer than the installation.
+        ("MSIFASTINSTALL", "1".to_string()),
     ];
     if product.open {
         rows.push(("LAUNCH", "1".to_string()));
