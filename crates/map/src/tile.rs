@@ -9,16 +9,16 @@ use crate::REGION_BLOCKS;
 pub const TILE_PIXELS: usize = 512;
 
 /// The number of levels.
-const LEVELS: u8 = 11;
+const LEVELS: u8 = 13;
 
 /// Where in [`MapLevel::ALL`] the level of one block per pixel and one pixel per block is.
-const UNIT: u8 = 6;
+const UNIT: u8 = 8;
 
 /// Texels along each side of a block texture: closer levels show each as a square of pixels.
 const TEXELS: usize = 16;
 
 /// A zoom level of the map: a power of two of blocks per pixel (up to 16) or of pixels per block
-/// (up to 64).
+/// (up to 256).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct MapLevel(u8);
 
@@ -26,7 +26,7 @@ impl MapLevel {
     /// The level of one pixel per block.
     pub const ONE: MapLevel = MapLevel(UNIT);
 
-    /// All levels, from 64 pixels per block to 16 blocks per pixel.
+    /// All levels, from 256 pixels per block to 16 blocks per pixel.
     pub const ALL: [MapLevel; LEVELS as usize] = {
         let mut all = [MapLevel(0); LEVELS as usize];
         let mut i = 0;
@@ -37,7 +37,7 @@ impl MapLevel {
         all
     };
 
-    /// The level of these numbers: 1, 2, 4, 8 or 16 blocks per pixel, 1 to 64 pixels per block,
+    /// The level of these numbers: 1, 2, 4, 8 or 16 blocks per pixel, 1 to 256 pixels per block,
     /// and not both above 1.
     pub fn new(blocks_per_pixel: usize, pixels_per_block: usize) -> Result<MapLevel, String> {
         MapLevel::ALL
@@ -47,7 +47,7 @@ impl MapLevel {
             })
             .ok_or_else(|| {
                 "blocks per pixel must be 1, 2, 4, 8 or 16, pixels per block 1, 2, 4, 8, 16, \
-                 32 or 64, and not both above 1"
+                 32, 64, 128 or 256, and not both above 1"
                     .to_string()
             })
     }
@@ -122,7 +122,9 @@ mod tests {
     use super::*;
 
     /// (blocks per pixel, pixels per block, blocks per tile, regions per tile side).
-    const EXPECTED: [(usize, usize, i32, i32); 11] = [
+    const EXPECTED: [(usize, usize, i32, i32); 13] = [
+        (1, 256, 2, 1),
+        (1, 128, 4, 1),
         (1, 64, 8, 1),
         (1, 32, 16, 1),
         (1, 16, 32, 1),
@@ -147,8 +149,8 @@ mod tests {
         assert!(MapLevel::ALL.is_sorted());
         assert_eq!(MapLevel::new(1, 1), Ok(MapLevel::ONE));
         let texels = MapLevel::ALL.map(MapLevel::texels);
-        assert_eq!(texels, [16, 16, 16, 8, 4, 2, 1, 1, 1, 1, 1]);
-        for (n, p) in [(2, 2), (2, 64), (3, 1), (1, 128), (32, 1), (0, 1), (1, 0)] {
+        assert_eq!(texels, [16, 16, 16, 16, 16, 8, 4, 2, 1, 1, 1, 1, 1]);
+        for (n, p) in [(2, 2), (2, 256), (3, 1), (1, 512), (32, 1), (0, 1), (1, 0)] {
             assert!(MapLevel::new(n, p).is_err(), "{n} {p}");
         }
     }
@@ -183,6 +185,28 @@ mod tests {
         };
         let expected = [(-2, -2), (-1, -2), (-2, -1), (-1, -1)];
         assert_eq!(two.regions(), expected.map(|(x, z)| RegionPos { x, z }));
+    }
+
+    #[test]
+    fn the_closest_levels_at_a_far_block() {
+        for p in [128, 256] {
+            let level = MapLevel::new(1, p).unwrap();
+            for x in [30_000_000, -30_000_000] {
+                let tiles = TileKey::touching(level, [x, x, x + 1, x + 1]);
+                assert_eq!(tiles.len(), 1);
+                let [x0, z0, x1, z1] = tiles[0].area();
+                assert!(x0 <= x && x < x1 && z0 <= x && x < z1);
+                assert_eq!(x1 - x0, level.tile_blocks());
+                let region = x.div_euclid(REGION_BLOCKS as i32);
+                assert_eq!(
+                    tiles[0].regions(),
+                    [RegionPos {
+                        x: region,
+                        z: region
+                    }]
+                );
+            }
+        }
     }
 
     #[test]

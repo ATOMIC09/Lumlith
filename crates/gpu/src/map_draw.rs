@@ -1,4 +1,4 @@
-//! The 2D map on the GPU: the flat map (1 to 16 blocks per pixel) and the textured map (1 to 64
+//! The 2D map on the GPU: the flat map (1 to 16 blocks per pixel) and the textured map (1 to 256
 //! pixels per block) with one tint for the whole map, byte for byte what `map::Canvas` draws.
 
 use std::collections::{HashMap, HashSet};
@@ -30,8 +30,8 @@ pub struct MapRequest {
     pub area: [i32; 4],
     /// Blocks per pixel along each side: 1, 2, 4, 8 or 16.
     pub blocks_per_pixel: usize,
-    /// Pixels per block along each side: 1, 2, 4, 8, 16, 32 or 64; above 1 only with one block
-    /// per pixel.
+    /// Pixels per block along each side: 1, 2, 4, 8, 16, 32, 64, 128 or 256; above 1 only with
+    /// one block per pixel.
     pub pixels_per_block: usize,
     /// What empty columns and missing chunks are drawn as.
     pub empty: Empty,

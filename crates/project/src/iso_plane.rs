@@ -266,6 +266,39 @@ mod tests {
     }
 
     #[test]
+    fn the_closest_levels_are_exact_at_a_far_block() {
+        for p in [128.0, 256.0] {
+            let level = MapLevel::new(1, p as usize).unwrap();
+            let side = f64::from(level.tile_blocks());
+            for yaw in [45.0, 135.0, 225.0, 315.0] {
+                let plane = IsoPlane::new(yaw);
+                for x in [30_000_000.0, -30_000_000.0] {
+                    let at = plane.to_plane([x, 64.0, x]);
+                    let [tx, tz] = at.map(|v| (v / side).floor() as i32);
+                    let key = TileKey {
+                        level,
+                        x: tx,
+                        z: tz,
+                    };
+                    let tile = plane.tile_camera(key, 100.0);
+                    // The tile's left and top edge, in pixels of the level.
+                    let edge = [tx, tz].map(|t| i64::from(t) * TILE_PIXELS as i64);
+                    let (_, found) = plane.on_grid(&tile, p);
+                    assert_eq!(found, edge, "{yaw} {x} {p}");
+                    // The box of the card's table starts near the tile.
+                    let corner = tile.eye.map(|v| (v as i32).div_euclid(512) * 512);
+                    let card = gpu::CameraParams::on_plane(&tile, corner, 100).unwrap();
+                    let exact = tile.eye.map(|v| v.rem_euclid(512.0));
+                    for k in [0, 2] {
+                        let off = (f64::from(card.eye[k]) - exact[k]).rem_euclid(512.0);
+                        assert!(off.min(512.0 - off) * p < 0.1, "{yaw} {x} {p}: {off}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_region_shows_in_the_tiles_it_projects_into() {
         for yaw in [45.0, 135.0, 225.0, 315.0] {
             let plane = IsoPlane::new(yaw);

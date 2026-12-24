@@ -66,8 +66,11 @@ fn name_fits(zoom: &Zoom, width: f32) -> bool {
 
 /// How long the length bar is at a level.
 fn length_text(level: MapLevel) -> String {
-    let blocks = LENGTH as usize * level.blocks_per_pixel() / level.pixels_per_block();
-    format!("{blocks} blocks")
+    // A power of two, so it is exact, also below 1.
+    let blocks =
+        f64::from(LENGTH) * level.blocks_per_pixel() as f64 / level.pixels_per_block() as f64;
+    let unit = if blocks == 1.0 { "block" } else { "blocks" };
+    format!("{blocks} {unit}")
 }
 
 /// Writes X, Y and Z at the left end of the status bar `rect`, each in a place of its own.
@@ -251,7 +254,8 @@ mod tests {
     #[test]
     fn says_the_length_at_every_level() {
         let got: Vec<String> = MapLevel::ALL.into_iter().map(length_text).collect();
-        let want = [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048].map(|n| format!("{n} blocks"));
+        let mut want = vec!["0.5 blocks".to_string(), "1 block".to_string()];
+        want.extend((1..=11).map(|n| format!("{} blocks", 1 << n)));
         assert_eq!(got, want);
     }
 }
