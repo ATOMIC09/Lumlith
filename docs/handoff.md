@@ -126,7 +126,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 **State (2026-12-24, 08:40): `main` holds all that goes into v1.0.0**: the night's work, the layout for new users (256), the crash fix (257), Vulkan only with a page that says so (258, 260), and two closer zoom levels (261). All tests passed on it (262). The release build in the main folder is from it. Nothing is pushed. No coder is working; all lanes are free (A `m6t11-gui`, B `m7-pages`, C `agent-a1785f00e320d7b17`, D `agent-a3103e66df79f6562`).
 
-Of the steps below, 1 is done but for the long crash check (`out/crash/loop5.sh 480` and `open_stress`, in lane A, results in its `out/final/`); 2 waits for the user's look.
+Of the steps below, 1 and 3 are done (263; the zip is `out/release/ChunkRay-1.0.0-windows-x64.zip`, build it again if any code changes); 2 waits for the user's look, then 4.
 
 **Then, in this order:**
 1. Review both (diff, numbers, every picture in full size), join them in lane A, all tests (`bash out/check/pool.sh 5`), clippy, fmt, `cargo deny check`, `map-check` and `iso-check` on both towns, all manifests; the graphics tests repeatedly with `out/crash/loop5.sh 480` (before G3: 1 crash in 56 programs). No release with an unexplained crash.
