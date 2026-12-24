@@ -124,16 +124,24 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**State (2026-12-24, 06:05).** The night list is done. Everything is in `main` (code: `ec995dd`) and in the release build of the main folder; nothing is pushed. 1,128 tests, 0 failed; clippy, licences, map and isometric checks and all manifests as before. No coder runs; the timer is deleted. The lanes `m6t11-gui` (`k-exit`, the join lane), `m7-pages` (`j-iso`), `agent-a1785f00e320d7b17` (`s-sky`) and `agent-a3103e66df79f6562` (`g-open`) are free; all their work is in `main`.
+**State (2026-12-24, 07:35): on the way to the release v1.0.0, which the user wants today if all is done.** `main` holds everything of the night, version 1.0.0 (`179f731`, `9122a53`, `d91743b`) and the readme with its pictures. The release build in the main folder is from 06:03 (before version 1.0.0); the user has it open. Nothing is pushed.
 
-New for the user since the last trial (decisions 229 to 251): the window closes at once and the program ends within a second, also under load; "Hide above" follows the pointer at every zoom; armor stands hold things; sky by the time of day with the game's sun, moon and stars; clouds with a switch; fog with a slider; the noise filter in Preview, in renders and in the isometric view; no OpenGL any more unless nothing else works; the icon.
+Two coders work in the background and report by themselves; if they are gone, look at their branches and hand the rest to a new `coder` with the same prompt:
 
-**With the user next: the release v1.0.0.** Drafts, git-ignored, in the main folder's `out/release/`: `README.md`, `notes.md`, `pics/` (evening, day, night, isometric, map; looked at in full size, no banner, no readable sign). Open questions:
-1. The five pictures and the text of the readme.
-2. The web address of the repository: it goes into the readme and into `SOURCE_ADDRESS` in `crates/xtask/src/release.rs`.
-3. Do `CLAUDE.md`, `.claude/agents/coder.md`, `docs/handoff.md` and `docs/brief.md` (how the work was done) stay public?
-4. When to publish; the user does it.
-Then: version 1.0.0 in `Cargo.toml` (a coder), readme and pictures into git, `cargo run -p xtask -- release` (50 s, 15 MB zip; tried from an unpacked folder on this computer only), push and release by the user.
+| Lane | Folder, branch | Task, prompt (`out/prompts/`) | State |
+| --- | --- | --- | --- |
+| A | `.claude/worktrees/m6t11-gui`, `l-release` | the join lane; in `main` | free |
+| B | `.claude/worktrees/m7-pages`, `u-first` | U1: three faults a new user meets (255), `u1.md`; later wish: the tab `Preview` is called `3D` | running |
+| C | `.claude/worktrees/agent-a1785f00e320d7b17`, `s-sky` | - | free |
+| D | `.claude/worktrees/agent-a3103e66df79f6562`, `g-vulkan` | G3: Vulkan first, cards listed once (253); it must make the old code crash first (`out/crash/run.py` in lane A starts a program with Windows' own crash handling, `dump.py` reads the crash file) | running |
+
+**Then, in this order:**
+1. Review both (diff, numbers, every picture in full size), join them in lane A, all tests (`bash out/check/pool.sh 5`), clippy, fmt, `cargo deny check`, `map-check` and `iso-check` on both towns, all manifests; the graphics tests repeatedly with `out/crash/loop5.sh 480` (before G3: 1 crash in 56 programs). No release with an unexplained crash.
+2. `main` with `--ff-only`, release build in the main folder (the user's window must be closed), the user looks at it for two minutes.
+3. The zip: `cargo run -p xtask -- release --source <address of the repository on GitHub>` (the user agreed to put the address of `git remote get-url origin`, without `.git`, into the README.txt of the zip; it goes into no file of the repository). Start both programs once from the unpacked zip.
+4. The steps for the user, who does all of it: push `main`, make the repository public, make the release `v1.0.0` with the zip and the text of `out/release/release-notes.md`; then look at the readme on the project's page (pictures, the link to the releases).
+
+The user's word on the release: plain readme without sales talk, times or lists of what is missing (they edit `README.md` themselves; keep their text); pictures sunrise (house from its front yard, camera 192, 126, 146), map, isometric, day, night (pond at 141, 72, 72); `CLAUDE.md` and the files on how the work was done stay public; no website.
 
 For the user's eye: how armor stands hold things (`out/k-final/`), the enchanting table's book, the pot at 177, 69, 76 and the hanging signs at 211, 71, 70 and 223, 84, 301 (`out/i-final/`).
 
