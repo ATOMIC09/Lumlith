@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, HashMap};
 use blocks::atlas::AtlasBuilder;
 use blocks::surface::TintColours;
 use blocks::{
-    Context, Face, Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Registry, cross,
-    model_of,
+    Context, Face, Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Registry, Shape,
+    cross, model_of,
 };
 use scene::{CellModel, CellModels, CellRules};
 use world::{
@@ -166,6 +166,23 @@ fn build(s: &BlockState) -> (Family, Model) {
             },
         ),
         "minecraft:glass" => cube("clear", Material::plain(Opacity::Blend)),
+        // A strand half a pixel wide along x, between the texel centres.
+        "minecraft:strand" => {
+            let corners = [
+                [0.0, 3.5, 7.75],
+                [16.0, 3.5, 7.75],
+                [16.0, 3.5, 8.25],
+                [0.0, 3.5, 8.25],
+            ];
+            let face = face("solid");
+            (
+                Family::FlatCover,
+                model_of(
+                    [Shape::Quad { corners, face }],
+                    Material::plain(Opacity::Cutout),
+                ),
+            )
+        }
         "minecraft:plant" => (
             Family::CrossPlant,
             model_of(
@@ -311,6 +328,29 @@ fn a_plant_over_air_over_a_floor_is_dropped() {
     let (r, _) = scan(&w);
     assert_eq!(names(&r, 4, 4), pairs(&[("stone", 5)]));
     assert_eq!((r.stats.tilted_kept, r.stats.tilted_dropped), (0, 1));
+}
+
+#[test]
+fn a_thin_strand_over_air_is_kept_but_is_not_ground() {
+    let mut w = Blocks::default();
+    w.put(4, 5, 4, "stone");
+    w.put(4, 9, 4, "strand");
+    let (r, table) = scan(&w);
+    assert_eq!(names(&r, 4, 4), pairs(&[("strand", 9), ("stone", 5)]));
+    let at = r.column(4, 4)[0].palette as usize;
+    assert_eq!(r.palette[at].class, Class::Partial);
+    // It throws no shade: the column is as high as the stone.
+    let mut models = TestModels::new();
+    let mut table = table;
+    let looks = crate::palette_looks(
+        &mut table,
+        &mut models,
+        &r.palette,
+        &mut crate::ScanStats::default(),
+    )
+    .unwrap();
+    assert!(looks[at].tilted);
+    assert_eq!(crate::column_height(&r, &looks, 4, 4), 6.0);
 }
 
 #[test]

@@ -614,7 +614,10 @@ fn run(col: &mut Col, view: &View<'_>) {
 
 /// The class of an icon.
 fn class_of(icon: &Icon) -> Class {
-    if icon.floor {
+    // Seen from above by the fine rays only: kept without a floor below, and never ground.
+    if icon.fine {
+        Class::Partial
+    } else if icon.floor {
         Class::Floor
     } else if icon.empty {
         Class::Empty

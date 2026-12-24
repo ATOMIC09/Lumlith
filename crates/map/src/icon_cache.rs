@@ -32,7 +32,7 @@ const MAGIC: &[u8; 8] = b"LLICONS\0";
 const FORMAT_VERSION: u32 = 7;
 /// The version of the icon maker; it is part of every key, so change it whenever the tracer or
 /// the icon code changes what an icon looks like.
-pub const ICON_MAKER_VERSION: u32 = 1;
+pub const ICON_MAKER_VERSION: u32 = 2;
 /// The most bytes a chunk may unpack to; a guard against damaged files.
 const MAX_PAYLOAD: u64 = 1 << 30;
 /// The bytes before the first chunk: the magic and the version.
@@ -742,7 +742,8 @@ fn put_icon(out: &mut Vec<u8>, icon: &Icon) {
         u8::from(icon.empty)
             | u8::from(icon.floor) << 1
             | u8::from(icon.fallback) << 2
-            | u8::from(icon.tilted) << 3,
+            | u8::from(icon.tilted) << 3
+            | u8::from(icon.fine) << 4,
     );
     put_f32(out, icon.top);
     put_f32(out, icon.cover);
@@ -889,6 +890,7 @@ impl Reader<'_> {
             floor: flags & 2 != 0,
             fallback: flags & 4 != 0,
             tilted: flags & 8 != 0,
+            fine: flags & 16 != 0,
             top: self.f32()?,
             cover: self.f32()?,
         })
@@ -971,6 +973,7 @@ mod tests {
             floor: true,
             fallback: false,
             tilted: true,
+            fine: true,
             top: 0.75,
             cover: 0.1,
         }

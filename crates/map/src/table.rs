@@ -31,7 +31,8 @@ pub struct Look {
     pub levels: Vec<IconLevel>,
     /// Some texel's first hit is a fallback face.
     pub fallback: bool,
-    /// The icon was made with the tilted rays.
+    /// The usual rays straight down saw nothing: the icon was made with the fine or the tilted
+    /// rays.
     pub tilted: bool,
     /// The icon's highest straight-down hit, in cell units above the cell floor.
     pub top: f32,

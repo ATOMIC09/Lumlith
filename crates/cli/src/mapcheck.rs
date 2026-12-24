@@ -13,7 +13,10 @@ use bedrock::scene_cells::BedrockCells;
 use bedrock::tints::BiomeTints;
 use blocks::Registry;
 use blocks::surface::TintColours;
-use map::{BiomeSource, Class, FlatRequest, REGION_BLOCKS, RegionCache, RegionColumns};
+use map::{
+    BiomeSource, Class, ClassTable, FlatRequest, REGION_BLOCKS, RegionCache, RegionColumns,
+    ScanStats,
+};
 use project::BedrockMap;
 use scene::RenderBox;
 use trace::{Camera, Image, Settings, Tracer};
@@ -327,6 +330,8 @@ fn check_area(
         empty: map::Empty::Sky,
     };
     let mut regions: Vec<RegionColumns> = Vec::new();
+    // Per region, which of its palette entries have an icon the usual rays do not see.
+    let mut unseen: Vec<Vec<bool>> = Vec::new();
     let drawn = map::with_threads(request.threads, || {
         let mut registry = Registry::new();
         let mut models = BedrockMap::new(stack, &mut registry, tints, biomes);
@@ -339,10 +344,18 @@ fn check_area(
         let drawn = map::draw_flat_visit(source, &draw, &mut models, cache, &mut |r| {
             regions.push(r.clone());
         });
+        let mut classes = ClassTable::new();
+        let mut stats = ScanStats::default();
+        for r in &regions {
+            match map::palette_looks(&mut classes, &mut models, &r.palette, &mut stats) {
+                Ok(looks) => unseen.push(looks.iter().map(|l| l.tilted).collect()),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
         let saved = models.save_icons().map_err(|e| format!("icon cache: {e}"));
-        (drawn, saved, models.icon_counts())
+        Ok::<_, String>((drawn, saved, models.icon_counts()))
     })?;
-    let (drawn, saved, counts) = drawn;
+    let (drawn, saved, counts) = drawn?;
     saved?;
     tally.icons = counts;
     let drawn = drawn.map_err(|e| e.to_string())?;
@@ -383,10 +396,12 @@ fn check_area(
                 (x - x0) as usize,
                 (z - z0) as usize,
             );
-            let tilted = region
-                .column(lx, lz)
-                .iter()
-                .any(|l| region.palette[l.palette as usize].class == Class::Tilted);
+            // What the render's one ray per pixel is not meant to match: slanted and fine icons.
+            let i = index[&(region.region.x, region.region.z)];
+            let tilted = region.column(lx, lz).iter().any(|l| {
+                let class = region.palette[l.palette as usize].class;
+                class == Class::Tilted || (class == Class::Partial && unseen[i][l.palette as usize])
+            });
             tally.compared += 1;
             let slot = match (tilted, mean) {
                 (false, 0.0) => &mut tally.identical,

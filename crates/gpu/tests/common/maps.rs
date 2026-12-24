@@ -299,6 +299,7 @@ pub fn icon(levels: Vec<IconLevel>) -> Icon {
         floor: false,
         fallback: false,
         tilted: false,
+        fine: false,
         top: 1.0,
         cover: 1.0,
     }

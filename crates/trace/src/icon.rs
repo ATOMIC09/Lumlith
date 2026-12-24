@@ -12,7 +12,14 @@ use crate::render::{Accum, SKY, accumulate, add, sky_rounded};
 /// Texels along one side of level 0.
 const SIDE: usize = 16;
 
-/// The direction of the second try for a model nothing of which is seen from straight above.
+/// Rays along one side of a texel in the fine try.
+const FINE: usize = 4;
+
+/// The fewest texels the fine try must cover to make the icon: fewer are the tips of a model
+/// that only reaches into the cell.
+const FINE_LEAST: usize = 4;
+
+/// The direction of the last try for a model nothing of which is seen from straight above.
 const TILT: [f64; 3] = [0.3, -1.0, 0.2];
 
 /// One mip level of an icon, `size * size` texels, rows from the top (north).
@@ -52,13 +59,18 @@ pub struct Icon {
     pub floor: bool,
     /// True when any texel's first hit is a fallback face.
     pub fallback: bool,
-    /// True when the icon was made with the tilted rays because straight down saw nothing.
+    /// True when the usual rays, straight down through the texel centres, saw nothing: the icon
+    /// was made with the fine or the tilted rays.
     pub tilted: bool,
+    /// True when the icon is the fine try's: the thing is seen from straight above after all,
+    /// though it is too thin for the usual rays. `tilted` is set too.
+    pub fine: bool,
     /// The highest point, in cell units above the cell's floor, that a straight-down ray hits
-    /// with coverage above 0 (0 when nothing is hit). A tilted icon keeps the straight-down
-    /// value, 0.
+    /// with coverage above 0 (0 when nothing is hit). A tilted icon keeps the value of the
+    /// usual rays, 0, as they saw nothing.
     pub top: f32,
-    /// The mean coverage of level 0 (1 minus the mean of `left`); 0 for a tilted icon.
+    /// The mean coverage of level 0 (1 minus the mean of `left`) seen by the usual rays; 0 for
+    /// a tilted icon, as they saw nothing.
     pub cover: f32,
 }
 
@@ -137,9 +149,53 @@ fn shoot_level(tracer: &Tracer<'_>, tilted: bool) -> (IconLevel, bool, f32) {
     )
 }
 
+/// The fine try straight down, for things too thin for the usual rays. A texel looks at the
+/// square from half a texel further than its own, so that a thing on the middle line of the
+/// cell falls in one texel and not in two; [`FINE`] x [`FINE`] rays go through it, those
+/// outside the cell left out. It shows the mean of the rays that hit.
+fn shoot_fine(tracer: &Tracer<'_>) -> (IconLevel, bool) {
+    let down = [0.0, -1.0, 0.0];
+    let mut acc = Vec::with_capacity(SIDE * SIDE);
+    let mut left = Vec::with_capacity(SIDE * SIDE);
+    let mut fallback = false;
+    for j in 0..SIDE {
+        for i in 0..SIDE {
+            let at = |t: usize, k: usize| (t as f64 + 0.5 + (k as f64 + 0.5) / FINE as f64) / 16.0;
+            let (mut sum, mut open, mut hits) = ([0f32; 3], 0f32, 0u32);
+            for b in 0..FINE {
+                for a in 0..FINE {
+                    let (x, z) = (at(i, a), at(j, b));
+                    if x >= 1.0 || z >= 1.0 {
+                        continue;
+                    }
+                    let ray = accumulate(tracer, [x, 3.0, z], down);
+                    if ray.left < 1.0 {
+                        for (s, v) in sum.iter_mut().zip(ray.acc) {
+                            *s += v;
+                        }
+                        open += ray.left;
+                        hits += 1;
+                        fallback |= ray.fallback;
+                    }
+                }
+            }
+            let n = hits.max(1) as f32;
+            acc.push(sum.map(|v| v / n));
+            left.push(if hits == 0 { 1.0 } else { open / n });
+        }
+    }
+    let level = IconLevel {
+        size: SIDE,
+        acc,
+        left,
+    };
+    (level, fallback)
+}
+
 /// The icon of `model`: a one-cell scene with only that model, seen from straight above.
 ///
-/// When nothing is seen, the icon is made again with slanted parallel rays and marked `tilted`.
+/// When nothing is seen, the icon is made again with finer rays, and if those cover fewer than
+/// [`FINE_LEAST`] texels, with slanted parallel rays; either way it is marked `tilted`.
 pub fn make_icon(registry: &Registry, atlas: &Atlas, tints: &TintColours, model: ModelId) -> Icon {
     let scene = Scene::single(model);
     let tracer = Tracer::new(&scene, registry, atlas, tints);
@@ -148,8 +204,13 @@ pub fn make_icon(registry: &Registry, atlas: &Atlas, tints: &TintColours, model:
     let cover = 1.0 - level.left.iter().sum::<f32>() / level.left.len() as f32;
     let mut empty = is_empty(&level);
     let mut tilted = false;
+    let mut fine = false;
     if empty {
-        let (t, f, _) = shoot_level(&tracer, true);
+        let (mut t, mut f) = shoot_fine(&tracer);
+        fine = t.left.iter().filter(|&&v| v < 1.0).count() >= FINE_LEAST;
+        if !fine {
+            (t, f, _) = shoot_level(&tracer, true);
+        }
         if !is_empty(&t) {
             (level, fallback, empty, tilted) = (t, f, false, true);
         }
@@ -166,6 +227,7 @@ pub fn make_icon(registry: &Registry, atlas: &Atlas, tints: &TintColours, model:
         floor,
         fallback,
         tilted,
+        fine,
         top,
         cover,
     }
@@ -410,6 +472,96 @@ mod tests {
         assert!(icon.tilted && !icon.empty && !icon.floor);
         assert!(icon.levels[0].left.iter().any(|&l| l < 1.0));
         assert_eq!((icon.top, icon.cover), (0.0, 0.0));
+    }
+
+    /// A flat quad with these corners, green on both sides.
+    fn quad(corners: [[f32; 3]; 4]) -> Model {
+        let face = ModelFace::new("green");
+        model_of(
+            [Shape::Quad { corners, face }],
+            Material::plain(Opacity::Cutout),
+        )
+    }
+
+    #[test]
+    fn a_strand_on_the_middle_line_fills_one_row_or_column() {
+        let (lo, hi, y) = (7.75, 8.25, 3.5);
+        let along_x = [[0.0, y, lo], [16.0, y, lo], [16.0, y, hi], [0.0, y, hi]];
+        let along_z = [[lo, y, 16.0], [lo, y, 0.0], [hi, y, 0.0], [hi, y, 16.0]];
+        for (corners, row) in [(along_x, true), (along_z, false)] {
+            let (r, id) = registry_with(quad(corners));
+            let icon = make_icon(&r, &atlas(), &TintColours::default(), id);
+            assert!(icon.tilted && icon.fine && !icon.empty && !icon.floor);
+            assert_eq!((icon.top, icon.cover), (0.0, 0.0));
+            let top = &icon.levels[0];
+            for (t, (acc, &left)) in top.acc.iter().zip(&top.left).enumerate() {
+                let line = if row { t / 16 } else { t % 16 };
+                if line == 7 {
+                    assert_eq!((*acc, left), ([10.0, 200.0, 30.0], 0.0), "{t}");
+                } else {
+                    assert_eq!(left, 1.0, "{t}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_fine_picture_needs_four_texels() {
+        // A strand from the west edge: it covers the first three texels, or four.
+        for (end, fine) in [(3.4, false), (4.4, true)] {
+            let (lo, hi, y) = (7.75, 8.25, 3.5);
+            let corners = [[0.0, y, lo], [end, y, lo], [end, y, hi], [0.0, y, hi]];
+            let (r, id) = registry_with(quad(corners));
+            let atlas = atlas();
+            let tints = TintColours::default();
+            let icon = make_icon(&r, &atlas, &tints, id);
+            assert_eq!(icon.fine, fine, "{end}");
+            let scene = Scene::single(id);
+            let tracer = Tracer::new(&scene, &r, &atlas, &tints);
+            if !fine {
+                assert_eq!(icon.levels[0], shoot_level(&tracer, true).0);
+            }
+        }
+    }
+
+    #[test]
+    fn what_the_usual_rays_see_keeps_its_icon() {
+        // Half the cell, with an edge inside a texel of the fine try.
+        let corners = [
+            [0.0, 8.0, 0.0],
+            [9.0, 8.0, 0.0],
+            [9.0, 8.0, 16.0],
+            [0.0, 8.0, 16.0],
+        ];
+        let (r, id) = registry_with(quad(corners));
+        let atlas = atlas();
+        let tints = TintColours::default();
+        let icon = make_icon(&r, &atlas, &tints, id);
+        let scene = Scene::single(id);
+        let (usual, _, _) = shoot_level(&Tracer::new(&scene, &r, &atlas, &tints), false);
+        assert!(!icon.tilted);
+        assert_eq!(icon.levels[0], usual);
+    }
+
+    #[test]
+    fn a_quad_flat_on_a_wall_is_still_seen_tilted() {
+        let z = 15.75;
+        let corners = [
+            [0.0, 16.0, z],
+            [16.0, 16.0, z],
+            [16.0, 0.0, z],
+            [0.0, 0.0, z],
+        ];
+        let (r, id) = registry_with(quad(corners));
+        let atlas = atlas();
+        let tints = TintColours::default();
+        let icon = make_icon(&r, &atlas, &tints, id);
+        let scene = Scene::single(id);
+        let tracer = Tracer::new(&scene, &r, &atlas, &tints);
+        assert!(shoot_fine(&tracer).0.left.iter().all(|&l| l == 1.0));
+        let (slanted, _, _) = shoot_level(&tracer, true);
+        assert!(icon.tilted && !icon.empty);
+        assert_eq!(icon.levels[0], slanted);
     }
 
     #[test]
