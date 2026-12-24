@@ -124,24 +124,22 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**Newest (2026-12-24, late night): 1.0.0 gets three more things before the release, so its files are built and scanned once more.** The game is found on every drive (290, in `main`, reviewed). A coder builds the choice of folders in the window and the remembered switches (291) on the branch `folders`, worktree `m6t11-gui`, by `out/prompts/folders.md`. Then: review, join, full test, installer tests, `xtask release` (it writes the installer with "Open Lumlith" itself), move the tag, checksums from `out/release/release-notes-template.md`, three scans by the user. The three files scanned before are kept in `out/release/old/scanned` until the new ones are clean; those in `out/release/1.0.0` are a build in between, not to be released. The text below is the state before that.
+**State (2026-12-24, late night): version 1.0.0 is built with all of 272 to 291 and waits for the user's scan; nothing is pushed.** The tag `v1.0.0` is on `b17287a`, the commit the files are built from; later commits change only docs. The repository on GitHub is renamed to `Lumlith` and private until the release; the local remote is set. The folder on the user's computer keeps its old name, as the worktrees depend on it.
 
-**State (2026-12-24, night): version 1.0.0 is built and waits for the user's scan; nothing is pushed.** All parts of 272 to 288 are in `main`. The tag `v1.0.0` is on `d1bbc14`, the commit the files are built from; later commits change only docs. The repository on GitHub is renamed to `Lumlith` and private until the release; the local remote is set. The folder on the user's computer keeps its old name, as the worktrees depend on it.
-
-| File, git-ignored | SHA-256 begins with |
+| File in `out/release/1.0.0`, git-ignored | SHA-256 begins with |
 | --- | --- |
-| `out/release/1.0.0/lumlith-app-1.0.0-windows-x64.exe` | `87dc92a9` |
-| `out/release/1.0.0/lumlith-cli-1.0.0-windows-x64.exe` | `eeca4968` |
-| `out/release/1.0.0/lumlith-setup-1.0.0-windows-x64.msi`, with the tick "Open Lumlith" (289); 0 of 63 at VirusTotal | `1ff1630a` |
+| `lumlith-app-1.0.0-windows-x64.exe` | `e1250383` |
+| `lumlith-cli-1.0.0-windows-x64.exe` | `962d96e6` |
+| `lumlith-setup-1.0.0-windows-x64.msi`, with the tick "Open Lumlith" (289, 290) | `566ad107` |
 
-All other builds were deleted with the user's yes (build folders of the project and its worktrees, old programs, installers, zips and debug files). **These three are the only copies of the scanned files: no `xtask release` or `setup-open` for version 1.0.0 before they are published, it would write over them.** Test scripts that name an old program have to build it anew.
+**These are the only copies: no `xtask release` for 1.0.0 before they are published, it would write over them.** In `out/release/old/scanned` is the build before, whose installer was clean at 63 scanners; it does not find a game on another drive and is deleted when the new files are clean.
 
-Checked on this state: 57 of 57 groups, 1,231 tests, 0 failed (after the last change of `gui` its 285 tests with `xtask` again); fmt, clippy, licences; `map-check` 2 columns off on both towns (known: x 145 z 190, x 117 z 296), `iso-check` equal; 42 runs of the graphics loop in 8 minutes, no crash; a night render equal to the byte to the one before; all world manifests. Installer under the test name: all cases of 288, 25 removals in a row on a busy computer, nothing left; Defender finds nothing. Pictures of the real pages: `out/installer/pages.png`.
+Checked on this state: 1,243 of 1,244 tests of 57 groups; the one, `a_render_reads_the_world_it_was_added_with`, looks at a moment that is not there on a busy computer (a row is done a moment before the queue's thread lets go of the world), its code is unchanged since 281, and it passes alone and with its group. **To do after the release: the test waits for that moment.** fmt, clippy, licences; `map-check` 2 columns off on both towns (known: x 145 z 190, x 117 z 296), `iso-check` equal; the graphics loop of 8 minutes; a night render equal to the byte; all world manifests. With the release program itself: settings stay over a new start and a new box. Installer under the test name: all cases of 288 and 12 removals in a row; Defender finds nothing. Pictures: `out/check/new-screens.png`, `out/installer/pages.png`.
 
-Not tried: the removal by a click in Windows' settings (the same command was run), the pages at 150% and 200%.
+Not tried: a game really installed on another drive, the system's folder window by a person, the removal by a click in Windows' settings, the installer's pages at 150% and 200%.
 
 Order from here:
-1. The user scans the window and the command line at VirusTotal too (the builds before were clean). Nothing is built again: a build made again is another file. After the release a coder sets `OPEN_AT_END` to true (289).
+1. The user scans the three files at VirusTotal. Nothing is built again: a build made again is another file.
 2. Then the user: `git push origin main v1.0.0`; draft the release from the tag `v1.0.0`, title `Lumlith 1.0.0`, with the text of `out/release/release-notes.md` and the three files; make the repository public; publish; look at the page without being signed in (pictures, downloads, licence links) and start the program: the panel says "up to date".
 3. After the release, by [release.md](release.md) (agreed with the user): first the automated build on GitHub, started by a tag, which makes a draft release; then the application for free signing (275), then self-update and the row "What's new" for 1.1.0 (274). Later: one bar with the title bar, other systems. New parts of the window are shown as a drawing before they are built.
 4. Tidying up, with the user's yes: the worktrees and branches of 1.0.0 (`msi`, `join`, `uninstall`, `setup-6` and older), `out/tools`, the old folders `ChunkRay` in the local app data and the documents (the user's own).
