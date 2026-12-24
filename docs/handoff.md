@@ -133,11 +133,11 @@ The user wants more than one milestone done in one night, in two usage windows o
 | X3 "Open scene" | `open-scene` `fb7c778`, `m6t11-gui` | done, code and pictures reviewed; window and command line give byte-identical pictures of three scenes (by id, by path, big town at night); 240 tests of `gui`, 120 of `project`, 25 of `cli`; full suite not run yet |
 | X4 setup program | `open-scene` `7b63607` | done with Inno Setup (276, 280), reviewed. The tool is in `out/tools/inno-7.1.1`, `LUMLITH_INNO` names it |
 | X5 look for updates, small fixes | `open-scene` `1095c13` to `2812cc0` | done and reviewed (279), tried for real with another repository |
-| X6 "Screenshot", "Save as", "Show in folder" | `open-scene`, `m6t11-gui` | the user's remarks after the first trial (281), drawing approved; a coder works on it by `out/prompts/x6.md` |
+| X6 "Screenshot", "Save as", "Show in folder" | `open-scene`, `m6t11-gui` | the user's remarks after the first trial (281), drawing approved; done, code and pictures reviewed; `gui` 258, `project` 120, `cli` 25 tests; the new build lies in `out/review` for the user |
 
 Order from here:
 1. All parts are joined on `open-scene`, on top of `main`; there 1,209 tests passed, clippy, fmt, licences and manifests too (before X6). The user tries builds in `out/review` (main folder).
-2. Review X6, put a new build into `out/review` and let the user look at it.
+2. Wait for the user's word on the build in `out/review`; what they want changed is drawn first.
 3. Docs: `design.md` (first screen, panel, 3D rows, keyboard), `README.md` (setup, opening scenes, "Save to", one sentence on the update check; keep the user's text), `out/release/release-notes.md` (three files, checksums), `THIRD-PARTY-LICENCES.txt` anew (`rfd` and what X5 adds).
 4. Everything once: `bash out/check/pool.sh 5`, clippy, fmt, `cargo deny check`, `map-check` and `iso-check` on both towns, manifests, the graphics tests repeatedly (`out/crash/loop6.sh 480`; `loop5.sh` still sets the old variable names, so its tests skip), every picture; `main` with `--ff-only`; the main folder's build (the user's window must be closed); `LUMLITH_INNO=... LUMLITH_SOURCE=<https address with the new name> cargo run -p xtask -- release`; each file tried alone; the setup only under its test name, or in the Windows Sandbox if the user allows it.
 5. The user tries for 2 minutes: turn buttons, W A S D, the panel, "Free up", "Save to" with the real folder window (never opened by a script; also close the program while it is open), "Open scene" and dropping one, the setup.
