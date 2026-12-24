@@ -39,9 +39,9 @@ To render an image, draw a box on the map, open **3D**, place the camera and pre
 
 | Keys | |
 | --- | --- |
-| `W` `A` `S` `D` | Fly (3D) |
+| `W` `A` `S` `D` | Move the view (Map, Isometric), fly (3D) |
 | `E` / `Q` | Up / down (3D), turn the view (Isometric) |
-| `Ctrl` | Fly faster |
+| `Ctrl` | Move faster |
 | `P` | Save the picture |
 | `Home` | Back to the start |
 

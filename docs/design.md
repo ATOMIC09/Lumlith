@@ -61,6 +61,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 - Tab and Shift+Tab go through the controls in reading order: top bar, side column, status bar. The focused control has a line of 2 points in the accent colour, 2 points outside its shape; a click does not show it.
 - Enter and Space press the focused button. Left and right change a segment, a tab or the time of day (5 minutes, with Shift an hour); up and down change a height or a number by 1 (with Shift by 10).
 - In 3D W and S fly along the view, A and D sideways, E and Q (or Space and Shift) straight up and down, Ctrl makes it 5 times faster; with a focused button Space presses it.
+- On the map and in the isometric view W, A, S and D slide the view up, left, down and right on the screen while they are held: 0.6 of its longer side a second at every zoom, with Ctrl 5 times faster. They rest while a number is typed or a menu is open. The map does not turn: north stays up.
 - P saves the picture. Home goes back to the place a tab opened with; in the isometric view Q and E turn it. The wheel over the height scale moves a line by one block, with Shift by 10.
 - Escape first takes the focus away, then goes back one screen. The close question keeps the focus until it is answered.
 
