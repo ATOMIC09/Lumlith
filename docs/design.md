@@ -87,6 +87,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Open scene" | Opens a saved scene file: its world in 3D, with its box, camera, time and settings. When the world is not found, the drop tile asks for its folder and keeps the scene until it is there; a scene with a setting the window has no control for is not opened, and the setting is named |
 | Icon, "Lumlith" and arrow | Opens the panel below |
 | Label "New version" after the name, only when there is one | The program does not update itself, so it has to say that there is something to fetch. It never opens a window or a message for it |
+| Label "Game not found" at the same place, before "New version", and the row "Game folder" of the menu filled with the accent, "Not found, choose"; only while it is so | Without the game nothing can be drawn, so it has to be seen before a world is opened |
 
 **Panel under the name.** Closes with a click beside it or Escape.
 
