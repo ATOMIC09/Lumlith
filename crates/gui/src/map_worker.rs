@@ -20,9 +20,10 @@ use crate::opening::World;
 use crate::save_picture::{self, Take};
 use crate::shelf::RegionHeights;
 
-/// Said when the game's packs cannot be opened.
-pub const NO_PACKS: &str = "Minecraft's resource packs were not found, so the map cannot be \
-     drawn. Start chunkray-app with --packs-dir <folder>.";
+/// Said when the game's packs cannot be opened; the second line is a hint.
+pub const NO_PACKS: &str = "Minecraft for Windows was not found on this computer. ChunkRay takes \
+     the textures from it.\nIs it installed somewhere else? Start chunkray-app with --packs-dir \
+     <folder>.";
 
 /// How long one step paints.
 const PAINT_FOR: Duration = Duration::from_millis(50);

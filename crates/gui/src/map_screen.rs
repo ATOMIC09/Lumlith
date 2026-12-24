@@ -370,7 +370,11 @@ impl MapScreen {
             self.boxes.stop();
             self.go_to(Tab::Map);
             ui.painter().rect_filled(area, 0.0, Color32::BLACK);
-            message(ui, area, &text, theme::TEXT);
+            // A second line is a hint: quieter, below however far the first one wraps.
+            let (first, hint) = text.split_once('\n').unwrap_or((&text, ""));
+            let height = message(ui, area, first, theme::TEXT);
+            let below = area.translate(vec2(0.0, height + 6.0));
+            message(ui, below, hint, theme::QUIET);
             drawn.push(text);
             return false;
         }

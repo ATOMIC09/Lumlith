@@ -47,7 +47,7 @@ impl Areas {
 }
 
 /// A plain text in the middle of `area`.
-pub fn message(ui: &egui::Ui, area: Rect, text: &str, colour: egui::Color32) {
+pub fn message(ui: &egui::Ui, area: Rect, text: &str, colour: egui::Color32) -> f32 {
     let painter = ui.painter();
     let galley = painter.layout(
         text.to_string(),
@@ -56,5 +56,7 @@ pub fn message(ui: &egui::Ui, area: Rect, text: &str, colour: egui::Color32) {
         (area.width() - 64.0).max(0.0),
     );
     let at: Pos2 = pos2(area.center().x - galley.size().x / 2.0, area.center().y);
+    let height = galley.size().y;
     crate::text::galley(painter, at, Align::Min, galley, colour);
+    height
 }
