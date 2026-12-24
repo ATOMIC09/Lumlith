@@ -25,7 +25,7 @@ usage: lumlith-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--pack
                         key <name>, type <text>, shot <file.png>, hover <path>, unhover,
                         drop <path>, focus, expect <text>, mark <label>, visible,
                         hold <key>|Shift <frames>, samples <n> (of the preview);
-                        pick <folder>|cancel (answers the next question for a folder);
+                        pick <path>|cancel (answers the next question for a folder or file);
                         several paths are split by |; # starts a comment";
 
 /// What the command line asks for.

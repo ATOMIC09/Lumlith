@@ -1,4 +1,5 @@
-//! What is drawn around and over the wall: an opened world's screen and the held folder.
+//! What is drawn around and over the wall: an opened world's screen and the held folder or
+//! scene file.
 
 use std::path::PathBuf;
 
@@ -10,9 +11,13 @@ use eframe::egui::{
 
 use crate::focus::{self, Region};
 use crate::fonts::{SEMIBOLD, regular, semibold};
-use crate::opening::{NOT_A_WORLD, ONE_AT_A_TIME, is_world};
+use crate::opening::{ONE_AT_A_TIME, is_world};
+use crate::scene_open::is_scene_file;
 use crate::wall::dashed;
 use crate::{pixels, text, theme};
+
+/// Said of what is held over the window and cannot be opened.
+const NOT_OPENED: &str = "This is not a world folder or scene file";
 
 /// What the top bar of an opened world leaves and tells.
 pub struct WorldScreen {
@@ -199,16 +204,16 @@ pub fn one_line(
 /// What dropping the held folders would do.
 fn held_text(held: &[PathBuf]) -> String {
     match held {
-        [one] if is_world(one) => {
+        [one] if is_world(one) || is_scene_file(one) => {
             let name = one.file_name().unwrap_or(one.as_os_str());
             format!("Open {}", name.to_string_lossy())
         }
-        [_] => NOT_A_WORLD.to_string(),
+        [_] => NOT_OPENED.to_string(),
         _ => ONE_AT_A_TIME.to_string(),
     }
 }
 
-/// Darkens the window while folders are held over it and says what a drop would do.
+/// Darkens the window while folders or files are held over it and says what a drop would do.
 pub fn held_folders(ui: &egui::Ui, held: &[PathBuf], drawn: &mut Vec<String>) {
     let screen = ui.max_rect();
     let painter = ui.painter();
@@ -235,10 +240,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lumlith-gui-held-{}", std::process::id()));
         let world = dir.join("made-up");
         std::fs::create_dir_all(world.join("db")).unwrap();
-        assert_eq!(held_text(std::slice::from_ref(&world)), NOT_A_WORLD);
+        assert_eq!(held_text(std::slice::from_ref(&world)), NOT_OPENED);
         std::fs::write(world.join("level.dat"), b"x").unwrap();
         assert_eq!(held_text(std::slice::from_ref(&world)), "Open made-up");
         assert_eq!(held_text(&[world.clone(), world]), ONE_AT_A_TIME);
+        let scene = dir.join("view.json");
+        assert_eq!(held_text(std::slice::from_ref(&scene)), NOT_OPENED);
+        std::fs::write(&scene, b"x").unwrap();
+        assert_eq!(held_text(&[scene]), "Open view.json");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

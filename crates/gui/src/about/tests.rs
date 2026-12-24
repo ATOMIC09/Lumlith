@@ -19,6 +19,10 @@ struct Window {
     had_focus: bool,
     asked: Asked,
     drawn: Vec<String>,
+    /// A world is opening.
+    busy: bool,
+    /// "Open scene" was pressed since this was last looked at.
+    scene: bool,
 }
 
 fn item(name: &str) -> Item {
@@ -50,6 +54,8 @@ impl Window {
             had_focus: false,
             asked: Asked::default(),
             drawn: Vec::new(),
+            busy: false,
+            scene: false,
         };
         window.frame(Vec::new());
         window
@@ -73,11 +79,11 @@ impl Window {
                 &mut self.keys,
                 &self.items,
                 room,
-                false,
+                self.busy,
                 self.had_focus,
             );
             self.drawn.clear();
-            self.about.ui(ui, bar, &mut self.drawn);
+            self.scene |= self.about.ui(ui, bar, self.busy, &mut self.drawn);
             self.keys.finish(&ctx, false);
         });
         // Nothing is painted, so the font textures are not wanted.
@@ -209,6 +215,8 @@ fn tab_goes_from_the_name_to_the_worlds_and_through_the_open_panel() {
     window.press(Key::Tab);
     assert_eq!(window.focused(), Some(name_id()));
     window.press(Key::Tab);
+    assert_eq!(window.focused(), Some(scene_id()));
+    window.press(Key::Tab);
     assert_eq!((window.wall.focus(), window.focused()), (Some(0), None));
     window.press(Key::Tab);
     window.press(Key::Tab);
@@ -222,6 +230,7 @@ fn tab_goes_from_the_name_to_the_worlds_and_through_the_open_panel() {
         window.frame(Vec::new());
     }
     let order = [
+        scene_id(),
         id("Source code"),
         id("Licence"),
         id("Library licences"),
@@ -251,8 +260,8 @@ fn free_up_deletes_and_says_empty() {
     let mut window = Window::new(Some(dir.clone()));
     window.opened();
     assert!(window.says("Free up 3 MB"));
-    // The keyboard: the name, three links, the folder and the button.
-    for _ in 0..6 {
+    // The keyboard: the name, "Open scene", three links, the folder and the button.
+    for _ in 0..7 {
         window.press(Key::Tab);
     }
     assert_eq!(window.focused(), Some(id("free")));
@@ -283,15 +292,59 @@ fn sizes_as_text() {
 
 #[test]
 fn tab_steps() {
-    assert_eq!(tab_stop(None, 3, false), None);
-    assert_eq!(tab_stop(None, 3, true), Some(2));
-    assert_eq!(tab_stop(Some(None), 3, false), Some(0));
-    assert_eq!(tab_stop(Some(None), 3, true), Some(2));
-    assert_eq!(tab_stop(Some(Some(2)), 3, false), None);
-    assert_eq!(tab_stop(Some(Some(0)), 3, true), None);
-    assert_eq!(tab_stop(Some(Some(1)), 3, false), Some(2));
-    assert_eq!(tab_stop(Some(None), 0, false), None);
-    assert_eq!(tab_stop(Some(None), 0, true), None);
+    use Stop::{Name, Scene, Tile};
+    let step = |at, back| tab_stop(at, 3, false, back);
+    assert_eq!(step(None, false), Name);
+    assert_eq!(step(None, true), Tile(2));
+    assert_eq!(step(Some(Name), false), Scene);
+    assert_eq!(step(Some(Name), true), Tile(2));
+    assert_eq!(step(Some(Scene), false), Tile(0));
+    assert_eq!(step(Some(Scene), true), Name);
+    assert_eq!(step(Some(Tile(2)), false), Name);
+    assert_eq!(step(Some(Tile(0)), true), Scene);
+    assert_eq!(step(Some(Tile(1)), false), Tile(2));
+    assert_eq!(tab_stop(Some(Scene), 0, false, false), Name);
+    assert_eq!(tab_stop(Some(Name), 0, false, true), Scene);
+    for at in [None, Some(Name), Some(Tile(1))] {
+        assert_eq!(tab_stop(at, 3, true, false), Name);
+        assert_eq!(tab_stop(at, 3, true, true), Name);
+    }
+}
+
+#[test]
+fn open_scene_is_pressed_by_pointer_and_keys_and_closes_the_panel() {
+    let mut window = Window::new(None);
+    assert!(window.says("Open scene"));
+    let (bar, ..) = bar_rooms(SCREEN, 1.0);
+    let at = pos2(bar.right() - 40.0, bar.center().y);
+    window.click(at);
+    assert!(std::mem::take(&mut window.scene));
+
+    window.opened();
+    window.click(at);
+    assert!(std::mem::take(&mut window.scene) && !window.about.open);
+
+    window.press(Key::Tab);
+    window.press(Key::Tab);
+    if window.focused() != Some(scene_id()) {
+        window.press(Key::Tab);
+    }
+    assert_eq!(window.focused(), Some(scene_id()));
+    assert_eq!(window.press(Key::Enter).open, None);
+    assert!(window.scene);
+}
+
+#[test]
+fn open_scene_is_dead_while_a_world_opens() {
+    let mut window = Window::new(None);
+    window.busy = true;
+    let (bar, ..) = bar_rooms(SCREEN, 1.0);
+    window.click(pos2(bar.right() - 40.0, bar.center().y));
+    for _ in 0..3 {
+        window.press(Key::Tab);
+        assert_eq!(window.focused(), Some(name_id()));
+    }
+    assert!(!window.scene);
 }
 
 #[test]

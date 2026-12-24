@@ -36,6 +36,7 @@ use crate::renders::Renders;
 use crate::save_picture;
 use crate::saving::Saving;
 use crate::scan::{Found, Item, Scanner};
+use crate::scene_open::{Scenes, Source};
 use crate::script::Script;
 use crate::theme;
 use crate::wall::{Mark, WallView};
@@ -92,6 +93,8 @@ pub struct App {
     render: RenderState,
     gpu: gpu::Gpu,
     saving: Saving,
+    /// The scene files being opened.
+    scenes: Scenes,
     /// How the worlds closed in this run were left.
     kept: HashMap<PathBuf, Kept>,
     items: Vec<Item>,
@@ -208,6 +211,7 @@ impl App {
         let mut app = App {
             render,
             gpu,
+            scenes: Scenes::new(begin.saving.ask_beside()),
             saving: begin.saving,
             kept: HashMap::new(),
             items: begin.items,
@@ -275,11 +279,26 @@ impl App {
 
     /// Starts opening a world, unless one is opening already.
     fn open(&mut self, ctx: &egui::Context, tile: Tile, spec: String) {
-        self.about.close();
-        let Some(job) = self.screen.begin(tile) else {
+        let Some(job) = self.begin(tile) else {
             return;
         };
+        self.scenes.forget();
         opening::start(Arc::clone(&self.opener), spec, job, ctx.clone());
+    }
+
+    /// Starts opening a scene, or a folder for one that waits, on the drop tile.
+    fn open_scene(&mut self, ctx: &egui::Context, source: Source) {
+        let Some(job) = self.begin(Tile::Drop) else {
+            return;
+        };
+        let opener = Arc::clone(&self.opener);
+        self.scenes.start(opener, source, job, ctx.clone());
+    }
+
+    /// Makes ready to open from `tile`; `None` while a world is opening or open.
+    fn begin(&mut self, tile: Tile) -> Option<opening::Job<Arc<World>>> {
+        self.about.close();
+        let job = self.screen.begin(tile)?;
         let now = Instant::now();
         self.frames = Some(Frames {
             start: now,
@@ -288,6 +307,7 @@ impl App {
             work: Duration::ZERO,
             count: 0,
         });
+        Some(job)
     }
 
     /// Times the frames of an opening; a script run prints the longest.
@@ -334,7 +354,13 @@ impl App {
                 }
             }
         }
+        if let Some(file) = self.scenes.chosen() {
+            self.open_scene(ctx, Source::File(file));
+        }
         self.screen.poll();
+        if matches!(self.screen, Screen::Failed { .. }) {
+            self.scenes.keep_missing();
+        }
         if matches!(self.screen, Screen::Opened { .. }) {
             self.about.close();
         }
@@ -354,6 +380,11 @@ impl App {
                 && let Some(map) = &mut self.map
             {
                 map.fit_boxes();
+            }
+            if let Some(scene) = self.scenes.take_scene()
+                && let Some(map) = &mut self.map
+            {
+                map.show_scene(&scene);
             }
         }
         if let Some(map) = &mut self.map {
@@ -432,10 +463,10 @@ impl App {
         match dropped.as_slice() {
             [] => {}
             _ if busy => {}
-            [one] => {
-                let spec = one.to_string_lossy().into_owned();
-                self.open(&ctx, Tile::Drop, spec);
-            }
+            [one] => match self.scenes.dropped(one) {
+                Source::Plain(spec) => self.open(&ctx, Tile::Drop, spec),
+                source => self.open_scene(&ctx, source),
+            },
             _ => {
                 self.screen = Screen::Failed {
                     tile: Tile::Drop,
@@ -538,7 +569,10 @@ impl App {
             covered,
             &mut self.drawn,
         );
-        self.about.ui(ui, bar, &mut self.drawn);
+        let busy = self.screen.is_opening();
+        if self.about.ui(ui, bar, busy, &mut self.drawn) {
+            self.scenes.want_file();
+        }
         let held: Vec<PathBuf> = ui.input(|i| {
             i.raw
                 .hovered_files
@@ -745,8 +779,10 @@ impl eframe::App for App {
         let changing = self.draw(ui)
             || self.pictures.pending() > 0
             || self.scanner.busy()
-            || self.screen.is_opening();
+            || self.screen.is_opening()
+            || self.scenes.asking();
         self.saving.open(frame, &ctx);
+        self.scenes.ask(frame, self.saving.folder(), &ctx);
         self.menu(&ctx);
         // Whatever took the preview off the screen, or the pointer's button up.
         look_hold::sweep(&ctx);

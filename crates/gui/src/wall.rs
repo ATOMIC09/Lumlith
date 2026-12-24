@@ -279,9 +279,9 @@ impl WallView {
                     let text = if here {
                         "Opening"
                     } else if items.is_empty() {
-                        "No worlds found. Drop a world folder here"
+                        "No worlds found. Drop a world folder or scene file here"
                     } else {
-                        "Drop a world folder here"
+                        "Drop a world folder or scene file here"
                     };
                     drop_tile(painter, drop, text, theme::QUIET);
                     drawn.push(text.to_string());

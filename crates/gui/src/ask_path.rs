@@ -7,8 +7,8 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::Thread;
 
@@ -19,8 +19,9 @@ use eframe::egui;
 pub struct AskPath {
     /// A script runs: the system's window is never opened.
     scripted: bool,
-    /// What the script answers the next time; `None` within is a cancel.
-    next: Option<Option<PathBuf>>,
+    /// What the script answers the next time, to whoever of those made [`AskPath::beside`]
+    /// each other asks first; `None` within is a cancel.
+    next: Arc<Mutex<Option<Option<PathBuf>>>>,
     /// The answer on its way.
     coming: Option<Receiver<Option<PathBuf>>>,
 }
@@ -34,9 +35,23 @@ impl AskPath {
         }
     }
 
+    /// Another one for other questions, which shares the script's answers.
+    pub fn beside(&self) -> AskPath {
+        AskPath {
+            scripted: self.scripted,
+            next: Arc::clone(&self.next),
+            coming: None,
+        }
+    }
+
     /// Sets what a script answers the next time.
     pub fn answer_next(&mut self, answer: Option<PathBuf>) {
-        self.next = Some(answer);
+        *self.next.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer);
+    }
+
+    /// Whether a question has not been answered yet.
+    pub fn asking(&self) -> bool {
+        self.coming.is_some()
     }
 
     /// Asks for a folder, starting in `start` or the nearest folder above it that exists; does
@@ -58,9 +73,30 @@ impl AskPath {
         self.wait_for(dialog.pick_folder(), ctx);
     }
 
+    /// Asks for a scene file, starting in `start` or the nearest folder above it that exists;
+    /// does nothing while a question is open.
+    pub fn scene_file(&mut self, frame: &eframe::Frame, start: Option<&Path>, ctx: &egui::Context) {
+        if self.coming.is_some() {
+            return;
+        }
+        if self.scripted {
+            self.answer_by_script(ctx);
+            return;
+        }
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .set_parent(frame)
+            .add_filter("Scene file", &["json"]);
+        if let Some(there) = start.and_then(|s| s.ancestors().find(|a| a.is_dir())) {
+            dialog = dialog.set_directory(there);
+        }
+        self.wait_for(dialog.pick_file(), ctx);
+    }
+
     /// The script's answer, a cancel where it gave none.
     fn answer_by_script(&mut self, ctx: &egui::Context) {
-        let answer = self.next.take().flatten();
+        let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
+        let answer = next.take().flatten();
+        drop(next);
         self.wait_for_path(async { answer }, ctx);
     }
 
@@ -151,6 +187,18 @@ mod tests {
         ask.answer_next(None);
         ask.answer_by_script(&ctx);
         assert_eq!(wait(&mut ask), None);
+    }
+
+    #[test]
+    fn those_beside_each_other_share_the_answer() {
+        let ctx = egui::Context::default();
+        let mut folders = AskPath::new(true);
+        let mut files = folders.beside();
+        folders.answer_next(Some(PathBuf::from("a.json")));
+        files.answer_by_script(&ctx);
+        assert_eq!(wait(&mut files), Some(PathBuf::from("a.json")));
+        folders.answer_by_script(&ctx);
+        assert_eq!(wait(&mut folders), None);
     }
 
     #[test]

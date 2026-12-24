@@ -22,7 +22,7 @@ pub const IN_USE: &str =
 /// What a folder without a world is called.
 pub const NOT_A_WORLD: &str = "This is not a world folder";
 /// What to do about several dropped folders.
-pub const ONE_AT_A_TIME: &str = "Drop one world folder at a time";
+pub const ONE_AT_A_TIME: &str = "Drop one world folder or scene file at a time";
 /// Said when the worker ends without an answer.
 const NO_ANSWER: &str = "The world could not be opened.";
 
@@ -55,6 +55,11 @@ impl Opener {
             folders,
             held: Mutex::default(),
         }
+    }
+
+    /// Whether `spec` stands for a world that is there.
+    pub fn has(&self, spec: &str) -> bool {
+        SyntheticWorld::from_spec(spec).is_some() || world_dir(&self.folders, spec).is_some()
     }
 
     /// Waits for the turn to open.
@@ -227,7 +232,7 @@ pub fn again(
 }
 
 /// Checks that the game does not have the world, then opens it.
-fn open(opener: &Opener, held: &mut Held, spec: &str) -> Answer<Arc<World>> {
+pub fn open(opener: &Opener, held: &mut Held, spec: &str) -> Answer<Arc<World>> {
     let folders = &opener.folders;
     let dir = world_dir(folders, spec);
     // Also for a held copy: the game may have changed the world since.

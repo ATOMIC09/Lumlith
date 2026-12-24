@@ -73,6 +73,11 @@ impl Saving {
         self.ask.answer_next(answer);
     }
 
+    /// A second questioner, for files, which a script answers as it does this one.
+    pub fn ask_beside(&self) -> AskPath {
+        self.ask.beside()
+    }
+
     /// Takes over a folder that was chosen.
     pub fn poll(&mut self) {
         if let Some(folder) = self.ask.answer() {

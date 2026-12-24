@@ -56,6 +56,7 @@ mod save;
 mod save_picture;
 mod saving;
 mod scan;
+mod scene_open;
 mod script;
 mod shelf;
 mod slide;

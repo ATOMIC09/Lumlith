@@ -192,7 +192,7 @@ pub enum Step {
     Unhover,
     /// Drops folders on the window.
     Drop(Vec<PathBuf>),
-    /// Answers the next question for a folder; `None` cancels it.
+    /// Answers the next question for a folder or a file; `None` cancels it.
     Pick(Option<PathBuf>),
     /// Gives the window the focus back.
     Focus,

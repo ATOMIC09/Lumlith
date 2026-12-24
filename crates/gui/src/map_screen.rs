@@ -41,6 +41,7 @@ mod picture;
 mod places;
 mod progress;
 mod right_click;
+mod scene;
 mod side;
 mod top;
 

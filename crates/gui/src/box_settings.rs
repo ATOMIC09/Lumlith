@@ -27,6 +27,34 @@ pub struct BoxSettings {
 }
 
 impl BoxSettings {
+    /// The settings under which [`BoxSettings::scene`] gives `scene` again, for a scene that
+    /// has nothing the window has no control for.
+    pub fn of_scene(scene: &SceneFile) -> BoxSettings {
+        // The slider's angle is vertical; another stays with the camera until it is moved.
+        let fov = match scene.camera.lens {
+            Lens::Perspective {
+                fov,
+                axis: Axis::Vertical,
+            } => Some(fov),
+            _ => None,
+        };
+        let time = match scene.render.sun {
+            Sun::Time(ticks) => Some(ticks),
+            Sun::Angles { .. } => None,
+        };
+        BoxSettings {
+            camera: Some(scene.camera),
+            time,
+            size: Some([scene.image.width, scene.image.height]),
+            samples: Some(scene.render.samples),
+            exposure: scene.render.exposure,
+            fov,
+            keep_noise: !scene.render.clean,
+            fog: scene.render.fog,
+            no_clouds: !scene.render.clouds,
+        }
+    }
+
     /// Sets the field of view; `camera`, the one on screen, keeps its eye and direction.
     pub fn set_fov(&mut self, fov: f64, camera: SceneCamera) {
         self.fov = Some(fov);
@@ -71,6 +99,26 @@ impl BoxSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scene_taken_over_is_the_same_scene() {
+        let bounds = SceneBox {
+            min: [-16, -8, 0],
+            max: [48, 90, 32],
+        };
+        let mut saved = SceneFile::for_box("w".to_string(), Dimension::Overworld, bounds);
+        saved.camera.eye = [1.5, 70.25, -3.0];
+        (saved.camera.yaw, saved.camera.pitch) = (12.5, -4.0);
+        (saved.image.width, saved.image.height) = (333, 222);
+        saved.render.sun = Sun::Time(123.0);
+        (saved.render.samples, saved.render.exposure) = (3000, 4.5);
+        (saved.render.fog, saved.render.clean, saved.render.clouds) = (777.0, false, false);
+        for axis in [Axis::Vertical, Axis::Horizontal] {
+            saved.camera.lens = Lens::Perspective { fov: 120.0, axis };
+            let settings = BoxSettings::of_scene(&saved);
+            assert_eq!(settings.scene("w", Dimension::Overworld, bounds), saved);
+        }
+    }
 
     #[test]
     fn the_brightness_goes_into_the_scene_and_its_file() {

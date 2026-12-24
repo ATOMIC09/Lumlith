@@ -1,6 +1,6 @@
 //! The top bar of the first screen: the program's name and the panel under it with the version,
-//! the source, the licences and the map cache. Also the keys and clicks of that screen, which
-//! the panel and the wall share.
+//! the source, the licences and the map cache, and "Open scene" at the right end. Also the keys
+//! and clicks of that screen, which the panel and the wall share.
 
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -105,17 +105,40 @@ fn size_text(bytes: u64) -> String {
     }
 }
 
-/// Where Tab goes among the name (`None`) and the `count` world tiles.
-fn tab_stop(at: Option<Option<usize>>, count: usize, back: bool) -> Option<usize> {
-    let last = count.checked_sub(1);
-    match at {
+/// The id of "Open scene".
+fn scene_id() -> Id {
+    Id::unique("open scene")
+}
+
+/// A place Tab goes to on the first screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stop {
+    Name,
+    Scene,
+    Tile(usize),
+}
+
+/// Where Tab goes from `at` among the name, "Open scene" and the `count` world tiles. While a
+/// world opens only the name can be chosen.
+fn tab_stop(at: Option<Stop>, count: usize, busy: bool, back: bool) -> Stop {
+    let buttons = if busy { 1 } else { 2 };
+    let all = buttons + if busy { 0 } else { count };
+    let at = at.map(|at| match at {
+        Stop::Name => 0,
+        Stop::Scene => 1,
+        Stop::Tile(tile) => 2 + tile,
+    });
+    let next = match at.filter(|&at| at < all) {
+        Some(at) if back => (at + all - 1) % all,
+        Some(at) => (at + 1) % all,
         // Nothing has the focus.
-        None if back => last,
-        None => None,
-        Some(None) if back => last,
-        Some(None) => (count > 0).then_some(0),
-        Some(Some(tile)) if back => tile.checked_sub(1),
-        Some(Some(tile)) => Some(tile + 1).filter(|&next| next < count),
+        None if back => all - 1,
+        None => 0,
+    };
+    match next {
+        0 => Stop::Name,
+        1 => Stop::Scene,
+        tile => Stop::Tile(tile - buttons),
     }
 }
 
@@ -199,18 +222,26 @@ impl About {
             };
         }
         for back in keys.take_tabs() {
-            // While a world opens, no tile can be chosen.
-            let count = if busy { 0 } else { items.len() };
             let at = if ctx.memory(|m| m.has_focus(name_id())) {
-                Some(None)
+                Some(Stop::Name)
+            } else if ctx.memory(|m| m.has_focus(scene_id())) {
+                Some(Stop::Scene)
             } else {
-                wall.focus().map(Some)
+                wall.focus().map(Stop::Tile)
             };
-            let next = tab_stop(at, count, back);
-            wall.set_focus(next, room, items.len());
+            let next = tab_stop(at, items.len(), busy, back);
+            let tile = match next {
+                Stop::Tile(tile) => Some(tile),
+                _ => None,
+            };
+            wall.set_focus(tile, room, items.len());
             ctx.memory_mut(|m| match next {
-                None => m.request_focus(name_id()),
-                Some(_) => m.surrender_focus(name_id()),
+                Stop::Name => m.request_focus(name_id()),
+                Stop::Scene => m.request_focus(scene_id()),
+                Stop::Tile(_) => {
+                    m.surrender_focus(name_id());
+                    m.surrender_focus(scene_id());
+                }
             });
             ctx.request_repaint();
         }
@@ -300,14 +331,26 @@ impl About {
         painter.image(texture, rect, uv, Color32::WHITE);
     }
 
-    /// Draws the name in `bar` and, while it is open, the panel over what is under the bar;
-    /// notes the texts in `drawn`.
-    pub fn ui(&mut self, ui: &mut egui::Ui, bar: Rect, drawn: &mut Vec<String>) {
+    /// Draws the name and "Open scene" in `bar` and, while it is open, the panel over what is
+    /// under the bar; notes the texts in `drawn`. True when "Open scene" was pressed, which it
+    /// cannot be while a world opens (`busy`).
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        bar: Rect,
+        busy: bool,
+        drawn: &mut Vec<String>,
+    ) -> bool {
         self.poll();
         self.name_button(ui, bar, drawn);
+        let pressed = scene_button(ui, bar, busy, drawn);
+        if pressed {
+            self.close();
+        }
         if self.open {
             self.panel_ui(ui, bar, drawn);
         }
+        pressed
     }
 
     fn name_button(&mut self, ui: &mut egui::Ui, bar: Rect, drawn: &mut Vec<String>) {
@@ -513,6 +556,33 @@ impl About {
             drawn.push(says.to_string());
         }
     }
+}
+
+/// "Open scene" at the right end of the bar, faded and dead while a world opens; true when
+/// pressed.
+fn scene_button(ui: &mut egui::Ui, bar: Rect, busy: bool, drawn: &mut Vec<String>) -> bool {
+    let words = "Open scene";
+    let painter = ui.painter();
+    let galley = painter.layout_no_wrap(words.to_string(), regular(14.0), theme::TEXT);
+    let size = vec2(galley.size().x.ceil() + 24.0, 32.0);
+    let at = pos2(bar.right() - 16.0 - size.x, bar.center().y - size.y / 2.0);
+    let rect = Rect::from_min_size(at.round(), size);
+    let shown = if busy { theme::FADED } else { 1.0 };
+    painter.rect_filled(rect, 3.0, theme::BUTTON.gamma_multiply(shown));
+    let colour = theme::TEXT.gamma_multiply(shown);
+    let galley = painter.layout_no_wrap(words.to_string(), regular(14.0), colour);
+    text::galley(painter, rect.center(), Align::Center, galley, colour);
+    drawn.push(words.to_string());
+    let sense = if busy { Sense::hover() } else { Sense::click() };
+    let response = ui.interact(rect, scene_id(), sense);
+    if busy {
+        return false;
+    }
+    focus::stop(ui.ctx(), Region::Bar, response.id, rect);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    response.clicked()
 }
 
 /// A control of the panel, filled with `under` while the pointer is on it.
