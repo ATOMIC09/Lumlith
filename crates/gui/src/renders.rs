@@ -12,7 +12,7 @@ use project::{
 };
 
 use crate::dates::file_time_now;
-use crate::open_file::open_file;
+use crate::open_file::{Shown, open_file, show, what_to_show};
 use crate::queue_host::Host;
 use crate::queue_view::{Action, QueueView};
 
@@ -111,15 +111,14 @@ impl Renders {
                 self.view.forget(id);
             }
             Action::Open(id) => self.open(id, &rows),
+            Action::Reveal(id) => self.reveal(id, &rows),
         }
         ui.ctx().request_repaint();
     }
 
     /// Opens the picture of a finished render in the system's own program.
     fn open(&mut self, id: RenderId, rows: &[RenderRow]) {
-        let Some(RenderState::Done { png, .. }) =
-            rows.iter().find(|r| r.id == id).map(|r| &r.state)
-        else {
+        let Some(png) = finished(id, rows) else {
             return;
         };
         if self.scripted {
@@ -131,9 +130,43 @@ impl Renders {
         }
     }
 
+    /// Shows the file of a finished render in its folder, or the folder where it is gone.
+    fn reveal(&mut self, id: RenderId, rows: &[RenderRow]) {
+        let Some(png) = finished(id, rows) else {
+            return;
+        };
+        let shown = what_to_show(png);
+        let done = match &shown {
+            Shown::Gone(e) => Err(e.to_string()),
+            shown if self.scripted => {
+                use std::io::Write as _;
+                let _ = match shown {
+                    Shown::Folder(folder) => {
+                        writeln!(std::io::stdout(), "open {}", folder.display())
+                    }
+                    _ => writeln!(std::io::stdout(), "show {}", png.display()),
+                };
+                Ok(())
+            }
+            shown => show(shown).map_err(|e| e.to_string()),
+        };
+        if let Err(e) = done {
+            self.view
+                .failed(id, format!("The picture could not be opened. {e}"));
+        }
+    }
+
     /// The lines a script prints, one for each row.
     pub fn lines(&self) -> String {
         self.queue.rows().iter().map(line).collect()
+    }
+}
+
+/// The picture of the row `id`, if its render is finished.
+fn finished(id: RenderId, rows: &[RenderRow]) -> Option<&Path> {
+    match &rows.iter().find(|r| r.id == id)?.state {
+        RenderState::Done { png, .. } => Some(png),
+        _ => None,
     }
 }
 

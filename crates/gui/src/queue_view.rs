@@ -10,6 +10,7 @@ use eframe::egui::{
 };
 use project::{Picture, RenderId, RenderRow, RenderState};
 
+use crate::about;
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::{pixels, text, theme};
@@ -24,6 +25,8 @@ const BUTTON: f32 = 32.0;
 const BETWEEN: f32 = 10.0;
 /// Height of a row's progress bar.
 const BAR: f32 = 4.0;
+/// What the folder button of a finished row does.
+const FOLDER_HINT: &str = "Show in folder";
 
 /// What a click on a row asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +39,8 @@ pub enum Action {
     Remove(RenderId),
     /// Show the finished picture.
     Open(RenderId),
+    /// Show its file in its folder.
+    Reveal(RenderId),
 }
 
 /// The small icons on the buttons.
@@ -44,6 +49,7 @@ enum Icon {
     Up,
     Down,
     Cross,
+    Folder,
 }
 
 /// What a button shows.
@@ -64,6 +70,8 @@ pub struct QueueView {
     errors: HashMap<RenderId, String>,
     /// A button of the row in hand just got the focus.
     reveal: bool,
+    /// The folder button whose hint is to show.
+    hint: Option<Rect>,
 }
 
 /// The lines of a text no wider than `width`, at most `rows` of them, the rest cut with `…`.
@@ -148,6 +156,11 @@ impl QueueView {
             height += used.0 + BETWEEN;
         }
         ui.set_clip_rect(outer);
+        // After all rows, so that it lies over them.
+        if let Some(anchor) = self.hint.take() {
+            about::tip(ui.painter(), anchor, FOLDER_HINT);
+            drawn.push(FOLDER_HINT.to_string());
+        }
         let most = (height - BETWEEN - list.height()).max(0.0);
         let held = self.offset.clamp(0.0, most);
         if held != self.offset {
@@ -211,6 +224,7 @@ impl QueueView {
             }
             RenderState::Done { .. } => {
                 faces.push((Face::Icon(Icon::Cross), Action::Remove(id), "remove"));
+                faces.push((Face::Icon(Icon::Folder), Action::Reveal(id), "folder"));
                 faces.push((Face::Word("Open"), Action::Open(id), "open"));
                 // Does what "Open" does, so Tab passes it by.
                 let response = ui.interact(
@@ -240,6 +254,10 @@ impl QueueView {
             let response = button(ui, id, rect, list, face);
             focus::stop_within(ui.ctx(), Region::Side, id, rect, list.expand(6.0));
             self.reveal |= focus::arrived(ui.ctx(), id);
+            let folder = matches!(asks, Action::Reveal(_));
+            if folder && about::tip_wanted(ui.ctx(), &response) {
+                self.hint = Some(rect);
+            }
             if response.clicked() {
                 *action = Some(asks);
             }
@@ -384,6 +402,19 @@ fn draw_icon(painter: &Painter, at: Pos2, icon: Icon) {
         Icon::Cross => {
             line([3.0, 3.0], [13.0, 13.0]);
             line([13.0, 3.0], [3.0, 13.0]);
+        }
+        Icon::Folder => {
+            let outline = [
+                [1.0, 3.5],
+                [6.0, 3.5],
+                [8.0, 5.5],
+                [15.0, 5.5],
+                [15.0, 13.0],
+                [1.0, 13.0],
+            ];
+            for (i, &from) in outline.iter().enumerate() {
+                line(from, outline[(i + 1) % outline.len()]);
+            }
         }
     }
 }

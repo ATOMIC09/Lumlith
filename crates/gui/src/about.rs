@@ -694,12 +694,12 @@ fn control(ui: &mut egui::Ui, rect: Rect, what: &str, under: Color32) -> egui::R
 }
 
 /// Whether a control's hint is to show: under the pointer and with the keyboard's focus.
-fn tip_wanted(ctx: &egui::Context, response: &egui::Response) -> bool {
+pub(crate) fn tip_wanted(ctx: &egui::Context, response: &egui::Response) -> bool {
     response.hovered() || (response.has_focus() && focus::by_keys(ctx))
 }
 
 /// A hint under `anchor`, ending where it ends.
-fn tip(painter: &Painter, anchor: Rect, says: &str) {
+pub(crate) fn tip(painter: &Painter, anchor: Rect, says: &str) {
     let ppp = painter.ctx().pixels_per_point();
     let galley = painter.layout_no_wrap(says.to_string(), regular(13.0), theme::TEXT);
     let size = galley.size() + vec2(20.0, 12.0);
