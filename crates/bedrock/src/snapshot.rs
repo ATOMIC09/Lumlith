@@ -2,7 +2,9 @@
 //!
 //! A copy lives as long as its [`Hold`]; then its folder and its lock file are deleted. A program
 //! that ends without dropping its holds deletes their copies with [`delete_held_before_exit`].
-//! Copies that a crash or a hard exit left behind are deleted when the next copy is made.
+//! Copies that a crash or a hard exit left behind are deleted when the next copy is made. A lock
+//! file that stands alone goes only from the program's own folder ([`default_snapshot_dir`]):
+//! in a folder the user names, it may be another program's.
 //!
 //! Who may delete: only the one who has locked `<copy>.lock`. On Windows a lock file is opened so
 //! that nobody can delete it while anyone else has it open; elsewhere whoever has locked one looks
@@ -327,8 +329,10 @@ fn release(root: &Path, copy: &str, lock: File) {
 }
 
 /// Deletes the copies in `root` that nobody holds: what a crash or a hard exit left behind.
-/// Only folders with their lock file beside them are looked at, and lock files. Best effort.
-fn sweep(root: &Path) {
+/// Only folders with their lock file beside them are looked at. When `root` is the program's own
+/// folder `own`, its lock files that stand alone are deleted too. `root` is resolved. Best effort.
+fn sweep(root: &Path, own: Option<&Path>) {
+    let own = own.and_then(|o| resolve(o).ok()).is_some_and(|o| o == root);
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
@@ -347,12 +351,16 @@ fn sweep(root: &Path) {
         if !entry.metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
             continue;
         }
+        let folders = [root.join(copy), root.join(format!("{copy}.tmp"))];
+        // In another folder a lock file without a copy is not touched, not even locked.
+        if !own && !folders.iter().any(|f| is_there(f)) {
+            continue;
+        }
         let Ok(Some(held)) = lock(&entry.path(), false) else {
             continue;
         };
-        remove_copy(&root.join(copy));
-        remove_copy(&root.join(format!("{copy}.tmp")));
-        // Also deletes a lock file that stands alone. A run about to make this copy creates no
+        folders.iter().for_each(|f| remove_copy(f));
+        // Also deletes a lock file that stands alone, in the own folder. A run about to make this copy creates no
         // folder before it has the lock: either it has it, and we do not get here, or it finds
         // the lock held and takes the next name, or the file stays or is made anew, see
         // `release`.
@@ -589,7 +597,8 @@ fn snapshot_with(
         lock: held,
     });
     let hold = Hold { going };
-    in_background(move || sweep(&root_real));
+    let own = default_snapshot_dir();
+    in_background(move || sweep(&root_real, own.as_deref()));
     Ok((dest, hold))
 }
 
@@ -1030,7 +1039,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_lock_file_goes_unless_held() {
+    fn a_lone_lock_file_goes_only_from_the_own_folder() {
         let tmp = Temp::new("snap-lone");
         let world = tmp.0.join("worlds").join("abc");
         fake_world(&world);
@@ -1039,14 +1048,20 @@ mod tests {
         fs::write(root.join("lone.lock"), b"").unwrap();
         fs::write(root.join("theirs.lock"), b"theirs").unwrap();
         let held = lock(&root.join("held.lock"), true).unwrap().unwrap();
+        let all = ["held.lock", "lone.lock", "theirs.lock"];
+        // A folder of the user's is not the own one: its copies are swept, no lone file is.
         let (_, hold) = snapshot_held(&world, &root).unwrap();
+        drop(hold);
         finish_removals();
-        assert_eq!(
-            names(&root),
-            ["abc", "abc.lock", "held.lock", "theirs.lock"]
-        );
-        drop((hold, held));
-        finish_removals();
+        assert_eq!(names(&root), all);
+        let real = root.canonicalize().unwrap();
+        sweep(&real, None);
+        sweep(&real, Some(&tmp.0.join("own")));
+        assert_eq!(names(&root), all);
+        // As the own folder, named in another way than the resolved one.
+        sweep(&real, Some(&tmp.0.join("worlds").join("..").join("snaps")));
+        assert_eq!(names(&root), ["held.lock", "theirs.lock"]);
+        drop(held);
     }
 
     #[test]
