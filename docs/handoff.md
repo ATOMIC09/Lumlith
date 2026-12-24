@@ -124,27 +124,19 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**State (2026-12-24, evening).** `main` holds everything tested for v1.0.0 so far, last the new name (268) and the deletion of world copies (271; 1,149 tests). The new parts of the window and the setup program (272 to 281) are being built on branches that are not in `main` yet. The user approved all of it, so no further go is needed for X1 to X5; they want to be shown a design before anything else new is built. **They asked for one build and one test at the end, and a list to try in 2 minutes.**
+**State (2026-12-24, night): version 1.0.0 is finished and tagged `v1.0.0`; the user publishes it.** All parts of 272 to 282 are in `main`, tried and accepted by the user in `out/review`. The repository on GitHub is renamed to `Lumlith` and private until the release; the local remote is set. The folder on the user's computer keeps its old name, as the worktrees depend on it.
 
-| Part | Branch, worktree | State |
-| --- | --- | --- |
-| X1 "Save to", "Save scene file too", settings file | `open-scene` `6972b52`, `m6t11-gui` | done, code and pictures reviewed, full suite not run yet |
-| X2 top bar, panel, "Free up" | `open-scene` `1c9bef7`, on top of X1 | done, code (also the deleting) and pictures reviewed, full suite not run yet |
-| X3 "Open scene" | `open-scene` `fb7c778`, `m6t11-gui` | done, code and pictures reviewed; window and command line give byte-identical pictures of three scenes (by id, by path, big town at night); 240 tests of `gui`, 120 of `project`, 25 of `cli`; full suite not run yet |
-| X4 setup program | `open-scene` `7b63607` | done with Inno Setup (276, 280), reviewed. The tool is in `out/tools/inno-7.1.1`, `LUMLITH_INNO` names it |
-| X5 look for updates, small fixes | `open-scene` `1095c13` to `2812cc0` | done and reviewed (279), tried for real with another repository |
-| X6 "Screenshot", "Save as", "Show in folder" | `open-scene`, `m6t11-gui` | the user's remarks after the first trial (281), drawing approved; done, code and pictures reviewed; `gui` 258, `project` 120, `cli` 25 tests; the new build lies in `out/review` for the user |
+The final test on the state that is released (283): 1,213 tests, 0 failed, 9 ignored; clippy, fmt, licences; `map-check` and `iso-check` on both towns as before; all nine manifests; the graphics tests over and over for 8 minutes.
+
+The release files are in `out/release/1.0.0` (main folder), the text with the checksums in `out/release/release-notes.md`. They are built from the tagged commit with `LUMLITH_INNO=<out/tools/inno-7.1.1> LUMLITH_SOURCE=<https address> cargo run -p xtask -- release`. A new build has other checksums: do not build into that folder again before the release is out.
 
 Order from here:
-1. All parts are joined on `open-scene`, on top of `main`; there 1,209 tests passed, clippy, fmt, licences and manifests too (before X6). The user tries builds in `out/review` (main folder).
-2. Wait for the user's word on the build in `out/review`; what they want changed is drawn first.
-3. Docs: `design.md` (first screen, panel, 3D rows, keyboard), `README.md` (setup, opening scenes, "Save to", one sentence on the update check; keep the user's text), `out/release/release-notes.md` (three files, checksums), `THIRD-PARTY-LICENCES.txt` anew (`rfd` and what X5 adds).
-4. Everything once: `bash out/check/pool.sh 5`, clippy, fmt, `cargo deny check`, `map-check` and `iso-check` on both towns, manifests, the graphics tests repeatedly (`out/crash/loop6.sh 480`; `loop5.sh` still sets the old variable names, so its tests skip), every picture; `main` with `--ff-only`; the main folder's build (the user's window must be closed); `LUMLITH_INNO=... LUMLITH_SOURCE=<https address with the new name> cargo run -p xtask -- release`; each file tried alone; the setup only under its test name, or in the Windows Sandbox if the user allows it.
-5. The user tries for 2 minutes: turn buttons, W A S D, the panel, "Free up", "Save to" with the real folder window (never opened by a script; also close the program while it is open), "Open scene" and dropping one, the setup.
-6. The user, who does all of it: rename the repository on GitHub to `Lumlith` (then `git remote set-url origin`), `git push origin main` (only `main`), make it public, have the three files checked by VirusTotal, draft the release `v1.0.0` with title `Lumlith 1.0.0`, the text of `out/release/release-notes.md` and the three files, publish; then look at the page without being signed in: pictures, download, licence links, and whether the panel says "up to date".
-7. After the release, by [release.md](release.md) (agreed with the user): first the automated build on GitHub, started by a tag, which makes a draft release; then the application for free signing (275), then self-update and the row "What's new" for 1.1.0 (274). Later: one bar with the title bar, other systems.
+1. The user, who does all of it: have the three files checked by VirusTotal first, as the tag can still move before it is pushed; `git push origin main v1.0.0`; make the repository public; draft the release from the tag `v1.0.0`, title `Lumlith 1.0.0`, with that text and the three files; publish; then look at the page without being signed in (pictures, downloads, licence links) and start the program: the panel says "up to date".
+2. If something has to change before that: fix, test, new files, and the tag moves to the new commit, as long as it is not pushed.
+3. After the release, by [release.md](release.md) (agreed with the user): first the automated build on GitHub, started by a tag, which makes a draft release; then the application for free signing (275), then self-update and the row "What's new" for 1.1.0 (274). Later: one bar with the title bar, other systems. New parts of the window are shown as a drawing before they are built.
+4. Tidying up, with the user's yes: the worktrees and branches of 1.0.0, `out/review`, the old folders `ChunkRay` in the local app data and the documents (the user's own).
 
-Lessons of this day: a coder's shell can fall back to another worktree, so prompts ask for `git rev-parse --show-toplevel` first; no `rm` with a variable in the path, use new folders; scripts never open a system window (`pick`).
+Lessons of this day: a coder's shell can fall back to another worktree, so prompts ask for `git rev-parse --show-toplevel` first; no `rm` with a variable in the path, use new folders; scripts never open a system window (`pick`); two coders on one worktree's index would mix their commits, so the main session commits docs there only while none works; test scripts with old variable names skip without a word.
 
 Not tested, told to the user: another computer, AMD cards, a computer without Vulkan (only imitated), other systems than Windows, long use by hand; the freeze of 223 is not explained.
 
