@@ -111,7 +111,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Time of day strip and clock | Sets sun, shadows and lamps |
 | "Shading" | Off shows the plain colours with a fixed shade per side |
 | "Path tracing", off at the start | The light of a finished render; costs time and power, so only on request. One switch for this tab and 3D |
-| Turn left, the direction one looks to ("North-west"), turn right | Shows what stands behind; the word says how the picture lies against the map. The view swings round in 0.3 s, so that the eye can follow where each thing went |
+| Turn left, the direction one looks to ("North-west"), turn right | Shows what stands behind; the word says how the picture lies against the map. The picture spins the way the arrow points. The view swings round in 0.3 s, so that the eye can follow where each thing went |
 | Height scale with "Hide above" | Opens roofs; its value is the map's |
 | "This part is too dense for this zoom. Zoom in." | Says why a part stays empty |
 
