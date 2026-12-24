@@ -1,6 +1,6 @@
 # Block entities and armor stands in a Bedrock world
 
-What the database holds beyond blocks and biomes, as far as ChunkRay reads it. Checked on test
+What the database holds beyond blocks and biomes, as far as Lumlith reads it. Checked on test
 worlds and on one large played world, all written by a recent game version. All names, texts and
 numbers in the examples are made up. See [bedrock-database.md](bedrock-database.md) for keys,
 records and NBT, and `crates/bedrock/src/entities.rs` for the reader.
@@ -15,7 +15,7 @@ records and NBT, and `crates/bedrock/src/entities.rs` for the reader.
 | Entities of older worlds | chunk key, tag 50 | NBT compounds (unproven: none of the checked worlds has this record) |
 
 In the large world a few ids are listed by a chunk without an entity record (counted as missing),
-and several hundred entity records are listed by no chunk. ChunkRay reads only listed ones. That
+and several hundred entity records are listed by no chunk. Lumlith reads only listed ones. That
 the game ignores the others is unproven.
 
 ## Block entities
@@ -41,7 +41,7 @@ nothing to store.
 - `SignTextColor` is ARGB as a signed Int.
 - `IgnoreLighting` 1 means glowing text (glow ink).
 - Older worlds are said to keep `Text`, `SignTextColor` and `IgnoreLighting` at the top level,
-  with one side only. ChunkRay reads that form; **unproven**, no checked world has it.
+  with one side only. Lumlith reads that form; **unproven**, no checked world has it.
 
 Colours seen on signs dyed in the order of the colour list (without a dye: black):
 
@@ -97,7 +97,7 @@ beds placed in the order of the colour list. Both halves of a bed have a record.
   south under a ceiling (checked against the game on frames placed by a player facing north;
   whether another facing turns floor and ceiling frames is **unproven**).
 - A frame with a map has `item_frame_map_bit` in its block state. Such a map was seen with 135
-  stored in every frame of a wall of maps, so ChunkRay does not turn maps (**unproven** what the
+  stored in every frame of a wall of maps, so Lumlith does not turn maps (**unproven** what the
   game does with the number).
 
 ### `Shelf`
@@ -210,7 +210,7 @@ All of it comes from the game's packs at runtime (the latest pack that has a fil
   whatever the case of the letters.
 - A pose turns a bone by `"-this + n"`, which puts `n` in place of the geometry's own turn.
 - Leather pictures mark the dyed texels with alpha 255; other visible texels have alpha 1 and keep
-  their colour. Without `customColor` ChunkRay dyes brown (`A06540`); that colour and the reading
+  their colour. Without `customColor` Lumlith dyes brown (`A06540`); that colour and the reading
   of alpha 1 as solid are **unproven** against the game.
 - A pumpkin on the head is its block at 10/16 size around the middle of the head (size
   **unproven**).

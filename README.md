@@ -1,4 +1,4 @@
-# ChunkRay
+# Lumlith
 
 A renderer for Minecraft Bedrock worlds, written in Rust. It draws a world as a map, as an isometric view and as path-traced 3D images.
 
@@ -33,7 +33,7 @@ Textures and models are loaded from the installed game. None are included here.
 
 ## Usage
 
-Download `chunkray-app.exe` from [Releases](../../releases) and start it. Worlds of the installed game are listed at the start. Other world folders can be dropped into the window. A world must be closed in Minecraft before it is opened.
+Download the `lumlith-app` file from [Releases](../../releases) and start it. Worlds of the installed game are listed at the start. Other world folders can be dropped into the window. A world must be closed in Minecraft before it is opened.
 
 To render an image, draw a box on the map, open **3D**, place the camera and press **Render**.
 
@@ -48,12 +48,12 @@ To render an image, draw a box on the map, open **3D**, place the camera and pre
 ### Command line
 
 ```
-chunkray worlds
-chunkray map <world> --blocks-per-pixel 1 --out map.png
-chunkray render --scene scene.json --gpu --out render.png
+lumlith worlds
+lumlith map <world> --blocks-per-pixel 1 --out map.png
+lumlith render --scene scene.json --gpu --out render.png
 ```
 
-The window writes scene files with **Save scene**. `chunkray --help` lists all commands.
+The window writes scene files with **Save scene**. `lumlith --help` lists all commands.
 
 ## Build
 
@@ -63,7 +63,7 @@ Needs a current stable [Rust](https://rustup.rs).
 cargo build --release
 ```
 
-This builds `chunkray-app` (window) and `chunkray` (command line) in `target/release`. The structure of the code is described in [docs/architecture.md](docs/architecture.md).
+This builds `lumlith-app` (window) and `lumlith` (command line) in `target/release`. The structure of the code is described in [docs/architecture.md](docs/architecture.md).
 
 ## Licence
 

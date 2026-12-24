@@ -46,7 +46,7 @@ Which world holds what (census, overworld): 4-chunks has flowing water at depths
 
 ### What 4-chunks still lacks for 0 magenta
 
-`chunkray blocks` on 4-chunks: 61 fallback states, 601 blocks (0.15% of non-air), all visible in views a to d: pistons and sticky pistons with their arms (all six facings), observers, dispensers, hoppers, repeaters and comparators (lit and unlit), beds and the cherry standing sign. test-world: one chest and one standing sign. These shapes come first in M3, before any comparison that counts magenta pixels.
+`lumlith blocks` on 4-chunks: 61 fallback states, 601 blocks (0.15% of non-air), all visible in views a to d: pistons and sticky pistons with their arms (all six facings), observers, dispensers, hoppers, repeaters and comparators (lit and unlit), beds and the cherry standing sign. test-world: one chest and one standing sign. These shapes come first in M3, before any comparison that counts magenta pixels.
 
 ## Open M2 checks as M3 acceptance checks
 
@@ -100,6 +100,6 @@ Shapes are compared by eye; colours by the patch number; magenta, determinism an
 
 ## Open questions
 
-1. The numeric biome id table: deferred to M4 (decision 51). Choices then: the community wiki's table, or ids found in-game with `/locate biome` and read back by ChunkRay.
+1. The numeric biome id table: deferred to M4 (decision 51). Choices then: the community wiki's table, or ids found in-game with `/locate biome` and read back by Lumlith.
 2. Extra screenshots would make the weak checks strong: the door row, the curved rails and a wall torch close up, with the camera in the file name as for 4-chunks. Optional.
 3. Sign text and the minecart, cow and sheep in views a to d are not drawn in M3; their areas are left out of comparisons.

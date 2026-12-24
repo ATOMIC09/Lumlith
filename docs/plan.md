@@ -19,7 +19,7 @@ A native Rust tool that renders Minecraft worlds three ways: a path-traced 3D im
 
 | # | Milestone | Proof |
 | --- | --- | --- |
-| M0 | Workspace, licence checks, synthetic world, command-line stub | `chunkray info synthetic:demo` |
+| M0 | Workspace, licence checks, synthetic world, command-line stub | `lumlith info synthetic:demo` |
 | M1 | Fast Bedrock reading: own read-only database reader, chunk decoding (both block layers), snapshot copy, census | big-town census equals 1.70 billion non-air blocks and 3,629 states over all dimensions; whole overworld in under 60 s |
 | M2 | Blocks and materials from the installed game: pack stack, textures, own shape rules per family, atlas | big-town coverage report: fallback states listed, 0 missing textures |
 | M3 | CPU reference tracer: voxel bricks for a box, albedo mode, then sun and sky, tone mapping and exposure, 16-bit PNG and EXR, emitters, water and glass | Test-world renders beside the user's game screenshots; 0 magenta pixels |
@@ -44,7 +44,7 @@ Each task is one coder task (template in `method.md`), reviewed before the next.
      - a deterministic synthetic world `synthetic:demo` for tests.
    - Acceptance: `cargo test -p world`, `cargo deny check`.
 2. **M0 T2 `cli`.**
-   - The `chunkray` binary with `info <world>`.
+   - The `lumlith` binary with `info <world>`.
    - Prints dimensions, chunk count and bounds for `synthetic:demo`.
    - Errors exit with code 1.
 
@@ -67,24 +67,24 @@ Research: [research/bedrock-database.md](research/bedrock-database.md) and [rese
    - Acceptance: records, deletions, distinct and alive keys equal the table in `bedrock-database.md` for big-town, 4-chunks and test-blocks.
 4. **M1 T4 key layout and chunk listing.**
    - Parse chunk keys with the guards in the research; a chunk index (dimension, x, z) to its record locations.
-   - `BedrockWorld` implements `WorldSource` (list chunks, bounds); `chunkray info <folder>` works on a Bedrock world.
+   - `BedrockWorld` implements `WorldSource` (list chunks, bounds); `lumlith info <folder>` works on a Bedrock world.
    - Acceptance: big-town per dimension: chunks with any key 49,011 / 3,693 / 2,444, chunks with sub-chunks 48,190 / 3,570 / 1,878, sub-chunk records 460,825 / 26,543 / 7,254.
 5. **M1 T5 sub-chunk decoding.**
    - Versions 1, 8 and 9; both layers; every `bits` value; palette through T1; Bedrock cell order converted to ours (decision 22); `read_chunk` returns sections.
    - Acceptance: unit tests on hand-made sections (each `bits` value, one and two layers); every sub-chunk of 4-chunks, test-blocks and big-town decodes with 0 errors; bedrock only in y -64 to -60 of a big-town bottom section.
 6. **M1 T6 snapshot copy and world discovery.**
-   - `chunkray worlds` lists the game's worlds (folder, name from `levelname.txt`), with the worlds folder found from the OS or given by `--worlds-dir`.
+   - `lumlith worlds` lists the game's worlds (folder, name from `levelname.txt`), with the worlds folder found from the OS or given by `--worlds-dir`.
    - A world inside the game's worlds folder is first copied (`level.dat`, `levelname.txt`, `db/`) to a snapshot folder (`--snapshot-dir`, default the OS cache folder) and only the copy is read; other folders are taken as copies already and read in place. A failed copy (game running, file locked) stops with a message.
-   - Acceptance: tests on a temporary fake worlds folder; `chunkray worlds` on this machine lists names only (no paths printed in the report).
+   - Acceptance: tests on a temporary fake worlds folder; `lumlith worlds` on this machine lists names only (no paths printed in the report).
 7. **M1 T7 census.**
-   - `chunkray census <world> [--dim]`: parallel scan of every sub-chunk; prints chunks, sub-chunks, non-air blocks per layer, distinct states, bad records skipped, time and chunks per second; writes a state count table to `out/`. A second run gives the same table bytes.
+   - `lumlith census <world> [--dim]`: parallel scan of every sub-chunk; prints chunks, sub-chunks, non-air blocks per layer, distinct states, bad records skipped, time and chunks per second; writes a state count table to `out/`. A second run gives the same table bytes.
    - Acceptance: big-town all dimensions 1.70 billion non-air blocks and 3,629 states; overworld in under 60 s; manifest unchanged.
 
 The M1 proof is the census output for big-town.
 
 ## M2 tasks (proposed 2026-12-07, after the research)
 
-Research: [research/bedrock-packs.md](research/bedrock-packs.md) (pack stack, archives, block to texture data) and [research/block-families.md](research/block-families.md) (families ranked by use in big-town). Pack reading goes in `bedrock::packs`; edition-neutral models, materials, families, registry and atlas go in a new crate `blocks` (it depends on `world` only; `bedrock` fills its texture tables). The packs folder comes from `--packs-dir`, else the default store install path; tests that need the game read `CHUNKRAY_PACKS` and skip when it is unset. Game files are only read, never copied into the repository; images made from them go to `out/`. Every task that reads a world ends with the manifest check.
+Research: [research/bedrock-packs.md](research/bedrock-packs.md) (pack stack, archives, block to texture data) and [research/block-families.md](research/block-families.md) (families ranked by use in big-town). Pack reading goes in `bedrock::packs`; edition-neutral models, materials, families, registry and atlas go in a new crate `blocks` (it depends on `world` only; `bedrock` fills its texture tables). The packs folder comes from `--packs-dir`, else the default store install path; tests that need the game read `LUMLITH_PACKS` and skip when it is unset. Game files are only read, never copied into the repository; images made from them go to `out/`. Every task that reads a world ends with the manifest check.
 
 Families are grouped by geometry so that each task stays small; inside the plan they follow the ranking. States no family handles yet use a fallback model and are listed by the coverage report, so every task shows the fallback count going down.
 
@@ -92,17 +92,17 @@ Families are grouped by geometry so that each task stays small; inside the plan 
    - Find the packs folder; stack `vanilla`, then `vanilla_<version>` in numeric version order (others ignored).
    - Strict `.brarchive` reader (magic, version 1, 256-byte entries, bounds); loose files too. File index by path without extension, later pack wins.
    - JSON with `//` and `/* */` comments, trailing commas and a byte order mark. Merge `blocks.json` per field, `terrain_texture.json` per key, flipbooks per `atlas_tile`.
-   - `chunkray packs [--packs-dir]` prints the counts.
+   - `lumlith packs [--packs-dir]` prints the counts.
    - New dependencies: `serde`, `serde_json` (MIT OR Apache-2.0).
    - Acceptance: unit tests on hand-made archives and JSON; installed game: 57 packs, 1,352 `blocks.json` entries, 1,367 terrain keys, 64 flipbooks, 2,592 block images (1,243 PNG, 1,349 TGA; 134 in subfolders), 1,293 texture sets, 0 archive errors; `orange_terracotta` keeps its textures after the merge.
 2. **M2 T2 images.**
    - Decode PNG and TGA (all kinds in the research) to RGBA8, top row first (TGA origin bit honoured); frame 0 of flipbook strips.
    - New dependency: `image` with only the `png` and `tga` features (MIT OR Apache-2.0; its dependencies checked by `cargo deny`).
-   - Acceptance: all 2,592 block images decode with 0 errors (2,368 of 16 x 16, 42 larger squares, 174 strips, 8 other; corrected in the review); `grass_side_snowed` from `vanilla` (PNG) and `vanilla_1.21.90` (TGA) are equal pixel for pixel; `chunkray packs --dump <texture>` writes a PNG to `out/`.
+   - Acceptance: all 2,592 block images decode with 0 errors (2,368 of 16 x 16, 42 larger squares, 174 strips, 8 other; corrected in the review); `grass_side_snowed` from `vanilla` (PNG) and `vanilla_1.21.90` (TGA) are equal pixel for pixel; `lumlith packs --dump <texture>` writes a PNG to `out/`.
 3. **M2 T3 block textures.**
    - In `blocks`: edition-neutral face texture tables (per face a list of variants: image, overlay or tint colour; `isotropic`).
    - In `bedrock`: name to `blocks.json` key (exact, then `camelCase`, then a small alias table), faces (one, up/down/side, six), terrain key to images.
-   - `chunkray blocks <world> [--packs-dir]` starts here: census scan, then texture coverage per name.
+   - `lumlith blocks <world> [--packs-dir]` starts here: census scan, then texture coverage per name.
    - Acceptance on big-town: 778 non-air names: 769 exact, 4 `camelCase`, 2 aliases, 3 unknown (old stone slab names, 11 states, 149 blocks); 0 missing terrain keys, 0 missing images; faces one 584, three 118, six 73.
 4. **M2 T4 models, materials, registry, cubes.**
    - Model: boxes and quads with per-face texture, UV, tint kind and cull face. Material per part: opacity (opaque, cut-out, blend) set by the family, with texture alpha read as coverage only for cut-out and blend (alpha is a tint mask on grass faces, see the research), emission (0 until M3), medium (none, water, lava).
@@ -111,7 +111,7 @@ Families are grouped by geometry so that each task stays small; inside the plan 
    - Coverage report `out/blocks-<world>.tsv`: per state its family or "fallback", blocks.
    - Acceptance on big-town: cube and leaves cover at least 1,636 million blocks (96.1%); fallback states listed with counts; second run gives the same bytes.
 5. **M2 T5 model sheet.**
-   - `chunkray models <world> [--family <f>]`: one tile per state, most used first, drawn by a small CPU rasteriser (fixed three-quarter view, nearest texel, fixed shade per face direction) into `out/models-<family>.png`.
+   - `lumlith models <world> [--family <f>]`: one tile per state, most used first, drawn by a small CPU rasteriser (fixed three-quarter view, nearest texel, fixed shade per face direction) into `out/models-<family>.png`.
    - Only for checking shapes against the user's screenshots until the M3 tracer exists; not a renderer.
    - Acceptance: sheet for cube and leaves; the user looks at it beside screenshots.
 6. **M2 T6 liquids and low boxes.**
@@ -148,11 +148,11 @@ Research: [research/m3-tracer.md](research/m3-tracer.md) (trial facts, the six n
 
 1. **M3 T1 scene bricks.**
    - Crate `scene`: render box, parallel chunk read, one model id per cell from a context function supplied by the caller, 8 x 8 x 8 bricks (top grid of `u32`, uniform bricks, pool of `u16` ids), emitter list placeholder, checksum.
-   - `chunkray scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe x,y,z]` prints chunks read, non-air cells, bricks (total, empty, uniform, stored), models, bytes, time, checksum; `--probe` prints the states and model of one cell.
+   - `lumlith scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe x,y,z]` prints chunks read, non-air cells, bricks (total, empty, uniform, stored), models, bytes, time, checksum; `--probe` prints the states and model of one cell.
    - Acceptance: whole 4-chunks (x -128..239, y -64..-16, z -128..351): non-air cells 394,024 (census, layer 0) plus cells with only layer 1; probes of three known blocks; same checksum twice; build under 1 s; big-town 512 x 512 box around spawn: time and bytes per chunk printed (the trial's 75 KB per chunk is the mark to beat).
 2. **M3 T2 camera and albedo render.**
    - Crate `trace`: camera (game convention, vertical FOV), brick and cell walk, part intersection, atlas texel lookup, cut-out, placeholder tint constants; `--mode albedo`; 8-bit sRGB PNG.
-   - `chunkray render <world> --box ... --camera x y z --yaw --pitch --fov --size WxH --mode albedo [--threads n] [--out file]`.
+   - `lumlith render <world> --box ... --camera x y z --yaw --pitch --fov --size WxH --mode albedo [--threads n] [--out file]`.
    - Acceptance: views a to f render; magenta count equals the fallback pixels (non-zero until T3 to T5); same bytes twice and with 1 and 20 threads; the FOV question settled on view b (landmark pixel positions for vertical and horizontal FOV 90, the closer one logged); images beside the screenshots.
 3. **M3 T3 redstone cubes.**
    - Pistons and sticky pistons (base, extended base, arm heads `piston_arm_collision` with the trial's facing table, checked), observer, dispenser and dropper, crafter, hopper.
@@ -164,7 +164,7 @@ Research: [research/m3-tracer.md](research/m3-tracer.md) (trial facts, the six n
    - Beds and standing, wall and hanging signs from the game's entity textures (own box and UV layout; no sign text in M3); chest if not done.
    - Acceptance: 4-chunks and test-world fallback 0 states; views a to f 0 magenta pixels in albedo.
 6. **M3 T6 biome data.**
-   - Decode `Data3D` (checked on the test data first) into numeric ids per cell; no names (the id table is deferred to M4, decision 51). Climate and map tints from the behaviour pack, colour maps and `biomes_client.json`, looked up by biome name. `chunkray biomes <world>` prints the numeric ids and cell counts.
+   - Decode `Data3D` (checked on the test data first) into numeric ids per cell; no names (the id table is deferred to M4, decision 51). Climate and map tints from the behaviour pack, colour maps and `biomes_client.json`, looked up by biome name. `lumlith biomes <world>` prints the numeric ids and cell counts.
    - Acceptance: 4-chunks, test-world and test-blocks hold one id each; big-town ids and counts printed; same table bytes twice.
 7. **M3 T7 biome tint in the scene.**
    - One biome for the whole render: `--biome <name>` (default `plains`); its grass, foliage, dry foliage and water colours from T6's game data, used by albedo; lily pad and fixed tints stay constants.
@@ -196,22 +196,22 @@ The M3 proof: views a to f (and the pool) rendered in path mode beside the scree
 Research: [research/m4-map.md](research/m4-map.md). The map is what a straight-down ray of the reference tracer sees: cells resolved with the scene's `CellRules`, top-down icons traced by `trace`, checked column by column against an orthographic albedo render. New crate `map` (edition-neutral). Every task that reads a world ends with the manifest check; every map run prints time, sizes and a checksum, and a second run gives the same bytes. Comparison images are made by the main session in `out/`.
 
 1. **M4 T1 orthographic camera.**
-   - `trace`: parallel rays, `chunkray render ... --ortho <blocks across the image height>` (yaw and pitch as now; pitch 90 is straight down).
+   - `trace`: parallel rays, `lumlith render ... --ortho <blocks across the image height>` (yaw and pitch as now; pitch 90 is straight down).
    - Acceptance: perspective renders byte-identical to HEAD; 4-chunks seen from straight above at 16 pixels per block, albedo and path, same bytes for 1 and 20 threads; a block edge falls exactly on a pixel edge (number printed for a known block).
 2. **M4 T2 top-down icons.**
-   - `trace`: one cell's model traced from straight above, 16 x 16 texel-centre rays: linear colour, coverage, tint kind per texel; mips to 1 pixel. `chunkray icons <world> --box ...` writes a sheet of every model in the box.
+   - `trace`: one cell's model traced from straight above, 16 x 16 texel-centre rays: linear colour, coverage, tint kind per texel; mips to 1 pixel. `lumlith icons <world> --box ...` writes a sheet of every model in the box.
    - Acceptance: a one-cell scene rendered by T1 at 16 pixels per block equals the icon (tint applied) for every model of 4-chunks (count of models equal, 0 differ); sheet looks right (stairs, slabs, fences, rails, water slopes); same bytes twice.
 3. **M4 T3 column scan.**
-   - Crate `map`: per chunk, top-down layers (cell key, y; same-medium skip; stop at the first full-cover icon or after 4), biome id at the top layer. `chunkray columns <world> [--dim] [--region rx rz]`.
+   - Crate `map`: per chunk, top-down layers (cell key, y; same-medium skip; stop at the first full-cover icon or after 4), biome id at the top layer. `lumlith columns <world> [--dim] [--region rx rz]`.
    - Acceptance: probes of known columns in 4-chunks (pool, glass tower, a fence); layer-count table; big-town whole overworld time on 20 threads (goal under 30 s) and same checksum twice.
 4. **M4 T4 region cache and flat map.**
-   - Region file per 32 x 32 chunks (format version, world stamp, palette of cell keys, `flate2`); `chunkray map <world> [--dim] [--area] --ppb 1 --out` draws each column's composited mean colour (mip level 1 x 1, plains tint).
+   - Region file per 32 x 32 chunks (format version, world stamp, palette of cell keys, `flate2`); `lumlith map <world> [--dim] [--area] --ppb 1 --out` draws each column's composited mean colour (mip level 1 x 1, plains tint).
    - Acceptance: big-town whole overworld image; scan time, cache bytes per chunk (trial mark 492), time from the cache; same cache bytes twice; a changed format version rebuilds.
 5. **M4 T5 textured map.**
    - Icons drawn at 1, 2, 4, 8 and 16 pixels per block by mip level; zoom below 1 averages columns.
    - Acceptance: 4-chunks at 16 pixels per block beside the T1 orthographic albedo render (should look the same); big-town spawn area at 4; time per million columns.
 6. **M4 T6 map-check.**
-   - `chunkray map-check <world> --area ...`: the same area as an orthographic albedo render at 16 pixels per block and as the map, compared per column (mean difference per column; off above a threshold); worst columns listed with block names.
+   - `lumlith map-check <world> --area ...`: the same area as an orthographic albedo render at 16 pixels per block and as the map, compared per column (mean difference per column; off above a threshold); worst columns listed with block names.
    - Acceptance: 4-chunks 0 columns off (or every one explained); big-town spawn 512 x 512 count printed; the main session looks at the worst columns.
 7. **M4 T7 shading.**
    - Solid and floor heights per column; slope and stepped shadow with the user-accepted trial values; optional water darkened by depth; `--shade`, sun angles.
@@ -233,10 +233,10 @@ Research: [research/m5-gpu.md](research/m5-gpu.md). New crate `gpu` (`wgpu` 31, 
 
 1. **M5 T1 crate `gpu` and `gpu-info`.**
    - Adapter rule (high performance, discrete before integrated, no software adapter; `--adapter <text>`), device with default limits; a compute smoke shader that fills an image.
-   - Acceptance: `chunkray gpu-info` names the RTX 3070 and its backend and prints the limits; the smoke image's checksum equals the CPU-computed one; `cargo deny check` passes, new licences logged.
+   - Acceptance: `lumlith gpu-info` names the RTX 3070 and its backend and prints the limits; the smoke image's checksum equals the CPU-computed one; `cargo deny check` passes, new licences logged.
 2. **M5 T2 tables as words (CPU only).**
    - `trace::pack`: compiled models, parts, faces, the scene's top grid and pool pages (at most 128 MiB each, at most 4), column tints, emitters and the aim index as `u32` words; unpack for tests.
-   - Acceptance: every model of 4-chunks and of the big-town 1024 box unpacks equal; `chunkray scene ... --words` prints the bytes per buffer: the 1024 box fits the default limits; renders unchanged.
+   - Acceptance: every model of 4-chunks and of the big-town 1024 box unpacks equal; `lumlith scene ... --words` prints the bytes per buffer: the 1024 box fits the default limits; renders unchanged.
 3. **M5 T3a GPU albedo: walk, boxes and quads.**
    - Scene and table upload, pinhole and orthographic cameras, the brick and cell walk, box and quad parts, cut-out alpha; `render --gpu` and `--compare` (pixels off by more than 2, diff image).
    - Acceptance: 4-chunks views a to e and an orthographic top view: pixels off only where the CPU ray meets water, glass or a liquid (counts printed); same bytes twice.
@@ -291,15 +291,15 @@ Research: [research/m6-app.md](research/m6-app.md). New crates `project` (shared
 8. **M6 T6 path session. Done (decision 137).** `gpu::path` split into create, add a batch (rows and samples), read, reset; sums stay on the GPU.
    - Acceptance: sums after 64 samples equal today's bytes for view b and town view A, for two batch sizes; longest batch printed, bar 20 ms.
 9. **M6 T7 map tiles. Done (decisions 138 and 139).** 512 x 512 tiles drawn into textures, with the cache of 256.
-   - Acceptance: tiles read back and joined equal `chunkray map` with 0 pixels off at 16 pixels per block, 1 pixel per block and 4 blocks per pixel, shaded and tinted; time per tile at all nine levels.
+   - Acceptance: tiles read back and joined equal `lumlith map` with 0 pixels off at 16 pixels per block, 1 pixel per block and 4 blocks per pixel, shaded and tinted; time per tile at all nine levels.
 10. **M6 T8 window and world picker. Done (decisions 140 to 144).** Crate `gui`, one device shared by the window and its jobs (decision 134: `RenderJob` and `MapJob` take an open device), system font, scripted mode, the wall of worlds (picture, name, date), a dropped folder. Layout of `design.md`.
     - Acceptance: a screenshot from the scripted mode; the user opens a world (still to do by the user).
 11. **M6 T9 map view. Done (decisions 145 to 149).** Pan, wheel zoom, dimension, height cut, block position under the pointer; worker loading.
-    - Acceptance: a scripted pan and zoom over big-town with frame times (bar 16 ms, 95th percentile) and time to a full view, cold and warm; the final screenshot's map area equals `chunkray map`.
+    - Acceptance: a scripted pan and zoom over big-town with frame times (bar 16 ms, 95th percentile) and time to a full view, cold and warm; the final screenshot's map area equals `lumlith map`.
 12. **M6 T10 render box. Done (decisions 150 and 151).** Drag, move and resize on the map, bottom and top height, size shown.
     - Acceptance: a scripted drag gives the expected box numbers; the saved scene file renders that box.
 13. **M6 T11 preview. Done (decisions 153, 154, 157).** The box in 3D inside the window.
-    - **T11a** `project`, `gpu`: a preview made from a scene: loads the box on a worker (progress, cancel), draws albedo and path samples into a texture on the window's device, tone curve on the GPU, no read-back. Acceptance: after 64 samples its pixels equal `chunkray render --scene`.
+    - **T11a** `project`, `gpu`: a preview made from a scene: loads the box on a worker (progress, cancel), draws albedo and path samples into a texture on the window's device, tone curve on the GPU, no read-back. Acceptance: after 64 samples its pixels equal `lumlith render --scene`.
     - **T11b** `gui`: tabs Map and Preview; the image keeps the output's shape; drag to look, W A S D to move, Space and Shift for up and down, the wheel changes the speed; albedo while moving, path samples when still, with the samples so far; one button back to the camera that sees the whole box.
     - **T11c** `gui`: time of day strip; camera and time go into the saved scene.
     - **T11d** a lost or busy graphics card no longer ends the program (decision 144): message, and the window goes on.
@@ -336,8 +336,8 @@ The user's remarks and their causes are in `handoff.md`. No stops between tasks.
 | F1b | window | menu on right click: map and Isometric "Open 3D here", "Hide above this block", "Copy coordinates"; 3D "Turn around this block", "Copy coordinates" | scripted clicks, screenshots |
 | F2a | window | one switch "Path tracing" for Preview and Isometric, off at the start; off: quick light, the card idle at rest | no GPU work at rest, counted |
 | F2b | engine | Isometric: a tile shows each region as soon as it is there | first picture of a first visit in about 1 to 2 s; final tiles unchanged |
-| F3a | window | map: shading, sun, water depth | the window equals `chunkray map` with the same options |
-| F3b | engine, window | Isometric: light on and off, sun direction | off: no shadow, no noise; equals `chunkray iso` |
+| F3a | window | map: shading, sun, water depth | the window equals `lumlith map` with the same options |
+| F3b | engine, window | Isometric: light on and off, sun direction | off: no shadow, no noise; equals `lumlith iso` |
 | F4 | engine, window | 32 and 64 pixels per block in both views | map 0 pixels off against the 16 level enlarged |
 | F5 | engine, window | "Hide above" follows the drag: measure what keeping the columns of the view costs, then build | a new height on the map within 0.1 s, the same picture as `map --top` |
 | F6 | window | name of the block under the pointer, save picture, Home, Q and E, brightness, reload | scripted, files compared |

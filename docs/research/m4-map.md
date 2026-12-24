@@ -1,6 +1,6 @@
 # M4 research: the 2D map
 
-Written 2026-12-17 by the main session, after M3 was accepted (decision 85). Sources: the trial's `docs/lessons.md`, `docs/research/2d-map.md`, `2d-map-renderer.md` and its decisions 68 to 149 (read for facts and lessons only), ChunkRay's own code and decisions, the game's files. No code is taken from anywhere.
+Written 2026-12-17 by the main session, after M3 was accepted (decision 85). Sources: the trial's `docs/lessons.md`, `docs/research/2d-map.md`, `2d-map-renderer.md` and its decisions 68 to 149 (read for facts and lessons only), Lumlith's own code and decisions, the game's files. No code is taken from anywhere.
 
 ## What the trial proved (facts and lessons)
 
@@ -19,12 +19,12 @@ Lessons that cost time there:
 - **The stored height map is not the top of the blocks.** A scan that starts from it must start 2 sub-chunks higher (margins 0 and 1 gave different columns).
 - **Edge-on models vanish from straight above.** Flowers, wheat and other cross plants are hit by no straight-down ray; drawn that way about 5,000 pixels of spawn were holes. The trial drew those icons with slightly tilted rays, and kept such a block only when the block under it is a base (so hanging vines show the ground, a vine over leaves shows the leaves).
 - **Neighbour-derived shapes matter from above** (fence connections, water slopes, stair corners). The trial's first icons used the raw state and disagreed with the 3D view.
-- **Most remaining differences were water over waterlogged plants**: the trial's reader saw only block layer 0 until late (decisions 139 to 149). ChunkRay reads both layers from the start and its scene already resolves waterlogged cells, so this class should not appear.
+- **Most remaining differences were water over waterlogged plants**: the trial's reader saw only block layer 0 until late (decisions 139 to 149). Lumlith reads both layers from the start and its scene already resolves waterlogged cells, so this class should not appear.
 - **Biome tint per column**, blended over the 5 x 5 columns around, needs 2 columns from the neighbouring regions; the scene, the map and the isometric view must read the biome at the same place (the column's highest block, decision 144 there).
 - **The user's verdicts on the look** (facts about what was accepted, not code): the shaded map was "good enough to be a map"; slope `clamp(1 + 0.6 (dot(n, s) / s.y - 1), 0.75, 1.25)` from one-sided height steps, a step above one block counting as 0; a fully shadowed column times 0.55, shadows stepped at most 32 blocks; sun azimuth 135, altitude 55. Water darkened by depth looked better far out, the lake bed showing through looked better close up.
 - **Nether**: start each column at the first air below the roof; a column solid to the bottom is empty.
 
-## What ChunkRay already has
+## What Lumlith already has
 
 - **A much faster reader.** The census streams every sub-chunk of big-town's overworld in 1.8 s (decision 35); a 512 x 512 scene around spawn (1,024 chunks, full height) builds in 0.6 s (M3 T1). Reading whole chunks for the whole overworld would take about 30 s on 20 threads; reading only the top sub-chunks of each chunk should take a few seconds. To be measured in T3.
 - **Edition rules behind an interface.** `scene::CellRules` turns a cell's two layers and its neighbours (one block around) into a model context; `bedrock::BedrockRules` implements it, including water corners and waterlogging. If the map resolves its cells with the same rules, a map column and the 3D scene name the same model by construction.
@@ -45,7 +45,7 @@ Options:
 | | How | Cost | Risk |
 | --- | --- | --- | --- |
 | A | Our own small data file of id and name (about 90 lines), typed from the public lists as facts; checked by program: every id in big-town has a name, and the ids in `BiomeData` carry the game's own snow value of the biome of that name | One small task | Decision 2 says no data from other projects; a list of numbers and names is facts, but this is the user's call |
-| B | Ids found in-game: the user stands in each biome (`/locate biome`), ChunkRay reads the id there | The user's time: 58 ids in big-town alone | None |
+| B | Ids found in-game: the user stands in each biome (`/locate biome`), Lumlith reads the id there | The user's time: 58 ids in big-town alone | None |
 | C | No names: keep one biome for the whole map as in M3 | None | Savanna, swamp, desert and snow colours wrong on the map and in 3D |
 
 Recommended: A, with B for a few spot checks if the user wants them. The per-column tint task (T8) is last in the plan so the question does not block the rest.
@@ -79,11 +79,11 @@ Per column a solid height (the top of the first layer covering at least half its
 
 ### Commands
 
-- `chunkray render ... --ortho <blocks across the image height>` (T1).
-- `chunkray icons <world> --box ... [--out]` writes an icon sheet (T2).
-- `chunkray columns <world> [--dim] [--region rx rz]` prints chunks, columns, layer counts, time, checksum (T3).
-- `chunkray map <world> [--dim] [--area x0 z0 x1 z1] [--ppb p] [--shade] [--out]` draws from the cache, scanning missing regions; prints time, cache size, regions scanned and loaded, checksum (T4 on).
-- `chunkray map-check <world> --area ...` prints columns compared and off, and the worst columns (T6).
+- `lumlith render ... --ortho <blocks across the image height>` (T1).
+- `lumlith icons <world> --box ... [--out]` writes an icon sheet (T2).
+- `lumlith columns <world> [--dim] [--region rx rz]` prints chunks, columns, layer counts, time, checksum (T3).
+- `lumlith map <world> [--dim] [--area x0 z0 x1 z1] [--ppb p] [--shade] [--out]` draws from the cache, scanning missing regions; prints time, cache size, regions scanned and loaded, checksum (T4 on).
+- `lumlith map-check <world> --area ...` prints columns compared and off, and the worst columns (T6).
 
 ### Not in M4
 

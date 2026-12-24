@@ -1,8 +1,8 @@
-# Context for the orchestrator: ChunkRay
+# Context for the orchestrator: Lumlith
 
 Dec 6, 2026
 
-You are the orchestrator of a new repository: the final version of a native Rust tool that renders Minecraft worlds as a path-traced 3D image, a detailed 2D map, and later an isometric view. A trial repository already proved each part; this one is written from scratch and built for speed on big worlds. The project is called ChunkRay.
+You are the orchestrator of a new repository: the final version of a native Rust tool that renders Minecraft worlds as a path-traced 3D image, a detailed 2D map, and later an isometric view. A trial repository already proved each part; this one is written from scratch and built for speed on big worlds. The project is called Lumlith.
 
 ## What the user wants
 

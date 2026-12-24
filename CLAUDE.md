@@ -1,4 +1,4 @@
-# ChunkRay
+# Lumlith
 
 A native Rust tool that renders Minecraft worlds: a path-traced 3D image, a detailed 2D map (textures when close, colour when far, shading and shadows) and later an isometric view. It has a GUI and a command line, runs on any OS and GPU, and is built for speed on big worlds. Bedrock comes first; world and asset reading sit behind interfaces so other editions can be added. Licence: AGPLv3.
 
@@ -32,7 +32,7 @@ When a session starts, read [docs/handoff.md](docs/handoff.md) first (state and 
 - Game textures, models and fonts are loaded at runtime from the user's installed game or resource pack. Never bundle, commit or ship them.
   - Reference screenshots show game textures, so they stay out of git.
   - The only images in git are renders made by the program.
-- **ChunkRay is 100% original work** (decision 2).
+- **Lumlith is 100% original work** (decision 2).
   - No code, text, data or images from other projects.
   - No mention of other tools as a model or a source ("like X", "based on X", "inspired by X") in code, comments, docs or commit messages.
   - The private trial repository is read only for facts and lessons. Its code is never ported; everything is designed and written anew.
@@ -59,7 +59,7 @@ When a session starts, read [docs/handoff.md](docs/handoff.md) first (state and 
 - If `cargo` is not found: Bash `export PATH="$USERPROFILE/.cargo/bin:$PATH"`, PowerShell `$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"`.
 - Where the trial repository and the test data are on this machine: `CLAUDE.local.md`, which git ignores (decision 240).
 - Trial repository, for reference only: start with its `docs/lessons.md`. Its reference screenshots are in `ref_screenshot\`.
-- Test data (`CHUNKRAY_DATA`): `big-town`, `big-town2`, `test-world`, `4-chunks`, `test-blocks` to `test-blocks5`.
+- Test data (`LUMLITH_DATA`): `big-town`, `big-town2`, `test-world`, `4-chunks`, `test-blocks` to `test-blocks5`.
   - Each copy has a SHA-256 manifest beside it.
   - Check it from that folder after every task that reads a world: `sha256sum -c --quiet <name>.sha256`.
 - Game packs: `C:\XboxGames\Minecraft for Windows\Content\data\resource_packs\`.

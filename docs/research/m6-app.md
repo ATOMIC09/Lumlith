@@ -61,14 +61,14 @@ So the time goes into bounce rays and grows with the box. The cause is **not pro
 
 - **Crate `project`.** `cli/src/main.rs` (2,695 lines) holds the steps from a world to an image. They move to `project`, used by both the command and the window, so both give the same bytes.
 - **Window layout first.** Mockups come before any window code, because they settle the layout as well as the colours.
-- **Map = tiles kept on the GPU.** 512 x 512 pixel tiles, drawn by the same shader as `chunkray map` into textures; panning only moves them.
+- **Map = tiles kept on the GPU.** 512 x 512 pixel tiles, drawn by the same shader as `lumlith map` into textures; panning only moves them.
   - Zoom moves in whole levels, 16 pixels per block to 16 blocks per pixel (nine), so texels are always sharp and equal the command's. Until a level's tiles arrive, the old level is shown scaled.
   - A 1920 x 1080 view needs at most 20 tiles, 1 MiB each. The cache holds 256 and drops the least recently used.
   - A worker loads regions, nearest first; tiles that have left the view are cancelled.
 - **Preview = albedo while moving, path when still.** Albedo costs 14 ms in the town, so camera moves need no lower resolution. When the camera rests, path samples add up and are shown after each batch.
 - **One queue, short batches.** The window and the renderers share one GPU queue, so a long batch delays the next frame. One path sample of the town takes 100 to 140 ms, so a batch must be able to cover only some rows. Bar: 20 ms per batch while the window is open.
 - **Render queue.** One job at a time, in the app's process, with progress in samples and a cancel button. The preview pauses while a job runs.
-- **Scene file.** JSON with a format version: world, dimension, box, camera, time, biome, water and output settings. `chunkray render --scene <file>` gives the same bytes as the app.
+- **Scene file.** JSON with a format version: world, dimension, box, camera, time, biome, water and output settings. `lumlith render --scene <file>` gives the same bytes as the app.
 - **Scripted mode.** `--script <file> --screenshot <png>` plays clicks and drags without a person; every window task is reviewed with it. Its screenshots show game textures, so they stay in `out/`.
 
 ## Risks

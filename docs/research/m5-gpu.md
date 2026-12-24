@@ -1,6 +1,6 @@
 # M5 research: the GPU tracer and the GPU map
 
-Written 2026-12-17 by the main session, before M4's acceptance, on the user's go for research only (decision 102). Sources: the trial's `docs/lessons.md`, `docs/architecture.md` section 8 and its decisions 34 to 36, 87, 88 and 140 (read for facts and lessons only), ChunkRay's own code and decisions, and measurements on the test data. No code is taken from anywhere.
+Written 2026-12-17 by the main session, before M4's acceptance, on the user's go for research only (decision 102). Sources: the trial's `docs/lessons.md`, `docs/architecture.md` section 8 and its decisions 34 to 36, 87, 88 and 140 (read for facts and lessons only), Lumlith's own code and decisions, and measurements on the test data. No code is taken from anywhere.
 
 The user's answers before the research (decision 102): no GPU code during the research (the first task prints the adapter and limits as its proof); tune and test on this machine's GPU while staying inside `wgpu`'s default limits so other GPUs work; the trial's comparison bar.
 
@@ -23,7 +23,7 @@ Lessons that cost time there:
 - **Each feature was slower on the GPU than expected** (liquid parts 11%, reflection 5%), never isolated. Measure speed after every task.
 - **Shaders cannot print.** Every step must be small and compared exactly where it can be.
 
-## What ChunkRay has now (measured 2026-12-17, release build, 20 threads)
+## What Lumlith has now (measured 2026-12-17, release build, 20 threads)
 
 | Measure | Value |
 | --- | --- |
