@@ -1,0 +1,33 @@
+# How a release is made
+
+Agreed with the user on 2026-12-24. Version 1.0.0 is built by hand on the user's computer; the automated build comes right after it.
+
+## Version and tag
+
+- The version stands in one line, `version` under `[workspace.package]` in `Cargo.toml`. All crates, the panel, the look for updates, the names of the files and the setup take it from there. `cargo build` then brings `Cargo.lock` up to date.
+- Fixes only: 1.0.1. New features: 1.1.0. Something old stops working, such as older scene files: 2.0.0.
+- One commit, `chore: version 1.1.0`. The tag is `v1.1.0` on the commit the files are built from. It has to look exactly like this: the look for updates passes over any other form, and the licence links in the panel lead to the files at that tag.
+- The main session may make the commit and the tag. The user pushes both: `git push origin main v1.1.0`.
+
+## By hand (1.0.0)
+
+1. The full test on the final commit.
+2. `LUMLITH_INNO=<folder of Inno Setup 7> LUMLITH_SOURCE=<https address of the repository> cargo run -p xtask -- release` writes the setup, the window and the command line to `out/release/<version>`.
+3. The tag on that commit. The user pushes, has the files checked for viruses and publishes the release from that tag.
+
+## Automated (from the next version on)
+
+First task after 1.0.0. The user pushes a tag, and a GitHub Action does the rest:
+
+1. Only for tags `v*`, on a Windows runner: check that the tag fits the version in `Cargo.toml`.
+2. Formatting, clippy, licences and the tests that need neither the game's packs, nor the test worlds, nor a graphics card. **The full test stays on the user's computer, before the tag:** those three things are not there, and the worlds and the game's files must never be uploaded.
+3. Install Inno Setup 7 (a fixed version, checksum checked), then the same `xtask` command; the address comes from the Action's own variables.
+4. Make a release with the three files and their checksums, **as a draft**. The user edits the notes, tries the setup and publishes. Published means that everyone who starts the program sees "New version"; a draft is not seen by the look for updates.
+
+It is free for public repositories. The free signing (decision 275) needs such a build and a project that is already released, so it is asked for once this works. Raising the version, commit and tag by one command (`cargo-release` or a command of `xtask`) can be added if wanted.
+
+## Notes of a release
+
+- They stand only in the GitHub release: no `CHANGELOG.md`, and nothing in the program.
+- The main session writes them from the commits since the last tag: three to six lines in the user's words, without what nobody notices (docs, tests, tidying). The user has the last word.
+- Idea for 1.1.0, with the self-update: a row "What's new" in the panel that opens the release page of the installed version in the browser (`<address>/releases/tag/v<version>`). It fetches nothing. No window after an update. To be shown as a drawing first.
