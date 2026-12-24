@@ -14,6 +14,7 @@ use bedrock::tints::BiomeTints;
 use world::{Dimension, SyntheticWorld, WorldError, WorldSource};
 
 mod column_tints;
+mod game_folder;
 mod iso_far;
 mod iso_loader;
 mod iso_pick;
@@ -215,11 +216,12 @@ impl Folders {
 
     /// Opens the resource packs.
     pub fn open_packs(&self) -> Result<Packs, Error> {
-        let dir = self
-            .packs_dir
-            .clone()
-            .or_else(default_packs_dir)
-            .ok_or(Error::NoPacksFolder)?;
+        let dir = game_folder::packs_dir(
+            self.packs_dir.as_ref(),
+            game_folder::game_folders,
+            default_packs_dir,
+        )
+        .ok_or(Error::NoPacksFolder)?;
         let stack = PackStack::open(&dir).map_err(other)?;
         Ok(Packs { dir, stack })
     }
