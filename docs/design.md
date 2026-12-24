@@ -83,7 +83,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Accent line on the picture under the pointer or with keyboard focus | Shows what a click or Enter opens |
 | "Open in Minecraft", on the picture | Only on a world the game has open: it must not be read then |
 | Drop tile, always the last: "Drop a world folder or scene file here" | Opens a world outside the game's folder, or a scene |
-| "No worlds found in Minecraft's folders" before that text, when there is no world | Says where was looked: the folder may lie elsewhere |
+| Without any world: "No worlds found in Minecraft's folders.", the button "Choose worlds folder", "or drop a world folder or scene file here" | Says where was looked and offers the way on; the folder is remembered, its worlds stand beside the game's own |
 | Error text, on the picture or the drop tile it belongs to | Says what to do next |
 | "Open scene" | Opens a saved scene file: its world in 3D, with its box, camera, time and settings. When the world is not found, the drop tile asks for its folder and keeps the scene until it is there; a scene with a setting the window has no control for is not opened, and the setting is named |
 | Icon, "Lumlith" and arrow | Opens the panel below |
@@ -98,6 +98,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Row in the accent colour, "Version 1.1.0 is available" | Leads to the page to download it from |
 | Source code, Licence, Library licences | The licence asks for them; each opens in the browser. Left out in a build that does not know its address |
 | Switch "Look for updates at start", on at the start | The only time the program goes online; whoever does not want that turns it off here |
+| "Game folder" and "Worlds folder": "Automatic", or the chosen folder with an "x" back to it, the whole path as a hint | To choose another one, or to see and undo a choice |
 | Map cache: folder button, "Free up 243 MB", then "Empty" | The program never deletes it by itself, so its size is shown where it can be freed. The hint tells the cost: "Each map is drawn again when you next open its world" |
 
 **Map.** Map on the left, side column on the right, status bar under the map.
