@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Align, CursorIcon, Pos2, Rect, Sense, pos2, vec2};
 
-use super::{IsoScreen, dial};
+use super::{IsoScreen, TURN_LEFT, TURN_RIGHT, dial};
 use crate::focus::{self, Region};
 use crate::fonts::regular;
 use crate::iso_worker::scene_at;
@@ -56,9 +56,9 @@ impl IsoScreen {
         );
         let left = Rect::from_min_size(row.min, vec2(BUTTON, BUTTON));
         let right = Rect::from_min_size(pos2(row.right() - BUTTON, row.top()), left.size());
-        // Turning right goes clockwise, as yaw does.
+        // The picture spins the way the arrow points, so the camera goes the other way round.
         if turn_button(ui, left, "turn left", true) {
-            self.turn(270);
+            self.turn(TURN_LEFT);
             ui.ctx().request_repaint();
         }
         let words = looking(self.yaw);
@@ -72,7 +72,7 @@ impl IsoScreen {
         );
         drawn.push(words.to_string());
         if turn_button(ui, right, "turn right", false) {
-            self.turn(90);
+            self.turn(TURN_RIGHT);
             ui.ctx().request_repaint();
         }
         // The dial, and to its right the two switches.
@@ -133,4 +133,18 @@ fn turn_button(ui: &mut egui::Ui, rect: Rect, name: &str, counter: bool) -> bool
         stroke(painter, from, end, theme::TEXT);
     }
     response.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn left_and_right_turn_the_picture_the_way_their_arrows_point() {
+        let turned = |yaw: u16, by: u16| (yaw + by) % 360;
+        assert_eq!(looking(135), "North-west");
+        assert_eq!(looking(turned(135, TURN_LEFT)), "North-east");
+        assert_eq!(looking(turned(135, TURN_RIGHT)), "South-west");
+        assert_eq!(turned(turned(135, TURN_LEFT), TURN_RIGHT), 135);
+    }
 }

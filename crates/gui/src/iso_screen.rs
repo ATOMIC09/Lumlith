@@ -35,6 +35,11 @@ mod tests;
 const TILES: usize = 128;
 /// The first side looked from.
 const FIRST_YAW: u16 = 135;
+/// What the left button and Q add to the yaw. The picture spins the way the button's arrow
+/// points, so the camera goes the other way round.
+const TURN_LEFT: u16 = 90;
+/// What the right button and E add to the yaw.
+const TURN_RIGHT: u16 = 270;
 /// The first time of day, in game ticks: 15:00.
 const FIRST_TICKS: f64 = 9000.0;
 /// The height of the ground the world's shape lies on, and of a place whose top is not known.

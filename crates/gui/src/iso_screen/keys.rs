@@ -4,7 +4,7 @@ use eframe::egui;
 use map::MapLevel;
 use world::Dimension;
 
-use super::IsoScreen;
+use super::{IsoScreen, TURN_LEFT, TURN_RIGHT};
 use crate::view::MapView;
 use crate::view_keys::{self, Press};
 
@@ -53,9 +53,10 @@ impl IsoScreen {
         }
         for press in ctx.input(|i| view_keys::presses(&i.events)) {
             match press {
-                // Turning right goes clockwise, as the buttons do.
-                Press::TurnLeft => self.turn(270),
-                Press::TurnRight => self.turn(90),
+                // The picture spins the way the buttons' arrows point, so the camera goes the
+                // other way round.
+                Press::TurnLeft => self.turn(TURN_LEFT),
+                Press::TurnRight => self.turn(TURN_RIGHT),
                 // The top bar's: it saves a picture in every tab.
                 Press::Picture => continue,
                 Press::Home => {
