@@ -140,13 +140,13 @@ The night render is `9c5b8817a8cc` now (`out/release/try/night-new.json`, the sc
 
 Not tried: a game really installed on another drive, the system's folder window by a person, the removal by a click in Windows' settings, the installer's pages at 150% and 200%.
 
-Asked and not answered by the user: "Portable: runs without installing. Settings and maps are saved in `%LOCALAPPDATA%\Lumlith`" for the window's line in the release notes; deleting the Inno Setup tools in `out/tools`. Idea for later: block names from the game's own language files.
+The user said yes to the "Portable" line for the window's file (it stands in the release notes) and to deleting the Inno Setup tools (done). The licence links of the panel and the notes open the files of the repository at the tag, so the release needs no licence files. Idea for later: block names from the game's own language files.
 
 Order from here:
 1. The user scans the three files at VirusTotal. Nothing is built again: a build made again is another file.
 2. Then the user: `git push origin main v1.0.0`; draft the release from the tag `v1.0.0`, title `Lumlith 1.0.0`, with the text of `out/release/release-notes.md` and the three files; make the repository public; publish; look at the page without being signed in (pictures, downloads, licence links) and start the program: the panel says "up to date".
 3. After the release, by [release.md](release.md) (agreed with the user): first the automated build on GitHub, started by a tag, which makes a draft release; then the application for free signing (275), then self-update and the row "What's new" for 1.1.0 (274). Later: one bar with the title bar, other systems. New parts of the window are shown as a drawing before they are built.
-4. Tidying up, with the user's yes: the worktrees and branches of 1.0.0 (`msi`, `join`, `uninstall`, `setup-6`, `scene-split`, `string` and older), `out/tools`, the old folders `ChunkRay` in the local app data and the documents (the user's own).
+4. Tidying up, with the user's yes: the worktrees and branches of 1.0.0 (`msi`, `join`, `uninstall`, `setup-6`, `scene-split`, `string` and older), the old folders `ChunkRay` in the local app data and the documents (the user's own).
 
 Tests of installers and system windows run on a desktop of their own, so that they never take the user's keyboard: `out/join/hidden.ps1` with `uninst.ps1` in the worktree `agent-a1785f00e320d7b17`.
 
