@@ -97,6 +97,11 @@ impl Menu {
         });
     }
 
+    /// Whether the menu is open.
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
     /// Closes without acting.
     pub fn close(&mut self) {
         self.open = None;

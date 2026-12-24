@@ -53,6 +53,7 @@ mod save_picture;
 mod scan;
 mod script;
 mod shelf;
+mod slide;
 mod slider;
 mod status;
 mod switch;

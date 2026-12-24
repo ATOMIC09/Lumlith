@@ -67,6 +67,9 @@ impl MapScreen {
             self.enter_iso();
         }
         self.iso.input(ui, areas.main, self.bounds, self.of.dim);
+        let stopped = self.keys_stopped();
+        self.iso
+            .slide(&ctx, &mut self.slide, self.bounds, self.of.dim, stopped);
         let typing = self.editing();
         self.iso.keys(&ctx, self.of.dim, typing);
         if let Some((at, block)) = self.iso.take_click() {

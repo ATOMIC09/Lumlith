@@ -28,6 +28,7 @@ use crate::renders::Renders;
 use crate::save::Saved;
 use crate::save_picture::{SavedPicture, Saves};
 use crate::shelf::{self, Shelf, Tops};
+use crate::slide::Slide;
 use crate::theme;
 use crate::view::MapView;
 
@@ -131,6 +132,8 @@ pub struct MapScreen {
     corner: [f32; 2],
     /// The menu of a right click.
     menu: Menu,
+    /// The keys held that slide the map and the isometric view.
+    slide: Slide,
     /// The text for the clipboard.
     copy: Option<String>,
     /// A box made from a block, until its heights are read; the preview waits for it.
@@ -209,6 +212,7 @@ impl MapScreen {
             progress: Progress::default(),
             corner: [0.0; 2],
             menu: Menu::default(),
+            slide: Slide::default(),
             copy: None,
             pending: None,
         };
@@ -369,6 +373,8 @@ impl MapScreen {
             self.cut = Cut::default();
             self.boxes.stop();
             self.go_to(Tab::Map);
+            // The releases are not read here.
+            self.slide.clear();
             ui.painter().rect_filled(area, 0.0, Color32::BLACK);
             // A second line is a hint: quieter, below however far the first one wraps.
             let (first, hint) = text.split_once('\n').unwrap_or((&text, ""));
@@ -450,6 +456,7 @@ impl MapScreen {
             self.shape = shape_texture(&ctx, &self.chunks);
         }
         self.home_key(&ctx);
+        let stopped = self.keys_stopped();
         let Some(view) = &mut self.view else {
             return false;
         };
@@ -482,6 +489,10 @@ impl MapScreen {
                 view.zoom(steps, at, now);
                 view.keep_near(self.bounds);
             }
+        }
+        // After the pointer and the wheel, and before the box, which is placed on the new view.
+        if let Some(view) = &mut self.view {
+            self.slide.run(&ctx, view, self.bounds, stopped);
         }
         self.box_input(&response, clip, now);
         self.map_click(&response, now);

@@ -16,6 +16,7 @@ use crate::map_screen::{Progress, pixel_area, wheel_levels};
 use crate::map_worker::SharedPacks;
 use crate::opening::World;
 use crate::shelf::{Place, Shelf};
+use crate::slide::Slide;
 use crate::status::{Under, status_named};
 use crate::view::MapView;
 
@@ -400,6 +401,21 @@ impl IsoScreen {
             let uv = view.point_at(pixel, now);
             self.menu_at = Some(at);
             self.ask(Ask::Menu(of, uv));
+        }
+    }
+
+    /// Lets the held keys slide the view, within the same limits as the pointer.
+    pub fn slide(
+        &mut self,
+        ctx: &egui::Context,
+        slide: &mut Slide,
+        bounds: [i32; 4],
+        dim: Dimension,
+        stopped: bool,
+    ) {
+        let around = plane_bounds(self.plane(), bounds, column::range(dim));
+        if let Some(view) = &mut self.view {
+            slide.run(ctx, view, around, stopped);
         }
     }
 

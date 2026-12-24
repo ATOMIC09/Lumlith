@@ -29,12 +29,18 @@ impl MapScreen {
         self.cut.editing() || self.preview.editing()
     }
 
+    /// Whether the keys do not slide the view: a field or the menu has them.
+    pub(super) fn keys_stopped(&self) -> bool {
+        self.editing() || self.menu.is_open()
+    }
+
     /// Goes to a tab.
     pub(super) fn go_to(&mut self, tab: Tab) {
         if tab == self.tab {
             return;
         }
         self.menu.close();
+        self.slide.clear();
         self.pending = None;
         // The map takes over the place of the view that is left.
         if self.tab == Tab::Iso {

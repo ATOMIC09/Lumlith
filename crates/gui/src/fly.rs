@@ -16,7 +16,7 @@ const SPEEDS: (f64, f64) = (0.1, 2000.0);
 /// What one notch of the wheel multiplies the speed by.
 const NOTCH: f64 = 1.25;
 /// What holding Ctrl multiplies the speed by.
-const FASTER: f64 = 5.0;
+pub const FASTER: f64 = 5.0;
 /// The most seconds of one frame that count.
 pub const MOST_STEP: f64 = 0.1;
 
