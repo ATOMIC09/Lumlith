@@ -27,7 +27,7 @@ Textures and models are loaded from the installed game. None are included here.
 ## Requirements
 
 - Windows 10 or 11, 64 bit
-- A graphics card with Vulkan or DirectX 12
+- A graphics card with Vulkan
 - Minecraft for Windows (Bedrock Edition), installed
 
 
