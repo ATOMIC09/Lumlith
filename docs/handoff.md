@@ -132,6 +132,14 @@ Left: the user sends the report to Microsoft (`out/release/microsoft-report-1.0.
 
 **A small task that belongs to 1.0.2, agreed with the user (315): file names that never change.** The job `draft` in `release.yml` also uploads `lumlith-setup-windows-x64.msi`, and the window and the command line as `lumlith-app-windows-x64.exe` and `lumlith-cli-windows-x64.exe`. The installer with the version in its name must stay: `self_update` of 1.0.1 asks for `releases/download/v<version>/lumlith-setup-<version>-windows-x64.msi`. To decide in the design: which names the table, the checksums and the scan in the text show. The update signature is over version and content, not over the name, so it does not change. The release run changes, so by 312 a trial tag comes first, unless the user takes the draft of 1.0.2 for it (recommended: only the last job changes, after scan and signature, and a bad draft can be deleted; ask with the design of V1). After publishing 1.0.2 the three readme lines go to `../../releases/latest/download/<name>`, without a version in the text; not before, as the addresses lead nowhere until then.
 
+**Design of V1, shown to the user 2026-12-25, waits for their go; nothing of it is built:**
+- First commit: version 1.0.2 in `Cargo.toml`.
+- Four files in the release: `lumlith-setup-windows-x64.msi`, `lumlith-app-windows-x64.exe`, `lumlith-cli-windows-x64.exe`, and the same installer as `lumlith-setup-1.0.2-windows-x64.msi` for "Update".
+- Only the last job, `draft`, changes: built, scanned and signed as before, then `release.py notes`, which checks the files against the scan, also lays them out under their new names for the upload.
+- Text: table and scan with the three new names, one line on why the installer is there twice, checksums of all four.
+- `self_update` stays as it is and asks for the name with the version, so 1.0.1 can update and GitHub counts updates apart from the downloads by the readme.
+- Recommended: no trial tag; the draft of 1.0.2 is the trial.
+
 **What a session for 1.0.2 has to know:**
 - First commit: the version in `Cargo.toml` (`release.md`, "Version and tag"), so that no build of new code calls itself 1.0.1. The coder does it.
 - The free hand of 308 was for 1.0.1 only: again one task at a time, a short design first, then wait for the user's go. New parts of the window are shown as a drawing before any code.
@@ -144,7 +152,7 @@ Left: the user sends the report to Microsoft (`out/release/microsoft-report-1.0.
 - The user's part is always: pushing, keys, publishing. `gh` is for reading only.
 - For V3: the maps already hold a biome id per column, at its highest block (`RegionColumns::biomes` in `map/src/scan.rs`, saved with the map in `cache.rs`; `cuts.rs` reads them under a height cut); `bedrock::biome_names::biome_name` gives the name. The question for the block's name is `NameAsk` in `gui/src/map_worker.rs`, its words are in `block_name.rs`. `name_fits` in `status.rs` leaves out a name that is too long for the bar: with a biome, the biome should go first (for the drawing).
 - For V4: the switches are in `gui/src/light.rs`, what is remembered in `saving.rs` and `project/src/settings.rs` (group `map`); "Screenshot" is `map_screen/picture.rs`.
-- **Another session plans later versions at the same time.** It writes only `out/features.md`, which is private (303); this one leaves that file alone and has the repository for itself.
+- The session that planned 1.0.2 also builds it (the user's choice, 2026-12-25). Later versions stand only in `out/features.md`, which is private (303): nothing of it goes into the repository. They are not discussed before 1.0.2 is out.
 
 **Open beside 1.0.2, not begun:** the application for the free signing of the programs (302), possible now that 1.0.1 is published; it needs a "Code signing policy" and a privacy statement on the project page. Tidying up old worktrees and branches, with the user's yes to a list.
 
