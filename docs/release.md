@@ -48,7 +48,7 @@ Then the user reads the results, tries the installer, edits the notes and publis
 
 ## Readme after publishing
 
-The download lines in `README.md` hold the version in their texts and addresses. Replace every place at once (the old number stands nowhere else in the file) when the release is published; before that the addresses lead nowhere. The badges and "latest release" follow by themselves.
+**After 1.0.2 this falls away (315):** the lines then lead to files whose names never change. Until then: the download lines in `README.md` hold the version in their texts and addresses. Replace every place at once (the old number stands nowhere else in the file) when the release is published; before that the addresses lead nowhere. The badges and "latest release" follow by themselves.
 
 ## Notes of a release
 
