@@ -61,6 +61,7 @@ mod save;
 mod save_picture;
 mod saving;
 mod scan;
+mod scene_ask;
 mod scene_bar;
 mod scene_doc;
 mod scene_open;

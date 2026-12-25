@@ -122,6 +122,8 @@ impl MapScreen {
         if self.tab == Tab::Iso {
             self.follow_iso();
         }
+        let named = self.world.named.clone();
+        let name = self.name;
         let iso_kept = self.iso.kept();
         self.worker.stop();
         self.shelf.clear();
@@ -135,6 +137,8 @@ impl MapScreen {
             boxes: self.boxes,
             settings: self.settings,
             doc: self.doc,
+            named,
+            name,
             iso: iso_kept,
         });
         let (preview, mut textures) = self.preview.close();

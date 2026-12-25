@@ -30,6 +30,7 @@ use crate::renders::Renders;
 use crate::save::Saved;
 use crate::save_picture::{SavedPicture, Saves};
 use crate::saving::Saving;
+use crate::scene_ask::NewBox;
 use crate::scene_doc::SceneDoc;
 use crate::shelf::{self, Shelf, Tops};
 use crate::slide::Slide;
@@ -75,6 +76,9 @@ pub struct Kept {
     settings: HashMap<Dimension, BoxSettings>,
     doc: SceneDoc,
     iso: IsoKept,
+    /// The world as a scene file names it, and its name.
+    named: String,
+    name: String,
 }
 
 /// The map of the world on screen.
@@ -103,6 +107,8 @@ pub struct MapScreen {
     /// "Save as" and "Open scene" were chosen in the scene's menu.
     save_as_wanted: bool,
     open_scene_wanted: bool,
+    /// A new box that waits for the question whether to save.
+    wants_box: Option<NewBox>,
     /// The level and place to open at.
     resume: Option<(MapLevel, [f64; 2])>,
     /// What the box's heights were last made to follow.
@@ -199,6 +205,7 @@ impl MapScreen {
             saved_until: None,
             save_as_wanted: false,
             open_scene_wanted: false,
+            wants_box: None,
             resume: None,
             followed: None,
             of: MapOf {

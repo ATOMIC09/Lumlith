@@ -20,8 +20,10 @@ fn asks(close_requested: bool, unfinished: bool, sure: bool) -> bool {
 #[derive(Default)]
 pub struct CloseAsk {
     asking: bool,
-    /// The window is to close whatever renders.
+    /// The window is to close without any question.
     sure: bool,
+    /// The user chose to close although renders are not finished.
+    answered: bool,
     /// What had the focus before the question.
     before: Option<egui::Id>,
 }
@@ -39,10 +41,17 @@ impl CloseAsk {
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
 
+    /// Whether the window is to close without any further question.
+    pub fn sure(&self) -> bool {
+        self.sure
+    }
+
     /// Holds back a wish to close the window while renders are `unfinished`.
     pub fn check(&mut self, ctx: &egui::Context, unfinished: bool) {
         let requested = ctx.input(|i| i.viewport().close_requested());
-        if asks(requested, unfinished, self.sure) {
+        // The answer holds for the one wish it sends; other questions may follow it.
+        let answered = requested && std::mem::take(&mut self.answered);
+        if asks(requested, unfinished, self.sure || answered) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             // So that the question is seen.
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
@@ -69,7 +78,9 @@ impl CloseAsk {
         }
         let (keep, close, dismissed) = question(ctx, QUESTION, "Close", drawn);
         if close {
-            self.close(ctx);
+            self.answered = true;
+            self.asking = false;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
         } else if keep || dismissed {
             self.asking = false;
             ctx.memory_mut(|m| match self.before.take() {

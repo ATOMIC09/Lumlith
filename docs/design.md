@@ -117,6 +117,8 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Open scene", only while there is no scene | The way to a saved one; with a scene it is in the menu. A scene file or a world folder dropped on the window opens too |
 | "Screenshot" | Keeps what is on the screen, without box and marks, where the user chooses. Not "picture": that reads like the finished render |
 
+**"Save changes to "Cherry house"?"** ("Save this scene?" without a file), with "Save" (Enter), "Don't save" and "Cancel" (Escape), in the middle of the darkened window: only while the yellow dot stands, before a new box, another scene, another world, an update and closing. Going back to the worlds does not ask, as the world keeps its scene until another one is opened. A cancel in the window to save, or a file that cannot be written, leaves all as it is. Unfinished renders are asked about first.
+
 **Map.** Map on the left, side column on the right, status bar under the map.
 
 | Part | Reason |

@@ -10,6 +10,7 @@ use crate::column;
 use crate::light;
 use crate::map_worker::{MapOf, NameAsk};
 use crate::render_box::{Boxes, part_at};
+use crate::scene_ask::NewBox;
 use crate::status::{Under, status_named};
 use crate::switch;
 use crate::theme;
@@ -85,7 +86,12 @@ impl MapScreen {
         let drawing = self.boxes.drawing();
         let has_box = self.boxes.get(self.of.dim).is_some();
         if box_view::button(ui, button, drawing, has_box, drawn) {
-            self.boxes.toggle();
+            // A new box would start a new scene: the question comes before the drag.
+            if !drawing && self.scene_unsaved() {
+                self.wants_box = Some(NewBox::Draw);
+            } else {
+                self.boxes.toggle();
+            }
             ui.ctx().request_repaint();
         }
         let before = self.of;
@@ -159,6 +165,11 @@ impl MapScreen {
             && let Some(held) = held
         {
             self.boxes.set(of.dim, held);
+            // The box in hand was changed; a new one is to be asked for again, which asks
+            // whether to save it.
+            if self.boxes.drawing() {
+                self.boxes.toggle();
+            }
         }
         if let Some(y) = cut {
             self.apply_cut(y);

@@ -13,6 +13,7 @@ use crate::map_worker::{MapOf, Want};
 use crate::menu::{Action, Entry, coordinates};
 use crate::opened::Tab;
 use crate::render_box::{BlockRect, RenderBox};
+use crate::scene_ask::NewBox;
 
 /// The side of the box "Open 3D here" makes, in blocks.
 const HERE: i32 = 256;
@@ -219,9 +220,20 @@ impl MapScreen {
         }
     }
 
-    /// Shows a block in 3D: in the box that has it, or in a box made or moved for it.
-    fn open_here(&mut self, [x, _, z]: [i32; 3]) {
+    /// Shows a block in 3D: in the box that has it, or in a box made or moved for it. A box
+    /// made where the dimension has none starts a new scene, which may have to wait.
+    fn open_here(&mut self, block: [i32; 3]) {
         self.finish_fields();
+        let held = self.boxes.get(self.of.dim).map(|b| b.area);
+        if matches!(here(held, [block[0], block[2]]), Here::New(_)) && self.scene_unsaved() {
+            self.wants_box = Some(NewBox::Here(block));
+            return;
+        }
+        self.make_box_and_open(block);
+    }
+
+    /// [`MapScreen::open_here`] without the question.
+    pub(super) fn make_box_and_open(&mut self, [x, _, z]: [i32; 3]) {
         let held = self.boxes.get(self.of.dim).map(|b| b.area);
         let area = match here(held, [x, z]) {
             Here::Stays => None,

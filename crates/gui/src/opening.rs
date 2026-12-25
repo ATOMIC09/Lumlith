@@ -275,6 +275,11 @@ fn world_key(dir: Option<&Path>, spec: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(spec))
 }
 
+/// What tells the world `spec` stands for from others.
+pub fn key_of(places: &Places, spec: &str) -> PathBuf {
+    world_key(world_dir(places, spec).as_deref(), spec)
+}
+
 /// The folder `spec` stands for: a path, or a name in a worlds folder.
 fn world_dir(places: &Places, spec: &str) -> Option<PathBuf> {
     std::iter::once(PathBuf::from(spec))

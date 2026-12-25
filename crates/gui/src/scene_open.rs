@@ -68,6 +68,11 @@ impl Scenes {
         }
     }
 
+    /// Whether a scene waits for its world's folder.
+    pub fn waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
+
     /// Asks for a scene file at the end of the frame.
     pub fn want_file(&mut self) {
         self.wanted = true;

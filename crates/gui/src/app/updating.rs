@@ -8,6 +8,7 @@ use super::App;
 use crate::close_ask::only_answers;
 use crate::focus;
 use crate::newer::{State, Version};
+use crate::scene_ask::Then;
 use crate::self_update::{Failure, Stage};
 use crate::update_box::{self, Numbers};
 
@@ -64,11 +65,12 @@ impl App {
             self.update.ask(Some(version));
             ctx.request_repaint();
         } else {
-            self.start_update(ctx, version);
+            self.want(ctx, Then::Update(version));
         }
     }
 
-    fn start_update(&mut self, ctx: &egui::Context, version: Version) {
+    /// Downloads and installs `version`; the questions have been answered.
+    pub(super) fn start_update(&mut self, ctx: &egui::Context, version: Version) {
         // Nobody is to be in the middle of a world when the program closes.
         if self.screen.is_opening() {
             self.screen.back();
@@ -98,7 +100,8 @@ impl App {
             if let Some(update) = update_box::ask(ctx, &mut self.drawn) {
                 self.update.ask(None);
                 if update {
-                    self.start_update(ctx, version);
+                    // The renders' question came first; the scene's follows.
+                    self.want(ctx, Then::Update(version));
                 } else {
                     self.give_back_focus(ctx);
                 }

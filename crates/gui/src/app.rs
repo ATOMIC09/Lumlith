@@ -1,5 +1,6 @@
 //! The program behind the window.
 
+mod asking;
 mod carry;
 mod drive;
 mod updating;
@@ -22,7 +23,7 @@ use crate::areas::Areas;
 use crate::card::Card;
 use crate::changed::Changed;
 use crate::choose::{Change, Choose};
-use crate::close_ask::CloseAsk;
+use crate::close_ask::{CloseAsk, only_answers};
 use crate::focus::Keys;
 use crate::iso_worker::IsoWorker;
 use crate::light::{self, Light};
@@ -39,6 +40,7 @@ use crate::renders::Renders;
 use crate::save_picture;
 use crate::saving::{Saving, Switches};
 use crate::scan::{Found, Item, Scanner};
+use crate::scene_ask::{SceneAsk, Then};
 use crate::scene_open::{Scenes, Source, is_scene_file};
 use crate::script::Script;
 use crate::self_update::{self, SelfUpdate};
@@ -139,6 +141,10 @@ pub struct App {
     opener: Arc<Opener>,
     renders: Renders,
     close: CloseAsk,
+    /// The question before a scene is lost.
+    ask: SceneAsk,
+    /// The world left last, whose kept scene alone may have something unsaved.
+    left: Option<PathBuf>,
     /// The window was closed and nothing holds that back.
     closing: bool,
     keys: Keys,
@@ -265,6 +271,8 @@ impl App {
             opener,
             renders,
             close: CloseAsk::default(),
+            ask: SceneAsk::default(),
+            left: None,
             closing: false,
             keys: Keys::default(),
             had_focus: false,
@@ -408,10 +416,7 @@ impl App {
             Some(Change::Game) => self.read_packs(ctx),
             Some(Change::Worlds) => self.scanner.read_list(),
             // As a dropped folder, which a waiting scene goes with.
-            Some(Change::World(folder)) => match self.scenes.dropped(&folder) {
-                Source::Plain(spec) => self.open(ctx, Tile::Drop, spec),
-                source => self.open_scene(ctx, source),
-            },
+            Some(Change::World(folder)) => self.want(ctx, Then::Drop(folder)),
             None => {}
         }
     }
@@ -464,6 +469,14 @@ impl App {
             self.replace(name, world);
         }
         if let (Screen::Opened { name, world }, None) = (&self.screen, &self.map) {
+            // Another world takes over: the question was answered, so the scene goes.
+            if let Some(left) = self.left.take()
+                && left != world.key
+                && let Some(kept) = self.kept.get_mut(&left)
+                && kept.unsaved()
+            {
+                kept.drop_scene();
+            }
             self.map = Some(MapScreen::new(
                 Arc::clone(world),
                 name.clone(),
@@ -534,8 +547,7 @@ impl App {
             if let [one] = dropped.as_slice()
                 && (is_world(one) || is_scene_file(one))
             {
-                self.go_back();
-                self.open_dropped(&ctx, one);
+                self.want(&ctx, Then::Drop(one.clone()));
             }
             return;
         }
@@ -557,10 +569,11 @@ impl App {
             self.screen.dismiss();
         }
         let busy = self.screen.is_opening();
-        if let Some(index) = asked.open {
+        if let Some(index) = asked.open
+            && !busy
+        {
             let path = self.items[index].world.path.clone();
-            let spec = path.to_string_lossy().into_owned();
-            self.open(&ctx, Tile::World(path), spec);
+            self.want(&ctx, Then::World(path));
         }
         if !dropped.is_empty() {
             self.about.close();
@@ -568,7 +581,7 @@ impl App {
         match dropped.as_slice() {
             [] => {}
             _ if busy => {}
-            [one] => self.open_dropped(&ctx, one),
+            [one] => self.want(&ctx, Then::Drop(one.clone())),
             _ => {
                 self.screen = Screen::Failed {
                     tile: Tile::Drop,
@@ -600,6 +613,7 @@ impl App {
             return;
         };
         let key = map.key().to_path_buf();
+        self.left = Some(key.clone());
         let (worker, preview, iso, textures, kept) = map.close();
         if let Some(kept) = kept {
             self.kept.insert(key, kept);
@@ -653,7 +667,10 @@ impl App {
                 world_name(ui, screen.bar, &name, end, &mut self.drawn);
             }
             if self.map.as_mut().is_some_and(MapScreen::take_open_scene) {
-                self.scenes.want_file();
+                self.want(ui.ctx(), Then::ChooseScene);
+            }
+            if let Some(new) = self.map.as_mut().and_then(MapScreen::take_wants_box) {
+                self.want(ui.ctx(), Then::NewBox(new));
             }
             let area = Areas::of(screen.below, ui.ctx().pixels_per_point()).main;
             if self.changed.ui(ui, screen.bar, area, &mut self.drawn)
@@ -677,7 +694,7 @@ impl App {
         let mut room = ui.new_child(egui::UiBuilder::new().max_rect(below));
         room.set_clip_rect(below.intersect(ui.clip_rect()));
         // Under the question or the box no tile lights up.
-        let covered = if self.update_blocks() {
+        let covered = if self.update_blocks() || self.ask.asking() {
             Some(ui.max_rect())
         } else {
             self.about.covers()
@@ -703,7 +720,7 @@ impl App {
             .about
             .ui(ui, bar, busy, saving, newer, choose, &mut self.drawn)
         {
-            self.scenes.want_file();
+            self.want(ui.ctx(), Then::ChooseScene);
         }
         if self.about.take_update() {
             self.want_update(ui.ctx());
@@ -832,9 +849,26 @@ impl eframe::App for App {
             return;
         }
         self.follow_update(ctx);
-        self.close.check(ctx, self.renders.unfinished());
+        let requested = ctx.input(|i| i.viewport().close_requested());
+        // Renders first, then the scene. While the scene's question is open, the window stays.
+        if requested && self.ask.asking() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        } else {
+            self.close.check(ctx, self.renders.unfinished());
+            if requested && !self.close.asking() && !self.close.sure() {
+                if let Some(map) = &mut self.map {
+                    map.finish_typing();
+                }
+                if self.scene_at_stake() {
+                    ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                    ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+                    self.want(ctx, Then::Close);
+                }
+            }
+        }
         // The window goes at once; the workers end, and what is left is saved, with it hidden.
-        if ctx.input(|i| i.viewport().close_requested()) && !self.close.asking() {
+        if requested && !self.close.asking() && !self.ask.asking() {
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
             self.closing = true;
         }
@@ -885,9 +919,13 @@ impl eframe::App for App {
         self.keys.take(ctx, raw, true);
         // After Tab is taken: the question's filter would drop it.
         self.close.filter(raw);
+        if self.ask.asking() {
+            only_answers(raw);
+            raw.hovered_files.clear();
+        }
         self.filter_for_update(raw);
         if let Some(map) = &mut self.map {
-            if self.close.asking() {
+            if self.close.asking() || self.ask.asking() {
                 map.close_menu();
             }
             map.menu_filter(raw);
@@ -920,7 +958,7 @@ impl eframe::App for App {
             _ => None,
         };
         self.changed.watch(&ctx, world);
-        if !self.close.asking() && !self.update_blocks() {
+        if !self.close.asking() && !self.update_blocks() && !self.ask.asking() {
             self.input(ui);
         }
         let changing = self.draw(ui)
@@ -932,13 +970,15 @@ impl eframe::App for App {
             || self.choose.asking()
             || (self.map.is_some() && self.packs.get().is_none());
         self.remember_switches(&ctx);
+        // Before the system's windows open: "Save" may want one.
+        self.show_scene_ask(&ctx);
         self.saving.open(frame, &ctx);
         self.choose.ask(frame, &ctx);
         self.scenes.ask(frame, self.saving.scene_folder(), &ctx);
         self.menu(&ctx);
         // Whatever took the preview off the screen, or the pointer's button up.
         look_hold::sweep(&ctx);
-        if self.close.asking() {
+        if self.close.asking() || self.ask.asking() {
             look_hold::release(&ctx);
         }
         self.close.show(&ctx, &mut self.drawn);
@@ -946,8 +986,10 @@ impl eframe::App for App {
             self.show_update(&ctx);
         }
         self.say_reset(&ctx);
-        self.keys
-            .finish(&ctx, self.close.asking() || self.update_blocks());
+        self.keys.finish(
+            &ctx,
+            self.close.asking() || self.update_blocks() || self.ask.asking(),
+        );
         self.tell_in_use(&ctx);
         if let Some(frames) = &mut self.frames {
             frames.work = frames.work.max(begun.elapsed());

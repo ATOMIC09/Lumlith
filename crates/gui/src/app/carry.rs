@@ -64,6 +64,8 @@ pub struct Old {
     opener: Arc<Opener>,
     packs: SharedPacks,
     kept: HashMap<PathBuf, Kept>,
+    /// The world left last.
+    left: Option<PathBuf>,
     screen: Screen<Arc<World>>,
     wall: WallView,
     tab: Option<Tab>,
@@ -130,6 +132,7 @@ impl App {
         self.opener = old.opener;
         self.packs = old.packs;
         self.kept = old.kept;
+        self.left = old.left;
         self.screen = old.screen;
         self.wall = old.wall;
         (self.times.names, self.times.printed) = old.times;
@@ -160,6 +163,7 @@ impl App {
         if let Some(map) = self.map.take() {
             tab = Some(map.tab());
             let key = map.key().to_path_buf();
+            self.left = Some(key.clone());
             let (worker, preview, iso, _, kept) = map.close();
             if let Some(kept) = kept {
                 self.kept.insert(key, kept);
@@ -211,6 +215,7 @@ impl App {
             opener: Arc::clone(&self.opener),
             packs: Arc::clone(&self.packs),
             kept: std::mem::take(&mut self.kept),
+            left: self.left.take(),
             screen: std::mem::replace(&mut self.screen, Screen::Wall),
             wall: std::mem::take(&mut self.wall),
             tab,

@@ -1,9 +1,9 @@
 //! The top bar of an opened world: its tabs, the scene's name and saving, and the screenshot.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use eframe::egui::{self, Rect, pos2};
-use project::{SceneBox, SceneFile, file_stem, numbered_name};
+use project::{SceneBox, SceneFile};
 
 use super::MapScreen;
 use crate::box_view;
@@ -12,10 +12,9 @@ use crate::opened::{Tab, tabs_width};
 use crate::save;
 use crate::save_picture;
 use crate::saving::{Kind, Saving};
+use crate::scene_ask::proposed_name;
 use crate::scene_bar::{self, Places};
 
-/// Seconds "Save" says that the file is written.
-const SAYS_SAVED: f64 = 2.0;
 /// The least width of the menu under the scene's name.
 const MENU: f32 = 188.0;
 
@@ -214,13 +213,8 @@ impl MapScreen {
             self.scene_saved(ctx, serial, saved);
             return;
         }
-        let name = match self.doc.file_name() {
-            Some(name) => format!("{name}.json"),
-            None => {
-                let folder = saving.scene_folder().unwrap_or(Path::new(""));
-                numbered_name(folder, &file_stem(&self.name), "json", &[])
-            }
-        };
+        let name = self.doc.file_name();
+        let name = proposed_name(name.as_deref(), &self.name, saving.scene_folder());
         let send = self.scenes_written.0.clone();
         let write = Box::new(move |chosen: PathBuf| {
             // The screen may be gone by now: the file is written all the same.
@@ -235,24 +229,5 @@ impl MapScreen {
         while let Ok((serial, saved)) = self.scenes_written.1.try_recv() {
             self.scene_saved(ctx, serial, saved);
         }
-    }
-
-    /// Takes note of what became of saving the scene with the number `serial`.
-    fn scene_saved(&mut self, ctx: &egui::Context, serial: u64, saved: save::Saved) {
-        // Another scene may be in the window by now.
-        if serial == self.doc.serial()
-            && let Some(path) = saved.path()
-        {
-            let scene = saved.scene();
-            if let Some(mut held) = self.boxes.get(scene.dimension) {
-                held.fix_heights(scene.bounds);
-                self.boxes.set(scene.dimension, held);
-            }
-            self.doc.saved(path.to_path_buf(), scene.clone());
-            self.saved_until = Some((serial, ctx.input(|i| i.time) + SAYS_SAVED));
-        }
-        self.printed = saved.path().map(Path::to_path_buf);
-        (self.saved, self.saved_picture) = (Some(saved), None);
-        ctx.request_repaint();
     }
 }
