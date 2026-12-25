@@ -138,8 +138,9 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 **1.0.2 has begun.**
 - V1 is done: `488cde9`, only the 13 crates of the workspace moved; the panel says "Version 1.0.2".
-- V2, the drawing, waits for the user's yes: `design-20-chunk-grid.png` and `design-21-chunk-grid-details.png` in `out/v1-mockups`, made from real pictures of the window by `out/v2/sheets.py`. What it proposes: a third row "Chunk grid" under "Water depth", not dimmed with "Shading"; a line is a light and a dark one of one pixel side by side, so it is seen on snow, water and black; fainter at 16 points per chunk, where the map opens, the usual strength from 32 on, none below 16; there the switch is dimmed with the hint "Zoom in to see the chunks", as "Clouds" does it; the box lies over the lines; the biome goes first when the bar is too narrow.
-- Open question with it: the ids of the game are not the names players know (`ice_plains` is "Snowy plains", `birch_forest_mutated` is "Old growth birch forest"). Proposed: a table of the known names.
+- V2, the drawing, is approved (320): `design-20-chunk-grid.png` and `design-21-chunk-grid-details.png` in `out/v1-mockups`, made from real pictures of the window by `out/v2/sheets.py`; the pictures `p1` to `p16`, `town`, `far` and `small` there are the map without a grid, to compare with.
+- V4, the grid, goes before V3, because V3 waits for the user's word on names. In two tasks: V4a the lines in the window, the switch and its remembering; V4b the lines in "Screenshot".
+- **Open, the user decides:** the names. The ids of the game are not always the names players know: `ice_plains` is "Snowy plains", and of 779 kinds of blocks in the big test world 73 have another name in the game's text file (`web` is "Cobweb", `hardened_clay` "Terracotta"). The text file has no biome names. Proposed: a table for the biomes and a short list of exceptions for blocks, both in 1.0.2.
 
 **What a session for 1.0.2 has to know:**
 - First commit: the version in `Cargo.toml` (`release.md`, "Version and tag"), so that no build of new code calls itself 1.0.1. The coder does it.

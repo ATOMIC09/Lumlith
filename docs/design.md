@@ -56,6 +56,7 @@ The system's interface font (decision 120), regular and semibold.
 - Buttons 36 high (32 in the top bar and in queue rows), fields 34, segments 30 inside 3 padding.
 - Gaps: 8 to 12 inside a group, 20 to 36 between groups.
 - Render box: line 2, dark edge 1, eight square handles of 12.
+- Chunk grid: a light line of 1 at the chunk's first block and a dark one of 1 before it; white at 30% and black at 40%, at 16 to 32 points per chunk 15% and 22%. Under the box.
 - Icons are drawn by us: 16 x 16, line 1.6, round ends.
 - Texts stand in the middle by the height of their capital letters. Lines, borders and handles sit on whole physical pixels at every display scale; the map at rest and the 3D view are drawn one to one.
 
@@ -121,6 +122,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Hide above", "Box top" and "Box bottom": lines and fields on the scale | The height above which the map hides blocks, and the heights rendered; the fields take exact numbers. The map follows "Hide above" while it is dragged |
 | Sun dial | The sky seen from above, north up: the direction of the dot is where the sun stands, its distance from the middle how high. Low sun shows relief, high sun shows colours |
 | "Shading", "Water depth" | Off shows the plain colours of the blocks, or the ground under the water |
+| "Chunk grid", off at first; dimmed while chunks are smaller than 16 points | Shows where chunks begin and end, to place a farm or to measure. "Screenshot" has the lines when they are on the screen |
 | X, Y and Z under the pointer, and the block's name | Finds a place by its coordinates; Y tells the height to cut at; the name says what one looks at |
 | "Screenshot" | Keeps what is on the screen, without box and marks, where the user chooses, as for a scene. Not "picture": that reads like the finished render |
 | Menu on right click: "Open 3D here", "Hide above this block", "Hide this block and above", "Copy coordinates" | Acts on the block under the pointer without a way through the side column; only entries that can act are listed |
