@@ -83,7 +83,7 @@ impl MapScreen {
                     }
                     self.follow.building = runs_lacking > 0;
                 }
-                Message::Name { ask, text } => self.names.answer(ask, text),
+                Message::Name { ask, named } => self.names.answer(ask, named),
                 Message::Failed(e) => self.error = Some(e),
             }
         }

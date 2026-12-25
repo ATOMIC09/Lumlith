@@ -1,8 +1,9 @@
-//! The status bar under the map: the block under the pointer, the length bar and zoom.
+//! The status bar under the map: block and biome under the pointer, the length bar and zoom.
 
 use eframe::egui::{self, Align, Color32, CursorIcon, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use map::MapLevel;
 
+use crate::block_name::Named;
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::{pixels, text, theme};
@@ -64,6 +65,11 @@ fn name_fits(zoom: &Zoom, width: f32) -> bool {
     zoom.line.is_some() && POSITION + width + 8.0 <= zoom.minus - 24.0
 }
 
+/// The fullest text of `named` that has room, by the width `measure` gives; none is cut off.
+fn name_text(zoom: &Zoom, named: &Named, measure: impl Fn(&str) -> f32) -> Option<String> {
+    named.texts().find(|text| name_fits(zoom, measure(text)))
+}
+
 /// How long the length bar is at a level.
 fn length_text(level: MapLevel) -> String {
     // A power of two, so it is exact, also below 1.
@@ -102,13 +108,13 @@ pub fn position(ui: &egui::Ui, rect: Rect, block: [Option<i32>; 3], drawn: &mut 
     }
 }
 
-/// Draws the bar in `rect`, with the name of the block under the pointer; returns the levels to go closer, negative for farther.
+/// Draws the bar in `rect`, with what is under the pointer; returns the levels to go closer, negative for farther.
 pub fn status_named(
     ui: &mut egui::Ui,
     rect: Rect,
     level: MapLevel,
     under: Option<Under>,
-    name: Option<String>,
+    name: Option<Named>,
     drawn: &mut Vec<String>,
 ) -> i32 {
     let ppp = ui.ctx().pixels_per_point();
@@ -132,11 +138,12 @@ pub fn status_named(
     let places = zoom_places(rect.width(), ppp, room);
     if let Some(name) = name {
         let painter = ui.painter();
-        let galley = painter.layout_no_wrap(name.clone(), semibold(14.0), theme::TEXT);
-        if name_fits(&places, galley.size().x.ceil()) {
+        let lay =
+            |text: &str| painter.layout_no_wrap(text.to_string(), semibold(14.0), theme::TEXT);
+        if let Some(words) = name_text(&places, &name, |t| lay(t).size().x.ceil()) {
             let at = pos2(rect.left() + AFTER_POSITION, middle);
-            text::galley(painter, at, Align::Min, galley, theme::TEXT);
-            drawn.push(name);
+            text::galley(painter, at, Align::Min, lay(&words), theme::TEXT);
+            drawn.push(words);
         }
     }
     let plus = button(rect.left() + places.plus + size.x);
@@ -249,6 +256,28 @@ mod tests {
         // Without the length bar there is no name either.
         let narrow = zoom_places(479.0, 1.0, room);
         assert!(narrow.line.is_none() && !name_fits(&narrow, 1.0));
+    }
+
+    #[test]
+    fn the_biome_goes_before_the_block() {
+        let zoom = zoom_places(1279.0, 1.0, 75.0);
+        let named = Named {
+            block: "Grass block".into(),
+            biome: Some("Cherry grove".into()),
+        };
+        // The widest name that fits, and a text of each kind measured against it.
+        let most = zoom.minus - 24.0 - 8.0 - POSITION;
+        let said = |both: f32, block: f32| {
+            name_text(
+                &zoom,
+                &named,
+                |t| if t.contains(',') { both } else { block },
+            )
+        };
+        let both = Some("Grass block, Cherry grove".to_string());
+        assert_eq!(said(most, 0.0), both);
+        assert_eq!(said(most + 1.0, most).as_deref(), Some("Grass block"));
+        assert_eq!(said(most + 2.0, most + 1.0), None);
     }
 
     #[test]

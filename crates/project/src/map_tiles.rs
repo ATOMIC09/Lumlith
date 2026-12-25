@@ -87,6 +87,27 @@ pub struct Step {
     pub runs_lacking: usize,
 }
 
+/// One column of blocks, as [`MapTiles::column`] gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Column {
+    /// The cells shown, top first.
+    pub cells: Vec<PaletteEntry>,
+    /// The numeric biome id at the highest of them; `None` without cells or without a biome.
+    pub biome: Option<u16>,
+}
+
+/// The column at (x, z) inside a region.
+fn column_of(columns: &RegionColumns, x: usize, z: usize) -> Column {
+    let layers = columns.column(x, z);
+    let cells = layers
+        .iter()
+        .map(|l| columns.palette[l.palette as usize].clone());
+    Column {
+        cells: cells.collect(),
+        biome: columns.biome(x, z).filter(|_| !layers.is_empty()),
+    }
+}
+
 /// What [`MapTiles`] has done so far.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TileStats {
@@ -628,9 +649,9 @@ impl MapTiles<'_> {
         Some(cell_floors(self.store.bottoms(region)?))
     }
 
-    /// The cells of the column at block (x, z), top first, at the cut set; `None` when its
-    /// region is not at hand without a scan.
-    pub fn column(&mut self, x: i32, z: i32) -> Option<Vec<PaletteEntry>> {
+    /// The column at block (x, z) at the cut set; `None` when its region is not at hand
+    /// without a scan.
+    pub fn column(&mut self, x: i32, z: i32) -> Option<Column> {
         let side = REGION_SIDE as i32;
         let region = RegionPos {
             x: x.div_euclid(side),
@@ -640,11 +661,8 @@ impl MapTiles<'_> {
             self.looked = Some(self.store.peek(region)?);
         }
         let columns = self.looked.as_ref()?;
-        let layers = columns.column(x.rem_euclid(side) as usize, z.rem_euclid(side) as usize);
-        let cells = layers
-            .iter()
-            .map(|l| columns.palette[l.palette as usize].clone());
-        Some(cells.collect())
+        let inside = [x, z].map(|n| n.rem_euclid(side) as usize);
+        Some(column_of(columns, inside[0], inside[1]))
     }
 
     /// How far the tile `key` is.
@@ -991,6 +1009,10 @@ fn paint(
 
 #[cfg(test)]
 mod tests {
+    use blocks::Context;
+    use map::{Class, Layer, NO_BIOME};
+    use world::BlockState;
+
     use super::*;
 
     /// The keys kept, sorted.
@@ -1036,6 +1058,46 @@ mod tests {
         assert_eq!(floors.len(), 64 * 64);
         assert_eq!((floors[0], floors[1], floors[64]), (NO_TOP, -70, 5));
         assert_eq!(floors.iter().filter(|&&f| f != NO_TOP).count(), 2);
+    }
+
+    #[test]
+    fn a_column_has_its_cells_and_its_biome() {
+        let size = REGION_SIDE * REGION_SIDE;
+        // Columns 0 and 1 have one cell each, column 2 none.
+        let mut counts = vec![0; size];
+        (counts[0], counts[1]) = (1, 1);
+        let mut biomes = vec![NO_BIOME; size];
+        (biomes[0], biomes[2]) = (7, 7);
+        let entry = PaletteEntry {
+            layer0: BlockState::new("minecraft:stone", vec![]),
+            layer1: None,
+            ctx: Context::default(),
+            class: Class::Floor,
+        };
+        let columns = RegionColumns::from_parts(
+            RegionPos { x: 0, z: 0 },
+            vec![entry.clone()],
+            counts,
+            vec![false; size],
+            vec![Layer { palette: 0, y: 60 }; 2],
+            biomes,
+            Default::default(),
+        )
+        .unwrap();
+        let cells = vec![entry];
+        let with = Column {
+            cells: cells.clone(),
+            biome: Some(7),
+        };
+        assert_eq!(column_of(&columns, 0, 0), with);
+        let without = Column { cells, biome: None };
+        assert_eq!(column_of(&columns, 1, 0), without);
+        // An empty column has no biome, whatever is stored for it.
+        let empty = Column {
+            cells: Vec::new(),
+            biome: None,
+        };
+        assert_eq!(column_of(&columns, 2, 0), empty);
     }
 
     #[test]

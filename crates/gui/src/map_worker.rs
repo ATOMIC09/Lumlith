@@ -14,7 +14,7 @@ use map::{MapLevel, TileKey};
 use project::{Packs, Places, Tile, TileSettings};
 use world::{Dimension, RegionPos};
 
-use crate::block_name;
+use crate::block_name::Named;
 use crate::chunk_grid::Lines;
 use crate::light::Light;
 use crate::opening::World;
@@ -113,8 +113,8 @@ pub enum Message {
     Name {
         /// The question.
         ask: NameAsk,
-        /// The text; `None` for an empty column or one that is not at hand.
-        text: Option<String>,
+        /// Block and biome; `None` for an empty column or one that is not at hand.
+        named: Option<Named>,
     },
     /// The worker ended with an error.
     Failed(String),
@@ -447,9 +447,9 @@ fn work(
                             });
                         }
                         if let Some(ask) = name {
-                            let cells = tiles.column(ask.at[0], ask.at[1]);
-                            let text = cells.and_then(|c| block_name::of_cells(&c));
-                            if send.send(Message::Name { ask, text }).is_err() {
+                            let column = tiles.column(ask.at[0], ask.at[1]);
+                            let named = column.and_then(|c| Named::of_column(&c));
+                            if send.send(Message::Name { ask, named }).is_err() {
                                 return Ok((of, false));
                             }
                             ctx.request_repaint();

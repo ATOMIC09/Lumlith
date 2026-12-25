@@ -153,10 +153,10 @@ fn names_the_top_block_shown() {
             assert!(started.elapsed() < LIMIT, "no name at {cut:?}");
             std::thread::sleep(Duration::from_millis(10));
             worker.ask_name(ask);
-            if let Message::Name { ask: of, text } = messages.recv_timeout(LIMIT).unwrap() {
+            if let Message::Name { ask: of, named } = messages.recv_timeout(LIMIT).unwrap() {
                 assert_eq!(of, ask);
-                if let Some(text) = text {
-                    return text;
+                if let Some(named) = named {
+                    return named.block;
                 }
             }
         }

@@ -9,6 +9,7 @@ use project::{ISO_SAMPLES, IsoHit, IsoPlane, IsoTops};
 use world::Dimension;
 
 use crate::areas::Areas;
+use crate::block_name::Named;
 use crate::column;
 use crate::iso_pick::{Ask, Picker};
 use crate::iso_worker::{IsoOf, IsoWorker};
@@ -464,7 +465,9 @@ impl IsoScreen {
                 y: Some(hit.block[1]),
                 z: hit.block[2],
             });
+        // The isometric view names the block only.
         let name = under.as_ref().and(self.name.clone());
+        let name = name.map(|block| Named { block, biome: None });
         let around = plane_bounds(self.plane(), bounds, column::range(dim));
         let Some(view) = &mut self.view else {
             return;

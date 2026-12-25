@@ -54,7 +54,7 @@ pub use map_cache::{clear_map_caches, map_caches_size, prune_cut_caches};
 pub use map_job::{MapDrawing, MapGpuStats, MapJob, MapShade, scan_start, write_map_png};
 pub use map_models::{BedrockMap, WorldBiomes};
 pub use map_tiles::{
-    MapTiles, NO_TOP, Step, TILE_CACHE, Tile, TileSettings, TileStats, with_map_tiles,
+    Column, MapTiles, NO_TOP, Step, TILE_CACHE, Tile, TileSettings, TileStats, with_map_tiles,
 };
 pub use own_data::{
     UPDATE_INSTALLER, UPDATE_PROGRAM, delete_own_data, delete_update, own_data_folder,

@@ -1,8 +1,9 @@
-//! The name of the block under the pointer: the words for a column, and the asking for them.
+//! What is under the pointer: the words for a column, and the asking for them.
 
 use bedrock::shown_names;
 use eframe::egui;
 use map::PaletteEntry;
+use project::Column;
 use world::{BlockState, PropValue};
 
 use crate::map_worker::{MapWorker, NameAsk};
@@ -78,6 +79,31 @@ pub fn of_cells(cells: &[PaletteEntry]) -> Option<String> {
     column_text(cells.iter().map(|c| (&c.layer0, c.layer1.as_ref())))
 }
 
+/// What the status bar says of a column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    /// The words for its blocks.
+    pub block: String,
+    /// The name of its biome, where known.
+    pub biome: Option<String>,
+}
+
+impl Named {
+    /// Block and biome of a map column; `None` for an empty one.
+    pub fn of_column(column: &Column) -> Option<Named> {
+        Some(Named {
+            block: of_cells(&column.cells)?,
+            biome: column.biome.and_then(|id| shown_names::biome(id.into())),
+        })
+    }
+
+    /// The texts the bar may show, the fullest first.
+    pub fn texts(&self) -> impl Iterator<Item = String> {
+        let both = self.biome.as_ref().map(|b| format!("{}, {b}", self.block));
+        both.into_iter().chain([self.block.clone()])
+    }
+}
+
 /// The cells a ray of the isometric view meets, the nearest first, as far as the name needs.
 #[derive(Default)]
 pub struct Ray(Vec<(BlockState, Option<BlockState>)>);
@@ -117,18 +143,18 @@ pub struct Names {
     /// The steps of the worker when it was last asked.
     steps: u64,
     /// The newest answer.
-    answer: Option<(NameAsk, Option<String>)>,
-    /// The name on screen.
-    shown: Option<String>,
+    answer: Option<(NameAsk, Option<Named>)>,
+    /// What is on screen.
+    shown: Option<Named>,
 }
 
 impl Names {
     /// Takes the worker's answer.
-    pub fn answer(&mut self, ask: NameAsk, text: Option<String>) {
-        self.answer = Some((ask, text));
+    pub fn answer(&mut self, ask: NameAsk, named: Option<Named>) {
+        self.answer = Some((ask, named));
     }
 
-    /// The name to show for the column of `ask` under the pointer, `None` for no column.
+    /// What to show for the column of `ask` under the pointer, `None` for no column.
     /// `steps` counts the worker's steps: after one, a column not at hand is asked again.
     pub fn show(
         &mut self,
@@ -136,7 +162,7 @@ impl Names {
         worker: &MapWorker,
         ask: Option<NameAsk>,
         steps: u64,
-    ) -> Option<String> {
+    ) -> Option<Named> {
         let now = ctx.input(|i| i.time);
         let (send, shown) = self.next(ask, steps, now);
         if let Some(ask) = send {
@@ -148,11 +174,11 @@ impl Names {
         shown
     }
 
-    /// The answer's text for the column asked about.
-    fn found(&self) -> Option<&str> {
+    /// The answer for the column asked about.
+    fn found(&self) -> Option<&Named> {
         let (ask, _) = self.asked?;
-        let (of, text) = self.answer.as_ref()?;
-        (*of == ask).then_some(text.as_deref()).flatten()
+        let (of, named) = self.answer.as_ref()?;
+        (*of == ask).then_some(named.as_ref()).flatten()
     }
 
     /// What to ask now and what to show.
@@ -161,7 +187,7 @@ impl Names {
         ask: Option<NameAsk>,
         steps: u64,
         now: f64,
-    ) -> (Option<NameAsk>, Option<String>) {
+    ) -> (Option<NameAsk>, Option<Named>) {
         let Some(ask) = ask else {
             (self.asked, self.shown) = (None, None);
             return (None, None);
@@ -177,7 +203,7 @@ impl Names {
         });
         let since = self.asked.map_or(0.0, |(_, at)| now - at);
         match self.found() {
-            Some(text) => self.shown = Some(text.to_string()),
+            Some(named) => self.shown = Some(named.clone()),
             None if since >= STAYS => self.shown = None,
             None => {}
         }
@@ -263,6 +289,51 @@ mod tests {
     }
 
     #[test]
+    fn says_the_biome_after_the_block() {
+        let column = |cells: &[&str], biome| Column {
+            cells: cells
+                .iter()
+                .map(|name| PaletteEntry {
+                    layer0: state(name),
+                    layer1: None,
+                    ctx: Default::default(),
+                    class: map::Class::Floor,
+                })
+                .collect(),
+            biome,
+        };
+        let texts = |cells: &[&str], biome| {
+            Named::of_column(&column(cells, biome)).map(|n| n.texts().collect::<Vec<_>>())
+        };
+        let grass = ["grass"];
+        let both = ["Grass block, Plains", "Grass block"].map(String::from);
+        assert_eq!(texts(&grass, Some(1)), Some(both.to_vec()));
+        let block = Some(vec!["Grass block".to_string()]);
+        // No biome, and one the table of ids does not have.
+        assert_eq!(texts(&grass, None), block);
+        assert_eq!(texts(&grass, Some(60_000)), block);
+        assert_eq!(texts(&[], Some(1)), None);
+    }
+
+    #[test]
+    fn an_answer_for_another_column_does_not_show_its_biome() {
+        let ask = |x| NameAsk {
+            dim: Dimension::Overworld,
+            cut: None,
+            at: [x, 0],
+        };
+        let late = Named {
+            block: "Sand".into(),
+            biome: Some("Desert".into()),
+        };
+        let mut names = Names::default();
+        names.next(Some(ask(1)), 0, 0.0);
+        names.next(Some(ask(2)), 0, 1.0);
+        names.answer(ask(1), Some(late));
+        assert_eq!(names.next(Some(ask(2)), 0, 1.01), (None, None));
+    }
+
+    #[test]
     fn a_ray_is_followed_through_water_to_what_lies_under_it() {
         let mut ray = Ray::default();
         for _ in 0..3 {
@@ -298,8 +369,11 @@ mod tests {
         let mut names = Names::default();
         assert_eq!(names.next(Some(ask(1)), 3, 0.0), (Some(ask(1)), None));
         assert!(names.waiting(0.0));
-        names.answer(ask(1), Some("Sand".into()));
-        let sand = Some("Sand".to_string());
+        let sand = Some(Named {
+            block: "Sand".into(),
+            biome: Some("Desert".into()),
+        });
+        names.answer(ask(1), sand.clone());
         assert_eq!(names.next(Some(ask(1)), 3, 0.01), (None, sand.clone()));
         assert!(!names.waiting(0.01));
         // Another column: the old name for 0.1 s.
@@ -307,7 +381,7 @@ mod tests {
             names.next(Some(ask(2)), 3, 1.0),
             (Some(ask(2)), sand.clone())
         );
-        assert_eq!(names.next(Some(ask(2)), 3, 1.05), (None, sand));
+        assert_eq!(names.next(Some(ask(2)), 3, 1.05), (None, sand.clone()));
         assert_eq!(names.next(Some(ask(2)), 3, 1.2), (None, None));
         // Not at hand: asked again only after a step of the worker.
         names.answer(ask(2), None);
