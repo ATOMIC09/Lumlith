@@ -2,7 +2,7 @@
 //! Windows install the new version and starts the program again. No window of Lumlith's own.
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
@@ -55,23 +55,47 @@ fn again(after: After, passed: &[OsString]) -> Vec<OsString> {
     args
 }
 
+/// The working folder of the program's new start: the one the copy was started in, so that
+/// relative paths among the arguments still fit, or the program's own if that one is gone.
+fn start_folder(started_in: Option<PathBuf>, program: &Path) -> Option<PathBuf> {
+    let started_in = started_in.filter(|folder| folder.is_dir());
+    started_in.or_else(|| program.parent().map(Path::to_path_buf))
+}
+
+/// The program's new start.
+fn restart(program: &Path, args: Vec<OsString>, started_in: Option<PathBuf>) -> Command {
+    let mut command = Command::new(program);
+    command.args(args);
+    if let Some(folder) = start_folder(started_in, program) {
+        command.current_dir(folder);
+    }
+    command
+}
+
 /// Installs `installer` and starts `program` again with `passed`. Changes nothing when the
 /// user gives up waiting for Lumlith to close.
 pub fn run(installer: &Path, program: &Path, passed: &[OsString]) -> ExitCode {
+    // First of all: a start of Lumlith must not clean away what is being installed.
+    message::hold_mutex(&super::copy_mutex());
+    let system = message::system_folder();
+    // Out of the folder the window worked in, which may be the one Windows is to replace.
+    let started_in = std::env::current_dir().ok();
+    if let Some(system) = &system {
+        let _ = std::env::set_current_dir(system);
+    }
     message::sharp_at_every_scale();
     wait(QUIET, LOOK, uninstall::is_open);
     if !uninstall::closed() {
         return ExitCode::SUCCESS;
     }
-    let status =
-        message::system_folder().and_then(|system| installation(&system, installer).status().ok());
+    let status = system.and_then(|system| installation(&system, installer).status().ok());
     let after = if worked(status.and_then(|s| s.code())) {
         After::Updated
     } else {
         After::Failed
     };
     // Also after a failure: the old version is still there.
-    match Command::new(program).args(again(after, passed)).spawn() {
+    match restart(program, again(after, passed), started_in).spawn() {
         Ok(_) => ExitCode::SUCCESS,
         Err(_) => ExitCode::FAILURE,
     }
@@ -111,6 +135,21 @@ mod tests {
         let args = again(After::Updated, &passed);
         assert_eq!(args[..2], ["--updated", "a world"]);
         assert_eq!(again(After::Failed, &[])[0], "--update-failed");
+    }
+
+    #[test]
+    fn the_program_starts_in_the_folder_it_was_started_in() {
+        let there = std::env::temp_dir();
+        let program = Path::new(r"C:\a folder\lumlith-app.exe");
+        let command = restart(program, vec!["a b".into()], Some(there.clone()));
+        assert_eq!(command.get_current_dir(), Some(there.as_path()));
+        assert_eq!(command.get_program(), program);
+        assert!(command.get_args().eq(["a b"]));
+        // Gone, or not known: the program's own folder.
+        for started_in in [Some(there.join("lumlith-no-such-folder")), None] {
+            let command = restart(program, Vec::new(), started_in);
+            assert_eq!(command.get_current_dir(), program.parent());
+        }
     }
 
     #[test]

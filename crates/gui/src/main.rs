@@ -140,12 +140,17 @@ fn fail(text: &str) -> ExitCode {
 
 /// Reads all that is needed before the window, then runs it.
 fn run(options: &options::Options, start: Instant) -> Result<(), String> {
+    // Looked at before this window marks itself.
+    #[cfg(windows)]
+    let other_window = uninstall::is_open();
+    #[cfg(not(windows))]
+    let other_window = false;
     // Tells `--uninstall` that Lumlith is open; a script run is no window of the user's.
     #[cfg(windows)]
     if options.script.is_none() || self_update::SCRIPTS_COUNT {
         uninstall::mark_open();
     }
-    self_update::clean();
+    self_update::clean(options.script.is_some(), other_window);
     let script = match &options.script {
         Some(path) => {
             let text = std::fs::read_to_string(path)

@@ -85,6 +85,20 @@ pub fn name() -> String {
     "Lumlith".to_string()
 }
 
+/// The mutex the copy that installs holds for as long as it runs.
+#[cfg(windows)]
+fn copy_mutex() -> String {
+    format!("Local\\{}-update", name())
+}
+
+/// True while a copy is installing.
+fn copy_at_work() -> bool {
+    #[cfg(windows)]
+    return crate::message::mutex_exists(&copy_mutex());
+    #[cfg(not(windows))]
+    false
+}
+
 /// Where the newest release is asked for, if the program knows its source.
 pub fn latest_url() -> Option<String> {
     #[cfg(feature = "try-update")]

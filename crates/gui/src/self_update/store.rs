@@ -76,9 +76,39 @@ fn drive(path: &Path) -> String {
     }
 }
 
+/// What the cleaning at a start does when it looks.
+#[derive(Debug, PartialEq, Eq)]
+enum Look {
+    /// The folder is not this start's to empty.
+    Leave,
+    /// A copy is installing: look again.
+    Wait,
+    /// Empty it.
+    Delete,
+}
+
+/// Another window may have an update ready, and a copy at work still needs its files.
+fn look(other_window: bool, copy_at_work: bool) -> Look {
+    if other_window {
+        Look::Leave
+    } else if copy_at_work {
+        Look::Wait
+    } else {
+        Look::Delete
+    }
+}
+
+/// A script stays away from the user's own data, except in a build for trying.
+fn cleans(scripted: bool, scripts_count: bool) -> bool {
+    !scripted || scripts_count
+}
+
 /// Empties the folder of the update before this start, in the background: the copy that
-/// started this program may still be ending.
-pub fn clean() {
+/// started this program may still be ending. `other_window` says whether one was open already.
+pub fn clean(scripted: bool, other_window: bool) {
+    if !cleans(scripted, super::SCRIPTS_COUNT) {
+        return;
+    }
     let Some(folder) = super::folder() else {
         return;
     };
@@ -87,8 +117,14 @@ pub fn clean() {
             {
                 let _held = FOLDER.lock().unwrap_or_else(PoisonError::into_inner);
                 // Not what this program has stored meanwhile.
-                if STORED.load(Ordering::SeqCst) || delete_update(&folder) {
+                if STORED.load(Ordering::SeqCst) {
                     return;
+                }
+                match look(other_window, super::copy_at_work()) {
+                    Look::Leave => return,
+                    Look::Wait => {}
+                    Look::Delete if delete_update(&folder) => return,
+                    Look::Delete => {}
                 }
             }
             std::thread::sleep(APART);
@@ -99,6 +135,22 @@ pub fn clean() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_window_or_a_copy_at_work_keeps_the_update() {
+        assert_eq!(look(true, false), Look::Leave);
+        assert_eq!(look(true, true), Look::Leave);
+        assert_eq!(look(false, true), Look::Wait);
+        assert_eq!(look(false, false), Look::Delete);
+    }
+
+    #[test]
+    fn a_script_run_cleans_only_in_a_build_for_trying() {
+        assert!(cleans(false, false));
+        assert!(!cleans(true, false));
+        assert!(cleans(false, true));
+        assert!(cleans(true, true));
+    }
 
     #[cfg(windows)]
     #[test]
