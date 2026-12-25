@@ -193,32 +193,39 @@ def scan(folder, out):
         rows = ["## VirusTotal", "", "| File | State | Scanners | Alarms |", "|---|---|---:|---|"]
         for result in results:
             alarms = ", ".join(f"{clean(a['scanner'])}: {clean(a['result'])}" for a in result["alarms"])
-            rows.append(f"| {result['name']} | {result['state']} | {result['answered']} | {alarms or 'none'} |")
+            answered, alarms = (result["answered"], alarms or "none") if result["state"] == DONE else ("-", "-")
+            rows.append(f"| {result['name']} | {result['state']} | {answered} | {alarms} |")
         with open(summary, "a", encoding="utf-8") as file:
             file.write("\n".join(rows) + "\n")
+
+
+def page_of(result):
+    return f"https://www.virustotal.com/gui/file/{result['sha256']}"
 
 
 def warning(result):
     lines = ["> [!WARNING]"]
     if result["state"] != DONE:
         lines.append(f"> **{result['name']}**: no answer from VirusTotal in time.")
+        # There is nothing to report yet.
+        advice = f"Look at its [VirusTotal page]({page_of(result)}) first"
     else:
         lines.append(f"> **{result['name']}**: alarm from {len(result['alarms'])} of {result['answered']} scanners.")
         lines.append(">")
         lines += [f"> - {clean(a['scanner'])}: {clean(a['result'])}" for a in result["alarms"]]
-    lines += [">", "> Report the file first; remove this box before publishing."]
+        advice = "Report the file first"
+    lines += [">", f"> {advice}; remove this box before publishing."]
     return "\n".join(lines)
 
 
 def scan_line(result):
-    page = f"https://www.virustotal.com/gui/file/{result['sha256']}"
     if result["state"] != DONE:
         words = "no answer from VirusTotal in time"
     else:
         count = len(result["alarms"])
         verb = "raises" if count == 1 else "raise"
         words = f"{count} of {result['answered']} scanners {verb} an alarm"
-    return f"- [{result['name']}]({page}): {words}"
+    return f"- [{result['name']}]({page_of(result)}): {words}"
 
 
 def notes(folder, scanned, message_file, out):
