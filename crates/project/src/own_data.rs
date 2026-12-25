@@ -1,5 +1,5 @@
 //! All the program has saved in its own folder of the local app data, for its removal: the map
-//! caches, leftover copies of worlds and the settings file.
+//! caches, leftover copies of worlds, a downloaded update and the settings file.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,6 +10,12 @@ use crate::{clear_map_caches, map_caches_size};
 
 /// The settings file's name in the folder, as [`crate::settings_path`] gives it.
 const SETTINGS: &str = "settings.json";
+/// The folder of a downloaded update, in the program's folder.
+const UPDATE: &str = "update";
+/// The downloaded installer's file name in the folder of an update.
+pub const UPDATE_INSTALLER: &str = "lumlith-setup.msi";
+/// The file name there of the copy of the program that runs the installer.
+pub const UPDATE_PROGRAM: &str = "lumlith-update.exe";
 
 /// The program's folder, or `None` when the needed variable is not set. Meant for Windows, where
 /// caches and settings share it.
@@ -28,6 +34,39 @@ fn settings_size(folder: &Path) -> Option<u64> {
     meta.is_file().then_some(meta.len())
 }
 
+/// The folder of a downloaded update in the program's folder `own`.
+pub fn update_folder(own: &Path) -> PathBuf {
+    own.join(UPDATE)
+}
+
+/// The update's two files that are plain files in `folder`, with their sizes.
+fn update_files(folder: &Path) -> Vec<(PathBuf, u64)> {
+    if !is_folder(folder) {
+        return Vec::new();
+    }
+    let plain = |name: &str| {
+        let path = folder.join(name);
+        let meta = fs::symlink_metadata(&path).ok()?;
+        meta.is_file().then_some((path, meta.len()))
+    };
+    [UPDATE_INSTALLER, UPDATE_PROGRAM]
+        .into_iter()
+        .filter_map(plain)
+        .collect()
+}
+
+/// Deletes the two files of an update in `folder` and then the folder if that left it empty,
+/// following no link; false while one of the files cannot be deleted.
+pub fn delete_update(folder: &Path) -> bool {
+    for (path, _) in update_files(folder) {
+        let _ = fs::remove_file(path);
+    }
+    if is_folder(folder) {
+        let _ = fs::remove_dir(folder);
+    }
+    update_files(folder).is_empty()
+}
+
 /// The bytes of all that [`delete_own_data`] would delete; `None` when there is nothing.
 pub fn own_data_size(folder: &Path) -> Option<u64> {
     if !is_folder(folder) {
@@ -36,14 +75,17 @@ pub fn own_data_size(folder: &Path) -> Option<u64> {
     let maps = folder.join("maps");
     let caches = is_folder(&maps).then(|| map_caches_size(&maps)).flatten();
     let copies = Some(leftovers_size(&folder.join("snapshots"))).filter(|&n| n > 0);
+    let update = update_files(&update_folder(folder));
+    let update = update.into_iter().map(|(_, bytes)| bytes);
     [caches, copies, settings_size(folder)]
         .into_iter()
         .flatten()
+        .chain(update)
         .reduce(u64::saturating_add)
 }
 
-/// Deletes the map caches, the copies of worlds nobody holds and the settings file in `folder`,
-/// then the folders that left empty.
+/// Deletes the map caches, the copies of worlds nobody holds, a downloaded update and the settings
+/// file in `folder`, then the folders that left empty.
 ///
 /// No link or junction is followed, `folder` itself included; foreign files stay, and so does what
 /// cannot be deleted, without an error.
@@ -57,6 +99,7 @@ pub fn delete_own_data(folder: &Path) {
         clear_map_caches(&maps);
     }
     delete_leftovers(&snapshots);
+    delete_update(&update_folder(folder));
     if settings_size(folder).is_some() {
         let _ = fs::remove_file(folder.join(SETTINGS));
     }
@@ -96,12 +139,15 @@ mod tests {
         fs::write(path, vec![b'x'; bytes]).unwrap();
     }
 
-    /// One cache file, one leftover copy and the settings in `folder`: 1 + 2 + 4 bytes.
+    /// One cache file, one leftover copy, the settings and an update in `folder`:
+    /// 1 + 2 + 4 + 8 + 16 bytes.
     fn fill(folder: &Path) {
         file(folder.join("maps/town-01234567/overworld/r.0.0.map"), 1);
         file(folder.join("snapshots/town/level.dat"), 2);
         file(folder.join("snapshots/town.lock"), 0);
         file(folder.join(SETTINGS), 4);
+        file(folder.join("update").join(UPDATE_INSTALLER), 8);
+        file(folder.join("update").join(UPDATE_PROGRAM), 16);
     }
 
     /// Makes `link` point at the folder `target`.
@@ -127,7 +173,7 @@ mod tests {
         let folder = tmp.0.join("data");
         assert_eq!(own_data_size(&folder), None);
         fill(&folder);
-        assert_eq!(own_data_size(&folder), Some(7));
+        assert_eq!(own_data_size(&folder), Some(31));
         delete_own_data(&folder);
         assert!(!folder.exists() && tmp.0.exists());
     }
@@ -155,8 +201,8 @@ mod tests {
 
     #[test]
     fn no_junction_is_followed_or_removed() {
-        // The folder itself, then each of the two inside it.
-        for part in ["", "maps", "snapshots"] {
+        // The folder itself, then each of those inside it.
+        for part in ["", "maps", "snapshots", "update"] {
             let tmp = Temp::new(&format!("link-{part}"));
             let folder = tmp.0.join("data");
             let outside = tmp.0.join("outside");
@@ -169,11 +215,32 @@ mod tests {
                 (folder.join(part), outside.join(part))
             };
             link_dir(&to, &at);
+            // Only what lies beside the link counts and goes.
             assert_eq!(own_data_size(&folder), None, "{part}");
             delete_own_data(&folder);
-            assert_eq!(own_data_size(&outside), Some(7), "{part}");
+            assert_eq!(own_data_size(&outside), Some(31), "{part}");
             assert!(at.exists(), "{part}: the junction stays");
         }
+    }
+
+    #[test]
+    fn only_the_two_files_of_an_update_are_deleted_and_no_link_is_followed() {
+        let tmp = Temp::new("update");
+        let folder = update_folder(&tmp.0);
+        assert!(delete_update(&folder));
+        fill(&tmp.0);
+        assert!(delete_update(&folder));
+        assert!(!folder.exists() && tmp.0.join(SETTINGS).is_file());
+        // A foreign file and a link under a known name stay, and so does the folder.
+        let outside = tmp.0.join("outside");
+        file(outside.join("mine.txt"), 1);
+        file(folder.join("notes.txt"), 1);
+        file(folder.join(UPDATE_INSTALLER), 1);
+        link_dir(&outside, &folder.join(UPDATE_PROGRAM));
+        assert!(delete_update(&folder));
+        assert!(!folder.join(UPDATE_INSTALLER).exists());
+        assert!(folder.join("notes.txt").is_file());
+        assert!(folder.join(UPDATE_PROGRAM).join("mine.txt").is_file());
     }
 
     /// A file that another program holds without sharing cannot be deleted on Windows.

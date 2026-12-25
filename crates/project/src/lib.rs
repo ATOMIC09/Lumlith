@@ -56,7 +56,10 @@ pub use map_models::{BedrockMap, WorldBiomes};
 pub use map_tiles::{
     MapTiles, NO_TOP, Step, TILE_CACHE, Tile, TileSettings, TileStats, with_map_tiles,
 };
-pub use own_data::{delete_own_data, own_data_folder, own_data_size};
+pub use own_data::{
+    UPDATE_INSTALLER, UPDATE_PROGRAM, delete_own_data, delete_update, own_data_folder,
+    own_data_size, update_folder,
+};
 pub use picture::{Picture, load_picture};
 pub use places::{Places, game_packs, has_worlds};
 pub use preview::Preview;
