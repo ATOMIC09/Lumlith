@@ -17,9 +17,9 @@ It reads worlds of Minecraft Bedrock Edition.
 
 ## Download
 
-**[Download Lumlith 1.0.0 for Windows](../../releases/download/v1.0.0/lumlith-setup-1.0.0-windows-x64.msi)**
-
-The [latest release](../../releases/latest) also has `lumlith-app`, which runs without installing, and `lumlith-cli`, the command line.
+- **[Download for Windows (v1.0.0)](../../releases/download/v1.0.0/lumlith-setup-1.0.0-windows-x64.msi)**
+- [Portable for Windows (v1.0.0)](../../releases/download/v1.0.0/lumlith-app-1.0.0-windows-x64.exe), runs without installing
+- [Command line for Windows (v1.0.0)](../../releases/download/v1.0.0/lumlith-cli-1.0.0-windows-x64.exe)
 
 ## Features
 
@@ -68,6 +68,10 @@ Textures and models are loaded from the installed game. None are included here.
 4. Press **Render**. The finished image appears below the button and is saved in the folder at **Save to**.
 
    ![The 3D view with a finished render below the button](docs/images/window-3d.jpg)
+
+**Isometric** shows the world at an angle. Turn it with `Q` and `E` or the arrows at the right, and switch on **Path tracing** for the light of a finished render.
+
+![The isometric view with path tracing on](docs/images/window-isometric.jpg)
 
 **Save scene** keeps the box, the camera and everything else under **Scene** in a file. **Open scene** opens it again.
 
