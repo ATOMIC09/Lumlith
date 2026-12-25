@@ -124,7 +124,30 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**Next session, start here (written 2026-12-25): build version 1.0.1.** 1.0.0 is released, the user says. 1.0.1 holds three things: the automated build, self-update and "What's new".
+**Next session, start here (written 2026-12-25): build version 1.0.2.** The user brings its plan. Up to here everything of 1.0.1 is built; the session that built it also ends its release.
+
+**Where 1.0.1 stands:** the tag `v1.0.1` is on `13a0d8e`, the run on GitHub is green (11 minutes) and the draft "Lumlith 1.0.1" is there. Checked: the checksums, `check-update` ("Lumlith would install this as version 1.0.1"; one changed byte and another version are refused), the window starts, Defender here finds nothing. Scan: installer 0 of 62, command line 0 of 70, **window 1 of 69, Microsoft `Trojan:Win32/Wacatac.B!ml`**. The trial from the same code had 0 of 69, so it is a guess that changes with every build. Left, in this order:
+1. The user reports the file to Microsoft (text in `out/release/microsoft-report-1.0.1.txt`) and waits for the answer. No new build to change the verdict.
+2. When it is cleared: the user takes the box `[!WARNING]` out of the draft's text, leaves the hidden last line in, and publishes.
+3. The main session puts 1.0.1 into the three download lines of `README.md`; the user pushes.
+4. The user installs 1.0.1 once by hand over 1.0.0.
+
+**What a session for 1.0.2 has to know:**
+- First commit: the version in `Cargo.toml` (`release.md`, "Version and tag"), so that no build of new code calls itself 1.0.1. The coder does it.
+- The free hand of 308 was for 1.0.1 only: again one task at a time, a short design first, then wait for the user's go. New parts of the window are shown as a drawing before any code.
+- Tests (311, 312): after a task the tests of the crates it changed; one full test when all tasks are done, and tell the user before it starts; one run on GitHub and one test of 2 minutes by the user. No trial tag, unless the release run, its keys or the making of the installer change.
+- The way to the release: `release.md`. The tag's message is the text of the notes, made with `--cleanup=verbatim`, or the headings are lost. `git push origin :refs/tags/<tag>` deletes a tag on GitHub only; `git tag -d <tag>` deletes it here.
+- **1.0.2 is the first real self-update** (1.0.1 to 1.0.2). A draft is not seen by the look for updates, so it can only be tried once 1.0.2 is published: the user, with 1.0.1 installed, clicks "Update". Until now it ran only against a server on this computer, under the name `LumlithTest`.
+- These stay as they are (298 to 303): nothing is downloaded or installed before a click on "Update"; no pop-up; "Update" only in the installed version, "Download" in the portable one; the Action makes a draft and the user publishes; unfinished renders are asked about first.
+- Changing the self-update: `out/try-update/build.sh` makes both test versions, `e2e.py` and `server.py` beside it run the cases (git-ignored; the head of `build.sh` says how). `build.sh` is put together from the commands that were used and has not run as one file yet.
+- Not proven for 1.0.1: an update that ends while the window is minimized; the question about renders with real unfinished ones; a full disk (only a unit test).
+- The user's part is always: pushing, keys, publishing. `gh` is for reading only.
+
+**Open beside 1.0.2, not begun:** the application for the free signing of the programs (302), once 1.0.1 is published; it needs a "Code signing policy" and a privacy statement on the project page. Tidying up old worktrees and branches, with the user's yes to a list.
+
+### How 1.0.1 was built
+
+1.0.1 holds three things: the automated build, self-update and "What's new".
 
 **State of U1 (2026-12-25, decision 304 has the design):**
 - U1a is done and pushed: `.github/workflows/checks.yml`, `.github/count-tests.py`, `rust-toolchain.toml` (1.99.1), version 1.0.1, the badge in the readme. The first run on GitHub (`a841aa4`) is green, 5 min 25 s from nothing, no cache: clippy 73 s, building the tests 84 s, running them 140 s; the count is the same as here. The main session may read runs with `gh` (the user's word); it still changes nothing on GitHub.
@@ -133,21 +156,15 @@ The user wants more than one milestone done in one night, in two usage windows o
 - U1 is finished: the user tried the files of the draft and deleted it with both trial tags.
 - U2 is done: the drawing is approved (decision 306, `design.md`).
 - **The user lets the main session go on to the end of 1.0.1 without asking before each task (308);** pushing, keys and publishing are theirs.
-- U3 is done, not pushed (307): crate `crates/update`, `release.py sign`, the job `sign`, `xtask check-update`. Not proven: the job on GitHub (its `openssl` is 3.0, here 3.2).
+- U3 is done (307): crate `crates/update`, `release.py sign`, the job `sign`, `xtask check-update`.
 - The key is there (`8f3189d4`): the public half in `crates/update/update-key.pem`, the private one as the secret `UPDATE_KEY` of the environment `release`, the backup with the user.
-- U4a is done, not pushed: `crates/gui/src/self_update` (download into memory, check, store beside a copy of the program, `--apply-update`: `msiexec /i ... /qb-!`, start again with `--updated` or `--update-failed`). The cargo feature `try-update` makes a build that takes server, name, data folder, key and a script from `LUMLITH_TRY_...`; a release has none of it.
-- U4b is done, not pushed: the line with "Update" or "Download", the question, the box, the texts after a failure and after the restart (`about/release.rs`, `update_box.rs`, `app/updating.rs`); pictures in `out/u4`.
-- U5 is done, not pushed: `about/notes.rs` (reads the text), `about/fetch.rs`, `about/page.rs`; pictures in `out/u5`.
+- U4a is done: `crates/gui/src/self_update` (download into memory, check, store beside a copy of the program, `--apply-update`: `msiexec /i ... /qb-!`, start again with `--updated` or `--update-failed`). The cargo feature `try-update` makes a build that takes server, name, data folder, key and a script from `LUMLITH_TRY_...`; a release has none of it.
+- U4b is done: the line with "Update" or "Download", the question, the box, the texts after a failure and after the restart (`about/release.rs`, `update_box.rs`, `app/updating.rs`); pictures in `out/u4`.
+- U5 is done: `about/notes.rs` (reads the text), `about/fetch.rs`, `about/page.rs`; pictures in `out/u5`.
 - The way of an update was tried for real under the name `LumlithTest`: see the task log. Its scripts are in `out/try-update`, git-ignored.
 - **The full test of 1.0.1 is done** on `658134e` (the only one for this version, 311): 1,322 tests of 58 groups, none failed, none skipped; all 11 world manifests; licences. The graphics loop, `map-check` and `iso-check` are left out, as nothing they check changed since 1.0.0.
 - The update for real, under the name `LumlithTest`, on `5f38740`: good, chosen folder and data folder with spaces, cut, silent, 404, one byte changed, other key, no line, damaged installer, cancelled, no server. In every case the right version starts again, the settings stay, nothing is left behind. Six cases ran again on the final code (`9f13b7e`), logs and pictures looked at: good without a shortcut on the desktop, chosen folder with one, cut, changed file, portable beside an installed one, "What's new": all right. Again with `out/try-update`: build both versions with `LUMLITH_SOURCE` set, or the window knows no address and shows no update.
-- Next, in this order:
-  1. Done: the trial `v1.0.1-try2` ran on GitHub, all green, 21 minutes (tests 7.5, build 9, scan 11, signature and draft 1).
-  2. Done: `check-update` with the built-in key takes the installer and the text of the draft; it refuses one changed byte, another version and a text without the line. So the job `sign` is proven. The scan raised no alarm (0 of 63, 69 and 67). The draft's window starts; its checksums fit. The key stands nowhere in the log.
-  3. Done: the user started the window of the draft and opened a world; "What's new" says that the changes could not be loaded, as it must before 1.0.1 is published. Draft and tag of the trial go: the user deletes them.
-  4. U6: the user has read the notes and takes them. The real tag `v1.0.1` is made here, on the commit of this line, the code of the trial; the user pushes `git push origin main v1.0.1`. Then: read the run and the scan (a report to Microsoft if the window raises the known false alarm), `check-update` with 1.0.1, the user publishes, then the readme's download lines.
-  5. After that: the application for the signing of the programs (302), and tidying up the old worktrees with the user's yes.
-- A trial installer is only opened and cancelled: Windows takes two builds of one version for the same product and would refuse the real 1.0.1.
+- The trial `v1.0.1-try2` ran on GitHub, all green, 21 minutes. `check-update` with the built-in key takes its installer and text, so the job `sign` is proven. Scan 0 of 63, 69 and 67. The user started its window and opened a world; draft and tag are deleted. A trial installer is only opened and cancelled: Windows takes two builds of one version for the same product.
 
 - What and why: decisions 299 to 303. Tasks U1 to U6 with their acceptance: the end of [plan.md](plan.md). The process: [release.md](release.md). Older ones that matter: 274, 277, 279, 282, 286, 288, 291, 295, 298.
 - What exists: `gui/src/newer.rs` asks `releases/latest` and takes only the number; `gui/src/about.rs` holds the label, the panel and the row that opens the release page; `gui/src/close_ask.rs` the question about renders; `gui/src/uninstall.rs` starts Windows' installer; `xtask/src/release.rs` and `xtask/src/setup/` build the three files (`OPEN_AT_END` is on; the package replaces older versions and refuses to go back).
