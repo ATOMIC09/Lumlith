@@ -1,6 +1,6 @@
 //! A switch: a row with a label on the left and, at its right end, a track whose knob lies to
 //! the right when on. And the settings that have one: shading, path tracing, remove noise, the
-//! scene file and clouds.
+//! scene file, clouds and the chunk grid.
 
 use eframe::egui::{self, Align, CursorIcon, Rect, Sense, pos2, vec2};
 
@@ -28,6 +28,10 @@ const CLOUDS: &str = "Clouds";
 const TOO_HIGH: &str = "Fly below 192 to see the clouds";
 /// What the shading switch says.
 const SHADING: &str = "Shading";
+/// What the chunk grid switch says.
+const CHUNK_GRID: &str = "Chunk grid";
+/// Said over the chunk grid switch while chunks are too small for lines.
+const TOO_FAR: &str = "Zoom in to see the chunks";
 
 /// A part of `ui` in `rect` whose controls are dimmed and do not react unless `enabled`.
 pub fn dimmed(ui: &mut egui::Ui, rect: Rect, enabled: bool) -> egui::Ui {
@@ -188,6 +192,34 @@ pub fn clouds_row(
     }
 }
 
+/// Where it is kept, for this run of the program, whether the chunk grid is on.
+fn grid_id() -> egui::Id {
+    egui::Id::unique("chunk grid")
+}
+
+/// Whether the map shows the chunk grid; off until the user turns it on.
+pub fn chunk_grid(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(grid_id())).unwrap_or(false)
+}
+
+/// Turns the chunk grid on or off, in every world.
+pub fn set_chunk_grid(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(grid_id(), on));
+}
+
+/// The chunk grid switch in `row`; greyed when the chunks are `small`, too small for lines.
+pub fn grid_row(ui: &mut egui::Ui, row: Rect, small: bool, drawn: &mut Vec<String>) {
+    let mut on = chunk_grid(ui.ctx());
+    let mut part = dimmed(ui, row, !small);
+    if self::ui(&mut part, row, CHUNK_GRID, &mut on, Region::Side, drawn) {
+        set_chunk_grid(ui.ctx(), on);
+    }
+    if small {
+        ui.interact(row, egui::Id::unique("chunk grid hint"), Sense::hover())
+            .on_hover_text(TOO_FAR);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput};
@@ -293,6 +325,44 @@ mod tests {
         assert!(shading(&ctx));
         set_shading(&ctx, false);
         assert!(!shading(&ctx));
+    }
+
+    /// One frame with the chunk grid's row.
+    fn grid_frame(ctx: &egui::Context, small: bool, events: Vec<Event>) {
+        let raw = RawInput {
+            events,
+            ..RawInput::default()
+        };
+        let mut output = ctx.run_ui(raw, |root| grid_row(root, ROW, small, &mut Vec::new()));
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn the_chunk_grid_reacts_only_where_there_can_be_lines() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts::system_fonts().unwrap());
+        let click = |small| {
+            let at = ROW.center();
+            let button = |pressed| Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            // egui finds the pressed control among those of the frame before.
+            grid_frame(&ctx, small, Vec::new());
+            grid_frame(&ctx, small, vec![Event::PointerMoved(at), button(true)]);
+            grid_frame(&ctx, small, vec![button(false)]);
+        };
+        grid_frame(&ctx, true, Vec::new());
+        assert!(!chunk_grid(&ctx));
+        click(true);
+        assert!(!chunk_grid(&ctx));
+        click(false);
+        assert!(chunk_grid(&ctx));
+        // Dimmed, it keeps what it was.
+        click(true);
+        assert!(chunk_grid(&ctx));
     }
 
     #[test]

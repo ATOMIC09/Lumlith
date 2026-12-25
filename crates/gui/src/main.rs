@@ -13,6 +13,7 @@ mod box_view;
 mod card;
 mod changed;
 mod choose;
+mod chunk_grid;
 mod close_ask;
 mod column;
 mod dates;

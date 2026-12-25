@@ -36,6 +36,8 @@ pub struct Switches {
     pub shading: bool,
     /// The map's "Water depth".
     pub water_depth: bool,
+    /// "Chunk grid" on the map.
+    pub chunk_grid: bool,
     /// The isometric view's "Shading".
     pub iso_shading: bool,
     /// Path tracing, in the isometric view and 3D.
@@ -161,6 +163,7 @@ impl Saving {
         Switches {
             shading: kept.map.shading,
             water_depth: kept.map.water_depth,
+            chunk_grid: kept.map.chunk_grid,
             iso_shading: kept.isometric.shading,
             path_tracing: kept.path_tracing,
             remove_noise: kept.render.remove_noise,
@@ -175,6 +178,7 @@ impl Saving {
         let kept = &mut self.kept;
         kept.map.shading = now.shading;
         kept.map.water_depth = now.water_depth;
+        kept.map.chunk_grid = now.chunk_grid;
         kept.isometric.shading = now.iso_shading;
         kept.path_tracing = now.path_tracing;
         kept.render.remove_noise = now.remove_noise;
@@ -351,7 +355,15 @@ mod tests {
         };
         saving.remember_switches(water_off);
         assert_eq!(new().switches(), water_off);
+        assert!(!new().switches().chunk_grid);
         assert!(Settings::load(&file).map.shading);
+
+        let grid_on = Switches {
+            chunk_grid: true,
+            ..saving.switches()
+        };
+        saving.remember_switches(grid_on);
+        assert_eq!(new().switches(), grid_on);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

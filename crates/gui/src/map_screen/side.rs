@@ -5,11 +5,13 @@ use world::RegionPos;
 
 use super::{MapScreen, blocks, points};
 use crate::box_view;
+use crate::chunk_grid;
 use crate::column;
 use crate::light;
 use crate::map_worker::{MapOf, NameAsk};
 use crate::render_box::{Boxes, part_at};
 use crate::status::{Under, status_named};
+use crate::switch;
 use crate::theme;
 
 impl MapScreen {
@@ -88,12 +90,17 @@ impl MapScreen {
         }
         let before = self.of;
         let block = Rect::from_min_size(region.min, vec2(region.width(), light::HEIGHT));
-        region.min.y = block.bottom() + 24.0;
+        // A third row under the light's two, beside no part of the dial.
+        let grid = light::row(block, 2.0);
+        region.min.y = grid.bottom() + 24.0;
         let held_sun = light::ui(ui, block, drawn);
         self.light_ui(ui.ctx(), held_sun);
         let Some(view) = &self.view else {
             return;
         };
+        let ppp = ui.ctx().pixels_per_point();
+        let small = chunk_grid::strength(view.level(), ppp).is_none();
+        switch::grid_row(ui, grid, small, drawn);
         let range = column::range(self.of.dim);
         let of = self.of;
         let key = (view.area(), of.unlit(), self.tops.version());

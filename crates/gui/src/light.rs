@@ -134,21 +134,23 @@ pub fn set(ctx: &egui::Context, light: Light) {
     ctx.data_mut(|d| d.insert_temp(id(), light));
 }
 
+/// The place of the switch `i` rows down, right of the dial of `block`.
+pub fn row(block: Rect, i: f32) -> Rect {
+    let top = block.top() + i * switch::HEIGHT;
+    let left = block.left() + HEIGHT + GAP;
+    Rect::from_min_max(
+        egui::pos2(left, top),
+        egui::pos2(block.right(), top + switch::HEIGHT),
+    )
+}
+
 /// The dial and the switches in `block`; true while the pointer holds the sun.
 pub fn ui(ui: &mut egui::Ui, block: Rect, drawn: &mut Vec<String>) -> bool {
     let before = current(ui.ctx());
     let mut light = before;
-    let row = |i: f32| {
-        let top = block.top() + i * switch::HEIGHT;
-        let left = block.left() + HEIGHT + GAP;
-        Rect::from_min_max(
-            egui::pos2(left, top),
-            egui::pos2(block.right(), top + switch::HEIGHT),
-        )
-    };
     switch::ui(
         ui,
-        row(0.0),
+        row(block, 0.0),
         "Shading",
         &mut light.shading,
         Region::Side,
@@ -160,7 +162,7 @@ pub fn ui(ui: &mut egui::Ui, block: Rect, drawn: &mut Vec<String>) -> bool {
     let held = dial(&mut rest, square, &mut light);
     switch::ui(
         &mut rest,
-        row(1.0),
+        row(block, 1.0),
         "Water depth",
         &mut light.water,
         Region::Side,

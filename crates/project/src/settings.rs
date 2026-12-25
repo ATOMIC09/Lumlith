@@ -50,6 +50,8 @@ pub struct MapSwitches {
     pub shading: bool,
     /// "Water depth".
     pub water_depth: bool,
+    /// "Chunk grid".
+    pub chunk_grid: bool,
 }
 
 /// The switches of the isometric view.
@@ -76,6 +78,7 @@ impl Default for Settings {
             map: MapSwitches {
                 shading: true,
                 water_depth: true,
+                chunk_grid: false,
             },
             isometric: IsoSwitches { shading: true },
             path_tracing: false,
@@ -125,6 +128,7 @@ impl Settings {
             map: MapSwitches {
                 shading: flag("/map/shading", usual.map.shading),
                 water_depth: flag("/map/water_depth", usual.map.water_depth),
+                chunk_grid: flag("/map/chunk_grid", usual.map.chunk_grid),
             },
             isometric: IsoSwitches {
                 shading: flag("/isometric/shading", usual.isometric.shading),
@@ -229,6 +233,7 @@ mod tests {
             map: MapSwitches {
                 shading: false,
                 water_depth: false,
+                chunk_grid: true,
             },
             isometric: IsoSwitches { shading: false },
             path_tracing: true,
@@ -263,7 +268,8 @@ mod tests {
   },
   "map": {
     "shading": true,
-    "water_depth": true
+    "water_depth": true,
+    "chunk_grid": false
   },
   "isometric": {
     "shading": true
@@ -305,6 +311,23 @@ mod tests {
         kept.folders.worlds = Some(PathBuf::from("w"));
         kept.render.save_scene_file = true;
         assert_eq!(Settings::load(&file), kept);
+    }
+
+    #[test]
+    fn the_chunk_grid_is_off_unless_it_was_kept_on() {
+        let temp = Temp::new("grid");
+        let file = temp.0.join("settings.json");
+        for (map, on) in [
+            (r#"{"shading": false}"#, false),
+            (r#"{"chunk_grid": "yes"}"#, false),
+            (r#"{"chunk_grid": true}"#, true),
+        ] {
+            fs::write(&file, format!(r#"{{"version": 1, "map": {map}}}"#)).unwrap();
+            let kept = Settings::load(&file);
+            assert_eq!(kept.map.chunk_grid, on, "{map}");
+            kept.save(&file).unwrap();
+            assert_eq!(Settings::load(&file), kept);
+        }
     }
 
     #[test]

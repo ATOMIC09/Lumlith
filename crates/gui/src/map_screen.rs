@@ -14,6 +14,7 @@ use crate::block_name::Names;
 use crate::box_settings::BoxSettings;
 use crate::box_view;
 use crate::choose::{self, Choose, Which};
+use crate::chunk_grid;
 use crate::column::{self, Cut, Places};
 use crate::iso_screen::{IsoKept, IsoScreen};
 use crate::light;
@@ -31,6 +32,7 @@ use crate::save_picture::{SavedPicture, Saves};
 use crate::saving::Saving;
 use crate::shelf::{self, Shelf, Tops};
 use crate::slide::Slide;
+use crate::switch;
 use crate::theme;
 use crate::view::MapView;
 
@@ -142,6 +144,8 @@ pub struct MapScreen {
     copy: Option<String>,
     /// A box made from a block, until its heights are read; the preview waits for it.
     pending: Option<RenderBox>,
+    /// The chunk grid's lines were drawn over the map in the last frame.
+    lined: bool,
 }
 
 impl MapScreen {
@@ -218,6 +222,7 @@ impl MapScreen {
             slide: Slide::default(),
             copy: None,
             pending: None,
+            lined: false,
         };
         if let Some(kept) = kept.filter(|k| screen.dims.contains(&k.of.dim)) {
             screen.of = MapOf {
@@ -369,6 +374,7 @@ impl MapScreen {
         let area = areas.main;
         areas.paint(ui.painter());
         self.name_end = None;
+        self.lined = false;
 
         let failed = match (&self.error, packs.get()) {
             (_, Some(Err(e))) => Some(e.clone()),
@@ -574,6 +580,9 @@ impl MapScreen {
                 }
             }
         }
+        // Over the tiles and under the box.
+        self.lined =
+            switch::chunk_grid(&ctx) && chunk_grid::paint(&painter, view, corner, ppp, now);
         if let Some(held) = self.boxes.get(self.of.dim) {
             let area = held.area;
             let shape = place(view.rect(blocks(area), now));
@@ -627,8 +636,9 @@ impl MapScreen {
         let [w, h] = view.size();
         let held = self.boxes.get(self.of.dim);
         let held = held.map_or("none".to_string(), |b| box_text(b.scene_box()));
+        let grid = if self.lined { " grid" } else { "" };
         Some(format!(
-            "map {} cut {cut} level {}/{} origin {x} {z} area {} {} {w} {h} {}\nbox {held}",
+            "map {} cut {cut} level {}/{} origin {x} {z} area {} {} {w} {h} {}{grid}\nbox {held}",
             project::dimension_name(self.of.dim),
             view.level().blocks_per_pixel(),
             view.level().pixels_per_block(),

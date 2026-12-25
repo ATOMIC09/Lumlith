@@ -173,6 +173,8 @@ pub struct App {
     light: Light,
     /// Shading is on, for the next window.
     shading: bool,
+    /// The chunk grid is on, for the next window.
+    chunk_grid: bool,
 }
 
 impl App {
@@ -289,6 +291,7 @@ impl App {
             path_tracing: false,
             light: Light::default(),
             shading: true,
+            chunk_grid: false,
         };
         // The window before, if there was one, has them as they were left.
         app.recall_switches(&cc.egui_ctx);
@@ -382,6 +385,7 @@ impl App {
         light::set(ctx, light);
         switch::set_path_tracing(ctx, kept.path_tracing);
         switch::set_shading(ctx, kept.iso_shading);
+        switch::set_chunk_grid(ctx, kept.chunk_grid);
         switch::set_remove_noise(ctx, kept.remove_noise);
     }
 
@@ -391,6 +395,7 @@ impl App {
         self.saving.remember_switches(Switches {
             shading: light.shading,
             water_depth: light.water,
+            chunk_grid: switch::chunk_grid(ctx),
             iso_shading: switch::shading(ctx),
             path_tracing: switch::path_tracing(ctx),
             remove_noise: switch::remove_noise(ctx),
