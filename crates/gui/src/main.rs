@@ -187,6 +187,7 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
         saving,
         newer: newer::Newer::default(),
         update: self_update::SelfUpdate::new(options.after, options.script.is_some()),
+        notes: about::Notes::default(),
         items,
         world: options.world.clone(),
         fonts,

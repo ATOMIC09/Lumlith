@@ -17,7 +17,7 @@ use project::Places;
 use carry::Old;
 pub use carry::{Carried, Geometry, Slot};
 
-use crate::about::About;
+use crate::about::{About, Notes};
 use crate::areas::Areas;
 use crate::card::Card;
 use crate::changed::Changed;
@@ -60,6 +60,8 @@ pub struct Begin {
     pub newer: Newer,
     /// The program's update of itself.
     pub update: SelfUpdate,
+    /// The changes of releases read so far.
+    pub notes: Notes,
     /// The worlds read before the window opened.
     pub items: Vec<Item>,
     /// A world to open at once.
@@ -227,7 +229,8 @@ impl App {
             card: Arc::clone(&card),
         };
         let renders = Renders::new(host, gpu.clone(), queue, view, begin.script.is_some());
-        let about = About::new(begin.places.folders.map_cache_root(), begin.scripted);
+        let mut about = About::new(begin.places.folders.map_cache_root(), begin.scripted);
+        about.notes = begin.notes;
         let lasting = carry::Lasting {
             places: begin.places,
             fonts: begin.fonts,

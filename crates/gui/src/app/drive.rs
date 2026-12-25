@@ -79,6 +79,9 @@ impl App {
         {
             self.newer.answer(&tag);
         }
+        if let Some(given) = script.take_notes() {
+            self.about.notes.give(given);
+        }
         match script.take_update() {
             Some(Shown::Installed) => self.update.pretend_installed(),
             Some(Shown::Unfinished) => self.update.pretend_unfinished(),

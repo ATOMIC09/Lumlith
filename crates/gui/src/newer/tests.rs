@@ -13,7 +13,7 @@ fn server(answer: Vec<u8>) -> (String, JoinHandle<String>) {
 }
 
 /// Such a server for one request after another, each on a connection of its own.
-fn server_of(answers: Vec<Vec<u8>>) -> (String, JoinHandle<Vec<String>>) {
+pub(crate) fn server_of(answers: Vec<Vec<u8>>) -> (String, JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/latest", listener.local_addr().unwrap());
     let asked = std::thread::spawn(move || {
@@ -41,7 +41,7 @@ fn moved(status: &str) -> Vec<u8> {
         .into_bytes()
 }
 
-fn reply(status: &str, body: &str) -> Vec<u8> {
+pub(crate) fn reply(status: &str, body: &str) -> Vec<u8> {
     let length = body.len();
     format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}")
         .into_bytes()

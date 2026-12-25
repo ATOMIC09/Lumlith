@@ -33,6 +33,8 @@ usage: lumlith-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--pack
                         installed, unfinished, updated, updatefailed, stage download <bytes>
                         <all|-> <per second>|ready|notfinished|nospace <drive>|notverified|
                         notstarted (what is shown of the update; nothing is started);
+                        notes <file.md>, notesfail, notesloading (what is shown under
+                        What's new, which a script never fetches);
                         several paths are split by |; # starts a comment
 
 The program's own update starts it again with --updated or --update-failed.

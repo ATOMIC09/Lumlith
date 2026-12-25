@@ -301,3 +301,12 @@ fn update_steps() {
         assert!(parse(wrong).is_err(), "{wrong}");
     }
 }
+
+#[test]
+fn the_steps_of_whats_new() {
+    let steps = parse("notes a b.md\nnotesfail\nnotesloading").unwrap();
+    let steps: Vec<Step> = steps.into_iter().map(|s| s.1).collect();
+    let file = Step::Notes(PathBuf::from("a b.md"));
+    assert_eq!(steps, [file, Step::NotesFail, Step::NotesLoading]);
+    assert!(parse("notes").is_err() && parse("notesfail now").is_err());
+}

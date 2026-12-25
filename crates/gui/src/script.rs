@@ -1,5 +1,6 @@
 //! Driving the window from a file, without a person.
 
+use crate::about::Given;
 use crate::ask_path::Reply;
 use crate::self_update::{After, Failure, Stage};
 use std::collections::VecDeque;
@@ -200,6 +201,12 @@ pub enum Step {
     Newest(String),
     /// Changes what the window shows of the update; nothing is started.
     Update(Shown),
+    /// Gives "What's new" the text of this file as the release's.
+    Notes(PathBuf),
+    /// Has the fetch for "What's new" fail.
+    NotesFail,
+    /// Leaves "What's new" loading.
+    NotesLoading,
     /// Gives the window the focus back.
     Focus,
     /// Asks the window to close, as its close button does.
@@ -330,6 +337,9 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "pick" if rest == "later" => Some(Step::Pick(Reply::Later)),
         "pick" if !rest.is_empty() => Some(Step::Pick(Reply::Now(Some(PathBuf::from(rest))))),
         "newest" if !rest.is_empty() => Some(Step::Newest(rest.to_string())),
+        "notes" if !rest.is_empty() => Some(Step::Notes(PathBuf::from(rest))),
+        "notesfail" if rest.is_empty() => Some(Step::NotesFail),
+        "notesloading" if rest.is_empty() => Some(Step::NotesLoading),
         "installed" if rest.is_empty() => Some(Step::Update(Shown::Installed)),
         "stage" => stage(rest).map(|s| Step::Update(Shown::Stage(s))),
         "updated" if rest.is_empty() => Some(Step::Update(Shown::After(After::Updated))),
@@ -611,6 +621,9 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         | Step::Pick(_)
         | Step::Newest(_)
         | Step::Update(_)
+        | Step::Notes(_)
+        | Step::NotesFail
+        | Step::NotesLoading
         // Needs the place of the press, which the runner holds.
         | Step::Release
         | Step::Visible => VecDeque::new(),
@@ -637,6 +650,8 @@ pub struct Script {
     newest: Option<String>,
     /// What a step has the window show of the update.
     update: Option<Shown>,
+    /// What a step gives "What's new".
+    notes: Option<Given>,
     /// The isometric view's sun turn, once a step has set it.
     sun_turn: Option<u16>,
     /// The pixels per point of the run.
@@ -687,6 +702,7 @@ impl Script {
             pick: None,
             newest: None,
             update: None,
+            notes: None,
             sun_turn: None,
             scale: 1.0,
             shown: 0,
@@ -724,6 +740,11 @@ impl Script {
     /// What a step has set the window to show of the update, taken once.
     pub fn take_update(&mut self) -> Option<Shown> {
         self.update.take()
+    }
+
+    /// What a step has given "What's new", taken once.
+    pub fn take_notes(&mut self) -> Option<Given> {
+        self.notes.take()
     }
 
     /// Makes ready to go on in a new window; the step in hand starts again.
@@ -955,6 +976,20 @@ impl Script {
             }
             Step::Update(shown) => {
                 self.update = Some(shown.clone());
+                Ok(true)
+            }
+            Step::Notes(path) => {
+                let text = std::fs::read_to_string(path)
+                    .map_err(|e| format!("cannot read the notes: {e}"))?;
+                self.notes = Some(Given::text(&text));
+                Ok(true)
+            }
+            Step::NotesFail => {
+                self.notes = Some(Given::Failed);
+                Ok(true)
+            }
+            Step::NotesLoading => {
+                self.notes = Some(Given::Loading);
                 Ok(true)
             }
             Step::PathTrace(on) => {

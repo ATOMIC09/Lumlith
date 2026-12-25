@@ -37,7 +37,10 @@ pub(super) fn button(can: bool, failure: Option<&Failure>) -> Button {
 fn says(failure: &Failure) -> String {
     match failure {
         Failure::NotFinished => "The download did not finish.".to_string(),
-        Failure::NoSpace(drive) => format!("Not enough space on drive {drive}."),
+        Failure::NoSpace(drive) => {
+            let drive = drive.trim_end_matches(':');
+            format!("Not enough space on drive {drive}.")
+        }
         Failure::NotVerified => {
             "The file could not be verified, so it was not installed.".to_string()
         }
@@ -95,13 +98,16 @@ impl About {
             outward(&painter, end, theme::DARK);
         }
         if response.clicked() {
-            match does {
-                // The address is our own: nothing of the answer is opened.
-                Button::Download => {
-                    self.go(&Outside::Address(format!("{source}/releases/latest")));
-                }
-                Button::Update | Button::TryAgain => self.wants_update = true,
-            }
+            self.press_release(does, source);
+        }
+    }
+
+    /// What the button for a newer release does.
+    pub(super) fn press_release(&mut self, does: Button, source: &str) {
+        match does {
+            // The address is our own: nothing of the answer is opened.
+            Button::Download => self.go(&Outside::Address(format!("{source}/releases/latest"))),
+            Button::Update | Button::TryAgain => self.wants_update = true,
         }
     }
 }
@@ -125,7 +131,7 @@ mod tests {
     #[test]
     fn the_texts_of_the_failures() {
         let no_space = says(&Failure::NoSpace("C:".to_string()));
-        assert_eq!(no_space, "Not enough space on drive C:.");
+        assert_eq!(no_space, "Not enough space on drive C.");
         assert_eq!(
             says(&Failure::NotStarted),
             "The update could not be started."

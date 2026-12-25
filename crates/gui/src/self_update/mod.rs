@@ -108,6 +108,16 @@ pub fn latest_url() -> Option<String> {
     newer::question(about::source()?)
 }
 
+/// Where the text of the release of `version` is asked for, of the source at `source`.
+pub fn notes_url(source: &str, version: Version) -> Option<String> {
+    #[cfg(feature = "try-update")]
+    if let Some(address) = trial::address() {
+        let [major, minor, patch] = version;
+        return Some(format!("{address}/notes-v{major}.{minor}.{patch}"));
+    }
+    newer::release_question(source, version)
+}
+
 /// The installer of this version, and the one address that may be asked without https.
 fn installer_url(version: Version) -> Option<(String, Option<String>)> {
     let [major, minor, patch] = version;

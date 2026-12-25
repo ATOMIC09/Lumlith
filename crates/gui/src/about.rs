@@ -3,6 +3,9 @@
 //! scene" at the
 //! right end. Also the keys and clicks of that screen, which the panel and the wall share.
 
+mod fetch;
+mod notes;
+mod page;
 mod release;
 
 use std::io::Write as _;
@@ -27,6 +30,8 @@ use crate::scan::Item;
 use crate::self_update::{After, Failure};
 use crate::wall::WallView;
 use crate::{icon, pixels, switch, text, theme};
+
+pub use fetch::{Given, Notes};
 
 /// The source's address, set by the build script; empty or unset when there is none.
 const SOURCE: Option<&str> = option_env!("LUMLITH_SOURCE_ADDRESS");
@@ -116,6 +121,12 @@ pub struct About {
     failed: Option<Failure>,
     /// The button for an update was pressed.
     wants_update: bool,
+    /// "What's new" has the place of the panel's content.
+    page: bool,
+    /// The changes of releases, which live as long as the program.
+    pub notes: Notes,
+    /// Gets the keyboard when it is next drawn: it is not on screen yet.
+    focus_next: Option<Id>,
 }
 
 /// The id of the name's button.
@@ -194,6 +205,9 @@ impl About {
             notice: None,
             failed: None,
             wants_update: false,
+            page: false,
+            notes: Notes::default(),
+            focus_next: None,
         }
     }
 
@@ -202,6 +216,8 @@ impl About {
         self.open = false;
         self.panel = Rect::NOTHING;
         self.failed = None;
+        self.page = false;
+        self.focus_next = None;
     }
 
     /// Opens the panel.
@@ -217,6 +233,7 @@ impl About {
     /// Opens the panel with the reason why there is no update.
     pub fn fail(&mut self, ctx: &egui::Context, failure: Failure) {
         self.open(ctx);
+        self.page = false;
         self.failed = Some(failure);
     }
 
@@ -237,7 +254,7 @@ impl About {
 
     /// Whether the panel still waits for the size of the caches.
     pub fn busy(&self) -> bool {
-        self.open && self.reply.is_some()
+        self.open && (self.reply.is_some() || (self.page && self.notes.coming()))
     }
 
     /// The keys and clicks of the first screen, before it is drawn. `room` is where the wall
@@ -258,6 +275,15 @@ impl About {
             (i.key_pressed(Key::Escape), click.flatten())
         });
         if self.open {
+            // Escape goes back from "What's new" to the panel.
+            if escape && self.page {
+                self.page = false;
+                if had_focus && focus::by_keys(ctx) {
+                    self.focus_next = Some(id(page::ROW_ID));
+                }
+                ctx.request_repaint();
+                return Asked::default();
+            }
             // Escape and a click elsewhere close the panel and do nothing more.
             if escape {
                 self.close();
@@ -438,7 +464,13 @@ impl About {
             self.close();
         }
         if self.open {
-            self.panel_ui(ui, bar, state, saving, newer, choose, drawn);
+            if let Some(next) = self.focus_next.take() {
+                ui.ctx().memory_mut(|m| m.request_focus(next));
+            }
+            match self.source.filter(|_| self.page) {
+                Some(source) => self.page_ui(ui, bar, state, source, drawn),
+                None => self.panel_ui(ui, bar, state, saving, newer, choose, drawn),
+            }
         }
         if self.wants_update {
             self.close();
@@ -552,8 +584,9 @@ impl About {
         let failed_height = failed.as_ref().map_or(0.0, |f| f.0.size().y + 10.0);
         // Border, padding, head, failure and line, besides the rows.
         let fixed = 2.0 + 2.0 * PADDING + 68.0 + failed_height + 17.0;
-        // The newer release, links, switch, folders and cache.
-        let rows = (release.map_or(0, |_| 1) + links + switches + 3) as f32;
+        let whats_new = self.source.map_or(0, |_| 1);
+        // The newer release, "What's new", links, switch, folders and cache.
+        let rows = (release.map_or(0, |_| 1) + whats_new + links + switches + 3) as f32;
         // Where the window is too low the rows stand closer.
         let room = ctx.content_rect().bottom() - min.y - 6.0;
         let row_height = ((room - fixed) / rows).floor().min(ROW);
@@ -592,6 +625,12 @@ impl About {
             top += failed_height;
             painter.galley(at.round(), galley, theme::TEXT);
             drawn.push(says);
+        }
+
+        if self.source.is_some() {
+            let row = Rect::from_min_max(pos2(left, top), pos2(right, top + row_height));
+            top += row_height;
+            self.whats_new_row(ui, row, state, drawn);
         }
 
         if let Some(source) = self.source {

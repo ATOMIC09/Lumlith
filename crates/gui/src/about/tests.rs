@@ -252,6 +252,7 @@ fn tab_goes_from_the_name_to_the_worlds_and_through_the_open_panel() {
     }
     let order = [
         scene_id(),
+        id(page::ROW_ID),
         id("Source code"),
         id("Licence"),
         id("Library licences"),
@@ -284,9 +285,9 @@ fn free_up_deletes_and_says_empty() {
     let mut window = Window::new(Some(dir.clone()));
     window.opened();
     assert!(window.says("Free up 3 MB"));
-    // The keyboard: the name, "Open scene", three links, the switch, the two folders, the cache's
-    // folder and the button.
-    for _ in 0..10 {
+    // The keyboard: the name, "Open scene", "What's new", three links, the switch, the two
+    // folders, the cache's folder and the button.
+    for _ in 0..11 {
         window.press(Key::Tab);
     }
     assert_eq!(window.focused(), Some(id("free")));
@@ -496,7 +497,7 @@ fn a_failure_opens_the_panel_and_goes_when_it_closes() {
         ),
         (
             Failure::NoSpace("C:".to_string()),
-            "Not enough space on drive C:.",
+            "Not enough space on drive C.",
             "Try again",
         ),
         (
@@ -535,4 +536,93 @@ fn the_bar_says_how_the_update_went() {
     window.about.notice = Some(After::Failed);
     window.frame(Vec::new());
     assert!(window.says("The update did not work"));
+}
+
+/// Tabs to the row "What's new" and presses Enter.
+fn turn_by_keys(window: &mut Window) {
+    for _ in 0..4 {
+        if window.focused() == Some(id(page::ROW_ID)) {
+            break;
+        }
+        window.press(Key::Tab);
+    }
+    assert_eq!(window.focused(), Some(id(page::ROW_ID)));
+    window.press(Key::Enter);
+}
+
+#[test]
+fn whats_new_takes_the_panels_place_and_escape_or_the_arrow_go_back() {
+    let mut window = Window::new(None);
+    window.opened();
+    turn_by_keys(&mut window);
+    assert!(window.says(&format!("What's new in {VERSION}")));
+    assert!(window.says("Loading") && !window.says("Map cache"));
+    assert_eq!(window.focused(), Some(id(page::BACK_ID)));
+    window.press(Key::Escape);
+    assert!(window.about.open && window.says("Map cache"));
+    assert_eq!(window.focused(), Some(id(page::ROW_ID)));
+
+    window.press(Key::Enter);
+    window.press(Key::Enter);
+    assert!(window.about.open && window.says("Map cache"));
+    assert_eq!(window.focused(), Some(id(page::ROW_ID)));
+
+    // Closed and opened again, it is the panel.
+    window.press(Key::Enter);
+    window.click(window.name());
+    assert!(!window.about.open);
+    window.opened();
+    assert!(window.says("Map cache") && !window.says("Loading"));
+}
+
+#[test]
+fn tab_goes_through_the_page_and_its_links() {
+    let mut window = Window::new(None);
+    window.newer.answer("v99.1.0");
+    window.about.can_update = true;
+    let body = "## New\n- A [link](https://example.com/a) and [plain](http://example.com)";
+    window.about.notes.give(Given::text(body));
+    window.opened();
+    turn_by_keys(&mut window);
+    for text in ["What's new in 99.1.0", "New", "A link and plain", "Update"] {
+        assert!(window.says(text), "{text}");
+    }
+    assert!(window.says("Earlier versions") && window.says("GitHub"));
+    let link = egui::Id::unique(("link", 1_usize, 0_usize, 0_usize));
+    for expected in [link, id("releases"), id("page release"), name_id()] {
+        window.press(Key::Tab);
+        assert_eq!(window.focused(), Some(expected));
+    }
+    // The hint of the link is its address.
+    window.press(Key::Tab);
+    window.press(Key::Tab);
+    window.press(Key::Tab);
+    assert_eq!(window.focused(), Some(link));
+    assert!(window.says("https://example.com/a"));
+    window.press(Key::Tab);
+    window.press(Key::Tab);
+    window.press(Key::Enter);
+    assert!(window.about.take_update() && !window.about.open);
+}
+
+#[test]
+fn a_failure_offers_another_try_and_a_long_text_ends_within_the_window() {
+    let mut window = Window::new(None);
+    window.about.notes.give(Given::Failed);
+    window.opened();
+    turn_by_keys(&mut window);
+    assert!(window.says("The changes could not be loaded.") && window.says("Try again"));
+
+    for newer in [None, Some("v99.1.0")] {
+        if let Some(tag) = newer {
+            window.newer.answer(tag);
+        }
+        let long = "## New\n".to_string() + &"- a change that takes a line\n".repeat(60);
+        window.about.notes.give(Given::text(&long));
+        window.frame(Vec::new());
+        assert!(window.says("All changes and earlier versions"));
+        assert!(window.drawn.iter().any(|d| d.ends_with('\u{2026}')));
+        let bottom = window.about.panel.bottom();
+        assert!(bottom <= SCREEN.bottom() - 6.0 && bottom > SCREEN.bottom() - 30.0);
+    }
 }

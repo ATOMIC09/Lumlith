@@ -60,6 +60,14 @@ pub fn question(address: &str) -> Option<String> {
     ))
 }
 
+/// Where the release of `version` of the source at `address` is asked for.
+pub fn release_question(address: &str, [major, minor, patch]: Version) -> Option<String> {
+    let repository = address.strip_prefix("https://github.com/")?;
+    Some(format!(
+        "https://api.github.com/repos/{repository}/releases/tags/v{major}.{minor}.{patch}"
+    ))
+}
+
 /// `major.minor.patch`, in digits only.
 pub fn number(text: &str) -> Option<Version> {
     let mut parts = text.split('.').map(|part| {
@@ -91,9 +99,9 @@ fn answered(answer: &[u8]) -> Option<Release> {
     Some(Release { version, signed })
 }
 
-/// Asks `url` once, following a few redirects, all within `limit`. Sends nothing of the user or
-/// the computer. Of the answer only a number and a signature are taken; nothing in it is opened.
-fn ask(url: &str, limit: Duration) -> Option<Release> {
+/// Asks `url` once, following a few redirects, all within `limit`, and returns the body of a
+/// good answer. Sends nothing of the user or the computer.
+fn get(url: &str, limit: Duration) -> Option<Vec<u8>> {
     // The system's own TLS and certificates.
     let tls = TlsConfig::builder()
         .provider(TlsProvider::NativeTls)
@@ -111,7 +119,21 @@ fn ask(url: &str, limit: Duration) -> Option<Release> {
         return None;
     }
     let body = answer.body_mut().with_config().limit(MOST_BYTES);
-    answered(&body.read_to_vec().ok()?)
+    body.read_to_vec().ok()
+}
+
+/// Of the answer only a number and a signature are taken; nothing in it is opened.
+fn ask(url: &str, limit: Duration) -> Option<Release> {
+    answered(&get(url, limit)?)
+}
+
+/// The text of the release at `url`; empty for a release without one.
+pub fn release_text(url: &str) -> Option<String> {
+    let answer: serde_json::Value = serde_json::from_slice(&get(url, TIME_LIMIT)?).ok()?;
+    match answer.get("body")? {
+        serde_json::Value::Null => Some(String::new()),
+        body => body.as_str().map(str::to_string),
+    }
 }
 
 impl Newer {
@@ -164,4 +186,4 @@ impl Newer {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
