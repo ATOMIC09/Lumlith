@@ -229,9 +229,11 @@ const CLOUD_BASE: i32 = 192;
 const CLOUD_TOP: i32 = 196;
 const CLOUD_CELL: f32 = 16.0;
 const CLOUD_UNDER: f32 = 0.75;
+const CLOUD_OVER: f32 = 1.0;
 const CLOUD_SIDE_Z: f32 = 1.0;
 const CLOUD_SIDE_X: f32 = 0.92;
 const CLOUD_COVER: f32 = 0.70;
+const CLOUD_BEFORE: f32 = 0.60;
 const CLOUD_NEAR: f32 = 340.0;
 const CLOUD_FAR: f32 = 890.0;
 // More cells than a ray can cross within `CLOUD_FAR`.
@@ -247,11 +249,11 @@ fn cloud_at(cell: vec2<i32>, first: u32, side: i32) -> bool {
 }
 
 // `SeenSky::cloud_shadow`: the share of the sun's or the moon's light that gets past the clouds to
-// `point` from the unit vector `dir`. Only a perspective camera below the clouds sees it.
+// `point` from the unit vector `dir`. Only perspective cameras see it.
 fn cloud_shadow(point: vec3<f32>, dir: vec3<f32>) -> f32 {
     let base = f32(CLOUD_BASE - light.box_min.y);
     let top = base + f32(CLOUD_TOP - CLOUD_BASE);
-    if light.seen.cloud.w == 0.0 || light.sky_at == 0u || cam.ortho != 0u || cam.eye.y >= base || dir.y <= 0.0 || point.y >= top {
+    if light.seen.cloud.w == 0.0 || light.sky_at == 0u || cam.ortho != 0u || dir.y <= 0.0 || point.y >= top {
         return 1.0;
     }
     let first = words[light.sky_at + 4u];
@@ -272,27 +274,53 @@ fn cloud_shadow(point: vec3<f32>, dir: vec3<f32>) -> f32 {
     return 1.0;
 }
 
-// `SeenSky::cloud`: how much of the sky the first cloud met from `origin` along `dir` covers, and
-// the factor on the clouds' colour of the side it is met on; 0 and 0 without one.
-fn sky_cloud(origin: vec3<f32>, dir: vec3<f32>) -> vec2<f32> {
-    let base = f32(CLOUD_BASE - light.box_min.y);
-    // Only a camera below the clouds has them, also in what is mirrored.
-    if light.seen.cloud.w == 0.0 || light.sky_at == 0u || cam.eye.y >= base || dir.y <= 0.0 || origin.y >= base {
-        return vec2<f32>(0.0);
+// A cloud a ray meets: how far on (below 0: none), the share of a near cloud's cover it has there,
+// and the factor on the clouds' colour of the side it is met on.
+struct CloudHit {
+    t: f32,
+    far: f32,
+    shade: f32,
+}
+
+// `SeenSky::cloud`: the first cloud met from `origin` along `dir` within `reach` blocks. A ray
+// that starts within the layer passes the cell it starts in.
+fn cloud_hit(origin: vec3<f32>, dir: vec3<f32>, reach: f32) -> CloudHit {
+    let none = CloudHit(-1.0, 0.0, 0.0);
+    if light.seen.cloud.w == 0.0 || light.sky_at == 0u {
+        return none;
     }
     let first = words[light.sky_at + 4u];
     let side = i32(words[light.sky_at + 5u]);
     if first == 0u || side == 0 {
-        return vec2<f32>(0.0);
+        return none;
     }
+    // The part of the ray between the heights of the two sides.
+    let base = f32(CLOUD_BASE - light.box_min.y);
+    let top = f32(CLOUD_TOP - light.box_min.y);
+    var enter = 0.0;
+    var leave = 1e30;
+    if dir.y == 0.0 {
+        if origin.y < base || origin.y >= top {
+            return none;
+        }
+    } else {
+        let a = (base - origin.y) / dir.y;
+        let b = (top - origin.y) / dir.y;
+        enter = min(a, b);
+        leave = max(a, b);
+    }
+    if leave <= 0.0 {
+        return none;
+    }
+    let within = enter <= 0.0;
+    enter = max(enter, 0.0);
     let level = length(dir.xz);
-    let enter = (base - origin.y) / dir.y;
-    var leave = (f32(CLOUD_TOP - light.box_min.y) - origin.y) / dir.y;
+    leave = min(leave, reach);
     if level > 0.0 {
         leave = min(leave, CLOUD_FAR / level);
     }
     if enter > leave {
-        return vec2<f32>(0.0);
+        return none;
     }
     // The box minimum is taken as whole cells and a rest, so that the numbers stay small. Along x
     // and z: the cell, the way it goes, where the ray leaves it and how far apart two borders lie.
@@ -311,13 +339,15 @@ fn sky_cloud(origin: vec3<f32>, dir: vec3<f32>) -> vec2<f32> {
         }
     }
     var t = enter;
-    var shade = CLOUD_UNDER;
+    var shade = select(CLOUD_OVER, CLOUD_UNDER, dir.y > 0.0);
+    var own = within;
     // Ends: at the fixed `CLOUD_STEPS`.
     for (var n = 0u; n < CLOUD_STEPS; n++) {
-        if cloud_at(cell + cells, light.sky_at + first, side) {
+        if !own && cloud_at(cell + cells, light.sky_at + first, side) {
             let far = clamp((CLOUD_FAR - level * t) / (CLOUD_FAR - CLOUD_NEAR), 0.0, 1.0);
-            return vec2<f32>(CLOUD_COVER * far, shade);
+            return CloudHit(t, far, shade);
         }
+        own = false;
         var k = 0u;
         if next.y <= next.x {
             k = 1u;
@@ -330,16 +360,30 @@ fn sky_cloud(origin: vec3<f32>, dir: vec3<f32>) -> vec2<f32> {
         next[k] += delta[k];
         shade = select(CLOUD_SIDE_X, CLOUD_SIDE_Z, k == 1u);
     }
-    return vec2<f32>(0.0);
+    return none;
+}
+
+// `SeenSky::cloud_before`: the cloud that covers what lies `reach` blocks on along a perspective
+// camera's direct way: its light (linear) and in `w` the share it covers; all 0 without one.
+fn cloud_before(origin: vec3<f32>, dir: vec3<f32>, reach: f32) -> vec4<f32> {
+    if cam.ortho != 0u || light.plain.w != 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let met = cloud_hit(origin, dir, reach);
+    if met.t < 0.0 {
+        return vec4<f32>(0.0);
+    }
+    return vec4<f32>(decode(light.seen.cloud.xyz * met.shade), CLOUD_BEFORE * met.far);
 }
 
 // `SeenSky::seen`: the linear light seen from `origin` towards the unit vector `dir`.
 fn seen_sky(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     var colour = min(behind_clouds(dir), vec3<f32>(1.0));
     // The clouds are mixed over the sky in display values.
-    let cloud = sky_cloud(origin, dir);
-    if cloud.x > 0.0 {
-        colour = colour * (1.0 - cloud.x) + light.seen.cloud.xyz * cloud.y * cloud.x;
+    let met = cloud_hit(origin, dir, 1e30);
+    if met.t >= 0.0 {
+        let cover = CLOUD_COVER * met.far;
+        colour = colour * (1.0 - cover) + light.seen.cloud.xyz * met.shade * cover;
     }
     return decode(colour);
 }

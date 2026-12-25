@@ -14,7 +14,7 @@ usage: lumlith worlds [--worlds-dir <dir>]
        lumlith neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--clouds-above] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--no-clean] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--water-depth <0 to 1>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -142,8 +142,10 @@ usage: lumlith worlds [--worlds-dir <dir>]
   --adapter <text>      gpu-info, gpu-test, render --gpu, map --gpu: the GPU whose name contains the text (default: the best real GPU)
                         gpu-test: runs a compute shader, compares its image with the CPU's, writes a PNG
                         (default size 512x256, default out/gpu-test.png) and prints both checksums
-  --no-clouds           render: no clouds in the sky; also without it there are none in the Nether and the End,
-                        with the camera above height 192 or with parallel rays
+  --no-clouds           render: no clouds in the sky, in the End no purple glow; also without it there are no
+                        clouds in the Nether or with parallel rays
+  --clouds-above        render: with the camera above height 192 there are clouds only with this or with
+                        the scene file's clouds_above
   --no-aim              render, --mode path: no aimed emitter rays (on the CPU and the GPU); a bounce ray that meets
                         an emitter receives its light with weight 1
   --clean               render, --mode path --gpu: take the noise out of the PNG and print the filter's

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use scene::RenderBox;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
-use trace::{Camera, PathSettings, Place, Settings, Tone};
+use trace::{CLOUD_BASE, Camera, PathSettings, Place, Settings, Tone};
 use world::Dimension;
 
 use crate::{Error, Mode, PngDepth};
@@ -120,6 +120,8 @@ pub struct SceneRender {
     pub fog: f32,
     /// The clouds are in the sky; in the End, which has none, the purple glow is.
     pub clouds: bool,
+    /// The clouds are drawn also when the eye is above them; see [`SceneFile::clouds_shown`].
+    pub clouds_above: bool,
 }
 
 /// What is rendered.
@@ -168,6 +170,9 @@ struct Form {
     )]
     time: Option<f64>,
     clouds: bool,
+    /// Only written when it says something, so that other files keep their form.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    clouds_above: bool,
     brightness: f32,
     #[serde(serialize_with = "whole_fog")]
     fog: f32,
@@ -325,6 +330,7 @@ impl Form {
             },
             time,
             clouds: render.clouds,
+            clouds_above: render.clouds_above && scene.above_clouds(),
             brightness: render.exposure,
             fog: render.fog,
             output: OutputForm {
@@ -402,6 +408,7 @@ impl Form {
                 aimed_rays: advanced.aimed_rays.unwrap_or(USUAL_AIMED_RAYS),
                 fog: self.fog,
                 clouds: self.clouds,
+                clouds_above: self.clouds_above,
             },
             biome: advanced.biome,
         })
@@ -471,11 +478,35 @@ impl SceneFile {
                 aimed_rays: USUAL_AIMED_RAYS,
                 fog: usual_fog(dimension),
                 clouds: true,
+                clouds_above: false,
             },
             biome: None,
         };
         scene.frame_box();
         scene
+    }
+
+    /// Whether the eye is above the clouds' under side, where they show only when asked for.
+    fn above_clouds(&self) -> bool {
+        self.camera.eye[1] > CLOUD_BASE
+    }
+
+    /// Whether the clouds are on for the height of the eye. In the End, where `clouds` is the
+    /// purple glow, the height does not matter.
+    pub fn clouds_shown(&self) -> bool {
+        let asked = self.dimension == Dimension::Overworld && self.above_clouds();
+        self.render.clouds && (!asked || self.render.clouds_above)
+    }
+
+    /// Turns the clouds on or off for the height of the eye: below them the file's `clouds`,
+    /// above them `clouds_above`.
+    pub fn set_clouds_shown(&mut self, on: bool) {
+        if self.dimension == Dimension::Overworld && self.above_clouds() {
+            self.render.clouds_above = on;
+            self.render.clouds |= on;
+        } else {
+            self.render.clouds = on;
+        }
     }
 
     /// Moves the eye to where the whole box is seen in an image of the present size, looking as
@@ -599,7 +630,7 @@ impl SceneFile {
             exposure: self.render.exposure,
             tone: self.render.tone,
             fog: self.render.fog,
-            clouds: self.render.clouds,
+            clouds: self.clouds_shown(),
             place: match place_of(self.dimension) {
                 // The switch of the clouds is that of the purple glow in the End.
                 Place::End { .. } => Place::End {
@@ -779,6 +810,48 @@ mod tests {
     }
 
     #[test]
+    fn clouds_above_are_shown_only_when_asked_for() {
+        let bounds = SceneBox {
+            min: [0; 3],
+            max: [1; 3],
+        };
+        let mut scene = SceneFile::for_box("w".to_string(), Dimension::Overworld, bounds);
+        for (height, clouds, above, shown) in [
+            (100.0, true, false, true),
+            (192.0, true, false, true),
+            (192.5, true, false, false),
+            (250.0, true, true, true),
+            (250.0, false, true, false),
+            (100.0, false, true, false),
+        ] {
+            scene.camera.eye[1] = height;
+            (scene.render.clouds, scene.render.clouds_above) = (clouds, above);
+            assert_eq!(
+                scene.path_settings().clouds,
+                shown,
+                "{height} {clouds} {above}"
+            );
+            // Written only where it says something, and read back.
+            let text = scene.to_text().unwrap();
+            let written = above && height > 192.0;
+            assert_eq!(text.contains("clouds_above"), written, "{text}");
+            let read = SceneFile::from_text(&text).unwrap();
+            assert_eq!(read.path_settings().clouds, shown);
+        }
+        for height in [100.0, 250.0] {
+            scene.camera.eye[1] = height;
+            for on in [false, true] {
+                scene.set_clouds_shown(on);
+                assert_eq!(scene.clouds_shown(), on);
+            }
+        }
+        // The End's glow does not ask for the height.
+        let mut end = SceneFile::for_box("w".to_string(), Dimension::End, bounds);
+        end.camera.eye[1] = 250.0;
+        assert_eq!(end.path_settings().place, Place::End { glow: true });
+    }
+
+    #[test]
     fn a_scene_is_lit_as_its_dimension() {
         let bounds = SceneBox {
             min: [0; 3],
@@ -833,6 +906,7 @@ mod tests {
                 aimed_rays: true,
                 fog: 0.0,
                 clouds: true,
+                clouds_above: false,
             },
             biome: None,
         }

@@ -38,6 +38,9 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
     var surfaces = 0.0;
     // The sum of the fog's shares of the rays that met something.
     var veil = 0.0;
+    // The same of the clouds in front: the share they cover and their light.
+    var clouded = 0.0;
+    var cloud_light = vec3<f32>(0.0);
     var through = false;
     // Ends: `s` counts up to `GUIDE_RAYS`.
     for (var s = 0u; s < GUIDE_RAYS; s++) {
@@ -55,9 +58,17 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
         var travelled = 0.0;
         // The length of the way for the fog, as the path counts it.
         var way = way_start(origin, dir);
+        // What the clouds passed leave of the way, and their light on it.
+        var clear = 1.0;
+        var clouds = vec3<f32>(0.0);
         // Ends: `bounce` counts up to `light.depth`, kept below the u32 maximum by the CPU.
         for (var bounce = 0u; bounce <= light.depth; bounce++) {
             let found = first_stop(origin, dir, skip_on, skip_cell, skip_part, key, bounce, &through);
+            if found.kind != 0u {
+                let cloud = cloud_before(origin, dir, found.way);
+                clouds += clear * cloud.w * cloud.xyz;
+                clear *= 1.0 - cloud.w;
+            }
             if found.kind == 2u {
                 travelled += distance(origin, found.o);
                 way += found.way;
@@ -69,27 +80,30 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
                 continue;
             }
             if found.kind == 0u {
-                own += met_sky(origin, found.d);
+                own += clouds + clear * met_sky(origin, found.d);
                 break;
             }
             let hit = found.hit;
             let part_flags = words[hit.pword + 3u];
             let f = fog_share(way + found.way);
-            veil += f;
+            veil += clear * f;
+            clouded += 1.0 - clear;
+            cloud_light += clouds;
+            own += clouds;
             if (part_flags & 2u) != 0u {
                 var glow = hit.albedo;
                 if bounce != 0u {
                     glow = vec3<f32>(pf(hit.pword, 6u) * hit.lum);
                 }
-                own += glow * (1.0 - f) + light.fog.xyz * f;
+                own += clear * (glow * (1.0 - f) + light.fog.xyz * f);
                 break;
             }
             var n = hit.normal;
             if (part_flags & 1u) != 0u {
                 n = vec3<f32>(0.0, 1.0, 0.0);
             }
-            own += light.fog.xyz * f;
-            albedo += hit.albedo * (1.0 - f);
+            own += clear * light.fog.xyz * f;
+            albedo += clear * hit.albedo * (1.0 - f);
             normal += n;
             dist += travelled + distance(origin, found.o) + hit.t;
             surfaces += 1.0;
@@ -99,10 +113,10 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let count = f32(GUIDE_RAYS);
     // Behind a see-through surface chance decides what a ray meets, so that the own light and
     // the albedo of these few rays are noisy themselves: such a pixel's light is filtered as it
-    // is. The fog stays apart, as it has no noise: so these pixels keep the units of the others.
+    // is. The fog and the clouds stay apart, as they have no noise: so these pixels keep the units of the others.
     if through && surfaces > 0.0 {
-        own = light.fog.xyz * veil;
-        albedo = vec3<f32>(count - veil);
+        own = light.fog.xyz * veil + cloud_light;
+        albedo = vec3<f32>(count - veil - clouded);
     }
     let long = length(normal);
     var unit = vec3<f32>(0.0, 1.0, 0.0);

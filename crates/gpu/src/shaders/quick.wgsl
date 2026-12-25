@@ -204,6 +204,8 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     var wet_to = 0.0;
     // The fog's share at the water's surface, for water with nothing behind it.
     var wet_fog = 0.0;
+    // Set when a cloud lies in front of a surface: the sky behind has no second one.
+    var covered = false;
     // Ends: `crossed` counts up to the fixed `MAX_PARTIAL`.
     for (var crossed = 0u; crossed < MAX_PARTIAL; crossed++) {
         g_skip_on = skip;
@@ -218,6 +220,14 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         var reach = FAR;
         if hit.found {
             reach = way + hit.t;
+        }
+        if !covered && hit.found && light.seed_lo == 0u {
+            let cloud = cloud_before(start, dir, reach);
+            if cloud.w > 0.0 {
+                sum += left * cloud.xyz * cloud.w;
+                left *= 1.0 - cloud.w;
+                covered = true;
+            }
         }
         var wet = 0.0;
         if met_water {
@@ -271,7 +281,11 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     } else if light.plain.w != 0.0 {
         sky = other_sky(dir);
     } else if cam.ortho == 0u {
-        sky = seen_sky(start, dir);
+        if covered {
+            sky = decode(min(behind_clouds(dir), vec3<f32>(1.0)));
+        } else {
+            sky = seen_sky(start, dir);
+        }
     } else if light.sun_up == 1u && dot(dir, light.sun.xyz) >= light.consts.x {
         sky = vec3<f32>(1.0);
     } else {

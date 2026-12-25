@@ -748,7 +748,7 @@ fn fog_in_the_nether_counts_from_where_the_ray_enters_the_box() {
 }
 
 #[test]
-fn clouds_dim_the_sun_only_for_a_perspective_eye_below_them() {
+fn clouds_dim_the_sun_and_cover_the_land_in_perspective_views() {
     let (scene, registry, atlas) = floor_under_an_even_light([180; 3], false);
     // A cloud over the cell that holds the floor.
     let mut rgba = vec![0; 16 * 16 * 4];
@@ -768,9 +768,15 @@ fn clouds_dim_the_sun_only_for_a_perspective_eye_below_them() {
         out.linear[13]
     };
     // 0.75 of the light is the sun's, and 0.7 of that is kept off.
-    let ratio = seen(8.0, None, true) / seen(8.0, None, false);
+    let shaded = seen(8.0, None, true);
+    let ratio = shaded / seen(8.0, None, false);
     assert!((ratio - 0.475).abs() < 0.02, "{ratio}");
-    assert_eq!(seen(200.0, None, true), seen(200.0, None, false));
+    // From above, the white top of the cloud covers 0.6 of the floor.
+    let got = seen(200.0, None, true);
+    assert!((got - (0.6 + 0.4 * shaded)).abs() < 0.01, "{got} {shaded}");
+    // Within the cloud, its cell is passed.
+    let within = seen(194.0, None, true);
+    assert!((within - shaded).abs() < 0.01, "{within} {shaded}");
     assert_eq!(seen(8.0, Some(0.1), true), seen(8.0, Some(0.1), false));
 }
 

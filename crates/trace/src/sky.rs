@@ -97,10 +97,10 @@ const STAR_GREY: (f32, f32) = (0.35, 0.5);
 /// The sun's altitude where the stars begin to show, and where they show fully.
 const STAR_FADE: (f64, f64) = (-4.0, -14.0);
 
-// The clouds: a flat layer of cells, seen where a ray meets no block. The shader has the same
-// numbers.
+// The clouds: a flat layer of cells, seen against the sky and in front of what lies behind them.
+// The shader has the same numbers.
 
-/// The height of the clouds' under side; only an eye below it sees them.
+/// The height of the clouds' under side.
 pub const CLOUD_BASE: f64 = 192.0;
 
 /// The height of the clouds' top side.
@@ -115,11 +115,15 @@ const CLOUD_ALPHA_BORDER: u8 = 128;
 /// The factor on the clouds' colour of their under side and of the sides met going along z and
 /// along x (the last are the sides that run along z, facing east and west).
 const CLOUD_UNDER: f32 = 0.75;
+const CLOUD_OVER: f32 = 1.0;
 const CLOUD_SIDE_Z: f32 = 1.0;
 const CLOUD_SIDE_X: f32 = 0.92;
 
 /// How much of the sky a near cloud covers.
 const CLOUD_COVER: f64 = 0.70;
+
+/// How much of the land or water behind it a near cloud covers.
+const CLOUD_BEFORE: f64 = 0.60;
 
 /// The level distance up to which a cloud covers that much, and from which it covers nothing;
 /// linear between.
@@ -513,7 +517,8 @@ impl SeenSky {
     pub fn seen(&self, origin: [f64; 3], dir: [f32; 3], pictures: &[u32]) -> [f32; 3] {
         let mut colour = self.behind_clouds(dir, pictures).map(|c| c.min(1.0));
         // The clouds are mixed over the sky in display values.
-        if let Some((cover, shade)) = self.cloud(origin, dir, pictures) {
+        if let Some((far, shade)) = self.cloud(origin, dir, f64::INFINITY, pictures) {
+            let cover = (CLOUD_COVER * far) as f32;
             colour =
                 std::array::from_fn(|k| colour[k] * (1.0 - cover) + self.cloud[k] * shade * cover);
         }
@@ -579,16 +584,38 @@ impl SeenSky {
         colour
     }
 
-    /// The cloud a ray from `origin` along `dir` meets first: how much of the sky it covers and
-    /// the factor on the clouds' colour of the side it is met on.
-    fn cloud(&self, origin: [f64; 3], dir: [f32; 3], pictures: &[u32]) -> Option<(f32, f32)> {
-        let d = dir.map(f64::from);
-        if !self.has_clouds(pictures) || d[1] <= 0.0 || origin[1] >= CLOUD_BASE {
+    /// The cloud a ray from `origin` along `dir` meets first, within `reach` blocks: the share of
+    /// a near cloud's cover it has at its distance, and the factor on the clouds' colour of the
+    /// side it is met on. A ray that starts within the layer passes the cell it starts in.
+    /// `cloud_hit` in `light.wgsl`.
+    fn cloud(
+        &self,
+        origin: [f64; 3],
+        dir: [f32; 3],
+        reach: f64,
+        pictures: &[u32],
+    ) -> Option<(f64, f32)> {
+        if !self.has_clouds(pictures) {
             return None;
         }
+        let d = dir.map(f64::from);
+        // The part of the ray between the heights of the two sides.
+        let (mut enter, mut leave) = if d[1] == 0.0 {
+            if !(CLOUD_BASE..CLOUD_TOP).contains(&origin[1]) {
+                return None;
+            }
+            (0.0, f64::INFINITY)
+        } else {
+            let [a, b] = [CLOUD_BASE, CLOUD_TOP].map(|h| (h - origin[1]) / d[1]);
+            (a.min(b), a.max(b))
+        };
+        if leave <= 0.0 {
+            return None;
+        }
+        let within = enter <= 0.0;
+        enter = enter.max(0.0);
         let level = d[0].hypot(d[2]);
-        let enter = (CLOUD_BASE - origin[1]) / d[1];
-        let mut leave = (CLOUD_TOP - origin[1]) / d[1];
+        leave = leave.min(reach);
         if level > 0.0 {
             leave = leave.min(CLOUD_FAR / level);
         }
@@ -608,12 +635,14 @@ impl SeenSky {
             ((cell[k] + i64::from(d > 0.0)) as f64 * CLOUD_CELL - o) / d
         });
         let delta = flat.map(|(_, d)| CLOUD_CELL / d.abs());
-        let (mut t, mut shade) = (enter, CLOUD_UNDER);
+        let face = if d[1] > 0.0 { CLOUD_UNDER } else { CLOUD_OVER };
+        let (mut t, mut shade, mut own) = (enter, face, within);
         loop {
-            if cloud_at(cell, pictures) {
+            if !own && cloud_at(cell, pictures) {
                 let far = (CLOUD_FAR - level * t) / (CLOUD_FAR - CLOUD_NEAR);
-                return Some(((CLOUD_COVER * far.clamp(0.0, 1.0)) as f32, shade));
+                return Some((far.clamp(0.0, 1.0), shade));
             }
+            own = false;
             let k = usize::from(next[1] <= next[0]);
             t = next[k];
             // Ends: `t` grows by `delta` and `leave` is finite.
@@ -624,6 +653,20 @@ impl SeenSky {
             next[k] += delta[k];
             shade = [CLOUD_SIDE_X, CLOUD_SIDE_Z][k];
         }
+    }
+
+    /// The cloud that covers what a ray from `origin` along `dir` meets `reach` blocks on: the
+    /// share it covers and its light, linear. `cloud_before` in `light.wgsl`.
+    pub(crate) fn cloud_before(
+        &self,
+        origin: [f64; 3],
+        dir: [f32; 3],
+        reach: f64,
+        pictures: &[u32],
+    ) -> Option<(f32, [f32; 3])> {
+        let (far, shade) = self.cloud(origin, dir, reach, pictures)?;
+        let light = std::array::from_fn(|k| decode(self.cloud[k] * shade));
+        Some(((CLOUD_BEFORE * far) as f32, light))
     }
 
     /// Whether clouds are shown and have their picture.
@@ -1138,10 +1181,16 @@ mod tests {
         sky_pictures(None, None, Some((4, &rgba)))
     }
 
+    /// The cloud met from `origin` along `dir`: how much of the sky it covers, and its side.
+    fn cover(sky: SeenSky, origin: [f64; 3], dir: [f32; 3], words: &[u32]) -> Option<(f32, f32)> {
+        let met = sky.cloud(origin, dir, f64::INFINITY, words);
+        met.map(|(far, shade)| ((CLOUD_COVER * far) as f32, shade))
+    }
+
     /// The cloud met straight up from above block (`x`, `z`), with its picture.
     fn above(x: f64, z: f64) -> Option<(f32, f32)> {
         let sky = SeenSky::new([0.0, 1.0, 0.0]).with_clouds(true);
-        sky.cloud([x, 0.0, z], [0.0, 1.0, 0.0], &one_cloud())
+        cover(sky, [x, 0.0, z], [0.0, 1.0, 0.0], &one_cloud())
     }
 
     #[test]
@@ -1173,7 +1222,7 @@ mod tests {
         let sky = SeenSky::new([0.0, 1.0, 0.0]).with_clouds(true);
         let words = one_cloud();
         // The ray rises 4 blocks over 80, so it is in the layer long enough to reach the side.
-        let met = |from: [f64; 3], towards: [f32; 3]| sky.cloud(from, unit(towards), &words);
+        let met = |from: [f64; 3], towards: [f32; 3]| cover(sky, from, unit(towards), &words);
         let side = |from, towards| met(from, towards).map(|c| c.1);
         // Into column 1 from the west at x = 16, into row 2 from the north at z = 32.
         assert_eq!(
@@ -1195,17 +1244,31 @@ mod tests {
     }
 
     #[test]
-    fn no_clouds_from_above_going_down_or_switched_off() {
+    fn clouds_are_met_from_below_within_and_above() {
         let words = one_cloud();
         let sky = SeenSky::new([0.0, 1.0, 0.0]);
         let under = [24.0, 0.0, 40.0];
-        assert_eq!(sky.cloud(under, [0.0, 1.0, 0.0], &words), None);
+        let (up, down) = ([0.0, 1.0, 0.0], [0.0, -1.0, 0.0]);
+        assert_eq!(cover(sky, under, up, &words), None);
         let sky = sky.with_clouds(true);
-        assert!(sky.cloud(under, [0.0, 1.0, 0.0], &words).is_some());
-        assert_eq!(sky.cloud(under, [0.0, -1.0, 0.0], &words), None);
+        assert_eq!(cover(sky, under, up, &words), Some((0.7, CLOUD_UNDER)));
+        assert_eq!(cover(sky, under, down, &words), None);
+        let over = [24.0, 250.0, 40.0];
+        assert_eq!(cover(sky, over, down, &words), Some((0.7, CLOUD_OVER)));
+        assert_eq!(cover(sky, over, up, &words), None);
+        // A ray that starts within the layer passes its own cell, and meets the next one.
+        assert_eq!(cover(sky, [24.0, 193.0, 40.0], up, &words), None);
+        // The next one is a repeat of the picture, 56 blocks on.
         assert_eq!(
-            sky.cloud([24.0, 193.0, 40.0], [0.0, 1.0, 0.0], &words),
+            sky.cloud([24.0, 193.0, 40.0], [1.0, 0.0, 0.0], 50.0, &words),
             None
         );
+        assert_eq!(
+            cover(sky, [8.0, 193.0, 40.0], [1.0, 0.0, 0.0], &words),
+            Some((0.7, CLOUD_SIDE_X))
+        );
+        // Only as far as what stops the ray.
+        assert_eq!(sky.cloud(over, down, 50.0, &words), None);
+        assert!(sky.cloud(over, down, 60.0, &words).is_some());
     }
 }

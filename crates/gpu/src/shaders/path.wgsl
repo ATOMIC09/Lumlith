@@ -638,6 +638,17 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
                 wet_light = WATER_DEEP * light.water.xyz * glow;
             }
         }
+        // A cloud on the camera's direct way covers what is behind it, at its own distance: before
+        // the fog and the water of what it covers. Against the sky it is part of the sky.
+        if direct && (found.kind != 0u || g_wet_count > 0u) {
+            var reach = found.way;
+            if g_wet_count > 0u {
+                reach = g_wet_way;
+            }
+            let cloud = cloud_before(origin, dir, reach);
+            sum += throughput * cloud.xyz * cloud.w;
+            throughput *= 1.0 - cloud.w;
+        }
         if found.kind == 2u {
             // A white mirror: no light is gathered here, the path just turns.
             sum += throughput * wet_light;

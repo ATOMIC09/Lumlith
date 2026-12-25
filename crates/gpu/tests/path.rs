@@ -722,6 +722,70 @@ fn the_gpu_has_the_cpus_cloud_shadows() {
 }
 
 #[test]
+fn the_gpu_has_the_cpus_clouds_from_below_within_and_above() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    let rgba: Vec<u8> = (0..8 * 8)
+        .flat_map(|i| {
+            [
+                255,
+                255,
+                255,
+                if (i % 8 + i / 8) % 2 == 0 { 255 } else { 0 },
+            ]
+        })
+        .collect();
+    let pictures = trace::sky_pictures(None, None, Some((8, &rgba)));
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default())
+        .with_column_tints(column_tints())
+        .with_sky_pictures(pictures);
+    let on_gpu = gpu::GpuScene::new(&device, &tracer.pack().unwrap()).unwrap();
+    let settings = Settings {
+        samples: 256,
+        seed: 3,
+        threads: None,
+    };
+    let path = PathSettings {
+        sun: trace::sun_at_angles(120.0, 50.0),
+        clouds: true,
+        ..PathSettings::default()
+    };
+    let clear = PathSettings {
+        clouds: false,
+        ..path
+    };
+    // Below the clouds looking up past the box, within their layer and above them looking down
+    // towards the box, with the sky around it.
+    for (height, pitch, fov) in [
+        (20.0, -30.0, 60.0),
+        (194.0, 60.0, 60.0),
+        (260.0, 60.0, 60.0),
+    ] {
+        let mut cam = camera([-60.0, height, -60.0], -45.0, pitch, None);
+        cam.fov = fov;
+        let cpu = trace::render_path(&tracer, &cam, &settings, &path).unwrap();
+        let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+        let out = gpu::render_path(&on_gpu, &params, &settings, &path).unwrap();
+        let (c, g) = (mean(&cpu.linear, 1), mean(&out.sums, 256));
+        for k in 0..3 {
+            assert!((g[k] / c[k] - 1.0).abs() < 0.01, "{height}: {g:?} {c:?}");
+        }
+        let open = trace::render_path(&tracer, &cam, &settings, &clear).unwrap();
+        assert_ne!(cpu.image.rgb, open.image.rgb, "{height}: no cloud");
+        let quick = gpu::render_quick(&on_gpu, &params, &path).unwrap();
+        assert_ne!(
+            quick,
+            gpu::render_quick(&on_gpu, &params, &clear).unwrap(),
+            "{height}"
+        );
+    }
+}
+
+#[test]
 fn the_gpu_sees_the_cpus_sky_in_the_end() {
     let _guard = gpu::test_lock();
     let Some(device) = open_gpu() else {

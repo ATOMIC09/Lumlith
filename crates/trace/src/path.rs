@@ -7,8 +7,7 @@ use crate::colour::{Tone, srgb_encode, tone_map};
 use crate::emitter::day_factor;
 use crate::render::{Image, Pixel, Render, RenderStats, draw_with, fnv1a, in_pool, jitter, mix};
 use crate::sky::{
-    CLOUD_BASE, Lamp, SUN_IRRADIANCE, SUN_RADIUS_DEGREES, SeenSky, end_sky, sky_k, sky_luminance,
-    sky_radiance,
+    Lamp, SUN_IRRADIANCE, SUN_RADIUS_DEGREES, SeenSky, end_sky, sky_k, sky_luminance, sky_radiance,
 };
 use crate::walk::MAX_PARTIAL;
 use crate::water::{WATER_DEEP, Wet, water_level};
@@ -30,7 +29,8 @@ pub struct PathSettings {
     pub tone: Tone,
     /// The distance in blocks from which on nothing but fog is seen; 0 for no fog.
     pub fog: f32,
-    /// The clouds are part of the seen sky (only with the camera below [`crate::CLOUD_BASE`]).
+    /// The clouds are drawn, whatever the camera's height: in the sky, in front of what is behind
+    /// them and as shadows; never in parallel views.
     pub clouds: bool,
     /// The dimension; the sun, the clouds and the seen sky count only in the overworld.
     pub place: Place,
@@ -339,6 +339,28 @@ fn radiance(
                 sum[k] += term[k] * w;
             }
         }
+        // A cloud on the camera's direct way covers what is behind it, at its own distance: before
+        // the fog and the water of what it covers. Against the sky it is part of the sky.
+        let reach = match wet.as_ref().and_then(|w| w.entry) {
+            Some((_, to_water)) => Some(to_water),
+            None => match found {
+                Stop::Hit(_, _, _, length) | Stop::Mirror(_, _, _, length) => Some(length),
+                Stop::Miss(_) => None,
+            },
+        };
+        if way.is_some()
+            && !light.parallel
+            && let Some(reach) = reach
+            && let Some((cover, colour)) =
+                light
+                    .seen
+                    .cloud_before(origin, dir.map(|c| c as f32), reach, tracer.sky_pictures())
+        {
+            for k in 0..3 {
+                sum[k] += throughput[k] * colour[k] * cover;
+                throughput[k] *= 1.0 - cover;
+            }
+        }
         let mut first = false;
         let (hit, seg_origin, seg_dir) = match found {
             Stop::Hit(hit, o, d, length) => {
@@ -562,7 +584,7 @@ pub fn render_path_watched(
         lamp: from_sky.lamp,
         day: day_factor(sun[1]),
         sky: from_sky.sky,
-        seen: SeenSky::new(sun).with_clouds(path.clouds && camera.eye[1] < CLOUD_BASE),
+        seen: SeenSky::new(sun).with_clouds(path.clouds),
         colour: from_sky.colour,
         fog: path.fog,
         fog_colour: plain.unwrap_or_else(|| SeenSky::new(sun).horizon_light()),
