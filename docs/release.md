@@ -32,7 +32,7 @@ Agreed with the user on 2026-12-24 and 2026-12-25. Version 1.0.0 was built by ha
 
 **The tag's message is the text of the draft** above `## Download`. git takes lines that begin with `#` out of it unless told not to, and the headings with them, so: `git tag -a v1.0.1 --cleanup=verbatim -F <file>`. The main session writes the file and makes the tag, the user reads it before pushing.
 
-**A trial** takes the same way and publishes nothing: its draft is marked as a pre-release, and the look for updates passes over the form of its tag. The tag and the log are public all the same. Its installer is opened and cancelled, not installed: Windows takes two builds of one version for the same product and would refuse the real one. Afterwards the user deletes the draft and the tag.
+**A trial only when it proves something new (312):** when the release run, its keys or the making of the installer have changed. Otherwise the real tag makes the draft, the user tries that one once and publishes it: one run, one test. After a trial the user does not try the final files again while the code is the same; the main session checks them. It takes the same way and publishes nothing: its draft is marked as a pre-release, and the look for updates passes over the form of its tag. The tag and the log are public all the same. Its installer is opened and cancelled, not installed: Windows takes two builds of one version for the same product and would refuse the real one. Afterwards the user deletes the draft and the tag.
 
 **When it stops:** the red step says why. After a wrong key or a draft that exists already, "Re-run failed jobs" goes on with the same files; they are kept for one day, the debug files for 90.
 
