@@ -44,7 +44,7 @@ Then the user reads the results, tries the installer, edits the notes and publis
 
 **The keys.** The signing key and the VirusTotal key are GitHub secrets; the user makes and stores them and keeps a private backup of the signing key. Without it, installed copies refuse every later update. The program holds only the public key. The secrets are there for version tags only, never for pull requests; the signing runs apart from build and tests, so that no foreign code runs beside the key; as few ready-made actions as possible, each fixed to an exact commit.
 
-**Signing of the programs** (275, 302) is asked for once 1.0.1 is published. Then the order is: sign the programs, pack and sign the `.msi`, scan, update signature last.
+**Signing of the programs** (275, 302) is asked for when Lumlith is better known (325). Then the order is: sign the programs, pack and sign the `.msi`, scan, update signature last.
 
 ## Readme after publishing
 
