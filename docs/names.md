@@ -116,7 +116,7 @@ Three groups that all change in the same way (one of each is shown):
 
 ## 2. Old blocks that stand for several things
 
-Old chunks keep one name for several plants or stones. Lumlith then looks at the kind that is stored with it.
+Old chunks keep one name for several plants or stones. Lumlith then looks at the kind that is stored with it. With an unknown kind, a tall plant is "Tall plant", and the others go by the first name or by the id.
 
 | From the id | Shown |
 | --- | --- |
