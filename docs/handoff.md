@@ -138,7 +138,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 - U4a is done, not pushed: `crates/gui/src/self_update` (download into memory, check, store beside a copy of the program, `--apply-update`: `msiexec /i ... /qb-!`, start again with `--updated` or `--update-failed`). The cargo feature `try-update` makes a build that takes server, name, data folder, key and a script from `LUMLITH_TRY_...`; a release has none of it.
 - U4b is done, not pushed: the line with "Update" or "Download", the question, the box, the texts after a failure and after the restart (`about/release.rs`, `update_box.rs`, `app/updating.rs`); pictures in `out/u4`.
 - U5 is done, not pushed: `about/notes.rs` (reads the text), `about/fetch.rs`, `about/page.rs`; pictures in `out/u5`.
-- The way of an update was tried for real under the name `LumlithTest`: see the task log. Its scripts lie in the scratchpad of that session, not in the repository.
+- The way of an update was tried for real under the name `LumlithTest`: see the task log. Its scripts are in `out/try-update`, git-ignored.
 - Next: the full test on this state, then one trial tag for U3 to U5 together, `v1.0.1-try2`; then U6. A draft of the notes: `out/release/notes-1.0.1.md`.
 - A trial installer is only opened and cancelled: Windows takes two builds of one version for the same product and would refuse the real 1.0.1.
 

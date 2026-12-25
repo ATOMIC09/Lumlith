@@ -50,6 +50,10 @@ A coder agent starts with no memory of the project. The task prompt is its only 
 6. No personal information in the commit (files and message).
 7. Log any choice in `decisions.md`, update `handoff.md`, commit, then report to the user and wait for the go.
 
+## The full test
+
+Once per version, when all its tasks are done; it counts as the test before the release (decision 311). Tell the user before it starts. After it, only what changed is tested again. A task is tested with the tests of the crates it changed.
+
 ## When a task fails
 
 Do not patch it. Find the cause, then write a smaller follow-up task with the evidence (the failing output and the expected one).
