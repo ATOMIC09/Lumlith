@@ -17,8 +17,45 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
+  # A commit with a release tag is tested by the release run, so a push to main leaves it out.
+  # This job has no "if": a skipped job inside the release run could make the jobs that come
+  # after "checks" in release.yml be skipped as well.
+  release-tag:
+    name: Look for a release tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tagged: ${{ steps.look.outputs.tagged }}
+    steps:
+      - name: Ask GitHub for the release tags of this commit
+        id: look
+        shell: bash
+        env:
+          REF: ${{ github.ref }}
+          COMMIT: ${{ github.sha }}
+          SERVER: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          tagged=false
+          if [ "$REF" = refs/heads/main ]; then
+            # A question that fails means "test": it may cost a second run, never the only one.
+            if tags="$(timeout 30 git ls-remote --tags "$SERVER/$REPOSITORY" 'refs/tags/v*')"; then
+              # An annotated tag names its commit on the line that ends in ^{}.
+              if grep -q "^$COMMIT[[:space:]]" <<< "$tags"; then
+                tagged=true
+                echo "::notice::This commit has a release tag, so the release run tests it."
+              fi
+            else
+              echo "::warning::GitHub could not be asked for the tags, so the checks run."
+            fi
+          fi
+          echo "tagged=$tagged" >> "$GITHUB_OUTPUT"
+
   format-and-licences:
     name: Format and licences
+    # Also runs when the job above fails, which leaves no output.
+    needs: release-tag
+    if: ${{ !cancelled() && needs.release-tag.outputs.tagged != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -45,6 +82,8 @@ jobs:
 
   clippy-and-tests:
     name: Clippy and tests
+    needs: release-tag
+    if: ${{ !cancelled() && needs.release-tag.outputs.tagged != 'true' }}
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
