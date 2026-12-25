@@ -3,11 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Rect};
-use project::{SceneBox, SceneFile, scene_file_name};
+use project::{SceneBox, SceneFile, file_stem, numbered_name};
 
 use super::MapScreen;
 use crate::box_view;
-use crate::dates::file_time_now;
 use crate::opened::Tab;
 use crate::save;
 use crate::save_picture;
@@ -71,6 +70,8 @@ impl MapScreen {
             self.end_follow();
         }
         self.tab = tab;
+        // A drag that the change of tab has ended may have drawn a box.
+        self.take_drawn();
     }
 
     /// Ends the editing of the preview's fields, keeping what they hold.
@@ -150,11 +151,18 @@ impl MapScreen {
             return;
         }
         (self.saved, self.saved_picture) = (None, None);
-        let name = scene_file_name(&self.name, &file_time_now());
+        let name = match self.doc.file_name() {
+            Some(name) => format!("{name}.json"),
+            None => {
+                let folder = saving.scene_folder().unwrap_or(Path::new(""));
+                numbered_name(folder, &file_stem(&self.name), "json", &[])
+            }
+        };
+        let serial = self.doc.serial();
         let send = self.scenes_written.0.clone();
         let write = Box::new(move |chosen: PathBuf| {
             // The screen may be gone by now: the file is written all the same.
-            let _ = send.send(save::save(&chosen, scene));
+            let _ = send.send((serial, save::save(&chosen, scene)));
         });
         saving.want_save(Kind::Scene, name, write);
         ctx.request_repaint();
@@ -162,7 +170,13 @@ impl MapScreen {
 
     /// Takes over the scenes that have reached their files.
     pub(super) fn take_scenes_saved(&mut self) {
-        while let Ok(saved) = self.scenes_written.1.try_recv() {
+        while let Ok((serial, saved)) = self.scenes_written.1.try_recv() {
+            // Another scene may be in the window by now.
+            if serial == self.doc.serial()
+                && let Some(path) = saved.path()
+            {
+                self.doc.saved(path.to_path_buf(), saved.scene().clone());
+            }
             self.printed = saved.path().map(Path::to_path_buf);
             (self.saved, self.saved_picture) = (Some(saved), None);
         }

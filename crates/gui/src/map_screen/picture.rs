@@ -1,5 +1,6 @@
 //! The picture of what is shown: asked for, waited for and put in a file.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -7,7 +8,6 @@ use map::TileKey;
 
 use super::MapScreen;
 use crate::chunk_grid;
-use crate::dates::file_time_now;
 use crate::map_worker::MapPicture;
 use crate::opened::Tab;
 use crate::save_picture::{self, Of, Take};
@@ -68,7 +68,8 @@ impl MapScreen {
             return;
         };
         (self.saved, self.saved_picture) = (None, None);
-        let name = save_picture::picture_name(&self.name, &of, &file_time_now());
+        let folder = saving.screenshot_folder().unwrap_or(Path::new(""));
+        let name = save_picture::picture_name(&self.name, &of, folder);
         let (take, write) = self.saves.take(of.clone(), ctx.clone());
         saving.want_save(Kind::Screenshot, name, write);
         let tiles = match of {

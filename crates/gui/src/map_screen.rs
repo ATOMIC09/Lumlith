@@ -30,6 +30,7 @@ use crate::renders::Renders;
 use crate::save::Saved;
 use crate::save_picture::{SavedPicture, Saves};
 use crate::saving::Saving;
+use crate::scene_doc::SceneDoc;
 use crate::shelf::{self, Shelf, Tops};
 use crate::slide::Slide;
 use crate::switch;
@@ -59,6 +60,9 @@ const STOPPED: &str = "The map could not be drawn. Go back and open the world ag
 /// What the heights of the scale were counted from: blocks, map and the tops held.
 type HeightsOf = ([i32; 4], MapOf, u64);
 
+/// A scene on its way from the window that chose its place: its number and what became of it.
+type Written = (u64, Saved);
+
 /// How a world was left, to be shown so again.
 pub struct Kept {
     of: MapOf,
@@ -69,6 +73,7 @@ pub struct Kept {
     places: Places,
     boxes: Boxes,
     settings: HashMap<Dimension, BoxSettings>,
+    doc: SceneDoc,
     iso: IsoKept,
 }
 
@@ -83,8 +88,8 @@ pub struct MapScreen {
     saved_picture: Option<SavedPicture>,
     /// The pictures on their way to files.
     saves: Saves,
-    /// The scenes written since the window chose their place.
-    scenes_written: (Sender<Saved>, Receiver<Saved>),
+    /// The scenes written since the window chose their place, each with its scene's number.
+    scenes_written: (Sender<Written>, Receiver<Written>),
     /// A picture of the map that waits for its tiles.
     pending_picture: Option<picture::Pending>,
     /// The name of the block under the pointer.
@@ -108,6 +113,8 @@ pub struct MapScreen {
     boxes: Boxes,
     /// What else belongs to each box.
     settings: HashMap<Dimension, BoxSettings>,
+    /// The scene of the box, as a document.
+    doc: SceneDoc,
     tab: Tab,
     preview: PreviewScreen,
     iso: IsoScreen,
@@ -197,6 +204,7 @@ impl MapScreen {
             cut: Cut::default(),
             boxes: Boxes::default(),
             settings: HashMap::new(),
+            doc: SceneDoc::default(),
             tab: Tab::Map,
             preview,
             iso,
@@ -233,6 +241,7 @@ impl MapScreen {
             screen.places = kept.places;
             screen.boxes = kept.boxes;
             screen.settings = kept.settings;
+            screen.doc = kept.doc;
             screen.resume = Some((kept.level, kept.centre));
         }
         screen.load();
@@ -427,15 +436,21 @@ impl MapScreen {
         if self.tab == Tab::Preview
             && let Some(bounds) = self.finished_box()
         {
+            self.doc.seen_in_3d();
+            let scene_name = self.doc.file_name();
             let settings = self.settings.entry(self.of.dim).or_default();
             let of = (self.of.dim, bounds);
             let aside = Aside {
                 name: &self.name,
+                scene_name: scene_name.as_deref(),
                 saving,
                 renders,
                 world: &self.world.open,
             };
             let changing = self.preview.ui(ui, &areas, bar, of, settings, aside, drawn);
+            if let Some(camera) = self.preview.take_rendered() {
+                self.doc.render_started(camera);
+            }
             if let Some((at, block)) = self.preview.take_click() {
                 self.picture_menu(at, block);
             }
@@ -507,6 +522,7 @@ impl MapScreen {
             self.slide.run(&ctx, view, self.bounds, stopped);
         }
         self.box_input(&response, clip, now);
+        self.take_drawn();
         self.map_click(&response, now);
 
         self.column_ui(ui, areas.side, drawn);

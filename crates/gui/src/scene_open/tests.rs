@@ -87,7 +87,7 @@ fn a_scene_opens_its_world_and_is_not_written_to() {
     assert!(matches!(source, Source::File(_)));
     let screen = open(&mut scenes, &temp, source);
     assert!(matches!(screen, Screen::Opened { .. }));
-    assert_eq!(*scenes.take_scene().unwrap(), saved);
+    assert_eq!(scenes.take_scene().unwrap().0, saved);
     assert_eq!((std::fs::read(&path).unwrap(), modified(&path)), before);
     assert_eq!(std::fs::read_dir(&temp.0).unwrap().count(), 1);
 }
@@ -120,7 +120,7 @@ fn a_world_that_is_not_there_waits_for_its_folder() {
         open(&mut scenes, &temp, source),
         Screen::Opened { .. }
     ));
-    assert_eq!(*scenes.take_scene().unwrap(), saved);
+    assert_eq!(scenes.take_scene().unwrap().0, saved);
 
     // Opening anything else forgets it.
     open(&mut scenes, &temp, Source::File(path));
@@ -153,7 +153,7 @@ fn a_folder_that_cannot_be_opened_leaves_the_scene_waiting() {
         open(&mut scenes, &temp, source),
         Screen::Opened { .. }
     ));
-    assert_eq!(*scenes.take_scene().unwrap(), saved);
+    assert_eq!(scenes.take_scene().unwrap().0, saved);
 }
 
 #[test]

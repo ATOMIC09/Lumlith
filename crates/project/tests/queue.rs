@@ -159,7 +159,6 @@ impl Setup {
             name: stem.to_string(),
             folder: folder.to_path_buf(),
             stem: stem.to_string(),
-            scene_file: true,
             remove_noise: true,
             picture: None,
             world: None,
@@ -260,10 +259,6 @@ fn check_files(setup: &Setup, scenes: &[SceneFile], tag: &str) {
             job_png(setup, scene, &jobs),
             "scene {i}"
         );
-        assert_eq!(
-            SceneFile::load(&folder.join(format!("r{i}.json"))).unwrap(),
-            *scene
-        );
         let picture = row.picture.as_ref().unwrap();
         assert!(picture.width <= 224 && picture.height <= 126);
         assert_eq!(
@@ -276,10 +271,8 @@ fn check_files(setup: &Setup, scenes: &[SceneFile], tag: &str) {
         );
         println!("scene {i}: longest GPU wait {longest_gpu_ms:?} ms");
     }
-    assert_eq!(
-        std::fs::read_dir(&folder).unwrap().count(),
-        2 * scenes.len()
-    );
+    // No scene file beside them.
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), scenes.len());
 }
 
 #[test]
@@ -345,7 +338,6 @@ fn a_render_reads_the_world_it_was_added_with() {
         name: stem.to_string(),
         folder: dir.0.clone(),
         stem: stem.to_string(),
-        scene_file: true,
         remove_noise: true,
         picture: None,
         world: Some(Arc::clone(&held)),
@@ -430,7 +422,7 @@ fn cancelling_stops_the_running_one_and_removes_waiting_ones() {
     setup.finish();
     setup.queue.cancel(done);
     assert!(setup.queue.rows().is_empty());
-    assert_eq!(dir.names(), ["kept.json", "kept.png"]);
+    assert_eq!(dir.names(), ["kept.png"]);
 }
 
 #[test]
@@ -491,7 +483,7 @@ fn a_failed_render_says_why_and_the_next_one_runs() {
     assert!(failure(&rows, panics).contains("asked to panic"));
     assert!(failure(&rows, large).contains("make it smaller"));
     assert!(matches!(row(&rows, good).state, RenderState::Done { .. }));
-    assert_eq!(dir.names(), ["file", "good.json", "good.png"]);
+    assert_eq!(dir.names(), ["file", "good.png"]);
 }
 
 #[test]
@@ -501,13 +493,20 @@ fn taken_names_get_a_number() {
         return;
     };
     let dir = Temp::new("taken");
-    // Either name taken is enough.
+    // A scene file takes no name from a picture.
     std::fs::write(dir.0.join("view.json"), b"old").unwrap();
-    std::fs::write(dir.0.join("view 2.png"), b"old").unwrap();
+    std::fs::write(dir.0.join("view.png"), b"old").unwrap();
+    let running = setup.add(&dir.0, "busy", endless());
+    setup.wait_rendering(running);
     let first = setup.add(&dir.0, "view", scene(1));
     let second = setup.add(&dir.0, "view", scene(1));
+    let mut taken = setup.queue.names_taken(&dir.0);
+    taken.sort();
+    assert_eq!(taken, ["busy.png", "view.png", "view.png"]);
+    assert!(setup.queue.names_taken(&dir.0.join("other")).is_empty());
+    setup.queue.cancel(running);
     let rows = setup.finish();
-    for (id, name) in [(first, "view 3.png"), (second, "view 4.png")] {
+    for (id, name) in [(first, "view 2.png"), (second, "view 3.png")] {
         let RenderState::Done { png, .. } = &row(&rows, id).state else {
             panic!("{:?}", row(&rows, id).state);
         };
@@ -515,23 +514,10 @@ fn taken_names_get_a_number() {
     }
     assert_eq!(
         dir.names(),
-        [
-            "view 2.png",
-            "view 3.json",
-            "view 3.png",
-            "view 4.json",
-            "view 4.png",
-            "view.json"
-        ]
+        ["view 2.png", "view 3.png", "view.json", "view.png"]
     );
-    assert_eq!(std::fs::read(dir.0.join("view.json")).unwrap(), b"old");
-    assert_eq!(std::fs::read(dir.0.join("view 2.png")).unwrap(), b"old");
-
-    // The plain ` 2`.
-    std::fs::write(dir.0.join("other.png"), b"old").unwrap();
-    setup.add(&dir.0, "other", scene(1));
-    setup.finish();
-    assert!(dir.0.join("other 2.png").is_file() && dir.0.join("other 2.json").is_file());
+    assert_eq!(std::fs::read(dir.0.join("view.png")).unwrap(), b"old");
+    assert!(setup.queue.names_taken(&dir.0).is_empty());
 }
 
 #[test]

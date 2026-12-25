@@ -98,6 +98,8 @@ pub struct PreviewScreen {
     fields: OutputFields,
     /// "Save scene" was clicked.
     save_wanted: bool,
+    /// The camera of a render added since it was last asked for.
+    rendered: Option<SceneCamera>,
     /// Samples of a pixel per second the resting preview reached.
     rate: Option<f64>,
     /// The block the camera turns around.
@@ -140,6 +142,7 @@ impl PreviewScreen {
             time: None,
             fields: OutputFields::default(),
             save_wanted: false,
+            rendered: None,
             rate: None,
             around: None,
             picks: 0,
@@ -151,6 +154,11 @@ impl PreviewScreen {
     /// Whether "Save scene" was clicked since the last call.
     pub fn take_save_scene(&mut self) -> bool {
         std::mem::take(&mut self.save_wanted)
+    }
+
+    /// The camera of a render added since the last call.
+    pub fn take_rendered(&mut self) -> Option<SceneCamera> {
+        self.rendered.take()
     }
 
     /// The size of the picture on screen, once there is one.
@@ -506,6 +514,7 @@ impl PreviewScreen {
         if column.add
             && let Some((id, queue)) = preview_column::add(&scene, remove_noise, &aside)
         {
+            self.rendered = Some(scene.camera);
             // The row's picture follows once the worker has read the present one.
             if let (Some(_), Some((worker, _))) = (&self.shown, &self.worker) {
                 worker.snapshot(Box::new(move |picture| queue.set_picture(id, picture)));

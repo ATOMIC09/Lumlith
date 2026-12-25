@@ -8,10 +8,9 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use project::{
     Handover, OpenWorld, RenderId, RenderOrder, RenderQueue, RenderRow, RenderState, SceneFile,
-    scene_file_name,
+    file_stem, numbered_name,
 };
 
-use crate::dates::file_time_now;
 use crate::map_worker::SharedPacks;
 use crate::open_file::{Shown, open_file, show, what_to_show};
 use crate::queue_host::{CurrentPacks, Host};
@@ -74,25 +73,26 @@ impl Renders {
         self.queue.busy() || self.queue.rows().iter().any(|row| unfinished(&row.state))
     }
 
-    /// Adds the view `scene`, with "Remove noise" as given, of `world`, named `world_name`, to be written into `folder`, with
-    /// its scene file if `scene_file` says so; the
-    /// render reads the world as it is held now, whatever happens to it meanwhile. Returns the queue, to give the row its picture later.
+    /// Adds the view `scene`, with "Remove noise" as given, of `world`, named `world_name`, to be
+    /// written into `folder`; the PNG is named after the scene's file, `scene_name`, else after
+    /// the world. The render reads the world as it is held now, whatever happens to it meanwhile.
+    /// Returns the queue, to give the row its picture later.
     pub fn add(
         &self,
         (scene, remove_noise): (SceneFile, bool),
         world_name: &str,
+        scene_name: Option<&str>,
         folder: &Path,
         world: Arc<OpenWorld>,
-        scene_file: bool,
     ) -> (RenderId, Arc<RenderQueue>) {
-        let name = scene_file_name(world_name, &file_time_now());
-        let stem = name.strip_suffix(".json").unwrap_or(&name).to_string();
+        let after = file_stem(scene_name.unwrap_or(world_name));
+        let name = numbered_name(folder, &after, "png", &self.queue.names_taken(folder));
+        let stem = name.strip_suffix(".png").unwrap_or(&name).to_string();
         let id = self.queue.add(RenderOrder {
             scene,
             name: world_name.to_string(),
             folder: folder.to_path_buf(),
             stem,
-            scene_file,
             remove_noise,
             picture: None,
             world: Some(world),

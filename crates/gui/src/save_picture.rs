@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui::{self, Event};
 use map::{MapLevel, TILE_PIXELS, TileKey};
-use project::{SceneFile, scene_file_name};
+use project::{SceneFile, file_stem, numbered_name};
 
 use crate::chunk_grid::{self, Lines};
 use crate::iso_worker::IsoOf;
@@ -101,14 +101,6 @@ impl Of {
             Of::Preview { .. } => "3D",
         }
     }
-}
-
-/// `<world> <kind> <time>.png`, the world's name made valid as for a scene.
-fn file_name(world_name: &str, kind: &str, time: &str) -> String {
-    let scene = scene_file_name(world_name, time);
-    let end = format!(" {time}.json");
-    let world = scene.strip_suffix(&end).unwrap_or(&scene);
-    format!("{world} {kind} {time}.png")
 }
 
 /// The pixels as a PNG at the path chosen.
@@ -241,9 +233,16 @@ impl Saves {
     }
 }
 
-/// The name filled in for a picture of `of`.
-pub fn picture_name(world_name: &str, of: &Of, time: &str) -> String {
-    file_name(world_name, of.kind(), time)
+/// The name filled in for a picture of `of` to be saved in `folder`:
+/// `<world> <kind> <number>.png`.
+pub fn picture_name(world_name: &str, of: &Of, folder: &Path) -> String {
+    file_name(world_name, of.kind(), folder)
+}
+
+/// The world's name is made valid before the kind is added, so that a long one keeps the kind.
+fn file_name(world_name: &str, kind: &str, folder: &Path) -> String {
+    let stem = format!("{} {kind}", file_stem(world_name));
+    numbered_name(folder, &stem, "png", &[])
 }
 
 #[cfg(test)]
@@ -253,17 +252,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_file_is_named_like_a_scene_with_the_kind() {
-        assert_eq!(file_name("My World", "map", "t"), "My World map t.png");
-        assert_eq!(file_name("a/b: c.", "3D", "t"), "a_b_ c 3D t.png");
-        assert_eq!(file_name("", "map", "t"), "world map t.png");
+    fn the_file_is_named_after_the_world_with_the_kind_and_a_number() {
+        // A folder that is not there: no number is in use.
+        let none = std::env::temp_dir().join(format!("lumlith-gui-none-{}", std::process::id()));
+        let name = |world, kind| file_name(world, kind, &none);
+        assert_eq!(name("My World", "map"), "My World map 1.png");
+        assert_eq!(name("a/b: c.", "3D"), "a_b_ c 3D 1.png");
+        assert_eq!(name("", "map"), "world map 1.png");
         let of = Of::Iso {
             of: IsoOf::new(world::Dimension::Overworld, None, 135, 0.0, 0),
             level: MapLevel::ONE,
             origin: [0; 2],
             size: [1; 2],
         };
-        assert_eq!(file_name("w", of.kind(), "t"), "w isometric t.png");
+        assert_eq!(picture_name("w", &of, &none), "w isometric 1.png");
     }
 
     #[test]

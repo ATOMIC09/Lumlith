@@ -61,6 +61,7 @@ mod save;
 mod save_picture;
 mod saving;
 mod scan;
+mod scene_doc;
 mod scene_open;
 mod script;
 mod self_update;

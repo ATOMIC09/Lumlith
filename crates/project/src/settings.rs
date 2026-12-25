@@ -66,8 +66,6 @@ pub struct IsoSwitches {
 pub struct RenderSwitches {
     /// "Remove noise".
     pub remove_noise: bool,
-    /// "Save scene file too".
-    pub save_scene_file: bool,
 }
 
 impl Default for Settings {
@@ -82,10 +80,7 @@ impl Default for Settings {
             },
             isometric: IsoSwitches { shading: true },
             path_tracing: false,
-            render: RenderSwitches {
-                remove_noise: true,
-                save_scene_file: false,
-            },
+            render: RenderSwitches { remove_noise: true },
         }
     }
 }
@@ -136,7 +131,6 @@ impl Settings {
             path_tracing: flag("/path_tracing", usual.path_tracing),
             render: RenderSwitches {
                 remove_noise: flag("/render/remove_noise", usual.render.remove_noise),
-                save_scene_file: flag("/render/save_scene_file", usual.render.save_scene_file),
             },
         }
     }
@@ -239,7 +233,6 @@ mod tests {
             path_tracing: true,
             render: RenderSwitches {
                 remove_noise: false,
-                save_scene_file: true,
             },
         };
         // The second write replaces the first.
@@ -276,11 +269,68 @@ mod tests {
   },
   "path_tracing": false,
   "render": {
-    "remove_noise": true,
-    "save_scene_file": false
+    "remove_noise": true
   }
 }"#;
         assert_eq!(fs::read_to_string(&file).unwrap(), expected);
+    }
+
+    #[test]
+    fn the_file_of_1_0_2_is_read_whole() {
+        let temp = Temp::new("1-0-2");
+        let file = temp.0.join("settings.json");
+        // As 1.0.2 writes it, with every value other than the usual one.
+        let old = r#"{
+  "version": 1,
+  "check_for_updates": false,
+  "folders": {
+    "game": "game",
+    "worlds": "worlds",
+    "renders": "renders",
+    "screenshots": "shots",
+    "scenes": "scenes"
+  },
+  "map": {
+    "shading": false,
+    "water_depth": false,
+    "chunk_grid": true
+  },
+  "isometric": {
+    "shading": false
+  },
+  "path_tracing": true,
+  "render": {
+    "remove_noise": false,
+    "save_scene_file": true
+  }
+}"#;
+        fs::write(&file, old).unwrap();
+        let kept = Settings::load(&file);
+        let want = Settings {
+            check_for_updates: false,
+            folders: SavedFolders {
+                game: Some("game".into()),
+                worlds: Some("worlds".into()),
+                renders: Some("renders".into()),
+                screenshots: Some("shots".into()),
+                scenes: Some("scenes".into()),
+            },
+            map: MapSwitches {
+                shading: false,
+                water_depth: false,
+                chunk_grid: true,
+            },
+            isometric: IsoSwitches { shading: false },
+            path_tracing: true,
+            render: RenderSwitches {
+                remove_noise: false,
+            },
+        };
+        assert_eq!(kept, want);
+        kept.save(&file).unwrap();
+        let written = fs::read_to_string(&file).unwrap();
+        assert!(!written.contains("save_scene_file"));
+        assert_eq!(Settings::load(&file), want);
     }
 
     #[test]
@@ -309,7 +359,6 @@ mod tests {
             ..Settings::default()
         };
         kept.folders.worlds = Some(PathBuf::from("w"));
-        kept.render.save_scene_file = true;
         assert_eq!(Settings::load(&file), kept);
     }
 

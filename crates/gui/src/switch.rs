@@ -20,8 +20,6 @@ pub const PATH_TRACING: &str = "Path tracing";
 pub const PATH_PREVIEW: &str = "Path traced preview";
 /// What the remove noise switch says.
 const REMOVE_NOISE: &str = "Remove noise";
-/// What the switch for the scene file says.
-const SCENE_FILE: &str = "Save scene file too";
 /// What the clouds switch says.
 const CLOUDS: &str = "Clouds";
 /// Said over the clouds switch while the camera is too high to see them.
@@ -161,16 +159,6 @@ pub fn clean_row(ui: &mut egui::Ui, row: Rect, drawn: &mut Vec<String>) -> bool 
         set_remove_noise(ui.ctx(), on);
     }
     on
-}
-
-/// The switch for a render's scene file in `row`; returns whether it was turned.
-pub fn scene_file_row(
-    ui: &mut egui::Ui,
-    row: Rect,
-    on: &mut bool,
-    drawn: &mut Vec<String>,
-) -> bool {
-    self::ui(ui, row, SCENE_FILE, on, Region::Side, drawn)
 }
 
 /// The clouds switch of the box in `row`, `off` being its opposite; greyed when the camera is

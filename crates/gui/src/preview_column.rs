@@ -125,7 +125,9 @@ pub fn heading(ui: &egui::Ui, left: f32, y: f32, words: &str, drawn: &mut Vec<St
 pub struct Aside<'a> {
     /// The world's name.
     pub name: &'a str,
-    /// Where renders are saved, and whether with their scene files.
+    /// The name of the scene's file, once it has one.
+    pub scene_name: Option<&'a str>,
+    /// Where renders are saved.
     pub saving: &'a mut Saving,
     /// The queue.
     pub renders: &'a mut Renders,
@@ -164,10 +166,6 @@ pub fn upper(
     row = row.translate(vec2(0.0, space.row));
     switch::clean_row(ui, row, drawn);
     row = row.translate(vec2(0.0, space.row));
-    let mut scene_file = saving.scene_file();
-    if switch::scene_file_row(ui, row, &mut scene_file, drawn) {
-        saving.set_scene_file(scene_file);
-    }
     let field = Rect::from_min_max(
         pos2(left + LABEL, row.bottom() + space.over_folder),
         pos2(left + width, row.bottom() + space.over_folder + space.field),
@@ -222,10 +220,9 @@ pub fn add(
 ) -> Option<(RenderId, Arc<RenderQueue>)> {
     let folder = aside.saving.folder()?;
     let world = Arc::clone(aside.world);
-    let scene_file = aside.saving.scene_file();
     let renders = &aside.renders;
     let order = (scene.clone(), remove_noise);
-    Some(renders.add(order, aside.name, folder, world, scene_file))
+    Some(renders.add(order, aside.name, aside.scene_name, folder, world))
 }
 
 /// The queue's rows from `top` to the column's end, or why nothing can be added.

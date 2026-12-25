@@ -51,6 +51,14 @@ impl BoxSettings {
         }
     }
 
+    /// What a new box takes from the scene before it: all but where the camera was.
+    pub fn for_new_box(self) -> BoxSettings {
+        BoxSettings {
+            camera: None,
+            ..self
+        }
+    }
+
     /// Sets the field of view; `camera`, the one on screen, keeps its eye and direction.
     pub fn set_fov(&mut self, fov: f64, camera: SceneCamera) {
         self.fov = Some(fov);
@@ -113,6 +121,29 @@ mod tests {
             let settings = BoxSettings::of_scene(&saved);
             assert_eq!(settings.scene("w", Dimension::Overworld, bounds), saved);
         }
+    }
+
+    #[test]
+    fn a_new_box_keeps_the_settings_and_not_the_camera() {
+        let bounds = SceneBox {
+            min: [0, 0, 0],
+            max: [16, 16, 16],
+        };
+        let mut old = SceneFile::for_box("w".to_string(), Dimension::Overworld, bounds);
+        old.camera.eye = [500.0, 100.0, 500.0];
+        (old.image.width, old.image.height) = (333, 222);
+        old.render.sun = Sun::Time(123.0);
+        (old.render.samples, old.render.exposure) = (64, 1.5);
+        (old.render.fog, old.render.clouds) = (300.0, false);
+        old.camera.lens = Lens::Perspective {
+            fov: 90.0,
+            axis: Axis::Vertical,
+        };
+        let next = BoxSettings::of_scene(&old).for_new_box();
+        let new = next.scene("w", Dimension::Overworld, bounds);
+        assert_eq!((new.image, new.render), (old.image, old.render));
+        assert_eq!(new.camera.lens, old.camera.lens);
+        assert_ne!(new.camera.eye, old.camera.eye, "the new box is in sight");
     }
 
     #[test]

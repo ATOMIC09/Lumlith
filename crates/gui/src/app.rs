@@ -473,10 +473,11 @@ impl App {
             {
                 map.fit_boxes();
             }
-            if let Some(scene) = self.scenes.take_scene()
+            if let Some(opened) = self.scenes.take_scene()
                 && let Some(map) = &mut self.map
             {
-                map.show_scene(&scene);
+                let (scene, file) = *opened;
+                map.show_scene(&scene, file);
             }
         }
         if let Some(map) = &mut self.map {

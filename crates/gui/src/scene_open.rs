@@ -19,6 +19,7 @@ pub struct Waiting {
     scene: SceneFile,
     /// The scene file's name.
     file: String,
+    path: PathBuf,
 }
 
 /// Where a scene and its world come from.
@@ -34,7 +35,7 @@ pub enum Source {
 /// What the worker tells besides its answer.
 pub enum News {
     /// The world is open: show this scene.
-    Open(Box<SceneFile>),
+    Open(Box<(SceneFile, PathBuf)>),
     /// The scene still waits for its world.
     Missing(Box<Waiting>),
 }
@@ -128,8 +129,8 @@ impl Scenes {
         });
     }
 
-    /// The scene to show in the world that has just opened.
-    pub fn take_scene(&mut self) -> Option<Box<SceneFile>> {
+    /// The scene to show in the world that has just opened, with its file.
+    pub fn take_scene(&mut self) -> Option<Box<(SceneFile, PathBuf)>> {
         match self.news.as_ref()?.try_recv() {
             Ok(News::Open(scene)) => Some(scene),
             _ => None,
@@ -196,7 +197,7 @@ fn read(opener: &Opener, held: &mut Held, source: Source) -> (Option<News>, Answ
         );
         return (waited.then_some(News::Missing(waiting)), Err(message));
     }
-    let scene = Box::new(waiting.scene);
+    let scene = Box::new((waiting.scene, waiting.path));
     (Some(News::Open(scene)), Ok((name, world)))
 }
 
@@ -215,7 +216,12 @@ fn load(path: &Path) -> Result<Waiting, String> {
     let scene = SceneFile::from_text(&text).map_err(|e| format!("\"{file}\": {e}"))?;
     match unshown(&scene) {
         Some(setting) => Err(format!("{ONLY_COMMAND_LINE} {setting}")),
-        None => Ok(Waiting { scene, file }),
+        None => Ok(Waiting {
+            scene,
+            file,
+            // Where "Save" writes, also after the program's folder has changed.
+            path: std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
+        }),
     }
 }
 

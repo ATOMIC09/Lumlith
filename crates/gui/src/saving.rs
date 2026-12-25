@@ -118,17 +118,6 @@ impl Saving {
         self.folder.as_deref()
     }
 
-    /// Whether a render writes its scene file too.
-    pub fn scene_file(&self) -> bool {
-        self.kept.render.save_scene_file
-    }
-
-    /// Turns the scene file of renders on or off.
-    pub fn set_scene_file(&mut self, on: bool) {
-        self.kept.render.save_scene_file = on;
-        self.store();
-    }
-
     /// Whether the window looks for a newer version when it starts; on at first.
     pub fn updates(&self) -> bool {
         self.kept.check_for_updates
@@ -188,6 +177,11 @@ impl Saving {
     /// Asks for another folder at the end of the frame.
     pub fn want_folder(&mut self) {
         self.wanted = true;
+    }
+
+    /// Where screenshots were last saved.
+    pub fn screenshot_folder(&self) -> Option<&Path> {
+        self.screenshot.as_deref()
     }
 
     /// Where scenes were last saved, where "Open scene" starts.
@@ -378,7 +372,6 @@ mod tests {
 
         let mut saving = new(None);
         assert_eq!(saving.folder(), Some(Path::new("usual")));
-        assert!(!saving.scene_file());
         assert!(!file.exists(), "nothing is written before a change");
         saving.choose(dir.join("chosen"));
         let chosen = new(None);
@@ -387,10 +380,11 @@ mod tests {
         // The option wins for its run and is not remembered, also when the switch is.
         let mut saving = new(path("option"));
         assert_eq!(saving.folder(), Some(Path::new("option")));
-        saving.set_scene_file(true);
+        saving.set_updates(false);
         let next = new(None);
         assert_eq!(next.folder(), Some(dir.join("chosen").as_path()));
-        assert!(next.scene_file());
+        assert!(!next.updates());
+        saving.set_updates(true);
 
         // The look for updates is on until turned off.
         let mut saving = new(None);
@@ -460,9 +454,9 @@ mod tests {
 
         // Without a file nothing is read or kept.
         let mut saving = Saving::new(None, path("usual"), None, true);
-        assert!(!saving.scene_file());
-        saving.set_scene_file(false);
-        assert!(new(None).scene_file());
+        assert!(saving.updates());
+        saving.set_updates(true);
+        assert!(!new(None).updates());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -299,6 +299,21 @@ impl RenderBox {
         }
     }
 
+    /// The box of a scene file; its heights do not follow the map.
+    pub fn of_scene(bounds: SceneBox) -> RenderBox {
+        let ([x0, y0, z0], [x1, y1, z1]) = (bounds.min, bounds.max);
+        let mut held = RenderBox::new(BlockRect {
+            min: [x0, z0],
+            max: [x1, z1],
+        });
+        held.bottom = Height { y: y0, set: true };
+        held.top = Height {
+            y: y1 - 1,
+            set: true,
+        };
+        held
+    }
+
     /// The box as a scene file has it: y upwards, max outside.
     pub fn scene_box(&self) -> SceneBox {
         SceneBox {
@@ -440,12 +455,38 @@ pub struct Boxes {
     /// The next drag draws a box.
     drawing: bool,
     grab: Option<Grab>,
+    /// The dimension of a box drawn since it was last asked.
+    drawn: Option<Dimension>,
 }
 
 impl Boxes {
     /// The box of a dimension.
     pub fn get(&self, dim: Dimension) -> Option<RenderBox> {
         self.held.get(&dim).copied()
+    }
+
+    /// The box of a dimension as it stands: while a new one is being drawn, the one before.
+    // For the scene's state, which the top bar reads.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn standing(&self, dim: Dimension) -> Option<RenderBox> {
+        match &self.grab {
+            Some(grab)
+                if grab.dim == dim && matches!(grab.work, Work::Draw { begun: true, .. }) =>
+            {
+                grab.before
+            }
+            _ => self.get(dim),
+        }
+    }
+
+    /// Drops the boxes of the other dimensions: a window has one scene and so one box.
+    pub fn keep_only(&mut self, dim: Dimension) {
+        self.held.retain(|&d, _| d == dim);
+    }
+
+    /// The dimension a new box was drawn in since the last call.
+    pub fn take_drawn(&mut self) -> Option<Dimension> {
+        self.drawn.take()
     }
 
     /// Replaces the box of a dimension, as when its heights change.
@@ -487,7 +528,19 @@ impl Boxes {
     /// Ends the draw mode and any drag, leaving the boxes as they are.
     pub fn stop(&mut self) {
         self.drawing = false;
-        self.grab = None;
+        self.end_grab();
+    }
+
+    /// Lets go of what is held; whether it had drawn a box.
+    fn end_grab(&mut self) -> bool {
+        let Some(grab) = self.grab.take() else {
+            return false;
+        };
+        let drawn = matches!(grab.work, Work::Draw { begun: true, .. });
+        if drawn {
+            self.drawn = Some(grab.dim);
+        }
+        drawn
     }
 
     /// Whether the left button belongs to the box until it is released.
@@ -572,9 +625,7 @@ impl Boxes {
 
     /// The left button is up.
     pub fn release(&mut self) {
-        if let Some(grab) = self.grab.take()
-            && matches!(grab.work, Work::Draw { begun: true, .. })
-        {
+        if self.end_grab() {
             self.drawing = false;
         }
     }
@@ -918,6 +969,42 @@ mod tests {
         assert!(!boxes.drawing());
         assert_eq!(boxes.get(DIM).map(|b| b.area), Some(rect(-1, 2, 9, 3)));
         assert!(boxes.get(Dimension::Nether).is_none());
+    }
+
+    #[test]
+    fn only_a_drawn_box_is_told_and_it_is_the_only_one() {
+        let nether = Dimension::Nether;
+        let old = RenderBox::new(rect(0, 0, 10, 10));
+        let mut boxes = Boxes::default();
+        boxes.set(DIM, old);
+        // Moving is not drawing.
+        boxes.press(DIM, pos2(5.0, 5.0), [3.0, 3.0], Some(Part::Grip));
+        boxes.drag(pos2(40.0, 5.0), [9.0, 3.0]);
+        boxes.release();
+        assert_eq!(boxes.take_drawn(), None);
+        let moved = boxes.get(DIM);
+        // While a box is drawn the one before stands.
+        boxes.toggle();
+        boxes.press(DIM, pos2(0.0, 0.0), [50.0, 50.0], None);
+        boxes.drag(pos2(40.0, 40.0), [60.0, 60.0]);
+        assert_eq!(boxes.standing(DIM), moved);
+        assert_ne!(boxes.get(DIM), moved);
+        assert!(boxes.escape(false));
+        boxes.release();
+        assert_eq!(boxes.take_drawn(), None, "taken back");
+        boxes.press(nether, pos2(0.0, 0.0), [50.0, 50.0], None);
+        boxes.drag(pos2(40.0, 40.0), [60.0, 60.0]);
+        boxes.release();
+        assert_eq!(boxes.take_drawn(), Some(nether));
+        assert_eq!(boxes.take_drawn(), None);
+        boxes.keep_only(nether);
+        assert!(boxes.get(DIM).is_none() && boxes.get(nether).is_some());
+        // A drag that a change of tab ends has drawn its box too.
+        boxes.toggle();
+        boxes.press(DIM, pos2(0.0, 0.0), [0.0, 0.0], None);
+        boxes.drag(pos2(40.0, 40.0), [9.0, 9.0]);
+        boxes.stop();
+        assert_eq!(boxes.take_drawn(), Some(DIM));
     }
 
     #[test]

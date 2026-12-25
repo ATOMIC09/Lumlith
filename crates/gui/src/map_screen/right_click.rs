@@ -281,9 +281,7 @@ impl MapScreen {
             held.follow(of.cut, column::range(of.dim), |region| {
                 tops.get(uncut, region).or_else(|| tops.get(of, region))
             });
-            self.boxes.set(of.dim, held);
-            // The camera of another place would not see this one.
-            self.settings.entry(of.dim).or_default().camera = None;
+            self.place_box(of.dim, held);
             self.pending = None;
             return true;
         }

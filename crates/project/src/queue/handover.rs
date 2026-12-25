@@ -112,7 +112,6 @@ mod tests {
             name: String::new(),
             folder: PathBuf::new(),
             stem: String::new(),
-            scene_file: true,
             remove_noise: true,
             picture: None,
             world: None,

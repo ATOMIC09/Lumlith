@@ -21,6 +21,11 @@ impl Saved {
         self.scene == *scene
     }
 
+    /// The scene that was to be saved.
+    pub fn scene(&self) -> &SceneFile {
+        &self.scene
+    }
+
     /// The file written, if one was.
     pub fn path(&self) -> Option<&Path> {
         self.file.as_deref().ok()

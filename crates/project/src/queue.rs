@@ -4,7 +4,7 @@ mod handover;
 mod one;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -45,12 +45,10 @@ pub struct RenderOrder {
     pub scene: SceneFile,
     /// The name to show.
     pub name: String,
-    /// The folder the files go to; it is created.
+    /// The folder the PNG goes to; it is created.
     pub folder: PathBuf,
-    /// The files' name without an extension.
+    /// The PNG's name without its extension.
     pub stem: String,
-    /// Whether the scene file is written beside the PNG.
-    pub scene_file: bool,
     /// Whether the noise is taken out of the picture.
     pub remove_noise: bool,
     /// A picture to show until there is a result.
@@ -78,7 +76,7 @@ pub enum RenderState {
     Writing,
     /// The files are written.
     Done {
-        /// The PNG; a scene file written beside it has the same stem.
+        /// The PNG.
         png: PathBuf,
         /// Seconds the whole job took.
         seconds: f64,
@@ -232,6 +230,18 @@ impl RenderQueue {
             .into_iter()
             .chain(lists.waiting.iter().map(|w| w.row.clone()))
             .chain(lists.finished.iter().cloned())
+            .collect()
+    }
+
+    /// The PNG names that renders still to be written will take in `folder`.
+    pub fn names_taken(&self, folder: &Path) -> Vec<String> {
+        let lists = self.shared.lock();
+        let running = lists.running.iter().filter(|r| !r.cancelled);
+        running
+            .map(|r| &r.order)
+            .chain(lists.waiting.iter().map(|w| &w.order))
+            .filter(|order| order.folder == folder)
+            .map(|order| format!("{}.png", order.stem))
             .collect()
     }
 

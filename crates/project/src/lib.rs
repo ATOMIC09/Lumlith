@@ -70,7 +70,7 @@ pub use scene_file::{
     Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneImage, SceneMode, SceneRender, Sun,
     light_in, place_of,
 };
-pub use scene_path::{scene_file_name, scenes_dir};
+pub use scene_path::{file_stem, numbered_name, scenes_dir};
 pub use settings::{
     IsoSwitches, MapSwitches, RenderSwitches, SavedFolders, Settings, settings_path,
 };
