@@ -134,7 +134,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 - U2 is done: the drawing is approved (decision 306, `design.md`).
 - **The user lets the main session go on to the end of 1.0.1 without asking before each task (308);** pushing, keys and publishing are theirs.
 - U3 is done, not pushed (307): crate `crates/update`, `release.py sign`, the job `sign`, `xtask check-update`. Not proven: the job on GitHub (its `openssl` is 3.0, here 3.2).
-- **The key is still missing:** the user makes it (steps were given) and sends the public half, which goes into `crates/update/update-key.pem`; the private one is the secret `UPDATE_KEY` of the environment `release`. Until then a version tag stops at `sign`, and the program takes no update.
+- The key is there (`8f3189d4`): the public half in `crates/update/update-key.pem`, the private one as the secret `UPDATE_KEY` of the environment `release`, the backup with the user.
 - Next: U4 (self-update), then U5 ("What's new"), then one trial tag for U3 to U5 together, `v1.0.1-try2`.
 - A trial installer is only opened and cancelled: Windows takes two builds of one version for the same product and would refuse the real 1.0.1.
 
