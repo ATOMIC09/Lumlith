@@ -345,7 +345,7 @@ fn behind_clouds(dir: vec3<f32>) -> vec3<f32> {
 const END_SKY: vec3<f32> = vec3<f32>(11.0, 8.0, 12.0) / 255.0;
 const END_REPEATS: f32 = 16.0;
 const END_GAIN: vec3<f32> = vec3<f32>(10.49, 7.6, 11.46) / 121.26;
-const GLOW_GAIN: f32 = 0.62;
+const GLOW_GAIN: f32 = 0.57;
 const GLOW_SIDE: f32 = 2.0;
 const GLOW_AT: vec3<f32> = vec3<f32>(-0.3830222, 0.42261827, -0.8213938);
 const GLOW_ACROSS: vec3<f32> = vec3<f32>(0.9063078, 0.0, -0.42261827);

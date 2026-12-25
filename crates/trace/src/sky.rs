@@ -138,7 +138,7 @@ const END_REPEATS: f32 = 16.0;
 const END_GAIN: [f32; 3] = [10.49 / 121.26, 7.6 / 121.26, 11.46 / 121.26];
 
 /// The factor on the glow's texels.
-const GLOW_GAIN: f32 = 0.62;
+const GLOW_GAIN: f32 = 0.57;
 
 /// The side of the glow's picture at distance 1.
 const GLOW_SIDE: f32 = 2.0;
@@ -833,7 +833,10 @@ mod tests {
         for pitch in [-25.0, 15.0] {
             let dir = towards(155.0, pitch);
             let added = shown(dir, true)[0] - shown(dir, false)[0];
-            assert!((added - 0.62 * 255.0).abs() < 1.0, "{pitch}: {added}");
+            assert!(
+                (added - f64::from(GLOW_GAIN) * 255.0).abs() < 1.0,
+                "{pitch}: {added}"
+            );
         }
     }
 
