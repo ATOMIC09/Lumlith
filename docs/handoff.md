@@ -135,7 +135,8 @@ The user wants more than one milestone done in one night, in two usage windows o
 - **The user lets the main session go on to the end of 1.0.1 without asking before each task (308);** pushing, keys and publishing are theirs.
 - U3 is done, not pushed (307): crate `crates/update`, `release.py sign`, the job `sign`, `xtask check-update`. Not proven: the job on GitHub (its `openssl` is 3.0, here 3.2).
 - The key is there (`8f3189d4`): the public half in `crates/update/update-key.pem`, the private one as the secret `UPDATE_KEY` of the environment `release`, the backup with the user.
-- Next: U4 (self-update), then U5 ("What's new"), then one trial tag for U3 to U5 together, `v1.0.1-try2`.
+- U4a is done, not pushed: `crates/gui/src/self_update` (download into memory, check, store beside a copy of the program, `--apply-update`: `msiexec /i ... /qb-!`, start again with `--updated` or `--update-failed`). The cargo feature `try-update` makes a build that takes server, name, data folder, key and a script from `LUMLITH_TRY_...`; a release has none of it.
+- At work: U4b, the window (`out/prompts/u4b.md`). Then the whole way under the test name `LumlithTest` on a desktop of its own, U5 ("What's new"), and one trial tag for U3 to U5 together, `v1.0.1-try2`.
 - A trial installer is only opened and cancelled: Windows takes two builds of one version for the same product and would refuse the real 1.0.1.
 
 - What and why: decisions 299 to 303. Tasks U1 to U6 with their acceptance: the end of [plan.md](plan.md). The process: [release.md](release.md). Older ones that matter: 274, 277, 279, 282, 286, 288, 291, 295, 298.
@@ -519,3 +520,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | U1b release run | `cb0b480`, `540700f` | against stand-ins: right and wrong tags, clean, alarm, no answer, wrong key, redirect, changed file; 16 s between requests; a run on GitHub is still to come |
 | U2 drawing of the update | `design-18-update.png`, `design-19-update-other.png` | approved by the user (306) |
 | U3 update signature | `7de9646`, `d7974d7`, `ea368a9` | the real trial installer signed with a throwaway key passes; one changed byte, other version, unknown key, no or two lines refused |
+| U4a self-update behind the window | `d62b326`, `4ce1823`, `cd60438`, `4cbe655` | against a small server: good, cut, silent, 404, too large, redirects, wrong file (nothing written), cancelled; a release build holds nothing of the trial; no real installation yet |
