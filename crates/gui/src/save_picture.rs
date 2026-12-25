@@ -11,10 +11,12 @@ use eframe::egui::{self, Event};
 use map::{MapLevel, TILE_PIXELS, TileKey};
 use project::{SceneFile, scene_file_name};
 
+use crate::chunk_grid::{self, Lines};
 use crate::iso_worker::IsoOf;
 use crate::map_worker::{MapOf, MapPicture};
 use crate::save::write_chosen;
 use crate::saving::Write;
+use crate::view::MapView;
 use crate::view_keys::{self, Press};
 
 /// The pixels of a picture: RGB, row by row.
@@ -65,6 +67,8 @@ pub enum Of {
         origin: [i64; 2],
         /// The size in pixels.
         size: [u32; 2],
+        /// The chunk grid's lines, if they are shown.
+        lines: Option<Lines>,
     },
     /// The resting isometric view.
     Iso {
@@ -118,21 +122,33 @@ fn write_png(chosen: &Path, pixels: Pixels) -> Result<PathBuf, String> {
     write_chosen(chosen, "png", png.get_ref()).map_err(|e| e.to_string())
 }
 
-/// The map's pixels from its tiles, each read by `read` as RGBA; black where nothing is drawn.
+/// The map's picture from its tiles, each read by `read` as RGBA.
 pub fn compose<T>(picture: MapPicture, read: T)
 where
     T: Fn(&gpu::MapTile) -> Result<Vec<u8>, String>,
 {
-    let [width, height] = picture.size;
-    let mut rgb = vec![0; width as usize * height as usize * 3];
-    let done = picture.tiles.iter().try_for_each(|(key, tile)| {
-        place(&mut rgb, picture.size, picture.origin, *key, &read(tile)?);
-        Ok(())
-    });
-    (picture.take)(done.map(|()| Pixels {
-        size: picture.size,
-        rgb,
-    }));
+    let view = MapView::resting(picture.level, picture.origin, picture.size);
+    let pixels = map_pixels(&view, picture.lines, &picture.tiles, |tile| read(tile));
+    (picture.take)(pixels);
+}
+
+/// The pixels of the resting `view`: its tiles, black where nothing is drawn, and the chunk
+/// grid's lines over both.
+fn map_pixels<T>(
+    view: &MapView,
+    lines: Option<Lines>,
+    tiles: &[(TileKey, T)],
+    read: impl Fn(&T) -> Result<Vec<u8>, String>,
+) -> Result<Pixels, String> {
+    let size = view.size();
+    let mut rgb = vec![0; size[0] as usize * size[1] as usize * 3];
+    for (key, tile) in tiles {
+        place(&mut rgb, size, view.origin(), *key, &read(tile)?);
+    }
+    if let Some(lines) = lines {
+        chunk_grid::draw(&mut rgb, view, lines);
+    }
+    Ok(Pixels { size, rgb })
 }
 
 /// Puts the drawn pixels of a tile's RGBA bytes where the view has them.
@@ -301,6 +317,89 @@ mod tests {
         place(&mut rgb, [2, 2], [side - 1, side - 1], key, &rgba);
         assert_eq!(&rgb[..3], &[9, 8, 7]);
         assert_eq!(&rgb[3..], &[1; 9]);
+    }
+
+    /// The picture of `view` from tiles that are `grey` all over, where `land`.
+    fn grey_picture(view: &MapView, lines: Option<Lines>, land: bool, grey: u8) -> Vec<u8> {
+        let tiles: Vec<(TileKey, ())> = if land {
+            view.wanted(None).into_iter().map(|k| (k, ())).collect()
+        } else {
+            Vec::new()
+        };
+        let read = |_: &()| Ok([grey, grey, grey, 255].repeat(TILE_PIXELS * TILE_PIXELS));
+        map_pixels(view, lines, &tiles, read).unwrap().rgb
+    }
+
+    #[test]
+    fn lines_are_blended_over_the_tiles_as_in_the_window() {
+        // Chunks of 64 pixels, with borders at these pixels of the picture.
+        let level = MapLevel::new(1, 4).unwrap();
+        let lines = chunk_grid::lines(true, level, 1.0);
+        for (origin, [bx, bz]) in [([-20, -10], [20, 10]), ([50, 30], [14, 34])] {
+            let view = MapView::resting(level, origin, [40, 40]);
+            let rgb = grey_picture(&view, lines, true, 100);
+            let at = |x: usize, z: usize| {
+                let from = (z * 40 + x) * 3;
+                assert_eq!(rgb[from..from + 3], [rgb[from]; 3]);
+                rgb[from]
+            };
+            // Off and beside the borders.
+            assert_eq!([at(bx + 5, bz + 5), at(bx - 2, bz + 5)], [100, 100]);
+            assert_eq!([at(bx + 1, bz + 5), at(bx + 5, bz + 1)], [100, 100]);
+            // The light line starts a border and the dark one ends there.
+            assert_eq!([at(bx, bz + 5), at(bx - 1, bz + 5)], [147, 60]);
+            assert_eq!([at(bx + 5, bz), at(bx + 5, bz - 1)], [147, 60]);
+            // Crossings are blended twice, the line across x first.
+            assert_eq!([at(bx, bz), at(bx - 1, bz - 1)], [180, 36]);
+            assert_eq!([at(bx, bz - 1), at(bx - 1, bz)], [88, 119]);
+        }
+    }
+
+    #[test]
+    fn the_line_pixels_are_those_of_the_resting_view() {
+        for (ppb, ppp) in [(1, 1.0), (2, 1.5), (16, 2.0)] {
+            let level = MapLevel::new(1, ppb).unwrap();
+            for centre in [[0, 0], [-12_345, -678], [700, -9]] {
+                let view = MapView::new(level, centre, [101, 70]);
+                let wide = (crate::pixels::width(ppp, 1.0) * ppp).round() as f64;
+                let lines = chunk_grid::lines(true, level, ppp);
+                assert!(lines.is_some());
+                let rgb = grey_picture(&view, lines, true, 100);
+                let on = |axis: usize, pixel: usize| {
+                    chunk_grid::places(&view, axis, wide, 0.0).any(|border| {
+                        let p = pixel as f64;
+                        p >= border - wide && p < border + wide
+                    })
+                };
+                for z in 0..70 {
+                    for x in 0..101 {
+                        let changed = rgb[(z * 101 + x) * 3] != 100;
+                        assert_eq!(changed, on(0, x) || on(1, z), "{ppb} {centre:?} {x} {z}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn without_lines_only_the_tiles_are_in_the_picture() {
+        let view = MapView::new(MapLevel::ONE, [-3, 5], [40, 30]);
+        assert_eq!(grey_picture(&view, None, true, 100), [100; 40 * 30 * 3]);
+        assert_eq!(grey_picture(&view, None, false, 100), [0; 40 * 30 * 3]);
+    }
+
+    #[test]
+    fn missing_land_has_lines_too() {
+        let level = MapLevel::new(1, 4).unwrap();
+        let view = MapView::resting(level, [-20, -10], [40, 40]);
+        let lines = chunk_grid::lines(true, level, 1.0);
+        let rgb = grey_picture(&view, lines, false, 100);
+        let at = |x: usize, z: usize| rgb[(z * 40 + x) * 3];
+        // The light line shows on black; the dark one leaves it black.
+        assert_eq!(
+            [at(20, 15), at(25, 10), at(19, 15), at(25, 15)],
+            [77, 77, 0, 0]
+        );
     }
 
     #[test]

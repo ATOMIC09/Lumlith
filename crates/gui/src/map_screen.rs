@@ -581,8 +581,8 @@ impl MapScreen {
             }
         }
         // Over the tiles and under the box.
-        self.lined =
-            switch::chunk_grid(&ctx) && chunk_grid::paint(&painter, view, corner, ppp, now);
+        let grid = switch::chunk_grid(&ctx);
+        self.lined = chunk_grid::paint(&painter, view, corner, ppp, now, grid);
         if let Some(held) = self.boxes.get(self.of.dim) {
             let area = held.area;
             let shape = place(view.rect(blocks(area), now));

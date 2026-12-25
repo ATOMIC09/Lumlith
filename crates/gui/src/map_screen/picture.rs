@@ -6,6 +6,7 @@ use eframe::egui;
 use map::TileKey;
 
 use super::MapScreen;
+use crate::chunk_grid;
 use crate::dates::file_time_now;
 use crate::map_worker::MapPicture;
 use crate::opened::Tab;
@@ -36,6 +37,11 @@ impl MapScreen {
                     level: view.level(),
                     origin: view.origin(),
                     size: view.size(),
+                    lines: chunk_grid::lines(
+                        switch::chunk_grid(ctx),
+                        view.level(),
+                        ctx.pixels_per_point(),
+                    ),
                 })
             }
             Tab::Preview => {
@@ -111,7 +117,11 @@ impl MapScreen {
         let take = pending.take;
         match pending.of {
             Of::Map {
-                of, origin, size, ..
+                of,
+                level,
+                origin,
+                size,
+                lines,
             } => {
                 let tiles = pending
                     .tiles
@@ -122,6 +132,8 @@ impl MapScreen {
                     tiles,
                     origin,
                     size,
+                    level,
+                    lines,
                     take,
                 });
             }

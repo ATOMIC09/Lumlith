@@ -1,4 +1,5 @@
-//! The chunk grid over the map: where its lines lie, how strong they are and their painting.
+//! The chunk grid over the map: where its lines lie, how strong they are and their drawing, in
+//! the window and in a screenshot.
 
 use eframe::egui::{Color32, Mesh, Painter, Rect, pos2};
 use map::MapLevel;
@@ -32,6 +33,23 @@ pub fn strength(level: MapLevel, ppp: f32) -> Option<[Color32; 2]> {
     ])
 }
 
+/// The lines to draw: their colours and their width.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lines {
+    light: Color32,
+    dark: Color32,
+    /// The width of each in physical pixels.
+    wide: u32,
+}
+
+/// The lines there are with the switch `on` at `level` on a display of `ppp` pixels per point;
+/// `None` for none.
+pub fn lines(on: bool, level: MapLevel, ppp: f32) -> Option<Lines> {
+    let [light, dark] = strength(level, ppp).filter(|_| on)?;
+    let wide = (pixels::width(ppp, 1.0) * ppp).round() as u32;
+    Some(Lines { light, dark, wide })
+}
+
 /// The chunk borders along `axis` (0 for x, 1 for z) as whole pixels of the shown view: each is
 /// the first pixel of a chunk's first block. A light line `wide` pixels starts there and a dark
 /// one as wide ends there; a border is given if either reaches into the view.
@@ -48,34 +66,78 @@ pub fn places(view: &MapView, axis: usize, wide: f64, now: f64) -> impl Iterator
         .filter(move |&p| p + wide > 0.0 && p - wide < size)
 }
 
-/// Draws the lines over the map, whose first pixel is at `corner` in physical pixels; false if
-/// there are none at this zoom.
-pub fn paint(painter: &Painter, view: &MapView, corner: [f32; 2], ppp: f32, now: f64) -> bool {
-    let Some([light, dark]) = strength(view.level(), ppp) else {
+/// Every line in the order they are added: the axis it crosses, its first pixel along that axis
+/// and its colour. Each runs the whole length of the other axis.
+fn strips(view: &MapView, lines: Lines, now: f64) -> impl Iterator<Item = (usize, f64, Color32)> {
+    let wide = f64::from(lines.wide);
+    (0..2).flat_map(move |axis| {
+        places(view, axis, wide, now).flat_map(move |border| {
+            [
+                (axis, border - wide, lines.dark),
+                (axis, border, lines.light),
+            ]
+        })
+    })
+}
+
+/// Draws the lines over the map, whose first pixel is at `corner` in physical pixels, if the
+/// switch is `on`; false if there are none.
+pub fn paint(
+    painter: &Painter,
+    view: &MapView,
+    corner: [f32; 2],
+    ppp: f32,
+    now: f64,
+    on: bool,
+) -> bool {
+    let Some(lines) = lines(on, view.level(), ppp) else {
         return false;
     };
-    let wide = f64::from((pixels::width(ppp, 1.0) * ppp).round());
+    let wide = f64::from(lines.wide);
     let size = view.size();
     let point = |axis: usize, pixel: f64| (f64::from(corner[axis]) + pixel) as f32 / ppp;
     // One mesh for all lines: its edges are not feathered, so whole pixels stay sharp.
     let mut mesh = Mesh::default();
-    for axis in 0..2 {
+    for (axis, from, colour) in strips(view, lines, now) {
         let across = 1 - axis;
         let ends = [0.0, f64::from(size[across])].map(|p| point(across, p));
-        for border in places(view, axis, wide, now) {
-            for (from, colour) in [(border - wide, dark), (border, light)] {
-                let [a, b] = [from, from + wide].map(|p| point(axis, p));
-                let line = if axis == 0 {
-                    Rect::from_min_max(pos2(a, ends[0]), pos2(b, ends[1]))
-                } else {
-                    Rect::from_min_max(pos2(ends[0], a), pos2(ends[1], b))
-                };
-                mesh.add_colored_rect(line, colour);
-            }
-        }
+        let [a, b] = [from, from + wide].map(|p| point(axis, p));
+        let line = if axis == 0 {
+            Rect::from_min_max(pos2(a, ends[0]), pos2(b, ends[1]))
+        } else {
+            Rect::from_min_max(pos2(ends[0], a), pos2(ends[1], b))
+        };
+        mesh.add_colored_rect(line, colour);
     }
     painter.add(mesh);
     true
+}
+
+/// Draws the lines into `rgb`, three bytes per pixel of the resting `view`, blended as the window
+/// blends them.
+pub fn draw(rgb: &mut [u8], view: &MapView, lines: Lines) {
+    let size = view.size().map(|n| n as usize);
+    // At rest the time does not matter.
+    for (axis, from, colour) in strips(view, lines, 0.0) {
+        // The colour is already multiplied by its alpha.
+        let [r, g, b, alpha] = colour.to_array().map(u32::from);
+        let clip = |p: f64| p.clamp(0.0, size[axis] as f64) as usize;
+        let across = clip(from)..clip(from + f64::from(lines.wide));
+        let (columns, rows) = if axis == 0 {
+            (across, 0..size[1])
+        } else {
+            (0..size[0], across)
+        };
+        for z in rows {
+            for x in columns.clone() {
+                let at = (z * size[0] + x) * 3;
+                for (old, colour) in rgb[at..at + 3].iter_mut().zip([r, g, b]) {
+                    // Rounded to the nearest.
+                    *old = (colour + (u32::from(*old) * (255 - alpha) + 127) / 255) as u8;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -161,12 +223,25 @@ mod tests {
     }
 
     #[test]
+    fn there_are_lines_only_when_on_and_close_enough() {
+        assert_eq!(lines(false, level(4), 1.0), None);
+        assert_eq!(lines(true, MapLevel::new(2, 1).unwrap(), 1.0), None);
+        for (ppp, wide) in [(1.0, 1), (1.5, 2), (2.0, 2)] {
+            let [light, dark] = strength(level(4), ppp).unwrap();
+            assert_eq!(
+                lines(true, level(4), ppp),
+                Some(Lines { light, dark, wide })
+            );
+        }
+    }
+
+    #[test]
     fn painted_lines_are_whole_pixels_of_the_width() {
         for (ppp, width) in [(1.0, 1.0), (1.5, 2.0), (2.0, 2.0)] {
             let ctx = eframe::egui::Context::default();
             let view = MapView::new(level(4), [-20, 30], [320, 200]);
             let mut output = ctx.run_ui(Default::default(), |ui| {
-                assert!(paint(ui.painter(), &view, [30.0, 60.0], ppp, 0.0));
+                assert!(paint(ui.painter(), &view, [30.0, 60.0], ppp, 0.0, true));
             });
             output.textures_delta.clear();
             let meshes: Vec<&Mesh> = output

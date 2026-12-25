@@ -15,6 +15,7 @@ use project::{Packs, Places, Tile, TileSettings};
 use world::{Dimension, RegionPos};
 
 use crate::block_name;
+use crate::chunk_grid::Lines;
 use crate::light::Light;
 use crate::opening::World;
 use crate::save_picture::{self, Take};
@@ -153,6 +154,10 @@ pub struct MapPicture {
     pub origin: [i64; 2],
     /// The picture's size.
     pub size: [u32; 2],
+    /// The view's level.
+    pub level: MapLevel,
+    /// The chunk grid's lines, if they are on the screen.
+    pub lines: Option<Lines>,
     /// Gets the pixels.
     pub take: Take,
 }

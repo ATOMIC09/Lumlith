@@ -63,6 +63,17 @@ impl MapView {
         view
     }
 
+    /// The resting view whose top left corner is `origin` in pixels of the level.
+    pub fn resting(level: MapLevel, origin: [i64; 2], size: [u32; 2]) -> MapView {
+        MapView {
+            level,
+            origin,
+            carry: [0.0; 2],
+            size,
+            motion: None,
+        }
+    }
+
     /// The level the view rests at or glides to.
     pub fn level(&self) -> MapLevel {
         self.level
