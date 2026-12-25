@@ -1,7 +1,7 @@
 //! The scene of the window as a document: its file, how it began and whether something of it is
 //! not saved. Nothing is drawn here.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use project::{SceneCamera, SceneFile};
 use world::Dimension;
@@ -85,6 +85,11 @@ impl SceneDoc {
             .is_some_and(|kept| place(&kept.camera) != place(&camera));
     }
 
+    /// The scene's file, once it has one.
+    pub fn file(&self) -> Option<&Path> {
+        self.file.as_deref()
+    }
+
     /// The name of the scene's file without `.json`, once it has one.
     pub fn file_name(&self) -> Option<String> {
         let stem = self.file.as_ref()?.file_stem()?;
@@ -92,8 +97,6 @@ impl SceneDoc {
     }
 
     /// What the scene is called.
-    // The top bar shows it.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn name(&self) -> String {
         self.file_name().unwrap_or_else(|| NEW_SCENE.to_string())
     }
@@ -110,8 +113,6 @@ impl SceneDoc {
 
     /// Whether something of the scene, which is now `now`, would be lost. Flying alone never
     /// counts.
-    // The top bar and the question read it.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn unsaved(&self, now: &SceneFile) -> bool {
         let Some(kept) = &self.kept else {
             return false;
@@ -133,7 +134,6 @@ fn place(camera: &SceneCamera) -> ([f64; 3], f64, f64) {
 }
 
 /// Whether the two differ, in something but the camera's place, as their files would.
-#[cfg_attr(not(test), allow(dead_code))]
 fn differs(a: &SceneFile, b: &SceneFile) -> bool {
     let same_view = |scene: &SceneFile| {
         let mut scene = scene.clone();
@@ -153,8 +153,6 @@ fn differs(a: &SceneFile, b: &SceneFile) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use project::{SceneBox, Sun};
 
     use super::*;

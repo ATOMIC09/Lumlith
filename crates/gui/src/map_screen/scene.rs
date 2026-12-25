@@ -20,12 +20,14 @@ impl MapScreen {
         Some(settings.scene(&self.world.named, dim, bounds))
     }
 
+    /// The window's scene as it is now, whatever dimension is on screen.
+    pub(super) fn doc_scene(&self) -> Option<SceneFile> {
+        self.doc.dimension().and_then(|dim| self.scene_of(dim))
+    }
+
     /// Whether something of the window's scene would be lost.
-    // The top bar and the question read it.
-    #[allow(dead_code)]
     pub fn scene_unsaved(&self) -> bool {
-        let now = self.doc.dimension().and_then(|dim| self.scene_of(dim));
-        now.is_some_and(|now| self.doc.unsaved(&now))
+        self.doc_scene().is_some_and(|now| self.doc.unsaved(&now))
     }
 
     /// Makes the box of `dim`, a new one, that of a new scene: the only box, under the

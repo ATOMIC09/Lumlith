@@ -87,33 +87,45 @@ pub fn text_button(
     (rect, response.clicked())
 }
 
-/// "Screenshot" at the right end of the top bar `bar`, and `note` left of it, not beginning
-/// before `least`; returns whether it was clicked and where the world's name has to end.
+/// "Screenshot" at the right end of the top bar `bar`, "Open scene" left of it while `open` asks
+/// for it, and `note` left of them, not beginning before `least`; returns which of the two was
+/// clicked.
 pub fn screenshot_button(
     ui: &mut egui::Ui,
     bar: Rect,
+    open: bool,
     least: f32,
     note: Option<(&str, Color32)>,
     drawn: &mut Vec<String>,
-) -> (bool, f32) {
+) -> (bool, bool) {
     let at = Pos2::new(bar.right() - 16.0, bar.center().y);
-    let (button, clicked) =
-        text_button(ui, at, 32.0, "Screenshot", "screenshot", Region::Bar, drawn);
-    let mut end = button.left() - 16.0;
+    let (button, shot) = text_button(ui, at, 32.0, "Screenshot", "screenshot", Region::Bar, drawn);
+    let mut left = button.left();
+    let mut opened = false;
+    if open {
+        let at = Pos2::new(left - 8.0, bar.center().y);
+        let id = "open scene here";
+        let (button, clicked) = text_button(ui, at, 32.0, "Open scene", id, Region::Bar, drawn);
+        (left, opened) = (button.left(), clicked);
+    }
     if let Some((note, colour)) = note {
-        // A long reason stops short of what is left of it.
-        let right = button.left() - 12.0;
+        // A long reason stops short of what is left of it, and is whole as its hint.
+        let right = left - 12.0;
         let room = (right - least).max(0.0);
         let mut job = LayoutJob::simple_singleline(note.to_string(), regular(14.0), colour);
         job.wrap = TextWrapping::truncate_at_width(room);
         let painter = ui.painter();
         let galley = painter.layout_job(job);
-        end = right - galley.size().x - 16.0;
+        let elided = galley.elided;
         let at = Pos2::new(right, bar.center().y);
-        text::galley(painter, at, Align::Max, galley, colour);
+        let shown = text::galley(painter, at, Align::Max, galley, colour);
         drawn.push(note.to_string());
+        if elided {
+            ui.interact(shown, egui::Id::unique("bar note"), Sense::hover())
+                .on_hover_text(note);
+        }
     }
-    (clicked, end)
+    (shot, opened)
 }
 
 /// The box at `shape`, `size` blocks large, on the map at `area`; `shade` darkens what is

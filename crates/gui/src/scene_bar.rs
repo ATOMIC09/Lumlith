@@ -1,0 +1,403 @@
+//! The left of an opened world's top bar: the world's name, the scene's with its state and menu,
+//! and "Save"; and where the tabs go beside them.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use eframe::egui::text::{LayoutJob, TextWrapping};
+use eframe::egui::{
+    self, Align, Color32, CursorIcon, Galley, Id, LayerId, Order, Pos2, Rect, Sense, Stroke, pos2,
+    vec2,
+};
+
+use crate::about::{tip, tip_wanted};
+use crate::focus::{self, Region};
+use crate::fonts::{regular, semibold};
+use crate::opened::one_line;
+use crate::{text, theme};
+
+/// Where the world's name begins: after the back arrow and the room around it.
+const LEFT: f32 = 48.0;
+/// The room before and after the "/" between the two names.
+const BEFORE_SLASH: f32 = 10.0;
+const AFTER_SLASH: f32 = 4.0;
+/// Room inside the scene's control at its ends and between its parts.
+const PAD: f32 = 8.0;
+/// The diameter of the dot that says something is not saved.
+const DOT: f32 = 8.0;
+/// The width of the small arrow down.
+const ARROW: f32 = 10.0;
+/// From the scene's control to "Save".
+const BEFORE_SAVE: f32 = 8.0;
+/// The least room on either side of the tabs.
+const CLEAR: f32 = 20.0;
+/// The scene's name is shortened this far before the world's is.
+const LEAST_NAME: f32 = 80.0;
+/// The size of the two names.
+const NAMES: f32 = 15.0;
+/// What "Save" says, and what it says once the file is written.
+const SAVE: &str = "Save";
+const SAVED: &str = "Saved";
+/// Said over the dot.
+const NOT_SAVED: &str = "Not saved";
+
+/// How wide what shares the bar would like to be.
+#[derive(Clone, Copy, Debug)]
+pub struct Widths {
+    /// The world's name.
+    pub world: f32,
+    /// The scene's name, where there is a scene.
+    pub scene: Option<f32>,
+    /// The "/".
+    pub slash: f32,
+    /// "Save".
+    pub save: f32,
+    /// The three tabs.
+    pub tabs: f32,
+}
+
+/// Where it all goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Places {
+    /// The room of the world's name.
+    pub world: f32,
+    /// The room of the scene's name.
+    pub name: f32,
+    /// The tabs' left edge.
+    pub tabs: f32,
+}
+
+/// The widths measured in the window's fonts; `scene` is the scene's name.
+pub fn widths(painter: &egui::Painter, world: &str, scene: Option<&str>, tabs: f32) -> Widths {
+    let wide = |words: &str, font| {
+        let galley = painter.layout_no_wrap(words.to_string(), font, theme::TEXT);
+        galley.size().x.ceil()
+    };
+    Widths {
+        world: wide(world, semibold(NAMES)),
+        scene: scene.map(|name| wide(name, regular(NAMES))),
+        slash: wide("/", regular(NAMES)),
+        // The wider of the two words, so that nothing moves when it changes.
+        save: button_width(painter, SAVE).max(button_width(painter, SAVED)),
+        tabs,
+    }
+}
+
+/// How wide a button of the top bar with `words` is.
+pub fn button_width(painter: &egui::Painter, words: &str) -> f32 {
+    let galley = painter.layout_no_wrap(words.to_string(), regular(14.0), theme::TEXT);
+    galley.size().x.ceil() + 2.0 * 12.0
+}
+
+/// The tabs stay in the middle of `bar` while there is room, then move right; then the scene's
+/// name is shortened and after it the world's. `right` is where the buttons at the right begin.
+pub fn places(bar: Rect, right: f32, wants: &Widths) -> Places {
+    // All of the left but the two names; the dot has its room also while it is not there.
+    let fixed = wants.scene.map_or(0.0, |_| {
+        let control = PAD + PAD + DOT + PAD + ARROW + PAD;
+        BEFORE_SLASH + wants.slash + AFTER_SLASH + control + BEFORE_SAVE + wants.save
+    });
+    let (mut world, mut name) = (wants.world, wants.scene.unwrap_or(0.0));
+    let end = |world: f32, name: f32| bar.left() + LEFT + world + fixed + name;
+    let most = right - CLEAR - wants.tabs;
+    let mut over = end(world, name) + CLEAR - most;
+    if over > 0.0 {
+        let cut = over.min((name - LEAST_NAME).max(0.0));
+        name -= cut;
+        over -= cut;
+        world -= over.clamp(0.0, world);
+    }
+    let middle = bar.center().x - wants.tabs / 2.0;
+    Places {
+        world,
+        name,
+        tabs: middle.max(end(world, name) + CLEAR).min(most).round(),
+    }
+}
+
+/// Where "Save" writes without asking: a scene's own file, unless "Save as" was chosen.
+pub fn writes_to(file: Option<&Path>, save_as: bool) -> Option<&Path> {
+    file.filter(|_| !save_as)
+}
+
+/// The scene as the bar shows it.
+pub struct Scene<'a> {
+    /// What it is called.
+    pub name: &'a str,
+    /// Its file, once it has one.
+    pub file: Option<&'a Path>,
+    /// Something of it is not saved.
+    pub unsaved: bool,
+    /// Its file has just been written.
+    pub saved: bool,
+    /// No window of the system is open: "Save" can be pressed.
+    pub free: bool,
+    /// Its menu is open.
+    pub menu_open: bool,
+}
+
+/// What was pressed.
+#[derive(Default)]
+pub struct Pressed {
+    /// The scene's name: where its menu goes.
+    pub menu: Option<Pos2>,
+    /// "Save".
+    pub save: bool,
+}
+
+/// Draws the names and "Save" in `bar` as `places` says.
+pub fn draw(
+    ui: &mut egui::Ui,
+    bar: Rect,
+    world: &str,
+    scene: Option<Scene<'_>>,
+    places: Places,
+    drawn: &mut Vec<String>,
+) -> Pressed {
+    let ctx = ui.ctx().clone();
+    let middle = bar.center().y;
+    let galley = one_line(ui.painter(), world, NAMES, places.world);
+    let elided = galley.elided;
+    let left = bar.left() + LEFT;
+    let at = pos2(left, middle);
+    let shown = text::galley(ui.painter(), at, Align::Min, galley, theme::TEXT);
+    drawn.push(world.to_string());
+    // At most one hint shows: what it hangs under and says.
+    let mut hint = None;
+    if elided {
+        let over = Rect::from_x_y_ranges(shown.x_range(), bar.y_range());
+        let response = ui.interact(over, Id::unique("world name"), Sense::hover());
+        if response.hovered() {
+            hint = Some((over.shrink2(vec2(0.0, 8.0)), world.to_string()));
+        }
+    }
+    let mut pressed = Pressed::default();
+    if let Some(scene) = scene {
+        let at = pos2(shown.right() + BEFORE_SLASH, middle);
+        let slash = text::line(
+            ui.painter(),
+            at,
+            Align::Min,
+            "/",
+            regular(NAMES),
+            theme::QUIET,
+        );
+        drawn.push("/".to_string());
+        let left = (slash.right() + AFTER_SLASH).round();
+        let end = control(
+            ui,
+            pos2(left, middle),
+            &scene,
+            places.name,
+            &mut hint,
+            drawn,
+        );
+        if end.1 {
+            pressed.menu = Some(pos2(end.0.left(), end.0.bottom() + 4.0));
+        }
+        let at = pos2(end.0.right() + BEFORE_SAVE, middle);
+        pressed.save = save_button(ui, at, &scene, drawn);
+    }
+    if let Some((anchor, says)) = hint {
+        let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("bar hint")));
+        tip(&painter, anchor, &says);
+        drawn.push(says);
+    }
+    pressed
+}
+
+/// The scene's name, its dot and the arrow, all one button whose left middle is at `at`;
+/// returns its rectangle and whether it was clicked.
+fn control(
+    ui: &mut egui::Ui,
+    at: Pos2,
+    scene: &Scene<'_>,
+    room: f32,
+    hint: &mut Option<(Rect, String)>,
+    drawn: &mut Vec<String>,
+) -> (Rect, bool) {
+    let ctx = ui.ctx().clone();
+    let galley = name_galley(ui.painter(), scene.name, room);
+    let elided = galley.elided;
+    let dot = if scene.unsaved { PAD + DOT } else { 0.0 };
+    let width = PAD + galley.size().x.ceil() + dot + PAD + ARROW + PAD;
+    let rect = Rect::from_min_size(pos2(at.x, at.y - 16.0).round(), vec2(width, 32.0));
+    let response = ui.interact(rect, Id::unique("scene name"), Sense::click());
+    focus::stop(&ctx, Region::Bar, response.id, rect);
+    if response.hovered() {
+        ctx.set_cursor_icon(CursorIcon::PointingHand);
+    }
+    if response.hovered() || scene.menu_open {
+        ui.painter().rect_filled(rect, 3.0, theme::BUTTON);
+    }
+    let left = pos2(rect.left() + PAD, at.y);
+    let name = text::galley(ui.painter(), left, Align::Min, galley, theme::TEXT);
+    drawn.push(scene.name.to_string());
+    let centre = pos2(name.right().ceil() + PAD + DOT / 2.0, at.y);
+    if scene.unsaved {
+        ui.painter().circle_filled(centre, DOT / 2.0, theme::ACCENT);
+    }
+    arrow(ui.painter(), pos2(rect.right() - PAD - ARROW / 2.0, at.y));
+    if tip_wanted(&ctx, &response) && !scene.menu_open {
+        let over_dot = scene.unsaved
+            && ui
+                .input(|i| i.pointer.latest_pos())
+                .is_some_and(|p| (p.x - centre.x).abs() <= DOT && rect.contains(p));
+        let says = if over_dot {
+            Some(NOT_SAVED.to_string())
+        } else {
+            match scene.file {
+                Some(file) => Some(file.display().to_string()),
+                None => elided.then(|| scene.name.to_string()),
+            }
+        };
+        if let Some(says) = says {
+            *hint = Some((rect, says));
+        }
+    }
+    (rect, response.clicked())
+}
+
+/// The scene's name in one line, cut at `width`.
+fn name_galley(painter: &egui::Painter, name: &str, width: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::simple_singleline(name.to_string(), regular(NAMES), theme::TEXT);
+    job.wrap = TextWrapping::truncate_at_width(width.max(0.0));
+    painter.layout_job(job)
+}
+
+/// A small arrow down around `at`.
+fn arrow(painter: &egui::Painter, at: Pos2) {
+    let stroke = Stroke::new(1.5, theme::QUIET);
+    let points = [vec2(-4.0, -2.0), vec2(0.0, 2.0), vec2(4.0, -2.0)].map(|p| at + p);
+    for ends in points.windows(2) {
+        painter.line_segment([ends[0], ends[1]], stroke);
+    }
+}
+
+/// "Save", or "Saved", with its left middle at `at`; grey and dead while a window of the system
+/// is open. True when clicked.
+fn save_button(ui: &mut egui::Ui, at: Pos2, scene: &Scene<'_>, drawn: &mut Vec<String>) -> bool {
+    let words = if scene.saved { SAVED } else { SAVE };
+    let size = vec2(button_width(ui.painter(), words), 32.0);
+    let rect = Rect::from_min_size(pos2(at.x, at.y - 16.0).round(), size);
+    let shown = if scene.free { 1.0 } else { theme::FADED };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 3.0, theme::BUTTON.gamma_multiply(shown));
+    let colour: Color32 = theme::TEXT.gamma_multiply(shown);
+    text::line(
+        painter,
+        rect.center(),
+        Align::Center,
+        words,
+        regular(14.0),
+        colour,
+    );
+    drawn.push(words.to_string());
+    let sense = if scene.free {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(rect, Id::unique("save"), sense);
+    if !scene.free {
+        return false;
+    }
+    focus::stop(ui.ctx(), Region::Bar, response.id, rect);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    response.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bar(width: f32) -> Rect {
+        Rect::from_min_size(Pos2::ZERO, vec2(width, 48.0))
+    }
+
+    /// The buttons at the right begin here, with "Screenshot" alone.
+    fn right(width: f32) -> f32 {
+        width - 16.0 - 96.0
+    }
+
+    fn wants(world: f32, scene: Option<f32>) -> Widths {
+        Widths {
+            world,
+            scene,
+            slash: 5.0,
+            save: 62.0,
+            tabs: 144.0,
+        }
+    }
+
+    /// Where the left of the bar ends.
+    fn end(places: Places, scene: bool) -> f32 {
+        let fixed = if scene {
+            10.0 + 5.0 + 4.0 + 50.0 + 8.0 + 62.0
+        } else {
+            0.0
+        };
+        48.0 + places.world + places.name + fixed
+    }
+
+    #[test]
+    fn the_tabs_keep_the_middle_while_there_is_room() {
+        for width in [1280.0, 800.0] {
+            for scene in [None, Some(70.0)] {
+                let places = places(bar(width), right(width), &wants(36.0, scene));
+                assert_eq!(places.tabs, width / 2.0 - 72.0, "{width} {scene:?}");
+                assert_eq!((places.world, places.name), (36.0, scene.unwrap_or(0.0)));
+            }
+        }
+    }
+
+    #[test]
+    fn then_the_tabs_move_right() {
+        let places = places(bar(800.0), right(800.0), &wants(100.0, Some(120.0)));
+        assert_eq!((places.world, places.name), (100.0, 120.0));
+        assert_eq!(places.tabs, end(places, true) + 20.0);
+        assert!(places.tabs > 800.0 / 2.0 - 72.0);
+        assert!(places.tabs + 144.0 + 20.0 <= right(800.0));
+    }
+
+    #[test]
+    fn then_the_scene_and_after_it_the_world_is_shortened() {
+        let at = |world, scene| places(bar(800.0), right(800.0), &wants(world, Some(scene)));
+        let scene_alone = at(100.0, 300.0);
+        assert_eq!(scene_alone.world, 100.0);
+        assert!(scene_alone.name < 300.0 && scene_alone.name >= 80.0);
+        let both = at(400.0, 300.0);
+        assert_eq!(both.name, 80.0);
+        assert!(both.world < 400.0 && both.world > 0.0);
+        for places in [scene_alone, both] {
+            // Nothing overlaps.
+            assert_eq!(places.tabs, right(800.0) - 20.0 - 144.0);
+            assert!(end(places, true) + 20.0 <= places.tabs + 0.5);
+        }
+        // A short name of a scene is not cut for a long world.
+        assert_eq!(at(600.0, 50.0).name, 50.0);
+        // At 1280 the same names are whole.
+        let wide = places(bar(1280.0), right(1280.0), &wants(400.0, Some(300.0)));
+        assert_eq!((wide.world, wide.name), (400.0, 300.0));
+    }
+
+    #[test]
+    fn without_a_scene_only_the_world_is_shortened() {
+        // "Open scene" stands at the right too.
+        let right = right(800.0) - 104.0;
+        let places = places(bar(800.0), right, &wants(900.0, None));
+        assert!(end(places, false) + 20.0 <= places.tabs + 0.5);
+        assert_eq!(places.tabs + 144.0 + 20.0, right);
+    }
+
+    #[test]
+    fn save_writes_without_asking_only_to_a_scenes_own_file() {
+        let file = Path::new("a.json");
+        assert_eq!(writes_to(None, false), None, "Save asks once");
+        assert_eq!(writes_to(Some(file), false), Some(file));
+        assert_eq!(writes_to(Some(file), true), None, "Save as asks");
+        assert_eq!(writes_to(None, true), None);
+    }
+}

@@ -6,7 +6,7 @@ mod updating;
 
 use std::collections::HashMap;
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -31,7 +31,7 @@ use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
 use crate::newer::{self, Newer};
 use crate::opened::{bar_rooms, held_folders, top_bar, world_name, world_screen};
-use crate::opening::{self, ONE_AT_A_TIME, Opener, Screen, Tile, World};
+use crate::opening::{self, ONE_AT_A_TIME, Opener, Screen, Tile, World, is_world};
 use crate::pictures::Pictures;
 use crate::preview_worker::PreviewWorker;
 use crate::queue_host::Host;
@@ -39,7 +39,7 @@ use crate::renders::Renders;
 use crate::save_picture;
 use crate::saving::{Saving, Switches};
 use crate::scan::{Found, Item, Scanner};
-use crate::scene_open::{Scenes, Source};
+use crate::scene_open::{Scenes, Source, is_scene_file};
 use crate::script::Script;
 use crate::self_update::{self, SelfUpdate};
 use crate::switch;
@@ -447,6 +447,10 @@ impl App {
             }
         }
         if let Some(file) = self.scenes.chosen() {
+            // Asked for in an opened world too, which is then left for the scene's.
+            if matches!(self.screen, Screen::Opened { .. }) {
+                self.go_back();
+            }
             self.open_scene(ctx, Source::File(file));
         }
         self.screen.poll();
@@ -525,6 +529,14 @@ impl App {
             if escape && !taken && !self.map.as_mut().is_some_and(MapScreen::escape) {
                 self.go_back();
             }
+            // A world folder or a scene file opens as on the first page; anything else is
+            // left alone, so that a slip does not end the work.
+            if let [one] = dropped.as_slice()
+                && (is_world(one) || is_scene_file(one))
+            {
+                self.go_back();
+                self.open_dropped(&ctx, one);
+            }
             return;
         }
         let room = bar_rooms(ui.max_rect(), ctx.pixels_per_point()).2;
@@ -556,16 +568,21 @@ impl App {
         match dropped.as_slice() {
             [] => {}
             _ if busy => {}
-            [one] => match self.scenes.dropped(one) {
-                Source::Plain(spec) => self.open(&ctx, Tile::Drop, spec),
-                source => self.open_scene(&ctx, source),
-            },
+            [one] => self.open_dropped(&ctx, one),
             _ => {
                 self.screen = Screen::Failed {
                     tile: Tile::Drop,
                     message: ONE_AT_A_TIME.to_string(),
                 };
             }
+        }
+    }
+
+    /// Opens what was dropped on the window, or the folder dropped for a waiting scene.
+    fn open_dropped(&mut self, ctx: &egui::Context, path: &Path) {
+        match self.scenes.dropped(path) {
+            Source::Plain(spec) => self.open(ctx, Tile::Drop, spec),
+            source => self.open_scene(ctx, source),
         }
     }
 
@@ -630,10 +647,14 @@ impl App {
                     &mut self.drawn,
                 )
             });
-            // After the map, which says how much of the bar is left for the name.
-            let end = self.map.as_ref().and_then(MapScreen::name_end);
-            let end = end.unwrap_or(screen.bar.right() - 16.0);
-            world_name(ui, screen.bar, &name, end, &mut self.drawn);
+            // The map has the name in its bar, unless it could not be shown at all.
+            if !self.map.as_ref().is_some_and(MapScreen::bar_drawn) {
+                let end = screen.bar.right() - 16.0;
+                world_name(ui, screen.bar, &name, end, &mut self.drawn);
+            }
+            if self.map.as_mut().is_some_and(MapScreen::take_open_scene) {
+                self.scenes.want_file();
+            }
             let area = Areas::of(screen.below, ui.ctx().pixels_per_point()).main;
             if self.changed.ui(ui, screen.bar, area, &mut self.drawn)
                 && let Screen::Opened { world, .. } = &self.screen
@@ -643,6 +664,7 @@ impl App {
                 let answer = opening::again(opener, spec, ui.ctx().clone());
                 self.changed.reading(answer);
             }
+            self.held(ui);
             return changing || self.changed.busy();
         }
         let mark = match &self.screen {
@@ -689,6 +711,12 @@ impl App {
         if !self.about.is_open() {
             self.choose.forget_menu();
         }
+        self.held(ui);
+        changing || self.about.busy()
+    }
+
+    /// Says over the window what dropping what is held over it would do.
+    fn held(&mut self, ui: &egui::Ui) {
         let held: Vec<PathBuf> = ui.input(|i| {
             i.raw
                 .hovered_files
@@ -699,7 +727,6 @@ impl App {
         if !held.is_empty() && !self.screen.is_opening() {
             held_folders(ui, &held, &mut self.drawn);
         }
-        changing || self.about.busy()
     }
 
     /// Draws the right click's menu and puts what it copied on the clipboard. A script run

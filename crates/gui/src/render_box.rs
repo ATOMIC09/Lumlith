@@ -301,17 +301,26 @@ impl RenderBox {
 
     /// The box of a scene file; its heights do not follow the map.
     pub fn of_scene(bounds: SceneBox) -> RenderBox {
-        let ([x0, y0, z0], [x1, y1, z1]) = (bounds.min, bounds.max);
+        let ([x0, _, z0], [x1, _, z1]) = (bounds.min, bounds.max);
         let mut held = RenderBox::new(BlockRect {
             min: [x0, z0],
             max: [x1, z1],
         });
-        held.bottom = Height { y: y0, set: true };
-        held.top = Height {
-            y: y1 - 1,
+        held.fix_heights(bounds);
+        held
+    }
+
+    /// Fixes the heights at those of `bounds`, so that they no longer follow the map: those of
+    /// a scene that is in a file.
+    pub fn fix_heights(&mut self, bounds: SceneBox) {
+        self.bottom = Height {
+            y: bounds.min[1],
             set: true,
         };
-        held
+        self.top = Height {
+            y: bounds.max[1] - 1,
+            set: true,
+        };
     }
 
     /// The box as a scene file has it: y upwards, max outside.
@@ -466,8 +475,6 @@ impl Boxes {
     }
 
     /// The box of a dimension as it stands: while a new one is being drawn, the one before.
-    // For the scene's state, which the top bar reads.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn standing(&self, dim: Dimension) -> Option<RenderBox> {
         match &self.grab {
             Some(grab)
@@ -906,6 +913,18 @@ mod tests {
         made.area = rect(-6, 0, 5, 5);
         assert_eq!(follow(&mut made, None, [None, None]), (60, 46));
         assert_eq!(follow(&mut made, None, both), (120, 26));
+    }
+
+    #[test]
+    fn a_saved_scene_keeps_its_heights() {
+        let flat = heights(region(64, 60));
+        let mut made = RenderBox::new(rect(0, 0, 10, 10));
+        made.follow(None, OVERWORLD, |_| Some(flat.clone()));
+        let saved = made.scene_box();
+        made.fix_heights(saved);
+        // As "Hide above" moves.
+        made.follow(Some(30), OVERWORLD, |_| panic!("nothing follows"));
+        assert_eq!(made.scene_box(), saved);
     }
 
     #[test]

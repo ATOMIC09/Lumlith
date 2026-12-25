@@ -20,7 +20,7 @@ const NO_FOLDER: &str = "No documents folder was found.";
 pub struct Spacing {
     /// From the column's top to the row of the "Scene" heading.
     pub top: f32,
-    /// Height of that row and of its button.
+    /// Height of that row.
     pub head: f32,
     /// From that row to the clock; `None` where the clock stands in the row.
     pub clock_gap: Option<f32>,
@@ -165,7 +165,6 @@ pub fn upper(
     let path = switch::path_row(ui, row, switch::PATH_PREVIEW, drawn);
     row = row.translate(vec2(0.0, space.row));
     switch::clean_row(ui, row, drawn);
-    row = row.translate(vec2(0.0, space.row));
     let field = Rect::from_min_max(
         pos2(left + LABEL, row.bottom() + space.over_folder),
         pos2(left + width, row.bottom() + space.over_folder + space.field),

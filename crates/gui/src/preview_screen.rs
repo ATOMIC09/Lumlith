@@ -12,9 +12,7 @@ use world::Dimension;
 
 use crate::areas::{Areas, message};
 use crate::box_settings::BoxSettings;
-use crate::box_view;
 use crate::fly;
-use crate::focus::Region;
 use crate::look_hold;
 use crate::map_screen::wheel_levels;
 use crate::map_worker::SharedPacks;
@@ -96,8 +94,6 @@ pub struct PreviewScreen {
     time: Option<f64>,
     /// The resolution and samples fields.
     fields: OutputFields,
-    /// "Save scene" was clicked.
-    save_wanted: bool,
     /// The camera of a render added since it was last asked for.
     rendered: Option<SceneCamera>,
     /// Samples of a pixel per second the resting preview reached.
@@ -141,7 +137,6 @@ impl PreviewScreen {
             camera: None,
             time: None,
             fields: OutputFields::default(),
-            save_wanted: false,
             rendered: None,
             rate: None,
             around: None,
@@ -149,11 +144,6 @@ impl PreviewScreen {
             asked: None,
             clicked: None,
         }
-    }
-
-    /// Whether "Save scene" was clicked since the last call.
-    pub fn take_save_scene(&mut self) -> bool {
-        std::mem::take(&mut self.save_wanted)
     }
 
     /// The camera of a render added since the last call.
@@ -351,17 +341,6 @@ impl PreviewScreen {
         );
         let y = head.center().y;
         let named = preview_column::heading(ui, left, y, "Scene", drawn);
-        let at = pos2(head.right(), y);
-        let (_, save) = box_view::text_button(
-            ui,
-            at,
-            space.head,
-            "Save scene",
-            "save scene",
-            Region::Side,
-            drawn,
-        );
-        self.save_wanted |= save;
         let (clock, strip_top) = match space.clock_gap {
             Some(gap) => {
                 let middle = head.bottom() + gap + CLOCK / 2.0;

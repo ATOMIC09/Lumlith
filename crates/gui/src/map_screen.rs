@@ -96,8 +96,13 @@ pub struct MapScreen {
     names: Names,
     /// The path of a saved scene or picture, for a script to print.
     printed: Option<PathBuf>,
-    /// Where the world's name has to end in the top bar.
-    name_end: Option<f32>,
+    /// The top bar's names were drawn in this frame.
+    bar_drawn: bool,
+    /// Until when "Save" says that the file is written, and of which scene.
+    saved_until: Option<(u64, f64)>,
+    /// "Save as" and "Open scene" were chosen in the scene's menu.
+    save_as_wanted: bool,
+    open_scene_wanted: bool,
     /// The level and place to open at.
     resume: Option<(MapLevel, [f64; 2])>,
     /// What the box's heights were last made to follow.
@@ -190,7 +195,10 @@ impl MapScreen {
             pending_picture: None,
             names: Names::default(),
             printed: None,
-            name_end: None,
+            bar_drawn: false,
+            saved_until: None,
+            save_as_wanted: false,
+            open_scene_wanted: false,
             resume: None,
             followed: None,
             of: MapOf {
@@ -278,9 +286,14 @@ impl MapScreen {
         &self.world.key
     }
 
-    /// Where the world's name has to end, where the top bar holds more than the name.
-    pub fn name_end(&self) -> Option<f32> {
-        self.name_end
+    /// Whether the last frame had the world's name in the top bar.
+    pub fn bar_drawn(&self) -> bool {
+        self.bar_drawn
+    }
+
+    /// Whether "Open scene" was pressed since the last call.
+    pub fn take_open_scene(&mut self) -> bool {
+        std::mem::take(&mut self.open_scene_wanted)
     }
 
     /// The path of a scene or picture saved since the last call.
@@ -382,7 +395,7 @@ impl MapScreen {
         let areas = Areas::of(below, ppp);
         let area = areas.main;
         areas.paint(ui.painter());
-        self.name_end = None;
+        self.bar_drawn = false;
         self.lined = false;
 
         let failed = match (&self.error, packs.get()) {
@@ -410,9 +423,8 @@ impl MapScreen {
         if self.tab == Tab::Preview && self.finished_box().is_none() && self.pending.is_none() {
             self.go_to(Tab::Map);
         }
-        let (clicked, tab_room) = tabs(ui, bar, self.tab, drawn);
-        self.name_end = Some(tab_room.left() - 16.0);
-        if let Some(tab) = clicked {
+        let places = self.bar_places(ui, bar);
+        if let Some(tab) = tabs(ui, bar, places.tabs, self.tab, drawn) {
             let boxed = self.finished_box().is_some() || self.pending.is_some();
             if tab == Tab::Preview && !boxed {
                 self.open_in_view();
@@ -427,10 +439,11 @@ impl MapScreen {
         if self.tab == Tab::Iso {
             let changing = self.iso_ui(ui, &areas, bar, renders.unfinished(), drawn);
             // After the view, so that the picture is of what it has just drawn.
-            self.save_ui(ui, bar, Some(tab_room), saving, drawn);
+            self.save_ui(ui, bar, saving, drawn);
             return changing || self.picture_coming();
         }
         if self.tab == Tab::Preview && !self.read_heights(ui, &areas, drawn) {
+            self.save_ui(ui, bar, saving, drawn);
             return true;
         }
         if self.tab == Tab::Preview
@@ -455,7 +468,7 @@ impl MapScreen {
                 self.picture_menu(at, block);
             }
             // After the preview, so that the scene has this frame's camera.
-            self.save_ui(ui, bar, Some(tab_room), saving, drawn);
+            self.save_ui(ui, bar, saving, drawn);
             return changing || self.picture_coming();
         }
         // Not in the order of Tab.
@@ -528,7 +541,7 @@ impl MapScreen {
         self.column_ui(ui, areas.side, drawn);
         self.status_ui(ui, areas.status, area, now, drawn);
         // After the column, so that the scene has the heights just typed.
-        self.save_ui(ui, bar, Some(tab_room), saving, drawn);
+        self.save_ui(ui, bar, saving, drawn);
         let Some(view) = &mut self.view else {
             return false;
         };

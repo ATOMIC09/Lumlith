@@ -33,6 +33,10 @@ pub enum Action {
     TurnAround([i32; 3]),
     /// Ends the turning around a block.
     LookFree,
+    /// Saves the scene where the user says.
+    SaveAs,
+    /// Asks for a scene file.
+    OpenScene,
 }
 
 /// A row of the menu.
@@ -55,6 +59,8 @@ struct Open {
     entries: Vec<Entry>,
     /// Where the pointer was.
     at: Pos2,
+    /// The least width: that of a menu that hangs under a control, 0 for one at the pointer.
+    least: f32,
     /// Where it was last painted.
     rect: Rect,
     /// The window it was painted in.
@@ -90,11 +96,25 @@ impl Menu {
         self.open = (!entries.is_empty()).then_some(Open {
             entries,
             at,
+            least: 0.0,
             rect: Rect::NOTHING,
             screen: None,
             row: None,
             pressed: None,
         });
+    }
+
+    /// Opens a menu at least `least` wide with its top left at `at`, under a control.
+    pub fn open_under(&mut self, at: Pos2, entries: Vec<Entry>, least: f32) {
+        self.open(at, entries);
+        if let Some(open) = &mut self.open {
+            open.least = least;
+        }
+    }
+
+    /// Whether the menu under a control is open.
+    pub fn hangs(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| open.least > 0.0)
     }
 
     /// Whether the menu is open.
@@ -221,7 +241,7 @@ impl Menu {
             .map(|(label, note)| label.size().x + note.as_ref().map_or(0.0, |n| GAP + n.size().x))
             .fold(0.0, f32::max);
         let size = vec2(
-            (wide + 2.0 * SIDE).ceil(),
+            (wide + 2.0 * SIDE).ceil().max(open.least),
             rows.len() as f32 * ROW + 2.0 * EDGE,
         );
         open.rect = place(open.at, size, screen);

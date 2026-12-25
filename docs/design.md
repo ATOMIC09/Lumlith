@@ -14,7 +14,7 @@ The look of the window, picked by the user from the M6 T1 mockups (decision 121)
 
 **The window never sends anybody to the command line.** What is missing or was not found is chosen in the window, right where it says so.
 
-**A setting is in the scene or in the app, never in both.** The scene is what belongs to one picture: world, box, camera, time, clouds, brightness, field of view, fog, resolution, samples. It stands under "Scene" and in the scene file, and a newly opened world starts with the usual values. The settings are what belongs to the app: path tracing, remove noise, save scene file too, folders, shading, water depth, updates. They stand under "Settings" and in the menu, and are the same at the next start. Opening a scene never changes a setting.
+**A setting is in the scene or in the app, never in both.** The scene is what belongs to one picture: world, box, camera, time, clouds, brightness, field of view, fog, resolution, samples. It stands under "Scene" and in the scene file, and a newly opened world starts with the usual values. The settings are what belongs to the app: path tracing, remove noise, folders, shading, water depth, updates. They stand under "Settings" and in the menu, and are the same at the next start. Opening a scene never changes a setting.
 
 ## Colours
 
@@ -45,7 +45,7 @@ The system's interface font (decision 120), regular and semibold.
 | --- | --- |
 | 28 semibold | Name of the newest world in the picker |
 | 17 | World name in the picker (semibold), time of day |
-| 15 semibold | World name in the top bar |
+| 15 | In the top bar: the world's name (semibold) and the scene's |
 | 14 | Everything else; semibold for the chosen tab or segment, the main button and values in the status bar |
 | 13 | End marks of the height scale, dates in the picker (15 on the newest world) |
 
@@ -106,6 +106,17 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Game folder" and "Worlds folder": "Automatic", or the chosen folder with an "x" back to it, the whole path as a hint | To choose another one, or to see and undo a choice |
 | Map cache: folder button, "Free up 243 MB", then "Empty" | The program never deletes it by itself, so its size is shown where it can be freed. The hint tells the cost: "Each map is drawn again when you next open its world" |
 
+**Top bar of an opened world,** the same on every tab. The tabs stand in the middle while there is room, then move right; then the scene's name is shortened with "...", to about 80 points, and after it the world's. A shortened name is whole as its hint.
+
+| Part | Reason |
+| --- | --- |
+| Back arrow; tabs Map, Isometric and 3D | The only way between the screens. 3D without a box makes one around the middle of the view, on the nearest land, so that nobody has to know of boxes first |
+| World's name, "/", scene's name ("New scene" without a file), a small arrow down; only while there is a scene | Says what one is working on. A click opens a menu with "Save as" and "Open scene"; the hint is the file's whole path |
+| Yellow dot after the scene's name, hint "Not saved" | Something would be lost. A box only drawn on the map has none until it was seen in 3D, one that 3D made has none until something under "Scene" or the box is changed or a render is started; flying alone brings none |
+| "Save"; "Saved" for 2 seconds; grey while a window to save is open | Writes the scene's file, without asking once it has one. A render never writes it |
+| "Open scene", only while there is no scene | The way to a saved one; with a scene it is in the menu. A scene file or a world folder dropped on the window opens too |
+| "Screenshot" | Keeps what is on the screen, without box and marks, where the user chooses. Not "picture": that reads like the finished render |
+
 **Map.** Map on the left, side column on the right, status bar under the map.
 
 | Part | Reason |
@@ -113,7 +124,6 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Map, black where the world has nothing | The place to look around in |
 | Grey shape of the world, until its map is drawn over it | Tells land still being read from land that does not exist |
 | Accent line under the top bar, while parts in view are missing | Shows whether to wait: a cut that has not reached a roof yet looks like a finished map |
-| Back arrow; tabs Map, Isometric and 3D | The only way between the screens. 3D without a box makes one around the middle of the view, on the nearest land, so that nobody has to know of boxes first |
 | "Draw box for 3D", the main button, until the dimension has a box, then "Draw new box for 3D"; "Drag on the map" while it waits | Starts a box; any other drag moves the map |
 | Box with eight handles and a grip | Resize and move; the map outside is darkened only while the box changes |
 | Two size labels on its edges | The size of what will be rendered, and where the largest is reached |
@@ -127,7 +137,6 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Shading", "Water depth" | Off shows the plain colours of the blocks, or the ground under the water |
 | "Chunk grid", off at first; dimmed while chunks are smaller than 16 points | Shows where chunks begin and end, to place a farm or to measure. "Screenshot" has the lines when they are on the screen |
 | X, Y and Z under the pointer, and the block's name | Finds a place by its coordinates; Y tells the height to cut at; the name says what one looks at |
-| "Screenshot" | Keeps what is on the screen, without box and marks, where the user chooses, as for a scene. Not "picture": that reads like the finished render |
 | Menu on right click: "Open 3D here", "Hide above this block", "Hide this block and above", "Copy coordinates" | Acts on the block under the pointer without a way through the side column; only entries that can act are listed |
 | Minus, length bar, plus | For those without a wheel; the bar shows how long 8 to 2048 blocks are on the screen, which gives the size of things. In a narrow window the bar is left out, the buttons stay |
 
@@ -153,7 +162,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Drag to look, W A S D to fly, E and Q for up and down, Ctrl for faster", until a movement key was used once | The keys cannot be guessed |
 | "Speed: 40 blocks per second", for a moment after the wheel | Shows what the wheel did |
 | X, Y and Z of the camera, in whole blocks, at the left of the status bar | Says where one stands, as the map does under the pointer |
-| Heading "Scene" with the button "Save scene" | Says what the file keeps: all that stands below it down to the line, and the box. The button writes the scene file where the user chooses in the system's window, which starts in the folder used last; for a moment the top bar says where it was saved |
+| Heading "Scene" | Says what the scene's file keeps: all that stands below it down to the line, and the box |
 | Time of day strip and clock | Sets the sun; the colours show where night starts |
 | "Clouds", in the overworld; on in a new scene. Greyed above height 192, with the hint "Fly below 192 to see the clouds" | Whether the sky is empty; from above they would hide the land, so there they are not drawn |
 | "Brightness" | Makes a dark place readable, or a bright one softer |
@@ -163,7 +172,6 @@ Everything but drawing and moving the box on the map works without a pointer.
 | A line and the heading "Settings" | What stands below is the same for every scene |
 | "Path traced preview" | Changes only the picture on screen; a render is always path traced. Off shows a quick light without noise and leaves the graphics card at rest; on shows the light of the render |
 | "Remove noise"; on at the first start, remembered | Takes the grain out of renders and of a path traced preview; off for those who clean pictures elsewhere or want the finest texture of light |
-| "Save scene file too"; off at the start, remembered | Writes the scene beside the picture for those who want to render it again; for the others it would fill the folder |
 | "Save to" and the folder's name, the whole path as a hint | Chooses where renders go; remembered. Screenshots and scenes have folders of their own, so that one of them does not send the next render elsewhere |
 | "About 8 s to render, path traced" | The user lowers resolution or samples when it is too long, and sees how the picture is made |
 | Render | Starts a render; more clicks make a queue |

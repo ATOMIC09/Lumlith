@@ -154,6 +154,8 @@ impl MapScreen {
             Action::Copy(block) => self.copy = Some(coordinates(block)),
             Action::TurnAround(block) => self.preview.turn_around(Some(block)),
             Action::LookFree => self.preview.turn_around(None),
+            Action::SaveAs => self.save_as_wanted = true,
+            Action::OpenScene => self.open_scene_wanted = true,
         }
         ctx.request_repaint();
     }

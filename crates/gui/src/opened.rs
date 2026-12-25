@@ -85,41 +85,44 @@ pub enum Tab {
     Preview,
 }
 
-/// The tabs in the middle of the top bar; returns the one clicked and the room they take.
+/// Space between two of the tabs' words.
+const BETWEEN: f32 = 20.0;
+
+/// The tabs' words.
+const TABS: [(Tab, &str); 3] = [
+    (Tab::Map, "Map"),
+    (Tab::Iso, "Isometric"),
+    (Tab::Preview, "3D"),
+];
+
+/// The room of each word: that of the semibold one, so that nothing moves with the choice.
+fn tab_widths(painter: &egui::Painter) -> [f32; 3] {
+    TABS.map(|(_, word)| {
+        let galley = painter.layout_no_wrap(word.to_string(), semibold(14.0), theme::TEXT);
+        galley.size().x.ceil()
+    })
+}
+
+/// How wide the tabs are together.
+pub fn tabs_width(painter: &egui::Painter) -> f32 {
+    tab_widths(painter).iter().sum::<f32>() + BETWEEN * (TABS.len() - 1) as f32
+}
+
+/// The tabs in the top bar, from `left` on; returns the one clicked.
 pub fn tabs(
     ui: &mut egui::Ui,
     bar: Rect,
+    left: f32,
     chosen: Tab,
     drawn: &mut Vec<String>,
-) -> (Option<Tab>, Rect) {
-    /// Space between the two words.
-    const BETWEEN: f32 = 20.0;
-    let words = [
-        (Tab::Map, "Map"),
-        (Tab::Iso, "Isometric"),
-        (Tab::Preview, "3D"),
-    ];
-    // The room of the semibold word, so that nothing moves with the choice.
-    let widths: Vec<f32> = words
-        .iter()
-        .map(|(_, word)| {
-            let painter = ui.painter();
-            let galley = painter.layout_no_wrap(word.to_string(), semibold(14.0), theme::TEXT);
-            galley.size().x.ceil()
-        })
-        .collect();
-    let width = widths.iter().sum::<f32>() + BETWEEN * (words.len() - 1) as f32;
-    let room = Rect::from_min_size(
-        pos2(
-            (bar.center().x - width / 2.0).round(),
-            bar.center().y - 16.0,
-        ),
-        vec2(width, 32.0),
-    );
-    let mut left = room.left();
+) -> Option<Tab> {
+    let words = TABS;
+    let widths = tab_widths(ui.painter());
+    let top = bar.center().y - 16.0;
+    let mut left = left;
     let mut clicked = None;
     for (i, (&(tab, word), &width)) in words.iter().zip(&widths).enumerate() {
-        let slot = Rect::from_min_size(pos2(left, room.top()), vec2(width, room.height()));
+        let slot = Rect::from_min_size(pos2(left, top), vec2(width, 32.0));
         left = slot.right() + BETWEEN;
         let id = |i: usize| egui::Id::unique(words[i].1);
         let response = ui.interact(slot, id(i), Sense::click());
@@ -156,7 +159,7 @@ pub fn tabs(
         );
         drawn.push(word.to_string());
     }
-    (clicked, room)
+    clicked
 }
 
 /// The world's name in the top bar, beside the back arrow and cut before `end`.

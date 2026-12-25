@@ -31,12 +31,13 @@ impl Saved {
         self.file.as_deref().ok()
     }
 
-    /// What the top bar says, and in which colour.
-    pub fn note(&self) -> (String, Color32) {
-        match &self.file {
-            Ok(file) => note(Ok(file)),
-            Err(reason) => note(Err(&format!("The scene could not be saved. {reason}"))),
-        }
+    /// What the top bar says of a save that failed, and in which colour; "Save" itself says
+    /// that one worked.
+    pub fn note(&self) -> Option<(String, Color32)> {
+        let reason = self.file.as_ref().err()?;
+        Some(note(Err(&format!(
+            "The scene could not be saved. {reason}"
+        ))))
     }
 }
 
@@ -177,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn saves_the_box_and_says_where() {
+    fn saves_the_box() {
         let temp = Temp::new("save");
         let dir = temp.0.join("Documents").join("Lumlith");
         let dim = Dimension::Nether;
@@ -187,9 +188,10 @@ mod tests {
         let read = SceneFile::load(&chosen).unwrap();
         assert_eq!((read.world.as_str(), read.dimension), ("some/world", dim));
         assert_eq!(read.bounds, BOUNDS);
+        assert_eq!(saved.note(), None);
         let folder = Path::new("Documents").join("Lumlith");
         let text = format!("Saved in {}", folder.display());
-        assert_eq!(saved.note(), (text, theme::QUIET));
+        assert_eq!(note(Ok(&chosen)), (text, theme::QUIET));
         assert!(saved.is_of(&scene("some/world", dim)));
         assert!(!saved.is_of(&scene("some/world", Dimension::End)));
         // A camera that moved since is not what the file holds.
@@ -230,7 +232,7 @@ mod tests {
         let dir = temp.0.join("taken");
         std::fs::write(&dir, "x").unwrap();
         let saved = save(&dir.join("w.json"), scene("w", Dimension::Overworld));
-        let (text, colour) = saved.note();
+        let (text, colour) = saved.note().unwrap();
         assert!(text.starts_with("The scene could not be saved. "), "{text}");
         assert!(saved.path().is_none() && colour == theme::TEXT);
     }
