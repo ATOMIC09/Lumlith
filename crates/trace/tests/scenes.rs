@@ -748,6 +748,33 @@ fn fog_in_the_nether_counts_from_where_the_ray_enters_the_box() {
 }
 
 #[test]
+fn clouds_dim_the_sun_only_for_a_perspective_eye_below_them() {
+    let (scene, registry, atlas) = floor_under_an_even_light([180; 3], false);
+    // A cloud over the cell that holds the floor.
+    let mut rgba = vec![0; 16 * 16 * 4];
+    rgba[3] = 255;
+    let pictures = trace::sky_pictures(None, None, Some((16, &rgba)));
+    let tracer =
+        Tracer::new(&scene, &registry, &atlas, &TintColours::default()).with_sky_pictures(pictures);
+    let seen = |height: f64, ortho: Option<f64>, clouds: bool| {
+        let mut cam = narrow([6.5, height, 8.5], 0.0, 90.0);
+        cam.ortho = ortho;
+        let path = PathSettings {
+            sun: trace::sun_at_time(6000.0),
+            clouds,
+            ..PathSettings::default()
+        };
+        let out = render_path(&tracer, &cam, &Settings::default(), &path).unwrap();
+        out.linear[13]
+    };
+    // 0.75 of the light is the sun's, and 0.7 of that is kept off.
+    let ratio = seen(8.0, None, true) / seen(8.0, None, false);
+    assert!((ratio - 0.475).abs() < 0.02, "{ratio}");
+    assert_eq!(seen(200.0, None, true), seen(200.0, None, false));
+    assert_eq!(seen(8.0, Some(0.1), true), seen(8.0, Some(0.1), false));
+}
+
+#[test]
 fn a_corner_is_darker_than_open_ground_under_an_even_light() {
     let (scene, registry, atlas) = floor_under_an_even_light([180; 3], true);
     let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());

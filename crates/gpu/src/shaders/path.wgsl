@@ -660,7 +660,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
                 lit = transmittance(point, l, up_plant, hit.cell, hit.part);
             }
             if lit > 0.0 {
-                let w = SUN_OVER_PI * cos_l * lit;
+                let w = SUN_OVER_PI * cos_l * lit * cloud_shadow(point, l);
                 sum += throughput * hit.albedo * w * light.sun_colour;
             }
         }

@@ -170,7 +170,7 @@ fn surface_light(hit: Hit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     }
     let cos_sun = dot(shade, light.sun.xyz);
     if light.sun_up != 0u && cos_sun > 0.0 {
-        let through = shadow(point, any(shade != hit.normal), hit.cell, hit.part);
+        let through = shadow(point, any(shade != hit.normal), hit.cell, hit.part) * cloud_shadow(point, light.sun.xyz);
         lit += SUN_OVER_PI * cos_sun * through * light.sun_colour;
     }
     return hit.albedo * lit;

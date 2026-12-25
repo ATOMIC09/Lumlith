@@ -582,10 +582,8 @@ impl SeenSky {
     /// The cloud a ray from `origin` along `dir` meets first: how much of the sky it covers and
     /// the factor on the clouds' colour of the side it is met on.
     fn cloud(&self, origin: [f64; 3], dir: [f32; 3], pictures: &[u32]) -> Option<(f32, f32)> {
-        let head = |k: usize| pictures.get(k).copied().unwrap_or(0) as usize;
-        let (first, side) = (head(4), head(5));
         let d = dir.map(f64::from);
-        if self.cloud[3] == 0.0 || first == 0 || d[1] <= 0.0 || origin[1] >= CLOUD_BASE {
+        if !self.has_clouds(pictures) || d[1] <= 0.0 || origin[1] >= CLOUD_BASE {
             return None;
         }
         let level = d[0].hypot(d[2]);
@@ -612,11 +610,7 @@ impl SeenSky {
         let delta = flat.map(|(_, d)| CLOUD_CELL / d.abs());
         let (mut t, mut shade) = (enter, CLOUD_UNDER);
         loop {
-            // Column x, row z, repeated.
-            let [x, z] = cell.map(|c| c.rem_euclid(side as i64) as usize);
-            let at = z * side + x;
-            let word = pictures.get(first + at / 32).copied().unwrap_or(0);
-            if word >> (at % 32) & 1 != 0 {
+            if cloud_at(cell, pictures) {
                 let far = (CLOUD_FAR - level * t) / (CLOUD_FAR - CLOUD_NEAR);
                 return Some(((CLOUD_COVER * far.clamp(0.0, 1.0)) as f32, shade));
             }
@@ -629,6 +623,33 @@ impl SeenSky {
             cell[k] += step[k];
             next[k] += delta[k];
             shade = [CLOUD_SIDE_X, CLOUD_SIDE_Z][k];
+        }
+    }
+
+    /// Whether clouds are shown and have their picture.
+    fn has_clouds(&self, pictures: &[u32]) -> bool {
+        self.cloud[3] != 0.0 && pictures.get(4).is_some_and(|&first| first != 0)
+    }
+
+    /// The share of the sun's or the moon's light that gets past the clouds to `point` (block
+    /// coordinates) from the unit vector `dir`: a cloud stands before it when the ray crosses
+    /// one at the height of their under or their top side. `cloud_shadow` in `light.wgsl`.
+    pub(crate) fn cloud_shadow(&self, point: [f64; 3], dir: [f64; 3], pictures: &[u32]) -> f32 {
+        if !self.has_clouds(pictures) || dir[1] <= 0.0 {
+            return 1.0;
+        }
+        let crosses = |height: f64| {
+            if point[1] >= height {
+                return false;
+            }
+            let t = (height - point[1]) / dir[1];
+            let cell = [0, 2].map(|a| ((point[a] + dir[a] * t) / CLOUD_CELL).floor() as i64);
+            cloud_at(cell, pictures)
+        };
+        if crosses(CLOUD_BASE) || crosses(CLOUD_TOP) {
+            (1.0 - CLOUD_COVER) as f32
+        } else {
+            1.0
         }
     }
 
@@ -724,6 +745,17 @@ impl SeenSky {
     }
 }
 
+/// Whether the cell of column `x` and row `z` of the clouds, whose picture repeats, is a cloud;
+/// `pictures` must have the clouds.
+fn cloud_at([x, z]: [i64; 2], pictures: &[u32]) -> bool {
+    let head = |k: usize| pictures.get(k).copied().unwrap_or(0) as usize;
+    let (first, side) = (head(4), head(5));
+    let [x, z] = [x, z].map(|c| c.rem_euclid(side as i64) as usize);
+    let at = z * side + x;
+    let word = pictures.get(first + at / 32).copied().unwrap_or(0);
+    word >> (at % 32) & 1 != 0
+}
+
 /// The block of words of the sky's pictures, as the tracer and the shaders read it: a header of
 /// where each picture begins and its side (both 0: not there), then the texels, one word each
 /// (red, green, blue from the low byte). The clouds (words 4 and 5) have one bit per texel, set
@@ -785,6 +817,52 @@ pub fn sun_at_angles(azimuth: f64, altitude: f64) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cloud_cell_shades_the_line_to_the_sun() {
+        // One cloud in a picture of 16 cells a side: column 3, row 5.
+        let mut rgba = vec![0; 16 * 16 * 4];
+        rgba[(5 * 16 + 3) * 4 + 3] = 255;
+        let pictures = sky_pictures(None, None, Some((16, &rgba)));
+        let sky = SeenSky::new([0.0, 1.0, 0.0]).with_clouds(true);
+        // Half way up towards +x: a point moves as far in x as it climbs.
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let lit =
+            |x: f64, y: f64, z: f64| sky.cloud_shadow([x, y, z], [half, half, 0.0], &pictures);
+        let shade = (1.0 - CLOUD_COVER) as f32;
+        // The cell of x -208 to -192 and z -176 to -160 is the same as that one of the picture.
+        // From y 1 it is met at the under side 191 blocks on in x, at the top side 195 on.
+        for (x, want) in [
+            (-403.1, 1.0),
+            (-402.9, shade),
+            (-383.1, shade),
+            (-382.9, 1.0),
+        ] {
+            assert_eq!(lit(x, 1.0, -170.0), want, "x {x}");
+        }
+        for (z, want) in [
+            (-176.1, 1.0),
+            (-175.9, shade),
+            (-160.1, shade),
+            (-159.9, 1.0),
+        ] {
+            assert_eq!(lit(-390.0, 1.0, z), want, "z {z}");
+        }
+        // Between the two heights only the top side counts, and above it nothing.
+        assert_eq!(lit(-210.1, 194.0, -170.0), 1.0);
+        assert_eq!(lit(-209.9, 194.0, -170.0), shade);
+        assert_eq!(lit(-200.0, 196.0, -170.0), 1.0);
+        // No clouds shown, and no light from below.
+        let off = sky.with_clouds(false);
+        assert_eq!(
+            off.cloud_shadow([-390.0, 1.0, -170.0], [half, half, 0.0], &pictures),
+            1.0
+        );
+        assert_eq!(
+            sky.cloud_shadow([-200.0, 200.0, -170.0], [0.0, -1.0, 0.0], &pictures),
+            1.0
+        );
+    }
 
     #[test]
     fn the_end_shows_its_pattern_at_its_mean_and_the_glow_at_its_place() {

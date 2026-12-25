@@ -624,6 +624,61 @@ fn the_gpu_fogs_the_nether_from_the_box_as_the_cpu_does() {
 }
 
 #[test]
+fn the_gpu_has_the_cpus_cloud_shadows() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    // Every other cell of 4 along x and z is a cloud.
+    let rgba: Vec<u8> = (0..8 * 8)
+        .flat_map(|i| {
+            [
+                255,
+                255,
+                255,
+                if (i % 8 + i / 8) % 2 == 0 { 255 } else { 0 },
+            ]
+        })
+        .collect();
+    let pictures = trace::sky_pictures(None, None, Some((8, &rgba)));
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default())
+        .with_column_tints(column_tints())
+        .with_sky_pictures(pictures);
+    let on_gpu = gpu::GpuScene::new(&device, &tracer.pack().unwrap()).unwrap();
+    let settings = Settings {
+        samples: 256,
+        seed: 3,
+        threads: None,
+    };
+    // Straight down, so that no cloud is in view, and narrow, so that the floor fills the picture.
+    let mut cam = camera([8.0, 40.0, 8.0], 0.0, 90.0, None);
+    cam.fov = 15.0;
+    let path = PathSettings {
+        // Low enough in the east that a border of two cloud cells crosses the box.
+        sun: trace::sun_at_angles(90.0, 61.4),
+        clouds: true,
+        ..PathSettings::default()
+    };
+    let clear = PathSettings {
+        clouds: false,
+        ..path
+    };
+    let cpu = trace::render_path(&tracer, &cam, &settings, &path).unwrap();
+    let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+    let out = gpu::render_path(&on_gpu, &params, &settings, &path).unwrap();
+    let (c, g) = (mean(&cpu.linear, 1), mean(&out.sums, 256));
+    for k in 0..3 {
+        assert!((g[k] / c[k] - 1.0).abs() < 0.01, "{g:?} {c:?}");
+    }
+    let open = trace::render_path(&tracer, &cam, &settings, &clear).unwrap();
+    assert!(c[1] < 0.95 * mean(&open.linear, 1)[1], "no shadow: {c:?}");
+    let quick = gpu::render_quick(&on_gpu, &params, &path).unwrap();
+    assert_ne!(quick, gpu::render_quick(&on_gpu, &params, &clear).unwrap());
+}
+
+#[test]
 fn the_gpu_sees_the_cpus_sky_in_the_end() {
     let _guard = gpu::test_lock();
     let Some(device) = open_gpu() else {

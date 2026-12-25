@@ -382,7 +382,13 @@ fn radiance(
             });
             let cos_l = dot(shade, l);
             let lit = if cos_l > 0.0 {
-                tracer.transmittance(point, l, skip_here)
+                // No shadows of clouds in parallel views.
+                let past_clouds = if light.parallel {
+                    1.0
+                } else {
+                    light.seen.cloud_shadow(point, l, tracer.sky_pictures())
+                };
+                tracer.transmittance(point, l, skip_here) * past_clouds
             } else {
                 0.0
             };

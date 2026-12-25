@@ -235,6 +235,41 @@ const CLOUD_FAR: f32 = 890.0;
 // More cells than a ray can cross within `CLOUD_FAR`.
 const CLOUD_STEPS: u32 = 128u;
 
+// `cloud_at` of sky.rs: whether the cell of column `cell.x` and row `cell.y` of the clouds' picture,
+// which repeats, is a cloud; its bits begin at the word `first` and it is `side` cells wide.
+fn cloud_at(cell: vec2<i32>, first: u32, side: i32) -> bool {
+    let at = (cell % side + side) % side;
+    let bit = u32(at.y * side + at.x);
+    let word = words[first + bit / 32u];
+    return ((word >> (bit % 32u)) & 1u) != 0u;
+}
+
+// `SeenSky::cloud_shadow`: the share of the sun's or the moon's light that gets past the clouds to
+// `point` from the unit vector `dir`. Only a perspective camera below the clouds sees it.
+fn cloud_shadow(point: vec3<f32>, dir: vec3<f32>) -> f32 {
+    let base = f32(CLOUD_BASE - light.box_min.y);
+    let top = base + f32(CLOUD_TOP - CLOUD_BASE);
+    if light.seen.cloud.w == 0.0 || light.sky_at == 0u || cam.ortho != 0u || cam.eye.y >= base || dir.y <= 0.0 || point.y >= top {
+        return 1.0;
+    }
+    let first = words[light.sky_at + 4u];
+    if first == 0u {
+        return 1.0;
+    }
+    let side = i32(words[light.sky_at + 5u]);
+    let cells = light.box_min.xz >> vec2<u32>(4u);
+    let o = point.xz + vec2<f32>(light.box_min.xz & vec2<i32>(15));
+    let level = dir.xz / dir.y;
+    // Where the ray crosses the under side and the top side.
+    let under = cells + vec2<i32>(floor((o + level * (base - point.y)) / CLOUD_CELL));
+    let over = cells + vec2<i32>(floor((o + level * (top - point.y)) / CLOUD_CELL));
+    let met = point.y < base && cloud_at(under, light.sky_at + first, side);
+    if met || cloud_at(over, light.sky_at + first, side) {
+        return 1.0 - CLOUD_COVER;
+    }
+    return 1.0;
+}
+
 // `SeenSky::cloud`: how much of the sky the first cloud met from `origin` along `dir` covers, and
 // the factor on the clouds' colour of the side it is met on; 0 and 0 without one.
 fn sky_cloud(origin: vec3<f32>, dir: vec3<f32>) -> vec2<f32> {
@@ -277,11 +312,7 @@ fn sky_cloud(origin: vec3<f32>, dir: vec3<f32>) -> vec2<f32> {
     var shade = CLOUD_UNDER;
     // Ends: at the fixed `CLOUD_STEPS`.
     for (var n = 0u; n < CLOUD_STEPS; n++) {
-        // Column x, row z, repeated.
-        let at = ((cell + cells) % side + side) % side;
-        let bit = u32(at.y * side + at.x);
-        let word = words[light.sky_at + first + bit / 32u];
-        if ((word >> (bit % 32u)) & 1u) != 0u {
+        if cloud_at(cell + cells, light.sky_at + first, side) {
             let far = clamp((CLOUD_FAR - level * t) / (CLOUD_FAR - CLOUD_NEAR), 0.0, 1.0);
             return vec2<f32>(CLOUD_COVER * far, shade);
         }
