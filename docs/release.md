@@ -21,14 +21,20 @@ Agreed with the user on 2026-12-24 and 2026-12-25. Version 1.0.0 was built by ha
 
 ## Automated (from 1.0.1 on)
 
-To be built as the first task of 1.0.1 (decision 300). The user pushes a tag, and the Action does the rest up to a draft:
+`.github/workflows/release.yml` with `.github/release.py` and the template `.github/release-notes.md` (decisions 300, 304). The user pushes a tag, and the Action does the rest up to a draft:
 
-1. Only for tags `v*`, on a Windows runner: check that the tag fits the version in `Cargo.toml`.
-2. Formatting, clippy, licences and the tests that need neither the game's packs, nor the test worlds, nor a graphics card. **The full test stays on the user's computer, before the tag:** those three things are not there, and the worlds and the game's files must never be uploaded.
+1. Only for tags `v*`: check that the tag fits the version in `Cargo.toml`. Allowed are `v1.0.1` and, for a trial, `v1.0.1-try1`.
+2. The checks of every push (`checks.yml`): formatting, clippy, licences and the tests that need neither the game's packs, nor the test worlds, nor a graphics card. **The full test stays on the user's computer, before the tag:** those three things are not there, and the worlds and the game's files must never be uploaded.
 3. The same `xtask` command, which needs no other tool; the address comes from the Action's own variables.
 4. Send the three files to VirusTotal through its public interface (4 requests a minute, 500 a day; files up to 32 MB, ours are 10 to 25 MB) and wait for the results.
-5. Make the update signature of the `.msi`: a line of text over the version and the file's SHA-256, so that an older installer cannot be passed off as a newer one. It stands in the text of the release where readers do not see it, not in a file of its own: that would count as a download.
+5. (Comes with U3.) Make the update signature of the `.msi`: a line of text over the version and the file's SHA-256, so that an older installer cannot be passed off as a newer one. It stands in the text of the release where readers do not see it, not in a file of its own: that would count as a download.
 6. Make a release with the three files, their checksums, the results of the scan and the signature, **as a draft**.
+
+**The tag's message is the text of the draft** above `## Download`. git takes lines that begin with `#` out of it unless told not to, and the headings with them, so: `git tag -a v1.0.1 --cleanup=verbatim -F <file>`. The main session writes the file and makes the tag, the user reads it before pushing.
+
+**A trial** takes the same way and publishes nothing: its draft is marked as a pre-release, and the look for updates passes over the form of its tag. The tag and the log are public all the same. Its installer is opened and cancelled, not installed: Windows takes two builds of one version for the same product and would refuse the real one. Afterwards the user deletes the draft and the tag.
+
+**When it stops:** the red step says why. After a wrong key or a draft that exists already, "Re-run failed jobs" goes on with the same files; they are kept for one day, the debug files for 90.
 
 Then the user reads the results, tries the installer, edits the notes and publishes. When a scanner raises an alarm, the draft waits and the file is reported first, as for 1.0.0. Published means that everyone who starts the program sees "New version"; a draft is not seen by the look for updates.
 
