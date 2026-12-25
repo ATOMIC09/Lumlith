@@ -63,6 +63,19 @@ impl Shared {
     }
 }
 
+/// Held by the download's thread: if that is gone without an end, the download has failed.
+/// The stall alone would miss it while the bytes are checked and stored.
+struct Unended(Arc<Shared>);
+
+impl Drop for Unended {
+    fn drop(&mut self) {
+        let mut state = self.0.state();
+        if matches!(state.end, End::Going | End::Finishing) && !self.0.cancelled() {
+            state.end = End::Failed(Failure::NotFinished);
+        }
+    }
+}
+
 /// A download under way, or how it ended. Dropping it cancels it.
 pub struct Download {
     shared: Arc<Shared>,
@@ -103,6 +116,7 @@ impl Download {
         let shared = Arc::clone(&download.shared);
         // Left to itself: a silent server must not hold up anything.
         std::thread::spawn(move || {
+            let _unended = Unended(Arc::clone(&shared));
             let end = run(&job, &shared, &wake);
             let mut state = shared.state();
             // A stall that was already said stands.
@@ -238,4 +252,30 @@ fn fetch(job: &Job, shared: &Shared, wake: &impl Fn()) -> Option<Vec<u8>> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thread_gone_while_finishing_did_not_finish() {
+        let download = Download::new(End::Finishing);
+        let shared = Arc::clone(&download.shared);
+        let thread = std::thread::spawn(move || {
+            let _unended = Unended(shared);
+            panic!("the thread breaks off, as the test wants");
+        });
+        assert!(thread.join().is_err());
+        let stage = download.stage(Instant::now(), Duration::from_secs(3600));
+        assert_eq!(stage, Stage::Failed(Failure::NotFinished));
+    }
+
+    #[test]
+    fn a_thread_that_ended_keeps_its_end() {
+        let download = Download::new(End::Ready);
+        drop(Unended(Arc::clone(&download.shared)));
+        let stage = download.stage(Instant::now(), Duration::from_secs(3600));
+        assert_eq!(stage, Stage::Ready);
+    }
 }

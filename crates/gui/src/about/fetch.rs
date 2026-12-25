@@ -2,7 +2,7 @@
 //! kept until the program ends.
 
 use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui;
 
@@ -93,10 +93,11 @@ impl Notes {
                 Ok(Some(blocks)) => {
                     self.fetched.insert(version, Fetch::Read(blocks));
                 }
-                Ok(None) => {
+                // Also a thread that broke off, which will never answer.
+                Ok(None) | Err(TryRecvError::Disconnected) => {
                     self.fetched.insert(version, Fetch::Failed);
                 }
-                Err(_) => {}
+                Err(TryRecvError::Empty) => {}
             }
         }
         match &self.given {
@@ -124,6 +125,18 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         notes.of(version) != Changes::Failed
+    }
+
+    #[test]
+    fn a_fetch_that_breaks_off_has_failed() {
+        let (send, reply) = channel();
+        let mut notes = Notes::default();
+        let version = [1, 0, 2];
+        notes.fetched.insert(version, Fetch::Coming(reply));
+        assert_eq!(notes.of(version), Changes::Loading);
+        drop(send);
+        assert_eq!(notes.of(version), Changes::Failed);
+        assert!(!notes.coming());
     }
 
     #[test]

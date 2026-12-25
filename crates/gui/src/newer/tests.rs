@@ -208,3 +208,17 @@ fn it_asks_only_at_a_start_by_a_person_who_has_not_said_no() {
         }
     }
 }
+
+#[test]
+fn a_question_that_breaks_off_is_no_longer_waited_for() {
+    let (send, reply) = channel();
+    let mut newer = Newer {
+        reply: Some(reply),
+        latest: None,
+    };
+    assert_eq!(newer.state(), State::Unknown);
+    assert!(newer.reply.is_some());
+    drop(send);
+    assert_eq!(newer.state(), State::Unknown);
+    assert!(newer.reply.is_none());
+}

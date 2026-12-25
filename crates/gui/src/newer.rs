@@ -1,7 +1,7 @@
 //! Whether there is a newer release. The window asks once at each start, on a thread of its
 //! own, and nothing waits for the answer. Whatever goes wrong is as if nothing had been asked.
 
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 use eframe::egui;
@@ -168,9 +168,14 @@ impl Newer {
 
     /// What is known now.
     pub fn state(&mut self) -> State {
-        if let Some(latest) = self.reply.as_ref().and_then(|r| r.try_recv().ok()) {
-            self.latest = latest;
-            self.reply = None;
+        match self.reply.as_ref().map(Receiver::try_recv) {
+            Some(Ok(latest)) => {
+                self.latest = latest;
+                self.reply = None;
+            }
+            // The thread broke off and will never answer.
+            Some(Err(TryRecvError::Disconnected)) => self.reply = None,
+            Some(Err(TryRecvError::Empty)) | None => {}
         }
         match self.latest.as_ref().map(|r| r.version) {
             None => State::Unknown,
