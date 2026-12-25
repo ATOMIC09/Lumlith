@@ -144,8 +144,8 @@ The user wants more than one milestone done in one night, in two usage windows o
 - Next, in this order:
   1. Done: the trial `v1.0.1-try2` ran on GitHub, all green, 21 minutes (tests 7.5, build 9, scan 11, signature and draft 1).
   2. Done: `check-update` with the built-in key takes the installer and the text of the draft; it refuses one changed byte, another version and a text without the line. So the job `sign` is proven. The scan raised no alarm (0 of 63, 69 and 67). The draft's window starts; its checksums fit. The key stands nowhere in the log.
-  3. The user starts the window from the draft (2 minutes), then deletes draft and tag.
-  4. U6: the user reads the notes, the real tag `v1.0.1` on the same code, scan, a report to Microsoft if the window raises the known false alarm, `check-update` once more, publish, then the readme's download lines.
+  3. Done: the user started the window of the draft and opened a world; "What's new" says that the changes could not be loaded, as it must before 1.0.1 is published. Draft and tag of the trial go: the user deletes them.
+  4. U6: the user has read the notes and takes them. The real tag `v1.0.1` is made here, on the commit of this line, the code of the trial; the user pushes `git push origin main v1.0.1`. Then: read the run and the scan (a report to Microsoft if the window raises the known false alarm), `check-update` with 1.0.1, the user publishes, then the readme's download lines.
   5. After that: the application for the signing of the programs (302), and tidying up the old worktrees with the user's yes.
 - A trial installer is only opened and cancelled: Windows takes two builds of one version for the same product and would refuse the real 1.0.1.
 
