@@ -225,13 +225,34 @@ def warning(result):
     return "\n".join(lines)
 
 
-def scan_line(result):
+def only_known_guess(results):
+    """Whether all alarms of a whole scan are Microsoft's guesses, none of them about an installer."""
+    alarmed = [(result, alarm) for result in results for alarm in result["alarms"]]
+    # A file without an answer may yet bring anything.
+    return (
+        all(result["state"] == DONE for result in results)
+        and bool(alarmed)
+        and all(
+            alarm["scanner"] == "Microsoft" and alarm["result"].endswith("!ml") and not result["name"].endswith(".msi")
+            for result, alarm in alarmed
+        )
+    )
+
+
+def scan_line(result, guess):
+    """The line of one file in the release text; `guess` is what `only_known_guess` says of the scan."""
     if result["state"] != DONE:
         words = "no answer from VirusTotal in time"
     else:
         count = len(result["alarms"])
         verb = "raises" if count == 1 else "raise"
         words = f"{count} of {result['answered']} scanners {verb} an alarm"
+        if count:
+            named = "; ".join(f"{clean(a['scanner'])}, `{clean(a['result'])}`" for a in result["alarms"])
+            words += f": {named}."
+            if guess:
+                words += (" The ending `!ml` means a guess by machine learning, not a match with a known virus,"
+                          " so it may be a false positive.")
     return f"- [{result['name']}]({page_of(result)}): {words}"
 
 
@@ -342,6 +363,7 @@ def notes(folder, scanned, message_file, line_file, out):
         if hashes[name] != expected[name]:
             raise Failure(f"{name} is not the file that was scanned.")
 
+    guess = only_known_guess(results)
     template = (HERE / "release-notes.md").read_text(encoding="utf-8")
     try:
         body = string.Template(template).substitute(
@@ -349,18 +371,24 @@ def notes(folder, scanned, message_file, line_file, out):
             tag=tag,
             address=address,
             checksums="\n".join(f"{r['sha256']}  {r['name']}" for r in results),
-            scan="\n".join(scan_line(r) for r in results),
+            scan="\n".join(scan_line(r, guess) for r in results),
         )
     except (KeyError, ValueError) as error:
         raise Failure(f"A place in release-notes.md was not filled: {error}.")
 
     message = Path(message_file).read_text(encoding="utf-8").replace("\r\n", "\n").strip("\n")
     parts = ["**Trial build, not for publishing.**"] if trial is not None else []
-    parts += [warning(r) for r in results if r["state"] != DONE or r["alarms"]]
+    if not guess:
+        parts += [warning(r) for r in results if r["state"] != DONE or r["alarms"]]
     parts.append(message if message.strip() else "The tag has no message: write the changes here.")
     parts.append(body.rstrip("\n"))
     parts.append(Path(line_file).read_text(encoding="utf-8").strip())
     Path(out).write_text("\n\n".join(parts) + "\n", encoding="utf-8", newline="\n")
+    if guess:
+        # The text has no box then, so the log of the run has to ask for the check.
+        names = ", ".join(r["name"] for r in results if r["alarms"])
+        print(f"::warning::Only Microsoft guesses (!ml) about {names}. Check the files with Defender before publishing.",
+              file=sys.stderr)
 
 
 def tag_command(tag):
