@@ -131,7 +131,11 @@ The user wants more than one milestone done in one night, in two usage windows o
 - U1b is done and tried on GitHub (decisions 304, 305, `release.md`): the tag `v1.0.1-try1` made a draft with the three files in about 12 minutes (checks 10, build 5.5 beside them, scan 2), `v9.9.9` was refused at the first step. Text, checksums and debug files of the draft are right, "latest" is still 1.0.0, the key is there for tags `v*` only.
 - **The scan of the trial: installer 0 of 61, command line 0 of 70, window 1 of 68, Microsoft with `Trojan:Win32/Wacatac.B!ml`, a guess by machine learning as with 1.0.0.** Count on it for the real 1.0.1: the draft then waits until Microsoft has cleared the file (text in `out/release/microsoft-report.txt`).
 - U1 is finished: the user tried the files of the draft and deleted it with both trial tags.
-- U2 is done: the drawing is approved (decision 306, `design.md`). Next is U3, the update signature: show its design first.
+- U2 is done: the drawing is approved (decision 306, `design.md`).
+- **The user lets the main session go on to the end of 1.0.1 without asking before each task (308);** pushing, keys and publishing are theirs.
+- U3 is done, not pushed (307): crate `crates/update`, `release.py sign`, the job `sign`, `xtask check-update`. Not proven: the job on GitHub (its `openssl` is 3.0, here 3.2).
+- **The key is still missing:** the user makes it (steps were given) and sends the public half, which goes into `crates/update/update-key.pem`; the private one is the secret `UPDATE_KEY` of the environment `release`. Until then a version tag stops at `sign`, and the program takes no update.
+- Next: U4 (self-update), then U5 ("What's new"), then one trial tag for U3 to U5 together, `v1.0.1-try2`.
 - A trial installer is only opened and cancelled: Windows takes two builds of one version for the same product and would refuse the real 1.0.1.
 
 - What and why: decisions 299 to 303. Tasks U1 to U6 with their acceptance: the end of [plan.md](plan.md). The process: [release.md](release.md). Older ones that matter: 274, 277, 279, 282, 286, 288, 291, 295, 298.
@@ -514,3 +518,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | U1a checks on GitHub | `8585ea2`, `868c5e3`, `15e00e3` | the workflow's Windows steps pass in a fresh clone: 1,260 tests, 1,099 really ran, 161 skipped, none failed |
 | U1b release run | `cb0b480`, `540700f` | against stand-ins: right and wrong tags, clean, alarm, no answer, wrong key, redirect, changed file; 16 s between requests; a run on GitHub is still to come |
 | U2 drawing of the update | `design-18-update.png`, `design-19-update-other.png` | approved by the user (306) |
+| U3 update signature | `7de9646`, `d7974d7`, `ea368a9` | the real trial installer signed with a throwaway key passes; one changed byte, other version, unknown key, no or two lines refused |
