@@ -136,7 +136,9 @@ All of this is about the first 1.0.1, which is replaced now.
 3. Done: the user deleted the release 1.0.1 and its tag on GitHub (looked at with `gh`); its text is saved in `out/release/1.0.1-first/release-text.md`. 1.0.0 is "Latest" until the new 1.0.1 is published, which has to be done as the latest, or the readme's links do not find it.
 4. Done: the new tag `v1.0.1` is on `2aa67cb`, the user pushed it with `main`; the release run is green, all seven jobs, 13 minutes.
 5. The draft is checked: scan 0 of 63, 69 and 70; `check-update` takes installer and text and refuses one changed byte; checksums right; Defender here finds nothing in the files marked as downloaded; the window starts on a hidden desktop and says "Version 1.0.1". Files in `out/release/1.0.1-draft`. **Still to do, by the user:** uninstall the first 1.0.1 (Windows refuses the new one over it), install the one of the draft, start it, publish it as the latest release.
-6. After publishing: the three links of the readme and "What's new" work; then V2, the drawing for 1.0.2.
+6. After publishing: the three links of the readme and "What's new" work.
+7. Then, agreed with the user: the coder changes `checks.yml` after decision 319 (not before 1.0.1 is published). Design: a job on Ubuntu without `if` and without a checkout; on `refs/heads/main` it asks `git ls-remote --tags` for `refs/tags/v*` and compares the pushed commit with each line (the lines with `^{}` hold the commit of an annotated tag); its output is `true` or `false`, and `false` on any other ref or when the question fails. The two other jobs need it and run unless it says `true`. No job may be skipped inside the release run, or the jobs after `checks` in `release.yml` could be skipped too. `release.md` gets a sentence. Proven by the next push of code to `main` (tests run) and by the tag of 1.0.2 (tests run once).
+8. Then V2, the drawing for 1.0.2.
 
 **What a session for 1.0.2 has to know:**
 - First commit: the version in `Cargo.toml` (`release.md`, "Version and tag"), so that no build of new code calls itself 1.0.1. The coder does it.
