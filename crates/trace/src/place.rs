@@ -20,7 +20,7 @@ pub const END_LIGHT: [[f32; 3]; 3] = [
 ];
 
 /// The End's sky and fog, sRGB.
-const END_SKY: [u8; 3] = [0x0B, 0x08, 0x0C];
+pub(crate) const END_SKY: [u8; 3] = [0x0B, 0x08, 0x0C];
 
 /// The dimension a scene is lit as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -34,7 +34,10 @@ pub enum Place {
         fog: [u8; 3],
     },
     /// The End.
-    End,
+    End {
+        /// Whether camera and mirrored rays see the purple glow.
+        glow: bool,
+    },
 }
 
 impl Place {
@@ -49,7 +52,7 @@ impl Place {
         match self {
             Place::Overworld => None,
             Place::Nether { fog } => Some(fog.map(to_linear)),
-            Place::End => Some(END_SKY.map(to_linear)),
+            Place::End { .. } => Some(END_SKY.map(to_linear)),
         }
     }
 
@@ -58,7 +61,7 @@ impl Place {
         match self {
             Place::Overworld => None,
             Place::Nether { .. } => Some(NETHER_LIGHT),
-            Place::End => Some(END_LIGHT),
+            Place::End { .. } => Some(END_LIGHT),
         }
     }
 
@@ -78,7 +81,7 @@ impl Place {
     pub fn sky_light(self, sun: [f64; 3]) -> SkyLight {
         match self {
             Place::Overworld => sky_light(sun),
-            Place::Nether { .. } | Place::End => SkyLight {
+            Place::Nether { .. } | Place::End { .. } => SkyLight {
                 towards: sun,
                 colour: [0.0; 3],
                 lamp: Lamp::None,
@@ -94,7 +97,10 @@ mod tests {
 
     #[test]
     fn the_even_light_follows_the_way_a_face_looks() {
-        for (place, faces) in [(Place::NETHER, NETHER_LIGHT), (Place::End, END_LIGHT)] {
+        for (place, faces) in [
+            (Place::NETHER, NETHER_LIGHT),
+            (Place::End { glow: true }, END_LIGHT),
+        ] {
             let [up, side, down] = faces;
             let of = |n| place.even_light(n).unwrap();
             assert_eq!(of([0.0, 1.0, 0.0]), up);
@@ -119,7 +125,7 @@ mod tests {
     fn only_the_overworld_has_a_sun_or_moon() {
         let sun = [0.0, 1.0, 0.0];
         assert_eq!(Place::Overworld.sky_light(sun), sky_light(sun));
-        for place in [Place::NETHER, Place::End] {
+        for place in [Place::NETHER, Place::End { glow: true }] {
             let light = place.sky_light(sun);
             assert_eq!(light.lamp, Lamp::None);
             assert_eq!((light.colour, light.sky), ([0.0; 3], [0.0; 3]));

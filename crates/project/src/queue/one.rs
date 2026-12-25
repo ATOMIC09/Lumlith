@@ -59,7 +59,7 @@ pub(super) fn render(
     let job = RenderJob {
         camera: scene.camera(),
         settings: scene.settings(None),
-        mode: scene.mode(),
+        mode: loaded.mode(scene),
         device: Device::Open(gpu.clone()),
         aimed: scene.render.aimed_rays,
         clean: order.remove_noise,

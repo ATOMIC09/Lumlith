@@ -592,7 +592,13 @@ impl SceneFile {
             tone: self.render.tone,
             fog: self.render.fog,
             clouds: self.render.clouds,
-            place: place_of(self.dimension),
+            place: match place_of(self.dimension) {
+                // The switch of the clouds is that of the purple glow in the End.
+                Place::End { .. } => Place::End {
+                    glow: self.render.clouds,
+                },
+                place => place,
+            },
         }
     }
 
@@ -619,7 +625,7 @@ pub fn place_of(dimension: Dimension) -> Place {
     match dimension {
         Dimension::Overworld => Place::Overworld,
         Dimension::Nether => Place::NETHER,
-        Dimension::End => Place::End,
+        Dimension::End => Place::End { glow: false },
     }
 }
 
@@ -773,11 +779,16 @@ mod tests {
         for (dimension, place) in [
             (Dimension::Overworld, Place::Overworld),
             (Dimension::Nether, Place::NETHER),
-            (Dimension::End, Place::End),
+            (Dimension::End, Place::End { glow: true }),
         ] {
-            let scene = SceneFile::for_box(String::new(), dimension, bounds);
+            let mut scene = SceneFile::for_box(String::new(), dimension, bounds);
+            scene.render.clouds = true;
             assert_eq!(scene.path_settings().place, place);
         }
+        // Without the clouds' switch the End has no glow.
+        let mut end = SceneFile::for_box(String::new(), Dimension::End, bounds);
+        end.render.clouds = false;
+        assert_eq!(end.path_settings().place, Place::End { glow: false });
     }
 
     fn sample() -> SceneFile {

@@ -19,7 +19,7 @@ mod sky;
 mod walk;
 
 pub use camera::Camera;
-pub use colour::{SHOULDER_START, Tone, shoulder};
+pub use colour::{SHOULDER_START, Tone, shoulder, to_linear, to_srgb};
 pub use emitter::{EMITTER_C, day_factor};
 pub use icon::{Icon, IconLevel, IconTerm, SplitIcon, Vary, make_icon, make_split_icons};
 pub use pack::{

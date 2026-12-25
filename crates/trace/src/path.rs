@@ -7,7 +7,7 @@ use crate::colour::{Tone, srgb_encode, tone_map};
 use crate::emitter::day_factor;
 use crate::render::{Image, Pixel, Render, RenderStats, draw_with, fnv1a, in_pool, jitter, mix};
 use crate::sky::{
-    CLOUD_BASE, Lamp, SUN_IRRADIANCE, SUN_RADIUS_DEGREES, SeenSky, sky_k, sky_luminance,
+    CLOUD_BASE, Lamp, SUN_IRRADIANCE, SUN_RADIUS_DEGREES, SeenSky, end_sky, sky_k, sky_luminance,
     sky_radiance,
 };
 use crate::walk::MAX_PARTIAL;
@@ -293,7 +293,11 @@ fn radiance(
                 if bounce == 0 || specular {
                     // The sky as seen; a mirrored ray sees the same as a camera ray. Parallel
                     // rays see the plain sky and the sun's disc, white (the output clamps it).
-                    let seen = if let Some(plain) = light.place.plain_sky() {
+                    let seen = if let Place::End { glow } = light.place
+                        && !light.parallel
+                    {
+                        end_sky(dir.map(|c| c as f32), glow, tracer.sky_pictures())
+                    } else if let Some(plain) = light.place.plain_sky() {
                         plain
                     } else if !light.parallel {
                         light

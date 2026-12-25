@@ -133,7 +133,7 @@ fn the_gpu_has_the_cpu_mean_in_the_nether_and_the_end() {
         camera([-5.0, 9.0, -5.0], -45.0, 35.0, None),
         camera([-5.0, 9.0, -5.0], -45.0, 35.0, Some(23.7)),
     ];
-    for place in [Place::NETHER, Place::End] {
+    for place in [Place::NETHER, Place::End { glow: true }] {
         let path = PathSettings {
             place,
             ..PathSettings::default()
@@ -178,7 +178,7 @@ fn open_ground_has_the_even_light_in_path_and_quick_light() {
         seed: 3,
         threads: None,
     };
-    for place in [Place::NETHER, Place::End] {
+    for place in [Place::NETHER, Place::End { glow: true }] {
         let path = PathSettings {
             place,
             tone: trace::Tone::None,
@@ -578,4 +578,57 @@ fn a_session_resets_and_refuses_wrong_calls() {
     assert_same(&a, &b);
     assert!(a.sums.iter().any(|v| *v > 0.0));
     assert_eq!(a.batches, 6);
+}
+
+#[test]
+fn the_gpu_sees_the_cpus_sky_in_the_end() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    // Made-up pictures with a different value in every texel.
+    let ramp: Vec<u8> = (0..64u32 * 64)
+        .flat_map(|i| [(i % 64 * 4) as u8, (i / 64 * 4) as u8, (i % 251) as u8, 255])
+        .collect();
+    let pictures = trace::sky_pictures(Some((64, &ramp)), Some((64, &ramp)), None);
+    let tracer =
+        Tracer::new(&scene, &registry, &atlas, &TintColours::default()).with_sky_pictures(pictures);
+    let on_gpu = gpu::GpuScene::new(&device, &tracer.pack().unwrap()).unwrap();
+    let settings = Settings {
+        samples: 1,
+        seed: 3,
+        threads: None,
+    };
+    // Up into the sky towards the glow, with nothing of the box in view.
+    let cam = camera([8.0, 40.0, 8.0], 155.0, -30.0, None);
+    for glow in [false, true] {
+        let path = PathSettings {
+            place: Place::End { glow },
+            ..PathSettings::default()
+        };
+        let cpu = trace::render_path(&tracer, &cam, &settings, &path).unwrap();
+        let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+        let out = gpu::render_path(&on_gpu, &params, &settings, &path).unwrap();
+        // A ray that meets the border of two texels may round to either.
+        let other = cpu
+            .linear
+            .iter()
+            .zip(&out.sums)
+            .filter(|(c, g)| (*c - *g).abs() > 1e-4)
+            .count();
+        assert!(
+            other * 200 < out.sums.len(),
+            "glow {glow}: {other} of {}",
+            out.sums.len()
+        );
+        let quick = gpu::render_quick(&on_gpu, &params, &path).unwrap();
+        let other = quick
+            .iter()
+            .zip(&cpu.image.rgb)
+            .filter(|(q, c)| q.abs_diff(**c) > 1)
+            .count();
+        assert!(other * 50 < quick.len(), "glow {glow}: quick {other}");
+    }
 }

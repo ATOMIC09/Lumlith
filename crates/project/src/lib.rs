@@ -29,6 +29,7 @@ mod map_job;
 mod map_models;
 mod map_png;
 mod map_tiles;
+mod nether_fog;
 mod own_data;
 mod picture;
 mod places;

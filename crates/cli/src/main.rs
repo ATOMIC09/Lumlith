@@ -180,8 +180,8 @@ usage: lumlith worlds [--worlds-dir <dir>]
   --adapter <text>      gpu-info, gpu-test, render --gpu, map --gpu: the GPU whose name contains the text (default: the best real GPU)
                         gpu-test: runs a compute shader, compares its image with the CPU's, writes a PNG
                         (default size 512x256, default out/gpu-test.png) and prints both checksums
-  --no-clouds           render: no clouds in the sky; also without it there are none in the Nether and the End,
-                        with the camera above height 192 or with parallel rays
+  --no-clouds           render: no clouds in the sky, in the End no purple glow; also without it there are no
+                        clouds in the Nether, with the camera above height 192 or with parallel rays
   --no-aim              render, --mode path: no aimed emitter rays (on the CPU and the GPU); a bounce ray that meets
                         an emitter receives its light with weight 1
   --clean               render, --mode path --gpu: take the noise out of the PNG and print the filter's
@@ -1623,7 +1623,6 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
         return quick_command(&view, opts);
     }
     let settings = view.settings(opts.threads);
-    let path = view.path_settings();
     let path_mode = view.render.mode == SceneMode::Path;
     let aimed = view.render.aimed_rays;
     let bits = view.image.bits;
@@ -1741,7 +1740,7 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
     let job = RenderJob {
         camera,
         settings,
-        mode: view.mode(),
+        mode: loaded.mode(&view),
         device: if opts.gpu {
             Device::Gpu {
                 adapter: opts.adapter.clone(),
@@ -1813,7 +1812,7 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
             tracer.set_aimed_rays(false);
         }
         text.push_str(&if path_mode {
-            compare::path_text(&tracer, &job, &path, &result)?
+            compare::path_text(&tracer, &job, &loaded.path_settings(&view), &result)?
         } else {
             compare::albedo_text(&tracer, &job, &result)?
         });
@@ -1867,7 +1866,7 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
     let scene = gpu::GpuScene::new(&device, &loaded.tracer().pack()?)?;
     let camera = view.camera();
     let params = gpu::CameraParams::new(&camera, scene.box_min());
-    let path = view.path_settings();
+    let path = loaded.path_settings(view);
     let size = [camera.width, camera.height];
     let mut image = gpu::ViewImage::new(&scene, size)?;
     // The three ways a window draws this view, to compare: the fastest of five, after a first

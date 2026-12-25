@@ -13,10 +13,14 @@ use blocks::Registry;
 use blocks::surface::{ColumnTints, TintColours};
 use scene::{BuildStats, RenderBox, Scene, drop_aside};
 use std::collections::BTreeMap;
-use trace::{Tracer, Watch};
+use trace::{PathSettings, Tracer, Watch};
 use world::Dimension;
 
-use crate::{Error, JobState, OpenWorld, Packs, Stage, column_tints::column_tints_watched, other};
+use crate::nether_fog::{self, FogGrid};
+use crate::{
+    Error, JobState, Mode, OpenWorld, Packs, SceneFile, Stage, column_tints::column_tints_watched,
+    other,
+};
 
 /// A scene with its models, atlas and tints.
 pub struct LoadedScene {
@@ -27,6 +31,8 @@ pub struct LoadedScene {
     columns: Option<(ColumnTints, usize)>,
     stats: BuildStats,
     sky_pictures: Vec<u32>,
+    /// The fog colours of the biomes; only in the Nether.
+    fog: Option<FogGrid>,
     details: DetailCounts,
     missing: BTreeMap<String, usize>,
 }
@@ -139,6 +145,17 @@ impl LoadedScene {
             return Ok(None);
         }
         let sky_pictures = sky_pictures(stack, bbox.dim);
+        let fog = match opened.bedrock() {
+            Some(world) if bbox.dim == Dimension::Nether => {
+                let grid = FogGrid::load(world, stack, &bbox, state).map_err(other)?;
+                let Some(grid) = grid else {
+                    drop_aside((scene, columns));
+                    return Ok(None);
+                };
+                Some(grid)
+            }
+            _ => None,
+        };
         state.set_loaded();
         Ok(Some(LoadedScene {
             scene,
@@ -148,6 +165,7 @@ impl LoadedScene {
             columns,
             stats,
             sky_pictures,
+            fog,
             details: counts,
             missing: found.missing,
         }))
@@ -166,6 +184,25 @@ impl LoadedScene {
             Some((grid, _)) => tracer.with_column_tints(grid.clone()),
             None => tracer,
         }
+    }
+
+    /// The path settings of `scene`, in the Nether with the fog colour of the biomes around its
+    /// camera.
+    pub fn path_settings(&self, scene: &SceneFile) -> PathSettings {
+        nether_fog::path_settings(scene, self.fog.as_ref())
+    }
+
+    /// What is rendered of `scene`, lit by [`LoadedScene::path_settings`].
+    pub fn mode(&self, scene: &SceneFile) -> Mode {
+        match scene.mode() {
+            Mode::Path(_) => Mode::Path(self.path_settings(scene)),
+            Mode::Albedo => Mode::Albedo,
+        }
+    }
+
+    /// The fog colours, for a holder that drops the scene.
+    pub(crate) fn fog_grid(&self) -> Option<&FogGrid> {
+        self.fog.as_ref()
     }
 
     /// The scene.
@@ -215,14 +252,27 @@ impl LoadedScene {
 }
 
 /// The game's pictures of the sun, the full moon and (in the overworld) the clouds, as the tracer
-/// takes them; a picture that is not there or not square is left out.
+/// takes them; in the End those of its sky's pattern and purple glow, and in the Nether none. A
+/// picture that is not there or not square is left out.
 fn sky_pictures(stack: &PackStack, dim: Dimension) -> Vec<u32> {
-    let clouds = (dim == Dimension::Overworld)
-        .then(|| stack.image("textures/environment/clouds").ok())
-        .flatten();
-    let clouds = clouds.as_ref().filter(|i| i.width == i.height);
-    let sun = stack.image("textures/environment/sun").ok();
-    let sun = sun.as_ref().filter(|i| i.width == i.height);
+    let square = |key: &str| {
+        let image = stack.image(&format!("textures/environment/{key}")).ok();
+        image.filter(|i| i.width == i.height)
+    };
+    match dim {
+        Dimension::Nether => return Vec::new(),
+        Dimension::End => {
+            let (pattern, glow) = (square("end_sky"), square("end_flash"));
+            return trace::sky_pictures(
+                pattern.as_ref().map(|i| (i.width, &i.pixels[..])),
+                glow.as_ref().map(|i| (i.width, &i.pixels[..])),
+                None,
+            );
+        }
+        Dimension::Overworld => {}
+    }
+    let clouds = square("clouds");
+    let sun = square("sun");
     // Four phases across and two down; the first is the full moon.
     let moon = stack.image("textures/environment/moon_phases").ok();
     let full = moon.and_then(|i| {
@@ -236,9 +286,9 @@ fn sky_pictures(stack: &PackStack, dim: Dimension) -> Vec<u32> {
         (i.height == 2 * side).then_some((side, full))
     });
     trace::sky_pictures(
-        sun.map(|i| (i.width, &i.pixels[..])),
+        sun.as_ref().map(|i| (i.width, &i.pixels[..])),
         full.as_ref().map(|(side, rgba)| (*side, &rgba[..])),
-        clouds.map(|i| (i.width, &i.pixels[..])),
+        clouds.as_ref().map(|i| (i.width, &i.pixels[..])),
     )
 }
 

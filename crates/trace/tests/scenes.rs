@@ -697,7 +697,7 @@ fn open_ground_shows_its_stored_colour_times_the_places_factor() {
     let cam = narrow([6.5, 8.0, 8.5], 0.0, 90.0);
     for (place, factor) in [
         (Place::NETHER, [0.887, 0.887, 0.887]),
-        (Place::End, [0.63, 0.729, 0.683]),
+        (Place::End { glow: true }, [0.63, 0.729, 0.683]),
     ] {
         let path = PathSettings {
             place,

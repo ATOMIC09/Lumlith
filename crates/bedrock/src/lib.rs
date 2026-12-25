@@ -11,6 +11,7 @@ pub mod db;
 pub mod details;
 pub mod discover;
 pub mod entities;
+pub mod fogs;
 pub mod font;
 pub mod key;
 pub mod level;

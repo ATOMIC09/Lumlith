@@ -54,7 +54,8 @@ struct LightU {
     fog: vec4<f32>,
     // The sky as light, per channel.
     sky_light: vec4<f32>,
-    // Outside the overworld (`w` 1): the linear colour of the sky and the fog.
+    // Outside the overworld: the linear colour of the sky and the fog; `w` is 1 in the Nether, 2 in
+    // the End and 3 in the End with its purple glow.
     plain: vec4<f32>,
     // The factors of the even light outside the overworld.
     even_up: vec4<f32>,
@@ -338,6 +339,74 @@ fn behind_clouds(dir: vec3<f32>) -> vec3<f32> {
         }
     }
     return colour;
+}
+
+// The End's sky and its glow, see sky.rs.
+const END_SKY: vec3<f32> = vec3<f32>(11.0, 8.0, 12.0) / 255.0;
+const END_REPEATS: f32 = 16.0;
+const END_GAIN: vec3<f32> = vec3<f32>(10.49, 7.6, 11.46) / 121.26;
+const GLOW_GAIN: f32 = 0.62;
+const GLOW_SIDE: f32 = 2.0;
+const GLOW_AT: vec3<f32> = vec3<f32>(-0.3830222, 0.42261827, -0.8213938);
+const GLOW_ACROSS: vec3<f32> = vec3<f32>(0.9063078, 0.0, -0.42261827);
+const GLOW_DOWN: vec3<f32> = vec3<f32>(-0.1786062, -0.9063078, -0.3830222);
+
+// The colour of the texel at `at` of the sky's pictures, 0 to 1.
+fn sky_texel(at: u32) -> vec3<f32> {
+    let word = words[light.sky_at + at];
+    return vec3<f32>(vec3<u32>(word & 255u, (word >> 8u) & 255u, (word >> 16u) & 255u)) / 255.0;
+}
+
+// `end_sky` of sky.rs.
+fn end_sky(dir: vec3<f32>, glow: bool) -> vec3<f32> {
+    var colour = END_SKY;
+    var pattern = 0u;
+    var flash = 0u;
+    if light.sky_at != 0u {
+        pattern = words[light.sky_at];
+        flash = words[light.sky_at + 2u];
+    }
+    if pattern != 0u {
+        let side = words[light.sky_at + 1u];
+        let a = abs(dir);
+        var axis = 2u;
+        if a.x >= a.y && a.x >= a.z {
+            axis = 0u;
+        } else if a.y >= a.z {
+            axis = 1u;
+        }
+        let face = vec2<f32>(dir[(axis + 1u) % 3u], dir[(axis + 2u) % 3u]) / a[axis];
+        let t = vec2<u32>((face + 1.0) * 0.5 * END_REPEATS * f32(side)) % side;
+        colour = sky_texel(pattern + t.y * side + t.x) * END_GAIN;
+    }
+    let c = dot(dir, GLOW_AT);
+    if glow && flash != 0u && c > 0.0 {
+        let p = dir / c - GLOW_AT;
+        let at = vec2<f32>(dot(p, GLOW_ACROSS), dot(p, GLOW_DOWN)) / GLOW_SIDE;
+        if all(at >= vec2<f32>(-0.5)) && all(at < vec2<f32>(0.5)) {
+            // Between the four nearest texels, those of the border held outwards.
+            let side = words[light.sky_at + 3u];
+            let x = (at + 0.5) * f32(side) - 0.5;
+            let low = floor(x);
+            let f = x - low;
+            let last = vec2<i32>(i32(side) - 1);
+            let a = vec2<u32>(clamp(vec2<i32>(low), vec2<i32>(0), last));
+            let b = vec2<u32>(clamp(vec2<i32>(low) + 1, vec2<i32>(0), last));
+            let top = mix(sky_texel(flash + a.y * side + a.x), sky_texel(flash + a.y * side + b.x), f.x);
+            let bottom = mix(sky_texel(flash + b.y * side + a.x), sky_texel(flash + b.y * side + b.x), f.x);
+            colour += mix(top, bottom, f.y) * GLOW_GAIN;
+        }
+    }
+    return decode(min(colour, vec3<f32>(1.0)));
+}
+
+// The sky outside the overworld as camera and mirrored rays meet it along `dir`: parallel rays
+// see the plain colour.
+fn other_sky(dir: vec3<f32>) -> vec3<f32> {
+    if light.plain.w < 1.5 || cam.ortho != 0u {
+        return light.plain.xyz;
+    }
+    return end_sky(dir, light.plain.w > 2.5);
 }
 
 // `Camera::ray_from` at (`px`, `py`): the eye and the unit direction.

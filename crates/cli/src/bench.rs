@@ -24,7 +24,7 @@ pub(crate) fn bench_command(
     view: &SceneFile,
     opts: &Options,
 ) -> Result<String, String> {
-    let (camera, path) = (view.camera(), view.path_settings());
+    let (camera, path) = (view.camera(), loaded.path_settings(view));
     let (settings, aimed) = (view.settings(opts.threads), view.render.aimed_rays);
     let mut tracer = loaded.tracer();
     if !aimed {

@@ -1,7 +1,7 @@
 //! The sRGB curve, both ways.
 
 /// sRGB byte to linear light, exact curve.
-pub(crate) fn to_linear(v: u8) -> f32 {
+pub fn to_linear(v: u8) -> f32 {
     let c = f32::from(v) / 255.0;
     if c <= 0.04045 {
         c / 12.92
@@ -52,7 +52,7 @@ pub(crate) fn srgb_encode(l: f32) -> f32 {
 }
 
 /// Linear light (clamped to 0 to 1) to an sRGB byte, rounded.
-pub(crate) fn to_srgb(l: f32) -> u8 {
+pub fn to_srgb(l: f32) -> u8 {
     (srgb_encode(l) * 255.0).round().clamp(0.0, 255.0) as u8
 }
 

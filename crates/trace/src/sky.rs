@@ -6,6 +6,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use crate::colour::to_linear;
 use crate::emitter::day_factor;
+use crate::place::END_SKY;
 
 /// The angular radius of the sun's disc, in degrees: the size of its light and shadows.
 pub const SUN_RADIUS_DEGREES: f64 = 1.0;
@@ -127,6 +128,80 @@ const CLOUD_FAR: f64 = 890.0;
 
 /// The words before the texels in the block of the sky's pictures.
 const PICTURE_HEADER: usize = 8;
+
+// The End's sky: the pack's pattern on the inner faces of a cube, and a purple glow.
+
+/// How often the pattern repeats along an edge of a face of the cube.
+const END_REPEATS: f32 = 16.0;
+
+/// The factor on the pattern's texels per channel: its mean, 121.26, shows as 10.49 7.6 11.46.
+const END_GAIN: [f32; 3] = [10.49 / 121.26, 7.6 / 121.26, 11.46 / 121.26];
+
+/// The factor on the glow's texels.
+const GLOW_GAIN: f32 = 0.62;
+
+/// The side of the glow's picture at distance 1.
+const GLOW_SIDE: f32 = 2.0;
+
+/// The middle of the glow (25 degrees high at yaw 155), and the ways the columns and the rows of
+/// its picture run.
+const GLOW_AT: F3 = [-0.383_022_2, 0.422_618_27, -0.821_393_8];
+const GLOW_ACROSS: F3 = [0.906_307_8, 0.0, -0.422_618_27];
+const GLOW_DOWN: F3 = [-0.178_606_2, -0.906_307_8, -0.383_022_2];
+
+/// The linear light of the End's sky towards the unit vector `dir`, for camera and mirrored rays
+/// of a perspective view: the pattern (the plain colour without its picture) and, with `glow`,
+/// the purple glow on it. `pictures` are those of [`sky_pictures`] with the pattern in the sun's
+/// place and the glow in the moon's. `end_sky` in `light.wgsl`.
+pub(crate) fn end_sky(dir: [f32; 3], glow: bool, pictures: &[u32]) -> [f32; 3] {
+    let head = |k: usize| pictures.get(k).copied().unwrap_or(0) as usize;
+    let word = |at: usize| pictures.get(at).copied().unwrap_or(0);
+    let channel = |w: u32, k: usize| ((w >> (8 * k)) & 255) as f32 / 255.0;
+    let mut colour = END_SKY.map(|c| f32::from(c) / 255.0);
+    let (first, side) = (head(0), head(1));
+    if first != 0 {
+        let a = dir.map(f32::abs);
+        let axis = if a[0] >= a[1] && a[0] >= a[2] {
+            0
+        } else if a[1] >= a[2] {
+            1
+        } else {
+            2
+        };
+        let texel = |k: usize| {
+            let t = (dir[(axis + k) % 3] / a[axis] + 1.0) * 0.5 * END_REPEATS * side as f32;
+            t as usize % side
+        };
+        let w = word(first + texel(2) * side + texel(1));
+        colour = std::array::from_fn(|k| channel(w, k) * END_GAIN[k]);
+    }
+    let (first, side) = (head(2), head(3));
+    let c = dot(dir, GLOW_AT);
+    if glow && first != 0 && c > 0.0 {
+        let p: F3 = std::array::from_fn(|k| dir[k] / c - GLOW_AT[k]);
+        let u = dot(p, GLOW_ACROSS) / GLOW_SIDE;
+        let v = dot(p, GLOW_DOWN) / GLOW_SIDE;
+        if (-0.5..0.5).contains(&u) && (-0.5..0.5).contains(&v) {
+            // Between the four nearest texels, those of the border held outwards.
+            let split = |s: f32| {
+                let x = (s + 0.5) * side as f32 - 0.5;
+                let low = x.floor();
+                let at = |i: f32| (i.max(0.0) as usize).min(side - 1);
+                ([at(low), at(low + 1.0)], x - low)
+            };
+            let ((xs, fx), (ys, fy)) = (split(u), split(v));
+            for (k, out) in colour.iter_mut().enumerate() {
+                let row = |y: usize| {
+                    let [a, b] = xs.map(|x| channel(word(first + y * side + x), k));
+                    a + (b - a) * fx
+                };
+                let [a, b] = ys.map(row);
+                *out += (a + (b - a) * fy) * GLOW_GAIN;
+            }
+        }
+    }
+    colour.map(|c| decode(c.min(1.0)))
+}
 
 /// The plain radiance of the sky (linear RGB) in the direction with vertical component `y` of a
 /// unit vector: the horizon colour at elevation 0 and below, a smooth blend up to the zenith
@@ -652,8 +727,9 @@ impl SeenSky {
 /// The block of words of the sky's pictures, as the tracer and the shaders read it: a header of
 /// where each picture begins and its side (both 0: not there), then the texels, one word each
 /// (red, green, blue from the low byte). The clouds (words 4 and 5) have one bit per texel, set
-/// where its alpha says cloud, from the low bit up. A picture is its side and `side * side * 4`
-/// RGBA bytes, rows from the top; one with another number of bytes is left out.
+/// where its alpha says cloud, from the low bit up. In the End the sun's place holds the sky's
+/// pattern and the moon's the purple glow. A picture is its side and `side * side * 4` RGBA bytes,
+/// rows from the top; one with another number of bytes is left out.
 pub fn sky_pictures(
     sun: Option<(u32, &[u8])>,
     moon: Option<(u32, &[u8])>,
@@ -709,6 +785,57 @@ pub fn sun_at_angles(azimuth: f64, altitude: f64) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_end_shows_its_pattern_at_its_mean_and_the_glow_at_its_place() {
+        // Made-up pictures: the pattern grey with the mean of the game's, the glow white.
+        let pattern: Vec<u8> = (0..16)
+            .flat_map(|i| {
+                let v = 121 + 40 * (i % 2) - 20;
+                [v, v, v, 255]
+            })
+            .collect();
+        let white = [255; 64];
+        let pictures = sky_pictures(Some((4, &pattern)), Some((4, &white)), None);
+        let shown = |dir: [f64; 3], glow| {
+            end_sky(dir.map(|c| c as f32), glow, &pictures)
+                .map(|c| f64::from(crate::colour::srgb_encode(c)) * 255.0)
+        };
+        let towards = |yaw: f64, pitch: f64| {
+            let camera = crate::Camera {
+                eye: [0.0; 3],
+                yaw,
+                pitch,
+                fov: 60.0,
+                horizontal_fov: false,
+                width: 1,
+                height: 1,
+                ortho: None,
+            };
+            camera.forward()
+        };
+        // Over many directions away from the glow.
+        let mut sum = [0.0; 3];
+        let count = 40_000;
+        for i in 0..count {
+            let dir = towards(-60.0 + f64::from(i % 200) * 0.3, f64::from(i / 200) * 0.2);
+            for (s, c) in sum.iter_mut().zip(shown(dir, true)) {
+                *s += c / f64::from(count);
+            }
+        }
+        for (got, want) in sum.iter().zip([10.45, 7.57, 11.42]) {
+            assert!((got - want).abs() < 0.3, "{sum:?}");
+        }
+        for (a, b) in GLOW_AT.iter().zip(towards(155.0, -25.0)) {
+            assert!((f64::from(*a) - b).abs() < 1e-6);
+        }
+        // The glow adds its share at its middle and 40 degrees lower, below the horizon.
+        for pitch in [-25.0, 15.0] {
+            let dir = towards(155.0, pitch);
+            let added = shown(dir, true)[0] - shown(dir, false)[0];
+            assert!((added - 0.62 * 255.0).abs() < 1.0, "{pitch}: {added}");
+        }
+    }
 
     #[test]
     fn k_gives_the_sky_its_irradiance() {

@@ -51,7 +51,8 @@ pub(crate) struct LightParams {
     fog: [f32; 4],
     /// The sky as light, per channel; then 0.
     sky_light: [f32; 4],
-    /// Outside the overworld: the linear colour of the sky and the fog, then 1; else all 0.
+    /// Outside the overworld: the linear colour of the sky and the fog, then 1 (the Nether), 2 (the
+    /// End) or 3 (the End with its purple glow); else all 0.
     plain: [f32; 4],
     /// The factors of the even light outside the overworld: up, side, down.
     even: [[f32; 4]; 3],
@@ -148,7 +149,13 @@ pub(crate) fn light_params(
         fog: [r, g, b, path.fog],
         sun_colour: from_sky.colour,
         sky_light: v4(from_sky.sky),
-        plain: plain.map_or([0.0; 4], |[r, g, b]| [r, g, b, 1.0]),
+        plain: plain.map_or([0.0; 4], |[r, g, b]| {
+            let kind = match path.place {
+                trace::Place::End { glow } => 2.0 + f32::from(u8::from(glow)),
+                _ => 1.0,
+            };
+            [r, g, b, kind]
+        }),
         even: path.place.even_faces().unwrap_or_default().map(v4),
         sky_at: sky_at.word,
         seen: trace::SeenSky::new(sun).with_clouds(path.clouds).to_array(),

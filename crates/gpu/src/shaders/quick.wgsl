@@ -237,7 +237,7 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     if light.seed_lo != 0u {
         sky = encode(sky_radiance(dir.y) * light.consts.w);
     } else if light.plain.w != 0.0 {
-        sky = light.plain.xyz;
+        sky = other_sky(dir);
     } else if cam.ortho == 0u {
         sky = seen_sky(start, dir);
     } else if light.sun_up == 1u && dot(dir, light.sun.xyz) >= light.consts.x {

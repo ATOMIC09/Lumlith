@@ -504,7 +504,7 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
 // disc, white.
 fn met_sky(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     if light.plain.w != 0.0 {
-        return light.plain.xyz;
+        return other_sky(dir);
     }
     if cam.ortho == 0u {
         return seen_sky(origin, dir);
