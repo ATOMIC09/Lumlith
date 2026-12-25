@@ -124,11 +124,11 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**Next session, start here (written 2026-12-25, at night): 1.0.0 waits for Microsoft.** The installer and the command line are clean at VirusTotal; the window is flagged by Microsoft alone (`Wacatac.C!ml`, 1 of 62, the same after "Reanalyze"). The user has filled in Microsoft's form for a wrongly detected file (as software developer, text in `out/release/microsoft-report.txt`); that it was sent is not confirmed yet. Microsoft writes to the user by email; the state is at `https://www.microsoft.com/wdsi/submissionhistory`.
-1. Ask the user what Microsoft answered and what "Reanalyze" shows now.
-2. Clean: the user pushes and publishes (steps below). Nothing is built again, the files in `out/release/1.0.0` stay as they are.
-3. Microsoft says no, or nothing in about a week: decide together what to do. Not tried and not advised so far: a build made only to change the verdict (284, 285).
-4. Still to be tried by the user, 2 minutes: install, turn Remove noise off, close and open again, uninstall in Windows' settings.
+**Next session, start here (written 2026-12-25): Microsoft has cleared the window, 1.0.0 can be published.** Its answer to the report: the file does not meet the criteria for malware or unwanted applications, and the detection has been removed. The three files in `out/release/1.0.0` still have the checksums of the release notes; nothing is built again.
+1. The user: "Reanalyze" the window at VirusTotal. It may show the old result until its Microsoft scanner has the new definitions.
+2. The user, 2 minutes: install, turn Remove noise off, close and open again, uninstall in Windows' settings.
+3. The user pushes and publishes (steps below). Ask whether this is done.
+4. Each later version is a new file and may be flagged again: scan before the tag is pushed, report if needed ([release.md](release.md)); signing (275) is asked for after this release.
 
 **Newest (2026-12-25): version 1.0.0 is built with all of 272 to 294 and waits for the user's scan; nothing is pushed, nothing published.** The tag `v1.0.0` is on `bac0652`, the commit the files are built from; later commits change only docs. The repository on GitHub is renamed to `Lumlith` and private until the release; the local remote is set. The folder on the user's computer keeps its old name, as the worktrees depend on it. No coder is at work; `scene-split` and `string` are joined.
 
@@ -144,14 +144,14 @@ Checked on this state: 1,260 tests of 57 groups, none failed; fmt, clippy, licen
 
 The night render is `9c5b8817a8cc` now (`out/release/try/night-new.json`, the scene in its new form; `render --scene ... --gpu --no-clean`). It was `623ef1aa10ef` and still is with the scene split alone. The difference is the string in the box: of 16 parts of the box, 14 are the same to the byte with the program before and after, and in the other two only string changed.
 
-VirusTotal by the user (2026-12-25): installer and command line clean; the window 1 of 62, Microsoft with `Trojan:Win32/Wacatac.C!ml`, a guess by machine learning, as with the old setup (284). An earlier window was 0 of 70. Defender on this computer, cloud on, finds nothing in the same file, also in a copy marked as downloaded and started outside the project folder. "Reanalyze" gave the same. Next: the user reports it to Microsoft as wrongly detected with the text in `out/release/microsoft-report.txt`, then "Reanalyze" and publishing; no build made only to change the verdict.
+VirusTotal by the user (2026-12-25): installer and command line clean; the window 1 of 62, Microsoft with `Trojan:Win32/Wacatac.C!ml`, a guess by machine learning, as with the old setup (284). An earlier window was 0 of 70. Defender on this computer, cloud on, finds nothing in the same file, also in a copy marked as downloaded and started outside the project folder. "Reanalyze" gave the same. Reported to Microsoft as wrongly detected with the text in `out/release/microsoft-report.txt`; Microsoft removed the detection. No build was made to change the verdict.
 
 Not tried: a game really installed on another drive, the system's folder window by a person, the removal by a click in Windows' settings, the installer's pages at 150% and 200%.
 
 The user said yes to the "Portable" line for the window's file (it stands in the release notes) and to deleting the Inno Setup tools (done). The licence links of the panel and the notes open the files of the repository at the tag, so the release needs no licence files. Idea for later: block names from the game's own language files.
 
 Order from here:
-1. The three files are scanned; the window waits for Microsoft (see "start here" above). Nothing is built again: a build made again is another file.
+1. The three files are scanned and the window is cleared by Microsoft (see "start here" above). Nothing is built again: a build made again is another file.
 2. Then the user: `git push origin main v1.0.0`; draft the release from the tag `v1.0.0`, title `Lumlith 1.0.0`, with the text of `out/release/release-notes.md` and the three files; make the repository public; publish; look at the page without being signed in (pictures, downloads, licence links) and start the program: the panel says "up to date".
 3. After the release, by [release.md](release.md) (agreed with the user): first the automated build on GitHub, started by a tag, which makes a draft release; then the application for free signing (275), then self-update and the row "What's new" for 1.1.0 (274). Later: one bar with the title bar, other systems. New parts of the window are shown as a drawing before they are built.
 4. Tidying up, with the user's yes: the worktrees and branches of 1.0.0 (`msi`, `join`, `uninstall`, `setup-6`, `scene-split`, `string` and older), the old folders `ChunkRay` in the local app data and the documents (the user's own).
