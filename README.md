@@ -1,26 +1,45 @@
-# Lumlith
+<p align="center"><img src="docs/images/icon.png" width="128" alt="Lumlith icon"></p>
 
-A renderer for Minecraft Bedrock worlds, written in Rust. It draws a world as a map, as an isometric view and as path-traced 3D images.
+<h1 align="center">Lumlith</h1>
+
+<p align="center">
+  <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/ATOMIC09/Lumlith" alt="Latest version"></a>
+  <a href="../../releases"><img src="https://img.shields.io/github/downloads/ATOMIC09/Lumlith/total" alt="Downloads"></a>
+  <a href="../../stargazers"><img src="https://img.shields.io/github/stars/ATOMIC09/Lumlith" alt="Stars"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-AGPL--3.0-blue" alt="Licence: AGPL-3.0"></a>
+</p>
+
+Lumlith shows Minecraft worlds as a map, as an isometric view and as path-traced 3D images. It has a window and a command line, and is written in Rust.
+
+It reads worlds of Minecraft Bedrock Edition.
 
 ![House on a hill at sunrise](docs/images/sunrise.jpg)
 
 ## Download
 
-**[Latest release](../../releases/latest)**
+**[Download Lumlith 1.0.0 for Windows](../../releases/download/v1.0.0/lumlith-setup-1.0.0-windows-x64.msi)**
 
-- `lumlith-setup` installs Lumlith
-- `lumlith-app` runs without installing
-- `lumlith-cli` is the command line
+The [latest release](../../releases/latest) also has `lumlith-app`, which runs without installing, and `lumlith-cli`, the command line.
 
 ## Features
 
-- Reads Bedrock worlds directly and never writes to them
+**Worlds**
+
+- Reads worlds directly, without converting them
+- Overworld, Nether and End
+
+**Views**
+
 - Map with block textures, terrain shading and water depth
 - Isometric view from four directions
+- 3D view with a path-traced preview
+- "Hide above" to cut away roofs and terrain at any height
+
+**Images**
+
 - Path tracing on the GPU, with a noise filter
 - Time of day, clouds and fog
-- "Hide above" to cut away roofs and terrain at any height
-- A window and a command line
+- Scenes can be saved and opened again
 
 Textures and models are loaded from the installed game. None are included here.
 
@@ -38,12 +57,17 @@ Textures and models are loaded from the installed game. None are included here.
 - A graphics card with Vulkan
 - Minecraft for Windows (Bedrock Edition), installed
 
-
 ## Usage
 
-Worlds of the installed game are listed at the start. Other world folders can be dropped into the window. A world must be closed in Minecraft before it is opened.
+1. Close the world in Minecraft, then open it from the list at the start. Other world folders can be dropped into the window.
+2. On **Map**, press **Draw box for 3D** and drag over the part you want to render.
 
-To render an image, draw a box on the map, open **3D**, place the camera and press **Render**.
+   ![The map with a box drawn around a part of the town](docs/images/window-map.jpg)
+
+3. Open **3D** and place the camera: drag to look around, fly with the keys below. Set the time of day, the resolution and the samples at the right.
+4. Press **Render**. The finished image appears below the button and is saved in the folder at **Save to**.
+
+   ![The 3D view with a finished render below the button](docs/images/window-3d.jpg)
 
 **Save scene** keeps the box, the camera and everything else under **Scene** in a file. **Open scene** opens it again.
 

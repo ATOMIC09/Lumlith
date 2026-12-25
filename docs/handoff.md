@@ -153,7 +153,7 @@ The user said yes to the "Portable" line for the window's file (it stands in the
 Order from here:
 1. The three files are scanned and the window is cleared by Microsoft (see "start here" above). Nothing is built again: a build made again is another file.
 2. Then the user: `git push origin main v1.0.0`; draft the release from the tag `v1.0.0`, title `Lumlith 1.0.0`, with the text of `out/release/release-notes.md` and the three files; make the repository public; publish; look at the page without being signed in (pictures, downloads, licence links) and start the program: the panel says "up to date".
-3. After the release, by [release.md](release.md) (agreed with the user): first the automated build on GitHub, started by a tag, which makes a draft release; then the application for free signing (275), then self-update and the row "What's new" for 1.1.0 (274). Later: one bar with the title bar, other systems. New parts of the window are shown as a drawing before they are built.
+3. After the release, by [release.md](release.md) (agreed with the user): first the automated build on GitHub, started by a tag, which makes a draft release, and with it a CI badge in the readme (295); then the application for free signing (275), then self-update and the row "What's new" for 1.1.0 (274). Later: one bar with the title bar, other systems. New parts of the window are shown as a drawing before they are built.
 4. Tidying up, with the user's yes: the worktrees and branches of 1.0.0 (`msi`, `join`, `uninstall`, `setup-6`, `scene-split`, `string` and older), the old folders `ChunkRay` in the local app data and the documents (the user's own).
 
 Tests of installers and system windows run on a desktop of their own, so that they never take the user's keyboard: `out/join/hidden.ps1` with `uninst.ps1` in the worktree `agent-a1785f00e320d7b17`.
@@ -168,7 +168,7 @@ For the user's eye: how armor stands hold things (`out/k-final/`), the enchantin
 
 Open: the preview that froze by itself (223) is not explained; a hang between OpenGL and the rest of the driver was found while opening the card (251) and its cause is out of the way, which may or may not have been it. The crash of the map tests (250) has not come back since.
 
-Later, not approved: moonlight (away from lamps a path traced night is black, while the quick light shows the ground), the shield, maps in hands and on shelves, smoke, mobs and mob heads on armor stands, own resource packs, sky and fog of the Nether and the End, Java worlds, a faster start (the window's first frame takes 1.1 s, with OpenGL alone 0.3 s).
+Later, not approved: moonlight (away from lamps a path traced night is black, while the quick light shows the ground), the shield, maps in hands and on shelves, smoke, mobs and mob heads on armor stands, own resource packs, sky and fog of the Nether and the End, Java worlds, the light of the game's Vibrant Visuals, boxes larger than 2048 x 2048 blocks, a picture of the running render (the final image, black at first, filled in block by block), players and other entities, video and animation, time lapse, an editor (worlds are then written to, 296), a help menu, a faster start (the window's first frame takes 1.1 s, with OpenGL alone 0.3 s).
 
 The tower with the huge red cloth at about x 117, z 297 and the banners must be in no public picture: leave them out of the box.
 

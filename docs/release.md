@@ -27,6 +27,10 @@ First task after 1.0.0. The user pushes a tag, and a GitHub Action does the rest
 
 It is free for public repositories. The free signing (decision 275) needs such a build and a project that is already released, so it is asked for once this works. Raising the version, commit and tag by one command (`cargo-release` or a command of `xtask`) can be added if wanted.
 
+## Readme after publishing
+
+The download line in `README.md` holds the version twice, in its text and in the address of the setup. Both are raised once the release is published; before that the address leads nowhere. The badges and "latest release" follow by themselves.
+
 ## Notes of a release
 
 - They stand only in the GitHub release: no `CHANGELOG.md`, and nothing in the program.
