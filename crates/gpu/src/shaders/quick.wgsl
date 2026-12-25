@@ -187,16 +187,23 @@ fn hidden_light() -> vec3<f32> {
 
 // The light along a camera ray: the surfaces front to back, each adding its coverage of what is
 // left, until a full-coverage surface, `MAX_PARTIAL` partial ones or the sky. In flat light all of
-// this is in display values, as the map mixes see-through blocks.
+// this is in display values, as the map mixes see-through blocks. Behind a water surface the light
+// fades along the straight ray and the deep colour takes its place; not so in flat light.
 fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     var origin = start;
     var sum = vec3<f32>(0.0);
-    var left = 1.0;
+    var left = vec3<f32>(1.0);
     var skip = false;
     var skip_cell = vec3<i32>(0);
     var skip_part = 0u;
-    // The length of the way from the camera, see `way_start`.
+    // The length of the way from the camera, see `way_start`; in the Nether it can be below 0.
     var way = way_start(start, dir);
+    // Set when the ray went into water, and how far along that way the water last gone into
+    // reaches.
+    var met_water = false;
+    var wet_to = 0.0;
+    // The fog's share at the water's surface, for water with nothing behind it.
+    var wet_fog = 0.0;
     // Ends: `crossed` counts up to the fixed `MAX_PARTIAL`.
     for (var crossed = 0u; crossed < MAX_PARTIAL; crossed++) {
         g_skip_on = skip;
@@ -206,6 +213,26 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         let hit = trace_counting(origin, dir);
         if g_missing_y != NONE_MISSING && (!hit.found || f32(g_missing_y) < origin.y + dir.y * hit.t + HOLE_ABOVE) {
             g_hole = true;
+        }
+        // The water up to this surface or the sky, and its deep colour in the fog of that far end.
+        var reach = FAR;
+        if hit.found {
+            reach = way + hit.t;
+        }
+        var wet = 0.0;
+        if met_water {
+            wet = min(reach, wet_to) - way;
+        }
+        if wet > 0.0 {
+            let t = exp(-wet * WATER_LOSS);
+            var deep = WATER_DEEP * light.water.xyz;
+            var far = wet_fog;
+            if hit.found {
+                far = fog_share(reach);
+            }
+            deep = deep * (1.0 - far) + light.fog.xyz * far;
+            sum += left * (vec3<f32>(1.0) - t) * deep;
+            left *= t;
         }
         if !hit.found {
             break;
@@ -228,6 +255,11 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         sum += w * colour;
         left -= w;
         origin = origin + dir * hit.t;
+        if light.seed_lo == 0u && words[hit.pword + 2u] == 1u && pf(hit.pword, 5u) > 0.0 {
+            met_water = true;
+            wet_to = way + water_length(origin, hit.normal, dir, FAR);
+            wet_fog = fog_share(way);
+        }
         skip = true;
         skip_cell = hit.cell;
         skip_part = hit.part;
@@ -244,6 +276,9 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         sky = vec3<f32>(1.0);
     } else {
         sky = sky_radiance(dir.y) * light.consts.w;
+    }
+    if met_water {
+        sky = sky * (1.0 - wet_fog) + light.fog.xyz * wet_fog;
     }
     return sum + left * sky;
 }

@@ -548,6 +548,68 @@ fn same_across(id: u32, part: u32, face: u32, pmin: vec3<f32>, pmax: vec3<f32>, 
     return false;
 }
 
+// ---- Water: water.rs and `Tracer::water_length`
+
+const WATER_LOSS: vec3<f32> = vec3<f32>(0.187, 0.099, 0.063);
+const WATER_DEEP: vec3<f32> = vec3<f32>(0.0044, 0.0578, 0.133);
+const MAX_WATER_CELLS: u32 = 96u;
+
+// `Tracer::holds_water`, for the scene id of a cell.
+fn holds_water(id: u32) -> bool {
+    if id == 0u || id - 1u >= n_models {
+        return false;
+    }
+    let first = words[o_models + 2u * (id - 1u)];
+    let count = words[o_models + 2u * (id - 1u) + 1u];
+    // Ends: `i` counts up to `count`, the model's part count from our tables.
+    for (var i = 0u; i < (count & ~GROUPED); i++) {
+        if words[o_parts + (first + i) * PART_WORDS + 2u] == 1u {
+            return true;
+        }
+    }
+    return false;
+}
+
+// `Tracer::water_length`: the length of the way through water from `point` on its surface with
+// normal `n` along `d`, at most `most`.
+fn water_length(point: vec3<f32>, n: vec3<f32>, d: vec3<f32>, most: f32) -> f32 {
+    var cell = vec3<i32>(floor(point - n * 1e-3));
+    var length = 0.0;
+    // Open water is one id over and over, which is looked up once.
+    var last = 0u;
+    var wet = false;
+    // Ends: `i` counts up to the fixed cap `MAX_WATER_CELLS`.
+    for (var i = 0u; i < MAX_WATER_CELLS; i++) {
+        let id = scene_cell(cell);
+        if id != last {
+            last = id;
+            wet = holds_water(id);
+        }
+        if !wet {
+            break;
+        }
+        var exit = FAR;
+        var axis = 0u;
+        // Ends: `a` counts up to the fixed 3.
+        for (var a = 0u; a < 3u; a++) {
+            if d[a] != 0.0 {
+                let border = f32(cell[a] + select(0, 1, d[a] > 0.0));
+                let at = (border - point[a]) / d[a];
+                if at < exit {
+                    exit = at;
+                    axis = a;
+                }
+            }
+        }
+        if exit >= most {
+            return most;
+        }
+        length = max(length, exit);
+        cell[axis] += select(-1, 1, d[axis] > 0.0);
+    }
+    return length;
+}
+
 // ---- The walk: `Dda`, `walk_brick`, `hit_cell`, `trace_counting`
 
 struct Hit {

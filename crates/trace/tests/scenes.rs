@@ -1651,3 +1651,71 @@ fn parts_that_reach_out_of_their_cell_are_only_met_inside_it() {
             .is_none()
     );
 }
+
+/// What the middle of the camera sees of a lamp floor of white through water blocks. The water
+/// does not bend or mirror (index 1) and is all but clear, so that only its depth counts.
+fn through_water(water: &[[i32; 3]], rest: &[(&'static str, [i32; 3])], cam: &Camera) -> [f32; 3] {
+    let mut still = Material::plain(Opacity::Blend);
+    still.medium = Medium::Water;
+    still.ior = 1.0;
+    let mut lit = Material::plain(Opacity::Opaque);
+    lit.emission = 15.0;
+    let faces = |image: &str| Face::ALL.map(|_| ModelFace::new(image));
+    let mut blocks: Vec<_> = water.iter().map(|&p| ("water", p)).collect();
+    blocks.extend(rest);
+    let models = vec![
+        ("water", Model::cube(faces("clear"), still)),
+        ("lamp", Model::cube(faces("white"), lit)),
+        ("white", cube("white", Opacity::Opaque)),
+    ];
+    let (scene, registry) = scene_of(&blocks, models, 32);
+    let mut b = AtlasBuilder::new();
+    b.add("clear", 16, 16, solid([0, 0, 0, 1])).unwrap();
+    b.add("white", 16, 16, solid([255; 4])).unwrap();
+    let atlas = b.build(4);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let out = render_path(&tracer, cam, &Settings::default(), &PathSettings::default()).unwrap();
+    [out.linear[12], out.linear[13], out.linear[14]]
+}
+
+/// A white lamp behind `length` blocks of water, with the water's deep colour at `level`.
+fn assert_water(got: [f32; 3], length: f32, level: f32) {
+    for (k, &got) in got.iter().enumerate() {
+        let t = (-length * trace::WATER_LOSS[k]).exp();
+        let want = trace::WATER_DEEP[k] * level * (1.0 - t) + t;
+        assert!(
+            (got - want).abs() < 1e-5,
+            "{length} blocks, channel {k}: {} not {want}",
+            got
+        );
+    }
+}
+
+#[test]
+fn water_takes_light_by_the_length_of_the_way_through_it() {
+    for depth in [1, 3, 8, 20] {
+        let mut water: Vec<_> = (1..=depth).map(|y| [16, y, 16]).collect();
+        let lamp = [("lamp", [16, 0, 16])];
+        let cam = narrow([16.5, f64::from(depth) + 2.0, 16.5], 0.0, 90.0);
+        assert_water(through_water(&water, &lamp, &cam), depth as f32, 1.0);
+        // Under a roof the deep colour is not lit: the water only takes.
+        let mut rest = lamp.to_vec();
+        for x in 0..32 {
+            rest.extend((0..32).map(|z| ("white", [x, depth + 3, z])));
+        }
+        water.truncate(depth as usize);
+        assert_water(through_water(&water, &rest, &cam), depth as f32, 0.0);
+    }
+}
+
+#[test]
+fn a_waterfall_counts_only_its_own_block_and_not_the_air_behind() {
+    let water: Vec<_> = (14..19)
+        .flat_map(|x| (6..11).map(move |y| [x, y, 10]))
+        .collect();
+    let wall: Vec<_> = (14..19)
+        .flat_map(|x| (6..11).map(move |y| ("lamp", [x, y, 15])))
+        .collect();
+    let cam = narrow([16.5, 8.5, 6.5], 0.0, 0.0);
+    assert_water(through_water(&water, &wall, &cam), 1.0, 1.0);
+}

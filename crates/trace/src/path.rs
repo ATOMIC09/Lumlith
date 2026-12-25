@@ -11,6 +11,7 @@ use crate::sky::{
     sky_radiance,
 };
 use crate::walk::MAX_PARTIAL;
+use crate::water::{WATER_DEEP, Wet, water_level};
 use crate::{Camera, Hit, Place, Settings, Spot, Tracer, Unwatched, Watch};
 
 /// How far (in blocks) a ray starts from the surface it leaves, along the surface normal.
@@ -106,6 +107,8 @@ struct Light {
     fog_colour: [f32; 3],
     /// The dimension, for its even light.
     place: Place,
+    /// The light at the surface of water.
+    water: [f32; 3],
     /// Parallel rays see the plain sky.
     parallel: bool,
 }
@@ -157,7 +160,8 @@ enum Stop {
 /// ray goes on from there, ignoring that surface. After 16 crossings the next partial surface
 /// stops it. On a part with an index of refraction the ray is first mirrored with the Fresnel
 /// chance (a draw of usage 32 plus the crossings); a ray that goes on through water bends. `see`
-/// is set when the ray met a partial surface or skipped a same-medium face.
+/// is set when the ray met a partial surface or skipped a same-medium face. With `wet`, the water
+/// the ray goes through from where it bends into it is added to it.
 fn first_stop(
     tracer: &Tracer<'_>,
     origin: V3,
@@ -165,6 +169,7 @@ fn first_stop(
     skip: Option<Spot>,
     (key, bounce): (u64, u32),
     see: &mut bool,
+    mut wet: Option<&mut Wet>,
 ) -> Stop {
     // The segment: where it starts, where it points and how far the ray has gone along it.
     let (mut base, mut dir, mut skip, mut travelled) = (origin, dir, skip, 0.0f64);
@@ -172,10 +177,19 @@ fn first_stop(
     let mut crossed = 0;
     // The length of the segments before the one in hand.
     let mut before = 0.0f64;
+    // The normal of the water surface the segment in hand starts on, when it goes into water.
+    let mut water: Option<V3> = None;
+    // Adds the water of the segment from `base` along `dir`, at most `most` blocks of it.
+    let close = |wet: &mut Option<&mut Wet>, water: Option<V3>, base: V3, dir: V3, most: f64| {
+        if let (Some(wet), Some(n)) = (wet.as_deref_mut(), water) {
+            wet.add(tracer.water_length(base, n, dir, most));
+        }
+    };
     loop {
         let (hit, skipped) = tracer.trace_counting(from, dir, skip);
         *see |= skipped > 0;
         let Some(mut hit) = hit else {
+            close(&mut wet, water, base, dir, f64::INFINITY);
             return Stop::Miss(dir);
         };
         if hit.coverage < 1.0 {
@@ -189,6 +203,7 @@ fn first_stop(
                     let p = at(travelled + hit.t);
                     let point = std::array::from_fn(|a| p[a] + n[a] * OFFSET);
                     let way = before + travelled + hit.t;
+                    close(&mut wet, water, base, dir, travelled + hit.t);
                     return Stop::Mirror(point, reflect(dir, n), hit.spot, way);
                 }
             }
@@ -201,6 +216,12 @@ fn first_stop(
                 from = at(travelled);
                 if hit.water && hit.ior > 0.0 {
                     // Into the water: a new segment from the hit point, bent.
+                    close(&mut wet, water, base, dir, travelled);
+                    water = Some(n);
+                    if let Some(wet) = wet.as_deref_mut() {
+                        let point = std::array::from_fn(|a| from[a] + n[a] * OFFSET);
+                        wet.entry.get_or_insert((point, before + travelled));
+                    }
                     base = from;
                     dir = refract(dir, n, f64::from(hit.ior));
                     before += travelled;
@@ -210,6 +231,7 @@ fn first_stop(
             }
         }
         hit.t += travelled;
+        close(&mut wet, water, base, dir, hit.t);
         let way = before + hit.t;
         return Stop::Hit(hit, base, dir, way);
     }
@@ -219,6 +241,47 @@ fn first_stop(
 /// corners.
 fn openness(length: f64) -> f32 {
     (0.1 + 0.9 * (length / 2.5).min(1.0)) as f32
+}
+
+/// The fog's light takes the share `f` of the path; all that is met later is dimmed by it.
+fn add_fog(light: &Light, f: f32, throughput: &mut [f32; 3], sum: &mut [f32; 3]) {
+    if f > 0.0 {
+        for k in 0..3 {
+            sum[k] += throughput[k] * light.fog_colour[k] * f;
+            throughput[k] *= 1.0 - f;
+        }
+    }
+}
+
+/// Takes the water of a segment into the path: its deep colour is seen when a ray upward from
+/// where the path went into it leaves the box, so that water in a cave stays dark.
+fn through_water(
+    tracer: &Tracer<'_>,
+    light: &Light,
+    wet: Option<Wet>,
+    (key, bounce): (u64, u32),
+    throughput: &mut [f32; 3],
+    sum: &mut [f32; 3],
+) {
+    let Some(wet) = wet else {
+        return;
+    };
+    let Some((entry, _)) = wet.entry else {
+        return;
+    };
+    // Cosine-weighted about straight up.
+    let (u1, u2) = random(key, bounce, 48);
+    let r = u1.sqrt();
+    let (s, c) = (u2 * TAU).sin_cos();
+    let up = [r * c, (1.0 - u1).max(0.0).sqrt(), r * s];
+    if tracer.transmittance(entry, up, None) > 0.0 {
+        for k in 0..3 {
+            sum[k] += throughput[k] * WATER_DEEP[k] * light.water[k] * wet.glow[k];
+        }
+    }
+    for (t, w) in throughput.iter_mut().zip(wet.through) {
+        *t *= w;
+    }
 }
 
 /// Light arriving along one camera ray, in linear RGB, whether its first hit was a fallback and
@@ -255,7 +318,17 @@ fn radiance(
     for bounce in 0..=light.depth {
         // Only the camera ray (bounce 0) counts for the see-through statistic.
         let mut seen = false;
-        let found = first_stop(tracer, origin, dir, skip, (key, bounce), &mut seen);
+        // Water darkens only the camera's direct way.
+        let mut wet = way.is_some().then(Wet::default);
+        let found = first_stop(
+            tracer,
+            origin,
+            dir,
+            skip,
+            (key, bounce),
+            &mut seen,
+            wet.as_mut(),
+        );
         see |= seen && bounce == 0;
         if let Some(term) = even.take() {
             let w = match found {
@@ -274,16 +347,15 @@ fn radiance(
                 if let Some(way) = way.take() {
                     first = true;
                     let f = fog_share((way + length) as f32, light.fog);
-                    if f > 0.0 {
-                        for k in 0..3 {
-                            sum[k] += throughput[k] * light.fog_colour[k] * f;
-                            throughput[k] *= 1.0 - f;
-                        }
-                    }
+                    add_fog(light, f, &mut throughput, &mut sum);
                 }
+                let at = (key, bounce);
+                through_water(tracer, light, wet, at, &mut throughput, &mut sum);
                 (hit, o, d)
             }
             Stop::Mirror(point, mirrored, spot, length) => {
+                let at = (key, bounce);
+                through_water(tracer, light, wet, at, &mut throughput, &mut sum);
                 way = way.map(|w| w + length);
                 // A white mirror: no light is gathered here, the path just turns.
                 origin = point;
@@ -294,6 +366,15 @@ fn radiance(
                 continue;
             }
             Stop::Miss(dir) => {
+                // Water with nothing behind it is as far as its surface.
+                if let Some(way) = way
+                    && let Some((_, to_water)) = wet.as_ref().and_then(|w| w.entry)
+                {
+                    let f = fog_share((way + to_water) as f32, light.fog);
+                    add_fog(light, f, &mut throughput, &mut sum);
+                }
+                let at = (key, bounce);
+                through_water(tracer, light, wet, at, &mut throughput, &mut sum);
                 if bounce == 0 || specular {
                     // The sky as seen; a mirrored ray sees the same as a camera ray. Parallel
                     // rays see the plain sky and the sun's disc, white (the output clamps it).
@@ -313,12 +394,9 @@ fn radiance(
                     } else {
                         sky_radiance(dir[1]).map(|c| c * light.day)
                     };
-                    if bounce == 0 {
-                        sum = seen;
-                    } else {
-                        for k in 0..3 {
-                            sum[k] += throughput[k] * seen[k];
-                        }
+                    // At the camera ray `sum` is 0 and `throughput` 1 but for water.
+                    for k in 0..3 {
+                        sum[k] += throughput[k] * seen[k];
                     }
                 } else {
                     // Light from the sky has the plain sky's luminance: grey by day, tinted by
@@ -489,6 +567,7 @@ pub fn render_path_watched(
         fog: path.fog,
         fog_colour: plain.unwrap_or_else(|| SeenSky::new(sun).horizon_light()),
         place: path.place,
+        water: water_level(path.place, sun),
         parallel: camera.ortho.is_some(),
     };
     let gain = path.exposure.exp2();

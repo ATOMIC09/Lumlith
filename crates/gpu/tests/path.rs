@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use blocks::atlas::AtlasBuilder;
 use blocks::surface::TintColours;
-use common::{Before, atlas, camera, column_tints, fog_scene_and_registry, scene_and_registry};
+use common::{
+    Before, atlas, camera, column_tints, fog_scene_and_registry, pool_atlas,
+    pool_scene_and_registry, scene_and_registry,
+};
 use trace::{PathSettings, Place, Settings, Tracer, Watch};
 
 fn open_gpu() -> Option<gpu::Gpu> {
@@ -194,6 +197,46 @@ fn open_ground_has_the_even_light_in_path_and_quick_light() {
         for (&q, &c) in quick.iter().zip(&cpu.image.rgb) {
             assert!(q.abs_diff(c) <= 1, "{place:?}: quick {q}, path {c}");
         }
+    }
+}
+
+#[test]
+fn deep_water_is_as_dark_on_the_card_as_on_the_cpu() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (scene, registry) = pool_scene_and_registry(8);
+    let atlas = pool_atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let on_gpu = gpu::GpuScene::new(&device, &tracer.pack().unwrap()).unwrap();
+    let settings = Settings {
+        samples: 1,
+        seed: 3,
+        threads: None,
+    };
+    // The water does not bend, so quick light's straight ray is the path's; the slanting rays
+    // have longer ways, some out through the box's side.
+    let mut cam = camera([8.0, 14.0, 8.0], 0.0, 90.0, None);
+    (cam.width, cam.height) = (64, 64);
+    let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+    // Noon and midnight: the deep colour has the sky's light.
+    for ticks in [6000.0, 18000.0] {
+        let path = PathSettings {
+            sun: trace::sun_at_time(ticks),
+            ..PathSettings::default()
+        };
+        let cpu = trace::render_path(&tracer, &cam, &settings, &path).unwrap();
+        let out = gpu::render_path(&on_gpu, &params, &settings, &path).unwrap();
+        // By chance a ray stops at the all but clear surface, about 1 in 500, not the same ones
+        // on the card: those pixels are left out.
+        let apart = out.sums.iter().zip(&cpu.linear);
+        let apart = apart.filter(|(g, c)| (**g - **c).abs() >= 1e-3).count();
+        assert!(apart < out.sums.len() / 100, "{ticks}: {apart} apart");
+        let quick = gpu::render_quick(&on_gpu, &params, &path).unwrap();
+        let apart = quick.iter().zip(&cpu.image.rgb);
+        let apart = apart.filter(|(q, c)| q.abs_diff(**c) > 1).count();
+        assert!(apart < quick.len() / 100, "{ticks}: quick {apart} apart");
     }
 }
 

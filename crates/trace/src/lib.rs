@@ -17,6 +17,7 @@ mod reach;
 mod render;
 mod sky;
 mod walk;
+mod water;
 
 pub use camera::Camera;
 pub use colour::{SHOULDER_START, Tone, shoulder, to_linear, to_srgb};
@@ -44,3 +45,4 @@ pub use sky::{
     sun_at_time, sun_light,
 };
 pub use walk::{Hit, Spot, Tracer};
+pub use water::{WATER_DEEP, WATER_LOSS, water_level};

@@ -205,6 +205,19 @@ fn model_named(name: &str) -> Model {
                 m,
             )
         }
+        // Water that does not bend or mirror, all but clear, so that only its depth counts.
+        "t:clear" => {
+            let mut m = plain(Opacity::Blend);
+            m.medium = Medium::Water;
+            m.ior = 1.0;
+            Model::cube(Face::ALL.map(|_| face("clear", Tint::None)), m)
+        }
+        // A cube that gives light: seen as its texel, without noise.
+        "t:glow" => {
+            let mut lit = plain(Opacity::Opaque);
+            lit.emission = 15.0;
+            Model::cube(Face::ALL.map(|_| face("pattern", Tint::None)), lit)
+        }
         _ => Model::air(),
     }
 }
@@ -289,7 +302,48 @@ pub fn fog_scene_and_registry(before: Before) -> (Scene, Registry) {
     (scene, cells.0)
 }
 
-const NAMES: [&str; 12] = [
+/// A 16 x 16 x 16 box: a floor of lamp cubes under `depth` blocks of clear water.
+pub fn pool_scene_and_registry(depth: usize) -> (Scene, Registry) {
+    let mut indices = vec![0u16; 4096];
+    let mut put = |x: usize, y: usize, z: usize, id: u16| indices[(y << 8) | (z << 4) | x] = id;
+    for z in 0..16 {
+        for x in 0..16 {
+            put(x, 0, z, 13);
+            for y in 1..=depth {
+                put(x, y, z, 12);
+            }
+        }
+    }
+    let chunk = Chunk {
+        pos: ChunkPos { x: 0, z: 0 },
+        dimension: Dimension::Overworld,
+        sections: vec![Section {
+            y: 0,
+            layers: vec![SectionLayer {
+                palette: NAMES.iter().map(|n| BlockState::new(*n, vec![])).collect(),
+                indices,
+            }],
+        }],
+        biomes: Biomes {
+            palette: vec!["minecraft:plains".to_string()],
+            columns: vec![0; 256],
+        },
+    };
+    let bbox = RenderBox::new(Dimension::Overworld, [0, 0, 0], [16, 16, 16]).unwrap();
+    let mut cells = Cells(Registry::new());
+    let (scene, _) = scene::build(&Tiny(chunk), bbox, &mut cells).unwrap();
+    (scene, cells.0)
+}
+
+/// A lamp's white image and the all but clear water of `t:clear`.
+pub fn pool_atlas() -> Atlas {
+    let mut b = AtlasBuilder::new();
+    b.add("pattern", 16, 16, vec![255; 1024]).unwrap();
+    b.add("clear", 16, 16, [0, 0, 0, 1].repeat(256)).unwrap();
+    b.build(4)
+}
+
+const NAMES: [&str; 14] = [
     "minecraft:air",
     "t:cube",
     "t:glass",
@@ -302,6 +356,8 @@ const NAMES: [&str; 12] = [
     "t:tall",
     "t:pane",
     "t:still",
+    "t:clear",
+    "t:glow",
 ];
 
 /// A 16 x 16 x 16 box: a floor, a uniform brick of cubes, and blocks of every kind on the floor.

@@ -27,6 +27,9 @@ use crate::reach::Reach;
 use std::cell::Cell;
 use std::sync::OnceLock;
 
+use crate::path::OFFSET;
+use crate::water::MAX_WATER_CELLS;
+
 use crate::compiled::{CFace, CModel, CPart, CShape, compile, emitter_cells, luminance};
 
 /// The colour of a fallback face or one whose image is not in the atlas.
@@ -450,6 +453,54 @@ impl<'a> Tracer<'a> {
                 CShape::Quad { .. } => false,
             }
         })
+    }
+
+    /// True when the cell at world coordinates holds water, also beside a plant or in a block.
+    fn holds_water(&self, cell: [i64; 3]) -> bool {
+        let id = self
+            .scene
+            .cell(cell[0] as i32, cell[1] as i32, cell[2] as i32);
+        usize::from(id)
+            .checked_sub(1)
+            .and_then(|i| self.models.get(i))
+            .is_some_and(|m| m.parts.iter().any(|p| p.medium == Medium::Water))
+    }
+
+    /// The length of a ray's way through water, from `point` on a water surface with normal
+    /// `normal` (facing the ray's origin) along the unit vector `dir`: cell by cell while they
+    /// hold water, at most `most` and [`MAX_WATER_CELLS`] cells.
+    pub(crate) fn water_length(
+        &self,
+        point: [f64; 3],
+        normal: [f64; 3],
+        dir: [f64; 3],
+        most: f64,
+    ) -> f64 {
+        // The point lies on the surface; the first cell is the one behind it.
+        let mut cell: [i64; 3] =
+            std::array::from_fn(|a| (point[a] - normal[a] * OFFSET).floor() as i64);
+        let mut length = 0.0f64;
+        for _ in 0..MAX_WATER_CELLS {
+            if !self.holds_water(cell) {
+                break;
+            }
+            let (mut exit, mut axis) = (f64::INFINITY, 0);
+            for a in 0..3 {
+                if dir[a] != 0.0 {
+                    let border = cell[a] + i64::from(dir[a] > 0.0);
+                    let at = (border as f64 - point[a]) / dir[a];
+                    if at < exit {
+                        (exit, axis) = (at, a);
+                    }
+                }
+            }
+            if exit >= most {
+                return most;
+            }
+            length = length.max(exit);
+            cell[axis] += if dir[axis] > 0.0 { 1 } else { -1 };
+        }
+        length
     }
 
     /// The fraction of light that gets along a ray through see-through surfaces: each partial

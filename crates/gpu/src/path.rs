@@ -56,6 +56,8 @@ pub(crate) struct LightParams {
     plain: [f32; 4],
     /// The factors of the even light outside the overworld: up, side, down.
     even: [[f32; 4]; 3],
+    /// The light at the surface of water, per channel; then 0.
+    water: [f32; 4],
     seed: [u32; 2],
     /// The samples of the batch: `first` to `end` (exclusive).
     first: u32,
@@ -157,6 +159,7 @@ pub(crate) fn light_params(
             [r, g, b, kind]
         }),
         even: path.place.even_faces().unwrap_or_default().map(v4),
+        water: v4(trace::water_level(path.place, sun)),
         sky_at: sky_at.word,
         seen: trace::SeenSky::new(sun).with_clouds(path.clouds).to_array(),
         box_min: {

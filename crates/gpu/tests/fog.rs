@@ -228,3 +228,28 @@ fn a_mirrored_wall_is_as_far_as_the_way_over_the_water() {
         assert!(on_mirrored > 100, "{counts:?}");
     }
 }
+
+#[test]
+fn a_dry_nether_box_looks_the_same_from_far_outside_in_quick_light() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    // Parallel rays to the wall from just inside the box and from 30 blocks before it: the way
+    // for the fog counts from the box, so it is below 0 outside, and nothing there is water.
+    let view = |z: f64| {
+        let cam = camera([8.0, 8.0, z], 0.0, 0.0, Some(4.0));
+        let path = PathSettings {
+            place: trace::Place::NETHER,
+            ..light(24.0)
+        };
+        quick(Before::Nothing, &cam, &path, &device)
+    };
+    let (inside, outside) = (view(0.01), view(-30.0));
+    let most = inside
+        .iter()
+        .zip(&outside)
+        .map(|(&a, &b)| off(a, b))
+        .fold(0.0, f32::max);
+    assert!(most <= 1.0, "{most}");
+}

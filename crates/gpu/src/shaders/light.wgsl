@@ -61,6 +61,8 @@ struct LightU {
     even_up: vec4<f32>,
     even_side: vec4<f32>,
     even_down: vec4<f32>,
+    // The light at the surface of water (`water_level` in water.rs).
+    water: vec4<f32>,
     // The seed (low and high word), and the samples `s0` to `s1` of this batch.
     seed_lo: u32,
     seed_hi: u32,

@@ -435,6 +435,30 @@ struct Stop {
     way: f32,
 }
 
+// `Wet` in water.rs: with `g_wet_on`, `first_stop` notes the stretches of its way that go into
+// water, and `radiance` then walks them, in one place so that the shader stays small. More than
+// `MAX_STRETCHES` on one way are not counted. `g_wet_way` is the length of the way up to the
+// first.
+const MAX_STRETCHES: u32 = 2u;
+struct Stretch {
+    base: vec3<f32>,
+    n: vec3<f32>,
+    d: vec3<f32>,
+    most: f32,
+}
+var<private> g_wet_on: bool = false;
+var<private> g_wet_count: u32;
+var<private> g_wet: array<Stretch, MAX_STRETCHES>;
+var<private> g_wet_way: f32;
+
+// The water from `base` along `d` is at most `most` blocks of it.
+fn keep_water(base: vec3<f32>, n: vec3<f32>, d: vec3<f32>, most: f32) {
+    if g_wet_count < MAX_STRETCHES {
+        g_wet[g_wet_count] = Stretch(base, n, d, most);
+        g_wet_count += 1u;
+    }
+}
+
 // `first_stop`: the first surface a ray stops at. `see` is set when the ray met a partial surface
 // or skipped a same-medium face.
 fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<i32>, skip_part: u32, key: u32, bounce: u32, see: ptr<function, bool>) -> Stop {
@@ -448,6 +472,9 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
     var crossed = 0u;
     // The length of the segments before the one in hand.
     var before = 0.0;
+    // The normal of the water surface the segment in hand starts on, when it goes into water.
+    var water = false;
+    var water_n = vec3<f32>(0.0);
     // Ends: every pass returns or adds 1 to `crossed`; only that way, below `MAX_PARTIAL`, does it go on.
     loop {
         g_skip_on = sk_on;
@@ -459,6 +486,9 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
             *see = true;
         }
         if !hit.found {
+            if water {
+                keep_water(base, water_n, d, FAR);
+            }
             return Stop(0u, hit, base, d, vec3<i32>(0), 0u, 0.0);
         }
         if hit.coverage < 1.0 {
@@ -472,6 +502,9 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
                 if random(key, bounce, 32u + crossed).x < schlick(ior, cos_i) {
                     let p = b0 + d0 * (travelled + hit.t);
                     let way = before + travelled + hit.t;
+                    if water {
+                        keep_water(b0, water_n, d0, travelled + hit.t);
+                    }
                     return Stop(2u, hit, p + n * OFFSET, reflect_dir(d, n), hit.cell, hit.part, way);
                 }
             }
@@ -484,6 +517,16 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
                 start = b0 + d0 * travelled;
                 if words[hit.pword + 2u] == 1u && ior > 0.0 {
                     // Into the water: a new segment from the hit point, bent.
+                    if water {
+                        keep_water(b0, water_n, d0, travelled);
+                    }
+                    if g_wet_on {
+                        water = true;
+                        water_n = n;
+                        if g_wet_count == 0u {
+                            g_wet_way = before + travelled;
+                        }
+                    }
                     base = start;
                     d = refract_dir(d, n, ior);
                     before += travelled;
@@ -493,6 +536,9 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
             }
         }
         hit.t += travelled;
+        if water {
+            keep_water(base, water_n, d, hit.t);
+        }
         return Stop(1u, hit, base, d, hit.cell, hit.part, before + hit.t);
     }
     // Not reached: the loop returns.
@@ -555,6 +601,9 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
     for (var bounce = 0u; bounce <= light.depth; bounce++) {
         // Only the camera ray (bounce 0) counts for the see-through statistic.
         var seen = false;
+        // Water darkens only the camera's direct way.
+        g_wet_on = direct;
+        g_wet_count = 0u;
         let found = first_stop(origin, dir, skip_on, skip_cell, skip_part, key, bounce, &seen);
         if seen && bounce == 0u {
             see = true;
@@ -567,8 +616,32 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
             }
             sum += even * open;
         }
+        // `through_water`: the deep colour is seen when a ray upward from where the path went
+        // into the water leaves the box, so that water in a cave stays dark.
+        var wet_light = vec3<f32>(0.0);
+        var wet_through = vec3<f32>(1.0);
+        if g_wet_count > 0u {
+            var glow = vec3<f32>(0.0);
+            // Ends: `i` counts up to `g_wet_count`, at most `MAX_STRETCHES`.
+            for (var i = 0u; i < g_wet_count; i++) {
+                let w = g_wet[i];
+                let t = exp(-water_length(w.base, w.n, w.d, w.most) * WATER_LOSS);
+                glow += wet_through * (vec3<f32>(1.0) - t);
+                wet_through *= t;
+            }
+            let u = draw(key, bounce, 48u);
+            let r = sqrt(u.x);
+            let a = u.y * TAU;
+            let up = vec3<f32>(r * cos(a), sqrt(max(1.0 - u.x, 0.0)), r * sin(a));
+            let entry = g_wet[0].base + g_wet[0].n * OFFSET;
+            if transmittance(entry, up, false, vec3<i32>(0), 0u) > 0.0 {
+                wet_light = WATER_DEEP * light.water.xyz * glow;
+            }
+        }
         if found.kind == 2u {
             // A white mirror: no light is gathered here, the path just turns.
+            sum += throughput * wet_light;
+            throughput *= wet_through;
             way += found.way;
             origin = found.o;
             dir = found.d;
@@ -581,13 +654,20 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         }
         if found.kind == 0u {
             let md = found.d;
+            // Water with nothing behind it is as far as its surface.
+            if direct && g_wet_count > 0u {
+                let f = fog_share(way + g_wet_way);
+                if f > 0.0 {
+                    sum += throughput * light.fog.xyz * f;
+                    throughput *= 1.0 - f;
+                }
+            }
+            sum += throughput * wet_light;
+            throughput *= wet_through;
             if bounce == 0u || specular {
                 let s = met_sky(origin, md);
-                if bounce == 0u {
-                    sum = s;
-                } else {
-                    sum += throughput * s;
-                }
+                // At the camera ray `sum` is 0 and `throughput` 1 but for water.
+                sum += throughput * s;
             } else {
                 // Light from the sky has the plain sky's luminance: grey by day, tinted by the
                 // moon at night.
@@ -611,6 +691,8 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
                 throughput *= 1.0 - f;
             }
         }
+        sum += throughput * wet_light;
+        throughput *= wet_through;
         let part_flags = words[hit.pword + 3u];
         if (part_flags & 2u) != 0u {
             // Seen: the texel as it is, nothing else. Cast: what a bounce ray from a surface
