@@ -9,6 +9,10 @@ publish.workspace = true
 name = "lumlith-app"
 path = "src/main.rs"
 
+[features]
+# A build for trying the self-update against a server on this computer; never in a release.
+try-update = []
+
 [dependencies]
 bedrock = { path = "../bedrock" }
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "wayland", "x11", "system_fonts"] }
@@ -23,9 +27,11 @@ rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", 
 serde_json = "1"
 # Asks for the newest release, over the system's own TLS.
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default"] }
+update = { path = "../update" }
 world = { path = "../world" }
 
-# The shell's way to show a file selected in its folder, and the calls of `--uninstall`.
+# The shell's way to show a file selected in its folder, the calls of `--uninstall`, and the
+# registry's note of where the program is installed.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
@@ -33,6 +39,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_ApplicationInstallationAndServicing",
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Controls",

@@ -16,7 +16,7 @@ use project::Places;
 use carry::Old;
 pub use carry::{Carried, Geometry, Slot};
 
-use crate::about::{self, About};
+use crate::about::About;
 use crate::areas::Areas;
 use crate::card::Card;
 use crate::changed::Changed;
@@ -40,6 +40,7 @@ use crate::saving::{Saving, Switches};
 use crate::scan::{Found, Item, Scanner};
 use crate::scene_open::{Scenes, Source};
 use crate::script::Script;
+use crate::self_update::{self, SelfUpdate};
 use crate::switch;
 use crate::theme;
 use crate::wall::{Mark, WallView};
@@ -55,6 +56,8 @@ pub struct Begin {
     pub saving: Saving,
     /// What is known of the newest release.
     pub newer: Newer,
+    /// The program's update of itself.
+    pub update: SelfUpdate,
     /// The worlds read before the window opened.
     pub items: Vec<Item>,
     /// A world to open at once.
@@ -102,6 +105,8 @@ pub struct App {
     choose: Choose,
     /// What is known of the newest release.
     newer: Newer,
+    /// The program's update of itself.
+    update: SelfUpdate,
     /// The scene files being opened.
     scenes: Scenes,
     /// How the worlds closed in this run were left.
@@ -195,10 +200,11 @@ impl App {
         scanner.check(&begin.items);
         // In the background: nothing here waits for the answer.
         let mut newer = begin.newer;
-        if newer::asks(old.is_none(), begin.scripted, begin.saving.updates())
-            && let Some(source) = about::source()
+        let scripted = begin.scripted && !self_update::SCRIPTS_COUNT;
+        if newer::asks(old.is_none(), scripted, begin.saving.updates())
+            && let Some(url) = self_update::latest_url()
         {
-            newer = Newer::ask(source, cc.egui_ctx.clone());
+            newer = Newer::ask(url, cc.egui_ctx.clone());
         }
         let mut old = old;
         // What was read and opened before stays.
@@ -231,6 +237,7 @@ impl App {
             choose: Choose::new(lasting.places.clone(), begin.saving.ask_beside()),
             saving: begin.saving,
             newer,
+            update: begin.update,
             kept: HashMap::new(),
             items: begin.items,
             pictures: Pictures::default(),

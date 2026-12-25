@@ -35,7 +35,7 @@ impl Key {
 }
 
 /// The signature in a release's text, not yet held against an installer.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Signed {
     version: String,
     key: Key,

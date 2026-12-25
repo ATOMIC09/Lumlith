@@ -5,10 +5,12 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use eframe::egui;
+use update::Signed;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-/// A release's number: major, minor, patch.
-pub type Version = [u64; 3];
+use crate::self_update;
+
+pub use update::Version;
 
 /// This program's version.
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -17,7 +19,7 @@ const TIME_LIMIT: Duration = Duration::from_secs(10);
 /// The most bytes of an answer that are read.
 const MOST_BYTES: u64 = 1 << 20;
 /// The most redirects followed: GitHub sends one for a renamed or moved repository.
-const MOST_REDIRECTS: u32 = 3;
+pub const MOST_REDIRECTS: u32 = 3;
 
 /// What is known of the newest release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,11 +32,18 @@ pub enum State {
     Newer(Version),
 }
 
+/// What is taken of an answer.
+struct Release {
+    version: Version,
+    /// The signature of its installer, kept only of a newer one.
+    signed: Option<Signed>,
+}
+
 /// The newest release, as far as it is known.
 #[derive(Default)]
 pub struct Newer {
-    reply: Option<Receiver<Option<Version>>>,
-    latest: Option<Version>,
+    reply: Option<Receiver<Option<Release>>>,
+    latest: Option<Release>,
 }
 
 /// Whether to ask: only at the program's start, not for a window that follows a lost one,
@@ -44,7 +53,7 @@ pub fn asks(first_window: bool, scripted: bool, on: bool) -> bool {
 }
 
 /// Where the newest release of the source at `address` is asked for.
-fn question(address: &str) -> Option<String> {
+pub fn question(address: &str) -> Option<String> {
     let repository = address.strip_prefix("https://github.com/")?;
     Some(format!(
         "https://api.github.com/repos/{repository}/releases/latest"
@@ -66,15 +75,25 @@ fn tagged(tag: &str) -> Option<Version> {
     number(tag.strip_prefix('v')?)
 }
 
-/// The number in the answer's `tag_name`.
-fn answered(answer: &[u8]) -> Option<Version> {
+/// True for a number above this program's.
+fn is_newer(version: Version) -> bool {
+    Some(version) > number(CURRENT)
+}
+
+/// The number in the answer's `tag_name`, and of a newer one the signature in its `body`.
+fn answered(answer: &[u8]) -> Option<Release> {
     let answer: serde_json::Value = serde_json::from_slice(answer).ok()?;
-    tagged(answer.get("tag_name")?.as_str()?)
+    let version = tagged(answer.get("tag_name")?.as_str()?)?;
+    let body = answer.get("body").and_then(|b| b.as_str());
+    let signed = body
+        .filter(|_| is_newer(version))
+        .and_then(|body| self_update::offered(body, version));
+    Some(Release { version, signed })
 }
 
 /// Asks `url` once, following a few redirects, all within `limit`. Sends nothing of the user or
-/// the computer. Of the answer only a number is taken; nothing in it is opened.
-fn ask(url: &str, limit: Duration) -> Option<Version> {
+/// the computer. Of the answer only a number and a signature are taken; nothing in it is opened.
+fn ask(url: &str, limit: Duration) -> Option<Release> {
     // The system's own TLS and certificates.
     let tls = TlsConfig::builder()
         .provider(TlsProvider::NativeTls)
@@ -96,11 +115,8 @@ fn ask(url: &str, limit: Duration) -> Option<Version> {
 }
 
 impl Newer {
-    /// Asks for the newest release of the source at `address`, and draws again once it knows.
-    pub fn ask(address: &str, ctx: egui::Context) -> Newer {
-        let Some(url) = question(address) else {
-            return Newer::default();
-        };
+    /// Asks `url` for the newest release, and draws again once it knows.
+    pub fn ask(url: String, ctx: egui::Context) -> Newer {
         let (send, reply) = channel();
         // Left to itself: the program's end does not wait for it.
         std::thread::spawn(move || {
@@ -117,7 +133,10 @@ impl Newer {
     /// Takes `tag` as the answer, for a script.
     pub fn answer(&mut self, tag: &str) {
         self.reply = None;
-        self.latest = tagged(tag);
+        self.latest = tagged(tag).map(|version| Release {
+            version,
+            signed: None,
+        });
     }
 
     /// Drops what is known and what is still to come.
@@ -131,11 +150,17 @@ impl Newer {
             self.latest = latest;
             self.reply = None;
         }
-        match self.latest {
+        match self.latest.as_ref().map(|r| r.version) {
             None => State::Unknown,
-            Some(latest) if Some(latest) > number(CURRENT) => State::Newer(latest),
+            Some(latest) if is_newer(latest) => State::Newer(latest),
             Some(_) => State::UpToDate,
         }
+    }
+
+    /// The signature of the newer release's installer, if it has a valid line.
+    #[expect(dead_code, reason = "the button of U4b")]
+    pub fn signed(&self) -> Option<&Signed> {
+        self.latest.as_ref()?.signed.as_ref()
     }
 }
 

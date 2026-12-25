@@ -47,9 +47,14 @@ fn reply(status: &str, body: &str) -> Vec<u8> {
         .into_bytes()
 }
 
+/// The number of an asked release.
+fn version_at(url: &str, limit: Duration) -> Option<Version> {
+    ask(url, limit).map(|r| r.version)
+}
+
 fn asked_of(answer: Vec<u8>) -> Option<Version> {
     let (url, asked) = server(answer);
-    let found = ask(&url, TIME_LIMIT);
+    let found = version_at(&url, TIME_LIMIT);
     asked.join().unwrap();
     found
 }
@@ -59,7 +64,7 @@ const RELEASE: &str = r#"{"tag_name": "v1.2.10", "html_url": "https://example.co
 #[test]
 fn the_question_names_the_program_and_nothing_else() {
     let (url, asked) = server(reply("200 OK", RELEASE));
-    assert_eq!(ask(&url, TIME_LIMIT), Some([1, 2, 10]));
+    assert_eq!(version_at(&url, TIME_LIMIT), Some([1, 2, 10]));
     let asked = asked.join().unwrap().to_ascii_lowercase();
     let mut lines: Vec<&str> = asked.trim().lines().collect();
     assert_eq!(lines.remove(0), "get /latest http/1.1");
@@ -82,13 +87,13 @@ fn what_is_no_release_is_no_answer() {
 fn a_redirect_is_followed() {
     for status in ["301 Moved Permanently", "307 Temporary Redirect"] {
         let (url, asked) = server_of(vec![moved(status), reply("200 OK", RELEASE)]);
-        assert_eq!(ask(&url, TIME_LIMIT), Some([1, 2, 10]), "{status}");
+        assert_eq!(version_at(&url, TIME_LIMIT), Some([1, 2, 10]), "{status}");
         let asked = asked.join().unwrap();
         assert!(asked[1].starts_with("GET /to "), "{status}");
     }
     // To nowhere.
     let (url, asked) = server_of(vec![moved("301 Moved"), reply("404 Not Found", "")]);
-    assert_eq!(ask(&url, TIME_LIMIT), None);
+    assert_eq!(version_at(&url, TIME_LIMIT), None);
     asked.join().unwrap();
 }
 
@@ -101,13 +106,13 @@ fn too_many_redirects_are_no_answer() {
         answers
     };
     let (url, asked) = server_of(chain(MOST_REDIRECTS));
-    assert_eq!(ask(&url, TIME_LIMIT), Some([1, 2, 10]));
+    assert_eq!(version_at(&url, TIME_LIMIT), Some([1, 2, 10]));
     asked.join().unwrap();
     // The server is left waiting for a request that does not come.
     let mut answers = chain(MOST_REDIRECTS + 1);
     answers.pop();
     let (url, asked) = server_of(answers);
-    assert_eq!(ask(&url, TIME_LIMIT), None);
+    assert_eq!(version_at(&url, TIME_LIMIT), None);
     asked.join().unwrap();
 }
 
@@ -123,9 +128,9 @@ fn a_silent_or_missing_server_is_given_up() {
     // Accepts nothing: the request waits until the limit.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
-    assert_eq!(ask(&url, Duration::from_millis(200)), None);
+    assert_eq!(version_at(&url, Duration::from_millis(200)), None);
     drop(listener);
-    assert_eq!(ask(&url, Duration::from_millis(500)), None);
+    assert_eq!(version_at(&url, Duration::from_millis(500)), None);
 }
 
 #[test]
@@ -147,8 +152,18 @@ fn only_three_numbers_after_a_v() {
     ] {
         assert_eq!(tagged(tag), None, "{tag}");
     }
-    assert_eq!(answered(br#"{"tag_name": 3}"#), None);
-    assert_eq!(answered(br#"{"name": "v1.1.0"}"#), None);
+    assert!(answered(br#"{"tag_name": 3}"#).is_none());
+    assert!(answered(br#"{"name": "v1.1.0"}"#).is_none());
+}
+
+#[test]
+fn of_a_release_without_a_valid_line_only_the_number_is_kept() {
+    for body in ["", "text", "<!-- lumlith-update 99.0.0 00000000 00 -->"] {
+        let answer = serde_json::json!({ "tag_name": "v99.0.0", "body": body }).to_string();
+        let release = answered(answer.as_bytes()).unwrap();
+        assert_eq!(release.version, [99, 0, 0]);
+        assert!(release.signed.is_none(), "{body}");
+    }
 }
 
 #[test]

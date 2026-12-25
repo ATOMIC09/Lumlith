@@ -191,6 +191,7 @@ impl App {
             places: self.lasting.places.clone(),
             saving: std::mem::take(&mut self.saving),
             newer: std::mem::take(&mut self.newer),
+            update: std::mem::take(&mut self.update),
             items: std::mem::take(&mut self.items),
             world: None,
             fonts: self.lasting.fonts.clone(),

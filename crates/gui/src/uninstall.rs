@@ -10,9 +10,7 @@ use std::process::{Command, ExitCode};
 
 use crate::about::size_text;
 use crate::message::{self, Button, Message};
-
-/// The window holds this mutex for as long as it runs.
-const OPEN_NAME: &str = "Local\\Lumlith-app";
+use crate::self_update;
 
 const QUESTION: &str = "Remove Lumlith?";
 const STAYS: &str = "Your pictures and scenes stay.";
@@ -48,14 +46,24 @@ fn removal(system: &Path, code: &str) -> Command {
     command
 }
 
+/// The mutex the window holds for as long as it runs.
+fn open_name() -> String {
+    format!("Local\\{}-app", self_update::name())
+}
+
 /// Marks the program as open until it ends: the handle is never closed.
 pub fn mark_open() {
-    message::hold_mutex(OPEN_NAME);
+    message::hold_mutex(&open_name());
+}
+
+/// True while a window of Lumlith is open.
+pub fn is_open() -> bool {
+    message::mutex_exists(&open_name())
 }
 
 /// Waits until no window of Lumlith is open; false when the user gives up.
-fn closed() -> bool {
-    while message::mutex_exists(OPEN_NAME) {
+pub fn closed() -> bool {
+    while is_open() {
         let asked = Message {
             content: IS_OPEN,
             buttons: &[Button::Retry, Button::Cancel],

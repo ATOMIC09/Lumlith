@@ -62,6 +62,7 @@ mod saving;
 mod scan;
 mod scene_open;
 mod script;
+mod self_update;
 mod shelf;
 mod slide;
 mod slider;
@@ -116,6 +117,12 @@ fn main() -> ExitCode {
         }
         #[cfg(windows)]
         Ok(options::Command::Uninstall { code, data }) => return uninstall::run(&code, data),
+        #[cfg(windows)]
+        Ok(options::Command::Apply {
+            installer,
+            program,
+            args,
+        }) => return self_update::apply::run(&installer, &program, &args),
         Ok(options::Command::Run(options)) => options,
         Err(e) => return fail(&format!("{e}\n{}", options::USAGE)),
     };
@@ -135,9 +142,10 @@ fn fail(text: &str) -> ExitCode {
 fn run(options: &options::Options, start: Instant) -> Result<(), String> {
     // Tells `--uninstall` that Lumlith is open; a script run is no window of the user's.
     #[cfg(windows)]
-    if options.script.is_none() {
+    if options.script.is_none() || self_update::SCRIPTS_COUNT {
         uninstall::mark_open();
     }
+    self_update::clean();
     let script = match &options.script {
         Some(path) => {
             let text = std::fs::read_to_string(path)
@@ -172,6 +180,7 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
         places,
         saving,
         newer: newer::Newer::default(),
+        update: self_update::SelfUpdate::new(options.after),
         items,
         world: options.world.clone(),
         fonts,

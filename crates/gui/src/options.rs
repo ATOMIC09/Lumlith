@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use project::Folders;
 
+use crate::self_update::After;
+
 /// The text of `--help`.
 pub const USAGE: &str = "\
 usage: lumlith-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--packs-dir <dir>] [--cache-dir <dir>] [--scenes-dir <dir>] [--settings <file>] [--adapter <text>] [--script <file>]
@@ -30,6 +32,8 @@ usage: lumlith-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--pack
                         newest <tag> (the newest release, which a script never asks for);
                         several paths are split by |; # starts a comment
 
+The program's own update starts it again with --updated or --update-failed.
+
 Windows' settings start --uninstall {product code} [--uninstall-data <folder>] to remove Lumlith.";
 
 /// What the command line asks for.
@@ -46,6 +50,16 @@ pub enum Command {
         code: String,
         /// Stands for the program's folder in the local app data.
         data: Option<PathBuf>,
+    },
+    /// Wait for Lumlith to close, have Windows install the file, and start the program.
+    #[cfg(windows)]
+    Apply {
+        /// The installer.
+        installer: PathBuf,
+        /// The installed program.
+        program: PathBuf,
+        /// What it is started with again.
+        args: Vec<OsString>,
     },
 }
 
@@ -64,6 +78,43 @@ pub struct Options {
     pub script: Option<PathBuf>,
     /// A world to open at once.
     pub world: Option<String>,
+    /// How the update went that started this program.
+    pub after: Option<After>,
+}
+
+/// The options that take a value.
+const VALUED: [&str; 8] = [
+    "--worlds-dir",
+    "--snapshot-dir",
+    "--packs-dir",
+    "--cache-dir",
+    "--scenes-dir",
+    "--settings",
+    "--adapter",
+    "--script",
+];
+
+/// Of the arguments the program was started with, those it gets again after an update: all
+/// but the script and what was said of an earlier update.
+pub fn passed_on(args: &[OsString]) -> Vec<OsString> {
+    let mut passed = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let name = arg.to_string_lossy();
+        if name == "--updated" || name == "--update-failed" {
+            continue;
+        }
+        // A value goes with its option, whatever it looks like.
+        let value = VALUED
+            .contains(&name.as_ref())
+            .then(|| iter.next())
+            .flatten();
+        if name != "--script" {
+            passed.push(arg.clone());
+            passed.extend(value.cloned());
+        }
+    }
+    passed
 }
 
 /// Reads the arguments after the program's name.
@@ -72,6 +123,18 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
     #[cfg(windows)]
     if args.first().is_some_and(|a| a == "--uninstall") {
         return uninstall(&args[1..]);
+    }
+    // It stands first too; all after its two paths is passed on as it is.
+    #[cfg(windows)]
+    if args.first().is_some_and(|a| a == crate::self_update::APPLY) {
+        let [_, installer, program, rest @ ..] = args else {
+            return Err("--apply-update takes an installer and a program".to_string());
+        };
+        return Ok(Command::Apply {
+            installer: installer.into(),
+            program: program.into(),
+            args: rest.to_vec(),
+        });
     }
     let mut options = Options::default();
     let mut iter = args.iter();
@@ -90,6 +153,8 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
             "--settings" => options.settings = Some(value()?.into()),
             "--adapter" => options.adapter = Some(value()?.to_string_lossy().into_owned()),
             "--script" => options.script = Some(value()?.into()),
+            "--updated" => options.after = Some(After::Updated),
+            "--update-failed" => options.after = Some(After::Failed),
             _ if name.starts_with('-') => return Err(format!("unknown option '{name}'")),
             _ if options.world.is_some() => return Err("only one world can be given".to_string()),
             _ => options.world = Some(name.into_owned()),
@@ -158,6 +223,75 @@ mod tests {
         assert!(read(&["--nothing"]).is_err());
         assert!(matches!(read(&["w"]), Ok(Command::Run(o)) if o.world.as_deref() == Some("w")));
         assert!(read(&["a", "b"]).is_err());
+    }
+
+    #[test]
+    fn what_an_update_said_goes_with_all_options() {
+        for (arg, after) in [
+            ("--updated", After::Updated),
+            ("--update-failed", After::Failed),
+        ] {
+            let Ok(Command::Run(o)) = read(&["--adapter", "a", arg, "w", "--cache-dir", "c"])
+            else {
+                panic!("not read");
+            };
+            assert_eq!(o.after, Some(after));
+            assert_eq!(o.world.as_deref(), Some("w"));
+            assert_eq!(o.folders.cache_dir, Some(PathBuf::from("c")));
+        }
+        assert!(matches!(read(&["w"]), Ok(Command::Run(o)) if o.after.is_none()));
+    }
+
+    #[test]
+    fn the_arguments_are_passed_on_but_the_script_and_the_last_update() {
+        let passed =
+            |args: &[&str]| passed_on(&args.iter().map(OsString::from).collect::<Vec<_>>());
+        let kept = passed(&[
+            "--updated",
+            "--worlds-dir",
+            "C:\\my worlds\\",
+            "--script",
+            "f.txt",
+            "a \"quoted\" world",
+            "--update-failed",
+            "--adapter",
+            "--script",
+        ]);
+        assert_eq!(
+            kept,
+            [
+                "--worlds-dir",
+                "C:\\my worlds\\",
+                "a \"quoted\" world",
+                "--adapter",
+                "--script"
+            ]
+        );
+        assert!(passed(&["--script"]).is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn apply_update_takes_two_paths_and_the_rest_as_it_is() {
+        let Ok(Command::Apply {
+            installer,
+            program,
+            args,
+        }) = read(&[
+            "--apply-update",
+            "a b.msi",
+            "p q.exe",
+            "--uninstall",
+            "x \"y\"",
+        ])
+        else {
+            panic!("not read");
+        };
+        assert_eq!(installer, PathBuf::from("a b.msi"));
+        assert_eq!(program, PathBuf::from("p q.exe"));
+        assert_eq!(args, ["--uninstall", "x \"y\""]);
+        assert!(read(&["--apply-update", "a.msi"]).is_err());
+        assert!(read(&["w", "--apply-update", "a", "b"]).is_err());
     }
 
     #[cfg(windows)]
