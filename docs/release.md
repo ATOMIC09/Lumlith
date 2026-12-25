@@ -33,6 +33,7 @@ The download lines in `README.md` hold the version in their texts and addresses.
 
 ## Notes of a release
 
-- They stand only in the GitHub release: no `CHANGELOG.md`, and nothing in the program.
+- They stand only in the GitHub release: no `CHANGELOG.md`, and no copy in the program, which fetches them when asked (298).
 - The main session writes them from the commits since the last tag: three to six lines in the user's words, without what nobody notices (docs, tests, tidying). The user has the last word.
-- Idea for 1.1.0, with the self-update: a row "What's new" in the panel that opens the release page of the installed version in the browser (`<address>/releases/tag/v<version>`). It fetches nothing. No window after an update. To be shown as a drawing first.
+- The changes come first, under `## New`, `## Fixed` and, if needed, `## Changed`; then `## Download` and the rest. What stands above `## Download` is what the program is to show, so it holds only headings, lists, bold text and links: no tables, boxes or pictures.
+- For 1.1.0, with the self-update (298): "What's new" in the panel shows the changes inside the program. They are fetched from the GitHub release only when the user opens it, never by themselves. To be shown as a drawing first.
