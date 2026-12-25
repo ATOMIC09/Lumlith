@@ -419,3 +419,14 @@ A patch. The user approves each task; U1 first. The process of a release is in [
 | U6 | The release: version, notes, full test, tag, readme lines | the user publishes; 1.0.0 shows "New version" |
 
 The first real self-update is the one from 1.0.1 to the version after it.
+## Version 1.0.2: reading the map (decisions 315 and 316)
+
+A patch. One task at a time: a short design, the user's go, then the code. Rules for tests and trials: 311 and 312.
+
+| Task | What | Acceptance |
+| --- | --- | --- |
+| V1 | Version 1.0.2 in `Cargo.toml` as the first commit; then the file names that never change (315) in the job `draft` | against stand-ins: every file is there under the agreed names, the installer also under its name with the version; both installers have the same checksum; the text names no file that is not there; the signature still passes `check-update` |
+| V2 | Drawing: the grid close, at the zoom where it goes away, over snow, water and the black of missing land, and together with a box; the side column with the switch; the status bar with a long block name and a biome, at 800 x 500 too | the user's yes; no code before it |
+| V3 | The biome's name in the status bar | names at known places of the test worlds equal the ids read straight from the world, in every dimension the worlds have; under "Hide above" it is the biome of the block that is shown; nothing for an unknown id; maps saved by 1.0.1 are not drawn again |
+| V4 | The chunk grid | lines on multiples of 16, also at negative coordinates; the map without it is the same to the byte as before; "Screenshot" with it on and off; the switch is there after a restart, and settings of 1.0.1 open; moving the map stays as fast as before |
+| V5 | The release: notes, full test, tag, readme lines (`release.md`) | the user publishes; an installed 1.0.1 updates itself to 1.0.2 with a click on "Update", and settings and saved maps are still there |
