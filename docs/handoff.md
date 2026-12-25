@@ -130,7 +130,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 - U1a is done and pushed: `.github/workflows/checks.yml`, `.github/count-tests.py`, `rust-toolchain.toml` (1.99.1), version 1.0.1, the badge in the readme. The first run on GitHub (`a841aa4`) is green, 5 min 25 s from nothing, no cache: clippy 73 s, building the tests 84 s, running them 140 s; the count is the same as here. The main session may read runs with `gh` (the user's word); it still changes nothing on GitHub.
 - U1b is done and tried on GitHub (decisions 304, 305, `release.md`): the tag `v1.0.1-try1` made a draft with the three files in about 12 minutes (checks 10, build 5.5 beside them, scan 2), `v9.9.9` was refused at the first step. Text, checksums and debug files of the draft are right, "latest" is still 1.0.0, the key is there for tags `v*` only.
 - **The scan of the trial: installer 0 of 61, command line 0 of 70, window 1 of 68, Microsoft with `Trojan:Win32/Wacatac.B!ml`, a guess by machine learning as with 1.0.0.** Count on it for the real 1.0.1: the draft then waits until Microsoft has cleared the file (text in `out/release/microsoft-report.txt`).
-- Still to do for U1, by the user: start the window from the draft, open and cancel the installer; then delete the draft and the tags `v1.0.1-try1` and `v9.9.9` on GitHub; they are deleted here as well.
+- U1 is finished: the user tried the files of the draft and deleted it with both trial tags.
 - U2 is done: the drawing is approved (decision 306, `design.md`). Next is U3, the update signature: show its design first.
 - A trial installer is only opened and cancelled: Windows takes two builds of one version for the same product and would refuse the real 1.0.1.
 
