@@ -230,6 +230,8 @@ struct Scale {
     cut: Cut,
     applied: i32,
     held: Option<RenderBox>,
+    range: (i32, i32),
+    drawn: Vec<String>,
     follows: bool,
     time: f64,
 }
@@ -248,6 +250,8 @@ impl Scale {
             cut: Cut::default(),
             applied: 319,
             held: None,
+            range: OVERWORLD,
+            drawn: Vec::new(),
             follows,
             time: 1.0,
         };
@@ -266,18 +270,19 @@ impl Scale {
         };
         let mut got = None;
         let ctx = self.ctx.clone();
+        self.drawn.clear();
         let mut output = ctx.run_ui(raw, |root| {
             let region = Rect::from_min_size(Pos2::ZERO, vec2(260.0, 428.0));
             let held = self.held.as_mut();
             got = self.cut.ui(
                 root,
                 region,
-                OVERWORLD,
+                self.range,
                 self.applied,
                 &[],
                 held,
                 self.follows,
-                &mut Vec::new(),
+                &mut self.drawn,
             );
         });
         // Nothing is painted, so the font textures are not wanted.
@@ -435,4 +440,131 @@ fn home_on_the_map_is_where_each_dimension_first_showed() {
     let later = (level(8), [500.0, 500.0]);
     assert_eq!(places.home(Dimension::Overworld, later), first);
     assert_eq!(places.home(Dimension::End, later), later);
+}
+
+/// The middle of a control that is there now.
+fn control(scale: &mut Scale, id: egui::Id) -> Option<Pos2> {
+    // What egui tells of may be two frames old.
+    scale.frame(Vec::new());
+    scale.frame(Vec::new());
+    scale.ctx.read_response(id).map(|r| r.rect.center())
+}
+
+#[test]
+fn a_handle_takes_its_line_at_every_display_scale() {
+    let scale = Rect::from_min_size(pos2(16.0, 40.0), vec2(120.0, 384.0));
+    for ppp in [1.0, 1.25, 1.5, 2.0] {
+        let held = |x, y, cut, boxed| handles::held_at(pos2(x, y), ppp, scale, cut, boxed);
+        let [left, right] = [scale.left(), scale.right()];
+        let same = Some([100.0, 100.0]);
+        for y in [96.0, 100.0, 104.0] {
+            assert_eq!(held(left, y, 100.0, same), Some(Line::Cut));
+            assert_ne!(held(right, y, 100.0, same), Some(Line::Cut));
+        }
+        // Another line is nearer.
+        assert_eq!(
+            held(left, 104.0, 100.0, Some([104.0, 200.0])),
+            Some(Line::Cut)
+        );
+        assert_eq!(
+            held(right, 104.0, 104.0, Some([100.0, 200.0])),
+            Some(Line::Top)
+        );
+        // Two handles of the box that overlap: the nearer, or by the side of their middle.
+        assert_eq!(held(right, 97.0, 300.0, same), Some(Line::Top));
+        assert_eq!(held(right, 103.0, 300.0, same), Some(Line::Bottom));
+        assert_eq!(
+            held(right, 99.0, 300.0, Some([98.0, 102.0])),
+            Some(Line::Top)
+        );
+        // Away from the handles nothing is different.
+        for y in [97.0, 103.0, 150.0] {
+            assert_eq!(held(70.0, y, 100.0, same), held_line(y, 100.0, same));
+        }
+    }
+}
+
+#[test]
+fn both_handles_can_be_taken_at_one_height() {
+    for (x, moved) in [(1.0, Line::Cut), (119.0, Line::Top)] {
+        let mut scale = Scale::new(true);
+        scale.applied = 100;
+        scale.held = Some(boxed(100, 100));
+        let from = pos2(x, on_scale(101).y);
+        let to = pos2(x, on_scale(150).y);
+        scale.point(from);
+        scale.button(from, true);
+        scale.point(to);
+        scale.button(to, false);
+        let held = scale.held.unwrap();
+        let cut = if moved == Line::Cut { 150 } else { 100 };
+        let top = if moved == Line::Top { 150 } else { 100 };
+        assert_eq!((scale.applied, held.top.y, held.bottom.y), (cut, top, 100));
+    }
+    // The wheel over a handle moves its line, though another is as near.
+    let mut scale = Scale::new(true);
+    scale.applied = 100;
+    scale.held = Some(boxed(100, 20));
+    scale.point(pos2(119.0, on_scale(100).y - 3.0));
+    scale.wheel(1.0, false);
+    assert_eq!((scale.applied, scale.held.unwrap().top.y), (100, 101));
+}
+
+#[test]
+fn the_x_shows_all_blocks() {
+    for dim in [Dimension::Overworld, Dimension::Nether, Dimension::End] {
+        let range = range(dim);
+        let mut scale = Scale::new(true);
+        scale.range = range;
+        scale.applied = range.1;
+        scale.frame(Vec::new());
+        assert_eq!(
+            control(&mut scale, handles::cross_id()),
+            None,
+            "nothing hidden"
+        );
+        scale.applied = 40;
+        scale.held = Some(boxed(60, 20));
+        scale.frame(Vec::new());
+        let at = control(&mut scale, handles::cross_id()).unwrap();
+        assert_eq!(scale.point(at), None);
+        assert!(scale.drawn.iter().any(|d| d == "Show all blocks"));
+        scale.button(at, true);
+        assert_eq!(scale.button(at, false), Some(range.1));
+        assert_eq!(control(&mut scale, handles::cross_id()), None);
+        assert_eq!(scale.held, Some(boxed(60, 20)), "the box stays");
+    }
+}
+
+#[test]
+fn the_x_is_reached_by_the_keyboard_and_not_there_while_editing() {
+    let number = egui::Id::unique(("cut field", "Hide above"));
+    for key in [Key::Enter, Key::Space] {
+        let mut scale = Scale::new(true);
+        scale.applied = 40;
+        scale.frame(Vec::new());
+        scale
+            .ctx
+            .memory_mut(|m| m.request_focus(handles::cross_id()));
+        scale.frame(Vec::new());
+        let press = egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert_eq!(scale.frame(vec![press]), Some(319), "{key:?}");
+        assert!(scale.ctx.memory(|m| m.has_focus(number)));
+    }
+    let mut scale = Scale::new(true);
+    scale.applied = 40;
+    scale.frame(Vec::new());
+    let at = control(&mut scale, number).unwrap();
+    scale.point(at);
+    scale.button(at, true);
+    scale.button(at, false);
+    scale.frame(Vec::new());
+    assert!(scale.cut.editing());
+    assert_eq!(control(&mut scale, handles::cross_id()), None);
 }

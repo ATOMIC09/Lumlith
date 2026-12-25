@@ -8,12 +8,15 @@ use map::MapLevel;
 use project::NO_TOP;
 use world::{Dimension, RegionPos};
 
+use crate::box_view;
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::map_screen::wheel_levels;
 use crate::number_field;
 use crate::render_box::{Height, RenderBox};
 use crate::{pixels, text, theme};
+
+mod handles;
 
 /// Seconds a height has to rest before the map changes.
 const REST: f64 = 0.25;
@@ -284,6 +287,14 @@ impl Line {
             Line::Bottom => "Box bottom",
         }
     }
+
+    /// How thick the line is, in points.
+    fn thick(self) -> f32 {
+        match self {
+            Line::Cut => 3.0,
+            Line::Top | Line::Bottom => 2.0,
+        }
+    }
 }
 
 /// The line a press at `at` takes hold of, the lines being at `cut` and, with a box, at `boxed`
@@ -542,7 +553,7 @@ impl Cut {
         let boxed = held
             .as_deref()
             .map(|b| [line_at(b.top.y), line_at(b.bottom.y)]);
-        let line_under = |at: Pos2| held_line(at.y, line_at(shown), boxed);
+        let line_under = |at: Pos2| handles::held_at(at, ppp, scale, line_at(shown), boxed);
         if down
             && self.press.is_none()
             && let Some(at) = ctx.input(|i| i.pointer.press_origin())
@@ -610,7 +621,7 @@ impl Cut {
             let boxed = held
                 .as_deref()
                 .map(|b| [line_at(b.top.y), line_at(b.bottom.y)]);
-            let line = held_line(at.y, line_at(shown), boxed).unwrap_or(Line::Cut);
+            let line = handles::held_at(at, ppp, scale, line_at(shown), boxed).unwrap_or(Line::Cut);
             match held.as_deref_mut() {
                 Some(held) if line != Line::Cut => {
                     let y = slot(line, held).map_or(0, |s| s.y);
@@ -643,15 +654,17 @@ impl Cut {
             );
             painter.rect_filled(rect, 0.0, colour);
         }
+        // Clear of a handle at that end.
+        let beside = box_view::HANDLE / 2.0 + 4.0;
         let ends = [
             (
                 range.1,
-                scale.left_top() - vec2(0.0, 2.0),
+                scale.left_top() + vec2(beside, -2.0),
                 Align2::LEFT_BOTTOM,
             ),
             (
                 range.0,
-                scale.left_bottom() + vec2(0.0, 2.0),
+                scale.left_bottom() + vec2(beside, 2.0),
                 Align2::LEFT_TOP,
             ),
         ];
@@ -660,14 +673,14 @@ impl Cut {
             drawn.push(y.to_string());
         }
 
-        // Each line with its height, colour and thickness.
-        let mut lines = vec![(Line::Cut, shown, theme::TEXT, 3.0)];
+        // Each line with its height and colour.
+        let mut lines = vec![(Line::Cut, shown, theme::TEXT)];
         if let Some(held) = held.as_deref() {
-            lines.push((Line::Top, held.top.y, theme::ACCENT, 2.0));
-            lines.push((Line::Bottom, held.bottom.y, theme::ACCENT, 2.0));
+            lines.push((Line::Top, held.top.y, theme::ACCENT));
+            lines.push((Line::Bottom, held.bottom.y, theme::ACCENT));
         }
-        for &(_, y, colour, thick) in &lines {
-            let line = line_rect(ppp, scale, line_at(y), thick);
+        for &(line, y, colour) in &lines {
+            let line = line_rect(ppp, scale, line_at(y), line.thick());
             painter.rect_filled(line.expand(pixels::width(ppp, 1.0)), 0.0, theme::DARK);
             painter.rect_filled(line, 0.0, colour);
         }
@@ -675,8 +688,15 @@ impl Cut {
         let half = FIELD.y / 2.0;
         let wanted: Vec<f32> = lines.iter().map(|l| line_at(l.1)).collect();
         let middles = apart(&wanted, scale.top() + half, scale.bottom() - half);
+        let handles: Vec<(Line, Rect, _)> = lines
+            .iter()
+            .map(|&(line, y, colour)| {
+                let rect = handles::handle_rect(ppp, scale, line, line_at(y));
+                (line, rect, colour)
+            })
+            .collect();
         let mut fields = Vec::new();
-        for (&(line, y, colour, _), middle) in lines.iter().zip(middles) {
+        for (&(line, y, colour), middle) in lines.iter().zip(middles) {
             let field = Rect::from_center_size(pos2(region.right() - FIELD.x / 2.0, middle), FIELD);
             let label: Pos2 = field.left_center() - vec2(8.0, 0.0);
             let painter = ui.painter();
@@ -689,25 +709,47 @@ impl Cut {
                 theme::TEXT,
             );
             drawn.push(line.label().to_string());
+            // Where a handle of the box covers the end of the line, it starts outside it.
+            let from = handles
+                .iter()
+                .filter(|h| h.0 != Line::Cut && h.1.y_range().contains(line_at(y)))
+                .fold(scale.right() + 4.0, |from, h| from.max(h.1.right()));
             painter.line_segment(
-                [
-                    pos2(scale.right() + 4.0, line_at(y)),
-                    pos2(text.left() - 4.0, middle),
-                ],
+                [pos2(from, line_at(y)), pos2(text.left() - 4.0, middle)],
                 Stroke::new(pixels::width(ppp, 1.0), colour),
             );
             number_field::frame(painter, field);
             fields.push((line, y, field));
         }
+        // Over all the lines.
+        for &(_, rect, colour) in &handles {
+            box_view::handle(ui.painter(), rect.center(), colour);
+        }
         // The edited one first, so that it is done with before a click opens another.
         let edited = self.edit.as_ref().map(|e| e.line);
         fields.sort_by_key(|f| Some(f.0) != edited);
         for (line, y, field) in fields {
-            let thick = if line == Line::Cut { 3.0 } else { 2.0 };
-            let mark = line_rect(ppp, scale, line_at(y), thick);
-            let held = held.as_deref_mut();
-            if let Some(value) = self.field(ui, line, [field, mark], range, y, held, drawn) {
+            let mark = line_rect(ppp, scale, line_at(y), line.thick());
+            let rects = [field, mark];
+            if let Some(value) = self.field(ui, line, rects, range, y, held.as_deref_mut(), drawn) {
                 apply = Some(value);
+            }
+            let edited = self.edit.as_ref().is_some_and(|e| e.line == line);
+            if line != Line::Cut || edited || y >= range.1 {
+                continue;
+            }
+            let had_focus = ctx.memory(|m| m.has_focus(handles::cross_id()));
+            if handles::cross(ui, field, drawn) {
+                // As if the highest height had been typed; a field of the box is done with.
+                self.commit(range, held.as_deref_mut(), false);
+                self.pending = None;
+                apply = Some(range.1);
+                // The "x" goes away; the keyboard stays beside it.
+                if had_focus {
+                    let number = egui::Id::unique(("cut field", line.label()));
+                    ctx.memory_mut(|m| m.request_focus(number));
+                }
+                ctx.request_repaint();
             }
         }
 
@@ -715,6 +757,7 @@ impl Cut {
             let label = Line::Cut.label();
             m.has_focus(egui::Id::unique(("cut field", label)))
                 || m.has_focus(egui::Id::unique(("cut edit", label)))
+                || m.has_focus(handles::cross_id())
         });
         let arrow = focused
             && ctx.input(|i| i.key_down(Key::ArrowUp) || i.key_down(Key::ArrowDown))
@@ -788,7 +831,12 @@ impl Cut {
                 let y = focus::stepped(shown, step, [1, 10], limits);
                 self.nudge(&ctx, line, y, range, held.as_deref_mut());
             }
-            if !number_field::shown(ui, shown_id, field, shown.to_string(), drawn) {
+            let room = if line == Line::Cut && shown < range.1 {
+                handles::left_of_cross(field)
+            } else {
+                field
+            };
+            if !number_field::shown(ui, shown_id, room, shown.to_string(), drawn) {
                 return None;
             }
             // A field still being edited is done with first.

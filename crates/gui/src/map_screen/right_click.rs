@@ -93,6 +93,10 @@ fn block_entries(
     if y > min {
         entries.push(entry("Hide this block and above", Action::Cut(y - 1)));
     }
+    // Only while something is hidden.
+    if cut.is_some_and(|cut| cut < max) {
+        entries.push(entry("Show all blocks", Action::Cut(max)));
+    }
     entries.push(copy(block));
     entries
 }
@@ -341,6 +345,27 @@ mod tests {
     }
 
     #[test]
+    fn all_blocks_are_offered_only_while_something_is_hidden() {
+        for dim in [Dimension::Overworld, Dimension::Nether, Dimension::End] {
+            let range = column::range(dim);
+            let block = [0, 40, 0];
+            for cut in [None, Some(range.1)] {
+                let entries = block_entries(block, cut, range, None);
+                assert!(!labels(&entries).contains(&"Show all blocks"));
+            }
+            let entries = block_entries(block, Some(50), range, None);
+            assert_eq!(labels(&entries)[3], "Show all blocks");
+            assert_eq!(entries[3].action, Action::Cut(range.1));
+            // Under the last entry that hides.
+            let lowest = block_entries([0, range.0, 0], Some(50), range, None);
+            assert_eq!(
+                labels(&lowest)[1..3],
+                ["Hide above this block", "Show all blocks"]
+            );
+        }
+    }
+
+    #[test]
     fn only_entries_that_can_act() {
         let range = (-64, 319);
         let all = block_entries([12, 64, -3], None, range, None);
@@ -362,6 +387,7 @@ mod tests {
             [
                 "Move box here and open 3D",
                 "Hide this block and above",
+                "Show all blocks",
                 "Copy coordinates"
             ]
         );

@@ -12,7 +12,7 @@ use crate::status::stroke;
 use crate::{pixels, text, theme};
 
 /// The side of a handle.
-const HANDLE: f32 = 12.0;
+pub const HANDLE: f32 = 12.0;
 /// Room in a size plate around its text.
 const PADDING: Vec2 = vec2(8.0, 4.0);
 
@@ -36,7 +36,12 @@ pub fn button(
         let font = regular(14.0);
         ("Drag on the map", theme::CHOSEN, font, theme::TEXT)
     } else if has_box {
-        ("Draw box", theme::BUTTON, regular(14.0), theme::TEXT)
+        (
+            "Draw new box for 3D",
+            theme::BUTTON,
+            regular(14.0),
+            theme::TEXT,
+        )
     } else {
         // The first box is the way into 3D, which the words say.
         let font = semibold(14.0);
@@ -144,9 +149,7 @@ pub fn paint(
             StrokeKind::Inside,
         );
         for at in handles(shape) {
-            let handle = pixels::around(ppp, at, Vec2::splat(HANDLE));
-            painter.rect_filled(handle, 0.0, theme::DARK);
-            painter.rect_filled(handle.shrink(edge), 0.0, theme::ACCENT);
+            handle(painter, at, theme::ACCENT);
         }
     }
     if let Some(at) = grip_centre(shape, area) {
@@ -168,6 +171,14 @@ pub fn paint(
             );
         }
     }
+}
+
+/// A square handle of `colour` around `at`, with a dark edge.
+pub fn handle(painter: &Painter, at: Pos2, colour: Color32) {
+    let ppp = painter.ctx().pixels_per_point();
+    let square = pixels::around(ppp, at, Vec2::splat(HANDLE));
+    painter.rect_filled(square, 0.0, theme::DARK);
+    painter.rect_filled(square.shrink(pixels::width(ppp, 1.0)), 0.0, colour);
 }
 
 /// Black over the parts of `area` outside `shape`.
@@ -207,6 +218,31 @@ fn grip(painter: &Painter, at: Pos2) {
         stroke(painter, at + out * 2.0, tip, theme::ACCENT);
         for side in [across, -across] {
             stroke(painter, tip, tip + (side - out) * 2.5, theme::ACCENT);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_button_says_what_the_box_is_for() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts::system_fonts().unwrap());
+        for (drawing, has_box, words) in [
+            (false, false, "Draw box for 3D"),
+            (false, true, "Draw new box for 3D"),
+            (true, false, "Drag on the map"),
+            (true, true, "Drag on the map"),
+        ] {
+            let mut drawn = Vec::new();
+            let mut output = ctx.run_ui(egui::RawInput::default(), |root| {
+                let rect = Rect::from_min_size(Pos2::ZERO, vec2(280.0, 36.0));
+                button(root, rect, drawing, has_box, &mut drawn);
+            });
+            output.textures_delta.clear();
+            assert_eq!(drawn, [words]);
         }
     }
 }
