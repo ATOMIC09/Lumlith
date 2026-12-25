@@ -39,7 +39,8 @@ It opens Bedrock Edition worlds. Support for Java Edition worlds is planned.
 **Images**
 
 - Path tracing on the GPU, with a noise filter
-- Time of day, clouds and fog
+- Sun and moon, clouds with shadows, and fog
+- The light and sky of the Nether and the End
 - Scenes can be saved and opened again
 
 Textures and models are loaded from the installed game. None are included here.
@@ -74,7 +75,7 @@ Textures and models are loaded from the installed game. None are included here.
 
 ![The isometric view with path tracing on](docs/images/window-isometric.jpg)
 
-**Save scene** keeps the box, the camera and everything else under **Scene** in a file. **Open scene** opens it again.
+**Save** at the top keeps the box, the camera and everything else under **Scene** in a file, whose name then stands beside the world. A click on that name leads to **Save as** and **Open scene**.
 
 At each start Lumlith asks GitHub for the newest version number. It sends only its own version. This can be turned off under **Lumlith** at the top left.
 
@@ -96,7 +97,7 @@ Download `lumlith-cli` from the [latest release](../../releases/latest) and rena
 .\lumlith render --scene scene.json --gpu --out render.png
 ```
 
-The window writes scene files with **Save scene**. `.\lumlith --help` lists all commands.
+The window writes scene files with **Save**. `.\lumlith --help` lists all commands.
 
 ## Build
 
