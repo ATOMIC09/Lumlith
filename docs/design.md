@@ -97,9 +97,9 @@ Everything but drawing and moving the box on the map works without a pointer.
 | --- | --- |
 | Version, with "up to date" once that is known | Needed for a report of a fault, and tells whether to look for a newer one |
 | "Version 1.0.2 is available" with the button "Update" | Downloads and installs it. In the portable version, and when the file could not be verified, the button is "Download" and opens the release page |
-| Under it, after a failure only: "The download did not finish.", "Not enough space on drive C:" (both with "Try again"), "The file could not be verified, so it was not installed." | Says what went wrong, beside the button that leads on |
+| Under it, after a failure only: "The download did not finish.", "Not enough space on drive C.", "The update could not be started." (all with "Try again"), "The file could not be verified, so it was not installed." | Says what went wrong, beside the button that leads on |
 | "What's new", always there | Before an update it helps to decide, after one it tells what it brought. Shows the changes of the newest version in the panel, with an arrow back and, if there is an update, its button. Fetched only when it is opened; without internet "The changes could not be loaded." and "Try again" |
-| "Earlier versions", in "What's new" | Opens GitHub, for those who skipped a version |
+| "Earlier versions", in "What's new" | Opens GitHub, for those who skipped a version. A text too long for the window ends with "…", and the row then says "All changes and earlier versions" |
 | Source code, Licence, Library licences | The licence asks for them; each opens in the browser. Left out in a build that does not know its address |
 | Switch "Look for updates at start", on at the start | The only time the program goes online; whoever does not want that turns it off here |
 | "Game folder" and "Worlds folder": "Automatic", or the chosen folder with an "x" back to it, the whole path as a hint | To choose another one, or to see and undo a choice |

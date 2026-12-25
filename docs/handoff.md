@@ -137,7 +137,9 @@ The user wants more than one milestone done in one night, in two usage windows o
 - The key is there (`8f3189d4`): the public half in `crates/update/update-key.pem`, the private one as the secret `UPDATE_KEY` of the environment `release`, the backup with the user.
 - U4a is done, not pushed: `crates/gui/src/self_update` (download into memory, check, store beside a copy of the program, `--apply-update`: `msiexec /i ... /qb-!`, start again with `--updated` or `--update-failed`). The cargo feature `try-update` makes a build that takes server, name, data folder, key and a script from `LUMLITH_TRY_...`; a release has none of it.
 - U4b is done, not pushed: the line with "Update" or "Download", the question, the box, the texts after a failure and after the restart (`about/release.rs`, `update_box.rs`, `app/updating.rs`); pictures in `out/u4`.
-- At work: U5, "What's new" (`out/prompts/u5.md`), and the whole way of an update under the test name `LumlithTest` on a desktop of its own (versions 1.0.1 and 1.0.2 built with `try-update`, a server on this computer). Then one trial tag for U3 to U5 together, `v1.0.1-try2`.
+- U5 is done, not pushed: `about/notes.rs` (reads the text), `about/fetch.rs`, `about/page.rs`; pictures in `out/u5`.
+- The way of an update was tried for real under the name `LumlithTest`: see the task log. Its scripts lie in the scratchpad of that session, not in the repository.
+- Next: the full test on this state, then one trial tag for U3 to U5 together, `v1.0.1-try2`; then U6. A draft of the notes: `out/release/notes-1.0.1.md`.
 - A trial installer is only opened and cancelled: Windows takes two builds of one version for the same product and would refuse the real 1.0.1.
 
 - What and why: decisions 299 to 303. Tasks U1 to U6 with their acceptance: the end of [plan.md](plan.md). The process: [release.md](release.md). Older ones that matter: 274, 277, 279, 282, 286, 288, 291, 295, 298.
@@ -523,3 +525,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | U3 update signature | `7de9646`, `d7974d7`, `ea368a9` | the real trial installer signed with a throwaway key passes; one changed byte, other version, unknown key, no or two lines refused |
 | U4a self-update behind the window | `d62b326`, `4ce1823`, `cd60438`, `4cbe655` | against a small server: good, cut, silent, 404, too large, redirects, wrong file (nothing written), cancelled; a release build holds nothing of the trial; no real installation yet |
 | U4b self-update in the window | `5f38740` | all states beside the drawings, also at 800 x 500 and scale 1.5; keyboard and clicks by script |
+| U5 "What's new" | `e26efaa`, `22e94ea` | beside the drawings, also at 800 x 500 and scale 1.5; the notes of 1.0.0; asked for only when opened |
