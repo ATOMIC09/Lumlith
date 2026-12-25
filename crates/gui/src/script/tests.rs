@@ -266,3 +266,38 @@ fn a_turn_of_the_sun() {
     assert!(parse("sunturn -1").is_err());
     assert!(parse("sunturn east").is_err());
 }
+
+#[test]
+fn update_steps() {
+    let text = "installed\nunfinished\nupdated\nupdatefailed\nstage download 4 10 2\n\
+                stage download 4 - 0\nstage ready\nstage nospace C:\nstage notverified";
+    let steps: Vec<Step> = parse(text).unwrap().into_iter().map(|s| s.1).collect();
+    let downloading = |total, per_second| {
+        Shown::Stage(Stage::Downloading {
+            bytes: 4,
+            total,
+            per_second,
+        })
+    };
+    let failed = |failure| Shown::Stage(Stage::Failed(failure));
+    let shown = [
+        Shown::Installed,
+        Shown::Unfinished,
+        Shown::After(After::Updated),
+        Shown::After(After::Failed),
+        downloading(Some(10), 2),
+        downloading(None, 0),
+        Shown::Stage(Stage::Ready),
+        failed(Failure::NoSpace("C:".to_string())),
+        failed(Failure::NotVerified),
+    ];
+    assert_eq!(steps, shown.map(Step::Update));
+    for wrong in [
+        "stage",
+        "stage download 1 2",
+        "stage nospace",
+        "installed x",
+    ] {
+        assert!(parse(wrong).is_err(), "{wrong}");
+    }
+}

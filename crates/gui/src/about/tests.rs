@@ -450,3 +450,89 @@ fn the_wall_lies_under_the_bar() {
         }
     }
 }
+
+/// A window with a newer release and its panel open; `can` when it can install it.
+fn with_newer(can: bool) -> Window {
+    let mut window = Window::new(None);
+    window.newer.answer("v99.1.0");
+    window.about.can_update = can;
+    window.opened();
+    window
+}
+
+/// Tabs to the button of the newer release and presses it.
+fn press_release(window: &mut Window) {
+    for _ in 0..3 {
+        if window.focused() == Some(id("release")) {
+            break;
+        }
+        window.press(Key::Tab);
+    }
+    assert_eq!(window.focused(), Some(id("release")));
+    window.press(Key::Enter);
+}
+
+#[test]
+fn update_closes_the_panel_and_download_does_not() {
+    let mut window = with_newer(true);
+    assert!(window.says("Update") && !window.says("Download"));
+    press_release(&mut window);
+    assert!(window.about.take_update() && !window.about.open);
+    assert!(!window.about.take_update());
+
+    let mut window = with_newer(false);
+    assert!(window.says("Download") && !window.says("Update"));
+    press_release(&mut window);
+    assert!(!window.about.take_update() && window.about.open);
+}
+
+#[test]
+fn a_failure_opens_the_panel_and_goes_when_it_closes() {
+    let cases = [
+        (
+            Failure::NotFinished,
+            "The download did not finish.",
+            "Try again",
+        ),
+        (
+            Failure::NoSpace("C:".to_string()),
+            "Not enough space on drive C:.",
+            "Try again",
+        ),
+        (
+            Failure::NotStarted,
+            "The update could not be started.",
+            "Try again",
+        ),
+        (
+            Failure::NotVerified,
+            "The file could not be verified, so it was not installed.",
+            "Download",
+        ),
+    ];
+    for (failure, text, button) in cases {
+        let mut window = with_newer(true);
+        window.about.close();
+        let ctx = window.ctx.clone();
+        window.about.fail(&ctx, failure);
+        window.frame(Vec::new());
+        assert!(window.says(text) && window.says(button), "{text}");
+        // The whole panel is in the least window, with room below it.
+        assert!(window.about.panel.bottom() <= SCREEN.bottom() - 6.0);
+        window.press(Key::Escape);
+        assert!(!window.about.open);
+        window.opened();
+        assert!(!window.says(text) && window.says("Update"), "{text}");
+    }
+}
+
+#[test]
+fn the_bar_says_how_the_update_went() {
+    let mut window = Window::new(None);
+    window.about.notice = Some(After::Updated);
+    window.frame(Vec::new());
+    assert!(window.says(&format!("Updated to version {VERSION}")));
+    window.about.notice = Some(After::Failed);
+    window.frame(Vec::new());
+    assert!(window.says("The update did not work"));
+}

@@ -57,18 +57,9 @@ impl CloseAsk {
     /// Takes away what the screen under the question must not get: it reads keys and the wheel
     /// by itself.
     pub fn filter(&self, raw: &mut egui::RawInput) {
-        if !self.asking {
-            return;
+        if self.asking {
+            only_answers(raw);
         }
-        raw.events.retain(|event| match event {
-            // Escape, and what presses the focused button.
-            Event::Key { key, pressed, .. } => {
-                matches!(key, Key::Escape | Key::Enter | Key::Space) || !pressed
-            }
-            Event::MouseWheel { .. } | Event::Text(_) | Event::Paste(_) => false,
-            _ => true,
-        });
-        raw.dropped_files.clear();
     }
 
     /// The question in the middle of the darkened window.
@@ -76,41 +67,10 @@ impl CloseAsk {
         if !self.asking {
             return;
         }
-        let frame = Frame::new()
-            .fill(theme::SIDE)
-            .corner_radius(3.0)
-            .inner_margin(Margin::same(20));
-        let shade = Color32::from_black_alpha((theme::DROP_SHADE * 255.0).round() as u8);
-        let modal = egui::Modal::new(egui::Id::unique("close ask"))
-            .backdrop_color(shade)
-            .frame(frame)
-            .show(ctx, |ui| {
-                let galley =
-                    ui.painter()
-                        .layout_no_wrap(QUESTION.to_string(), regular(14.0), theme::TEXT);
-                let width = galley.size().x.ceil().max(260.0);
-                let (room, _) = ui.allocate_exact_size(vec2(width, 72.0), Sense::hover());
-                ui.painter().galley(room.min.round(), galley, theme::TEXT);
-                let close =
-                    Rect::from_min_size(room.right_bottom() - vec2(90.0, 36.0), vec2(90.0, 36.0));
-                let keep = Rect::from_min_size(close.min - vec2(140.0, 0.0), vec2(132.0, 36.0));
-                let answers = (
-                    button(ui, keep, "Keep rendering", true),
-                    button(ui, close, "Close", false),
-                );
-                // The focus stays in the question, on the harmless answer at first.
-                let held = ui.memory(|m| m.focused());
-                if held != Some(id("Keep rendering")) && held != Some(id("Close")) {
-                    ui.memory_mut(|m| m.request_focus(id("Keep rendering")));
-                    ui.ctx().request_repaint();
-                }
-                answers
-            });
-        drawn.extend([QUESTION, "Keep rendering", "Close"].map(String::from));
-        let (keep, close) = modal.inner;
+        let (keep, close, dismissed) = question(ctx, QUESTION, "Close", drawn);
         if close {
             self.close(ctx);
-        } else if keep || modal.should_close() {
+        } else if keep || dismissed {
             self.asking = false;
             ctx.memory_mut(|m| match self.before.take() {
                 Some(before) => m.request_focus(before),
@@ -125,13 +85,72 @@ impl CloseAsk {
     }
 }
 
+/// Leaves of the input only what a question or a box over the window may get.
+pub fn only_answers(raw: &mut egui::RawInput) {
+    raw.events.retain(|event| match event {
+        // Escape, and what presses the focused button.
+        Event::Key { key, pressed, .. } => {
+            matches!(key, Key::Escape | Key::Enter | Key::Space) || !pressed
+        }
+        Event::MouseWheel { .. } | Event::Text(_) | Event::Paste(_) => false,
+        _ => true,
+    });
+    raw.dropped_files.clear();
+}
+
+/// The frame of a question or a box in the middle of the darkened window.
+pub fn modal(id: &str) -> egui::Modal {
+    let frame = Frame::new()
+        .fill(theme::SIDE)
+        .corner_radius(3.0)
+        .inner_margin(Margin::same(20));
+    let shade = Color32::from_black_alpha((theme::DROP_SHADE * 255.0).round() as u8);
+    egui::Modal::new(egui::Id::unique(id))
+        .backdrop_color(shade)
+        .frame(frame)
+}
+
+/// Asks `says` with "Keep rendering", which has the focus at first, and `other`; true for the
+/// one clicked, and last whether Escape or a click beside the question put it away.
+pub fn question(
+    ctx: &egui::Context,
+    says: &str,
+    other: &str,
+    drawn: &mut Vec<String>,
+) -> (bool, bool, bool) {
+    let shown = modal("close ask").show(ctx, |ui| {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(says.to_string(), regular(14.0), theme::TEXT);
+        let width = galley.size().x.ceil().max(260.0);
+        let (room, _) = ui.allocate_exact_size(vec2(width, 72.0), Sense::hover());
+        ui.painter().galley(room.min.round(), galley, theme::TEXT);
+        let second = Rect::from_min_size(room.right_bottom() - vec2(90.0, 36.0), vec2(90.0, 36.0));
+        let keep = Rect::from_min_size(second.min - vec2(140.0, 0.0), vec2(132.0, 36.0));
+        let answers = (
+            button(ui, keep, "Keep rendering", true),
+            button(ui, second, other, false),
+        );
+        // The focus stays in the question, on the harmless answer at first.
+        let held = ui.memory(|m| m.focused());
+        if held != Some(id("Keep rendering")) && held != Some(id(other)) {
+            ui.memory_mut(|m| m.request_focus(id("Keep rendering")));
+            ui.ctx().request_repaint();
+        }
+        answers
+    });
+    drawn.extend([says, "Keep rendering", other].map(String::from));
+    let (keep, second) = shown.inner;
+    (keep, second, shown.should_close())
+}
+
 /// The id of the button that says `text`.
 fn id(text: &str) -> egui::Id {
     egui::Id::unique(("close ask", text))
 }
 
-/// One of the two buttons; true when clicked.
-fn button(ui: &mut egui::Ui, rect: Rect, text: &str, main: bool) -> bool {
+/// A button of a question or a box; true when clicked.
+pub fn button(ui: &mut egui::Ui, rect: Rect, text: &str, main: bool) -> bool {
     let response = ui.interact(rect, id(text), Sense::click());
     focus::stop(ui.ctx(), Region::Question, response.id, rect);
     if response.hovered() {

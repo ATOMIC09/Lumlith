@@ -2,6 +2,7 @@
 
 mod carry;
 mod drive;
+mod updating;
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -43,6 +44,7 @@ use crate::script::Script;
 use crate::self_update::{self, SelfUpdate};
 use crate::switch;
 use crate::theme;
+use crate::update_box::UpdateBox;
 use crate::wall::{Mark, WallView};
 
 /// How a script run ended.
@@ -107,6 +109,8 @@ pub struct App {
     newer: Newer,
     /// The program's update of itself.
     update: SelfUpdate,
+    /// What the box of a download remembers.
+    update_box: UpdateBox,
     /// The scene files being opened.
     scenes: Scenes,
     /// How the worlds closed in this run were left.
@@ -238,6 +242,7 @@ impl App {
             saving: begin.saving,
             newer,
             update: begin.update,
+            update_box: UpdateBox::default(),
             kept: HashMap::new(),
             items: begin.items,
             pictures: Pictures::default(),
@@ -640,7 +645,12 @@ impl App {
         // The wall has the room below the bar, and nothing of it shows above.
         let mut room = ui.new_child(egui::UiBuilder::new().max_rect(below));
         room.set_clip_rect(below.intersect(ui.clip_rect()));
-        let covered = self.about.covers();
+        // Under the question or the box no tile lights up.
+        let covered = if self.update_blocks() {
+            Some(ui.max_rect())
+        } else {
+            self.about.covers()
+        };
         let changing = self.wall.draw(
             &mut room,
             &self.items,
@@ -653,11 +663,19 @@ impl App {
         let busy = self.screen.is_opening();
         let (saving, newer) = (&mut self.saving, &mut self.newer);
         let choose = &mut self.choose;
+        self.about.can_update = self.update.can(newer);
+        self.about.notice = self.update.notice(Instant::now()).map(|(after, left)| {
+            ui.ctx().request_repaint_after(left);
+            after
+        });
         if self
             .about
             .ui(ui, bar, busy, saving, newer, choose, &mut self.drawn)
         {
             self.scenes.want_file();
+        }
+        if self.about.take_update() {
+            self.want_update(ui.ctx());
         }
         if !self.about.is_open() {
             self.choose.forget_menu();
@@ -777,6 +795,7 @@ impl eframe::App for App {
             self.close.close(ctx);
             return;
         }
+        self.follow_update(ctx);
         self.close.check(ctx, self.renders.unfinished());
         // The window goes at once; the workers end, and what is left is saved, with it hidden.
         if ctx.input(|i| i.viewport().close_requested()) && !self.close.asking() {
@@ -830,6 +849,7 @@ impl eframe::App for App {
         self.keys.take(ctx, raw, true);
         // After Tab is taken: the question's filter would drop it.
         self.close.filter(raw);
+        self.filter_for_update(raw);
         if let Some(map) = &mut self.map {
             if self.close.asking() {
                 map.close_menu();
@@ -864,7 +884,7 @@ impl eframe::App for App {
             _ => None,
         };
         self.changed.watch(&ctx, world);
-        if !self.close.asking() {
+        if !self.close.asking() && !self.update_blocks() {
             self.input(ui);
         }
         let changing = self.draw(ui)
@@ -886,8 +906,12 @@ impl eframe::App for App {
             look_hold::release(&ctx);
         }
         self.close.show(&ctx, &mut self.drawn);
+        if !self.close.asking() {
+            self.show_update(&ctx);
+        }
         self.say_reset(&ctx);
-        self.keys.finish(&ctx, self.close.asking());
+        self.keys
+            .finish(&ctx, self.close.asking() || self.update_blocks());
         self.tell_in_use(&ctx);
         if let Some(frames) = &mut self.frames {
             frames.work = frames.work.max(begun.elapsed());

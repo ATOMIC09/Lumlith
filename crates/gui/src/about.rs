@@ -3,6 +3,8 @@
 //! scene" at the
 //! right end. Also the keys and clicks of that screen, which the panel and the wall share.
 
+mod release;
+
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,10 +20,11 @@ use eframe::egui::{
 use crate::choose::{Choose, From, Which};
 use crate::focus::{self, Keys, Region};
 use crate::fonts::{regular, semibold};
-use crate::newer::{CURRENT as VERSION, Newer, State, Version};
+use crate::newer::{CURRENT as VERSION, Newer, State};
 use crate::open_file::{open_address, open_file};
 use crate::saving::Saving;
 use crate::scan::Item;
+use crate::self_update::{After, Failure};
 use crate::wall::WallView;
 use crate::{icon, pixels, switch, text, theme};
 
@@ -43,6 +46,9 @@ const CHOOSE_GAME: &str = "Not found, choose";
 const NO_TEXTURES_THERE: &str = "No Minecraft textures there";
 /// What the switch for the look at start says.
 const UPDATES: &str = "Look for updates at start";
+
+/// What the bar says after an update that did not work.
+const UPDATE_FAILED: &str = "The update did not work";
 
 /// The panel's width.
 const WIDTH: f32 = 348.0;
@@ -102,6 +108,14 @@ pub struct About {
     panel: Rect,
     /// The program's icon, by its size in pixels.
     icons: Vec<(u32, TextureHandle)>,
+    /// The program can install the newer release itself.
+    pub can_update: bool,
+    /// What the bar says of the update that started this program.
+    pub notice: Option<After>,
+    /// What went wrong with the last try, until the panel closes.
+    failed: Option<Failure>,
+    /// The button for an update was pressed.
+    wants_update: bool,
 }
 
 /// The id of the name's button.
@@ -176,6 +190,10 @@ impl About {
             name: Rect::NOTHING,
             panel: Rect::NOTHING,
             icons: Vec::new(),
+            can_update: false,
+            notice: None,
+            failed: None,
+            wants_update: false,
         }
     }
 
@@ -183,6 +201,33 @@ impl About {
     pub fn close(&mut self) {
         self.open = false;
         self.panel = Rect::NOTHING;
+        self.failed = None;
+    }
+
+    /// Opens the panel.
+    fn open(&mut self, ctx: &egui::Context) {
+        self.open = true;
+        // A deletion under way tells the size itself.
+        if !self.clearing {
+            self.measure(ctx, false);
+        }
+        ctx.request_repaint();
+    }
+
+    /// Opens the panel with the reason why there is no update.
+    pub fn fail(&mut self, ctx: &egui::Context, failure: Failure) {
+        self.open(ctx);
+        self.failed = Some(failure);
+    }
+
+    /// Whether the button for an update was pressed since this was last asked.
+    pub fn take_update(&mut self) -> bool {
+        std::mem::take(&mut self.wants_update)
+    }
+
+    /// Gives the keyboard to the name.
+    pub fn focus_name(&self, ctx: &egui::Context) {
+        ctx.memory_mut(|m| m.request_focus(name_id()));
     }
 
     /// What the panel covers of the screen under it.
@@ -385,14 +430,37 @@ impl About {
             newer_known.then_some(NEW_VERSION)
         };
         self.name_button(ui, bar, label, drawn);
-        let pressed = scene_button(ui, bar, busy, drawn);
+        let (pressed, scene) = scene_button(ui, bar, busy, drawn);
+        if let Some(after) = self.notice {
+            self.say_after(ui.painter(), after, scene, drawn);
+        }
         if pressed {
             self.close();
         }
         if self.open {
             self.panel_ui(ui, bar, state, saving, newer, choose, drawn);
         }
+        if self.wants_update {
+            self.close();
+            ui.ctx().request_repaint();
+        }
         pressed
+    }
+
+    /// How the update went, left of "Open scene" at `scene`; left out where it would touch
+    /// the name's button.
+    fn say_after(&self, painter: &Painter, after: After, scene: Rect, drawn: &mut Vec<String>) {
+        let says = match after {
+            After::Updated => format!("Updated to version {VERSION}"),
+            After::Failed => UPDATE_FAILED.to_string(),
+        };
+        let galley = painter.layout_no_wrap(says.clone(), regular(14.0), theme::TEXT);
+        let end = scene.left() - 16.0;
+        if end - galley.size().x >= self.name.right() + 16.0 {
+            let at = pos2(end, scene.center().y);
+            text::galley(painter, at, Align::Max, galley, theme::TEXT);
+            drawn.push(says);
+        }
     }
 
     /// The icon, the name, a label if there is one and the arrow, all one button.
@@ -429,14 +497,10 @@ impl About {
         if response.clicked() {
             if self.open {
                 self.close();
+                ctx.request_repaint();
             } else {
-                self.open = true;
-                // A deletion under way tells the size itself.
-                if !self.clearing {
-                    self.measure(&ctx, false);
-                }
+                self.open(&ctx);
             }
-            ctx.request_repaint();
         }
         let painter = ui.painter();
         if response.hovered() || self.open {
@@ -481,15 +545,19 @@ impl About {
             State::Newer(version) => self.source.map(|source| (version, source)),
             State::Unknown | State::UpToDate => None,
         };
-        // Border, padding, head, newer release, links, line, switch, folder and cache rows.
-        let height = 2.0
-            + 2.0 * PADDING
-            + 68.0
-            + release.map_or(0.0, |_| ROW + 8.0)
-            + (links + switches) as f32 * ROW
-            + 17.0
-            + 3.0 * ROW;
         let min = pos2(bar.left() + 8.0, bar.bottom() + 6.0);
+        let text_width = WIDTH - 2.0 - 2.0 * PADDING - 2.0 * INSET;
+        let failed = self.failed.as_ref().filter(|_| release.is_some());
+        let failed = failed.map(|failure| release::laid(ui.painter(), failure, text_width));
+        let failed_height = failed.as_ref().map_or(0.0, |f| f.0.size().y + 10.0);
+        // Border, padding, head, failure and line, besides the rows.
+        let fixed = 2.0 + 2.0 * PADDING + 68.0 + failed_height + 17.0;
+        // The newer release, links, switch, folders and cache.
+        let rows = (release.map_or(0, |_| 1) + links + switches + 3) as f32;
+        // Where the window is too low the rows stand closer.
+        let room = ctx.content_rect().bottom() - min.y - 6.0;
+        let row_height = ((room - fixed) / rows).floor().min(ROW);
+        let height = fixed + rows * row_height;
         let panel = pixels::rect(ppp, Rect::from_min_size(min, vec2(WIDTH, height)));
         self.panel = panel;
         let painter = ui.painter().clone();
@@ -515,9 +583,15 @@ impl About {
         top += 68.0;
 
         if let Some((version, source)) = release {
-            let row = Rect::from_min_max(pos2(left, top), pos2(right, top + ROW));
-            top += ROW + 8.0;
+            let row = Rect::from_min_max(pos2(left, top), pos2(right, top + row_height));
+            top += row_height;
             self.release_row(ui, row, version, source, drawn);
+        }
+        if let Some((galley, says)) = failed {
+            let at = pos2(left + INSET, top);
+            top += failed_height;
+            painter.galley(at.round(), galley, theme::TEXT);
+            drawn.push(says);
         }
 
         if let Some(source) = self.source {
@@ -528,8 +602,8 @@ impl About {
                 ("Library licences", "", file("THIRD-PARTY-LICENCES.txt")),
             ];
             for (label, says, address) in rows {
-                let row = Rect::from_min_max(pos2(left, top), pos2(right, top + ROW));
-                top += ROW;
+                let row = Rect::from_min_max(pos2(left, top), pos2(right, top + row_height));
+                top += row_height;
                 let response = control(ui, row, label, theme::BUTTON);
                 if response.clicked() {
                     self.go(&Outside::Address(address));
@@ -551,10 +625,10 @@ impl About {
         top += 17.0;
         if self.source.is_some() {
             let row = Rect::from_min_size(
-                pos2(left + INSET, top + (ROW - switch::HEIGHT) / 2.0),
+                pos2(left + INSET, top + (row_height - switch::HEIGHT) / 2.0),
                 vec2(right - left - 2.0 * INSET, switch::HEIGHT),
             );
-            top += ROW;
+            top += row_height;
             let mut on = saving.updates();
             if switch::ui(ui, row, UPDATES, &mut on, Region::Bar, drawn) {
                 saving.set_updates(on);
@@ -566,41 +640,17 @@ impl About {
         }
         let mut hint = None;
         for which in [Which::Game, Which::Worlds] {
-            let row = Rect::from_min_max(pos2(left, top), pos2(right, top + ROW));
-            top += ROW;
+            let row = Rect::from_min_max(pos2(left, top), pos2(right, top + row_height));
+            top += row_height;
             hint = folder_row(ui, row, which, choose, drawn).or(hint);
         }
-        let row = Rect::from_min_max(pos2(left, top), pos2(right, top + ROW));
+        let row = Rect::from_min_max(pos2(left, top), pos2(right, top + row_height));
         self.cache_row(ui, row, drawn);
         // Last, so that it lies over the rows below it.
         if let Some((anchor, says)) = hint {
             tip(&painter, anchor, &says);
             drawn.push(says);
         }
-    }
-
-    /// The row of the newer release, which leads to the page of the latest one.
-    fn release_row(
-        &self,
-        ui: &mut egui::Ui,
-        row: Rect,
-        version: Version,
-        source: &str,
-        drawn: &mut Vec<String>,
-    ) {
-        ui.painter().rect_filled(row, 3.0, theme::ACCENT);
-        let response = control(ui, row, "release", theme::ACCENT_UNDER);
-        // The address is our own: nothing of the answer is opened.
-        if response.clicked() {
-            self.go(&Outside::Address(format!("{source}/releases/latest")));
-        }
-        let [major, minor, patch] = version;
-        let says = format!("Version {major}.{minor}.{patch} is available");
-        let at = pos2(row.left() + INSET, row.center().y);
-        let painter = ui.painter();
-        text::line(painter, at, Align::Min, &says, semibold(14.0), theme::DARK);
-        drawn.push(says);
-        outward(painter, row, theme::DARK);
     }
 
     /// The row of the map cache: the folder button, then the button that frees the space.
@@ -610,6 +660,8 @@ impl About {
         let painter = ui.painter().clone();
         let y = row.center().y;
         let end = row.right() - INSET;
+        // Lower in a low window, so that they stay within their row.
+        let tall = (row.height() - 2.0).min(32.0);
         word(
             &painter,
             row.left() + INSET,
@@ -629,7 +681,8 @@ impl About {
                 let says = format!("Free up {}", size_text(bytes));
                 let galley = lay(says.clone(), theme::TEXT);
                 let width = galley.size().x.ceil() + 28.0;
-                let rect = Rect::from_min_size(pos2(end - width, y - 16.0), vec2(width, 32.0));
+                let rect =
+                    Rect::from_min_size(pos2(end - width, y - tall / 2.0), vec2(width, tall));
                 free = Some((pixels::rect(ppp, rect), galley, says));
                 rect.left()
             }
@@ -644,7 +697,7 @@ impl About {
             Cache::Unknown => end - 125.0,
         };
 
-        let folder = Rect::from_min_size(pos2(after - 36.0, y - 16.0), vec2(32.0, 32.0));
+        let folder = Rect::from_min_size(pos2(after - 36.0, y - tall / 2.0), vec2(32.0, tall));
         let folder = pixels::rect(ppp, folder);
         let response = control(ui, folder, "folder", theme::BUTTON);
         if response.clicked() {
@@ -823,8 +876,8 @@ fn outward(painter: &Painter, row: Rect, colour: Color32) -> Pos2 {
 }
 
 /// "Open scene" at the right end of the bar, faded and dead while a world opens; true when
-/// pressed.
-fn scene_button(ui: &mut egui::Ui, bar: Rect, busy: bool, drawn: &mut Vec<String>) -> bool {
+/// pressed, and where it is.
+fn scene_button(ui: &mut egui::Ui, bar: Rect, busy: bool, drawn: &mut Vec<String>) -> (bool, Rect) {
     let words = "Open scene";
     let painter = ui.painter();
     let galley = painter.layout_no_wrap(words.to_string(), regular(14.0), theme::TEXT);
@@ -840,13 +893,13 @@ fn scene_button(ui: &mut egui::Ui, bar: Rect, busy: bool, drawn: &mut Vec<String
     let sense = if busy { Sense::hover() } else { Sense::click() };
     let response = ui.interact(rect, scene_id(), sense);
     if busy {
-        return false;
+        return (false, rect);
     }
     focus::stop(ui.ctx(), Region::Bar, response.id, rect);
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    response.clicked()
+    (response.clicked(), rect)
 }
 
 /// A control of the panel, filled with `under` while the pointer is on it.

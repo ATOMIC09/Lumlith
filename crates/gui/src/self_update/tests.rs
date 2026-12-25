@@ -298,3 +298,39 @@ fn the_installer_of_a_version() {
     assert!(url.starts_with("https://"));
     assert_eq!(plain, None);
 }
+
+#[cfg(not(feature = "try-update"))]
+#[test]
+fn a_script_run_of_a_normal_build_starts_nothing() {
+    let mut update = SelfUpdate::new(None, true);
+    update.pretend_installed();
+    let ctx = eframe::egui::Context::default();
+    update.download([9, 9, 9], Some(signed()), ctx);
+    assert!(update.download.is_none());
+    assert!(matches!(
+        update.stage(),
+        Some(Stage::Downloading { bytes: 0, .. })
+    ));
+    // Not from a stage that is only shown either.
+    update.show([9, 9, 9], Stage::Ready);
+    assert!(!update.restart() && !update.restarting());
+    update.cancel();
+    assert_eq!(update.stage(), None);
+}
+
+#[test]
+fn how_the_update_went_is_said_for_eight_seconds() {
+    let mut update = SelfUpdate::default();
+    let start = Instant::now();
+    assert_eq!(update.notice(start), None);
+    update.show_after(After::Failed);
+    let eight = Duration::from_secs(8);
+    assert_eq!(update.notice(start), Some((After::Failed, eight)));
+    let later = start + Duration::from_secs(7);
+    assert_eq!(
+        update.notice(later),
+        Some((After::Failed, Duration::from_secs(1)))
+    );
+    assert_eq!(update.notice(start + eight), None);
+    assert_eq!(update.notice(start), None);
+}

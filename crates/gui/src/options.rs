@@ -30,6 +30,9 @@ usage: lumlith-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--pack
                         pick <path>|cancel|later (answers the next question for a folder or file, or
                         the one held by later);
                         newest <tag> (the newest release, which a script never asks for);
+                        installed, unfinished, updated, updatefailed, stage download <bytes>
+                        <all|-> <per second>|ready|notfinished|nospace <drive>|notverified|
+                        notstarted (what is shown of the update; nothing is started);
                         several paths are split by |; # starts a comment
 
 The program's own update starts it again with --updated or --update-failed.

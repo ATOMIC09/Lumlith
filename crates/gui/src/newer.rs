@@ -61,7 +61,7 @@ pub fn question(address: &str) -> Option<String> {
 }
 
 /// `major.minor.patch`, in digits only.
-fn number(text: &str) -> Option<Version> {
+pub fn number(text: &str) -> Option<Version> {
     let mut parts = text.split('.').map(|part| {
         let digits = part.bytes().all(|b| b.is_ascii_digit());
         part.parse().ok().filter(|_| digits)
@@ -158,7 +158,6 @@ impl Newer {
     }
 
     /// The signature of the newer release's installer, if it has a valid line.
-    #[expect(dead_code, reason = "the button of U4b")]
     pub fn signed(&self) -> Option<&Signed> {
         self.latest.as_ref()?.signed.as_ref()
     }

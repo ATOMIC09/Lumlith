@@ -24,7 +24,7 @@ const BUTTON: f32 = 32.0;
 /// Space between two rows.
 const BETWEEN: f32 = 10.0;
 /// Height of a row's progress bar.
-const BAR: f32 = 4.0;
+pub const BAR: f32 = 4.0;
 /// What the folder button of a finished row does.
 const FOLDER_HINT: &str = "Show in folder";
 

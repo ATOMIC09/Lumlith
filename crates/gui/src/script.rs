@@ -1,6 +1,7 @@
 //! Driving the window from a file, without a person.
 
 use crate::ask_path::Reply;
+use crate::self_update::{After, Failure, Stage};
 use std::collections::VecDeque;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -197,6 +198,8 @@ pub enum Step {
     Pick(Reply),
     /// Answers the look for a newer version with this tag; a script run asks nobody.
     Newest(String),
+    /// Changes what the window shows of the update; nothing is started.
+    Update(Shown),
     /// Gives the window the focus back.
     Focus,
     /// Asks the window to close, as its close button does.
@@ -207,6 +210,19 @@ pub enum Step {
     Expect(String),
     /// Makes trouble with the graphics card.
     Fault(Fault),
+}
+
+/// What a script has the window show of the update.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shown {
+    /// The program counts as installed and signed.
+    Installed,
+    /// This stage of an update.
+    Stage(Stage),
+    /// The program was started after an update.
+    After(After),
+    /// Renders count as unfinished.
+    Unfinished,
 }
 
 /// Trouble a script makes with the window's graphics device.
@@ -314,12 +330,40 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "pick" if rest == "later" => Some(Step::Pick(Reply::Later)),
         "pick" if !rest.is_empty() => Some(Step::Pick(Reply::Now(Some(PathBuf::from(rest))))),
         "newest" if !rest.is_empty() => Some(Step::Newest(rest.to_string())),
+        "installed" if rest.is_empty() => Some(Step::Update(Shown::Installed)),
+        "stage" => stage(rest).map(|s| Step::Update(Shown::Stage(s))),
+        "updated" if rest.is_empty() => Some(Step::Update(Shown::After(After::Updated))),
+        "updatefailed" if rest.is_empty() => Some(Step::Update(Shown::After(After::Failed))),
+        "unfinished" if rest.is_empty() => Some(Step::Update(Shown::Unfinished)),
         "focus" if rest.is_empty() => Some(Step::Focus),
         "close" if rest.is_empty() => Some(Step::Close),
         "visible" if rest.is_empty() => Some(Step::Visible),
         "lose" if rest.is_empty() => Some(Step::Fault(Fault::Lose)),
         "gpuerror" if rest.is_empty() => Some(Step::Fault(Fault::Error)),
         "expect" if !rest.is_empty() => Some(Step::Expect(rest.to_string())),
+        _ => None,
+    }
+}
+
+/// The stage of `stage download <bytes> <all|-> <per second>`, `ready`, `notfinished`,
+/// `nospace <drive>`, `notverified` or `notstarted`.
+fn stage(rest: &str) -> Option<Stage> {
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let failed = |failure| Some(Stage::Failed(failure));
+    match words[..] {
+        ["download", bytes, all, per_second] => Some(Stage::Downloading {
+            bytes: bytes.parse().ok()?,
+            total: match all {
+                "-" => None,
+                all => Some(all.parse().ok()?),
+            },
+            per_second: per_second.parse().ok()?,
+        }),
+        ["ready"] => Some(Stage::Ready),
+        ["notfinished"] => failed(Failure::NotFinished),
+        ["nospace", drive] => failed(Failure::NoSpace(drive.to_string())),
+        ["notverified"] => failed(Failure::NotVerified),
+        ["notstarted"] => failed(Failure::NotStarted),
         _ => None,
     }
 }
@@ -566,6 +610,7 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         | Step::Close
         | Step::Pick(_)
         | Step::Newest(_)
+        | Step::Update(_)
         // Needs the place of the press, which the runner holds.
         | Step::Release
         | Step::Visible => VecDeque::new(),
@@ -590,6 +635,8 @@ pub struct Script {
     pick: Option<Reply>,
     /// The tag a step answers the look for a newer version with.
     newest: Option<String>,
+    /// What a step has the window show of the update.
+    update: Option<Shown>,
     /// The isometric view's sun turn, once a step has set it.
     sun_turn: Option<u16>,
     /// The pixels per point of the run.
@@ -639,6 +686,7 @@ impl Script {
             path_tracing: None,
             pick: None,
             newest: None,
+            update: None,
             sun_turn: None,
             scale: 1.0,
             shown: 0,
@@ -671,6 +719,11 @@ impl Script {
     /// The tag a step has set as the newest release, taken once.
     pub fn take_newest(&mut self) -> Option<String> {
         self.newest.take()
+    }
+
+    /// What a step has set the window to show of the update, taken once.
+    pub fn take_update(&mut self) -> Option<Shown> {
+        self.update.take()
     }
 
     /// Makes ready to go on in a new window; the step in hand starts again.
@@ -898,6 +951,10 @@ impl Script {
             }
             Step::Newest(tag) => {
                 self.newest = Some(tag.clone());
+                Ok(true)
+            }
+            Step::Update(shown) => {
+                self.update = Some(shown.clone());
                 Ok(true)
             }
             Step::PathTrace(on) => {

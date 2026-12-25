@@ -8,7 +8,8 @@ use eframe::wgpu;
 
 use super::App;
 use crate::map_screen::MapScreen;
-use crate::script::Fault;
+use crate::newer::{CURRENT, State, number};
+use crate::script::{Fault, Shown};
 use crate::switch;
 
 /// How long a frame the device could not take waits for the next.
@@ -77,6 +78,19 @@ impl App {
             && self.saving.updates()
         {
             self.newer.answer(&tag);
+        }
+        match script.take_update() {
+            Some(Shown::Installed) => self.update.pretend_installed(),
+            Some(Shown::Unfinished) => self.update.pretend_unfinished(),
+            Some(Shown::After(after)) => self.update.show_after(after),
+            Some(Shown::Stage(stage)) => {
+                let version = match self.newer.state() {
+                    State::Newer(version) => Some(version),
+                    State::Unknown | State::UpToDate => number(CURRENT),
+                };
+                self.update.show(version.unwrap_or_default(), stage);
+            }
+            None => {}
         }
         if let Some(on) = script.take_path_tracing() {
             switch::set_path_tracing(ctx, on);

@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 /// True only when the running program lies in the folder the installer has noted. In doubt,
 /// and on other systems, false.
-#[expect(dead_code, reason = "the button of U4b")]
 pub fn installed() -> bool {
     let program = std::env::current_exe().ok();
     let folder = program.as_deref().and_then(Path::parent);

@@ -75,6 +75,7 @@ mod theme;
 mod time_strip;
 #[cfg(windows)]
 mod uninstall;
+mod update_box;
 mod view;
 mod view_keys;
 mod wall;
@@ -185,7 +186,7 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
         places,
         saving,
         newer: newer::Newer::default(),
-        update: self_update::SelfUpdate::new(options.after),
+        update: self_update::SelfUpdate::new(options.after, options.script.is_some()),
         items,
         world: options.world.clone(),
         fonts,
