@@ -1,12 +1,16 @@
-"""The steps of a release run that are more than one command: tag, scan, notes."""
+"""The steps of a release run that are more than one command: tag, scan, sign, notes."""
 
+import base64
+import binascii
 import hashlib
 import http.client
 import json
 import os
 import re
 import string
+import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 import urllib.error
@@ -19,6 +23,9 @@ MAX_SIZE = 32_000_000
 DONE = "done"
 NO_ANSWER = "no answer in time"
 KEY_HINT = "the secret VIRUSTOTAL_KEY of the environment release"
+UPDATE_HINT = "the secret UPDATE_KEY of the environment release"
+# What stands before the 32 bytes of an Ed25519 public key in its DER form.
+DER_PREFIX = bytes.fromhex("302a300506032b6570032100")
 
 
 class Failure(Exception):
@@ -228,7 +235,95 @@ def scan_line(result):
     return f"- [{result['name']}]({page_of(result)}): {words}"
 
 
-def notes(folder, scanned, message_file, out):
+def openssl(*arguments):
+    """Runs openssl; what it says of an error is not shown, as it may be about the key."""
+    try:
+        return subprocess.run(["openssl", *arguments], stdin=subprocess.DEVNULL, capture_output=True)
+    except OSError:
+        raise Failure("The program openssl cannot be run.")
+
+
+def public_keys(path):
+    """The Ed25519 keys of the PUBLIC KEY blocks of a file, each in its DER form."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise Failure(f"The file with the public key, {path}, cannot be read.")
+    keys = []
+    for block in re.findall(r"-----BEGIN PUBLIC KEY-----(.*?)-----END PUBLIC KEY-----", text, re.DOTALL):
+        try:
+            der = base64.b64decode("".join(block.split()), validate=True)
+        except binascii.Error:
+            continue
+        if len(der) == len(DER_PREFIX) + 32 and der.startswith(DER_PREFIX):
+            keys.append(der)
+    return keys
+
+
+def sign_message(secret, message, public_file):
+    """Signs the message with the private key and checks it; returns the public key and signature."""
+    # The folder is only its user's, and it goes whatever happens.
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        key_file = folder / "key.pem"
+        with open(os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+            file.write(secret.replace("\r\n", "\n").strip().encode() + b"\n")
+        # The empty password keeps openssl from asking for one.
+        derived = openssl("pkey", "-in", str(key_file), "-passin", "pass:", "-pubout", "-outform", "DER")
+        der = derived.stdout
+        if derived.returncode or len(der) != len(DER_PREFIX) + 32 or not der.startswith(DER_PREFIX):
+            raise Failure(f"The text of {UPDATE_HINT} is no Ed25519 private key.")
+
+        keys = public_keys(public_file)
+        if not keys:
+            raise Failure(f"There is no public key in {public_file}.")
+        if der not in keys:
+            raise Failure(f"The private key of {UPDATE_HINT} does not belong to the public key in {public_file}.")
+
+        message_file, signature_file, check_file = folder / "message", folder / "signature", folder / "public.pem"
+        message_file.write_bytes(message)
+        signed = openssl("pkeyutl", "-sign", "-rawin", "-inkey", str(key_file), "-passin", "pass:",
+                         "-in", str(message_file), "-out", str(signature_file))
+        if signed.returncode:
+            raise Failure("openssl could not sign.")
+        # Checked with the key as the repository holds it, not as derived from the private one.
+        public = base64.b64encode(keys[keys.index(der)]).decode()
+        check_file.write_text(f"-----BEGIN PUBLIC KEY-----\n{public}\n-----END PUBLIC KEY-----\n", encoding="ascii")
+        checked = openssl("pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", str(check_file),
+                          "-in", str(message_file), "-sigfile", str(signature_file))
+        signature = signature_file.read_bytes()
+        if checked.returncode or len(signature) != 64:
+            raise Failure("The signature does not pass its check.")
+        return der[len(DER_PREFIX):], signature
+
+
+def sign(folder, scanned, out):
+    tag = os.environ.get("TAG", "")
+    read_tag(tag)
+    secret = os.environ.get("UPDATE_KEY", "")
+    if not secret.strip():
+        raise Failure(f"No key: set {UPDATE_HINT}.")
+
+    installers = [path for path in files_of(folder) if path.suffix == ".msi"]
+    if len(installers) != 1:
+        raise Failure(f"There has to be one installer in {folder}, not {len(installers)}.")
+    name, data = installers[0].name, installers[0].read_bytes()
+    results = json.loads(Path(scanned).read_text(encoding="utf-8"))
+    expected = {result["name"]: result["sha256"] for result in results}
+    if name not in expected:
+        raise Failure(f"{name} was not scanned.")
+    if digest(data) != expected[name]:
+        raise Failure(f"{name} is not the file that was scanned.")
+
+    version = tag.removeprefix("v")
+    public_file = os.environ.get("UPDATE_PUBLIC_KEY") or HERE.parent / "crates" / "update" / "update-key.pem"
+    public, signature = sign_message(secret, f"lumlith-update {version}\n".encode() + data, public_file)
+    line = f"<!-- lumlith-update {version} {public[:4].hex()} {signature.hex()} -->"
+    Path(out).write_text(line + "\n", encoding="utf-8", newline="\n")
+    print(f"{name}: signed as {version}")
+
+
+def notes(folder, scanned, message_file, line_file, out):
     tag = os.environ.get("TAG", "")
     address = os.environ.get("LUMLITH_SOURCE", "").rstrip("/")
     if not address:
@@ -264,6 +359,7 @@ def notes(folder, scanned, message_file, out):
     parts += [warning(r) for r in results if r["state"] != DONE or r["alarms"]]
     parts.append(message if message.strip() else "The tag has no message: write the changes here.")
     parts.append(body.rstrip("\n"))
+    parts.append(Path(line_file).read_text(encoding="utf-8").strip())
     Path(out).write_text("\n\n".join(parts) + "\n", encoding="utf-8", newline="\n")
 
 
@@ -274,11 +370,12 @@ def tag_command(tag):
 
 
 def main():
-    commands = {"tag": (tag_command, 1), "scan": (scan, 2), "notes": (notes, 4)}
+    commands = {"tag": (tag_command, 1), "scan": (scan, 2), "sign": (sign, 3), "notes": (notes, 5)}
     command, count = commands.get(sys.argv[1] if len(sys.argv) > 1 else "", (None, 0))
     if command is None or len(sys.argv) != count + 2:
         sys.exit("usage: release.py tag <tag> | scan <folder> <result.json>"
-                 " | notes <folder> <result.json> <message file> <out file>")
+                 " | sign <folder> <result.json> <out file>"
+                 " | notes <folder> <result.json> <message file> <line file> <out file>")
     try:
         command(*sys.argv[2:])
     except Failure as failure:

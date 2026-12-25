@@ -113,9 +113,41 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  sign:
+    name: Sign the installer
+    needs: scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: release
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs
+          path: programs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scan
+          path: .
+      - name: Sign for updates
+        env:
+          TAG: ${{ github.ref_name }}
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: python3 .github/release.py sign programs scan.json signature.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signature
+          path: signature.txt
+          if-no-files-found: error
+          retention-days: 1
+
   draft:
     name: Draft release
-    needs: [tag, scan]
+    needs: [tag, scan, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -136,6 +168,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: scan
+          path: .
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signature
           path: .
       - name: No release with this tag yet
         env:
@@ -159,7 +195,7 @@ jobs:
           else
             : > message.txt
           fi
-          python3 .github/release.py notes programs scan.json message.txt notes.md
+          python3 .github/release.py notes programs scan.json message.txt signature.txt notes.md
       - name: Make the draft
         env:
           GH_TOKEN: ${{ github.token }}
