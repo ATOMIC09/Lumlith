@@ -193,14 +193,15 @@ impl IsoPlane {
 }
 
 /// Where the shadow of a block of the dimension's height reaches back to: the way from a shaded
-/// point towards the sun, in the ground, at most [`LONGEST_SHADOW`] long. Zero at night.
-pub(crate) fn shadow_reach(sun: [f64; 3], max_y: i32) -> [f64; 2] {
-    let flat = sun[0].hypot(sun[2]);
-    if sun[1] <= 0.0 || flat < 1e-9 {
+/// point towards the sun or the moon, in the ground, at most [`LONGEST_SHADOW`] long. Zero when
+/// `towards` is not above the ground.
+pub(crate) fn shadow_reach(towards: [f64; 3], max_y: i32) -> [f64; 2] {
+    let flat = towards[0].hypot(towards[2]);
+    if towards[1] <= 0.0 || flat < 1e-9 {
         return [0.0; 2];
     }
-    let length = ((f64::from(max_y) - GROUND) * flat / sun[1]).clamp(0.0, LONGEST_SHADOW);
-    [sun[0] / flat * length, sun[2] / flat * length]
+    let length = ((f64::from(max_y) - GROUND) * flat / towards[1]).clamp(0.0, LONGEST_SHADOW);
+    [towards[0] / flat * length, towards[2] / flat * length]
 }
 
 /// True when the convex hull of `points` and the region, grown by `grow` blocks, overlap; `axes`

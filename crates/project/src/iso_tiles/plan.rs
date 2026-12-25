@@ -106,7 +106,15 @@ impl IsoTiles {
     pub(super) fn plan(&mut self, leaves: &[TileKey]) -> Vec<Need> {
         let (min_y, max_y) = self.heights;
         let roof = self.roof();
-        let shadow = shadow_reach(self.light().sun, roof);
+        // Shadows are thrown by what stands in the sky: the sun, at night the moon.
+        let sun = self.light().sun;
+        let length = sun.iter().map(|c| c * c).sum::<f64>().sqrt();
+        let sky = trace::sky_light(sun.map(|c| c / length));
+        let towards = match sky.lamp {
+            trace::Lamp::None => [0.0; 3],
+            _ => sky.towards,
+        };
+        let shadow = shadow_reach(towards, roof);
         let mut needs = Vec::new();
         let room = self.room_for_sums();
         let margin = f64::from(self.margin()) / TILE_PIXELS as f64;

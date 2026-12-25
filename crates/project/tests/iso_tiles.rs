@@ -258,8 +258,9 @@ fn a_town_tile_does_not_depend_on_what_was_loaded_before() {
     let at = |p: f64| (p / 512.0).floor() as i32;
     let wanted = [key(1, 1, at(u), at(v)), key(1, 1, at(u) + 1, at(v))];
     let elsewhere = [key(1, 1, at(u), at(v) + 2)];
-    // At night too: the lamps of regions held for other tiles must not count.
-    for time in [9000.0, 18000.0] {
+    // At night too: the lamps of regions held for other tiles must not count, and at 15500 the
+    // moon stands low enough to throw shadows from the regions around.
+    for time in [9000.0, 15500.0, 18000.0] {
         let mut lit = town.clone();
         lit.light.sun = trace::sun_at_time(time);
         let off = order_matters(&setup, &gpu, &lit, &wanted, &elsewhere);
