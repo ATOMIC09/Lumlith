@@ -16,9 +16,9 @@ usage: cargo run -p xtask -- <command>
   release           writes that list, builds both programs, checks them and copies them to
                     out/release/<version>, with the version and the system in their names, with
                     the installer (a Windows Installer package)
-  setup-test [version]
+  setup-test [version] [program]
                     writes the installer of a test name, LumlithTest, from the program a
-                    release has built, into target/dist
+                    release has built, or from the one given, into target/dist
   search <file>...  looks for this computer's user folder in the files
   check-update <installer> <text of the release> <version> [<public key file>]
                     says whether the program would take this installer as that version";
@@ -31,9 +31,10 @@ fn main() -> ExitCode {
     let done = match args.first().map(String::as_str) {
         Some("licences") if args.len() == 1 => workspace().and_then(|w| licences::write(&w)),
         Some("release") if args.len() == 1 => workspace().and_then(|w| release::run(&w)),
-        Some("setup-test") if args.len() <= 2 => {
-            workspace().and_then(|w| release::test_setup(&w, args.get(1).map(String::as_str)))
-        }
+        Some("setup-test") if args.len() <= 3 => workspace().and_then(|w| {
+            let version = args.get(1).map(String::as_str);
+            release::test_setup(&w, version, args.get(2).map(Path::new))
+        }),
         Some("search") if args.len() > 1 => {
             release::search_files(&args[1..].iter().map(PathBuf::from).collect::<Vec<_>>())
         }

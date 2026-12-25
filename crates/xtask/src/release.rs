@@ -48,31 +48,37 @@ fn version(workspace: &Workspace) -> Result<&str, String> {
 const OPEN_AT_END: bool = true;
 
 /// Writes the package that installs under `name` into `folder`, from the program a release
-/// has built, and searches it for paths of this computer.
+/// has built, and searches it for paths of this computer. With `other` that program is packed
+/// instead; it is no release's, so it is not searched.
 fn make_setup(
     workspace: &Workspace,
     name: &str,
     version: &str,
     folder: &str,
+    other: Option<&Path>,
 ) -> Result<(), String> {
     let root = &workspace.root;
     let program = format!("{}-setup", name.to_lowercase());
     let file = installer_name(&program, version)?;
     let output = root.join(folder).join(&file);
-    let app = root
+    let built = root
         .join(TARGET_DIR)
         .join(TARGET)
         .join("release")
         .join(PROGRAMS[0].0);
+    let app = other.unwrap_or(&built);
     if !app.is_file() {
-        return Err("there is no release program yet: run the release command first".to_string());
+        return Err(match other {
+            Some(_) => "the program given is no file".to_string(),
+            None => "there is no release program yet: run the release command first".to_string(),
+        });
     }
     std::fs::create_dir_all(root.join(folder)).map_err(|e| format!("cannot make {folder}: {e}"))?;
     setup::build(&setup::Setup {
         name,
         version,
         root,
-        app: &app,
+        app,
         output: &output,
         open: OPEN_AT_END,
     })?;
@@ -80,6 +86,10 @@ fn make_setup(
         .map_err(|e| format!("cannot find {file}: {e}"))?
         .len();
     println!("{folder}/{file}: {size} bytes");
+    if other.is_some() {
+        println!("not searched for paths: the program is not a release's");
+        return Ok(());
+    }
     // As it is, and unpacked.
     search_files(std::slice::from_ref(&output))?;
     search(&setup::unpack(&output)?)
@@ -92,13 +102,18 @@ fn installer_name(program: &str, version: &str) -> Result<String, String> {
 }
 
 /// Writes the package of the test name `LumlithTest`, which touches nothing of an installed
-/// Lumlith; under another version if one is given, to try replacing.
-pub fn test_setup(workspace: &Workspace, other: Option<&str>) -> Result<(), String> {
+/// Lumlith; under another version if one is given, to try replacing, and of another program if
+/// one is given.
+pub fn test_setup(
+    workspace: &Workspace,
+    other: Option<&str>,
+    program: Option<&Path>,
+) -> Result<(), String> {
     let version = match other {
         Some(version) => version,
         None => version(workspace)?,
     };
-    make_setup(workspace, "LumlithTest", version, TARGET_DIR)
+    make_setup(workspace, "LumlithTest", version, TARGET_DIR, program)
 }
 
 /// Builds both programs, checks them and copies them to the release folder of their version,
@@ -122,7 +137,7 @@ pub fn run(workspace: &Workspace) -> Result<(), String> {
             .map_err(|e| format!("cannot write {name}: {e}"))?;
         println!("{name}: {size} bytes");
     }
-    make_setup(workspace, "Lumlith", version, &folder)
+    make_setup(workspace, "Lumlith", version, &folder, None)
 }
 
 /// Builds the programs in release mode with the paths of this computer replaced.
