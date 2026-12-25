@@ -81,7 +81,14 @@ pub fn fog_blocks(place: f32) -> f32 {
         return 0.0;
     }
     let share = (place.min(FOG_PLACES) - 1.0) / (FOG_PLACES - 1.0);
-    (FOG_FARTHEST * (FOG_NEAREST / FOG_FARTHEST).powf(share)).round()
+    let blocks = (FOG_FARTHEST * (FOG_NEAREST / FOG_FARTHEST).powf(share)).round();
+    // The Nether's usual fog lies between two even steps; the place beside it stands for it.
+    let nether = project::usual_fog(world::Dimension::Nether);
+    if (blocks - nether).abs() <= 1.0 {
+        nether
+    } else {
+        blocks
+    }
 }
 
 /// The place of [`FOG`] whose distance is nearest to `blocks`.
@@ -293,6 +300,8 @@ mod tests {
             let place = f32::from(place);
             assert_eq!(fog_place(fog_blocks(place)), place);
         }
+        // The Nether's usual fog is one of the places.
+        assert_eq!(fog_text(fog_place(96.0)), "96 blocks");
         assert_eq!(fog_place(5000.0), 1.0);
         assert_eq!(fog_place(10.0), 51.0);
         assert_eq!(FOG.keyed(0.0, (1, false)), 1.0);

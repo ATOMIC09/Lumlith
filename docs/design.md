@@ -149,7 +149,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | The view | Shows walls, heights and light, which the map cannot; the place to find a view worth a render |
 | Grey sheet on the ground, until its picture is there | Tells land still being read from no land |
 | Sky colour where no land is | Belongs to the time of day |
-| Time of day strip and clock | Sets sun, shadows and lamps |
+| Time of day strip and clock, and the sun dial; only in the overworld | Sets sun, shadows and lamps; the Nether and the End have no sun |
 | "Shading" | Off shows the plain colours with a fixed shade per side |
 | "Path tracing", off at the first start, remembered | The light of a finished render; costs time and power, so only on request. One switch for this tab and 3D |
 | Turn left, the direction one looks to ("North-west"), turn right | Shows what stands behind; the word says how the picture lies against the map. The picture spins the way the arrow points. The view swings round in 0.3 s, so that the eye can follow where each thing went |
@@ -165,11 +165,12 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Speed: 40 blocks per second", for a moment after the wheel | Shows what the wheel did |
 | X, Y and Z of the camera, in whole blocks, at the left of the status bar | Says where one stands, as the map does under the pointer |
 | Heading "Scene" | Says what the scene's file keeps: all that stands below it down to the line, and the box |
-| Time of day strip and clock | Sets the sun; the colours show where night starts |
+| Time of day strip and clock, in the overworld | Sets the sun; the colours show where night starts. The scene keeps the time in the other dimensions, which have no sun |
 | "Clouds", in the overworld; on in a new scene. Greyed above height 192, with the hint "Fly below 192 to see the clouds" | Whether the sky is empty; from above they would hide the land, so there they are not drawn |
+| "Purple glow", in the End, in the place of "Clouds"; on in a new scene | Whether the End's sky glows |
 | "Brightness" | Makes a dark place readable, or a bright one softer |
 | "Field of view", 30 to 110 degrees | How much of the scene the picture takes in; a wide angle for rooms, a narrow one for far buildings |
-| "Fog": "Off", or the distance where nothing but fog is left, 2048 to 64 blocks | Lets the cut edge of a box melt into the sky, and gives depth |
+| "Fog": "Off", or the distance where nothing but fog is left, 2048 to 64 blocks | Lets the cut edge of a box melt into the sky, and gives depth. A new scene starts "Off", in the Nether at 96 blocks |
 | "Resolution", "Samples" | The output of this scene |
 | A line and the heading "Settings" | What stands below is the same for every scene |
 | "Path traced preview" | Changes only the picture on screen; a render is always path traced. Off shows a quick light without noise and leaves the graphics card at rest; on shows the light of the render |

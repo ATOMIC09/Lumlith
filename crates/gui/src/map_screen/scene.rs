@@ -157,7 +157,7 @@ impl MapScreen {
     fn new_box(&mut self, dim: Dimension) {
         let before = self.doc.dimension().unwrap_or(dim);
         let settings = self.settings.get(&before).copied().unwrap_or_default();
-        self.settings.insert(dim, settings.for_new_box());
+        self.settings.insert(dim, settings.for_new_box(before, dim));
         self.boxes.keep_only(dim);
     }
 

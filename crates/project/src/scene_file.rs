@@ -118,7 +118,7 @@ pub struct SceneRender {
     pub aimed_rays: bool,
     /// The distance in blocks from which on nothing but fog is seen; 0: no fog.
     pub fog: f32,
-    /// The clouds are in the sky.
+    /// The clouds are in the sky; in the End, which has none, the purple glow is.
     pub clouds: bool,
 }
 
@@ -270,6 +270,14 @@ fn whole<S: Serializer>(n: &Option<f64>, to: S) -> Result<S::Ok, S::Error> {
         Some(n) if is_whole(n) => to.serialize_u64(n as u64),
         Some(n) => to.serialize_f64(n),
         None => to.serialize_none(),
+    }
+}
+
+/// The fog a new scene of `dimension` starts with, as the distance in blocks; 0: no fog.
+pub fn usual_fog(dimension: Dimension) -> f32 {
+    match dimension {
+        Dimension::Nether => 96.0,
+        Dimension::Overworld | Dimension::End => 0.0,
     }
 }
 
@@ -461,7 +469,7 @@ impl SceneFile {
                 exposure: 0.0,
                 tone: USUAL_TONE,
                 aimed_rays: USUAL_AIMED_RAYS,
-                fog: 0.0,
+                fog: usual_fog(dimension),
                 clouds: true,
             },
             biome: None,
@@ -909,6 +917,22 @@ mod tests {
             .replace("\"brightness\": 0.0", "\"brightness\": 0")
             .replace("104.0", "104");
         assert_eq!(SceneFile::from_text(&text).unwrap(), sample());
+    }
+
+    #[test]
+    fn a_new_scene_has_the_fog_of_its_dimension() {
+        let bounds = SceneBox {
+            min: [0, 0, 0],
+            max: [16, 16, 16],
+        };
+        for (dimension, fog) in [
+            (Dimension::Overworld, 0.0),
+            (Dimension::Nether, 96.0),
+            (Dimension::End, 0.0),
+        ] {
+            let scene = SceneFile::for_box("w".to_string(), dimension, bounds);
+            assert_eq!(scene.render.fog, fog, "{dimension:?}");
+        }
     }
 
     #[test]

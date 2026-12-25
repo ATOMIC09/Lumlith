@@ -109,7 +109,7 @@ impl MapScreen {
                 ctx.request_repaint();
             }
         }
-        region = self.iso.controls(ui, region, drawn);
+        region = self.iso.controls(ui, region, self.of.dim, drawn);
         let range = column::range(self.of.dim);
         let applied = self.of.cut.unwrap_or(range.1);
         let over = ui.input(|i| i.pointer.latest_pos());

@@ -11,7 +11,7 @@ use project::{JobState, Lens, SceneBox, SceneCamera, Sun};
 use world::Dimension;
 
 use crate::areas::{Areas, message};
-use crate::box_settings::BoxSettings;
+use crate::box_settings::{BoxSettings, has_time};
 use crate::fly;
 use crate::look_hold;
 use crate::map_screen::wheel_levels;
@@ -341,32 +341,37 @@ impl PreviewScreen {
         );
         let y = head.center().y;
         let named = preview_column::heading(ui, left, y, "Scene", drawn);
-        let (clock, strip_top) = match space.clock_gap {
-            Some(gap) => {
-                let middle = head.bottom() + gap + CLOCK / 2.0;
-                (
-                    pos2(left, middle),
-                    middle + CLOCK / 2.0 + time_strip::BELOW_CLOCK,
-                )
+        // Without a time of day the rows close up under the heading.
+        let mut time_bottom = head.bottom();
+        let mut time_held = false;
+        if has_time(of.0) {
+            let (clock, strip_top) = match space.clock_gap {
+                Some(gap) => {
+                    let middle = head.bottom() + gap + CLOCK / 2.0;
+                    (
+                        pos2(left, middle),
+                        middle + CLOCK / 2.0 + time_strip::BELOW_CLOCK,
+                    )
+                }
+                None => (pos2(left + named + BESIDE, y), head.bottom() + BELOW_HEAD),
+            };
+            // Before the picture is asked for, so that it has the time under the pointer.
+            let top = strip_top.round();
+            let strip = time_strip::placed(ui, areas.side, clock, top, &scene, drawn);
+            if let Some(ticks) = strip.picked {
+                settings.time = Some(ticks);
+                scene.render.sun = Sun::Time(ticks);
             }
-            None => (pos2(left + named + BESIDE, y), head.bottom() + BELOW_HEAD),
-        };
-        // Before the picture is asked for, so that it has the time under the pointer.
-        let strip = time_strip::placed(ui, areas.side, clock, strip_top.round(), &scene, drawn);
-        if let Some(ticks) = strip.picked {
-            settings.time = Some(ticks);
-            scene.render.sun = Sun::Time(ticks);
+            (time_bottom, time_held) = (strip.bottom, strip.held);
         }
 
         let high = space.row;
         let mut row = Rect::from_min_size(
-            pos2(left, (strip.bottom + space.above).round()),
+            pos2(left, (time_bottom + space.above).round()),
             vec2(width, high),
         );
-        // Only the overworld has clouds.
-        if of.0 == Dimension::Overworld {
-            let above = scene.camera.eye[1] >= project::CLOUD_BASE;
-            switch::clouds_row(ui, row, &mut settings.no_clouds, above, drawn);
+        let above = scene.camera.eye[1] >= project::CLOUD_BASE;
+        if switch::sky_row(ui, row, of.0, &mut settings.no_clouds, above, drawn) {
             row = row.translate(vec2(0.0, high));
         }
         settings.exposure = BRIGHTNESS.ui(ui, row, settings.exposure, drawn);
@@ -383,10 +388,10 @@ impl PreviewScreen {
             self.dragged_at = now;
         }
         row = row.translate(vec2(0.0, high));
-        let place = fog_place(settings.fog);
+        let place = fog_place(scene.render.fog);
         let new = FOG.ui(ui, row, place, drawn);
         if new != place {
-            settings.fog = fog_blocks(new);
+            settings.set_fog(fog_blocks(new), of.0);
             self.dragged_at = now;
         }
         let bottom = self.fields.ui(
@@ -485,7 +490,7 @@ impl PreviewScreen {
         }
         // A strip held still counts as resting, like a drag of the picture.
         let since = now - self.sun_at;
-        let dragging = strip.held && since < DRAG_REST;
+        let dragging = time_held && since < DRAG_REST;
         if dragging {
             ctx.request_repaint_after_secs((DRAG_REST - since) as f32 + 0.01);
         }

@@ -3,6 +3,7 @@
 //! scene file, clouds and the chunk grid.
 
 use eframe::egui::{self, Align, CursorIcon, Rect, Sense, pos2, vec2};
+use world::Dimension;
 
 use crate::focus::{self, Region};
 use crate::fonts::regular;
@@ -22,6 +23,8 @@ pub const PATH_PREVIEW: &str = "Path traced preview";
 const REMOVE_NOISE: &str = "Remove noise";
 /// What the clouds switch says.
 const CLOUDS: &str = "Clouds";
+/// What takes its place in the End.
+const GLOW: &str = "Purple glow";
 /// Said over the clouds switch while the camera is too high to see them.
 const TOO_HIGH: &str = "Fly below 192 to see the clouds";
 /// What the shading switch says.
@@ -161,15 +164,31 @@ pub fn clean_row(ui: &mut egui::Ui, row: Rect, drawn: &mut Vec<String>) -> bool 
     on
 }
 
-/// The clouds switch of the box in `row`, `off` being its opposite; greyed when the camera is
-/// `above` the clouds.
-pub fn clouds_row(
+/// The switch for the sky of a box in `dim`, in `row`, `off` being its opposite: "Clouds" in
+/// the overworld, "Purple glow" in the End and none in the Nether. Returns whether it drew one.
+pub fn sky_row(
     ui: &mut egui::Ui,
     row: Rect,
+    dim: Dimension,
     off: &mut bool,
     above: bool,
     drawn: &mut Vec<String>,
-) {
+) -> bool {
+    match dim {
+        Dimension::Overworld => clouds_row(ui, row, off, above, drawn),
+        Dimension::Nether => return false,
+        Dimension::End => {
+            let mut on = !*off;
+            self::ui(ui, row, GLOW, &mut on, Region::Side, drawn);
+            *off = !on;
+        }
+    }
+    true
+}
+
+/// The clouds switch of the box in `row`, `off` being its opposite; greyed when the camera is
+/// `above` the clouds.
+fn clouds_row(ui: &mut egui::Ui, row: Rect, off: &mut bool, above: bool, drawn: &mut Vec<String>) {
     let mut on = !*off;
     let mut part = dimmed(ui, row, !above);
     self::ui(&mut part, row, CLOUDS, &mut on, Region::Side, drawn);
@@ -305,6 +324,28 @@ mod tests {
         assert!(window.on);
         window.press(Key::Enter);
         assert!(!window.on);
+    }
+
+    #[test]
+    fn each_dimension_has_its_own_sky_switch() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts::system_fonts().unwrap());
+        // With the camera above the clouds, to see that only they are greyed for it.
+        let row_of = |dim| {
+            let (mut drawn, mut off, mut any) = (Vec::new(), false, false);
+            let mut output = ctx.run_ui(RawInput::default(), |root| {
+                any = sky_row(root, ROW, dim, &mut off, true, &mut drawn);
+            });
+            output.textures_delta.clear();
+            assert!(!off);
+            (any, drawn)
+        };
+        assert_eq!(
+            row_of(Dimension::Overworld),
+            (true, vec![CLOUDS.to_string()])
+        );
+        assert_eq!(row_of(Dimension::Nether), (false, Vec::new()));
+        assert_eq!(row_of(Dimension::End), (true, vec![GLOW.to_string()]));
     }
 
     #[test]

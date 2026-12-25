@@ -1,9 +1,11 @@
 //! The side column's parts of the isometric view: the time of day, the turning of the view,
-//! the sun dial, shading and path tracing.
+//! the sun dial, shading and path tracing. Time and sun are only there in the overworld.
 
 use eframe::egui::{self, Align, CursorIcon, Pos2, Rect, Sense, pos2, vec2};
+use world::Dimension;
 
 use super::{IsoScreen, TURN_LEFT, TURN_RIGHT, dial};
+use crate::box_settings::has_time;
 use crate::focus::{self, Region};
 use crate::fonts::regular;
 use crate::iso_worker::scene_at;
@@ -28,32 +30,42 @@ fn looking(yaw: u16) -> &'static str {
 impl IsoScreen {
     /// The time of day strip, the turn row and the sun dial with the switches for shading and
     /// path tracing at the top of `region`; returns the room below. Without shading the time,
-    /// the sun and path tracing change nothing, so they are dimmed.
-    pub fn controls(&mut self, ui: &mut egui::Ui, region: Rect, drawn: &mut Vec<String>) -> Rect {
-        // The strip measures from the side column's edges.
-        let side = Rect::from_min_max(
-            pos2(
-                region.left() - theme::SIDE_PADDING,
-                region.top() - theme::SIDE_PADDING,
-            ),
-            pos2(region.right() + theme::SIDE_PADDING, region.bottom()),
-        );
+    /// the sun and path tracing change nothing, so they are dimmed. In a dimension `dim`
+    /// without a time of day the strip and the dial are left out.
+    pub fn controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        region: Rect,
+        dim: Dimension,
+        drawn: &mut Vec<String>,
+    ) -> Rect {
         let shaded = switch::shading(ui.ctx());
-        let strip = time_strip::ui(
-            &mut dimmed(ui, side, shaded),
-            side,
-            &scene_at(self.ticks),
-            drawn,
-        );
-        self.strip_held = strip.held;
-        if let Some(ticks) = strip.picked {
-            self.ticks = ticks;
+        let timed = has_time(dim);
+        let mut turn_top = region.top();
+        self.strip_held = false;
+        if timed {
+            // The strip measures from the side column's edges.
+            let side = Rect::from_min_max(
+                pos2(
+                    region.left() - theme::SIDE_PADDING,
+                    region.top() - theme::SIDE_PADDING,
+                ),
+                pos2(region.right() + theme::SIDE_PADDING, region.bottom()),
+            );
+            let strip = time_strip::ui(
+                &mut dimmed(ui, side, shaded),
+                side,
+                &scene_at(self.ticks),
+                drawn,
+            );
+            self.strip_held = strip.held;
+            if let Some(ticks) = strip.picked {
+                self.ticks = ticks;
+            }
+            turn_top = (strip.bottom + 20.0).round();
         }
 
-        let row = Rect::from_min_size(
-            pos2(region.left(), (strip.bottom + 20.0).round()),
-            vec2(region.width(), BUTTON),
-        );
+        let row = Rect::from_min_size(pos2(region.left(), turn_top), vec2(region.width(), BUTTON));
         let left = Rect::from_min_size(row.min, vec2(BUTTON, BUTTON));
         let right = Rect::from_min_size(pos2(row.right() - BUTTON, row.top()), left.size());
         // The picture spins the way the arrow points, so the camera goes the other way round.
@@ -75,22 +87,29 @@ impl IsoScreen {
             self.turn(TURN_RIGHT);
             ui.ctx().request_repaint();
         }
-        // The dial, and to its right the two switches.
+        // The dial, and to its right the two switches; without it they have the whole width.
         let block = Rect::from_min_size(
             pos2(region.left(), row.bottom() + 12.0),
             vec2(region.width(), light::HEIGHT),
         );
+        let beside = if timed {
+            light::HEIGHT + light::GAP
+        } else {
+            0.0
+        };
         let first = Rect::from_min_max(
-            pos2(block.left() + light::HEIGHT + light::GAP, block.top()),
+            pos2(block.left() + beside, block.top()),
             pos2(block.right(), block.top() + switch::HEIGHT),
         );
         // Read again after the click, so that the rest is dimmed at once.
         let shaded = switch::shading_row(ui, first, drawn);
-        let square = Rect::from_min_size(block.min, vec2(light::HEIGHT, light::HEIGHT));
-        let day = !dial::night(self.ticks);
-        let mut part = dimmed(ui, block, shaded && day);
-        let held = dial::ui(&mut part, square, self.yaw, self.ticks, &mut self.sun_turn);
-        self.strip_held |= held;
+        if timed {
+            let square = Rect::from_min_size(block.min, vec2(light::HEIGHT, light::HEIGHT));
+            let day = !dial::night(self.ticks);
+            let mut part = dimmed(ui, block, shaded && day);
+            let held = dial::ui(&mut part, square, self.yaw, self.ticks, &mut self.sun_turn);
+            self.strip_held |= held;
+        }
         let row = first.translate(vec2(0.0, switch::HEIGHT));
         let mut part = dimmed(ui, row, shaded);
         switch::path_row(&mut part, row, switch::PATH_TRACING, drawn);
