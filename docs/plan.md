@@ -432,3 +432,18 @@ A patch. One task at a time: a short design, the user's go, then the code. Rules
 | V4 | The chunk grid | lines on multiples of 16, also at negative coordinates; the map without it is the same to the byte as before; "Screenshot" with it on and off; the switch is there after a restart, and settings of 1.0.1 open; moving the map stays as fast as before |
 | V6 | "Hide above" says how it is used: handles, two short texts, hints, the "x", "Show all blocks"; "Draw new box for 3D" (323). Before V5 | as the drawing, also at 800 x 500 and scale 2; all lines can be taken at one height; the map itself does not change |
 | V5 | The release: notes, full test, tag, readme lines (`release.md`) | the user publishes; an installed 1.0.1 updates itself to 1.0.2 with a click on "Update", and settings and saved maps are still there |
+
+## Version 1.1.0: better light and sky (decisions 327 to 330)
+
+A milestone, built in one go in the night of 2026-12-26 without a go before each task (326). Both renderers must give the same picture; the quick light of the preview follows them.
+
+| Task | What | Acceptance |
+| --- | --- | --- |
+| M1 | Version 1.1.0; a light of its own for each dimension in the scene, handed to the CPU, the GPU and the quick light | pictures of the overworld by day are the same to the byte as before |
+| M2 | Moonlight | the night views of the town and the lake beside the drawing (`out/v7/1-moonlight.png`, B); CPU and GPU agree |
+| M3 | Nether and End: even light with darker corners, fog colour of the biome, the End's sky and glow | beside the screenshots; no white or black dots; bedrock, end stone and sky within 5 of 255 of the measured colours in the open |
+| M4 | Deep water | beside the screenshot; sand under 6 blocks and gravel under 9 as fitted; shallow water nearly as before |
+| M5 | Shadows of the clouds, and clouds from above | the shadow lies where the cloud stands against the sun; off with "Clouds"; no slower than 10% |
+| M6 | The window for M3 and M5: no time of day in the Nether and the End, "Purple glow", "Clouds" at every height, fog 96 in a new scene of the Nether | scripts of the window; old scene files open and look as decided |
+| M7 | Scenes as files | each state of the drawing, also at 800 x 500; the question in all five places; nothing is written without "Save" |
+| M8 | The release: readme pictures, notes, full test, tag, push, draft checked | the user reads the draft and publishes |
