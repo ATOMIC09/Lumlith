@@ -1,5 +1,6 @@
 //! The name of the block under the pointer: the words for a column, and the asking for them.
 
+use bedrock::shown_names;
 use eframe::egui;
 use map::PaletteEntry;
 use world::{BlockState, PropValue};
@@ -10,21 +11,6 @@ use crate::map_worker::{MapWorker, NameAsk};
 const STAYS: f64 = 0.1;
 /// Seconds an unanswered question keeps a script waiting.
 const GIVEN_UP: f64 = 5.0;
-
-/// A block's id in words: "minecraft:oak_planks" is "Oak planks".
-pub fn readable(id: &str) -> String {
-    let name = id.strip_prefix("minecraft:").unwrap_or(id);
-    // The game calls the block of a laid string by the item's name.
-    if name == "trip_wire" {
-        return "String".to_string();
-    }
-    let words = name.replace('_', " ");
-    let mut letters = words.chars();
-    match letters.next() {
-        Some(first) => first.to_uppercase().chain(letters).collect(),
-        None => words,
-    }
-}
 
 /// What kind of block an id is, where two ids count as one.
 fn kind(id: &str) -> &str {
@@ -55,18 +41,17 @@ fn above_water(state: &BlockState) -> bool {
         })
 }
 
-/// The ids of what the cells hold, in the order they are seen.
+/// The states of what the cells hold, in the order they are seen.
 fn blocks<'a>(
     cells: impl IntoIterator<Item = (&'a BlockState, Option<&'a BlockState>)>,
-) -> impl Iterator<Item = &'a str> {
+) -> impl Iterator<Item = &'a BlockState> {
     cells.into_iter().flat_map(|(block, second)| {
         // A waterlogged block: the water lies over it.
         let water = second
-            .map(|s| s.name.as_str())
-            .filter(|&s| kind(s) == "water" && kind(&block.name) != "water")
+            .filter(|s| kind(&s.name) == "water" && kind(&block.name) != "water")
             .filter(|_| !above_water(block));
         // An air cell that only shows parts of a block beside it has no name.
-        let block = Some(block.name.as_str()).filter(|&n| n != bedrock::view_data::AIR);
+        let block = Some(block).filter(|b| b.name != bedrock::view_data::AIR);
         water.into_iter().chain(block)
     })
 }
@@ -78,12 +63,13 @@ pub fn column_text<'a>(
 ) -> Option<String> {
     let mut blocks = blocks(cells);
     let top = blocks.next()?;
-    let under = see_through(top)
-        .then(|| blocks.find(|b| kind(b) != kind(top)))
+    let under = see_through(&top.name)
+        .then(|| blocks.find(|b| kind(&b.name) != kind(&top.name)))
         .flatten();
+    let top = shown_names::block(top);
     Some(match under {
-        Some(under) => format!("{} over {}", readable(top), readable(under)),
-        None => readable(top),
+        Some(under) => format!("{top} over {}", shown_names::block(under)),
+        None => top,
     })
 }
 
@@ -107,7 +93,7 @@ impl Ray {
         self.0.push((block.clone(), second.cloned()));
         let mut blocks = blocks(self.cells());
         match blocks.next() {
-            Some(top) => see_through(top) && blocks.all(|b| kind(b) == kind(top)),
+            Some(top) => see_through(&top.name) && blocks.all(|b| kind(&b.name) == kind(&top.name)),
             // Nothing with a name yet.
             None => true,
         }
@@ -229,18 +215,6 @@ mod tests {
     }
 
     #[test]
-    fn ids_are_made_readable() {
-        assert_eq!(readable("minecraft:oak_planks"), "Oak planks");
-        assert_eq!(readable("minecraft:pink_petals"), "Pink petals");
-        assert_eq!(readable("stone"), "Stone");
-        assert_eq!(readable("minecraft:trip_wire"), "String");
-        assert_eq!(readable("minecraft:tripwire_hook"), "Tripwire hook");
-        assert_eq!(readable("made:block_2x_9"), "Made:block 2x 9");
-        assert_eq!(readable("minecraft:2by2"), "2by2");
-        assert_eq!(readable(""), "");
-    }
-
-    #[test]
     fn says_what_is_seen_under_water_and_glass() {
         assert_eq!(said(&[("water", None), ("sand", None)]), "Water over Sand");
         assert_eq!(said(&[("water", None)]), "Water");
@@ -251,7 +225,7 @@ mod tests {
         assert_eq!(said(&[("ice", None), ("water", None)]), "Ice over Water");
         // Not seen through.
         for top in ["oak_leaves", "packed_ice", "pink_petals", "stone"] {
-            assert_eq!(said(&[(top, None), ("sand", None)]), readable(top));
+            assert_eq!(said(&[(top, None), ("sand", None)]), said(&[(top, None)]));
         }
         assert_eq!(text(&[]), None);
     }
@@ -261,7 +235,13 @@ mod tests {
         let logged = [("seagrass", Some("water")), ("sand", None)];
         assert_eq!(said(&logged), "Water over Seagrass");
         let flowing = [("flowing_water", None), ("water", None), ("gravel", None)];
-        assert_eq!(said(&flowing), "Flowing water over Gravel");
+        assert_eq!(said(&flowing), "Water over Gravel");
+        // Flowing water in water, and water in flowing water, are one water.
+        let same = [
+            ("flowing_water", Some("water")),
+            ("water", Some("flowing_water")),
+        ];
+        assert_eq!(said(&same), "Water");
         let slab = BlockState::new(
             "minecraft:oak_slab",
             vec![(
@@ -272,6 +252,14 @@ mod tests {
         let water = state("water");
         let text = column_text([(&slab, Some(&water))]);
         assert_eq!(text.as_deref(), Some("Oak slab"));
+    }
+
+    #[test]
+    fn blocks_are_said_under_the_names_players_know() {
+        assert_eq!(said(&[("water", None), ("web", None)]), "Water over Cobweb");
+        assert_eq!(said(&[("web", Some("water"))]), "Water over Cobweb");
+        let grass = [("glass", None), ("grass", None)];
+        assert_eq!(said(&grass), "Glass over Grass block");
     }
 
     #[test]

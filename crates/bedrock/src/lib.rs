@@ -21,6 +21,7 @@ pub mod nbt;
 pub mod neighbours;
 pub mod packs;
 pub mod scene_cells;
+pub mod shown_names;
 pub mod snapshot;
 pub mod subchunk;
 pub mod tints;
