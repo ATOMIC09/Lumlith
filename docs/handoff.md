@@ -138,7 +138,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 | `lumlith-cli-1.0.0-windows-x64.exe` | `271055aa` |
 | `lumlith-setup-1.0.0-windows-x64.msi` | `d0d98174` |
 
-**These are the only copies: no `xtask release` for 1.0.0 before they are published, it would write over them.** In `out/release/old/scanned` is an earlier build whose installer was clean at 63 scanners; delete it when the new files are clean.
+**These are the only copies: no `xtask release` for 1.0.0 before they are published, it would write over them.** Their debug files are in `out/release/1.0.0-debug`, for reading crash reports. All other builds were deleted on 2026-12-25 with the user's yes, also the build folders of the project and the worktrees: the next build starts from nothing.
 
 Checked on this state: 1,260 tests of 57 groups, none failed; fmt, clippy, licences; all 11 world manifests; no personal information in the new commits. With the release files: `map-check` 2 columns off on both towns (known: x 145 z 190, x 117 z 296), `iso-check` equal; the graphics loop of 8 minutes (51 runs, 478 tests, no crash); all cases of install, update and removal under the test name, then 12 removals in a row on a busy computer, nothing left behind; Defender finds nothing; Remove noise and "Save scene file too" stay after a restart, clouds do not; the map names "String" under the pointer.
 
