@@ -18,9 +18,9 @@ It opens Bedrock Edition worlds. Support for Java Edition worlds is planned.
 
 ## Download
 
-- **[Setup for Windows (v1.0.0)](../../releases/download/v1.0.0/lumlith-setup-1.0.0-windows-x64.msi)**
-- [Portable for Windows (v1.0.0)](../../releases/download/v1.0.0/lumlith-app-1.0.0-windows-x64.exe)
-- [Command line for Windows (v1.0.0)](../../releases/download/v1.0.0/lumlith-cli-1.0.0-windows-x64.exe)
+- **[Setup for Windows (v1.0.1)](../../releases/download/v1.0.1/lumlith-setup-1.0.1-windows-x64.msi)**
+- [Portable for Windows (v1.0.1)](../../releases/download/v1.0.1/lumlith-app-1.0.1-windows-x64.exe)
+- [Command line for Windows (v1.0.1)](../../releases/download/v1.0.1/lumlith-cli-1.0.1-windows-x64.exe)
 
 ## Features
 

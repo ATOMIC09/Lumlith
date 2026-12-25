@@ -124,13 +124,11 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**Next session, start here (written 2026-12-25): build version 1.0.2.** The user brings its plan. Up to here everything of 1.0.1 is built; the session that built it also ends its release.
+**Next session, start here (written 2026-12-25): build version 1.0.2.** The user brings its plan. 1.0.1 is built and published.
 
-**Where 1.0.1 stands:** the tag `v1.0.1` is on `13a0d8e`, the run on GitHub is green (11 minutes) and the draft "Lumlith 1.0.1" is there. Checked: the checksums, `check-update` ("Lumlith would install this as version 1.0.1"; one changed byte and another version are refused), the window starts, Defender here finds nothing. Scan: installer 0 of 62, command line 0 of 70, **window 1 of 69, Microsoft `Trojan:Win32/Wacatac.B!ml`**. The trial from the same code had 0 of 69, so it is a guess that changes with every build. Left, in this order:
-1. The user reports the file to Microsoft (text in `out/release/microsoft-report-1.0.1.txt`) and waits for the answer. No new build to change the verdict.
-2. When it is cleared: the user takes the box `[!WARNING]` out of the draft's text, leaves the hidden last line in, and publishes.
-3. The main session puts 1.0.1 into the three download lines of `README.md`; the user pushes.
-4. The user installs 1.0.1 once by hand over 1.0.0.
+**1.0.1 is published** (2026-12-25, tag `v1.0.1` on `13a0d8e`). Checked without signing in: "latest" is 1.0.1, the installer downloads, `check-update` takes it with the public text ("Lumlith would install this as version 1.0.1"), the licence links open, the published window shows the published text under "What's new", and the user's installed 1.0.0 shows "New version". Scan: installer 0 of 62, command line 0 of 70, window 1 of 69, Microsoft `Trojan:Win32/Wacatac.B!ml`; published all the same by the new rule (314).
+
+Left: the user sends the report to Microsoft (`out/release/microsoft-report-1.0.1.txt`), and installs 1.0.1 once by hand over 1.0.0. The download lines of the readme are on 1.0.1. Offered to the user, not decided: one link to `releases/latest` in their place, which needs no change at a release.
 
 **What a session for 1.0.2 has to know:**
 - First commit: the version in `Cargo.toml` (`release.md`, "Version and tag"), so that no build of new code calls itself 1.0.1. The coder does it.
@@ -143,7 +141,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 - Not proven for 1.0.1: an update that ends while the window is minimized; the question about renders with real unfinished ones; a full disk (only a unit test).
 - The user's part is always: pushing, keys, publishing. `gh` is for reading only.
 
-**Open beside 1.0.2, not begun:** the application for the free signing of the programs (302), once 1.0.1 is published; it needs a "Code signing policy" and a privacy statement on the project page. Tidying up old worktrees and branches, with the user's yes to a list.
+**Open beside 1.0.2, not begun:** the application for the free signing of the programs (302), possible now that 1.0.1 is published; it needs a "Code signing policy" and a privacy statement on the project page. Tidying up old worktrees and branches, with the user's yes to a list.
 
 ### How 1.0.1 was built
 
