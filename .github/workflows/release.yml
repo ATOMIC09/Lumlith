@@ -56,9 +56,9 @@ jobs:
           VERSION: ${{ needs.tag.outputs.version }}
         run: |
           for file in \
-            "out/release/$VERSION/lumlith-setup-$VERSION-windows-x64.msi" \
-            "out/release/$VERSION/lumlith-app-$VERSION-windows-x64.exe" \
-            "out/release/$VERSION/lumlith-cli-$VERSION-windows-x64.exe" \
+            "out/release/$VERSION/lumlith-setup-windows-x64.msi" \
+            "out/release/$VERSION/lumlith-app-windows-x64.exe" \
+            "out/release/$VERSION/lumlith-cli-windows-x64.exe" \
             target/dist/x86_64-pc-windows-msvc/release/lumlith.pdb \
             target/dist/x86_64-pc-windows-msvc/release/lumlith_app.pdb
           do
@@ -72,9 +72,9 @@ jobs:
         with:
           name: programs
           path: |
-            out/release/${{ needs.tag.outputs.version }}/lumlith-setup-${{ needs.tag.outputs.version }}-windows-x64.msi
-            out/release/${{ needs.tag.outputs.version }}/lumlith-app-${{ needs.tag.outputs.version }}-windows-x64.exe
-            out/release/${{ needs.tag.outputs.version }}/lumlith-cli-${{ needs.tag.outputs.version }}-windows-x64.exe
+            out/release/${{ needs.tag.outputs.version }}/lumlith-setup-windows-x64.msi
+            out/release/${{ needs.tag.outputs.version }}/lumlith-app-windows-x64.exe
+            out/release/${{ needs.tag.outputs.version }}/lumlith-cli-windows-x64.exe
           if-no-files-found: error
           retention-days: 1
       - name: Keep the debug files

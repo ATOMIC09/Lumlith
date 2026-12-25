@@ -122,7 +122,7 @@ pub fn notes_url(source: &str, version: Version) -> Option<String> {
 fn installer_url(version: Version) -> Option<(String, Option<String>)> {
     let [major, minor, patch] = version;
     let version = format!("{major}.{minor}.{patch}");
-    let file = format!("{}-setup-{version}-windows-x64.msi", name().to_lowercase());
+    let file = format!("{}-setup-windows-x64.msi", name().to_lowercase());
     #[cfg(feature = "try-update")]
     if let Some(address) = trial::address() {
         return Some((format!("{address}/{file}"), Some(address)));

@@ -294,7 +294,7 @@ fn the_installer_of_a_version() {
         assert_eq!(about::source(), None);
         return;
     };
-    assert!(url.ends_with("/releases/download/v1.2.3/lumlith-setup-1.2.3-windows-x64.msi"));
+    assert!(url.ends_with("/releases/download/v1.2.3/lumlith-setup-windows-x64.msi"));
     assert!(url.starts_with("https://"));
     assert_eq!(plain, None);
 }

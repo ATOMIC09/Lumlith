@@ -2,9 +2,9 @@
 
 | File | For |
 | --- | --- |
-| `lumlith-setup-${version}-windows-x64.msi` | Installs Lumlith, with a Start menu entry. Start here |
-| `lumlith-app-${version}-windows-x64.exe` | Portable: runs without installing. Settings and maps are saved in `%LOCALAPPDATA%\Lumlith` |
-| `lumlith-cli-${version}-windows-x64.exe` | The command line. Not needed for the window |
+| `lumlith-setup-windows-x64.msi` | Installs Lumlith, with a Start menu entry. Start here |
+| `lumlith-app-windows-x64.exe` | Portable: runs without installing. Settings and maps are saved in `%LOCALAPPDATA%\Lumlith` |
+| `lumlith-cli-windows-x64.exe` | The command line. Not needed for the window |
 
 > [!NOTE]
 > The files are not signed yet, so Windows may show a warning at the first start: **More info**, then **Run anyway**.

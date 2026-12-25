@@ -13,8 +13,9 @@ const PROGRAMS: [(&str, &str); 2] = [
     ("lumlith.exe", "lumlith-cli"),
 ];
 
-/// The file name a program is released under, with the system of the target triple in it.
-fn release_name(program: &str, version: &str, target: &str) -> Result<String, String> {
+/// The file name a program is released under, the same in every version, with the system of
+/// the target triple in it.
+fn release_name(program: &str, target: &str) -> Result<String, String> {
     let unknown = || format!("no name for the system of the target {target}");
     let mut parts = target.split('-');
     let arch = match parts.next() {
@@ -29,7 +30,7 @@ fn release_name(program: &str, version: &str, target: &str) -> Result<String, St
         Some("darwin") => ("macos", ""),
         _ => return Err(unknown()),
     };
-    Ok(format!("{program}-{version}-{system}-{arch}{ending}"))
+    Ok(format!("{program}-{system}-{arch}{ending}"))
 }
 
 /// The version of the window, which is that of the release.
@@ -59,7 +60,7 @@ fn make_setup(
 ) -> Result<(), String> {
     let root = &workspace.root;
     let program = format!("{}-setup", name.to_lowercase());
-    let file = installer_name(&program, version)?;
+    let file = installer_name(&program)?;
     let output = root.join(folder).join(&file);
     let built = root
         .join(TARGET_DIR)
@@ -96,14 +97,14 @@ fn make_setup(
 }
 
 /// The file name of a package: that of a program, ending in `.msi`.
-fn installer_name(program: &str, version: &str) -> Result<String, String> {
-    let name = release_name(program, version, TARGET)?;
+fn installer_name(program: &str) -> Result<String, String> {
+    let name = release_name(program, TARGET)?;
     Ok(format!("{}.msi", name.trim_end_matches(".exe")))
 }
 
 /// Writes the package of the test name `LumlithTest`, which touches nothing of an installed
 /// Lumlith; under another version if one is given, to try replacing, and of another program if
-/// one is given.
+/// one is given. Each version has a folder of its own, as the file name does not say it.
 pub fn test_setup(
     workspace: &Workspace,
     other: Option<&str>,
@@ -113,7 +114,8 @@ pub fn test_setup(
         Some(version) => version,
         None => version(workspace)?,
     };
-    make_setup(workspace, "LumlithTest", version, TARGET_DIR, program)
+    let folder = format!("{TARGET_DIR}/setup-test/{version}");
+    make_setup(workspace, "LumlithTest", version, &folder, program)
 }
 
 /// Builds both programs, checks them and copies them to the release folder of their version,
@@ -132,7 +134,7 @@ pub fn run(workspace: &Workspace) -> Result<(), String> {
     std::fs::create_dir_all(root.join(&folder))
         .map_err(|e| format!("cannot make {folder}: {e}"))?;
     for (from, (_, program)) in programs.iter().zip(PROGRAMS) {
-        let name = format!("{folder}/{}", release_name(program, version, TARGET)?);
+        let name = format!("{folder}/{}", release_name(program, TARGET)?);
         let size = std::fs::copy(from, root.join(&name))
             .map_err(|e| format!("cannot write {name}: {e}"))?;
         println!("{name}: {size} bytes");
@@ -255,13 +257,13 @@ mod tests {
     #[test]
     fn names_say_the_system() {
         for (target, name) in [
-            ("x86_64-pc-windows-msvc", "a-1.2.3-windows-x64.exe"),
-            ("aarch64-pc-windows-msvc", "a-1.2.3-windows-arm64.exe"),
-            ("x86_64-unknown-linux-gnu", "a-1.2.3-linux-x64"),
-            ("aarch64-apple-darwin", "a-1.2.3-macos-arm64"),
+            ("x86_64-pc-windows-msvc", "a-windows-x64.exe"),
+            ("aarch64-pc-windows-msvc", "a-windows-arm64.exe"),
+            ("x86_64-unknown-linux-gnu", "a-linux-x64"),
+            ("aarch64-apple-darwin", "a-macos-arm64"),
         ] {
-            assert_eq!(release_name("a", "1.2.3", target).unwrap(), name);
+            assert_eq!(release_name("a", target).unwrap(), name);
         }
-        assert!(release_name("a", "1.2.3", "riscv64gc-unknown-none-elf").is_err());
+        assert!(release_name("a", "riscv64gc-unknown-none-elf").is_err());
     }
 }
