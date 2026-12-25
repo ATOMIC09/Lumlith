@@ -25,8 +25,6 @@ const REMOVE_NOISE: &str = "Remove noise";
 const CLOUDS: &str = "Clouds";
 /// What takes its place in the End.
 const GLOW: &str = "Purple glow";
-/// Said over the clouds switch while the camera is too high to see them.
-const TOO_HIGH: &str = "Fly below 192 to see the clouds";
 /// What the shading switch says.
 const SHADING: &str = "Shading";
 /// What the chunk grid switch says.
@@ -171,32 +169,17 @@ pub fn sky_row(
     row: Rect,
     dim: Dimension,
     off: &mut bool,
-    above: bool,
     drawn: &mut Vec<String>,
 ) -> bool {
-    match dim {
-        Dimension::Overworld => clouds_row(ui, row, off, above, drawn),
+    let label = match dim {
+        Dimension::Overworld => CLOUDS,
         Dimension::Nether => return false,
-        Dimension::End => {
-            let mut on = !*off;
-            self::ui(ui, row, GLOW, &mut on, Region::Side, drawn);
-            *off = !on;
-        }
-    }
-    true
-}
-
-/// The clouds switch of the box in `row`, `off` being its opposite; greyed when the camera is
-/// `above` the clouds.
-fn clouds_row(ui: &mut egui::Ui, row: Rect, off: &mut bool, above: bool, drawn: &mut Vec<String>) {
+        Dimension::End => GLOW,
+    };
     let mut on = !*off;
-    let mut part = dimmed(ui, row, !above);
-    self::ui(&mut part, row, CLOUDS, &mut on, Region::Side, drawn);
+    self::ui(ui, row, label, &mut on, Region::Side, drawn);
     *off = !on;
-    if above {
-        ui.interact(row, egui::Id::unique("clouds hint"), Sense::hover())
-            .on_hover_text(TOO_HIGH);
-    }
+    true
 }
 
 /// Where it is kept, for this run of the program, whether the chunk grid is on.
@@ -330,11 +313,10 @@ mod tests {
     fn each_dimension_has_its_own_sky_switch() {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts::system_fonts().unwrap());
-        // With the camera above the clouds, to see that only they are greyed for it.
         let row_of = |dim| {
             let (mut drawn, mut off, mut any) = (Vec::new(), false, false);
             let mut output = ctx.run_ui(RawInput::default(), |root| {
-                any = sky_row(root, ROW, dim, &mut off, true, &mut drawn);
+                any = sky_row(root, ROW, dim, &mut off, &mut drawn);
             });
             output.textures_delta.clear();
             assert!(!off);

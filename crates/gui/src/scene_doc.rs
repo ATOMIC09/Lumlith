@@ -139,7 +139,8 @@ fn differs(a: &SceneFile, b: &SceneFile) -> bool {
         let mut scene = scene.clone();
         // The window has one world, however the file that was opened names it.
         scene.world.clear();
-        scene.camera.eye = [0.0; 3];
+        // From above the clouds, where the file says both values of "Clouds".
+        scene.camera.eye = [0.0, project::CLOUD_BASE + 1.0, 0.0];
         (scene.camera.yaw, scene.camera.pitch) = (0.0, 0.0);
         scene
     };
@@ -196,6 +197,7 @@ mod tests {
         vec![
             ("time", under(|s| s.time = Some(100.0))),
             ("clouds", under(|s| s.no_clouds = true)),
+            ("clouds from above", under(|s| s.clouds_above = true)),
             ("brightness", under(|s| s.exposure = 0.5)),
             ("field of view", under(|s| s.fov = Some(70.0))),
             ("fog", under(|s| s.fog = Some(500.0))),
@@ -246,6 +248,24 @@ mod tests {
         }
         // Set and set back.
         assert!(!doc.unsaved(&start()));
+    }
+
+    #[test]
+    fn flying_across_the_clouds_is_not_a_change() {
+        let settings = BoxSettings {
+            no_clouds: true,
+            clouds_above: true,
+            ..BoxSettings::default()
+        };
+        let mut low = window(&settings);
+        low.camera.eye[1] = 100.0;
+        let mut high = low.clone();
+        high.camera.eye[1] = 300.0;
+        for (kept, now) in [(&low, &high), (&high, &low)] {
+            let mut doc = SceneDoc::default();
+            doc.opened(PathBuf::from("a.json"), kept.clone());
+            assert!(!doc.unsaved(now));
+        }
     }
 
     #[test]

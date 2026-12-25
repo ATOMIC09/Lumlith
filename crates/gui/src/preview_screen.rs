@@ -11,7 +11,7 @@ use project::{JobState, Lens, SceneBox, SceneCamera, Sun};
 use world::Dimension;
 
 use crate::areas::{Areas, message};
-use crate::box_settings::{BoxSettings, has_time};
+use crate::box_settings::{BoxSettings, as_drawn, has_time};
 use crate::fly;
 use crate::look_hold;
 use crate::map_screen::wheel_levels;
@@ -370,8 +370,10 @@ impl PreviewScreen {
             pos2(left, (time_bottom + space.above).round()),
             vec2(width, high),
         );
-        let above = scene.camera.eye[1] >= project::CLOUD_BASE;
-        if switch::sky_row(ui, row, of.0, &mut settings.no_clouds, above, drawn) {
+        // The switch is the one of the camera's side of the clouds.
+        let mut off = settings.sky_off(of.0, &scene.camera);
+        if switch::sky_row(ui, row, of.0, &mut off, drawn) {
+            settings.set_sky_off(of.0, &scene.camera, off);
             row = row.translate(vec2(0.0, high));
         }
         settings.exposure = BRIGHTNESS.ui(ui, row, settings.exposure, drawn);
@@ -495,6 +497,8 @@ impl PreviewScreen {
             ctx.request_repaint_after_secs((DRAG_REST - since) as f32 + 0.01);
         }
         let remove_noise = switch::remove_noise(&ctx);
+        // After the camera has moved: what is drawn follows its height.
+        let scene = as_drawn(scene);
         if column.add
             && let Some((id, queue)) = preview_column::add(&scene, remove_noise, &aside)
         {
