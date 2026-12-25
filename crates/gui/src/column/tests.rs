@@ -231,6 +231,7 @@ struct Scale {
     applied: i32,
     held: Option<RenderBox>,
     range: (i32, i32),
+    counts: Vec<u32>,
     drawn: Vec<String>,
     follows: bool,
     time: f64,
@@ -251,6 +252,7 @@ impl Scale {
             applied: 319,
             held: None,
             range: OVERWORLD,
+            counts: Vec::new(),
             drawn: Vec::new(),
             follows,
             time: 1.0,
@@ -279,7 +281,7 @@ impl Scale {
                 region,
                 self.range,
                 self.applied,
-                &[],
+                &self.counts,
                 held,
                 self.follows,
                 &mut self.drawn,
@@ -567,4 +569,78 @@ fn the_x_is_reached_by_the_keyboard_and_not_there_while_editing() {
     scale.frame(Vec::new());
     assert!(scale.cut.editing());
     assert_eq!(control(&mut scale, handles::cross_id()), None);
+}
+
+const DRAG_TEXT: &str = "Drag the line down to look under roofs";
+const COMMON_TEXT: &str = "Most common height in view: 62";
+
+/// A scale with 97 columns at height 62 and 3 at height 86.
+fn with_land() -> Scale {
+    let mut scale = Scale::new(true);
+    scale.counts = vec![0; 384];
+    scale.counts[64 + 62] = 97;
+    scale.counts[64 + 86] = 3;
+    scale.frame(Vec::new());
+    scale
+}
+
+fn says(scale: &Scale, words: &str) -> bool {
+    scale.drawn.iter().any(|d| d == words)
+}
+
+#[test]
+fn the_texts_are_there_only_while_nothing_is_hidden_and_without_a_box() {
+    let mut scale = with_land();
+    assert!(says(&scale, DRAG_TEXT) && says(&scale, COMMON_TEXT));
+    scale.applied = 318;
+    scale.frame(Vec::new());
+    assert!(!says(&scale, DRAG_TEXT) && !says(&scale, COMMON_TEXT));
+    scale.applied = 319;
+    scale.held = Some(boxed(100, 20));
+    scale.frame(Vec::new());
+    assert!(!says(&scale, DRAG_TEXT) && !says(&scale, COMMON_TEXT));
+    // Nothing counted: only the first.
+    let mut scale = Scale::new(true);
+    scale.frame(Vec::new());
+    assert!(says(&scale, DRAG_TEXT));
+    assert!(!scale.drawn.iter().any(|d| d.starts_with("Most common")));
+}
+
+#[test]
+fn a_bar_says_its_share_where_no_line_would_be_taken() {
+    let bar = "Height 86: 3% of the land in view";
+    let mut scale = with_land();
+    scale.point(on_scale(86));
+    assert!(says(&scale, bar));
+    assert!(!says(&scale, notes::CUT_HINT));
+    // No land there.
+    scale.point(on_scale(200));
+    assert!(!scale.drawn.iter().any(|d| d.starts_with("Height ")));
+    // The line is taken there.
+    scale.applied = 86;
+    scale.point(on_scale(86));
+    assert!(!says(&scale, bar) && says(&scale, notes::CUT_HINT));
+    // A line of the box too, which has no hint.
+    scale.applied = 319;
+    scale.held = Some(boxed(86, 20));
+    scale.point(on_scale(86));
+    assert!(!says(&scale, bar) && !says(&scale, notes::CUT_HINT));
+    // A button is held.
+    scale.held = None;
+    scale.point(on_scale(200));
+    scale.button(on_scale(200), true);
+    scale.point(on_scale(86));
+    assert!(!says(&scale, bar));
+}
+
+#[test]
+fn the_line_and_its_label_say_what_they_do() {
+    let mut scale = with_land();
+    scale.point(on_scale(319));
+    assert!(says(&scale, notes::CUT_HINT));
+    // On the label, left of the field in the test's region of 260.
+    scale.point(pos2(260.0 - FIELD.x - 20.0, 22.0 + FIELD.y / 2.0));
+    assert!(says(&scale, notes::CUT_HINT));
+    scale.button(on_scale(319), true);
+    assert!(!says(&scale, notes::CUT_HINT), "held");
 }

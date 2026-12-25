@@ -17,6 +17,7 @@ use crate::render_box::{Height, RenderBox};
 use crate::{pixels, text, theme};
 
 mod handles;
+mod notes;
 
 /// Seconds a height has to rest before the map changes.
 const REST: f64 = 0.25;
@@ -75,24 +76,35 @@ struct Bar {
     length: f32,
 }
 
+/// The top of the `k`th of `n` heights, counted from the highest, on a scale of `pixels` rows.
+fn edge(k: usize, n: usize, pixels: u32) -> f32 {
+    (k as f64 * f64::from(pixels) / n as f64).round() as f32
+}
+
+/// The heights, counted from the highest, that touch the pixel `row` where `n` of them share
+/// fewer than `n` rows: the first and the one after the last.
+fn row_heights(row: u32, n: usize, pixels: u32) -> (usize, usize) {
+    let (p, n, pixels) = (u64::from(row), n as u64, u64::from(pixels));
+    let end = ((p + 1) * n).div_ceil(pixels);
+    ((p * n / pixels) as usize, end as usize)
+}
+
 /// The bars of a scale `pixels` high, from the columns counted at each height from `min` on.
 fn bars(counts: &[u32], min: i32, pixels: u32) -> Vec<Bar> {
     let most = counts.iter().copied().max().unwrap_or(0);
-    let n = counts.len() as u64;
+    let n = counts.len();
     if most == 0 || pixels == 0 {
         return Vec::new();
     }
     let length = |c: u32| (f64::from(c) / f64::from(most)).sqrt() as f32;
     let top_index = counts.len() - 1;
-    let pixels64 = u64::from(pixels);
-    if pixels64 >= n {
-        let edge = |k: u64| (k as f64 * f64::from(pixels) / n as f64).round() as f32;
+    if pixels as usize >= n {
         return (0..n)
             .map(|k| {
-                let index = top_index - k as usize;
+                let index = top_index - k;
                 Bar {
-                    top: edge(k),
-                    bottom: edge(k + 1),
+                    top: edge(k, n, pixels),
+                    bottom: edge(k + 1, n, pixels),
                     y: min + index as i32,
                     length: length(counts[index]),
                 }
@@ -100,11 +112,9 @@ fn bars(counts: &[u32], min: i32, pixels: u32) -> Vec<Bar> {
             .filter(|b| b.length > 0.0)
             .collect();
     }
-    (0..pixels64)
+    (0..pixels)
         .map(|p| {
-            // The heights, counted from the highest, that touch this pixel row.
-            let first = (p * n / pixels64) as usize;
-            let end = ((p + 1) * n).div_ceil(pixels64) as usize;
+            let (first, end) = row_heights(p, n, pixels);
             let largest = (first..end).map(|k| counts[top_index - k]).max();
             Bar {
                 top: p as f32,
@@ -639,18 +649,41 @@ impl Cut {
         let shown = self.pending.map_or(applied, |p| p.y);
         let painter = ui.painter();
         painter.rect_filled(scale, 0.0, theme::BACKGROUND);
-        for bar in bars(counts, range.0, (scale.height() * ppp).round() as u32) {
-            let colour = if bar.y <= shown {
+        let rows = (scale.height() * ppp).round() as u32;
+        // The pointer while no button is held.
+        let resting = ctx.input(|i| i.pointer.hover_pos().filter(|_| !i.pointer.any_down()));
+        // The pixel row of the bar a hint is about, and the hint.
+        let boxed = held
+            .as_deref()
+            .map(|b| [line_at(b.top.y), line_at(b.bottom.y)]);
+        let on_bar = resting
+            .filter(|&at| over && scale.contains(at))
+            .filter(|&at| handles::held_at(at, ppp, scale, line_at(shown), boxed).is_none())
+            .and_then(|at| {
+                let row = (((at.y - scale.top()) * ppp).floor().max(0.0) as u32).min(rows - 1);
+                let index = notes::pointed(counts, rows, row)?;
+                let total = counts.iter().map(|&c| u64::from(c)).sum();
+                let says = notes::share(range.0 + index as i32, counts[index], total)?;
+                Some((row as f32, at, says))
+            });
+        for bar in bars(counts, range.0, rows) {
+            let under = on_bar
+                .as_ref()
+                .is_some_and(|h| (bar.top..bar.bottom).contains(&h.0));
+            let colour = if under {
+                theme::TEXT
+            } else if bar.y <= shown {
                 theme::QUIET
             } else {
                 theme::LINE
             };
+            let mut right = scale.left() + bar.length * SCALE_WIDTH;
+            if under {
+                right = pixels::edge(ppp, right);
+            }
             let rect = Rect::from_min_max(
                 pos2(scale.left(), scale.top() + bar.top / ppp),
-                pos2(
-                    scale.left() + bar.length * SCALE_WIDTH,
-                    scale.top() + bar.bottom / ppp,
-                ),
+                pos2(right, scale.top() + bar.bottom / ppp),
             );
             painter.rect_filled(rect, 0.0, colour);
         }
@@ -696,6 +729,8 @@ impl Cut {
             })
             .collect();
         let mut fields = Vec::new();
+        // The label of "Hide above" and its field.
+        let mut cut_at = None;
         for (&(line, y, colour), middle) in lines.iter().zip(middles) {
             let field = Rect::from_center_size(pos2(region.right() - FIELD.x / 2.0, middle), FIELD);
             let label: Pos2 = field.left_center() - vec2(8.0, 0.0);
@@ -709,6 +744,9 @@ impl Cut {
                 theme::TEXT,
             );
             drawn.push(line.label().to_string());
+            if line == Line::Cut {
+                cut_at = Some((text, field));
+            }
             // Where a handle of the box covers the end of the line, it starts outside it.
             let from = handles
                 .iter()
@@ -720,6 +758,37 @@ impl Cut {
             );
             number_field::frame(painter, field);
             fields.push((line, y, field));
+        }
+        if let Some((label, field)) = cut_at
+            && held.is_none()
+            && shown >= range.1
+        {
+            notes::texts(
+                ui.painter(),
+                scale,
+                label.left(),
+                field,
+                range,
+                counts,
+                drawn,
+            );
+        }
+        if let Some((_, at, says)) = on_bar {
+            notes::hint(&ctx, at, region.right(), &says, drawn);
+        }
+        let holds = self.press.as_ref().is_some_and(|p| p.line.is_some());
+        if let Some(at) = ctx.input(|i| i.pointer.hover_pos())
+            && !holds
+        {
+            let boxed = held
+                .as_deref()
+                .map(|b| [line_at(b.top.y), line_at(b.bottom.y)]);
+            let line = handles::held_at(at, ppp, scale, line_at(shown), boxed);
+            let on_line = over && line == Some(Line::Cut);
+            let on_label = cut_at.is_some_and(|(label, _)| ui.rect_contains_pointer(label));
+            if on_line || on_label {
+                notes::hint(&ctx, at, region.right(), notes::CUT_HINT, drawn);
+            }
         }
         // Over all the lines.
         for &(_, rect, colour) in &handles {

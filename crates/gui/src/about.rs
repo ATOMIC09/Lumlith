@@ -957,7 +957,7 @@ pub(crate) fn tip_wanted(ctx: &egui::Context, response: &egui::Response) -> bool
     response.hovered() || (response.has_focus() && focus::by_keys(ctx))
 }
 
-/// A hint under `anchor`, ending where it ends.
+/// A hint under `anchor`, or above it where the window ends, ending where it ends.
 pub(crate) fn tip(painter: &Painter, anchor: Rect, says: &str) {
     let ppp = painter.ctx().pixels_per_point();
     // A long path goes over several lines.
@@ -965,7 +965,13 @@ pub(crate) fn tip(painter: &Painter, anchor: Rect, says: &str) {
     let galley = painter.layout(says.to_string(), regular(13.0), theme::TEXT, room);
     let size = galley.size() + vec2(20.0, 12.0);
     let left = (anchor.right() - size.x).max(painter.ctx().content_rect().left() + 4.0);
-    let plate = Rect::from_min_size(pos2(left, anchor.bottom() + 8.0), size);
+    let below = anchor.bottom() + 8.0;
+    let top = if below + size.y > painter.ctx().content_rect().bottom() {
+        anchor.top() - 8.0 - size.y
+    } else {
+        below
+    };
+    let plate = Rect::from_min_size(pos2(left, top), size);
     let plate = pixels::rect(ppp, plate);
     let line = Stroke::new(pixels::width(ppp, 1.0), theme::BORDER);
     painter.rect(plate, 4.0, theme::BACKGROUND, line, StrokeKind::Inside);
