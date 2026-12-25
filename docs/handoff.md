@@ -124,15 +124,19 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**Next session, start here (written 2026-12-25): build version 1.0.1.** 1.0.0 is released, the user says. 1.0.1 holds three things: the automated build, self-update and "What's new". Nothing of it is written yet.
+**Next session, start here (written 2026-12-25): build version 1.0.1.** 1.0.0 is released, the user says. 1.0.1 holds three things: the automated build, self-update and "What's new".
+
+**State of U1 (2026-12-25, decision 304 has the design):**
+- U1a is done, not pushed: `.github/workflows/checks.yml`, `.github/count-tests.py`, `rust-toolchain.toml` (1.99.1), version 1.0.1, the badge in the readme. Not proven: a run on GitHub.
+- Next, with the user's go: U1b, the release run (`release.yml`: tag against version, checks through `workflow_call`, `xtask release`, VirusTotal, draft). The scan and the draft are tried here against a stand-in first.
+- Then the user: push `main`; a VirusTotal key; an environment `release` for tags `v*` with that key; the tags `v1.0.1-try1` and, as a wrong one, `v9.9.9`; afterwards delete the draft and both tags.
+- A trial installer is only opened and cancelled: Windows takes two builds of one version for the same product and would refuse the real 1.0.1.
 
 - What and why: decisions 299 to 303. Tasks U1 to U6 with their acceptance: the end of [plan.md](plan.md). The process: [release.md](release.md). Older ones that matter: 274, 277, 279, 282, 286, 288, 291, 295, 298.
-- **The first task is U1, the automated build.** Show its design to the user and wait for the go, as for every task.
-- What exists: `gui/src/newer.rs` asks `releases/latest` and takes only the number; `gui/src/about.rs` holds the label, the panel and the row that opens the release page; `gui/src/close_ask.rs` the question about renders; `gui/src/uninstall.rs` starts Windows' installer; `xtask/src/release.rs` and `xtask/src/setup/` build the three files (`OPEN_AT_END` is on; the package replaces older versions and refuses to go back). There is no `.github` folder.
-- For the design of U1: how a run is tried without publishing (a tag of another form than `v1.0.1` and a draft are not seen by the look for updates); which tests can run without packs, worlds and a card, as many skip without a word, so say how many really ran; the Rust version is fixed nowhere (here 1.99.1); `cargo-deny` 0.22.3 has to be fetched.
+- What exists: `gui/src/newer.rs` asks `releases/latest` and takes only the number; `gui/src/about.rs` holds the label, the panel and the row that opens the release page; `gui/src/close_ask.rs` the question about renders; `gui/src/uninstall.rs` starts Windows' installer; `xtask/src/release.rs` and `xtask/src/setup/` build the three files (`OPEN_AT_END` is on; the package replaces older versions and refuses to go back).
+- Without packs, worlds and a card, as on GitHub, 1,099 of the 1,260 tests really run; 161 skip (33 worlds, 60 packs, 68 card), 9 are ignored.
 - For U3 a library for signatures is needed: a small one with a free licence, logged (`deny.toml` allows MIT, Apache, BSD, ISC, Zlib and a few more).
 - The user does by hand: pushing, making the two keys and storing them as GitHub secrets, publishing. Give short steps when it is time; tests they do take 2 minutes at most.
-- The build folders were deleted, so the first build starts from nothing.
 - **Another session plans later versions at the same time.** It writes only `out/features.md`, which is private (303); this one leaves that file alone and has the repository for itself.
 
 **Before the release (2026-12-25): version 1.0.0 is built with all of 272 to 294 and waits for the user's scan; nothing is pushed, nothing published.** The tag `v1.0.0` is on `bac0652`, the commit the files are built from; later commits change only docs. The repository on GitHub is renamed to `Lumlith` and private until the release; the local remote is set. The folder on the user's computer keeps its old name, as the worktrees depend on it. No coder is at work; `scene-split` and `string` are joined.
@@ -505,3 +509,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | H3, H4c maps in frames | `2ccce56`, `e4b37c1` | the wall of 52 maps is one picture in 3D and in the isometric view, cold and warm |
 | H4 block data in the flat views | `000cf83`, `eec2f7e` | beds, signs, frames, shelves, banners as in 3D; `iso-check` equal true |
 | H6 swinging turn | `f384d11`, `615fd45`, `5612bde`, `b6620b7` | 7 to 18 ms between pictures; picture at rest unchanged |
+| U1a checks on GitHub | `8585ea2`, `868c5e3`, `15e00e3` | the workflow's Windows steps pass in a fresh clone: 1,260 tests, 1,099 really ran, 161 skipped, none failed |

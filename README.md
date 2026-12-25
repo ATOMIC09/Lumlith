@@ -6,6 +6,7 @@
   <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/ATOMIC09/Lumlith" alt="Latest version"></a>
   <a href="../../releases"><img src="https://img.shields.io/github/downloads/ATOMIC09/Lumlith/total" alt="Downloads"></a>
   <a href="../../stargazers"><img src="https://img.shields.io/github/stars/ATOMIC09/Lumlith" alt="Stars"></a>
+  <a href="../../actions/workflows/checks.yml"><img src="https://img.shields.io/github/actions/workflow/status/ATOMIC09/Lumlith/checks.yml?branch=main&label=checks" alt="Checks"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-AGPL--3.0-blue" alt="Licence: AGPL-3.0"></a>
 </p>
 
