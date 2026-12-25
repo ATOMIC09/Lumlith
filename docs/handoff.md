@@ -143,7 +143,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 - V4b, the lines in "Screenshot", is done: `53beca1` (`chunk_grid::lines` decides for window and file, `MapView::resting`). Checked with real files (`out/v4/saved`): with the grid the file equals the window in every pixel at two zoom levels; without it, it is the same file as from 1.0.1; the box stays out; the switch is still on after a restart. **V4 is finished.**
 - V3a, the names, is done: `5158df4` (`bedrock::shown_names`, functions `block` and `biome`), from the approved list `docs/names.md` (321). Checked with a program of its own (`out/v3/check`) against the list and all 1,560 block ids of the game: none wrong, 1,420 keep the words of their id, all 87 biomes named.
 - V3b, the biome in the status bar after the block's name, is with the coder. To check: `lumlith columns <world> --region <rx> <rz> --probe <x> <z>` prints the biome read from the world.
-- Asked for by the user on 2026-12-25 and proposed for 1.0.2, not decided yet: "Draw new box for 3D" instead of "Draw box"; for "Hide above" an "x" back to all blocks, "Show all blocks" on right click and a hint, with a drawing first.
+- V6, the last addition to 1.0.2 (323): "Hide above" says how it is used, "Draw new box for 3D". The drawing is approved: `out/v1-mockups/design-22-hide-above.png`, made by `out/v6/sheet.py`; the pictures `open`, `cut`, `boxcut`, `menu`, `smallcut` in `out/v6` are the window before. Comes after V3b. Then the full test (tell the user before), the notes, the release (V5).
 
 **What a session for 1.0.2 has to know:**
 - First commit: the version in `Cargo.toml` (`release.md`, "Version and tag"), so that no build of new code calls itself 1.0.1. The coder does it.

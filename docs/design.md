@@ -114,12 +114,15 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Grey shape of the world, until its map is drawn over it | Tells land still being read from land that does not exist |
 | Accent line under the top bar, while parts in view are missing | Shows whether to wait: a cut that has not reached a roof yet looks like a finished map |
 | Back arrow; tabs Map, Isometric and 3D | The only way between the screens. 3D without a box makes one around the middle of the view, on the nearest land, so that nobody has to know of boxes first |
-| "Draw box for 3D", the main button, until the dimension has a box, then "Draw box"; "Drag on the map" while it waits | Starts a box; any other drag moves the map |
+| "Draw box for 3D", the main button, until the dimension has a box, then "Draw new box for 3D"; "Drag on the map" while it waits | Starts a box; any other drag moves the map |
 | Box with eight handles and a grip | Resize and move; the map outside is darkened only while the box changes |
 | Two size labels on its edges | The size of what will be rendered, and where the largest is reached |
 | Overworld, Nether, End; only those the world has, and none when it has one | Chooses the dimension |
 | Height scale: for each height, how much of the view has its top there | Shows where roofs, ground and water lie, so where to cut |
-| "Hide above", "Box top" and "Box bottom": lines and fields on the scale | The height above which the map hides blocks, and the heights rendered; the fields take exact numbers. The map follows "Hide above" while it is dragged |
+| "Hide above", "Box top" and "Box bottom": lines and fields on the scale | The height above which the map hides blocks, and the heights rendered; the fields take exact numbers. The map follows "Hide above" while it is dragged. Square handles say that the lines can be dragged: white at the left end, those of the box at the right, so that both can be taken at one height |
+| "x" in the field of "Hide above", and "Show all blocks" on right click, while something is hidden | The way back to all blocks |
+| "Drag the line down to look under roofs" and "Most common height in view: 62", while nothing is hidden and there is no box | Say what the line is for, what the bars are and where the ground lies, until one has used it. Left out where there is no room |
+| Hint on a bar: "Height 86: 3% of the land in view" | Says what a bar stands for |
 | Sun dial | The sky seen from above, north up: the direction of the dot is where the sun stands, its distance from the middle how high. Low sun shows relief, high sun shows colours |
 | "Shading", "Water depth" | Off shows the plain colours of the blocks, or the ground under the water |
 | "Chunk grid", off at first; dimmed while chunks are smaller than 16 points | Shows where chunks begin and end, to place a farm or to measure. "Screenshot" has the lines when they are on the screen |
