@@ -31,7 +31,7 @@ It opens Bedrock Edition worlds. Support for Java Edition worlds is planned.
 
 **Views**
 
-- Map with block textures, terrain shading and water depth
+- Map with block textures, terrain shading, water depth and a chunk grid
 - Isometric view from four directions
 - 3D view with a path-traced preview
 - "Hide above" to cut away roofs and terrain at any height
