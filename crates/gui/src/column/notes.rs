@@ -4,7 +4,7 @@
 use eframe::egui::{self, Align, Id, LayerId, Order, Pos2, Rect, Stroke, pos2};
 
 use super::{edge, place, row_heights};
-use crate::about::tip;
+use crate::about::{tip, tip_plate};
 use crate::fonts::regular;
 use crate::{pixels, text, theme};
 
@@ -48,11 +48,12 @@ pub fn share(y: i32, columns: u32, total: u64) -> Option<String> {
     if columns == 0 || total == 0 {
         return None;
     }
-    let hundred = u64::from(columns) * 100;
-    let part = if hundred < total {
-        "less than 1%".to_string()
-    } else {
-        format!("{}%", (hundred + total / 2) / total)
+    let rounded = |whole: u64| (u64::from(columns) * whole + total / 2) / total;
+    let tenths = rounded(1000);
+    let part = match tenths {
+        0 => "less than 0.1%".to_string(),
+        1..100 => format!("{}.{}%", tenths / 10, tenths % 10),
+        _ => format!("{}%", rounded(100)),
     };
     Some(format!("Height {y}: {part} of the land in view"))
 }
@@ -111,12 +112,36 @@ pub fn texts(
     }
 }
 
-/// Paints a hint for the pointer at `at` over the window, under its row and ending at `right`.
-pub fn hint(ctx: &egui::Context, at: Pos2, right: f32, says: &str, drawn: &mut Vec<String>) {
+/// What a hint for the pointer at `at` hangs under: the pointer's row, ending at `right`, or
+/// the field where the plate would touch one of `keep`, the label and the field of
+/// "Hide above".
+fn anchor(painter: &egui::Painter, at: Pos2, right: f32, keep: [Rect; 2], says: &str) -> Rect {
     // The row, with the room the pointer's picture takes below it.
     let row = Rect::from_min_max(pos2(at.x, at.y - 4.0), pos2(right, at.y + 12.0));
-    let layer = LayerId::new(Order::Tooltip, Id::unique("scale hint"));
-    tip(&ctx.layer_painter(layer), row, says);
+    let (plate, _) = tip_plate(painter, row, says);
+    let [_, field] = keep;
+    if keep.iter().any(|r| plate.intersects(*r)) {
+        field
+    } else {
+        row
+    }
+}
+
+/// Paints a hint for the pointer at `at` over the window, under its row and ending at `right`,
+/// leaving `keep` free as [`anchor`] says.
+pub fn hint(
+    ctx: &egui::Context,
+    at: Pos2,
+    right: f32,
+    keep: Option<[Rect; 2]>,
+    says: &str,
+    drawn: &mut Vec<String>,
+) {
+    let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("scale hint")));
+    // Without anything to keep free, a place of no size far away is never touched.
+    let keep = keep.unwrap_or([Rect::NOTHING; 2]);
+    let under = anchor(&painter, at, right, keep, says);
+    tip(&painter, under, says);
     drawn.push(says.to_string());
 }
 

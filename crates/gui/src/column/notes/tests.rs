@@ -20,10 +20,20 @@ fn the_words_of_a_bar() {
     assert_eq!(part(0, 100), None);
     assert_eq!(part(0, 0), None);
     let says = |part: &str| Some(format!("Height 86: {part} of the land in view"));
-    assert_eq!(part(1, 101), says("less than 1%"));
-    assert_eq!(part(1, 100), says("1%"));
-    assert_eq!(part(3, 100), says("3%"));
-    assert_eq!(part(7, 7), says("100%"));
+    // Of 10 000, so a column is 0.01%.
+    for (columns, words) in [
+        (4, "less than 0.1%"),
+        (5, "0.1%"),
+        (60, "0.6%"),
+        (200, "2.0%"),
+        (994, "9.9%"),
+        (995, "10%"),
+        (1000, "10%"),
+        (1449, "14%"),
+        (10_000, "100%"),
+    ] {
+        assert_eq!(part(columns, 10_000), says(words), "{columns}");
+    }
 }
 
 #[test]
@@ -73,4 +83,43 @@ fn the_second_text_stays_within_the_scale() {
     let scale = Rect::from_min_size(pos2(0.0, 100.0), vec2(120.0, 384.0));
     let free = places(scale, [20.0, 37.0], Some(100.0));
     assert_eq!(free[1], Some(118.0));
+}
+
+#[test]
+fn a_hint_leaves_the_label_and_the_field_free() {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(crate::fonts::system_fonts().unwrap());
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 500.0));
+    let raw = egui::RawInput {
+        screen_rect: Some(screen),
+        ..egui::RawInput::default()
+    };
+    let mut moved = 0;
+    let mut output = ctx.run_ui(raw, |ui| {
+        let painter = ui.painter();
+        // The field at the top, in the middle, at the bottom and at the window's end.
+        for middle in [39.0, 250.0, 420.0, 483.0] {
+            let field = Rect::from_center_size(pos2(347.0, middle), vec2(66.0, 34.0));
+            let label = Rect::from_min_max(pos2(236.0, middle - 9.0), pos2(306.0, middle + 9.0));
+            for down in -40..=40 {
+                let at = pos2(60.0, middle + down as f32);
+                if !screen.contains(at) {
+                    continue;
+                }
+                let under = anchor(painter, at, 380.0, [label, field], CUT_HINT);
+                let (plate, _) = tip_plate(painter, under, CUT_HINT);
+                assert!(!plate.intersects(label), "{middle} {down}");
+                assert!(!plate.intersects(field), "{middle} {down}");
+                assert!(screen.contains_rect(plate), "{middle} {down}");
+                if under == field {
+                    moved += 1;
+                    let below = plate.top() > field.bottom();
+                    assert_eq!(below, middle < 450.0, "{middle} {down}");
+                }
+            }
+        }
+    });
+    // Nothing is painted, so the font textures are not wanted.
+    output.textures_delta.clear();
+    assert!(moved > 0);
 }

@@ -773,8 +773,10 @@ impl Cut {
                 drawn,
             );
         }
+        // What a hint leaves free.
+        let keep = cut_at.map(|(label, field)| [label, field]);
         if let Some((_, at, says)) = on_bar {
-            notes::hint(&ctx, at, region.right(), &says, drawn);
+            notes::hint(&ctx, at, region.right(), keep, &says, drawn);
         }
         let holds = self.press.as_ref().is_some_and(|p| p.line.is_some());
         if let Some(at) = ctx.input(|i| i.pointer.hover_pos())
@@ -787,7 +789,7 @@ impl Cut {
             let on_line = over && line == Some(Line::Cut);
             let on_label = cut_at.is_some_and(|(label, _)| ui.rect_contains_pointer(label));
             if on_line || on_label {
-                notes::hint(&ctx, at, region.right(), notes::CUT_HINT, drawn);
+                notes::hint(&ctx, at, region.right(), keep, notes::CUT_HINT, drawn);
             }
         }
         // Over all the lines.

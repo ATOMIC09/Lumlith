@@ -608,7 +608,7 @@ fn the_texts_are_there_only_while_nothing_is_hidden_and_without_a_box() {
 
 #[test]
 fn a_bar_says_its_share_where_no_line_would_be_taken() {
-    let bar = "Height 86: 3% of the land in view";
+    let bar = "Height 86: 3.0% of the land in view";
     let mut scale = with_land();
     scale.point(on_scale(86));
     assert!(says(&scale, bar));

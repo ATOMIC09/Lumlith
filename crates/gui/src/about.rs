@@ -960,6 +960,15 @@ pub(crate) fn tip_wanted(ctx: &egui::Context, response: &egui::Response) -> bool
 /// A hint under `anchor`, or above it where the window ends, ending where it ends.
 pub(crate) fn tip(painter: &Painter, anchor: Rect, says: &str) {
     let ppp = painter.ctx().pixels_per_point();
+    let (plate, galley) = tip_plate(painter, anchor, says);
+    let line = Stroke::new(pixels::width(ppp, 1.0), theme::BORDER);
+    painter.rect(plate, 4.0, theme::BACKGROUND, line, StrokeKind::Inside);
+    text::galley(painter, plate.center(), Align::Center, galley, theme::TEXT);
+}
+
+/// Where the plate of [`tip`] goes, and its words laid out.
+pub(crate) fn tip_plate(painter: &Painter, anchor: Rect, says: &str) -> (Rect, Arc<Galley>) {
+    let ppp = painter.ctx().pixels_per_point();
     // A long path goes over several lines.
     let room = painter.ctx().content_rect().width() - 28.0;
     let galley = painter.layout(says.to_string(), regular(13.0), theme::TEXT, room);
@@ -972,10 +981,7 @@ pub(crate) fn tip(painter: &Painter, anchor: Rect, says: &str) {
         below
     };
     let plate = Rect::from_min_size(pos2(left, top), size);
-    let plate = pixels::rect(ppp, plate);
-    let line = Stroke::new(pixels::width(ppp, 1.0), theme::BORDER);
-    painter.rect(plate, 4.0, theme::BACKGROUND, line, StrokeKind::Inside);
-    text::galley(painter, plate.center(), Align::Center, galley, theme::TEXT);
+    (pixels::rect(ppp, plate), galley)
 }
 
 /// A row's own words.
