@@ -127,7 +127,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 **Next session, start here (written 2026-12-25): build version 1.0.1.** 1.0.0 is released, the user says. 1.0.1 holds three things: the automated build, self-update and "What's new".
 
 **State of U1 (2026-12-25, decision 304 has the design):**
-- U1a is done and pushed: `.github/workflows/checks.yml`, `.github/count-tests.py`, `rust-toolchain.toml` (1.99.1), version 1.0.1, the badge in the readme. The first run on GitHub went through in 5 minutes, the user says (built from nothing, no cache).
+- U1a is done and pushed: `.github/workflows/checks.yml`, `.github/count-tests.py`, `rust-toolchain.toml` (1.99.1), version 1.0.1, the badge in the readme. The first run on GitHub (`a841aa4`) is green, 5 min 25 s from nothing, no cache: clippy 73 s, building the tests 84 s, running them 140 s; the count is the same as here. The main session may read runs with `gh` (the user's word); it still changes nothing on GitHub.
 - Next, with the user's go: U1b, the release run (`release.yml`: tag against version, checks through `workflow_call`, `xtask release`, VirusTotal, draft). The scan and the draft are tried here against a stand-in first.
 - Then the user: push `main`; a VirusTotal key; an environment `release` for tags `v*` with that key; the tags `v1.0.1-try1` and, as a wrong one, `v9.9.9`; afterwards delete the draft and both tags.
 - A trial installer is only opened and cancelled: Windows takes two builds of one version for the same product and would refuse the real 1.0.1.
