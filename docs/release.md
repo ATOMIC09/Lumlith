@@ -1,11 +1,14 @@
 # How a release is made
 
-Agreed with the user on 2026-12-24. Version 1.0.0 is built by hand on the user's computer; the automated build comes right after it.
+Agreed with the user on 2026-12-24 and 2026-12-25. Version 1.0.0 was built by hand on the user's computer; from 1.0.1 on a GitHub Action does it.
 
 ## Version and tag
 
 - The version stands in one line, `version` under `[workspace.package]` in `Cargo.toml`. All crates, the panel, the look for updates, the names of the files and the setup take it from there. `cargo build` then brings `Cargo.lock` up to date.
-- Fixes only: 1.0.1. New features: 1.1.0. Something old stops working, such as older scene files: 2.0.0.
+- **Milestone** (1.**1**.0): one big headline, and everything that does not fit in a patch. 1.10.0 follows 1.9.0.
+- **Patch** (1.0.**1**): fixes and small features. A feature fits in a patch when it can be explained in one line, saved scenes keep their look apart from fixed or missing details, and the scene file gets no new setting, because older versions refuse a scene with a setting they do not know (299).
+- **Major** (**2**.0.0) is kept for the day something old stops working: scene files, settings, or scripts that use the command line. A feature, however big, is no reason for it (299).
+- New versions always open the scene and settings files of older ones. When a file form changes, its own `version` goes up and the older form is still read (299).
 - One commit, `chore: version 1.1.0`. The tag is `v1.1.0` on the commit the files are built from. It has to look exactly like this: the look for updates passes over any other form, and the licence links in the panel lead to the files at that tag.
 - The main session may make the commit and the tag. The user pushes both: `git push origin main v1.1.0`.
 
@@ -16,16 +19,22 @@ Agreed with the user on 2026-12-24. Version 1.0.0 is built by hand on the user's
 3. The user has the files checked by VirusTotal before the tag is pushed. All of them were clean for 1.0.0, the installer since it is an `.msi` (decision 286); a setup program that unpacks another was flagged by scanners that guess. The file that was scanned is the one that is released: another build may be judged otherwise.
 4. The tag on that commit. The user pushes and publishes the release from that tag.
 
-## Automated (from the next version on)
+## Automated (from 1.0.1 on)
 
-First task after 1.0.0. The user pushes a tag, and a GitHub Action does the rest:
+To be built as the first task of 1.0.1 (decision 300). The user pushes a tag, and the Action does the rest up to a draft:
 
 1. Only for tags `v*`, on a Windows runner: check that the tag fits the version in `Cargo.toml`.
 2. Formatting, clippy, licences and the tests that need neither the game's packs, nor the test worlds, nor a graphics card. **The full test stays on the user's computer, before the tag:** those three things are not there, and the worlds and the game's files must never be uploaded.
 3. The same `xtask` command, which needs no other tool; the address comes from the Action's own variables.
-4. Make a release with the three files and their checksums, **as a draft**. The user has the files checked by VirusTotal, edits the notes, tries the setup and publishes. Published means that everyone who starts the program sees "New version"; a draft is not seen by the look for updates.
+4. Send the three files to VirusTotal through its public interface (4 requests a minute, 500 a day; files up to 32 MB, ours are 10 to 25 MB) and wait for the results.
+5. Make the update signature of the `.msi`: a line of text over the version and the file's SHA-256, so that an older installer cannot be passed off as a newer one. It stands in the text of the release where readers do not see it, not in a file of its own: that would count as a download.
+6. Make a release with the three files, their checksums, the results of the scan and the signature, **as a draft**.
 
-It is free for public repositories. The free signing (decision 275) needs such a build and a project that is already released, so it is asked for once this works. Raising the version, commit and tag by one command (`cargo-release` or a command of `xtask`) can be added if wanted.
+Then the user reads the results, tries the installer, edits the notes and publishes. When a scanner raises an alarm, the draft waits and the file is reported first, as for 1.0.0. Published means that everyone who starts the program sees "New version"; a draft is not seen by the look for updates.
+
+**The keys.** The signing key and the VirusTotal key are GitHub secrets; the user makes and stores them and keeps a private backup of the signing key. Without it, installed copies refuse every later update. The program holds only the public key. The secrets are there for version tags only, never for pull requests; the signing runs apart from build and tests, so that no foreign code runs beside the key; as few ready-made actions as possible, each fixed to an exact commit.
+
+**Signing of the programs** (275, 302) is asked for once 1.0.1 is published. Then the order is: sign the programs, pack and sign the `.msi`, scan, update signature last.
 
 ## Readme after publishing
 
@@ -36,4 +45,4 @@ The download lines in `README.md` hold the version in their texts and addresses.
 - They stand only in the GitHub release: no `CHANGELOG.md`, and no copy in the program, which fetches them when asked (298).
 - The main session writes them from the commits since the last tag: three to six lines in the user's words, without what nobody notices (docs, tests, tidying). The user has the last word.
 - The changes come first, under `## New`, `## Fixed` and, if needed, `## Changed`; then `## Download` and the rest. What stands above `## Download` is what the program is to show, so it holds only headings, lists, bold text and links: no tables, boxes or pictures.
-- For 1.1.0, with the self-update (298): "What's new" in the panel shows the changes inside the program. They are fetched from the GitHub release only when the user opens it, never by themselves. To be shown as a drawing first.
+- "What's new" in the panel (1.0.1, decisions 298 and 301) shows the changes inside the program. They are fetched from the GitHub release only when the user opens it, never by themselves. To be shown as a drawing first.

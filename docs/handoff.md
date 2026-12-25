@@ -124,13 +124,18 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**Next session, start here (written 2026-12-25): Microsoft has cleared the window, 1.0.0 can be published.** Its answer to the report: the file does not meet the criteria for malware or unwanted applications, and the detection has been removed. The three files in `out/release/1.0.0` still have the checksums of the release notes; nothing is built again.
-1. The user: "Reanalyze" the window at VirusTotal. It may show the old result until its Microsoft scanner has the new definitions.
-2. The user, 2 minutes: install, turn Remove noise off, close and open again, uninstall in Windows' settings.
-3. The user pushes and publishes (steps below). Ask whether this is done.
-4. Each later version is a new file and may be flagged again: scan before the tag is pushed, report if needed ([release.md](release.md)); signing (275) is asked for after this release.
+**Next session, start here (written 2026-12-25): build version 1.0.1.** 1.0.0 is released, the user says. 1.0.1 holds three things: the automated build, self-update and "What's new". Nothing of it is written yet.
 
-**Newest (2026-12-25): version 1.0.0 is built with all of 272 to 294 and waits for the user's scan; nothing is pushed, nothing published.** The tag `v1.0.0` is on `bac0652`, the commit the files are built from; later commits change only docs. The repository on GitHub is renamed to `Lumlith` and private until the release; the local remote is set. The folder on the user's computer keeps its old name, as the worktrees depend on it. No coder is at work; `scene-split` and `string` are joined.
+- What and why: decisions 299 to 303. Tasks U1 to U6 with their acceptance: the end of [plan.md](plan.md). The process: [release.md](release.md). Older ones that matter: 274, 277, 279, 282, 286, 288, 291, 295, 298.
+- **The first task is U1, the automated build.** Show its design to the user and wait for the go, as for every task.
+- What exists: `gui/src/newer.rs` asks `releases/latest` and takes only the number; `gui/src/about.rs` holds the label, the panel and the row that opens the release page; `gui/src/close_ask.rs` the question about renders; `gui/src/uninstall.rs` starts Windows' installer; `xtask/src/release.rs` and `xtask/src/setup/` build the three files (`OPEN_AT_END` is on; the package replaces older versions and refuses to go back). There is no `.github` folder.
+- For the design of U1: how a run is tried without publishing (a tag of another form than `v1.0.1` and a draft are not seen by the look for updates); which tests can run without packs, worlds and a card, as many skip without a word, so say how many really ran; the Rust version is fixed nowhere (here 1.99.1); `cargo-deny` 0.22.3 has to be fetched.
+- For U3 a library for signatures is needed: a small one with a free licence, logged (`deny.toml` allows MIT, Apache, BSD, ISC, Zlib and a few more).
+- The user does by hand: pushing, making the two keys and storing them as GitHub secrets, publishing. Give short steps when it is time; tests they do take 2 minutes at most.
+- The build folders were deleted, so the first build starts from nothing.
+- **Another session plans later versions at the same time.** It writes only `out/features.md`, which is private (303); this one leaves that file alone and has the repository for itself.
+
+**Before the release (2026-12-25): version 1.0.0 is built with all of 272 to 294 and waits for the user's scan; nothing is pushed, nothing published.** The tag `v1.0.0` is on `bac0652`, the commit the files are built from; later commits change only docs. The repository on GitHub is renamed to `Lumlith` and private until the release; the local remote is set. The folder on the user's computer keeps its old name, as the worktrees depend on it. No coder is at work; `scene-split` and `string` are joined.
 
 | File in `out/release/1.0.0`, git-ignored | SHA-256 begins with |
 | --- | --- |
@@ -148,12 +153,12 @@ VirusTotal by the user (2026-12-25): installer and command line clean; the windo
 
 Not tried: a game really installed on another drive, the system's folder window by a person, the removal by a click in Windows' settings, the installer's pages at 150% and 200%.
 
-The user said yes to the "Portable" line for the window's file (it stands in the release notes) and to deleting the Inno Setup tools (done). The licence links of the panel and the notes open the files of the repository at the tag, so the release needs no licence files. Idea for later: block names from the game's own language files.
+The user said yes to the "Portable" line for the window's file (it stands in the release notes) and to deleting the Inno Setup tools (done). The licence links of the panel and the notes open the files of the repository at the tag, so the release needs no licence files.
 
 Order from here:
-1. The three files are scanned and the window is cleared by Microsoft (see "start here" above). Nothing is built again: a build made again is another file.
+1. The three files are scanned and the window is cleared by Microsoft. Nothing is built again: a build made again is another file.
 2. Then the user: `git push origin main v1.0.0`; draft the release from the tag `v1.0.0`, title `Lumlith 1.0.0`, with the text of `out/release/release-notes.md` and the three files; make the repository public; publish; look at the page without being signed in (pictures, downloads, licence links) and start the program: the panel says "up to date".
-3. After the release, by [release.md](release.md) (agreed with the user): first the automated build on GitHub, started by a tag, which makes a draft release, and with it a CI badge in the readme (295); then the application for free signing (275), then self-update and "What's new" inside the program for 1.1.0 (274, 298). Later: one bar with the title bar, other systems. New parts of the window are shown as a drawing before they are built.
+3. After the release: version 1.0.1, see "start here" above. New parts of the window are shown as a drawing before they are built.
 4. Tidying up, with the user's yes: the worktrees and branches of 1.0.0 (`msi`, `join`, `uninstall`, `setup-6`, `scene-split`, `string` and older), the old folders `ChunkRay` in the local app data and the documents (the user's own).
 
 Tests of installers and system windows run on a desktop of their own, so that they never take the user's keyboard: `out/join/hidden.ps1` with `uninst.ps1` in the worktree `agent-a1785f00e320d7b17`.
@@ -168,7 +173,7 @@ For the user's eye: how armor stands hold things (`out/k-final/`), the enchantin
 
 Open: the preview that froze by itself (223) is not explained; a hang between OpenGL and the rest of the driver was found while opening the card (251) and its cause is out of the way, which may or may not have been it. The crash of the map tests (250) has not come back since.
 
-Later, not approved: moonlight (away from lamps a path traced night is black, while the quick light shows the ground), the shield, maps in hands and on shelves, smoke, mobs and mob heads on armor stands, own resource packs, sky and fog of the Nether and the End, Java worlds (named as planned in the readme and the release notes, 297), the light of the game's Vibrant Visuals, boxes larger than 2048 x 2048 blocks, a picture of the running render (the final image, black at first, filled in block by block), players and other entities, video and animation, time lapse, an editor (worlds are then written to, 296), a help menu, a tick "Command line" in the installer, off at the start, that adds `lumlith` and makes it work in every terminal (for 1.1.0; today the installer holds the window only), a faster start (the window's first frame takes 1.1 s, with OpenGL alone 0.3 s).
+Ideas and plans for later versions are in a private file, `out/features.md` (decision 303).
 
 The tower with the huge red cloth at about x 117, z 297 and the banners must be in no public picture: leave them out of the box.
 
@@ -268,6 +273,8 @@ Test builds fill the disk (60 GB in one night): give coders `CARGO_INCREMENTAL=0
 Window checks: `out/m6t9/session.sh <script> <cache dir>` runs `out/m6t9/<script>.txt` in the window and compares every `shot` with `lumlith map` pixel by pixel (`town`, `column2`); `out/m6t9/onscreen.sh <script> <cache dir>` only prints the `mark` times (`speed`, `loading`; both show the window on the screen). Times count only after the script step `visible`. `out/m6t10/box3.txt` drives the render box. `out/m6t10/suite.sh` runs the whole test suite but `gui` in parallel groups (5 to 9 minutes). New worktrees for coders start at `origin/main`, which is far behind: `git merge --ff-only main` first.
 
 Check scripts, git-ignored, on the machine they were made on: `out/m6t7/check.sh <exe> <name>` (16 maps through tiles against `out/m6t6/t6.exe`, with times; under a minute) and `out/m6t7/extra.sh <exe>` (cold, warm and no cache, one thread, wrong options); `out/m6t6/check.sh <exe> <name> [speed]` (view b and the town at 64 samples against `out/m6t5/final.exe`, the session bench, and three alternating speed runs; about a minute) and `out/m6t6/speed.sh` (longer speed runs); `out/m6t5/scene.sh <exe> <name>` (seven views from options and from the saved file, and wrong files; under a minute); in `out/m6t4` `review.sh <commit> <name>` builds a commit in `../cr-base`, compares 86 commands with the baseline (`regress.sh`, `same.sh`), runs the full suite in parallel groups, clippy, fmt, deny and the manifests (8 to 11 minutes).
+
+The start prompt of an earlier session. What to do in it is done; its rules for coder tasks still hold:
 
 ```text
 Read CLAUDE.md, then docs/handoff.md, docs/design.md, docs/decisions.md (newest: 204 to

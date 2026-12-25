@@ -28,7 +28,7 @@ A native Rust tool that renders Minecraft worlds three ways: a path-traced 3D im
 | M6 | App: world picker, map view (pan, zoom, drag the box), scene files, render queue, progressive preview; own theme (mockups shown first) | Screenshots, then the user tries it |
 | M7 | Isometric view: surface scan, mesh, live view | Check against the CPU tracer: 0 holes |
 
-Later, not scheduled: denoiser, hardware ray tracing, the user's own resource packs, Java worlds, Nether and End specifics (fog, sky).
+Later versions are planned in a private file (decision 303).
 
 ## M0 tasks
 
@@ -404,3 +404,18 @@ Left out: maps on shelves. No test world has one, so there is nothing to check i
 | S2 | Clouds: a layer of flat blocks at the game's height, lit by the sun, seen in water; a switch | as S1; the ground's light stays the same with the switch off |
 | S3 | Fog: the distance fades into the colour of the horizon; a slider, 0 is none | the edge of the box fades; near blocks unchanged |
 | L | Release v1.0.0: icon, readme with pictures, version, licence list, zip, cleaned names (decision 220) | after J, K and S |
+
+## Version 1.0.1: updates (decisions 300 and 301)
+
+A patch. The user approves each task; U1 first. The process of a release is in [release.md](release.md).
+
+| Task | What | Acceptance |
+| --- | --- | --- |
+| U1 | The automated build: checks, the three files, the scan, a draft release; a CI badge in the readme (295) | a run on GitHub, started by the user's push, makes a draft whose three files start here; a wrong tag stops with a clear message; no secret is there for a pull request |
+| U2 | Drawing of the new parts of the panel: "Update" and "Download", progress, errors, "What's new", the question about renders | the user's yes; no code before it |
+| U3 | The update signature: `xtask` makes the pair of keys and signs an `.msi`; the check in the program; the signing step of the Action | tests: right file passes; changed file, other version, other key, missing or broken line are refused |
+| U4 | Self-update in the installed version, "Download" in the portable one | under the test name, on a desktop of its own: installed in the usual and in a chosen folder, portable beside an installed one, no network, download cut off, wrong signature, renders not finished, full disk; the old version still starts after each failure; settings stay |
+| U5 | "What's new" in both versions | the notes of 1.0.0 and of a test release as text, lists, bold and links; nothing is fetched before it is opened |
+| U6 | The release: version, notes, full test, tag, readme lines | the user publishes; 1.0.0 shows "New version" |
+
+The first real self-update is the one from 1.0.1 to the version after it.
