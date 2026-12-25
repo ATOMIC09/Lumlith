@@ -538,7 +538,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
     var specular = false;
     // True until a surface has scattered the path, and the length of its way up to then.
     var direct = true;
-    var way = 0.0;
+    var way = way_start(origin, dir);
     // The point, place and shading normal of the last diffuse bounce, when aimed rays are on
     // (`from` in path.rs).
     var from_on = false;

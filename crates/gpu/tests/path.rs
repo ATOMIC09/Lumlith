@@ -581,6 +581,49 @@ fn a_session_resets_and_refuses_wrong_calls() {
 }
 
 #[test]
+fn the_gpu_fogs_the_nether_from_the_box_as_the_cpu_does() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default())
+        .with_column_tints(column_tints());
+    let on_gpu = gpu::GpuScene::new(&device, &tracer.pack().unwrap()).unwrap();
+    let settings = Settings {
+        samples: 64,
+        seed: 3,
+        threads: None,
+    };
+    // Far outside the box, through a narrow lens.
+    let mut cam = camera([-150.0, 150.0, -150.0], -45.0, 35.0, None);
+    cam.fov = 7.0;
+    let path = PathSettings {
+        place: Place::NETHER,
+        fog: 96.0,
+        ..PathSettings::default()
+    };
+    let cpu = trace::render_path(&tracer, &cam, &settings, &path).unwrap();
+    let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+    let out = gpu::render_path(&on_gpu, &params, &settings, &path).unwrap();
+    let (c, g) = (mean(&cpu.linear, 1), mean(&out.sums, 64));
+    for k in 0..3 {
+        assert!((g[k] / c[k] - 1.0).abs() < 0.01, "{g:?} {c:?}");
+    }
+    // Lost in the fog, the picture would be its plain colour.
+    let clear = PathSettings { fog: 0.0, ..path };
+    let unfogged = trace::render_path(&tracer, &cam, &settings, &clear).unwrap();
+    assert!((mean(&unfogged.linear, 1)[1] / c[1] - 1.0).abs() < 0.05);
+    // Quick light, with a fog that begins further on than the box is wide: no fog at all.
+    let far = PathSettings { fog: 400.0, ..path };
+    assert_eq!(
+        gpu::render_quick(&on_gpu, &params, &far).unwrap(),
+        gpu::render_quick(&on_gpu, &params, &clear).unwrap()
+    );
+}
+
+#[test]
 fn the_gpu_sees_the_cpus_sky_in_the_end() {
     let _guard = gpu::test_lock();
     let Some(device) = open_gpu() else {

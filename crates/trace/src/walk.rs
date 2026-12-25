@@ -152,6 +152,15 @@ impl<'a> Tracer<'a> {
         self
     }
 
+    /// How far the ray from `origin` along the unit vector `dir` goes before it enters the box: 0
+    /// from inside, and for a ray that misses it.
+    pub(crate) fn entry_distance(&self, origin: [f64; 3], dir: [f64; 3]) -> f64 {
+        let bbox = self.scene.bbox();
+        let o: [f64; 3] = std::array::from_fn(|a| origin[a] - f64::from(bbox.min[a]));
+        let size = bbox.size().map(|s| s as f64);
+        clip(o, dir, size).map_or(0.0, |(enter, _)| enter)
+    }
+
     /// The words of [`Tracer::with_sky_pictures`]; empty without them.
     pub(crate) fn sky_pictures(&self) -> &[u32] {
         &self.sky_pictures

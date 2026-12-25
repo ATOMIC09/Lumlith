@@ -94,6 +94,16 @@ fn fog_share(distance: f32) -> f32 {
     return s * s * (3.0 - 2.0 * s);
 }
 
+// What the length of a camera ray's way for the fog begins with: in the Nether the way counts from
+// where the ray enters the box, so that a box seen from outside is not lost in its fog.
+fn way_start(o: vec3<f32>, d: vec3<f32>) -> f32 {
+    if light.plain.w != 1.0 {
+        return 0.0;
+    }
+    let cl = clip(o, d, vec3<f32>(g_size));
+    return select(0.0, -cl.t0, cl.ok);
+}
+
 // `Place::even_light`: the factor on the albedo for the unit shading normal `n`.
 fn even_light(n: vec3<f32>) -> vec3<f32> {
     let square = n * n;

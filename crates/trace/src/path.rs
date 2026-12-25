@@ -240,8 +240,12 @@ fn radiance(
     // True while the path has only been mirrored since the camera or a diffuse bounce.
     let mut specular = false;
     // The length of the way from the camera while no surface has scattered the path, mirrors and
-    // see-through surfaces passed; `None` after that.
-    let mut way = Some(0.0f64);
+    // see-through surfaces passed; `None` after that. In the Nether it counts from where the ray
+    // enters the box, so that a box seen from outside is not lost in its fog.
+    let mut way = Some(match light.place {
+        Place::Nether { .. } => -tracer.entry_distance(origin, dir),
+        Place::Overworld | Place::End { .. } => 0.0,
+    });
     // The place, the point and the shading normal the last bounce ray left from, when aimed rays
     // are on.
     let mut from: Option<(usize, V3, V3)> = None;

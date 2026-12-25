@@ -715,6 +715,39 @@ fn open_ground_shows_its_stored_colour_times_the_places_factor() {
 }
 
 #[test]
+fn fog_in_the_nether_counts_from_where_the_ray_enters_the_box() {
+    let (scene, registry, atlas) = floor_under_an_even_light([180; 3], false);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let seen = |place, height: f64, fog: f32| {
+        let cam = narrow([6.5, height, 8.5], 0.0, 90.0);
+        let path = PathSettings {
+            place,
+            fog,
+            ..PathSettings::default()
+        };
+        render_path(&tracer, &cam, &Settings::default(), &path)
+            .unwrap()
+            .linear[12]
+    };
+    // 200 blocks above the box, whose top is 15 blocks above the floor.
+    let clear = seen(Place::NETHER, 216.0, 0.0);
+    assert_eq!(seen(Place::NETHER, 216.0, 96.0), clear);
+    assert_ne!(
+        seen(Place::End { glow: false }, 216.0, 96.0),
+        seen(Place::End { glow: false }, 216.0, 0.0)
+    );
+    // From inside, 7 blocks above the floor, the fog is that of the way from the eye.
+    let s = (7.0 - 0.2 * 8.0) / (0.8 * 8.0);
+    let share = (s * s * (3.0 - 2.0 * s)) as f32;
+    let Place::Nether { fog } = Place::NETHER else {
+        unreachable!()
+    };
+    let want = seen(Place::NETHER, 8.0, 0.0) * (1.0 - share) + trace::to_linear(fog[0]) * share;
+    let got = seen(Place::NETHER, 8.0, 8.0);
+    assert!((got - want).abs() < 1e-3, "{got} {want}");
+}
+
+#[test]
 fn a_corner_is_darker_than_open_ground_under_an_even_light() {
     let (scene, registry, atlas) = floor_under_an_even_light([180; 3], true);
     let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());

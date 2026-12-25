@@ -54,7 +54,7 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
         var skip_part = 0u;
         var travelled = 0.0;
         // The length of the way for the fog, as the path counts it.
-        var way = 0.0;
+        var way = way_start(origin, dir);
         // Ends: `bounce` counts up to `light.depth`, kept below the u32 maximum by the CPU.
         for (var bounce = 0u; bounce <= light.depth; bounce++) {
             let found = first_stop(origin, dir, skip_on, skip_cell, skip_part, key, bounce, &through);

@@ -195,8 +195,8 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     var skip = false;
     var skip_cell = vec3<i32>(0);
     var skip_part = 0u;
-    // The length of the way from the camera.
-    var way = 0.0;
+    // The length of the way from the camera, see `way_start`.
+    var way = way_start(start, dir);
     // Ends: `crossed` counts up to the fixed `MAX_PARTIAL`.
     for (var crossed = 0u; crossed < MAX_PARTIAL; crossed++) {
         g_skip_on = skip;
