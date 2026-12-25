@@ -54,6 +54,12 @@ struct LightU {
     fog: vec4<f32>,
     // The sky as light, per channel.
     sky_light: vec4<f32>,
+    // Outside the overworld (`w` 1): the linear colour of the sky and the fog.
+    plain: vec4<f32>,
+    // The factors of the even light outside the overworld.
+    even_up: vec4<f32>,
+    even_side: vec4<f32>,
+    even_down: vec4<f32>,
     // The seed (low and high word), and the samples `s0` to `s1` of this batch.
     seed_lo: u32,
     seed_hi: u32,
@@ -85,6 +91,13 @@ fn fog_share(distance: f32) -> f32 {
     }
     let s = clamp((distance - 0.2 * end) / (0.8 * end), 0.0, 1.0);
     return s * s * (3.0 - 2.0 * s);
+}
+
+// `Place::even_light`: the factor on the albedo for the unit shading normal `n`.
+fn even_light(n: vec3<f32>) -> vec3<f32> {
+    let square = n * n;
+    let y = select(light.even_down.xyz, light.even_up.xyz, n.y > 0.0);
+    return (square.x + square.z) * light.even_side.xyz + square.y * y;
 }
 
 // `sky_radiance`: the seen radiance of the sky in the direction with vertical component `y`.

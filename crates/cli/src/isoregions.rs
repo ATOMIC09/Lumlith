@@ -16,7 +16,7 @@ use project::{IsoLibrary, IsoPrepared, OpenWorld};
 use rayon::prelude::*;
 use scene::RenderBox;
 use trace::{Camera, PathSettings, Settings, Tracer};
-use world::RegionPos;
+use world::{Dimension, RegionPos};
 
 use crate::isocheck::{Request, Sight, YAWS, cached_regions, camera, content_top, sight};
 use crate::isoscan;
@@ -58,7 +58,7 @@ fn compare(
     one: &gpu::GpuScene,
     many: &gpu::RegionScene,
     camera: &Camera,
-    top: i32,
+    (top, dim): (i32, Dimension),
 ) -> Result<Differing, String> {
     let params = gpu::CameraParams::on_plane(camera, many.corner(), top)?;
     if one.box_min() != many.corner() {
@@ -84,6 +84,7 @@ fn compare(
     for (differing, time) in path.iter_mut().zip(TIMES) {
         let light = PathSettings {
             sun: trace::sun_at_time(time),
+            place: project::place_of(dim),
             ..PathSettings::default()
         };
         let a = gpu::render_path(one, &params, &settings, &light)?;
@@ -97,7 +98,7 @@ fn compare(
             })
             .count() as u64;
     }
-    let light = PathSettings::default();
+    let light = project::light_in(PathSettings::default(), dim);
     let a = gpu::render_quick(one, &params, &light)?;
     let b = gpu::render_quick(many, &params, &light)?;
     let pairs = a.as_chunks::<3>().0.iter().zip(b.as_chunks::<3>().0);
@@ -272,7 +273,7 @@ pub fn run(
         )
         .unwrap();
         for (yaw, camera) in &cameras {
-            let d = compare(&one, many, camera, top)?;
+            let d = compare(&one, many, camera, (top, request.dim))?;
             writeln!(
                 text,
                 "  yaw {yaw:>3}  {}x{}  different: albedo {}  path_noon {}  path_midnight {}  quick {}",

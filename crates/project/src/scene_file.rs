@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use scene::RenderBox;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
-use trace::{Camera, PathSettings, Settings, Tone};
+use trace::{Camera, PathSettings, Place, Settings, Tone};
 use world::Dimension;
 
 use crate::{Error, Mode, PngDepth};
@@ -592,6 +592,7 @@ impl SceneFile {
             tone: self.render.tone,
             fog: self.render.fog,
             clouds: self.render.clouds,
+            place: place_of(self.dimension),
         }
     }
 
@@ -610,6 +611,23 @@ impl SceneFile {
         } else {
             PngDepth::Eight
         }
+    }
+}
+
+/// How a dimension is lit.
+pub fn place_of(dimension: Dimension) -> Place {
+    match dimension {
+        Dimension::Overworld => Place::Overworld,
+        Dimension::Nether => Place::NETHER,
+        Dimension::End => Place::End,
+    }
+}
+
+/// `light` as it is in `dimension`.
+pub fn light_in(light: PathSettings, dimension: Dimension) -> PathSettings {
+    PathSettings {
+        place: place_of(dimension),
+        ..light
     }
 }
 
@@ -743,6 +761,22 @@ mod tests {
     impl Drop for Temp {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_scene_is_lit_as_its_dimension() {
+        let bounds = SceneBox {
+            min: [0; 3],
+            max: [1; 3],
+        };
+        for (dimension, place) in [
+            (Dimension::Overworld, Place::Overworld),
+            (Dimension::Nether, Place::NETHER),
+            (Dimension::End, Place::End),
+        ] {
+            let scene = SceneFile::for_box(String::new(), dimension, bounds);
+            assert_eq!(scene.path_settings().place, place);
         }
     }
 

@@ -10,7 +10,7 @@ use blocks::{
 };
 use scene::{Cell, CellModel, CellModels, CellRules, RenderBox, Scene};
 use trace::{
-    Camera, Hit, PathSettings, SKY, Settings, Tracer, Watch, render, render_path,
+    Camera, Hit, PathSettings, Place, SKY, Settings, Tracer, Watch, render, render_path,
     render_path_watched, render_watched,
 };
 use world::{
@@ -667,6 +667,72 @@ fn an_open_white_face_under_the_full_moon_has_its_light() {
             "channel {k}: {l}, not {want}"
         );
     }
+}
+
+/// A floor of the image `white` over x and z 4 to 11, with `wall` a wall on it at x = 8, and a
+/// camera that looks straight down.
+fn floor_under_an_even_light(colour: [u8; 3], wall: bool) -> (Scene, Registry, Atlas) {
+    let mut blocks = Vec::new();
+    for x in 4..12 {
+        for z in 4..12 {
+            blocks.push(("white", [x, 0, z]));
+        }
+        if wall {
+            for y in 1..4 {
+                blocks.push(("white", [8, y, x]));
+            }
+        }
+    }
+    let (scene, registry) = scene_of(&blocks, vec![("white", cube("white", Opacity::Opaque))], 16);
+    let mut b = AtlasBuilder::new();
+    let [r, g, b_] = colour;
+    b.add("white", 16, 16, solid([r, g, b_, 255])).unwrap();
+    (scene, registry, b.build(4))
+}
+
+#[test]
+fn open_ground_shows_its_stored_colour_times_the_places_factor() {
+    let (scene, registry, atlas) = floor_under_an_even_light([180; 3], false);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let cam = narrow([6.5, 8.0, 8.5], 0.0, 90.0);
+    for (place, factor) in [
+        (Place::NETHER, [0.887, 0.887, 0.887]),
+        (Place::End, [0.63, 0.729, 0.683]),
+    ] {
+        let path = PathSettings {
+            place,
+            ..PathSettings::default()
+        };
+        let out = render_path(&tracer, &cam, &Settings::default(), &path).unwrap();
+        for (&got, factor) in out.image.rgb[12..15].iter().zip(factor) {
+            let want = 180.0 * factor;
+            assert!(
+                (f64::from(got) - want).abs() <= 2.0,
+                "{place:?}: {got}, not {want}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_corner_is_darker_than_open_ground_under_an_even_light() {
+    let (scene, registry, atlas) = floor_under_an_even_light([180; 3], true);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let path = PathSettings {
+        place: Place::NETHER,
+        ..PathSettings::default()
+    };
+    let settings = Settings {
+        samples: 4000,
+        seed: 3,
+        threads: None,
+    };
+    let at = |x: f64| {
+        let out = render_path(&tracer, &narrow([x, 8.0, 8.5], 0.0, 90.0), &settings, &path);
+        out.unwrap().linear[13]
+    };
+    let (corner, open) = (at(7.8), at(5.5));
+    assert!(corner < 0.85 * open, "{corner} {open}");
 }
 
 #[test]

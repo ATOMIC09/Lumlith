@@ -288,6 +288,7 @@ pub fn run(
 
     let path = PathSettings {
         sun: project::turn_sun(trace::sun_at_time(request.time), request.sun_turn),
+        place: project::place_of(request.dim),
         ..PathSettings::default()
     };
     let rgb = if request.flat {

@@ -503,6 +503,9 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
 // ray was mirrored) along `dir`; both see the same. Parallel rays see the plain sky and the sun's
 // disc, white.
 fn met_sky(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
+    if light.plain.w != 0.0 {
+        return light.plain.xyz;
+    }
     if cam.ortho == 0u {
         return seen_sky(origin, dir);
     }
@@ -542,6 +545,9 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
     var from_place = vec3<i32>(0);
     var from_point = vec3<f32>(0.0);
     var from_shade = vec3<f32>(0.0);
+    // The even light of the first surface that scatters, waiting for the length of its bounce ray.
+    var even = vec3<f32>(0.0);
+    var even_waits = false;
     let aims = light.aim != 0u;
     let sun = light.sun.xyz;
     let sun_up = light.sun_up != 0u;
@@ -552,6 +558,14 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         let found = first_stop(origin, dir, skip_on, skip_cell, skip_part, key, bounce, &seen);
         if seen && bounce == 0u {
             see = true;
+        }
+        if even_waits {
+            even_waits = false;
+            var open = 1.0;
+            if found.kind != 0u {
+                open = 0.1 + 0.9 * min(found.way / 2.5, 1.0);
+            }
+            sum += even * open;
         }
         if found.kind == 2u {
             // A white mirror: no light is gathered here, the path just turns.
@@ -588,6 +602,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         }
         // The first surface that scatters: what it and all behind it give is dimmed, and the
         // fog's light stands for the rest.
+        let first = direct;
         if direct {
             direct = false;
             let f = fog_share(way + found.way);
@@ -625,6 +640,10 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         }
         let up_plant = any(shade != n);
         let point = found.o + found.d * hit.t + n * OFFSET;
+        if first && light.plain.w != 0.0 {
+            even = throughput * hit.albedo * even_light(shade);
+            even_waits = true;
+        }
 
         // The sun or the moon: one shadow ray to a point of the disc, uniform in solid angle.
         if sun_up && dot(shade, sun) > 0.0 {
@@ -677,6 +696,10 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         skip_cell = hit.cell;
         skip_part = hit.part;
         specular = false;
+    }
+    // No bounce ray followed, so nothing says how open the place is.
+    if even_waits {
+        sum += even;
     }
     return Radiance(sum, fallback, see);
 }

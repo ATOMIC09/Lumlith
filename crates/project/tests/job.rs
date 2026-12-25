@@ -70,6 +70,7 @@ fn job(dir: &Temp, device: Device, size: (u32, u32), samples: u32) -> RenderJob 
             tone: Tone::Shoulder,
             clouds: true,
             fog: 0.0,
+            place: Default::default(),
         }),
         device,
         aimed: true,

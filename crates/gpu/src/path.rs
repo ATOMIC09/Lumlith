@@ -51,6 +51,10 @@ pub(crate) struct LightParams {
     fog: [f32; 4],
     /// The sky as light, per channel; then 0.
     sky_light: [f32; 4],
+    /// Outside the overworld: the linear colour of the sky and the fog, then 1; else all 0.
+    plain: [f32; 4],
+    /// The factors of the even light outside the overworld: up, side, down.
+    even: [[f32; 4]; 3],
     seed: [u32; 2],
     /// The samples of the batch: `first` to `end` (exclusive).
     first: u32,
@@ -119,8 +123,9 @@ pub(crate) fn light_params(
     let sun = path.sun.map(|c| c / len);
     let cos_radius = trace::SUN_RADIUS_DEGREES.to_radians().cos();
     let v4 = |c: [f32; 3]| [c[0], c[1], c[2], 0.0];
-    let [r, g, b] = trace::SeenSky::new(sun).horizon_light();
-    let from_sky = trace::sky_light(sun);
+    let plain = path.place.plain_sky();
+    let [r, g, b] = plain.unwrap_or_else(|| trace::SeenSky::new(sun).horizon_light());
+    let from_sky = path.place.sky_light(sun);
     let towards = from_sky.towards.map(|c| c as f32);
     Ok(LightParams {
         sun: [towards[0], towards[1], towards[2], 0.0],
@@ -143,6 +148,8 @@ pub(crate) fn light_params(
         fog: [r, g, b, path.fog],
         sun_colour: from_sky.colour,
         sky_light: v4(from_sky.sky),
+        plain: plain.map_or([0.0; 4], |[r, g, b]| [r, g, b, 1.0]),
+        even: path.place.even_faces().unwrap_or_default().map(v4),
         sky_at: sky_at.word,
         seen: trace::SeenSky::new(sun).with_clouds(path.clouds).to_array(),
         box_min: {

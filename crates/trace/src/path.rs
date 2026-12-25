@@ -7,11 +7,11 @@ use crate::colour::{Tone, srgb_encode, tone_map};
 use crate::emitter::day_factor;
 use crate::render::{Image, Pixel, Render, RenderStats, draw_with, fnv1a, in_pool, jitter, mix};
 use crate::sky::{
-    CLOUD_BASE, Lamp, SUN_IRRADIANCE, SUN_RADIUS_DEGREES, SeenSky, sky_k, sky_light, sky_luminance,
+    CLOUD_BASE, Lamp, SUN_IRRADIANCE, SUN_RADIUS_DEGREES, SeenSky, sky_k, sky_luminance,
     sky_radiance,
 };
 use crate::walk::MAX_PARTIAL;
-use crate::{Camera, Hit, Settings, Spot, Tracer, Unwatched, Watch};
+use crate::{Camera, Hit, Place, Settings, Spot, Tracer, Unwatched, Watch};
 
 /// How far (in blocks) a ray starts from the surface it leaves, along the surface normal.
 pub(crate) const OFFSET: f64 = 1e-3;
@@ -31,6 +31,8 @@ pub struct PathSettings {
     pub fog: f32,
     /// The clouds are part of the seen sky (only with the camera below [`crate::CLOUD_BASE`]).
     pub clouds: bool,
+    /// The dimension; the sun, the clouds and the seen sky count only in the overworld.
+    pub place: Place,
 }
 
 impl Default for PathSettings {
@@ -42,6 +44,7 @@ impl Default for PathSettings {
             tone: Tone::Shoulder,
             fog: 0.0,
             clouds: true,
+            place: Place::Overworld,
         }
     }
 }
@@ -101,6 +104,8 @@ struct Light {
     /// The distance of the full fog (0: none) and the linear light of the fog.
     fog: f32,
     fog_colour: [f32; 3],
+    /// The dimension, for its even light.
+    place: Place,
     /// Parallel rays see the plain sky.
     parallel: bool,
 }
@@ -210,6 +215,12 @@ fn first_stop(
     }
 }
 
+/// The share of the even light a surface has whose bounce ray stopped `length` blocks on: less in
+/// corners.
+fn openness(length: f64) -> f32 {
+    (0.1 + 0.9 * (length / 2.5).min(1.0)) as f32
+}
+
 /// Light arriving along one camera ray, in linear RGB, whether its first hit was a fallback and
 /// whether the ray met a see-through surface.
 fn radiance(
@@ -234,17 +245,30 @@ fn radiance(
     // The place, the point and the shading normal the last bounce ray left from, when aimed rays
     // are on.
     let mut from: Option<(usize, V3, V3)> = None;
+    // The even light of the first surface that scatters, waiting for the length of its bounce ray.
+    let mut even: Option<[f32; 3]> = None;
     let aims = tracer.aims();
     for bounce in 0..=light.depth {
         // Only the camera ray (bounce 0) counts for the see-through statistic.
         let mut seen = false;
         let found = first_stop(tracer, origin, dir, skip, (key, bounce), &mut seen);
         see |= seen && bounce == 0;
+        if let Some(term) = even.take() {
+            let w = match found {
+                Stop::Hit(_, _, _, length) | Stop::Mirror(_, _, _, length) => openness(length),
+                Stop::Miss(_) => 1.0,
+            };
+            for k in 0..3 {
+                sum[k] += term[k] * w;
+            }
+        }
+        let mut first = false;
         let (hit, seg_origin, seg_dir) = match found {
             Stop::Hit(hit, o, d, length) => {
                 // The first surface that scatters: what it and all behind it give is dimmed, and
                 // the fog's light stands for the rest.
                 if let Some(way) = way.take() {
+                    first = true;
                     let f = fog_share((way + length) as f32, light.fog);
                     if f > 0.0 {
                         for k in 0..3 {
@@ -269,7 +293,9 @@ fn radiance(
                 if bounce == 0 || specular {
                     // The sky as seen; a mirrored ray sees the same as a camera ray. Parallel
                     // rays see the plain sky and the sun's disc, white (the output clamps it).
-                    let seen = if !light.parallel {
+                    let seen = if let Some(plain) = light.place.plain_sky() {
+                        plain
+                    } else if !light.parallel {
                         light
                             .seen
                             .seen(origin, dir.map(|c| c as f32), tracer.sky_pictures())
@@ -331,6 +357,11 @@ fn radiance(
         let up_plant = hit.shade_normal != hit.normal;
         let skip_here = up_plant.then_some(hit.spot);
         let point: V3 = std::array::from_fn(|a| seg_origin[a] + seg_dir[a] * hit.t + n[a] * OFFSET);
+        if first && let Some(f) = light.place.even_light(hit.shade_normal) {
+            even = Some(std::array::from_fn(|k| {
+                throughput[k] * hit.albedo[k] * f[k]
+            }));
+        }
 
         // The sun or the moon: one shadow ray to a point of the disc, uniform in solid angle.
         if light.lamp != Lamp::None && dot(shade, light.towards) > 0.0 {
@@ -385,6 +416,12 @@ fn radiance(
         skip = skip_here;
         specular = false;
     }
+    // No bounce ray followed, so nothing says how open the place is.
+    if let Some(term) = even {
+        for k in 0..3 {
+            sum[k] += term[k];
+        }
+    }
     (sum, fallback, see)
 }
 
@@ -420,7 +457,8 @@ pub fn render_path_watched(
         return Err("the sun direction, the exposure and the fog must be finite".to_string());
     }
     let sun = unit(path.sun);
-    let from_sky = sky_light(sun);
+    let from_sky = path.place.sky_light(sun);
+    let plain = path.place.plain_sky();
     let (towards_t, towards_b) = frame(from_sky.towards);
     let light = Light {
         depth: path.depth,
@@ -435,7 +473,8 @@ pub fn render_path_watched(
         seen: SeenSky::new(sun).with_clouds(path.clouds && camera.eye[1] < CLOUD_BASE),
         colour: from_sky.colour,
         fog: path.fog,
-        fog_colour: SeenSky::new(sun).horizon_light(),
+        fog_colour: plain.unwrap_or_else(|| SeenSky::new(sun).horizon_light()),
+        place: path.place,
         parallel: camera.ortho.is_some(),
     };
     let gain = path.exposure.exp2();

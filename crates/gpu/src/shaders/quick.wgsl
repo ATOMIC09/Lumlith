@@ -158,8 +158,13 @@ fn surface_light(hit: Hit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         sky = mix(AMBIENT_SIDE, AMBIENT_DOWN, -shade.y);
     }
     var lit = sky * max(light.sky_light.xyz, NIGHT_FLOOR);
+    var dusk = 1.0 - light.consts.w / LAMP_DAY;
+    if light.plain.w != 0.0 {
+        // The Nether and the End: their even light, without corners, and lamps at full.
+        lit = even_light(shade);
+        dusk = 1.0;
+    }
     let point = origin + dir * hit.t + hit.normal * OFFSET;
-    let dusk = 1.0 - light.consts.w / LAMP_DAY;
     if light.aim == 1u && dusk > 0.0 {
         lit += vec3<f32>(dusk * lamp_light(point, shade));
     }
@@ -231,6 +236,8 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     var sky: vec3<f32>;
     if light.seed_lo != 0u {
         sky = encode(sky_radiance(dir.y) * light.consts.w);
+    } else if light.plain.w != 0.0 {
+        sky = light.plain.xyz;
     } else if cam.ortho == 0u {
         sky = seen_sky(start, dir);
     } else if light.sun_up == 1u && dot(dir, light.sun.xyz) >= light.consts.x {

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use blocks::atlas::AtlasBuilder;
 use blocks::surface::TintColours;
 use common::{Before, atlas, camera, column_tints, fog_scene_and_registry, scene_and_registry};
-use trace::{PathSettings, Settings, Tracer, Watch};
+use trace::{PathSettings, Place, Settings, Tracer, Watch};
 
 fn open_gpu() -> Option<gpu::Gpu> {
     match gpu::Gpu::open(None) {
@@ -109,6 +109,92 @@ fn the_sums_do_not_depend_on_the_batch_size() {
     assert_eq!(one.fallback, five.fallback);
     assert_eq!(one.see_through, five.see_through);
     assert!(one.sums.iter().any(|v| *v > 0.0));
+}
+
+#[test]
+fn the_gpu_has_the_cpu_mean_in_the_nether_and_the_end() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default())
+        .with_column_tints(column_tints());
+    let on_gpu = gpu::GpuScene::new(&device, &tracer.pack().unwrap()).unwrap();
+    let settings = Settings {
+        samples: 256,
+        seed: 3,
+        threads: None,
+    };
+    // Blocks on the floor make corners, one of them is a lamp, and there are water and glass;
+    // both views see past the box, one with parallel rays.
+    let views = [
+        camera([-5.0, 9.0, -5.0], -45.0, 35.0, None),
+        camera([-5.0, 9.0, -5.0], -45.0, 35.0, Some(23.7)),
+    ];
+    for place in [Place::NETHER, Place::End] {
+        let path = PathSettings {
+            place,
+            ..PathSettings::default()
+        };
+        for (i, cam) in views.iter().enumerate() {
+            let cpu = trace::render_path(&tracer, cam, &settings, &path).unwrap();
+            let params = gpu::CameraParams::new(cam, on_gpu.box_min());
+            let out = gpu::render_path(&on_gpu, &params, &settings, &path).unwrap();
+            let (c, g) = (mean(&cpu.linear, 1), mean(&out.sums, 256));
+            for k in 0..3 {
+                let ratio = g[k] / c[k];
+                eprintln!("{place:?} view {i} channel {k}: mean ratio {ratio:.5}");
+                assert!((ratio - 1.0).abs() < 0.01, "{place:?} view {i}: {ratio}");
+            }
+        }
+    }
+}
+
+#[test]
+fn open_ground_has_the_even_light_in_path_and_quick_light() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    // The top of the wall of the fog scene, white all over.
+    let (scene, registry) = fog_scene_and_registry(Before::Nothing);
+    let mut atlas = AtlasBuilder::new();
+    atlas.add("pattern", 16, 16, vec![255; 1024]).unwrap();
+    let atlas = atlas.build(4);
+    // The wall's cubes are tinted as grass is.
+    let tints = TintColours {
+        grass: [255; 3],
+        ..TintColours::default()
+    };
+    let tracer = Tracer::new(&scene, &registry, &atlas, &tints);
+    let on_gpu = gpu::GpuScene::new(&device, &tracer.pack().unwrap()).unwrap();
+    let mut cam = camera([8.5, 22.0, 15.5], 0.0, 90.0, None);
+    (cam.fov, cam.width, cam.height) = (1.0, 8, 8);
+    let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+    let settings = Settings {
+        samples: 4,
+        seed: 3,
+        threads: None,
+    };
+    for place in [Place::NETHER, Place::End] {
+        let path = PathSettings {
+            place,
+            tone: trace::Tone::None,
+            ..PathSettings::default()
+        };
+        let want = place.even_light([0.0, 1.0, 0.0]).unwrap();
+        let out = gpu::render_path(&on_gpu, &params, &settings, &path).unwrap();
+        for (got, want) in mean(&out.sums, 4).into_iter().zip(want) {
+            assert!((got - f64::from(want)).abs() < 1e-5, "{place:?}: {got}");
+        }
+        let cpu = trace::render_path(&tracer, &cam, &settings, &path).unwrap();
+        let quick = gpu::render_quick(&on_gpu, &params, &path).unwrap();
+        for (&q, &c) in quick.iter().zip(&cpu.image.rgb) {
+            assert!(q.abs_diff(c) <= 1, "{place:?}: quick {q}, path {c}");
+        }
+    }
 }
 
 /// The night view of the test scene: the sun far below the horizon, so the lamp lights far more

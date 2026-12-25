@@ -117,7 +117,10 @@ impl IsoOf {
         if self.flat {
             project::iso_sky(&gpu::flat_light())
         } else {
-            project::iso_sky(&scene_at(self.ticks()).path_settings())
+            project::iso_sky(&project::light_in(
+                scene_at(self.ticks()).path_settings(),
+                self.dim(),
+            ))
         }
     }
 
@@ -427,7 +430,7 @@ fn work(
             dim: of.dim(),
             cut: of.cut,
             yaw: f64::from(of.yaw),
-            light: scene_at(of.ticks()).path_settings(),
+            light: project::light_in(scene_at(of.ticks()).path_settings(), of.dim()),
             sun_turn: of.turn,
             flat: of.flat,
             samples: of.samples,
@@ -535,7 +538,10 @@ fn serve(
             tiles.set_side(f64::from(now.yaw));
         }
         if now.ticks() != of.ticks() {
-            tiles.set_light(scene_at(now.ticks()).path_settings());
+            tiles.set_light(project::light_in(
+                scene_at(now.ticks()).path_settings(),
+                now.dim(),
+            ));
         }
         if now.samples != of.samples {
             tiles.set_samples(now.samples);

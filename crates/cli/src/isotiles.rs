@@ -255,6 +255,7 @@ pub fn run(
         yaw: request.yaw,
         light: PathSettings {
             sun: trace::sun_at_time(request.time),
+            place: project::place_of(request.dim),
             ..PathSettings::default()
         },
         sun_turn: request.sun_turn,
@@ -469,6 +470,7 @@ fn compare(
     let top = scene.top();
     let path = PathSettings {
         sun: project::turn_sun(trace::sun_at_time(request.time), request.sun_turn),
+        place: project::place_of(request.dim),
         ..PathSettings::default()
     };
     let draw = |scene: &gpu::RegionScene, key: TileKey, top: i32| -> Result<Vec<u8>, String> {

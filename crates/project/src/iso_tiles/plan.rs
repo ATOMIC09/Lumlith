@@ -107,9 +107,9 @@ impl IsoTiles {
         let (min_y, max_y) = self.heights;
         let roof = self.roof();
         // Shadows are thrown by what stands in the sky: the sun, at night the moon.
-        let sun = self.light().sun;
-        let length = sun.iter().map(|c| c * c).sum::<f64>().sqrt();
-        let sky = trace::sky_light(sun.map(|c| c / length));
+        let light = self.light();
+        let length = light.sun.iter().map(|c| c * c).sum::<f64>().sqrt();
+        let sky = light.place.sky_light(light.sun.map(|c| c / length));
         let towards = match sky.lamp {
             trace::Lamp::None => [0.0; 3],
             _ => sky.towards,

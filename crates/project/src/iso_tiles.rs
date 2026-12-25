@@ -328,7 +328,10 @@ fn side_of(yaw: f64) -> Result<u8, Error> {
 pub fn iso_sky(light: &trace::PathSettings) -> [u8; 3] {
     let [x, y, z] = light.sun;
     let day = trace::day_factor(y / (x * x + y * y + z * z).sqrt());
-    let seen = trace::sky_radiance(-ISO_PITCH.to_radians().sin()).map(|c| c * day);
+    let seen = light
+        .place
+        .plain_sky()
+        .unwrap_or_else(|| trace::sky_radiance(-ISO_PITCH.to_radians().sin()).map(|c| c * day));
     // The settings were checked when the tiles drew with them; black for a broken one.
     trace::finish_path(1, 1, &seen, 1, light)
         .map_or([0; 3], |out| std::array::from_fn(|k| out.image.rgb[k]))
