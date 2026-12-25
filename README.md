@@ -4,6 +4,14 @@ A renderer for Minecraft Bedrock worlds, written in Rust. It draws a world as a 
 
 ![House on a hill at sunrise](docs/images/sunrise.jpg)
 
+## Download
+
+**[Latest release](../../releases/latest)**
+
+- `lumlith-setup` installs Lumlith
+- `lumlith-app` runs without installing
+- `lumlith-cli` is the command line
+
 ## Features
 
 - Reads Bedrock worlds directly and never writes to them
@@ -33,7 +41,7 @@ Textures and models are loaded from the installed game. None are included here.
 
 ## Usage
 
-Download `lumlith-setup` from [Releases](../../releases) to install Lumlith, or `lumlith-app` to run it without installing. Worlds of the installed game are listed at the start. Other world folders can be dropped into the window. A world must be closed in Minecraft before it is opened.
+Worlds of the installed game are listed at the start. Other world folders can be dropped into the window. A world must be closed in Minecraft before it is opened.
 
 To render an image, draw a box on the map, open **3D**, place the camera and press **Render**.
 
