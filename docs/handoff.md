@@ -130,7 +130,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 - U1a is done and pushed: `.github/workflows/checks.yml`, `.github/count-tests.py`, `rust-toolchain.toml` (1.99.1), version 1.0.1, the badge in the readme. The first run on GitHub (`a841aa4`) is green, 5 min 25 s from nothing, no cache: clippy 73 s, building the tests 84 s, running them 140 s; the count is the same as here. The main session may read runs with `gh` (the user's word); it still changes nothing on GitHub.
 - U1b is done, not pushed: `.github/workflows/release.yml`, `.github/release.py`, `.github/release-notes.md` (decision 305, `release.md`). Tried here against stand-ins for VirusTotal and `gh`, also with the real 1.0.1 files of a fresh clone (built in 4 minutes). Not proven: the run on GitHub, real answers of VirusTotal, a real draft.
 - Next, by the user: an environment `release` for tags `v*` with the secret `VIRUSTOTAL_KEY` (the key exists), then push `main` and the tags `v1.0.1-try1` and `v9.9.9` (the wrong one), both made here. The main session reads the runs with `gh`, compares checksums and text of the draft. The user starts the window from the draft, then deletes the draft and both tags; the tags go here as well.
-- After that U2, the drawing of the new parts of the window (read `design.md` first).
+- U2 is done: the drawing is approved (decision 306, `design.md`). Next is U3, the update signature: show its design first.
 - A trial installer is only opened and cancelled: Windows takes two builds of one version for the same product and would refuse the real 1.0.1.
 
 - What and why: decisions 299 to 303. Tasks U1 to U6 with their acceptance: the end of [plan.md](plan.md). The process: [release.md](release.md). Older ones that matter: 274, 277, 279, 282, 286, 288, 291, 295, 298.
@@ -512,3 +512,4 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | H6 swinging turn | `f384d11`, `615fd45`, `5612bde`, `b6620b7` | 7 to 18 ms between pictures; picture at rest unchanged |
 | U1a checks on GitHub | `8585ea2`, `868c5e3`, `15e00e3` | the workflow's Windows steps pass in a fresh clone: 1,260 tests, 1,099 really ran, 161 skipped, none failed |
 | U1b release run | `cb0b480`, `540700f` | against stand-ins: right and wrong tags, clean, alarm, no answer, wrong key, redirect, changed file; 16 s between requests; a run on GitHub is still to come |
+| U2 drawing of the update | `design-18-update.png`, `design-19-update-other.png` | approved by the user (306) |

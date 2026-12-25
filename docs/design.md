@@ -87,7 +87,8 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Error text, on the picture or the drop tile it belongs to | Says what to do next |
 | "Open scene" | Opens a saved scene file: its world in 3D, with its box, camera and all that stands under "Scene". When the world is not found, the drop tile asks for its folder and keeps the scene until it is there; a scene with a setting the window has no control for is not opened, and the setting is named |
 | Icon, "Lumlith" and arrow | Opens the panel below |
-| Label "New version" after the name, only when there is one | The program does not update itself, so it has to say that there is something to fetch. It never opens a window or a message for it |
+| Label "New version" after the name, only when there is one | Nothing is fetched or installed by itself, so it has to say that there is something. It never opens a window or a message for it |
+| "Updated to version 1.0.2" or "The update did not work", beside "Open scene", for 8 seconds after an update | The window has just opened by itself; says why, and how it went |
 | Label "Game not found" at the same place, before "New version", and the row "Game folder" of the menu, "Not found, choose", both in red; only while it is so | Without the game nothing can be drawn, so it has to be seen before a world is opened |
 
 **Panel under the name.** Closes with a click beside it or Escape.
@@ -95,7 +96,10 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Part | Reason |
 | --- | --- |
 | Version, with "up to date" once that is known | Needed for a report of a fault, and tells whether to look for a newer one |
-| Row in the accent colour, "Version 1.1.0 is available" | Leads to the page to download it from |
+| "Version 1.0.2 is available" with the button "Update" | Downloads and installs it. In the portable version, and when the file could not be verified, the button is "Download" and opens the release page |
+| Under it, after a failure only: "The download did not finish.", "Not enough space on drive C:" (both with "Try again"), "The file could not be verified, so it was not installed." | Says what went wrong, beside the button that leads on |
+| "What's new", always there | Before an update it helps to decide, after one it tells what it brought. Shows the changes of the newest version in the panel, with an arrow back and, if there is an update, its button. Fetched only when it is opened; without internet "The changes could not be loaded." and "Try again" |
+| "Earlier versions", in "What's new" | Opens GitHub, for those who skipped a version |
 | Source code, Licence, Library licences | The licence asks for them; each opens in the browser. Left out in a build that does not know its address |
 | Switch "Look for updates at start", on at the start | The only time the program goes online; whoever does not want that turns it off here |
 | "Game folder" and "Worlds folder": "Automatic", or the chosen folder with an "x" back to it, the whole path as a hint | To choose another one, or to see and undo a choice |
@@ -177,3 +181,11 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Tick "Also delete saved maps and settings (243 MB)", on | They are of no use without the program; off for those who come back |
 
 **On every screen.** "The graphics card was reset. A running render starts again.", for 8 seconds: the window has just opened again by itself. "Renders are not finished. Close anyway?": hours of work would be lost by a click.
+
+**While an update is downloaded** the window is dimmed and only a box in its middle works, as with the question about renders: Lumlith closes right after it, so nobody may be in the middle of a world then. With unfinished renders "Renders are not finished. Update anyway?" comes first, right after the click on "Update".
+
+| Part | Reason |
+| --- | --- |
+| "Downloading version 1.0.2", bar, percent, "4.0 of 9.6 MB", "2.3 MB/s" | Shows whether and how long to wait, and whether the download still moves (the user's wish). The speed is the mean of the last seconds, so that it does not jump |
+| "Lumlith will restart when the download is done." | Nobody is surprised when the window goes away |
+| "Cancel" | The way back |
