@@ -124,21 +124,19 @@ The user wants more than one milestone done in one night, in two usage windows o
 
 ## Next task
 
-**Next session, start here (written 2026-12-25): build version 1.0.2.** Its plan is agreed: decision 316, tasks V1 to V5 at the end of [plan.md](plan.md). V1 is first. 1.0.1 is built and published.
+**Next session, start here (written 2026-12-25): build version 1.0.2.** Its plan is agreed: decision 316, tasks V1 to V5 at the end of [plan.md](plan.md). Before it comes the second 1.0.1, below. 1.0.1 is built and published.
 
 **1.0.1 is published** (2026-12-25, tag `v1.0.1` on `13a0d8e`). Checked without signing in: "latest" is 1.0.1, the installer downloads, `check-update` takes it with the public text ("Lumlith would install this as version 1.0.1"), the licence links open, the published window shows the published text under "What's new", and the user's installed 1.0.0 shows "New version". Scan: installer 0 of 62, command line 0 of 70, window 1 of 69, Microsoft `Trojan:Win32/Wacatac.B!ml`; published all the same by the new rule (314).
 
-Left: the user sends the report to Microsoft (`out/release/microsoft-report-1.0.1.txt`), and installs 1.0.1 once by hand over 1.0.0. The download lines of the readme are on 1.0.1. They change once more, after 1.0.2 (next line).
+All of this is about the first 1.0.1, which is replaced now.
 
-**A small task that belongs to 1.0.2, agreed with the user (315): file names that never change.** The job `draft` in `release.yml` also uploads `lumlith-setup-windows-x64.msi`, and the window and the command line as `lumlith-app-windows-x64.exe` and `lumlith-cli-windows-x64.exe`. The installer with the version in its name must stay: `self_update` of 1.0.1 asks for `releases/download/v<version>/lumlith-setup-<version>-windows-x64.msi`. To decide in the design: which names the table, the checksums and the scan in the text show. The update signature is over version and content, not over the name, so it does not change. The release run changes, so by 312 a trial tag comes first, unless the user takes the draft of 1.0.2 for it (recommended: only the last job changes, after scan and signature, and a bad draft can be deleted; ask with the design of V1). After publishing 1.0.2 the three readme lines go to `../../releases/latest/download/<name>`, without a version in the text; not before, as the addresses lead nowhere until then.
-
-**Design of V1, shown to the user 2026-12-25, waits for their go; nothing of it is built:**
-- First commit: version 1.0.2 in `Cargo.toml`.
-- Four files in the release: `lumlith-setup-windows-x64.msi`, `lumlith-app-windows-x64.exe`, `lumlith-cli-windows-x64.exe`, and the same installer as `lumlith-setup-1.0.2-windows-x64.msi` for "Update".
-- Only the last job, `draft`, changes: built, scanned and signed as before, then `release.py notes`, which checks the files against the scan, also lays them out under their new names for the upload.
-- Text: table and scan with the three new names, one line on why the installer is there twice, checksums of all four.
-- `self_update` stays as it is and asks for the name with the version, so 1.0.1 can update and GitHub counts updates apart from the downloads by the readme.
-- Recommended: no trial tag; the draft of 1.0.2 is the trial.
+**Now: 1.0.1 is made a second time (317, 318), before 1.0.2 begins.** Its files get names that never change, "Update" asks for `lumlith-setup-windows-x64.msi`, and the release text explains a lone guess by Microsoft. The version stays 1.0.1.
+1. Done: `b6341d6` (names) and `6e2b0c6` (scan text), read and checked by the main session: fmt, clippy, tests of `xtask` and `self_update`, seven made-up scan results (`out/v1/notes_cases.py`). Decisions, `release.md` and the readme's links are written; the links lead nowhere until the new 1.0.1 is published.
+2. Going on: the real update under the name `LumlithTest`. `out/try-update/build.sh` (now for the new names) builds into `out/v1/up`, log `out/v1/build-up.log`. Then copy `e2e.py`, `server.py`, `run.ps1`, `hidden.ps1` from `out/try-update` into `out/v1/up/e2e` and run the cases good, cut, wrong, missing, folder and portable as the head of `build.sh` says; results in `runs/<case>/log.txt`. Never touch the user's installed Lumlith.
+3. Then the user deletes the release 1.0.1 and the tag `v1.0.1` on GitHub; just before, look at the download counts (12 for 1.0.1 at the last look, all of them the user's). Its text is saved in `out/release/1.0.1-first/release-text.md`.
+4. The main session: `git tag -d v1.0.1`, then `git tag -a v1.0.1 --cleanup=verbatim -F out/release/notes-1.0.1.md` on the last commit. The user: `git push origin main v1.0.1`.
+5. After the run: read the scan, `check-update` with the draft's installer and text, Defender on the files. The user uninstalls their first 1.0.1 (Windows refuses the new one over it), installs the one of the draft, starts it and publishes. No trial tag, the draft is the trial.
+6. After publishing: the three links of the readme and "What's new" work; then V2, the drawing for 1.0.2.
 
 **What a session for 1.0.2 has to know:**
 - First commit: the version in `Cargo.toml` (`release.md`, "Version and tag"), so that no build of new code calls itself 1.0.1. The coder does it.

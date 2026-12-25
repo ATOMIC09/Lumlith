@@ -4,7 +4,7 @@ Agreed with the user on 2026-12-24 and 2026-12-25. Version 1.0.0 was built by ha
 
 ## Version and tag
 
-- The version stands in one line, `version` under `[workspace.package]` in `Cargo.toml`. All crates, the panel, the look for updates, the names of the files and the setup take it from there. `cargo build` then brings `Cargo.lock` up to date.
+- The version stands in one line, `version` under `[workspace.package]` in `Cargo.toml`. All crates, the panel, the look for updates and the setup take it from there. The names of the released files never change (317), so nothing at a release has to follow them. `cargo build` then brings `Cargo.lock` up to date.
 - **Milestone** (1.**1**.0): one big headline, and everything that does not fit in a patch. 1.10.0 follows 1.9.0.
 - **Patch** (1.0.**1**): fixes and small features. A feature fits in a patch when it can be explained in one line, saved scenes keep their look apart from fixed or missing details, and the scene file gets no new setting, because older versions refuse a scene with a setting they do not know (299).
 - **Major** (**2**.0.0) is kept for the day something old stops working: scene files, settings, or scripts that use the command line. A feature, however big, is no reason for it (299).
@@ -40,7 +40,7 @@ Agreed with the user on 2026-12-24 and 2026-12-25. Version 1.0.0 was built by ha
 
 **A new key** (307): when the old one is known still, one more version is signed with it whose `crates/update/update-key.pem` holds both public keys; the version after it may be signed with the new one. When it is lost, the file gets only the new one, and everybody has to download that version by hand.
 
-Then the user reads the results, tries the installer, edits the notes and publishes. **When a scanner raises an alarm (314):** if it is only Microsoft, by a guess (a name that ends in `!ml`), the installer is clean, and Defender here finds nothing in the files marked as downloaded, with its cloud on, also when the window is started, then the user takes the box out of the text and publishes at once; the report to Microsoft goes out afterwards. Anything else: the draft waits until the cause is known. The numbers of the scan always stay in the text. Published means that everyone who starts the program sees "New version"; a draft is not seen by the look for updates.
+Then the user reads the results, tries the installer, edits the notes and publishes. **When a scanner raises an alarm (314):** if it is only Microsoft, by a guess (a name that ends in `!ml`), and the installer is clean, the text explains it in one line without a box, and the run shows a notice (318). Then Defender here has to find nothing in the files marked as downloaded, with its cloud on, also when the window is started, and the user publishes at once; the report to Microsoft goes out afterwards. Anything else: the draft waits until the cause is known. The numbers of the scan always stay in the text. Published means that everyone who starts the program sees "New version"; a draft is not seen by the look for updates.
 
 **The keys.** The signing key and the VirusTotal key are GitHub secrets; the user makes and stores them and keeps a private backup of the signing key. Without it, installed copies refuse every later update. The program holds only the public key. The secrets are there for version tags only, never for pull requests; the signing runs apart from build and tests, so that no foreign code runs beside the key; as few ready-made actions as possible, each fixed to an exact commit.
 
@@ -48,7 +48,7 @@ Then the user reads the results, tries the installer, edits the notes and publis
 
 ## Readme after publishing
 
-**After 1.0.2 this falls away (315):** the lines then lead to files whose names never change. Until then: the download lines in `README.md` hold the version in their texts and addresses. Replace every place at once (the old number stands nowhere else in the file) when the release is published; before that the addresses lead nowhere. The badges and "latest release" follow by themselves.
+Nothing to change: the download lines in `README.md` lead to `../../releases/latest/download/<name>`, and the names are the same in every release (317). The badges follow by themselves, the number of downloads up to half an hour late. A published version is never replaced once others may have it: a new one comes.
 
 ## Notes of a release
 
