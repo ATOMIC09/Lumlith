@@ -134,7 +134,7 @@ The user wants more than one milestone done in one night, in two usage windows o
 - After: the published files have the checksums of the checked draft; `check-update` takes the public text and refuses one changed byte; the three links of the readme lead to the three files; "What's new" shows the public text (seen in a test build that was given GitHub's answer: a window that runs a script does not ask GitHub, `about/page.rs`); the user installed it before publishing, and the program installed there is the new build (same checksum).
 - The text of the first 1.0.1 is saved in `out/release/1.0.1-first/release-text.md`.
 
-**A release commit is tested once (319):** built, `983d1b9`, only `checks.yml`; seven cases against small local repositories (`out/r1/cases.sh`). Not proven on GitHub yet: the next push of code to `main` has to run the tests as before, and the tag of 1.0.2 has to run them once, with all jobs of the release run at work.
+**A release commit is tested once (319):** built, `983d1b9`, only `checks.yml`; seven cases against small local repositories (`out/r1/cases.sh`). The first half is proven on GitHub: the push of `d49b116`, without a tag, looked for one in 5 s and then ran all tests. Still to be seen: the tag of 1.0.2 has to run them once, with all jobs of the release run at work.
 
 **1.0.2 has begun.**
 - V1 is done: `488cde9`, only the 13 crates of the workspace moved; the panel says "Version 1.0.2".
