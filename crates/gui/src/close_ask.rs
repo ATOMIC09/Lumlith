@@ -128,8 +128,8 @@ pub fn question(
         let second = Rect::from_min_size(room.right_bottom() - vec2(90.0, 36.0), vec2(90.0, 36.0));
         let keep = Rect::from_min_size(second.min - vec2(140.0, 0.0), vec2(132.0, 36.0));
         let answers = (
-            button(ui, keep, "Keep rendering", true),
-            button(ui, second, other, false),
+            button(ui, keep, "Keep rendering", true, Region::Question),
+            button(ui, second, other, false, Region::Question),
         );
         // The focus stays in the question, on the harmless answer at first.
         let held = ui.memory(|m| m.focused());
@@ -149,10 +149,10 @@ fn id(text: &str) -> egui::Id {
     egui::Id::unique(("close ask", text))
 }
 
-/// A button of a question or a box; true when clicked.
-pub fn button(ui: &mut egui::Ui, rect: Rect, text: &str, main: bool) -> bool {
+/// A button of a question or a box, in whose `region` it is; true when clicked.
+pub fn button(ui: &mut egui::Ui, rect: Rect, text: &str, main: bool, region: Region) -> bool {
     let response = ui.interact(rect, id(text), Sense::click());
-    focus::stop(ui.ctx(), Region::Question, response.id, rect);
+    focus::stop(ui.ctx(), region, response.id, rect);
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }

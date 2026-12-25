@@ -23,6 +23,8 @@ pub enum Region {
     Status,
     /// The question before closing, which holds the focus alone.
     Question,
+    /// A box over the window, which holds it alone too.
+    Box,
 }
 
 /// A control Tab can reach, as drawn in this frame.
@@ -212,7 +214,8 @@ impl Keys {
     /// `asking`, only the question's controls count.
     pub fn finish(&mut self, ctx: &Context, asking: bool) {
         let mut list: Vec<Stop> = ctx.data_mut(|d| d.remove_temp(stops())).unwrap_or_default();
-        list.retain(|s| !asking || s.region == Region::Question);
+        let over = |region| matches!(region, Region::Question | Region::Box);
+        list.retain(|s| !asking || over(s.region));
         list.sort_by_key(|s| place(s.region, s.rect));
         let mut focused = ctx.memory(|m| m.focused());
         ctx.data_mut(|d| d.remove::<Id>(moved_to()));
@@ -241,7 +244,7 @@ impl Keys {
         if !by_keys(ctx) && !question {
             return;
         }
-        let order = if question {
+        let order = if over(stop.region) {
             Order::Tooltip
         } else {
             Order::Middle

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align, Color32, Key, Rect, Sense, pos2, vec2};
 
 use crate::close_ask::{button, modal, question};
+use crate::focus::Region;
 use crate::fonts::{regular, semibold};
 use crate::newer::Version;
 use crate::queue_view::BAR;
@@ -149,7 +150,7 @@ impl UpdateBox {
                 room.right_bottom() - vec2(button_width, 36.0),
                 vec2(button_width, 36.0),
             );
-            let clicked = button(ui, rect, CANCEL, false);
+            let clicked = button(ui, rect, CANCEL, false, Region::Box);
             if ui.memory(|m| m.focused()) != Some(cancel) {
                 ui.memory_mut(|m| m.request_focus(cancel));
                 ui.ctx().request_repaint();
