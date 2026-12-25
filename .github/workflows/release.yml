@@ -1,0 +1,176 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    name: Check the tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      trial: ${{ steps.check.outputs.trial }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag against Cargo.toml
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 .github/release.py tag "$TAG" >> "$GITHUB_OUTPUT"
+
+  checks:
+    name: Checks
+    needs: tag
+    uses: ./.github/workflows/checks.yml
+
+  build:
+    name: Build
+    needs: tag
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        # Reads rust-toolchain.toml.
+        run: rustup toolchain install
+      - name: Build the release files
+        env:
+          LUMLITH_SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: cargo run --locked -p xtask -- release
+      - name: All files are there
+        # The uploads only fail when none of their files is found.
+        env:
+          VERSION: ${{ needs.tag.outputs.version }}
+        run: |
+          for file in \
+            "out/release/$VERSION/lumlith-setup-$VERSION-windows-x64.msi" \
+            "out/release/$VERSION/lumlith-app-$VERSION-windows-x64.exe" \
+            "out/release/$VERSION/lumlith-cli-$VERSION-windows-x64.exe" \
+            target/dist/x86_64-pc-windows-msvc/release/lumlith.pdb \
+            target/dist/x86_64-pc-windows-msvc/release/lumlith_app.pdb
+          do
+            if [ ! -f "$file" ]; then
+              echo "::error::The build did not write $file."
+              exit 1
+            fi
+          done
+      - name: Keep the programs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs
+          path: |
+            out/release/${{ needs.tag.outputs.version }}/lumlith-setup-${{ needs.tag.outputs.version }}-windows-x64.msi
+            out/release/${{ needs.tag.outputs.version }}/lumlith-app-${{ needs.tag.outputs.version }}-windows-x64.exe
+            out/release/${{ needs.tag.outputs.version }}/lumlith-cli-${{ needs.tag.outputs.version }}-windows-x64.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Keep the debug files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debug
+          path: |
+            target/dist/x86_64-pc-windows-msvc/release/lumlith.pdb
+            target/dist/x86_64-pc-windows-msvc/release/lumlith_app.pdb
+          if-no-files-found: error
+          retention-days: 90
+
+  scan:
+    name: Virus scan
+    needs: [checks, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment:
+      name: release
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs
+          path: programs
+      - name: Scan with VirusTotal
+        env:
+          VIRUSTOTAL_KEY: ${{ secrets.VIRUSTOTAL_KEY }}
+        run: python3 .github/release.py scan programs scan.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan
+          path: scan.json
+          if-no-files-found: error
+          retention-days: 1
+
+  draft:
+    name: Draft release
+    needs: [tag, scan]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs
+          path: programs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scan
+          path: .
+      - name: No release with this tag yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Only the list of all releases shows drafts.
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')"
+          if grep -Fxq -- "$TAG" <<< "$tags"; then
+            echo "::error::There is a release or draft for $TAG already. Delete it, then run the failed job again."
+            exit 1
+          fi
+      - name: Write the text of the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LUMLITH_SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          # The checkout may hold the commit in place of the tag, so GitHub is asked.
+          object="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')"
+          if [ "${object%% *}" = tag ]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/tags/${object#* }" --jq .message > message.txt
+          else
+            : > message.txt
+          fi
+          python3 .github/release.py notes programs scan.json message.txt notes.md
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.tag.outputs.version }}
+          TRIAL: ${{ needs.tag.outputs.trial }}
+        run: |
+          title="Lumlith $VERSION"
+          flags=(--draft --verify-tag)
+          if [ "$TRIAL" = true ]; then
+            title="$title trial ${TAG##*-try}"
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG" programs/*.msi programs/*.exe --title "$title" --notes-file notes.md "${flags[@]}"
