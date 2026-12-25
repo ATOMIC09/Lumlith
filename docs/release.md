@@ -29,7 +29,7 @@ It is free for public repositories. The free signing (decision 275) needs such a
 
 ## Readme after publishing
 
-The download line in `README.md` holds the version in its text and its address. Replace every place at once (the old number stands nowhere else in the file) when the release is published; before that the address leads nowhere. The badges and "latest release" follow by themselves.
+The download lines in `README.md` hold the version in their texts and addresses. Replace every place at once (the old number stands nowhere else in the file) when the release is published; before that the addresses lead nowhere. The badges and "latest release" follow by themselves.
 
 ## Notes of a release
 
