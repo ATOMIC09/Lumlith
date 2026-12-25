@@ -139,7 +139,14 @@ The user wants more than one milestone done in one night, in two usage windows o
 - U4b is done, not pushed: the line with "Update" or "Download", the question, the box, the texts after a failure and after the restart (`about/release.rs`, `update_box.rs`, `app/updating.rs`); pictures in `out/u4`.
 - U5 is done, not pushed: `about/notes.rs` (reads the text), `about/fetch.rs`, `about/page.rs`; pictures in `out/u5`.
 - The way of an update was tried for real under the name `LumlithTest`: see the task log. Its scripts are in `out/try-update`, git-ignored.
-- Next: the full test on this state, then one trial tag for U3 to U5 together, `v1.0.1-try2`; then U6. A draft of the notes: `out/release/notes-1.0.1.md`.
+- **The full test of 1.0.1 is done** on `658134e` (the only one for this version, 311): 1,322 tests of 58 groups, none failed, none skipped; all 11 world manifests; licences. The graphics loop, `map-check` and `iso-check` are left out, as nothing they check changed since 1.0.0.
+- The update for real, under the name `LumlithTest`, on `5f38740`: good, chosen folder and data folder with spaces, cut, silent, 404, one byte changed, other key, no line, damaged installer, cancelled, no server. In every case the right version starts again, the settings stay, nothing is left behind. Six cases run again on the final code (good without a shortcut, chosen folder with one, cut, changed file, portable beside an installed one, "What's new"): **look at their result first**, `runs/<case>/log.txt` beside `e2e.py` in the session's scratchpad, or run them again with `out/try-update` (build both versions with `LUMLITH_SOURCE` set, or the window knows no address and shows no update).
+- Next, in this order:
+  1. The trial tag `v1.0.1-try2` on the newest commit, its message from `out/release/notes-1.0.1.md` (`git tag -a ... --cleanup=verbatim -F ...`). The user pushes `git push origin main v1.0.1-try2`.
+  2. Read the run with `gh`; take the installer and the text of the draft and run `cargo run -p xtask -- check-update <installer> <text> 1.0.1-try2` with the built-in key: it proves the job `sign` on GitHub.
+  3. The user starts the window from the draft (2 minutes), then deletes draft and tag.
+  4. U6: the user reads the notes, the real tag `v1.0.1` on the same code, scan, a report to Microsoft if the window raises the known false alarm, `check-update` once more, publish, then the readme's download lines.
+  5. After that: the application for the signing of the programs (302), and tidying up the old worktrees with the user's yes.
 - A trial installer is only opened and cancelled: Windows takes two builds of one version for the same product and would refuse the real 1.0.1.
 
 - What and why: decisions 299 to 303. Tasks U1 to U6 with their acceptance: the end of [plan.md](plan.md). The process: [release.md](release.md). Older ones that matter: 274, 277, 279, 282, 286, 288, 291, 295, 298.
