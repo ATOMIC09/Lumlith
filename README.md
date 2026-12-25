@@ -11,15 +11,13 @@
 
 Lumlith shows Minecraft worlds as a map, as an isometric view and as path-traced 3D images. It has a window and a command line, and is written in Rust.
 
-It reads worlds of Minecraft Bedrock Edition.
+It opens Bedrock Edition worlds. Support for Java Edition worlds is planned.
 
 ![House on a hill at sunrise](docs/images/sunrise.jpg)
 
 ## Download
 
-- **[Download for Windows (v1.0.0)](../../releases/download/v1.0.0/lumlith-setup-1.0.0-windows-x64.msi)**
-- [Portable for Windows (v1.0.0)](../../releases/download/v1.0.0/lumlith-app-1.0.0-windows-x64.exe), runs without installing
-- [Command line for Windows (v1.0.0)](../../releases/download/v1.0.0/lumlith-cli-1.0.0-windows-x64.exe)
+**[Download for Windows (v1.0.0)](../../releases/download/v1.0.0/lumlith-setup-1.0.0-windows-x64.msi)**
 
 ## Features
 
@@ -87,13 +85,15 @@ At each start Lumlith asks GitHub for the newest version number. It sends only i
 
 ### Command line
 
+Download `lumlith-cli` from the [latest release](../../releases/latest) and rename it to `lumlith.exe`. Then open a terminal in its folder:
+
 ```
-lumlith worlds
-lumlith map <world> --blocks-per-pixel 1 --out map.png
-lumlith render --scene scene.json --gpu --out render.png
+.\lumlith worlds
+.\lumlith map <world> --blocks-per-pixel 1 --out map.png
+.\lumlith render --scene scene.json --gpu --out render.png
 ```
 
-The window writes scene files with **Save scene**. `lumlith --help` lists all commands.
+The window writes scene files with **Save scene**. `.\lumlith --help` lists all commands.
 
 ## Build
 
