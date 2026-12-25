@@ -3969,6 +3969,7 @@ dependencies = [
  "cab",
  "msi",
  "serde_json",
+ "update",
  "uuid",
 ]
 

@@ -5,6 +5,7 @@ mod pe;
 mod release;
 mod search;
 mod setup;
+mod update;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -18,7 +19,9 @@ usage: cargo run -p xtask -- <command>
   setup-test [version]
                     writes the installer of a test name, LumlithTest, from the program a
                     release has built, into target/dist
-  search <file>...  looks for this computer's user folder in the files";
+  search <file>...  looks for this computer's user folder in the files
+  check-update <installer> <text of the release> <version> [<public key file>]
+                    says whether the program would take this installer as that version";
 
 /// The system the programs are released for.
 const TARGET: &str = "x86_64-pc-windows-msvc";
@@ -34,6 +37,12 @@ fn main() -> ExitCode {
         Some("search") if args.len() > 1 => {
             release::search_files(&args[1..].iter().map(PathBuf::from).collect::<Vec<_>>())
         }
+        Some("check-update") if (4..=5).contains(&args.len()) => update::check(
+            Path::new(&args[1]),
+            Path::new(&args[2]),
+            &args[3],
+            args.get(4).map(Path::new),
+        ),
         _ => Err(USAGE.to_string()),
     };
     match done {
