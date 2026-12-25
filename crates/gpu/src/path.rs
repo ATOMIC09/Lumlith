@@ -33,12 +33,13 @@ const PIECE_BYTES: u64 = 4 << 20;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct LightParams {
+    /// Towards the sun, or the moon with the sun below the horizon.
     sun: [f32; 4],
     sky_horizon: [f32; 4],
     sky_zenith: [f32; 4],
     /// Cosine of the sun's radius, one minus it, `k`, the day factor.
     consts: [f32; 4],
-    /// The colour of the sunlight.
+    /// The colour of the sunlight or the moonlight.
     sun_colour: [f32; 3],
     /// The word of the scene's words where the sky's pictures begin; 0 without them.
     sky_at: u32,
@@ -48,6 +49,8 @@ pub(crate) struct LightParams {
     box_min: [i32; 4],
     /// The linear light of the fog, then the distance of the full fog (0: none).
     fog: [f32; 4],
+    /// The sky as light, per channel; then 0.
+    sky_light: [f32; 4],
     seed: [u32; 2],
     /// The samples of the batch: `first` to `end` (exclusive).
     first: u32,
@@ -117,8 +120,10 @@ pub(crate) fn light_params(
     let cos_radius = trace::SUN_RADIUS_DEGREES.to_radians().cos();
     let v4 = |c: [f32; 3]| [c[0], c[1], c[2], 0.0];
     let [r, g, b] = trace::SeenSky::new(sun).horizon_light();
+    let from_sky = trace::sky_light(sun);
+    let towards = from_sky.towards.map(|c| c as f32);
     Ok(LightParams {
-        sun: [sun[0] as f32, sun[1] as f32, sun[2] as f32, 0.0],
+        sun: [towards[0], towards[1], towards[2], 0.0],
         sky_horizon: v4(trace::sky_radiance(0.0)),
         sky_zenith: v4(trace::sky_radiance(1.0)),
         consts: [
@@ -132,11 +137,12 @@ pub(crate) fn light_params(
         end,
         // The shader's bounce loop `bounce <= depth` would never end at the u32 maximum.
         depth: path.depth.min(u32::MAX - 1),
-        sun_up: u32::from(sun[1] >= 0.0),
+        sun_up: from_sky.lamp as u32,
         aim: u32::from(aim),
         row0: 0,
         fog: [r, g, b, path.fog],
-        sun_colour: trace::sun_light(sun),
+        sun_colour: from_sky.colour,
+        sky_light: v4(from_sky.sky),
         sky_at: sky_at.word,
         seen: trace::SeenSky::new(sun).with_clouds(path.clouds).to_array(),
         box_min: {

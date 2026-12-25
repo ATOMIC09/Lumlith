@@ -5,8 +5,9 @@ mod common;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use blocks::atlas::AtlasBuilder;
 use blocks::surface::TintColours;
-use common::{atlas, camera, column_tints, scene_and_registry};
+use common::{Before, atlas, camera, column_tints, fog_scene_and_registry, scene_and_registry};
 use trace::{PathSettings, Settings, Tracer, Watch};
 
 fn open_gpu() -> Option<gpu::Gpu> {
@@ -110,8 +111,8 @@ fn the_sums_do_not_depend_on_the_batch_size() {
     assert!(one.sums.iter().any(|v| *v > 0.0));
 }
 
-/// The night view of the test scene: the sun far below the horizon, so the lamp is the only light
-/// that matters. Small, so that the CPU can render it with many samples.
+/// The night view of the test scene: the sun far below the horizon, so the lamp lights far more
+/// than the moon and the sky. Small, so that the CPU can render it with many samples.
 fn night() -> (trace::Camera, PathSettings) {
     let mut cam = camera([-5.0, 9.0, -5.0], -45.0, 35.0, None);
     cam.width = 80;
@@ -121,6 +122,49 @@ fn night() -> (trace::Camera, PathSettings) {
         ..PathSettings::default()
     };
     (cam, path)
+}
+
+#[test]
+fn the_gpu_gives_an_open_white_face_the_full_moons_light() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    // The top of the wall of the fog scene, white all over.
+    let (scene, registry) = fog_scene_and_registry(Before::Nothing);
+    let mut atlas = AtlasBuilder::new();
+    atlas.add("pattern", 16, 16, vec![255; 1024]).unwrap();
+    let atlas = atlas.build(4);
+    // The wall's cubes are tinted as grass is.
+    let tints = TintColours {
+        grass: [255; 3],
+        ..TintColours::default()
+    };
+    let tracer = Tracer::new(&scene, &registry, &atlas, &tints);
+    let on_gpu = gpu::GpuScene::new(&device, &tracer.pack().unwrap()).unwrap();
+    let mut cam = camera([8.5, 22.0, 15.5], 0.0, 90.0, None);
+    (cam.fov, cam.width, cam.height) = (1.0, 8, 8);
+    // Midnight: the moon straight above.
+    let path = PathSettings {
+        sun: trace::sun_at_time(18000.0),
+        ..PathSettings::default()
+    };
+    let settings = Settings {
+        samples: 1024,
+        seed: 3,
+        threads: None,
+    };
+    let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+    let out = gpu::render_path(&on_gpu, &params, &settings, &path).unwrap();
+    let cpu = trace::render_path(&tracer, &cam, &settings, &path).unwrap();
+    let (c, g) = (mean(&cpu.linear, 1), mean(&out.sums, 1024));
+    for k in 0..3 {
+        let m = f64::from(trace::MOONLIGHT[k]);
+        let want = 0.75 * m + 0.25 * m + 0.25 * 0.005;
+        eprintln!("moon channel {k}: GPU {}, CPU {}, want {want}", g[k], c[k]);
+        assert!((g[k] / want - 1.0).abs() < 0.01, "channel {k}: {}", g[k]);
+        assert!((g[k] / c[k] - 1.0).abs() < 0.005, "channel {k}: {}", c[k]);
+    }
 }
 
 /// The root mean square of the difference of two lists of values.

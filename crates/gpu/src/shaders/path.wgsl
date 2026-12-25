@@ -506,7 +506,7 @@ fn met_sky(origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     if cam.ortho == 0u {
         return seen_sky(origin, dir);
     }
-    if light.sun_up != 0u && dot(dir, light.sun.xyz) >= light.consts.x {
+    if light.sun_up == 1u && dot(dir, light.sun.xyz) >= light.consts.x {
         return vec3<f32>(1.0);
     }
     return sky_radiance(dir.y) * light.consts.w;
@@ -575,8 +575,9 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
                     sum += throughput * s;
                 }
             } else {
-                // Light from the sky is grey: the plain sky's luminance.
-                let s = light.consts.z * sky_luminance(md.y) * light.consts.w;
+                // Light from the sky has the plain sky's luminance: grey by day, tinted by the
+                // moon at night.
+                let s = light.consts.z * sky_luminance(md.y) * light.sky_light.xyz;
                 sum += throughput * s;
             }
             break;
@@ -625,7 +626,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         let up_plant = any(shade != n);
         let point = found.o + found.d * hit.t + n * OFFSET;
 
-        // The sun: one shadow ray to a point of the disc, uniform in solid angle.
+        // The sun or the moon: one shadow ray to a point of the disc, uniform in solid angle.
         if sun_up && dot(shade, sun) > 0.0 {
             let u = draw(key, bounce, 0u);
             let cos_t = 1.0 - u.x * light.consts.y;

@@ -7,8 +7,8 @@ use crate::colour::{Tone, srgb_encode, tone_map};
 use crate::emitter::day_factor;
 use crate::render::{Image, Pixel, Render, RenderStats, draw_with, fnv1a, in_pool, jitter, mix};
 use crate::sky::{
-    CLOUD_BASE, SUN_IRRADIANCE, SUN_RADIUS_DEGREES, SeenSky, sky_k, sky_luminance, sky_radiance,
-    sun_light,
+    CLOUD_BASE, Lamp, SUN_IRRADIANCE, SUN_RADIUS_DEGREES, SeenSky, sky_k, sky_light, sky_luminance,
+    sky_radiance,
 };
 use crate::walk::MAX_PARTIAL;
 use crate::{Camera, Hit, Settings, Spot, Tracer, Unwatched, Watch};
@@ -81,20 +81,23 @@ pub(crate) fn frame(n: V3) -> (V3, V3) {
 /// Everything a sample needs, fixed for the render.
 struct Light {
     depth: u32,
-    sun: V3,
-    sun_t: V3,
-    sun_b: V3,
-    /// Cosine of the sun's angular radius.
+    /// Towards the sun, or the moon with the sun below the horizon, and two vectors across it.
+    towards: V3,
+    towards_t: V3,
+    towards_b: V3,
+    /// Cosine of the angular radius of the sun's disc and the moon's.
     cos_radius: f64,
     k: f32,
-    /// True when the sun is above the horizon; below it there is no sun term.
-    sun_up: bool,
-    /// The factor on the sky as light (and as parallel rays see it): 1 by day, 0.005 at night.
+    /// What stands at `towards`; `None` has no term.
+    lamp: Lamp,
+    /// The factor on the plain sky as parallel rays see it: 1 by day, 0.005 at night.
     day: f32,
+    /// The factor on the sky as light, per channel.
+    sky: [f32; 3],
     /// The sky as camera rays and mirrored rays see it.
     seen: SeenSky,
-    /// The colour of the sunlight.
-    sun_colour: [f32; 3],
+    /// The colour of the sunlight or the moonlight.
+    colour: [f32; 3],
     /// The distance of the full fog (0: none) and the linear light of the fog.
     fog: f32,
     fog_colour: [f32; 3],
@@ -270,7 +273,8 @@ fn radiance(
                         light
                             .seen
                             .seen(origin, dir.map(|c| c as f32), tracer.sky_pictures())
-                    } else if light.sun_up && dot(dir, light.sun) >= light.cos_radius {
+                    } else if light.lamp == Lamp::Sun && dot(dir, light.towards) >= light.cos_radius
+                    {
                         [1.0; 3]
                     } else {
                         sky_radiance(dir[1]).map(|c| c * light.day)
@@ -283,10 +287,11 @@ fn radiance(
                         }
                     }
                 } else {
-                    // Light from the sky is grey: the plain sky's luminance.
-                    let s = light.k * sky_luminance(dir[1]) * light.day;
+                    // Light from the sky has the plain sky's luminance: grey by day, tinted by
+                    // the moon at night.
+                    let s = light.k * sky_luminance(dir[1]);
                     for k in 0..3 {
-                        sum[k] += throughput[k] * s;
+                        sum[k] += throughput[k] * (s * light.sky[k]);
                     }
                 }
                 break;
@@ -327,14 +332,14 @@ fn radiance(
         let skip_here = up_plant.then_some(hit.spot);
         let point: V3 = std::array::from_fn(|a| seg_origin[a] + seg_dir[a] * hit.t + n[a] * OFFSET);
 
-        // The sun: one shadow ray to a point of the disc, uniform in solid angle.
-        if light.sun_up && dot(shade, light.sun) > 0.0 {
+        // The sun or the moon: one shadow ray to a point of the disc, uniform in solid angle.
+        if light.lamp != Lamp::None && dot(shade, light.towards) > 0.0 {
             let (u1, u2) = random(key, bounce, 0);
             let cos_t = 1.0 - u1 * (1.0 - light.cos_radius);
             let sin_t = (1.0 - cos_t * cos_t).max(0.0).sqrt();
             let (s, c) = (u2 * TAU).sin_cos();
             let l: V3 = std::array::from_fn(|a| {
-                light.sun[a] * cos_t + (light.sun_t[a] * c + light.sun_b[a] * s) * sin_t
+                light.towards[a] * cos_t + (light.towards_t[a] * c + light.towards_b[a] * s) * sin_t
             });
             let cos_l = dot(shade, l);
             let lit = if cos_l > 0.0 {
@@ -345,7 +350,7 @@ fn radiance(
             if lit > 0.0 {
                 let w = (SUN_IRRADIANCE / std::f64::consts::PI * cos_l) as f32 * lit;
                 for k in 0..3 {
-                    sum[k] += throughput[k] * hit.albedo[k] * w * light.sun_colour[k];
+                    sum[k] += throughput[k] * hit.albedo[k] * w * light.colour[k];
                 }
             }
         }
@@ -415,18 +420,20 @@ pub fn render_path_watched(
         return Err("the sun direction, the exposure and the fog must be finite".to_string());
     }
     let sun = unit(path.sun);
-    let (sun_t, sun_b) = frame(sun);
+    let from_sky = sky_light(sun);
+    let (towards_t, towards_b) = frame(from_sky.towards);
     let light = Light {
         depth: path.depth,
-        sun,
-        sun_t,
-        sun_b,
+        towards: from_sky.towards,
+        towards_t,
+        towards_b,
         cos_radius: SUN_RADIUS_DEGREES.to_radians().cos(),
         k: sky_k(),
-        sun_up: sun[1] >= 0.0,
+        lamp: from_sky.lamp,
         day: day_factor(sun[1]),
+        sky: from_sky.sky,
         seen: SeenSky::new(sun).with_clouds(path.clouds && camera.eye[1] < CLOUD_BASE),
-        sun_colour: sun_light(sun),
+        colour: from_sky.colour,
         fog: path.fog,
         fog_colour: SeenSky::new(sun).horizon_light(),
         parallel: camera.ortho.is_some(),

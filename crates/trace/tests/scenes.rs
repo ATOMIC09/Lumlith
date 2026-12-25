@@ -638,6 +638,38 @@ fn narrow(eye: [f64; 3], yaw: f64, pitch: f64) -> Camera {
 }
 
 #[test]
+fn an_open_white_face_under_the_full_moon_has_its_light() {
+    let (scene, registry) = scene_of(
+        &[("white", [8, 8, 8])],
+        vec![("white", cube("white", Opacity::Opaque))],
+        16,
+    );
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    // Midnight: the moon straight above.
+    let path = PathSettings {
+        sun: trace::sun_at_time(18000.0),
+        ..PathSettings::default()
+    };
+    let settings = Settings {
+        samples: 4000,
+        seed: 3,
+        threads: None,
+    };
+    let cam = narrow([8.5, 14.0, 8.5], 0.0, 90.0);
+    let out = render_path(&tracer, &cam, &settings, &path).unwrap();
+    // 0.75 of the moonlight from the moon, 0.25 of it from the sky, and the sky's own 0.005.
+    for (k, &l) in out.linear[12..15].iter().enumerate() {
+        let m = trace::MOONLIGHT[k];
+        let want = 0.75 * m + 0.25 * m + 0.25 * 0.005;
+        assert!(
+            (l / want - 1.0).abs() < 0.01,
+            "channel {k}: {l}, not {want}"
+        );
+    }
+}
+
+#[test]
 fn an_open_white_face_at_noon_reflects_radiance_one() {
     let (scene, registry) = scene_of(
         &[("white", [8, 8, 8])],
@@ -800,7 +832,7 @@ fn a_level_15_lamp_lights_the_floor_beside_it_to_daylight() {
     let atlas = atlas();
     let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
     assert_eq!(tracer.emitter_cells(), 1);
-    // Midnight: no sun, the sky 200 times dimmer. The linear output is read, so nothing clips.
+    // Midnight: no sun, but the moon and its sky. The linear output is read, so nothing clips.
     let cam = narrow([9.5, 6.0, 8.5], 0.0, 90.0);
     let path = PathSettings {
         depth: 1,
@@ -812,17 +844,23 @@ fn a_level_15_lamp_lights_the_floor_beside_it_to_daylight() {
         seed: 3,
         threads: None,
     };
+    // What the moon and the sky alone give the floor beside an unlit lamp, taken away from the
+    // pictures below; the lamp's own light is what is measured.
+    let (scene, registry) = lamp_by_the_floor(0.0);
+    let dark = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let dark = render_path(&dark, &cam, &settings, &path).unwrap().linear;
     let out = render_path(&tracer, &cam, &settings, &path).unwrap();
     // The centre pixel looks at the point itself; the others see it a few percent nearer or
     // further from the lamp.
-    for &l in &out.linear[12..15] {
+    for (lit, unlit) in out.linear[12..15].iter().zip(&dark[12..15]) {
+        let l = lit - unlit;
         assert!((l - 1.0).abs() < 0.02, "average {l}");
     }
     // A lamp of level 5 casts a third as much.
     let (scene, registry) = lamp_by_the_floor(5.0);
     let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
     let out = render_path(&tracer, &cam, &settings, &path).unwrap();
-    let l = out.linear[12];
+    let l = out.linear[12] - dark[12];
     assert!((l - 1.0 / 3.0).abs() < 0.01, "average {l}");
 }
 

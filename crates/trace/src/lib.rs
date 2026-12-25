@@ -37,7 +37,8 @@ pub use render::{
 };
 pub use scene::{Unwatched, Watch};
 pub use sky::{
-    CLOUD_BASE, SKY_IRRADIANCE, SUN_IRRADIANCE, SUN_RADIUS_DEGREES, SeenSky, sky_k, sky_luminance,
-    sky_pictures, sky_radiance, sun_at_angles, sun_at_time, sun_light,
+    CLOUD_BASE, Lamp, MOONLIGHT, SKY_IRRADIANCE, SUN_IRRADIANCE, SUN_RADIUS_DEGREES, SeenSky,
+    SkyLight, sky_k, sky_light, sky_luminance, sky_pictures, sky_radiance, sun_at_angles,
+    sun_at_time, sun_light,
 };
 pub use walk::{Hit, Spot, Tracer};

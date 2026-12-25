@@ -1,9 +1,10 @@
 // Quick light: rays through fixed places of each pixel (the centre when there is only one), followed through see-through surfaces as `shoot` in
-// `albedo.wgsl` does, each surface lit without chance: the sun by one shadow ray to its centre, the
-// sky as an ambient that depends on the way the face looks, and lamps showing their own glow. Where
-// the sky is dark, the ambient stays at a moonlight and the lamps near a surface light it, without
-// shadows. With flat light (`light.seed_lo` not 0; quick light reads no seed) there is no sun, sky
-// or lamp: each surface shows its texel times a fixed factor for the way it looks. The walk is in `walk.wgsl` and the camera and light in `light.wgsl`, placed before this
+// `albedo.wgsl` does, each surface lit without chance: the sun or the moon by one shadow ray to its
+// centre, the sky as an ambient that depends on the way the face looks, and lamps showing their own
+// glow. Where the sky is dark, the ambient does not fall below a least value and the lamps near a
+// surface light it, without shadows. With flat light (`light.seed_lo` not 0; quick light reads no
+// seed) there is no sun, sky or lamp: each surface shows its texel times a fixed factor for the way
+// it looks. The walk is in `walk.wgsl` and the camera and light in `light.wgsl`, placed before this
 // file with a scene file, which also says where the lamps are.
 
 // The sum of the linear light of the sub-pictures of each pixel, three values per pixel.
@@ -26,10 +27,10 @@
 const AMBIENT_UP: f32 = 0.24;
 const AMBIENT_SIDE: f32 = 0.23;
 const AMBIENT_DOWN: f32 = 0.12;
-// The least day factor the ambient has, per colour: moonlight, a little blue. The path tracer's
-// 0.005 at night is too dark to find a way by. The value is what quick light has at time 12500 made
-// about 1.5 times brighter; it is below the day's 1, so the day is not changed.
-const MOON: vec3<f32> = vec3<f32>(0.17, 0.20, 0.28);
+// The least sky light the ambient has, per colour, a little blue: the path tracer's night sky is
+// too dark to find a way by without the noise and the light of bounces. It is below the day's 1,
+// so the day is not changed.
+const NIGHT_FLOOR: vec3<f32> = vec3<f32>(0.10, 0.11, 0.20);
 // Lamps light surfaces only below this day factor, more the lower it is.
 const LAMP_DAY: f32 = 0.5;
 // The light of a lamp of level 15 on a face turned to it at distance 1: 1.5 (a cube's area seen
@@ -79,8 +80,8 @@ fn flat_surface(hit: Hit) -> vec3<f32> {
     return rgb * (s.x * FLAT_WEST + s.y * y + s.z * FLAT_NORTH);
 }
 
-// The share of the sun that gets to `point`; the ray starts out ignoring the part (`cell`, `part`)
-// when `skip`.
+// The share of the sun or the moon that gets to `point`; the ray starts out ignoring the part
+// (`cell`, `part`) when `skip`.
 fn shadow(point: vec3<f32>, skip: bool, cell: vec3<i32>, part: u32) -> f32 {
     var o = point;
     var left = 1.0;
@@ -156,7 +157,7 @@ fn surface_light(hit: Hit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     if shade.y < 0.0 {
         sky = mix(AMBIENT_SIDE, AMBIENT_DOWN, -shade.y);
     }
-    var lit = sky * max(vec3<f32>(light.consts.w), MOON);
+    var lit = sky * max(light.sky_light.xyz, NIGHT_FLOOR);
     let point = origin + dir * hit.t + hit.normal * OFFSET;
     let dusk = 1.0 - light.consts.w / LAMP_DAY;
     if light.aim == 1u && dusk > 0.0 {
@@ -232,7 +233,7 @@ fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         sky = encode(sky_radiance(dir.y) * light.consts.w);
     } else if cam.ortho == 0u {
         sky = seen_sky(start, dir);
-    } else if light.sun_up != 0u && dot(dir, light.sun.xyz) >= light.consts.x {
+    } else if light.sun_up == 1u && dot(dir, light.sun.xyz) >= light.consts.x {
         sky = vec3<f32>(1.0);
     } else {
         sky = sky_radiance(dir.y) * light.consts.w;

@@ -1,4 +1,4 @@
-//! Quick light: rays lit by the sun, an ambient sky (moonlight at night) and lamps, without noise
+//! Quick light: rays lit by the sun or the moon, an ambient sky and lamps, without noise
 //! (`shaders/quick.wgsl`). One ray per pixel goes through its centre; more go through fixed places
 //! in it, the same every time.
 //!

@@ -5,6 +5,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use crate::colour::to_linear;
+use crate::emitter::day_factor;
 
 /// The angular radius of the sun's disc, in degrees: the size of its light and shadows.
 pub const SUN_RADIUS_DEGREES: f64 = 1.0;
@@ -223,6 +224,63 @@ pub fn sun_light(sun: [f64; 3]) -> [f32; 3] {
     let colour = between(&SUNLIGHT_ROWS, height, |r| r.0, |r| r.1).map(|c| decode(c as f32));
     let scale = strength / luminance(colour) as f32;
     colour.map(|c| c * scale)
+}
+
+/// The moon's light, linear, as a factor on [`SUN_IRRADIANCE`] and, for the sky, on the sky's
+/// light: half of the light the game's full moon gives an open place, measured in screenshots of
+/// the game (stored colours times 0.45 0.45 0.685 against the same place by day), so that lamps
+/// still stand out.
+pub const MOONLIGHT: [f32; 3] = [0.078, 0.078, 0.194];
+
+/// The altitude from which the moonlight has its full strength; it falls to nothing at 0.
+const MOONLIGHT_FULL_DEGREES: f64 = 10.0;
+
+/// What lights the world from one place in the sky.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lamp {
+    /// Nothing is up that gives light.
+    None = 0,
+    /// The sun.
+    Sun = 1,
+    /// The moon.
+    Moon = 2,
+}
+
+/// The light of the sky of the overworld for one place of the sun, see [`sky_light`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SkyLight {
+    /// The unit vector towards the lamp in the sky: the sun, or the moon opposite it.
+    pub towards: [f64; 3],
+    /// Its colour, a factor on [`SUN_IRRADIANCE`].
+    pub colour: [f32; 3],
+    /// Which of the two it is, if any.
+    pub lamp: Lamp,
+    /// The sky as light, per channel: a factor on [`sky_k`] times [`sky_luminance`].
+    pub sky: [f32; 3],
+}
+
+/// The light of the sky for the unit vector `sun`: by day the sun and a grey sky, with the sun
+/// below the horizon the moon and a sky tinted by it.
+pub fn sky_light(sun: [f64; 3]) -> SkyLight {
+    let day = day_factor(sun[1]);
+    if sun[1] >= 0.0 {
+        return SkyLight {
+            towards: sun,
+            colour: sun_light(sun),
+            lamp: Lamp::Sun,
+            sky: [day; 3],
+        };
+    }
+    let towards = sun.map(|c| -c);
+    let t = (altitude(towards) / MOONLIGHT_FULL_DEGREES).clamp(0.0, 1.0);
+    let fade = (t * t * (3.0 - 2.0 * t)) as f32;
+    let colour = MOONLIGHT.map(|c| c * fade);
+    SkyLight {
+        towards,
+        colour,
+        lamp: if fade > 0.0 { Lamp::Moon } else { Lamp::None },
+        sky: colour.map(|c| day + c),
+    }
 }
 
 /// The sky as a camera ray or a mirrored ray sees it, for one place of the sun. Colours are sRGB
@@ -713,6 +771,37 @@ mod tests {
         }
         assert_eq!(sun_light([0.0, 1.0, 0.0]), [1.0; 3]);
         assert_eq!(sun_light([1.0, 0.0, 0.0]), [0.0; 3]);
+    }
+
+    #[test]
+    fn the_sky_lights_with_the_sun_by_day_and_the_moon_by_night() {
+        let at = |ticks: f64| (sun_at_time(ticks), sky_light(sun_at_time(ticks)));
+        for ticks in [6000.0, 12000.0] {
+            let (sun, light) = at(ticks);
+            assert_eq!(light.lamp, Lamp::Sun, "{ticks}");
+            assert_eq!(light.towards, sun);
+            assert_eq!(light.colour, sun_light(sun));
+            assert_eq!(light.sky, [1.0; 3]);
+        }
+        assert_eq!(at(6000.0).1.colour, [1.0; 3]);
+        // The sun is a little below the horizon, so the moon is low and not yet at full.
+        let (sun, light) = at(13000.0);
+        let up = altitude(light.towards);
+        assert!(sun[1] < 0.0 && up > 0.0 && up < 10.0, "{up}");
+        assert_eq!(light.lamp, Lamp::Moon);
+        assert_eq!(light.towards, sun.map(|c| -c));
+        let t = up / 10.0;
+        let fade = (t * t * (3.0 - 2.0 * t)) as f32;
+        for ((colour, sky), full) in light.colour.iter().zip(light.sky).zip(MOONLIGHT) {
+            assert!((colour - full * fade).abs() < 1e-7);
+            assert!((sky - day_factor(sun[1]) - full * fade).abs() < 1e-7);
+        }
+        // Midnight: the moon overhead at full.
+        let (_, light) = at(18000.0);
+        assert_eq!(light.lamp, Lamp::Moon);
+        assert!((light.towards[1] - 1.0).abs() < 1e-9);
+        assert_eq!(light.colour, MOONLIGHT);
+        assert_eq!(light.sky, MOONLIGHT.map(|c| 0.005 + c));
     }
 
     #[test]

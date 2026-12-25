@@ -35,14 +35,16 @@ struct SeenSky {
 
 // What a path render adds, fixed for the render (`Light` in path.rs), and the batch.
 struct LightU {
-    // The unit vector towards the sun.
+    // The unit vector towards the sun, or the moon with the sun below the horizon (`SkyLight` in
+    // sky.rs). `seen.sun` is the sun itself.
     sun: vec4<f32>,
     // The sky colour at the horizon and at the zenith, linear.
     sky_h: vec4<f32>,
     sky_z: vec4<f32>,
     // x: cosine of the sun's angular radius, y: 1 minus it (from f64), z: `k`, w: `day`.
     consts: vec4<f32>,
-    // The colour of the sunlight, and the word where the sky's pictures begin (0: none).
+    // The colour of the sunlight or the moonlight, and the word where the sky's pictures begin
+    // (0: none).
     sun_colour: vec3<f32>,
     sky_at: u32,
     seen: SeenSky,
@@ -50,12 +52,15 @@ struct LightU {
     box_min: vec4<i32>,
     // The linear light of the fog, then the distance of the full fog (0: none).
     fog: vec4<f32>,
+    // The sky as light, per channel.
+    sky_light: vec4<f32>,
     // The seed (low and high word), and the samples `s0` to `s1` of this batch.
     seed_lo: u32,
     seed_hi: u32,
     s0: u32,
     s1: u32,
-    // The bounces after the first hit, and 1 when the sun is above the horizon.
+    // The bounces after the first hit, and what stands at `sun`: 0 nothing, 1 the sun, 2 the
+    // moon.
     depth: u32,
     sun_up: u32,
     // 1 when aimed emitter rays are on and the scene has emitters (`Tracer::aims`).
