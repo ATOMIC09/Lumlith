@@ -61,6 +61,6 @@ Nothing to change: the download lines in `README.md` lead to `../../releases/lat
 ## Notes of a release
 
 - They stand only in the GitHub release: no `CHANGELOG.md`, and no copy in the program, which fetches them when asked (298).
-- The main session writes them from the commits since the last tag: three to six lines in the user's words, without what nobody notices (docs, tests, tidying). The user has the last word.
+- The main session writes them from the commits since the last tag: one line of at most about 15 words for each change, seven lines at most, in the user's words. Small changes and what nobody notices (docs, tests, tidying) are left out; how a thing works stands in the README. The text is looked at in the "What's new" panel before the tag is made: it must fit without being cut (361). The user has the last word.
 - The changes come first, under `## New`, `## Fixed` and, if needed, `## Changed`; then `## Download` and the rest. What stands above `## Download` is what the program is to show, so it holds only headings, lists, bold text and links: no tables, boxes or pictures.
 - "What's new" in the panel (1.0.1, decisions 298 and 301) shows the changes inside the program. They are fetched from the GitHub release only when the user opens it, never by themselves. To be shown as a drawing first.
