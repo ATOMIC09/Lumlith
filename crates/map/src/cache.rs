@@ -569,10 +569,16 @@ mod tests {
                     written.unwrap();
                 });
             }
+            // Windows may refuse a read for a moment while the file is replaced; the cache takes
+            // that as no usable file, so it is passed over here too.
+            let mut whole = 0u32;
             while writing.load(Ordering::SeqCst) > 0 {
-                let read = std::fs::read(&path).unwrap();
-                assert!(versions.contains(&read), "{} bytes", read.len());
+                if let Ok(read) = std::fs::read(&path) {
+                    assert!(versions.contains(&read), "{} bytes", read.len());
+                    whole += 1;
+                }
             }
+            assert!(whole > 0, "no read worked while the writers ran");
         });
         let left: Vec<_> = std::fs::read_dir(&root)
             .unwrap()
