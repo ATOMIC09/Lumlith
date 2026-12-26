@@ -447,3 +447,19 @@ A milestone, built in one go in the night of 2026-12-26 without a go before each
 | M6 | The window for M3 and M5: no time of day in the Nether and the End, "Purple glow", "Clouds" at every height, fog 96 in a new scene of the Nether | scripts of the window; old scene files open and look as decided |
 | M7 | Scenes as files | each state of the drawing, also at 800 x 500; the question in all five places; nothing is written without "Save" |
 | M8 | The release: readme pictures, notes, full test, tag, push, draft checked | the user reads the draft and publishes |
+
+## Version 1.2.0: Java worlds (decisions 339 to 346)
+
+A milestone, built in one go after the user agreed to the whole plan (341). Bedrock's pictures stay the same to the byte.
+
+| Task | What | Acceptance |
+| --- | --- | --- |
+| J1 | Room for a second edition: `project` alone says what belongs to which | 17 Bedrock pictures the same to the byte |
+| J2 | Java worlds from 1.13 on are read | counts worked out beforehand for five worlds saved by 1.14.4 to 26.2; no damaged chunk |
+| J3 | The files of the installed game, newest version of at least 1.20 | every picture of three versions opens |
+| J4 | Normal blocks, water and lava; the command line opens Java worlds | all states of 26.4.1 have a model; light levels as in the game |
+| J5 | Shapes the files do not hold | every face within a hair of the measured ones |
+| J6, J7 | Colours, names, sky, fog, clouds | values from the game's colour maps; names read well |
+| J8 | Signs, banners, pots, frames, maps, paintings, shelves, stands; nothing is cut at its cell | 16 views beside screenshots from the same spots |
+| J9 | The window: both editions on the wall, "Java folder", packs per world | as the drawing (339); scripts of the window |
+| J10 | Command line, readme, full test, tag, push, draft checked | the user reads the draft, tries it for two minutes and publishes |
