@@ -126,7 +126,7 @@ pub fn run(
             Some(id) => writeln!(
                 text,
                 "  biome {id}  {}",
-                bedrock::biome_names::biome_name(i32::from(id)).unwrap_or("unknown")
+                packs.biome_identifier(i32::from(id)).unwrap_or("unknown")
             )
             .unwrap(),
             None => writeln!(text, "  biome none").unwrap(),

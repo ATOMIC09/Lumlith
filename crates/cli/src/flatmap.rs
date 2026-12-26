@@ -236,7 +236,7 @@ pub fn run(
             } else {
                 id.to_string()
             };
-            let name = bedrock::biome_names::biome_name(i32::from(id)).unwrap_or("unknown");
+            let name = packs.biome_identifier(i32::from(id)).unwrap_or("unknown");
             let name = if id == map::NO_BIOME { "-" } else { name };
             writeln!(text, "{label}  {name}  {n}").unwrap();
         }

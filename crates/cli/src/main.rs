@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+use bedrock::BedrockWorld;
 use bedrock::atlas;
 use bedrock::attach;
 use bedrock::biomes;
@@ -18,7 +19,7 @@ use bedrock::tints;
 use blocks::{Context, Registry};
 use map::BiomeSource;
 use project::{
-    Axis, Cells, Device, Folders, GpuStats, JobState, Lens, LoadedScene, MapJob, MapShade,
+    Axis, Cells, Device, Edition, Folders, GpuStats, JobState, Lens, LoadedScene, MapJob, MapShade,
     OpenWorld, Outputs, Packs, RenderJob, RenderResult, SceneBox, SceneCamera, SceneFile,
     SceneImage, SceneMode, SceneRender, Sun, dimension_name, folder_name, scan_start,
 };
@@ -46,7 +47,7 @@ mod maptiles;
 
 const USAGE: &str = "\
 usage: lumlith worlds [--worlds-dir <dir>]
-       lumlith info <world> [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith info <world> [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -54,23 +55,26 @@ usage: lumlith worlds [--worlds-dir <dir>]
        lumlith attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--clouds-above] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--no-clean] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--water-depth <0 to 1>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--side <yaw>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--side <yaw>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--no-clean] [--top <y>] [--ceiling <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--clouds-above] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--no-clean] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--water-depth <0 to 1>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--side <yaw>] [--threads <n>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--side <yaw>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--no-clean] [--top <y>] [--ceiling <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith packs [--packs-dir <dir>] [--dump <texture>]
        lumlith biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
        lumlith gpu-info [--adapter <text>]
        lumlith gpu-test [--adapter <text>] [--size <W>x<H>] [--out <file>]
-  <world>  synthetic:demo, a world folder, or the name of a folder in a worlds folder
+  <world>  synthetic:demo, a Bedrock or Java world folder, or the name of a folder in a worlds folder
+           or in the Java game's saves folder
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
-  --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
+  --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder); Java worlds are read in place
+  --java-dir <dir>      the Java game's folder or one of its jars (default: .minecraft); a Java world is drawn with
+                        the newest installed release of 1.20 or newer
                         entities: counts block entities and armor stands by kind; with --box (max exclusive) or
                         --kind it also prints one line per value
   --kind <k>            entities: this kind only, by its stored id (such as Sign or Bed) or ArmorStand
@@ -238,6 +242,8 @@ struct Options {
     dim_name: &'static str,
     out: Option<PathBuf>,
     packs_dir: Option<PathBuf>,
+    /// `--java-dir`: the Java game's folder or a jar of it.
+    java_dir: Option<PathBuf>,
     /// `--biome` for `tints` and `render`.
     biome: Option<String>,
     /// `--dump` for `packs`: the texture to write as PNG.
@@ -419,6 +425,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--reference",
             "--bench",
             "--packs-dir",
+            "--java-dir",
             "--worlds-dir",
             "--snapshot-dir",
         ];
@@ -446,6 +453,22 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 if !matches!(command, Command::Worlds | Command::Packs | Command::Tints) =>
             {
                 opts.snapshot_dir = Some(PathBuf::from(iter.next()?));
+            }
+            "--java-dir"
+                if matches!(
+                    command,
+                    Command::Info
+                        | Command::Scene
+                        | Command::Render
+                        | Command::Columns
+                        | Command::Map
+                        | Command::MapCheck
+                        | Command::IsoScan
+                        | Command::IsoCheck
+                        | Command::Iso
+                ) =>
+            {
+                opts.java_dir = Some(PathBuf::from(iter.next()?));
             }
             "--center" if command == Command::Iso => {
                 let x = iter.next()?.parse().ok()?;
@@ -968,6 +991,7 @@ fn folders(opts: &Options) -> Folders {
         snapshot_dir: opts.snapshot_dir.clone(),
         packs_dir: opts.packs_dir.clone(),
         cache_dir: None,
+        java_dir: opts.java_dir.clone(),
     }
 }
 
@@ -976,6 +1000,7 @@ fn error_text(e: project::Error) -> String {
     let option = match &e {
         project::Error::NoWorldsFolder => "--worlds-dir",
         project::Error::NoPacksFolder => "--packs-dir",
+        project::Error::NoJavaGame => "--java-dir",
         project::Error::NoSnapshotFolder => "--snapshot-dir",
         project::Error::NotAWorld(_)
         | project::Error::ImageTooLarge { .. }
@@ -1006,6 +1031,14 @@ fn worlds(opts: &Options) -> Result<String, String> {
     Ok(out)
 }
 
+/// The Bedrock world that the command `what` looks into.
+fn bedrock_world<'a>(opened: &'a OpenWorld, what: &str) -> Result<&'a BedrockWorld, String> {
+    opened.bedrock().ok_or_else(|| match opened.edition() {
+        Some(Edition::Java) => ONLY_BEDROCK.to_string(),
+        _ => format!("{what} needs a Bedrock world"),
+    })
+}
+
 /// "1 chunk" or "N chunks".
 fn count_text(n: usize) -> String {
     if n == 1 {
@@ -1030,6 +1063,15 @@ fn info(spec: &str, opts: &Options) -> Result<String, String> {
                 "in place"
             }
         ));
+    }
+    if let Some(j) = opened.java() {
+        out.push_str(&format!("name   {}\n", j.name().unwrap_or("(none)")));
+        out.push_str(&format!(
+            "version  Java {} (data version {})\n",
+            j.version_name().unwrap_or("(unnamed)"),
+            j.data_version()
+        ));
+        out.push_str("source  in place\n");
     }
     let mut total = 0;
     for dim in world.dimensions() {
@@ -1065,9 +1107,7 @@ fn info(spec: &str, opts: &Options) -> Result<String, String> {
 fn census_command(spec: &str, opts: &Options) -> Result<String, String> {
     let start = Instant::now();
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
-    let Some(world) = opened.bedrock() else {
-        return Err("census needs a Bedrock world".to_string());
-    };
+    let world = bedrock_world(&opened, "census")?;
     let open_time = start.elapsed().as_secs_f64();
     let dims = match opts.dim {
         Some(dim) => vec![dim],
@@ -1140,9 +1180,7 @@ fn census_command(spec: &str, opts: &Options) -> Result<String, String> {
 /// Builds the text printed by `lumlith biomes` and writes the id table.
 fn biomes_command(spec: &str, opts: &Options) -> Result<String, String> {
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
-    let Some(world) = opened.bedrock() else {
-        return Err("biomes needs a Bedrock world".to_string());
-    };
+    let world = bedrock_world(&opened, "biomes")?;
     let dims = match opts.dim {
         Some(dim) => vec![dim],
         None => world.dimensions(),
@@ -1244,9 +1282,7 @@ fn tints_command(opts: &Options) -> Result<String, String> {
 /// Builds the text printed by `lumlith blocks` and writes the texture table.
 fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
-    let Some(world) = opened.bedrock() else {
-        return Err("blocks needs a Bedrock world".to_string());
-    };
+    let world = bedrock_world(&opened, "blocks")?;
     let packs = folders(opts).open_packs().map_err(error_text)?;
     let stack = packs.bedrock().ok_or(ONLY_BEDROCK)?;
     let dims = match opts.dim {
@@ -1473,9 +1509,7 @@ fn models_text(rows: &[models::StateRow], s: &models::Summary) -> String {
 /// Builds the text printed by `lumlith models` and writes the model sheet and its index table.
 fn models_command(spec: &str, opts: &Options) -> Result<String, String> {
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
-    let Some(world) = opened.bedrock() else {
-        return Err("models needs a Bedrock world".to_string());
-    };
+    let world = bedrock_world(&opened, "models")?;
     let packs = folders(opts).open_packs().map_err(error_text)?;
     let stack = packs.bedrock().ok_or(ONLY_BEDROCK)?;
     let dims = match opts.dim {
@@ -1507,9 +1541,7 @@ table  {table_name}
 /// Builds the text printed by `lumlith attach`.
 fn attach_command(spec: &str, opts: &Options) -> Result<String, String> {
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
-    let Some(world) = opened.bedrock() else {
-        return Err("attach needs a Bedrock world".to_string());
-    };
+    let world = bedrock_world(&opened, "attach")?;
     let name = opts.name.as_deref().unwrap_or_default();
     let dim = opts.dim.unwrap_or(Dimension::Overworld);
     let result = attach::attach(world, dim, name).map_err(|e| e.to_string())?;
@@ -1524,9 +1556,7 @@ fn attach_command(spec: &str, opts: &Options) -> Result<String, String> {
 /// Builds the text printed by `lumlith neighbours`.
 fn neighbours_command(spec: &str, opts: &Options) -> Result<String, String> {
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
-    let Some(world) = opened.bedrock() else {
-        return Err("neighbours needs a Bedrock world".to_string());
-    };
+    let world = bedrock_world(&opened, "neighbours")?;
     let dim = opts.dim.unwrap_or(Dimension::Overworld);
     let result = neighbours::run(world, dim).map_err(|e| e.to_string())?;
     Ok(neighbours::table_text(&result))
@@ -1709,16 +1739,7 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
         }
     }
     let bbox = view.render_box().map_err(error_text)?;
-    let packs = folders(opts).open_packs().map_err(error_text)?;
-    let biome = view.biome.as_deref().unwrap_or("plains");
-    let biome_tints = packs.load_tints().map_err(error_text)?;
-    let tint_colours = biome_tints.colours(biome).map_err(|e| {
-        if from_file {
-            format!("the scene file's biome: {e}")
-        } else {
-            e
-        }
-    })?;
+    // The world says which edition's files draw it.
     let opened = folders(opts).open_world(&view.world).map_err(|e| {
         let of_file = from_file && matches!(e, project::Error::NotAWorld(_));
         let text = error_text(e);
@@ -1726,6 +1747,16 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
             format!("the scene file's world: {text}")
         } else {
             text
+        }
+    })?;
+    let packs = folders(opts).packs_for(&opened).map_err(error_text)?;
+    let biome = view.biome.as_deref().unwrap_or("plains");
+    let biome_tints = packs.load_tints().map_err(error_text)?;
+    let tint_colours = biome_tints.colours(biome).map_err(|e| {
+        if from_file {
+            format!("the scene file's biome: {e}")
+        } else {
+            e
         }
     })?;
     if let Some(file) = &opts.save_scene {
@@ -1858,10 +1889,10 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
     let rays = opts.samples.unwrap_or(gpu::QUICK_RAYS);
     check_rays("--samples", rays)?;
     let bbox = view.render_box().map_err(error_text)?;
-    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let opened = folders(opts).open_world(&view.world).map_err(error_text)?;
+    let packs = folders(opts).packs_for(&opened).map_err(error_text)?;
     let biome_tints = packs.load_tints().map_err(error_text)?;
     let tints = biome_tints.colours(view.biome.as_deref().unwrap_or("plains"))?;
-    let opened = folders(opts).open_world(&view.world).map_err(error_text)?;
     let loaded = LoadedScene::load(
         &opened,
         &packs,
@@ -2097,11 +2128,11 @@ fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
 fn icons_command(spec: &str, opts: &Options) -> Result<String, String> {
     let (dim, min, max) = opts.bbox.ok_or("icons needs --box")?;
     let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
-    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let packs = folders(opts).packs_for(&opened).map_err(error_text)?;
     let stack = packs.bedrock().ok_or(ONLY_BEDROCK)?;
     let biome = opts.biome.as_deref().unwrap_or("plains");
     let tint_colours = packs.load_tints().map_err(error_text)?.colours(biome)?;
-    let opened = folders(opts).open_world(spec).map_err(error_text)?;
     let source = opened.source();
     let mut registry = Registry::new();
     let mut cells = BedrockCells::new(stack, &mut registry);
@@ -2216,9 +2247,9 @@ checksum  {checksum:016x}
 
 /// Builds the text printed by `lumlith columns`.
 fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
-    let packs = folders(opts).open_packs().map_err(error_text)?;
-    let tint_colours = packs.load_tints().map_err(error_text)?.colours("plains")?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let packs = folders(opts).packs_for(&opened).map_err(error_text)?;
+    let tint_colours = packs.load_tints().map_err(error_text)?.colours("plains")?;
     let source = opened.source();
     if opts.threads == Some(0) {
         return Err("--threads must be at least 1".to_string());
@@ -2256,11 +2287,11 @@ fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
 
 /// Builds the text printed by `lumlith map`.
 fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
-    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let packs = folders(opts).packs_for(&opened).map_err(error_text)?;
     let biome_tints = packs.load_tints().map_err(error_text)?;
     // Without --biome each column takes its tint from the world's own biomes.
     let tint_colours = biome_tints.colours(opts.biome.as_deref().unwrap_or("plains"))?;
-    let opened = folders(opts).open_world(spec).map_err(error_text)?;
     if opts.threads == Some(0) {
         return Err("--threads must be at least 1".to_string());
     }
@@ -2364,11 +2395,11 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
 
 /// Builds the text printed by `lumlith map-check`.
 fn map_check_command(spec: &str, opts: &Options) -> Result<String, String> {
-    let packs = folders(opts).open_packs().map_err(error_text)?;
+    let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let packs = folders(opts).packs_for(&opened).map_err(error_text)?;
     let biome_tints = packs.load_tints().map_err(error_text)?;
     // Without --biome each column takes its tint from the world's own biomes.
     let tint_colours = biome_tints.colours(opts.biome.as_deref().unwrap_or("plains"))?;
-    let opened = folders(opts).open_world(spec).map_err(error_text)?;
     let view = opened.view_source(&packs);
     let source: &dyn WorldSource = &*view;
     if opts.threads == Some(0) {
@@ -2428,8 +2459,8 @@ fn iso_scan_command(spec: &str, opts: &Options) -> Result<String, String> {
         return Err("--threads must be at least 1".to_string());
     }
     let margin = iso_margin(opts)?;
-    let packs = folders(opts).open_packs().map_err(error_text)?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let packs = folders(opts).packs_for(&opened).map_err(error_text)?;
     let biomes = opened.biomes();
     let view = opened.view_source(&packs);
     let side = opts.side.map(iso_side).transpose()?;
@@ -2481,9 +2512,9 @@ fn iso_check_command(spec: &str, opts: &Options) -> Result<String, String> {
             _ => return Err("--from-cache and --cache-dir go together".to_string()),
         },
     };
-    let packs = folders(opts).open_packs().map_err(error_text)?;
-    let biome_tints = packs.load_tints().map_err(error_text)?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let packs = folders(opts).packs_for(&opened).map_err(error_text)?;
+    let biome_tints = packs.load_tints().map_err(error_text)?;
     if opts.gpu_regions {
         isoregions::run(&opened, &packs, &biome_tints, &request)
     } else {
@@ -2555,9 +2586,9 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
         out: opts.out.clone().ok_or("iso needs --out")?,
         threads: opts.threads,
     };
-    let packs = folders(opts).open_packs().map_err(error_text)?;
-    let biome_tints = packs.load_tints().map_err(error_text)?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let packs = folders(opts).packs_for(&opened).map_err(error_text)?;
+    let biome_tints = packs.load_tints().map_err(error_text)?;
     if opts.tiles {
         let tiled = isotiles::Tiled {
             top: opts.top,
@@ -2586,8 +2617,8 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
 fn scene_command(spec: &str, opts: &Options) -> Result<String, String> {
     let (dim, min, max) = opts.bbox.ok_or("scene needs --box")?;
     let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
-    let packs = folders(opts).open_packs().map_err(error_text)?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
+    let packs = folders(opts).packs_for(&opened).map_err(error_text)?;
     let source = opened.source();
 
     let mut registry = Registry::new();
@@ -2647,7 +2678,7 @@ checksum {:016x}
         ms(stats.build_time),
         scene.checksum(),
     );
-    out.push_str(&emitter_table(&scene, cells.registry()));
+    out.push_str(&emitter_table(&scene, cells.registry(), packs.edition()));
     for &p in &opts.probes {
         out.push_str(&probe_text(source, &scene, &mut cells, p)?);
     }
@@ -2728,7 +2759,7 @@ words_checksum  {:016x}
 
 /// The emitters of a scene: the number of cells whose model gives light, then per light level
 /// (highest first) and per block name the cells, sorted by level and name.
-fn emitter_table(scene: &Scene, registry: &Registry) -> String {
+fn emitter_table(scene: &Scene, registry: &Registry, edition: Edition) -> String {
     let counts = scene.cell_counts();
     let mut rows: std::collections::BTreeMap<(std::cmp::Reverse<u8>, String), u64> =
         std::collections::BTreeMap::new();
@@ -2744,7 +2775,10 @@ fn emitter_table(scene: &Scene, registry: &Registry) -> String {
         }
         total += counts[i + 1];
         for state in registry.states(id) {
-            let level = bedrock::light::light_level(state);
+            let level = match edition {
+                Edition::Bedrock => bedrock::light::light_level(state),
+                Edition::Java => java::light::level(state),
+            };
             if level > 0 {
                 let name = state.name.strip_prefix("minecraft:").unwrap_or(&state.name);
                 *rows

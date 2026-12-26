@@ -14,6 +14,7 @@ bedrock = { path = "../bedrock" }
 blocks = { path = "../blocks" }
 gpu = { path = "../gpu" }
 iso = { path = "../iso" }
+java = { path = "../java" }
 map = { path = "../map" }
 project = { path = "../project" }
 rayon = "1.12.0"

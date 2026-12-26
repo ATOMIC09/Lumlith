@@ -87,7 +87,7 @@ fn region(job: &Job<'_>, cache: Option<&IsoCache>, pos: RegionPos) -> Result<Got
     let directions = job.side.map_or(DIRECTIONS.to_vec(), |d| vec![d]);
     let (region, times) = iso::scan_region_while(
         job.source,
-        job.packs.rules(),
+        &*job.packs.rules(),
         &mut look,
         job.biomes,
         params,
