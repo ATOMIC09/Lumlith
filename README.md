@@ -26,10 +26,12 @@ It opens worlds of both Bedrock Edition and Java Edition.
 
 **Worlds**
 
-- Bedrock Edition and Java Edition (1.13 and newer) in one list
+- Bedrock Edition and Java Edition in one list, with a tab for each
+- Java worlds from version 1.13 to the newest, each with its version
 - Reads worlds directly, without converting them
 - Overworld, Nether and End
-- Version, size, chunks, blocks and biomes of a world, and which of its blocks the installed game does not have
+- World information: version, size, chunks, blocks and biomes
+- A list of the blocks that the installed game does not have
 
 **Views**
 
@@ -41,7 +43,7 @@ It opens worlds of both Bedrock Edition and Java Edition.
 **Images**
 
 - Path tracing on the GPU, with a noise filter
-- Sun and moon, clouds with shadows, and fog
+- Sun and moon, clouds with shadows at any height, and fog
 - The light and sky of the Nether and the End
 - Scenes can be saved and opened again
 - The whole map, or the part in view, saved as one picture
@@ -80,6 +82,8 @@ Textures and models are loaded from the installed game: Bedrock Edition's for Be
 
 **Save** at the top keeps the box, the camera and everything else under **Scene** in a file, whose name then stands beside the world. A click on that name leads to **Save as** and **Open scene**.
 
+A click on the world's name at the top shows the information about it. **Copy** takes it as text for a problem report, without your name or the world's name.
+
 At each start Lumlith asks GitHub for the newest version number. It sends only its own version. This can be turned off under **Lumlith** at the top left.
 
 | Keys | |
@@ -90,12 +94,19 @@ At each start Lumlith asks GitHub for the newest version number. It sends only i
 | `P` | Screenshot |
 | `Home` | Back to the start |
 
+### Java worlds
+
+- **Game:** Lumlith takes the textures and models from the newest Java Edition that is installed, 1.14 or newer. If the game is in another place, choose its folder under **Lumlith** at the top left.
+- **World:** it can be older or newer than the installed game, but not older than 1.13. To open an older one, open it in a newer Minecraft first, which converts it.
+- **Pink blocks:** the installed game does not have them. The top bar says how many kinds there are, and a click lists them. If the world is newer than the game, start the newest Minecraft once in the launcher, then open the world again. Blocks from mods stay pink.
+
 ### Command line
 
 Download `lumlith-cli` from the [latest release](../../releases/latest) and rename it to `lumlith.exe`. Then open a terminal in its folder:
 
 ```
 .\lumlith worlds
+.\lumlith info <world> --count
 .\lumlith map <world> --blocks-per-pixel 1 --out map.png
 .\lumlith render --scene scene.json --gpu --out render.png
 ```
