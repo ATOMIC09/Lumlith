@@ -9,7 +9,7 @@ use eframe::egui::{
     Color32, FontFamily, FontId, Galley, Mesh, Painter, Pos2, Rect, Shape, TextFormat, TextureId,
     pos2, vec2,
 };
-use project::{Edition, JavaVersion, WorldEntry};
+use project::{Edition, WorldEntry};
 
 use crate::dates::local_date_text;
 use crate::fonts::SEMIBOLD;
@@ -142,13 +142,12 @@ fn line(
 }
 
 /// The line under a world's name: its edition and, for Java, the version that saved it; then
-/// what is wrong with that version, what the game does with the world or when it was last
-/// changed. `game` is the installed Java Edition.
+/// that the version is too old, what the game does with the world or when it was last
+/// changed.
 pub(super) fn under_line(
     world: &WorldEntry,
     opening: bool,
     in_game: bool,
-    game: Option<&JavaVersion>,
     now: SystemTime,
 ) -> (String, Color32) {
     if opening {
@@ -165,12 +164,6 @@ pub(super) fn under_line(
     }
     if in_game {
         return (format!("{edition} · Open in Minecraft"), theme::ACCENT);
-    }
-    if let (Some(saved), Some(game)) = (saved, game)
-        && i64::from(saved.data_version) > i64::from(game.data_version)
-    {
-        let says = format!("{edition} · Newer than your game ({})", game.id);
-        return (says, theme::ACCENT);
     }
     let text = match world.changed {
         Some(changed) => format!("{edition} · {}", local_date_text(changed, now)),
@@ -267,14 +260,8 @@ mod tests {
             edition: Edition::Java,
             saved_by: None,
         };
-        let game = JavaVersion {
-            id: "1.20.4".to_string(),
-            data_version: 3700,
-            stable: true,
-            jar: PathBuf::from("1.20.4.jar"),
-        };
         let says = |world: &WorldEntry, opening, in_game| {
-            let (text, colour) = under_line(world, opening, in_game, Some(&game), now);
+            let (text, colour) = under_line(world, opening, in_game, now);
             (text, colour == theme::ACCENT)
         };
         let plain = |text: &str| (text.to_string(), false);
@@ -295,13 +282,10 @@ mod tests {
         assert_eq!(says(&world, false, true), open);
 
         world.saved_by = saved(4790, "26.4.1");
-        let newer = "Java 26.4.1 · Newer than your game (1.20.4)".to_string();
-        assert_eq!(says(&world, false, false), (newer, true));
+        // A newer version than the game's is not said here.
+        assert_eq!(says(&world, false, false), plain("Java 26.4.1 · Today"));
         let open = ("Java 26.4.1 · Open in Minecraft".to_string(), true);
         assert_eq!(says(&world, false, true), open);
-        // Without a game nothing is newer.
-        let (text, _) = under_line(&world, false, false, None, now);
-        assert_eq!(text, "Java 26.4.1 · Today");
 
         // Too old also goes before open in Minecraft.
         world.saved_by = saved(1343, "1.12.2");

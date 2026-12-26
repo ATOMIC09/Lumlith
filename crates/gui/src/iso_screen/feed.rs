@@ -27,6 +27,7 @@ impl IsoScreen {
                     share,
                     last,
                 } => self.swung(render, id, (image, half), share, last),
+                Message::Missing(found) => self.missing.extend(found),
                 Message::Direct { id, why } => self.swing_refused(id, why),
                 Message::Failed(e) => self.error = Some(e),
             }

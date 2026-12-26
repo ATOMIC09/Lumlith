@@ -397,6 +397,11 @@ impl MapTiles<'_> {
         self.runs_of.extend_from_slice(tiles);
     }
 
+    /// The blocks without files that a painted region shows, with the columns that show each.
+    pub fn missing_blocks(&self, region: RegionPos) -> &[(String, u64)] {
+        self.store.missing_blocks(region)
+    }
+
     /// The bytes of the runs held.
     pub fn runs_bytes(&self) -> usize {
         self.store.runs_bytes()

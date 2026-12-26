@@ -94,6 +94,16 @@ pub(crate) fn job_error(e: project::Error) -> String {
     }
 }
 
+/// The line of the blocks without files: how many kinds, and which, the most common first.
+pub(crate) fn missing_line(missing: &[(String, u64)]) -> String {
+    let mut line = format!("missing_blocks  {}", missing.len());
+    for (i, (name, _)) in missing.iter().enumerate() {
+        let gap = if i == 0 { "  " } else { " " };
+        line = line + gap + name;
+    }
+    line
+}
+
 /// Refuses a scale or an area that cannot be drawn, naming the option.
 pub(crate) fn check_options(job: &MapJob) -> Result<(), String> {
     if ![1, 2, 4, 8, 16, 32, 64, 128, 256].contains(&job.pixels_per_block) {
@@ -216,6 +226,7 @@ pub fn run(
     writeln!(text, "empty_columns  {}", result.empty_columns).unwrap();
     writeln!(text, "fallback_columns  {}", result.fallback_columns).unwrap();
     writeln!(text, "tilted_columns  {}", result.tilted_columns).unwrap();
+    writeln!(text, "{}", missing_line(&result.missing_blocks)).unwrap();
     writeln!(
         text,
         "draw_s_per_million_columns  {:.3}",

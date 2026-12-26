@@ -85,6 +85,14 @@ impl Packs {
         }
     }
 
+    /// The version of the Java game these files are, if they are Java's.
+    pub fn java_version(&self) -> Option<&crate::JavaVersion> {
+        match &self.files {
+            Files::Bedrock(_) => None,
+            Files::Java(java) => Some(java.game.version()),
+        }
+    }
+
     /// The resource packs folder; for Java the game's jar.
     pub fn dir(&self) -> &Path {
         &self.dir

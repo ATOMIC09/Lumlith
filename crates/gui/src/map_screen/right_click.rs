@@ -11,6 +11,9 @@ use crate::areas::{Areas, message};
 use crate::column;
 use crate::map_worker::{MapOf, Want};
 use crate::menu::{Action, Entry, coordinates};
+use world::BlockState;
+
+use crate::missing::{Game, is_newer};
 use crate::opened::Tab;
 use crate::render_box::{BlockRect, RenderBox};
 use crate::scene_ask::NewBox;
@@ -126,19 +129,46 @@ impl MapScreen {
         self.help.filter(raw, typing);
         if self.help.is_open() {
             self.menu.close();
+            self.missing.close();
+        }
+        self.missing.filter(raw);
+        if self.missing.is_open() {
+            self.menu.close();
         }
     }
 
-    /// Closes the menu without acting, and the panel under "?".
+    /// Closes the menu without acting, and the panels of the top bar.
     pub fn close_menu(&mut self) {
         self.menu.close();
         self.help.close();
+        self.missing.close();
     }
 
     /// Draws the menu or the panel under "?" over the screen.
     pub fn paint_menu(&mut self, ctx: &egui::Context, drawn: &mut Vec<String>) {
         self.menu.paint(ctx, drawn);
         self.help.paint(ctx, self.tab, drawn);
+        self.paint_missing(ctx, drawn);
+    }
+
+    /// Draws the panel of the missing blocks, with the names and the version of this world's game.
+    fn paint_missing(&mut self, ctx: &egui::Context, drawn: &mut Vec<String>) {
+        let Some(Ok(packs)) = self.packs.get() else {
+            return;
+        };
+        let java = self.world.open.java();
+        let older = java
+            .zip(packs.packs.java_version())
+            .and_then(|(world, game)| {
+                is_newer(world.data_version(), game.data_version).then(|| game.id.clone())
+            });
+        let game = Game {
+            edition: packs.packs.edition(),
+            older,
+            snapshot: java.is_some_and(|w| w.saved_by_snapshot()),
+        };
+        let name = |id: &str| packs.packs.block_name(&BlockState::new(id, vec![]));
+        self.missing.paint(ctx, &game, name, drawn);
     }
 
     /// The address to open that the panel under "?" asked for since the last call.

@@ -1,5 +1,6 @@
 //! `lumlith map --gpu --tiles`: draws a map through the tiles of a view and reports it.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -11,7 +12,7 @@ use project::{
 };
 use trace::Image;
 
-use crate::flatmap::{check_options, fnv, job_error};
+use crate::flatmap::{check_options, fnv, job_error, missing_line};
 
 /// The painting time of one step.
 const PAINT_FOR: Duration = Duration::from_millis(50);
@@ -26,6 +27,8 @@ struct Drawn {
     first_tile: Duration,
     all_tiles: Duration,
     stats: TileStats,
+    /// The blocks without files of the painted regions, the most common first.
+    missing: Vec<(String, u64)>,
 }
 
 /// Copies the part of the tile `key` that lies in `area` into the image, leaving the pixels the
@@ -74,6 +77,8 @@ fn draw(
         _ => Vec::new(),
     };
     let mut without_regions = 0;
+    // Per region, so that one painted again counts once.
+    let mut missing = BTreeMap::new();
     let mut longest_step = Duration::ZERO;
     let mut first_paint = None;
     let mut first_tile = None;
@@ -84,6 +89,9 @@ fn draw(
             let step = Instant::now();
             let done = tiles.step(group, PAINT_FOR)?;
             longest_step = longest_step.max(step.elapsed());
+            for &region in &done.painted {
+                missing.insert(region, tiles.missing_blocks(region).to_vec());
+            }
             if first_paint.is_none() && !done.painted.is_empty() {
                 first_paint = Some(all_tiles + started.elapsed());
             }
@@ -121,6 +129,7 @@ fn draw(
         first_tile: first_tile.unwrap_or(all_tiles),
         all_tiles,
         stats: tiles.stats(),
+        missing: map::most_common_first(missing.into_values().flatten()),
     })
 }
 
@@ -214,6 +223,7 @@ pub fn run(
         ms(drawn.all_tiles) / keys.len().max(1) as f64
     )
     .unwrap();
+    writeln!(text, "{}", missing_line(&drawn.missing)).unwrap();
     writeln!(text, "image  {}x{}", image.width, image.height).unwrap();
     writeln!(text, "image_checksum  {image_sum:016x}").unwrap();
     writeln!(text, "gpu_adapter  {}", device.adapter.get_info().name).unwrap();

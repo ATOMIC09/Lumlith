@@ -16,6 +16,8 @@ pub(crate) struct Level {
     pub name: Option<String>,
     pub data_version: i32,
     pub version_name: Option<String>,
+    /// A snapshot of the game saved the world.
+    pub snapshot: bool,
     pub spawn: Option<[i32; 2]>,
 }
 
@@ -76,6 +78,11 @@ impl Level {
                 .and_then(|v| v.get("Name"))
                 .and_then(Tag::as_str)
                 .map(str::to_owned),
+            snapshot: data
+                .get("Version")
+                .and_then(|v| v.get("Snapshot"))
+                .and_then(Tag::as_int)
+                == Some(1),
             spawn: spawn_of(data),
         })
     }

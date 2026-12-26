@@ -74,6 +74,8 @@ pub enum Message {
         /// What to tell.
         error: String,
     },
+    /// The blocks without files in a box just loaded, with their cells.
+    Missing(Vec<(String, u64)>),
     /// The answer to a pick.
     Picked {
         /// The job of the box.
@@ -289,6 +291,8 @@ impl Drop for Wake {
 #[derive(Default)]
 struct Drawer {
     preview: Option<Preview>,
+    /// The blocks without files of a box loaded and not yet told.
+    found: Option<Vec<(String, u64)>>,
     /// The job and image size whose texture the window has.
     sent: Option<(Arc<JobState>, [u32; 2])>,
     /// The image was last drawn from samples, not from the quick light.
@@ -354,6 +358,8 @@ impl Drawer {
                 &order.job,
             )
             .map_err(|e| e.to_string())?;
+            let found = self.preview.as_ref().map(|p| p.missing_blocks().to_vec());
+            self.found = found.filter(|f| !f.is_empty());
         }
         let Some(preview) = &mut self.preview else {
             return Ok(false);
@@ -648,6 +654,11 @@ fn work(
             }
             drawer.draw(order, new)
         })();
+        if let Some(found) = drawer.found.take()
+            && send.send(Message::Missing(found)).is_err()
+        {
+            return;
+        }
         // A new request starts the rest anew.
         later = drawer
             .rest_work(order)

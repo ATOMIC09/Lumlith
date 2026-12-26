@@ -13,6 +13,7 @@ use crate::REGION_BLOCKS;
 use crate::biome_map::BiomeCanvas;
 use crate::cache::RegionCache;
 use crate::draw::{Canvas, Empty, Top, column_is_empty, flag_columns, palette_looks};
+use crate::missing::{missing_blocks, most_common_first};
 use crate::scan::{MapModels, RegionColumns, ScanStart, ScanStats, regions_of, scan_region};
 use crate::shade::{HALO, HeightGrid, ShadeOptions, region_heights};
 use crate::table::{ClassTable, Look};
@@ -121,6 +122,9 @@ pub struct FlatMap {
     pub fallback_columns: u64,
     /// Columns of the area with a tilted layer.
     pub tilted_columns: u64,
+    /// The identifiers of the blocks without files, each with the columns of the area that show
+    /// it, the most first.
+    pub missing_blocks: Vec<(String, u64)>,
     /// Time of the scans.
     pub scan: Duration,
     /// Time of cache reads.
@@ -333,6 +337,7 @@ fn blank_map(regions: usize, (width, height): (usize, usize)) -> FlatMap {
         columns: 0,
         fallback_columns: 0,
         tilted_columns: 0,
+        missing_blocks: Vec::new(),
         scan: Duration::ZERO,
         load: Duration::ZERO,
         reads: 0,
@@ -497,6 +502,7 @@ fn load_regions(
     let mut out = blank_map(regions.len(), image_size(request));
     // Columns of the area that have layers; the rest of the area is empty.
     let mut filled_columns = 0u64;
+    let mut lacking: Vec<(String, u64)> = Vec::new();
     // Heights of every region that touches the area and its halo, for slopes and shadows.
     let mut heights: BTreeMap<RegionPos, Vec<f32>> = BTreeMap::new();
     // The biome ids of every region that touches the area and its halo, for the tints.
@@ -661,6 +667,7 @@ fn load_regions(
             filled_columns += filled_in_area(&columns, request.area);
             let (f, t) = flag_columns(&columns, &looks, request.area);
             out.fallback_columns += f;
+            lacking.extend(missing_blocks(&columns, &looks, models, Some(request.area)));
             out.tilted_columns += t;
             out.columns_checksum = fnv(out.columns_checksum, &columns.checksum().to_le_bytes());
             steps.step();
@@ -668,5 +675,6 @@ fn load_regions(
     }
     let [a, b, c, d] = request.area;
     out.empty_columns = (c - a) as u64 * (d - b) as u64 - filled_columns;
+    out.missing_blocks = most_common_first(lacking);
     Ok(Some(out))
 }

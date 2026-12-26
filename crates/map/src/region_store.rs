@@ -13,6 +13,7 @@ use crate::cache::RegionCache;
 use crate::cuts::{Cut, CutRuns, CutStore};
 use crate::draw::palette_looks;
 use crate::flat::{BATCH, LoadedRegion, read_cached};
+use crate::missing::missing_blocks;
 use crate::scan::{MapModels, RegionColumns, ScanStart, ScanStats, regions_of, scan_region};
 use crate::shade::{HeightGrid, region_heights};
 use crate::table::{ClassTable, Look};
@@ -81,6 +82,9 @@ pub struct RegionStore<'a> {
     classes: ClassTable,
     existing: BTreeSet<RegionPos>,
     held: BTreeMap<RegionPos, Held>,
+    /// The blocks without files of the regions resolved, with their columns; kept after a
+    /// region is dropped, as it may still be painted from the card.
+    missing: BTreeMap<RegionPos, Vec<(String, u64)>>,
     /// With shading: the heights of the held regions.
     heights: BTreeMap<RegionPos, Vec<f32>>,
     /// With tints: the biome ids of the held regions.
@@ -127,6 +131,7 @@ impl<'a> RegionStore<'a> {
             classes: ClassTable::with_split(tinted),
             existing,
             held: BTreeMap::new(),
+            missing: BTreeMap::new(),
             heights: BTreeMap::new(),
             biome_ids: BTreeMap::new(),
             round: 0,
@@ -429,6 +434,11 @@ impl<'a> RegionStore<'a> {
             .collect();
         self.stats.cutting += started.elapsed();
         Ok(joined)
+    }
+
+    /// The blocks without files that `region` shows, with the columns that show each.
+    pub fn missing_blocks(&self, region: RegionPos) -> &[(String, u64)] {
+        self.missing.get(&region).map_or(&[], Vec::as_slice)
     }
 
     /// The models the store draws with.
@@ -734,13 +744,18 @@ impl<'a> RegionStore<'a> {
             return Ok(());
         }
         let started = Instant::now();
-        held.looks = Some(palette_looks(
+        let looks = palette_looks(
             &mut self.classes,
             &mut *self.models,
             &held.columns.palette,
             &mut ScanStats::default(),
-        )?);
+        )?;
         self.stats.resolve += started.elapsed();
+        let found = missing_blocks(&held.columns, &looks, &mut *self.models, None);
+        if !found.is_empty() {
+            self.missing.insert(region, found);
+        }
+        held.looks = Some(looks);
         Ok(())
     }
 

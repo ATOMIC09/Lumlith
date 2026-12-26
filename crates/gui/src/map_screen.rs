@@ -22,6 +22,8 @@ use crate::light;
 use crate::map_layers::{Draw, draw_order, shape_texture};
 use crate::map_worker::{MapOf, MapWorker, Message, NO_PACKS, SharedPacks, Want};
 use crate::menu::Menu;
+use crate::missing::Tally;
+use crate::missing::panel::Missing;
 use crate::opened::{Tab, tabs};
 use crate::opening::World;
 use crate::preview_column::Aside;
@@ -77,9 +79,18 @@ pub struct Kept {
     settings: HashMap<Dimension, BoxSettings>,
     doc: SceneDoc,
     iso: IsoKept,
+    /// The blocks found missing, while the world stays open.
+    missing: Tally,
     /// The world as a scene file names it, and its name.
     named: String,
     name: String,
+}
+
+impl Kept {
+    /// Drops what was found missing.
+    pub fn forget_missing(&mut self) {
+        self.missing = Tally::default();
+    }
 }
 
 /// The map of the world on screen.
@@ -164,6 +175,8 @@ pub struct MapScreen {
     menu: Menu,
     /// The panel under "?".
     help: Help,
+    /// The label of the blocks without files, and its panel.
+    missing: Missing,
     /// The keys held that slide the map and the isometric view.
     slide: Slide,
     /// The text for the clipboard.
@@ -259,6 +272,7 @@ impl MapScreen {
             corner: [0.0; 2],
             menu: Menu::default(),
             help: Help::default(),
+            missing: Missing::default(),
             slide: Slide::default(),
             copy: None,
             pending: None,
@@ -274,6 +288,7 @@ impl MapScreen {
             screen.boxes = kept.boxes;
             screen.settings = kept.settings;
             screen.doc = kept.doc;
+            screen.missing.tally = kept.missing;
             screen.resume = Some((kept.level, kept.centre));
         }
         screen.load();
@@ -433,6 +448,7 @@ impl MapScreen {
             // There is no bar, so no "?".
             self.help.close();
             self.help.set_button(None);
+            self.missing.close();
             // The releases are not read here.
             self.slide.clear();
             ui.painter().rect_filled(area, 0.0, Color32::BLACK);
@@ -486,7 +502,8 @@ impl MapScreen {
                 renders,
                 world: &self.world.open,
             };
-            self.preview.stop_keys(self.help.is_open());
+            self.preview
+                .stop_keys(self.help.is_open() || self.missing.is_open());
             let changing = self.preview.ui(ui, &areas, bar, of, settings, aside, drawn);
             if let Some(camera) = self.preview.take_rendered() {
                 self.doc.render_started(camera);

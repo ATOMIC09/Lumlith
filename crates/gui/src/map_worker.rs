@@ -98,6 +98,8 @@ pub enum Message {
         tiles: Vec<(TileKey, Tile, bool)>,
         /// The heights of painted regions; none while the height is being changed.
         tops: Vec<(RegionPos, RegionHeights)>,
+        /// The blocks without files of painted regions, those that have any.
+        lacking: Vec<(RegionPos, Vec<(String, u64)>)>,
         /// The regions the wanted tiles still lack.
         missing: usize,
         /// Of them, those some tile shows nothing of yet.
@@ -492,6 +494,12 @@ fn work(
                                 untold.push(r);
                             }
                         }
+                        let lacking = step
+                            .painted
+                            .iter()
+                            .map(|&r| (r, tiles.missing_blocks(r).to_vec()))
+                            .filter(|(_, found)| !found.is_empty())
+                            .collect();
                         let mut tops = Vec::new();
                         if !dragging {
                             let now = untold.len().min(TOLD.max(step.painted.len()));
@@ -522,6 +530,7 @@ fn work(
                             of,
                             tiles: states,
                             tops,
+                            lacking,
                             missing: step.missing,
                             undrawn: step.undrawn,
                             runs_lacking: step.runs_lacking,

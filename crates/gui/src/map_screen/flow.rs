@@ -33,6 +33,7 @@ impl MapScreen {
                     of,
                     tiles,
                     tops,
+                    lacking,
                     missing,
                     undrawn,
                     runs_lacking,
@@ -67,6 +68,9 @@ impl MapScreen {
                             self.shelf.solid((at, key));
                         }
                     }
+                    for (region, found) in lacking {
+                        self.missing.tally.region(of.dim, region, &found);
+                    }
                     for (region, heights) in tops {
                         self.tops.put(of, region, heights);
                     }
@@ -100,6 +104,8 @@ impl MapScreen {
         self.take_pictures_saved();
         self.preview.take_over(render, freed);
         self.iso.take_over(render, freed);
+        self.missing.tally.cells(&self.preview.take_missing());
+        self.missing.tally.seen(&self.iso.take_missing());
     }
 
     /// Ends the screen; returns the workers, which go on for a moment, the textures to free and
@@ -137,6 +143,7 @@ impl MapScreen {
             boxes: self.boxes,
             settings: self.settings,
             doc: self.doc,
+            missing: self.missing.tally,
             named,
             name,
             iso: iso_kept,

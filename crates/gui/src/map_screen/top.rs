@@ -70,7 +70,7 @@ impl MapScreen {
 
     /// Whether the keys do not slide the view: a field or the menu has them.
     pub(super) fn keys_stopped(&self) -> bool {
-        self.editing() || self.menu.is_open() || self.help.is_open()
+        self.editing() || self.menu.is_open() || self.help.is_open() || self.missing.is_open()
     }
 
     /// Goes to a tab.
@@ -80,6 +80,7 @@ impl MapScreen {
         }
         self.menu.close();
         self.help.close();
+        self.missing.close();
         self.slide.clear();
         self.pending = None;
         // The map takes over the place of the view that is left.
@@ -151,7 +152,8 @@ impl MapScreen {
         let arrow = self.tab == Tab::Map;
         let right = box_view::ends_left(painter, bar, scene.is_none(), arrow, saving);
         let tabs = tabs_width(painter);
-        let wants = scene_bar::widths(painter, &self.name, scene.as_deref(), tabs);
+        let mut wants = scene_bar::widths(painter, &self.name, scene.as_deref(), tabs);
+        wants.label = self.missing.widths(painter);
         scene_bar::places(bar, right, &wants)
     }
 
@@ -204,6 +206,7 @@ impl MapScreen {
         let right = box_view::screenshot_button(ui, bar, ends, least, drawn);
         self.open_scene_wanted |= right.open_scene;
         self.help.set_button(right.help_at);
+        self.missing.set_help(right.help_at);
         if right.help {
             self.help.toggle();
             ctx.request_repaint();
@@ -239,6 +242,14 @@ impl MapScreen {
         });
         let pressed = scene_bar::draw(ui, bar, &self.name, shown, places, drawn);
         self.bar_drawn = true;
+        if self.missing.tally.count() > 0 {
+            let at = pos2(pressed.end + scene_bar::BEFORE_LABEL, bar.center().y);
+            if self.missing.label(ui, at, places.long, drawn) {
+                self.help.close();
+                self.menu.close();
+                ctx.request_repaint();
+            }
+        }
         if let Some(at) = pressed.menu {
             let entry = |label: &'static str, action| Entry {
                 label: label.into(),

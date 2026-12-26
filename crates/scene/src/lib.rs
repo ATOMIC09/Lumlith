@@ -5,12 +5,14 @@
 
 mod build;
 mod edit;
+mod missing;
 mod store;
 mod watch;
 
 pub use build::{
     BuildStats, Cell, CellModel, CellModels, CellRules, SceneError, build, build_watched,
 };
+pub use missing::missing_names;
 pub use watch::{Unwatched, Watch, drop_aside};
 
 use blocks::ModelId;

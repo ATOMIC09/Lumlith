@@ -174,6 +174,8 @@ pub enum Message {
         /// The regions the wanted tiles still lack.
         missing: usize,
     },
+    /// The blocks without files of the regions read so far, when there are more of them.
+    Missing(Vec<String>),
     /// A picture of the swing `id`, drawn into the same texture as the ones before it of its size.
     Swing {
         id: u64,
@@ -477,6 +479,8 @@ fn serve(
     let mut finished: Vec<(u64, TileKey)> = Vec::new();
     // The picture last sent of each unfinished tile, so that it stays the same one.
     let mut held: HashMap<TileKey, Arc<gpu::SharedImage>> = HashMap::new();
+    // How many blocks without files the window has been told of.
+    let mut told = 0;
     // The swing being drawn, and the tick it last drew after.
     let mut swing: Option<Running> = None;
     let mut ticked = 0;
@@ -623,6 +627,13 @@ fn serve(
             STEP
         };
         let step = tiles.step(&wanted, long)?;
+        if tiles.missing_blocks().len() > told {
+            told = tiles.missing_blocks().len();
+            let found = tiles.missing_blocks().iter().cloned().collect();
+            if send.send(Message::Missing(found)).is_err() {
+                return Ok(());
+            }
+        }
         let number = *sent + 1;
         let mut states = Vec::new();
         let mut waiting = false;

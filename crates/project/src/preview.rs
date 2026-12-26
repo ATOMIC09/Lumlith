@@ -31,6 +31,8 @@ pub struct Preview {
     pick: Option<gpu::PickPass>,
     /// Path traced pictures have their noise taken out.
     clean: bool,
+    /// The blocks without files in the box, with their cells.
+    missing: Vec<(String, u64)>,
 }
 
 /// The image of one size and what was last set for it.
@@ -112,6 +114,7 @@ impl Preview {
         let words = tracer.pack().map_err(Error::Other)?;
         drop(tracer);
         let fog = loaded.fog_grid().cloned();
+        let missing = loaded.stats().missing_blocks.clone();
         drop(loaded);
         if state.cancelled() {
             return Ok(None);
@@ -135,7 +138,13 @@ impl Preview {
             view,
             pick: None,
             clean: true,
+            missing,
         }))
+    }
+
+    /// The identifiers of the blocks without files in the box, each with its cells.
+    pub fn missing_blocks(&self) -> &[(String, u64)] {
+        &self.missing
     }
 
     /// True when `scene` has the loaded dimension, box, biome and aimed rays, so that only its

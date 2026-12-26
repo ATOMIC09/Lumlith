@@ -187,6 +187,11 @@ impl JavaWorld {
         self.level.data_version
     }
 
+    /// Whether a snapshot of the game saved the world.
+    pub fn saved_by_snapshot(&self) -> bool {
+        self.level.snapshot
+    }
+
     /// x and z of the spawn point, if it is in the overworld.
     pub fn spawn(&self) -> Option<[i32; 2]> {
         self.level.spawn

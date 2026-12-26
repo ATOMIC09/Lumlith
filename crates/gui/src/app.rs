@@ -450,6 +450,8 @@ impl App {
             self.back.tab = self.map.as_ref().map(MapScreen::tab);
             // Its workers have the old packs; a new one is made in `take_over`.
             self.close_map();
+            // Other files may have the blocks.
+            self.forget_missing();
         }
     }
 
@@ -463,10 +465,7 @@ impl App {
                     self.want_pictures(ctx);
                 }
                 Found::List(_) => {}
-                Found::Java(found, version) => {
-                    self.java_found = Some(found);
-                    self.wall.set_java_game(version);
-                }
+                Found::Java(found) => self.java_found = Some(found),
                 Found::InGame(states) => {
                     for (path, open) in states {
                         if let Some(item) = self.items.iter_mut().find(|i| i.world.path == path) {
@@ -591,10 +590,19 @@ impl App {
     fn go_back(&mut self) {
         self.screen.back();
         self.close_map();
+        self.forget_missing();
         // The note of a saved map stays until the world is left.
         self.saving.map.forget_note();
         self.changed.forget();
         self.scanner.check(&self.items);
+    }
+
+    /// What was found missing in the world just left is found anew.
+    fn forget_missing(&mut self) {
+        let left = self.left.as_ref().and_then(|left| self.kept.get_mut(left));
+        if let Some(kept) = left {
+            kept.forget_missing();
+        }
     }
 
     /// Ends the screen of the opened world, keeping how it was left.

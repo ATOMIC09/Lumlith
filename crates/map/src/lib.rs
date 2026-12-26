@@ -9,6 +9,7 @@ mod cuts;
 mod draw;
 mod flat;
 mod icon_cache;
+mod missing;
 mod region_store;
 mod scan;
 mod shade;
@@ -34,6 +35,7 @@ pub use flat::{
     load_flat_regions, load_flat_regions_watched,
 };
 pub use icon_cache::{Cached, Hasher, ICON_MAKER_VERSION, IconCache, IconKind, icon_key};
+pub use missing::{missing_blocks, most_common_first};
 pub use region_store::{RegionStore, Round, StoreStats};
 pub use scan::{
     BiomeGrid, BiomeSource, Layer, MapModels, NO_BIOME, PaletteEntry, RegionColumns, ScanStart,

@@ -9,6 +9,7 @@ use blocks::{Context, ModelId};
 use rayon::prelude::*;
 use world::{BlockState, WorldError, WorldSource};
 
+use crate::missing::missing_names;
 use crate::store::{INTERN_UNITS, READ_UNITS, Store, wanted_chunks};
 use crate::watch::{Progress, drop_aside, whole};
 use crate::{BRICK, BRICK_CELLS, RenderBox, Scene, UNIFORM_BIT, Unwatched, Watch};
@@ -126,6 +127,8 @@ pub struct BuildStats {
     pub scene_models: usize,
     /// Cells whose model is a fallback.
     pub fallback_cells: u64,
+    /// The identifiers of the blocks without files, each with its cells.
+    pub missing_blocks: Vec<(String, u64)>,
     /// Bytes of the top grid, the pool and the model table.
     pub bytes: usize,
     /// Time to read and intern the chunks.
@@ -262,6 +265,7 @@ impl Cells<'_> {
             keys: Vec::new(),
             non_air: 0,
             fallback: 0,
+            missing: Vec::new(),
         };
         let mut numbers = Numbers {
             keys: HashMap::default(),
@@ -390,6 +394,8 @@ struct Column {
     keys: Vec<u128>,
     non_air: u64,
     fallback: u64,
+    /// The cells of each identifier of the blocks without files; empty while none was met.
+    missing: Vec<u64>,
 }
 
 /// The progress units of one brick column in pass A, in pass C, in the assembly and when its
@@ -487,6 +493,9 @@ pub fn build_watched(
     let mut by_model: HashMap<ModelId, u16> = HashMap::new();
     let mut models: Vec<ModelId> = Vec::new();
     let mut fallback_of: Vec<bool> = vec![false];
+    // The identifiers of the blocks without files, and which of them each such key shows.
+    let mut names: Vec<String> = Vec::new();
+    let mut missing_of: HashMap<u128, Vec<usize>, KeyBuild> = HashMap::default();
     for &key in &keys {
         if progress.go().is_none() {
             drop_aside(store);
@@ -508,6 +517,17 @@ pub fn build_watched(
             }
         };
         key_ids.insert(key, id);
+        if model.fallback {
+            let layer0 = &store.states()[l0 as usize];
+            let found = missing_names(cells, layer0, store.state(l1));
+            let found = found.into_iter().map(|name| {
+                names.iter().position(|n| n == name).unwrap_or_else(|| {
+                    names.push(name.to_string());
+                    names.len() - 1
+                })
+            });
+            missing_of.insert(key, found.collect());
+        }
     }
 
     // Pass C: the scene ids of the bricks, in parallel over brick columns.
@@ -515,7 +535,7 @@ pub fn build_watched(
         .par_iter_mut()
         .map(|column| {
             progress.go()?;
-            number_column(column, &key_ids, &fallback_of);
+            number_column(column, &key_ids, &fallback_of, &missing_of, names.len());
             progress.add(BRICK_UNITS);
             Some(())
         })
@@ -565,6 +585,14 @@ pub fn build_watched(
         stats.non_air_cells += column.non_air;
         stats.fallback_cells += column.fallback;
     }
+    stats.missing_blocks = names
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let cells = built.iter().filter_map(|c| c.missing.get(i)).sum();
+            (name, cells)
+        })
+        .collect();
     // Freeing the columns of a large box takes a while, so it is done in steps.
     while !built.is_empty() {
         if progress.go().is_none() {
@@ -600,7 +628,26 @@ fn number_column(
     column: &mut Column,
     key_ids: &HashMap<u128, u16, KeyBuild>,
     fallback_of: &[bool],
+    missing_of: &HashMap<u128, Vec<usize>, KeyBuild>,
+    names: usize,
 ) {
+    // Cells are counted per key only in a column that has a block without files.
+    let own: Vec<Option<&Vec<usize>>> = if column.keys.iter().any(|k| missing_of.contains_key(k)) {
+        column.missing = vec![0; names];
+        std::iter::once(None)
+            .chain(column.keys.iter().map(|k| missing_of.get(k)))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let missing = &mut column.missing;
+    let mut see = |local: u16, cells: u64| {
+        if let Some(Some(found)) = own.get(usize::from(local)) {
+            for &name in found.iter() {
+                missing[name] += cells;
+            }
+        }
+    };
     let lut: Vec<u16> = std::iter::once(0)
         .chain(column.keys.iter().map(|k| key_ids[k]))
         .collect();
@@ -618,6 +665,7 @@ fn number_column(
             continue;
         }
         if *top & UNIFORM_BIT != 0 {
+            see((*top & !UNIFORM_BIT) as u16, BRICK_CELLS as u64);
             let id = lut[(*top & !UNIFORM_BIT) as usize];
             count(id, BRICK_CELLS as u64);
             *top = if id == 0 {
@@ -632,6 +680,7 @@ fn number_column(
         let mut uniform = true;
         let first = lut[usize::from(ids[0])];
         for id in ids.iter_mut() {
+            see(*id, 1);
             *id = lut[usize::from(*id)];
             count(*id, 1);
             uniform &= *id == first;

@@ -132,6 +132,8 @@ pub struct MapDrawing {
     pub fallback_columns: u64,
     /// Columns of the area with a tilted layer.
     pub tilted_columns: u64,
+    /// The identifiers of the blocks without files, the one shown by most columns first.
+    pub missing_blocks: Vec<(String, u64)>,
     /// The checksums of the regions' columns, folded in region order.
     pub columns_checksum: u64,
     /// With biome colours: the columns of the area per biome id, most first; empty otherwise.
@@ -477,6 +479,7 @@ fn drawing(
         columns: map.columns,
         empty_columns: map.empty_columns,
         fallback_columns: map.fallback_columns,
+        missing_blocks: map.missing_blocks,
         tilted_columns: map.tilted_columns,
         columns_checksum: map.columns_checksum,
         biome_columns: map.biome_columns,

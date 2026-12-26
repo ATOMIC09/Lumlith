@@ -167,6 +167,8 @@ fn build(s: &BlockState) -> (Family, Model) {
             },
         ),
         "minecraft:glass" => cube("clear", Material::plain(Opacity::Blend)),
+        // Its image is in no atlas, as for a block the game has no files for.
+        "minecraft:gone" => cube("nothing", Material::plain(Opacity::Opaque)),
         // A strand half a pixel wide along x, between the texel centres.
         "minecraft:strand" => {
             let corners = [
@@ -1679,4 +1681,37 @@ fn the_rules_are_told_the_position_of_the_cell() {
         let ctx = r.palette[layers[0].palette as usize].ctx;
         assert_eq!(ctx.layer0, place_code([x, y, z]), "({x}, {y}, {z})");
     }
+}
+
+#[test]
+fn missing_blocks_are_counted_by_columns_also_from_an_old_cache_file() {
+    let mut w = Blocks::default();
+    w.put(1, 5, 1, "gone");
+    w.put1(1, 5, 1, "water");
+    // The same column again, deeper: it is counted once.
+    w.put(1, 3, 1, "gone");
+    w.put(2, 5, 1, "gone");
+    w.put(3, 5, 1, "stone");
+    let dir = std::env::temp_dir().join(format!("lumlith-missing-test-{}", std::process::id()));
+    let start = crate::ScanStart::Top;
+    let region = world::RegionPos { x: 0, z: 0 };
+    for from_cache in [false, true] {
+        let cache = crate::RegionCache::new(&dir, b"one".to_vec(), start);
+        let mut models = TestModels::new();
+        let mut store = crate::RegionStore::new(
+            &w,
+            &mut models,
+            Some(cache),
+            Dimension::Overworld,
+            start,
+            false,
+            false,
+        )
+        .unwrap();
+        store.advance(&[region], true).unwrap();
+        assert_eq!(store.stats().read, u64::from(from_cache));
+        let expected = [("minecraft:gone".to_string(), 2)];
+        assert_eq!(store.missing_blocks(region), expected);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -23,6 +23,8 @@ pub struct IsoPrepared {
     pub(crate) tops: Box<[i16]>,
     /// The region itself.
     pub region: gpu::PreparedRegion,
+    /// The identifiers of the blocks without files in the region.
+    pub(crate) missing: Vec<String>,
 }
 
 /// The models and images of all regions of one scene; it needs no GPU, so a worker can own it.
@@ -68,7 +70,8 @@ impl<'a> IsoLibrary<'a> {
 
     /// Packs `region`: its palette as scene ids, its bricks and its column tints.
     pub fn prepare(&mut self, region: &Region) -> Result<IsoPrepared, String> {
-        let lut = self.ids_of(region)?;
+        let mut missing = Vec::new();
+        let lut = self.ids_of(region, &mut missing)?;
         let (models, images) = self.new_models()?;
 
         let bbox = region.bbox();
@@ -99,15 +102,24 @@ impl<'a> IsoLibrary<'a> {
             sides: region.sides(),
             tops: crate::iso_pick::column_tops(region),
             region: prepared,
+            missing,
         })
     }
 
     /// The scene id of every palette entry of `region` (0 is air); unknown models get new ids.
-    fn ids_of(&mut self, region: &Region) -> Result<Vec<u16>, String> {
+    fn ids_of(&mut self, region: &Region, missing: &mut Vec<String>) -> Result<Vec<u16>, String> {
         let mut cells = self.packs.cells(&mut self.registry);
         let mut lut = vec![0u16];
         for e in region.palette() {
-            let model = cells.model(&e.layer0, e.layer1.as_ref(), e.ctx).id;
+            let found = cells.model(&e.layer0, e.layer1.as_ref(), e.ctx);
+            let model = found.id;
+            if found.fallback {
+                for name in scene::missing_names(&mut cells, &e.layer0, e.layer1.as_ref()) {
+                    if !missing.iter().any(|n| n == name) {
+                        missing.push(name.to_string());
+                    }
+                }
+            }
             let id = match self.ids.get(&model) {
                 Some(&id) => id,
                 None => {

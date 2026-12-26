@@ -8,8 +8,8 @@ use bedrock::discover::{default_worlds_dirs, list_worlds};
 
 use crate::open_world::find_world;
 use crate::{
-    Edition, Error, Folders, JavaVersion, OpenWorld, Packs, WorldEntry, edition, saves_of,
-    sort_newest_first, worlds,
+    Edition, Error, Folders, OpenWorld, Packs, WorldEntry, edition, saves_of, sort_newest_first,
+    worlds,
 };
 
 /// What the user chose; all clones of a [`Places`] share it.
@@ -83,12 +83,10 @@ impl Places {
         dirs.iter().find_map(|d| edition::java_jar(Some(d)))
     }
 
-    /// Whether an installed Java Edition that can be read is there, and the version whose files
-    /// are taken, if it says it. It reads the game's files: not for the window's thread.
-    pub fn java_game(&self) -> (bool, Option<JavaVersion>) {
-        let jar = self.java_jar();
-        let version = jar.as_deref().and_then(java::versions::of_jar);
-        (jar.is_some(), version)
+    /// Whether an installed Java Edition that can be read is there. It reads the game's files:
+    /// not for the window's thread.
+    pub fn has_java_game(&self) -> bool {
+        self.java_jar().is_some()
     }
 
     /// The chosen game folder, also while it is not there.

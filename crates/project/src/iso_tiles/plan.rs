@@ -228,6 +228,7 @@ impl IsoTiles {
             let distance = needs.iter().map(|n| distance(plane, r, n.key)).min();
             (phase, index, distance.unwrap_or(0))
         };
+        self.missing.extend(prepared.missing.iter().cloned());
         let added = self
             .scene
             .add(&prepared, total, &rank)

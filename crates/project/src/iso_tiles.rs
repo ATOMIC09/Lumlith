@@ -2,7 +2,7 @@
 //! and the tiles are drawn in short steps, first a quick picture of one ray per pixel, then path
 //! samples, or without them the quick picture of more rays.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -221,6 +221,8 @@ pub struct IsoTiles {
     again: HashSet<TileKey>,
     clock: u64,
     stats: IsoStats,
+    /// The blocks without files of the regions taken in.
+    missing: BTreeSet<String>,
 }
 
 /// Starts the threads that load regions, calls `work` with the tiles on the device `gpu`, and ends
@@ -311,6 +313,7 @@ pub fn with_iso_tiles_unless<R>(
             again: HashSet::new(),
             clock: 0,
             stats: IsoStats::default(),
+            missing: BTreeSet::new(),
         };
         work(&mut tiles)
     })))
@@ -497,6 +500,11 @@ impl IsoTiles {
     /// of this colour.
     pub fn sky(&self) -> [u8; 3] {
         iso_sky(&self.light())
+    }
+
+    /// The identifiers of the blocks without files that the regions taken in have.
+    pub fn missing_blocks(&self) -> &BTreeSet<String> {
+        &self.missing
     }
 
     /// The plane the tiles lie in.

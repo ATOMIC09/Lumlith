@@ -59,6 +59,8 @@ pub struct PreviewScreen {
     world: Arc<World>,
     packs: SharedPacks,
     gpu: gpu::Gpu,
+    /// The blocks without files of the boxes loaded, not yet taken.
+    missing: Vec<(String, u64)>,
     /// Started when the tab is first opened.
     worker: Option<(PreviewWorker, Receiver<Message>)>,
     of: Option<BoxOf>,
@@ -116,6 +118,7 @@ impl PreviewScreen {
         PreviewScreen {
             world,
             packs,
+            missing: Vec::new(),
             gpu,
             worker: None,
             of: None,
@@ -232,6 +235,11 @@ impl PreviewScreen {
         (worker, self.freed)
     }
 
+    /// The blocks without files of the boxes loaded since the last call.
+    pub fn take_missing(&mut self) -> Vec<(String, u64)> {
+        std::mem::take(&mut self.missing)
+    }
+
     /// The pictures the worker finished since the last call.
     pub fn take_pictures(&mut self) -> u32 {
         std::mem::take(&mut self.pictures)
@@ -287,6 +295,8 @@ impl PreviewScreen {
                     self.drop_picture();
                     self.error = Some(error);
                 }
+                // Also of a box that is no longer wanted: its blocks are in the world.
+                Ok(Message::Missing(found)) => self.missing.extend(found),
                 // Of a box that is no longer wanted.
                 Ok(_) => {}
                 Err(TryRecvError::Empty) => break,

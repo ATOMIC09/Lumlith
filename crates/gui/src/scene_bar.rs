@@ -33,6 +33,10 @@ const BEFORE_SAVE: f32 = 8.0;
 const CLEAR: f32 = 20.0;
 /// The scene's name is shortened this far before the world's is.
 const LEAST_NAME: f32 = 80.0;
+/// From the names to the label of the missing blocks.
+pub const BEFORE_LABEL: f32 = 12.0;
+/// The world's name is shortened this far for that label before the scene's is.
+const LEAST_WORLD: f32 = 40.0;
 /// The size of the two names.
 const NAMES: f32 = 15.0;
 /// What "Save" says, and what it says once the file is written.
@@ -54,6 +58,8 @@ pub struct Widths {
     pub save: f32,
     /// The three tabs.
     pub tabs: f32,
+    /// The label of the missing blocks, long and short, while some are.
+    pub label: Option<[f32; 2]>,
 }
 
 /// Where it all goes.
@@ -65,6 +71,8 @@ pub struct Places {
     pub name: f32,
     /// The tabs' left edge.
     pub tabs: f32,
+    /// The label has its long form.
+    pub long: bool,
 }
 
 /// The widths measured in the window's fonts; `scene` is the scene's name.
@@ -80,6 +88,7 @@ pub fn widths(painter: &egui::Painter, world: &str, scene: Option<&str>, tabs: f
         // The wider of the two words, so that nothing moves when it changes.
         save: button_width(painter, SAVE).max(button_width(painter, SAVED)),
         tabs,
+        label: None,
     }
 }
 
@@ -91,6 +100,7 @@ pub fn button_width(painter: &egui::Painter, words: &str) -> f32 {
 
 /// The tabs stay in the middle of `bar` while there is room, then move right; then the scene's
 /// name is shortened and after it the world's. `right` is where the buttons at the right begin.
+/// The label of the missing blocks never moves the tabs: it is short, or the names are.
 pub fn places(bar: Rect, right: f32, wants: &Widths) -> Places {
     // All of the left but the two names; the dot has its room also while it is not there.
     let fixed = wants.scene.map_or(0.0, |_| {
@@ -108,10 +118,26 @@ pub fn places(bar: Rect, right: f32, wants: &Widths) -> Places {
         world -= over.clamp(0.0, world);
     }
     let middle = bar.center().x - wants.tabs / 2.0;
+    let tabs = middle.max(end(world, name) + CLEAR).min(most).round();
+    let mut long = false;
+    if let Some([whole, short]) = wants.label {
+        let room = tabs - CLEAR - BEFORE_LABEL - end(world, name);
+        long = whole <= room;
+        if !long {
+            let mut over = (short - room).max(0.0);
+            let cut = over.min((world - LEAST_WORLD).max(0.0));
+            world -= cut;
+            over -= cut;
+            let cut = over.min((name - LEAST_NAME).max(0.0));
+            name -= cut;
+            world -= (over - cut).clamp(0.0, world);
+        }
+    }
     Places {
         world,
         name,
-        tabs: middle.max(end(world, name) + CLEAR).min(most).round(),
+        tabs,
+        long,
     }
 }
 
@@ -143,6 +169,8 @@ pub struct Pressed {
     pub menu: Option<Pos2>,
     /// "Save".
     pub save: bool,
+    /// Where all that was drawn ends.
+    pub end: f32,
 }
 
 /// Draws the names and "Save" in `bar` as `places` says.
@@ -171,7 +199,10 @@ pub fn draw(
             hint = Some((over.shrink2(vec2(0.0, 8.0)), world.to_string()));
         }
     }
-    let mut pressed = Pressed::default();
+    let mut pressed = Pressed {
+        end: shown.right(),
+        ..Pressed::default()
+    };
     if let Some(scene) = scene {
         let at = pos2(shown.right() + BEFORE_SLASH, middle);
         let slash = text::line(
@@ -197,6 +228,7 @@ pub fn draw(
         }
         let at = pos2(end.0.right() + BEFORE_SAVE, middle);
         pressed.save = save_button(ui, at, &scene, drawn);
+        pressed.end = at.x + button_width(ui.painter(), if scene.saved { SAVED } else { SAVE });
     }
     if let Some((anchor, says)) = hint {
         let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("bar hint")));
@@ -329,6 +361,7 @@ mod tests {
             slash: 5.0,
             save: 62.0,
             tabs: 144.0,
+            label: None,
         }
     }
 
@@ -390,6 +423,31 @@ mod tests {
         let places = places(bar(800.0), right, &wants(900.0, None));
         assert!(end(places, false) + 20.0 <= places.tabs + 0.5);
         assert_eq!(places.tabs + 144.0 + 20.0, right);
+    }
+
+    #[test]
+    fn the_label_of_missing_blocks_never_moves_the_tabs() {
+        let at = |width, world, scene, label| {
+            let mut wanted = wants(world, scene);
+            wanted.label = label;
+            places(bar(width), right(width), &wanted)
+        };
+        let label = Some([170.0, 75.0]);
+        for (width, world, scene) in [(1280.0, 90.0, Some(80.0)), (800.0, 90.0, Some(80.0))] {
+            let without = at(width, world, scene, None);
+            let with = at(width, world, scene, label);
+            assert_eq!(with.tabs, without.tabs, "{width}");
+            // Long where there is room, else short, else the world's name gives way.
+            let size = if with.long { 170.0 } else { 75.0 };
+            assert_eq!(with.long, width > 1000.0);
+            assert!(end(with, true) + BEFORE_LABEL + size + 20.0 <= with.tabs + 0.5);
+        }
+        // Short before the name is cut.
+        let short = at(800.0, 90.0, None, label);
+        assert_eq!((short.long, short.world), (false, 90.0));
+        let cut = at(800.0, 300.0, None, label);
+        assert!(!cut.long && cut.world < 300.0);
+        assert!(end(cut, false) + BEFORE_LABEL + 75.0 + 20.0 <= cut.tabs + 0.5);
     }
 
     #[test]

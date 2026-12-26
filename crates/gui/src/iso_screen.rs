@@ -86,6 +86,8 @@ struct Enter {
 pub struct IsoScreen {
     world: Arc<World>,
     packs: SharedPacks,
+    /// The blocks without files of the regions read, not yet taken.
+    missing: Vec<String>,
     gpu: gpu::Gpu,
     ctx: egui::Context,
     yaw: u16,
@@ -155,6 +157,7 @@ impl IsoScreen {
         IsoScreen {
             world,
             packs,
+            missing: Vec::new(),
             gpu,
             ctx,
             yaw: kept.map_or(FIRST_YAW, |k| k.yaw),
@@ -479,6 +482,11 @@ impl IsoScreen {
             view.keep_near(around);
             ui.ctx().request_repaint();
         }
+    }
+
+    /// The blocks without files of the regions read since the last call.
+    pub fn take_missing(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.missing)
     }
 
     /// Ends the drawing; returns the worker, which goes on for a moment, and the textures to

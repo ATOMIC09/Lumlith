@@ -38,6 +38,7 @@ mod map_worker;
 mod menu;
 #[cfg(windows)]
 mod message;
+mod missing;
 mod newer;
 mod no_card;
 mod number_field;

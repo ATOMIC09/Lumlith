@@ -8,7 +8,6 @@ use std::time::SystemTime;
 use eframe::egui::{
     self, Align, Color32, CursorIcon, Id, Key, Painter, Rect, Shape, Stroke, StrokeKind, pos2, vec2,
 };
-use project::JavaVersion;
 
 use crate::choose::{self, Choose, Which};
 use crate::layout::{Wall, layout};
@@ -39,8 +38,6 @@ pub struct WallView {
     revealed: Option<Tile>,
     /// The worlds were looked for in the game's own folders.
     game_folders: bool,
-    /// The installed Java Edition, once it has been looked for and found.
-    java_game: Option<JavaVersion>,
 }
 
 impl WallView {
@@ -51,11 +48,6 @@ impl WallView {
             game_folders,
             ..WallView::default()
         }
-    }
-
-    /// Tells which Java Edition is installed, to say which worlds are newer.
-    pub fn set_java_game(&mut self, game: Option<JavaVersion>) {
-        self.java_game = game;
     }
 
     /// Moves the focus by the arrows and the page by the wheel; returns the world to open.
@@ -271,8 +263,7 @@ impl WallView {
             } else {
                 painter.add(tile::gradient(rect, egui::lerp(0.78..=0.62, light)));
                 let here = opening && chosen == Some(index);
-                let game = self.java_game.as_ref();
-                let under = tile::under_line(&item.world, here, item.in_game, game, today);
+                let under = tile::under_line(&item.world, here, item.in_game, today);
                 tile::texts(painter, rect, &item.world, index == 0, under, drawn);
             }
             if light > 0.0 {
