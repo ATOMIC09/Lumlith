@@ -45,6 +45,26 @@ pub fn is_world(folder: &Path) -> bool {
             .any(|d| d.join("region").is_dir())
 }
 
+/// The path, size and time of `level.dat` and of every file in the region and entities folders,
+/// sorted; `None` when `level.dat` cannot be looked at. Nothing is opened.
+pub fn file_marks(folder: &Path) -> Option<Vec<(PathBuf, u64, SystemTime)>> {
+    let mark = |path: PathBuf| {
+        let data = path.metadata().ok()?;
+        Some((path, data.len(), data.modified().ok()?))
+    };
+    let mut marks = vec![mark(folder.join("level.dat"))?];
+    for dimension in dimension_folders(folder) {
+        for kind in ["region", "entities"] {
+            let Ok(files) = std::fs::read_dir(dimension.join(kind)) else {
+                continue;
+            };
+            marks.extend(files.filter_map(|f| mark(f.ok()?.path())));
+        }
+    }
+    marks.sort();
+    Some(marks)
+}
+
 /// Lists the worlds in a saves folder, sorted by name, then by folder.
 pub fn list_worlds(saves: &Path) -> Result<Vec<Entry>, WorldError> {
     let mut paths = Vec::new();

@@ -18,6 +18,8 @@ pub struct Names {
     blocks: HashMap<String, String>,
     /// Keyed by biome id.
     biomes: HashMap<i32, String>,
+    /// The name of each biome file, keyed by biome id.
+    identifiers: HashMap<i32, String>,
 }
 
 impl Names {
@@ -26,11 +28,13 @@ impl Names {
         let lang = game.json("assets/minecraft/lang/en_us.json").ok();
         let mut blocks = HashMap::new();
         let mut biomes = HashMap::new();
+        let mut identifiers = HashMap::new();
         // Biomes that have a file but no entry are named by their id.
         for path in game.names(BIOME_DIR) {
             let file = path.strip_prefix(BIOME_DIR);
             if let Some(name) = file.and_then(|f| f.strip_suffix(".json")) {
                 biomes.insert(i32::from(id_of(name)), words(name));
+                identifiers.insert(i32::from(id_of(name)), name.to_string());
             }
         }
         for (key, value) in lang.iter().filter_map(Value::as_object).flatten() {
@@ -43,7 +47,11 @@ impl Names {
                 biomes.insert(i32::from(id_of(id)), sentence(text));
             }
         }
-        Names { blocks, biomes }
+        Names {
+            blocks,
+            biomes,
+            identifiers,
+        }
     }
 
     /// The name of a block: the game's, or the words of its id.
@@ -60,6 +68,11 @@ impl Names {
     /// The name of the biome with this id, `None` for an id of no known biome.
     pub fn biome(&self, id: i32) -> Option<String> {
         self.biomes.get(&id).cloned()
+    }
+
+    /// The identifier, without `minecraft:`, of the biome with this id.
+    pub fn biome_identifier(&self, id: i32) -> Option<&str> {
+        self.identifiers.get(&id).map(String::as_str)
     }
 }
 
@@ -151,5 +164,7 @@ mod tests {
         );
         assert_eq!(biome("new_place").as_deref(), Some("New place"));
         assert_eq!(biome("nowhere"), None);
+        let id = i32::from(id_of("new_place"));
+        assert_eq!(names.biome_identifier(id), Some("new_place"));
     }
 }

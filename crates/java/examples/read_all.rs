@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use java::JavaWorld;
 use rayon::prelude::*;
-use world::{BlockState, Chunk, SectionLayer, WorldError, WorldSource};
+use world::{AIR, BlockState, Chunk, SectionLayer, WorldError, WorldSource};
 
 #[derive(Default)]
 struct Counts {
@@ -22,12 +22,17 @@ struct Counts {
     biomes: BTreeSet<String>,
 }
 
+/// An air cell, also one that only shows parts of something beside it.
+fn is_air(state: &BlockState) -> bool {
+    state.is_air() || state.name == AIR
+}
+
 /// Cells of a layer that are not air.
 fn filled(layer: &SectionLayer) -> u64 {
     if layer.indices.is_empty() {
-        return if layer.palette[0].is_air() { 0 } else { 4096 };
+        return if is_air(&layer.palette[0]) { 0 } else { 4096 };
     }
-    let air: Vec<bool> = layer.palette.iter().map(BlockState::is_air).collect();
+    let air: Vec<bool> = layer.palette.iter().map(is_air).collect();
     let full = layer.indices.iter().filter(|i| !air[usize::from(**i)]);
     full.count() as u64
 }
@@ -40,7 +45,7 @@ impl Counts {
             self.cells += filled(&section.layers[0]);
             self.wet += section.layers.get(1).map_or(0, filled);
             for state in section.layers.iter().flat_map(|l| &l.palette) {
-                if !state.is_air() && !self.states.contains(state) {
+                if !is_air(state) && !self.states.contains(state) {
                     self.states.insert(state.clone());
                 }
             }

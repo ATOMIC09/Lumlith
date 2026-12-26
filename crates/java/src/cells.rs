@@ -1,15 +1,40 @@
-//! Which model each cell of a Java world gets: the state's, in one of its looks.
+//! Which model each cell of a Java world gets: the state's, in one of its looks, and for water
+//! and lava the shape their neighbours give them.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-use blocks::{Context, Registry};
+use blocks::{Context, Family, Model, Registry};
 use scene::{Cell, CellModel, CellModels, CellRules};
-use world::BlockState;
+use world::{AIR, BlockState};
 
 use crate::GameFiles;
 use crate::blockstates::definition;
 use crate::build::{self, is_full_cube};
+use crate::liquid;
+use crate::things::{DATA, SHOWS};
+
+/// The state without what a sign or an entity adds to it, which changes no shape yet.
+fn bare(state: &BlockState) -> Cow<'_, BlockState> {
+    let added = |k: &str| k == DATA || k == SHOWS;
+    if !state.properties.iter().any(|(k, _)| added(k)) {
+        return Cow::Borrowed(state);
+    }
+    let mut state = state.clone();
+    state.properties.retain(|(k, _)| !added(k));
+    Cow::Owned(state)
+}
+
+/// The model of one layer's state with this context.
+fn layer_model(files: &GameFiles, state: &BlockState, context: u32) -> (Family, Model) {
+    // An air cell that only shows parts of something beside it.
+    if state.name == AIR {
+        return (Family::Air, Model::air());
+    }
+    let state = bare(state);
+    liquid::model(&state, context).unwrap_or_else(|| build::model(files, &state, context))
+}
 
 /// The rules of Java cells: a state with several looks takes one by the cell's place.
 pub struct JavaRules<'a> {
@@ -31,7 +56,7 @@ impl<'a> JavaRules<'a> {
         if let Some(&known) = self.cubes.read().expect("no panic holds it").get(state) {
             return known;
         }
-        let cube = is_full_cube(&build::model(self.files, state, 0).1);
+        let cube = is_full_cube(&layer_model(self.files, state, 0).1);
         let mut cubes = self.cubes.write().expect("no panic holds it");
         cubes.insert(state.clone(), cube);
         cube
@@ -77,28 +102,53 @@ fn place_hash([x, y, z]: [i32; 3]) -> u64 {
     mix(mix(flat) ^ u64::from(y as u32))
 }
 
+impl JavaRules<'_> {
+    /// Which of its looks the state takes at this place.
+    fn look<'a>(
+        &self,
+        pos: [i32; 3],
+        state: &BlockState,
+        lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
+    ) -> u32 {
+        let state = bare(state);
+        definition(self.files, &state).map_or(0, |d| {
+            if d.count(&state) < 2 || self.is_buried(&state, lookup) {
+                0
+            } else {
+                d.number_for(&state, place_hash(pos))
+            }
+        })
+    }
+}
+
 impl CellRules for JavaRules<'_> {
     fn needs_context(&self, state: &BlockState) -> bool {
-        build::choices(self.files, state) > 1
+        if state.name == AIR {
+            return false;
+        }
+        liquid::kind(state).is_some() || build::choices(self.files, &bare(state)) > 1
     }
 
     fn context<'a>(
         &self,
         pos: [i32; 3],
         layer0: &BlockState,
-        _: Option<&BlockState>,
+        layer1: Option<&BlockState>,
         lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
     ) -> Context {
-        let number = definition(self.files, layer0).map_or(0, |d| {
-            if d.count(layer0) < 2 || self.is_buried(layer0, lookup) {
-                0
-            } else {
-                d.number_for(layer0, place_hash(pos))
-            }
-        });
+        // An air cell that only shows parts of something beside it is air to its neighbours.
+        let seen = |x, y, z| lookup(x, y, z).map(|s| s.filter(|s| s.name != AIR));
+        let number = if liquid::kind(layer0).is_some() {
+            liquid::context(layer0, &seen)
+        } else if layer0.name == AIR {
+            0
+        } else {
+            self.look(pos, layer0, &seen)
+        };
         Context {
             layer0: number,
-            layer1: 0,
+            // Only water stands in layer 1.
+            layer1: layer1.map_or(0, |s| liquid::context(s, &seen)),
         }
     }
 }
@@ -106,21 +156,21 @@ impl CellRules for JavaRules<'_> {
 /// Java cell models: the registry and the game's files that build a model on first use.
 pub struct JavaCells<'a> {
     rules: JavaRules<'a>,
-    registry: Registry,
+    registry: &'a mut Registry,
 }
 
 impl<'a> JavaCells<'a> {
-    /// Cells with an empty registry, their models built from `files`.
-    pub fn new(files: &'a GameFiles) -> JavaCells<'a> {
+    /// Cells that add their models to `registry`, built from `files`.
+    pub fn new(files: &'a GameFiles, registry: &'a mut Registry) -> JavaCells<'a> {
         JavaCells {
             rules: JavaRules::new(files),
-            registry: Registry::new(),
+            registry,
         }
     }
 
     /// The registry the models are in.
     pub fn registry(&self) -> &Registry {
-        &self.registry
+        self.registry
     }
 }
 
@@ -129,12 +179,16 @@ impl CellModels for JavaCells<'_> {
         &self.rules
     }
 
-    fn model(&mut self, layer0: &BlockState, _: Option<&BlockState>, ctx: Context) -> CellModel {
-        // Layer 1 (water) is not drawn yet.
+    fn model(
+        &mut self,
+        layer0: &BlockState,
+        layer1: Option<&BlockState>,
+        ctx: Context,
+    ) -> CellModel {
         let files = self.rules.files;
         let id = self
             .registry
-            .model_in(layer0, ctx.layer0, |s, n| build::model(files, s, n));
+            .cell_in(layer0, layer1, ctx, |s, c| layer_model(files, s, c));
         CellModel {
             id,
             fallback: self.registry.get(id).fallback,

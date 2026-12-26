@@ -15,6 +15,7 @@ mod faces;
 mod files;
 mod level;
 pub mod light;
+mod liquid;
 mod lz4;
 mod message;
 mod model_cache;

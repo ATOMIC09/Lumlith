@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use blocks::Context;
+use blocks::{Context, Face, Family, Medium, Registry, Shape};
 use scene::{Cell, CellModels, CellRules};
 use serde_json::json;
 use world::BlockState;
@@ -65,7 +65,8 @@ fn a_buried_cell_keeps_the_first_look() {
     ];
     let pictures = [("block/t", [255; 4])];
     let (_dir, files) = game("buried", &states, &[("cube", cube)], &pictures);
-    let mut cells = JavaCells::new(&files);
+    let mut registry = Registry::new();
+    let mut cells = JavaCells::new(&files, &mut registry);
     let (stone, dirt) = (state("stone", &[]), state("dirt", &[]));
     let numbers = |above: Option<&BlockState>| {
         (0..64)
@@ -93,4 +94,61 @@ fn a_buried_cell_keeps_the_first_look() {
     assert_ne!(first.id, second.id);
     assert!(!second.fallback);
     assert_eq!(cells.registry().len(), 2);
+}
+
+#[test]
+fn added_properties_change_no_shape_and_shown_air_is_air() {
+    let states = [("dirt", json!({"variants": {"": {"model": "m"}}}))];
+    let (_dir, files) = game("added", &states, &[("m", json!({}))], &[]);
+    let mut registry = Registry::new();
+    let mut cells = JavaCells::new(&files, &mut registry);
+    let signed = state("dirt", &[("lumlith:data", "{}"), ("lumlith:shows", "[]")]);
+    let plain = cells.model(&state("dirt", &[]), None, Context::NONE);
+    let with = cells.model(&signed, None, Context::NONE);
+    assert_eq!(with.fallback, plain.fallback);
+    let shown = BlockState::new(world::AIR, Vec::new());
+    let shown = cells.model(&shown, None, Context::NONE);
+    assert!(!shown.fallback);
+    assert_eq!(cells.registry().family(shown.id), Family::Air);
+}
+
+#[test]
+fn water_and_lava_take_their_shape_from_level_and_neighbours() {
+    let (_dir, files) = game("liquid", &[], &[], &[]);
+    let mut registry = Registry::new();
+    let mut cells = JavaCells::new(&files, &mut registry);
+    let water = state("water", &[("level", "0")]);
+    let lava = state("lava", &[("level", "3")]);
+    assert!(cells.rules().needs_context(&water));
+
+    let built = cells.model(&lava, None, Context::NONE);
+    let part = cells.registry().get(built.id).parts[0].clone();
+    assert_eq!(part.material.medium, Medium::Lava);
+    assert_eq!(part.material.emission, 15.0);
+    let Shape::Box { max, faces, .. } = part.shape else {
+        panic!("not a box");
+    };
+    assert_eq!(max[1], 16.0 * 5.0 / 9.0);
+    let side = faces[Face::East.index()].as_ref().unwrap();
+    assert_eq!(side.image, "block/lava_flow");
+    // Half the picture across, and the lower part of that half.
+    assert_eq!(side.uv, [0.0, (16.0 - max[1]) / 2.0, 8.0, 8.0]);
+    let top = faces[Face::Up.index()].as_ref().unwrap();
+    assert_eq!((top.image.as_str(), top.uv[2]), ("block/lava_still", 16.0));
+
+    // Alone among empty cells a source slopes; with water above, in layer 1, it is full.
+    let rules = cells.rules();
+    assert!(rules.context([0; 3], &water, None, &air).layer0 > 1);
+    let weed = state("seagrass", &[]);
+    let covered = |_: i32, dy: i32, _: i32| {
+        if dy > 0 {
+            [Some(&weed), Some(&water)]
+        } else {
+            [None, None]
+        }
+    };
+    let context = rules.context([0; 3], &weed, Some(&water), &covered);
+    assert_eq!(context.layer1, blocks::liquid::FILLS_CELL);
+    let both = cells.model(&water, Some(&water), Context::NONE);
+    assert_eq!(cells.registry().get(both.id).parts.len(), 1);
 }
