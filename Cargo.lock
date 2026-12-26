@@ -133,7 +133,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "bedrock"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "blocks",
  "flate2",
@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "blocks"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "world",
 ]
@@ -330,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "cli"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "bedrock",
  "blocks",
@@ -1099,7 +1099,7 @@ dependencies = [
 
 [[package]]
 name = "gpu"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "blocks",
  "bytemuck",
@@ -1127,7 +1127,7 @@ dependencies = [
 
 [[package]]
 name = "gui"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "bedrock",
  "eframe",
@@ -1258,7 +1258,7 @@ dependencies = [
 
 [[package]]
 name = "iso"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "blocks",
  "map",
@@ -1527,7 +1527,7 @@ checksum = "c17f346186eccb574ba5581acefc514f0c70a642db4f96e245034a0a158a7168"
 
 [[package]]
 name = "map"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "blocks",
  "flate2",
@@ -2381,7 +2381,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "project"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "bedrock",
  "blocks",
@@ -2626,7 +2626,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "scene"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "blocks",
  "rayon",
@@ -3035,7 +3035,7 @@ dependencies = [
 
 [[package]]
 name = "trace"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "blocks",
  "exr",
@@ -3120,7 +3120,7 @@ checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "update"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "base64",
  "ed25519-compact",
@@ -3899,7 +3899,7 @@ dependencies = [
 
 [[package]]
 name = "world"
-version = "1.1.0"
+version = "1.1.1"
 
 [[package]]
 name = "x11-dl"
@@ -3966,7 +3966,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "cab",
  "msi",
