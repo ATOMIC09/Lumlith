@@ -10,12 +10,15 @@ use java::JavaWorld;
 use world::{SyntheticWorld, WorldSource};
 
 use crate::Edition;
+use crate::world_file::Held;
 
 /// A world opened by [`Folders::open_world`].
 pub struct OpenWorld {
     pub(crate) kind: Kind,
     /// The folder the world was read from and its marks then.
     pub(crate) origin: Option<(PathBuf, Marks)>,
+    /// The folder of a world unpacked from a file; after `kind`, so it goes once that is closed.
+    pub(crate) unpacked: Option<(PathBuf, Held)>,
 }
 
 /// What a few files of a world say of the state it is in.
@@ -71,7 +74,8 @@ impl OpenWorld {
         let name = match &self.kind {
             Kind::Synthetic(_) => None,
             Kind::Bedrock(..) => {
-                let (dir, _) = self.origin.as_ref()?;
+                let unpacked = self.unpacked.as_ref().map(|(dir, _)| dir);
+                let dir = unpacked.or_else(|| self.origin.as_ref().map(|(dir, _)| dir))?;
                 std::fs::read_to_string(dir.join("levelname.txt")).ok()
             }
             Kind::Java(w) => w.name().map(str::to_string),

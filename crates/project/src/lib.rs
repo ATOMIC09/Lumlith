@@ -2,12 +2,12 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use bedrock::BedrockWorld;
 use bedrock::discover::{default_worlds_dirs, is_inside};
 use bedrock::packs::{PackStack, default_packs_dir};
 use bedrock::snapshot::{default_snapshot_dir, snapshot_held};
-pub use bedrock::snapshot::{delete_held_before_exit, finish_removals};
 use java::JavaWorld;
 pub use java::discover::SavedBy;
 pub use java::versions::Version as JavaVersion;
@@ -45,6 +45,7 @@ mod render;
 mod scene_file;
 mod scene_path;
 mod settings;
+mod world_file;
 mod worlds;
 
 pub use column_tints::column_tints;
@@ -91,7 +92,28 @@ pub use settings::{
 };
 /// The height of the clouds; a camera above it sees none.
 pub use trace::CLOUD_BASE;
+pub use world_file::FileWorlds;
 pub use worlds::WorldEntry;
+
+/// The longest the end of the program waits for [`delete_held_before_exit`] to delete the
+/// unpacked worlds.
+const EXIT_LIMIT: Duration = Duration::from_secs(1);
+
+/// Deletes the copies and unpacked worlds still held, although they are in use. **Only for the
+/// moment before the process ends.** What is not done in time is left for the next run.
+pub fn delete_held_before_exit() {
+    let start = Instant::now();
+    world_file::delete_held();
+    bedrock::snapshot::delete_held_before_exit();
+    world_file::wait_held(EXIT_LIMIT.saturating_sub(start.elapsed()));
+}
+
+/// Waits until the deletions of copies and unpacked worlds under way have ended. For a program
+/// without a window, before it ends.
+pub fn finish_removals() {
+    bedrock::snapshot::finish_removals();
+    world_file::finish();
+}
 
 /// Why finding or opening something failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,24 +259,22 @@ impl Folders {
             return Ok(OpenWorld {
                 kind: Kind::Synthetic(world),
                 origin: None,
+                unpacked: None,
             });
         }
-        let not_a_world = || Error::NotAWorld(spec.to_string());
-        let (dir, edition) = find_world(spec, dirs, saves).ok_or_else(not_a_world)?;
+        let Some((dir, edition)) = find_world(spec, dirs, saves) else {
+            return match world_file::split(spec) {
+                Some((file, inner)) => self.open_in_file(spec, &file, &inner),
+                None => Err(Error::NotAWorld(spec.to_string())),
+            };
+        };
         // Before the world is read, so that no later change is missed.
         let origin = Marks::of(&dir, edition).map(|marks| (dir.clone(), marks));
         if edition == Edition::Java {
-            let world = JavaWorld::open(&dir).map_err(world_error)?;
-            let saved = SavedBy {
-                data_version: world.data_version(),
-                name: world.version_name().map(str::to_string),
-            };
-            if saved.too_old() {
-                return Err(Error::TooOld(saved.name));
-            }
             return Ok(OpenWorld {
-                kind: Kind::Java(Box::new(world)),
+                kind: open_java_folder(&dir)?,
                 origin,
+                unpacked: None,
             });
         }
         let copied = dirs.iter().any(|d| is_inside(&dir, d));
@@ -272,6 +292,24 @@ impl Folders {
         Ok(OpenWorld {
             kind: Kind::Bedrock(Box::new(world.map_err(world_error)?), copied),
             origin,
+            unpacked: None,
+        })
+    }
+
+    /// Opens a world inside an archive, from an unpacked copy.
+    fn open_in_file(&self, spec: &str, file: &Path, inner: &str) -> Result<OpenWorld, Error> {
+        let unpacked = self.unpack_world(spec, file, inner)?;
+        let kind = match unpacked.edition {
+            Edition::Java => open_java_folder(&unpacked.dir)?,
+            Edition::Bedrock => {
+                let world = BedrockWorld::open(&unpacked.dir).map_err(world_error)?;
+                Kind::Bedrock(Box::new(world), false)
+            }
+        };
+        Ok(OpenWorld {
+            kind,
+            origin: None,
+            unpacked: Some((unpacked.dir, unpacked.held)),
         })
     }
 
@@ -325,6 +363,19 @@ impl Folders {
     }
 }
 
+/// Opens the Java world in `dir`, unless it is too old.
+fn open_java_folder(dir: &Path) -> Result<Kind, Error> {
+    let world = JavaWorld::open(dir).map_err(world_error)?;
+    let saved = SavedBy {
+        data_version: world.data_version(),
+        name: world.version_name().map(str::to_string),
+    };
+    if saved.too_old() {
+        return Err(Error::TooOld(saved.name));
+    }
+    Ok(Kind::Java(Box::new(world)))
+}
+
 /// The saves folders of the game folders `games`, or of the game's own folders when there are
 /// none or the one given is a jar, which has no saves.
 fn saves_of(mut games: Vec<PathBuf>) -> Vec<PathBuf> {
@@ -347,6 +398,9 @@ fn sort_newest_first(worlds: &mut [WorldEntry]) {
 
 /// The name of the world folder, for file names.
 pub fn folder_name(spec: &str) -> String {
+    if let Some(name) = world_file::folder_name(spec) {
+        return name;
+    }
     let path = Path::new(spec);
     let full = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     full.file_name()

@@ -1,11 +1,12 @@
 //! All the program has saved in its own folder of the local app data, for its removal: the map
-//! caches, leftover copies of worlds, a downloaded update and the settings file.
+//! caches, leftover copies and unpacked worlds, a downloaded update and the settings file.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use bedrock::snapshot::{default_cache_root, delete_leftovers, leftovers_size};
 
+use crate::world_file::{self, UNPACKED};
 use crate::{clear_map_caches, map_caches_size};
 
 /// The settings file's name in the folder, as [`crate::settings_path`] gives it.
@@ -75,16 +76,18 @@ pub fn own_data_size(folder: &Path) -> Option<u64> {
     let maps = folder.join("maps");
     let caches = is_folder(&maps).then(|| map_caches_size(&maps)).flatten();
     let copies = Some(leftovers_size(&folder.join("snapshots"))).filter(|&n| n > 0);
+    let unpacked = world_file::leftovers_size(&folder.join(UNPACKED));
+    let unpacked = Some(unpacked).filter(|&n| n > 0);
     let update = update_files(&update_folder(folder));
     let update = update.into_iter().map(|(_, bytes)| bytes);
-    [caches, copies, settings_size(folder)]
+    [caches, copies, unpacked, settings_size(folder)]
         .into_iter()
         .flatten()
         .chain(update)
         .reduce(u64::saturating_add)
 }
 
-/// Deletes the map caches, the copies of worlds nobody holds, a downloaded update and the settings
+/// Deletes the map caches, the copies and unpacked worlds nobody holds, a downloaded update and the settings
 /// file in `folder`, then the folders that left empty.
 ///
 /// No link or junction is followed, `folder` itself included; foreign files stay, and so does what
@@ -99,12 +102,14 @@ pub fn delete_own_data(folder: &Path) {
         clear_map_caches(&maps);
     }
     delete_leftovers(&snapshots);
+    let unpacked = folder.join(UNPACKED);
+    world_file::delete_leftovers(&unpacked);
     delete_update(&update_folder(folder));
     if settings_size(folder).is_some() {
         let _ = fs::remove_file(folder.join(SETTINGS));
     }
     // `remove_dir` leaves a folder that holds something; a junction is not touched at all.
-    for dir in [&maps, &snapshots, &folder.to_path_buf()] {
+    for dir in [&maps, &snapshots, &unpacked, &folder.to_path_buf()] {
         if is_folder(dir) {
             let _ = fs::remove_dir(dir);
         }
@@ -139,12 +144,14 @@ mod tests {
         fs::write(path, vec![b'x'; bytes]).unwrap();
     }
 
-    /// One cache file, one leftover copy, the settings and an update in `folder`:
-    /// 1 + 2 + 4 + 8 + 16 bytes.
+    /// One cache file, one leftover copy and unpacked world, the settings and an update in
+    /// `folder`: 1 + 2 + 4 + 8 + 16 + 32 bytes.
     fn fill(folder: &Path) {
         file(folder.join("maps/town-01234567/overworld/r.0.0.map"), 1);
         file(folder.join("snapshots/town/level.dat"), 2);
         file(folder.join("snapshots/town.lock"), 0);
+        file(folder.join("unpacked/unpacked-1/db/CURRENT"), 32);
+        file(folder.join("unpacked/unpacked-1.lock"), 0);
         file(folder.join(SETTINGS), 4);
         file(folder.join("update").join(UPDATE_INSTALLER), 8);
         file(folder.join("update").join(UPDATE_PROGRAM), 16);
@@ -173,7 +180,7 @@ mod tests {
         let folder = tmp.0.join("data");
         assert_eq!(own_data_size(&folder), None);
         fill(&folder);
-        assert_eq!(own_data_size(&folder), Some(31));
+        assert_eq!(own_data_size(&folder), Some(63));
         delete_own_data(&folder);
         assert!(!folder.exists() && tmp.0.exists());
     }
@@ -202,7 +209,7 @@ mod tests {
     #[test]
     fn no_junction_is_followed_or_removed() {
         // The folder itself, then each of those inside it.
-        for part in ["", "maps", "snapshots", "update"] {
+        for part in ["", "maps", "snapshots", "unpacked", "update"] {
             let tmp = Temp::new(&format!("link-{part}"));
             let folder = tmp.0.join("data");
             let outside = tmp.0.join("outside");
@@ -218,7 +225,7 @@ mod tests {
             // Only what lies beside the link counts and goes.
             assert_eq!(own_data_size(&folder), None, "{part}");
             delete_own_data(&folder);
-            assert_eq!(own_data_size(&outside), Some(31), "{part}");
+            assert_eq!(own_data_size(&outside), Some(63), "{part}");
             assert!(at.exists(), "{part}: the junction stays");
         }
     }

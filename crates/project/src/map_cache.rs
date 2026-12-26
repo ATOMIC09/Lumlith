@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use bedrock::snapshot::default_cache_root;
 use world::SyntheticWorld;
 
-use crate::{Folders, find_world, folder_name};
+use crate::{Folders, find_world, folder_name, world_file};
 
 impl Folders {
     /// The map cache folder of the world named by `spec`, without creating it.
@@ -28,12 +28,17 @@ impl Folders {
         if SyntheticWorld::from_spec(spec).is_some() {
             return None;
         }
-        let (dir, _) = find_world(spec, dirs, saves)?;
-        let full = dir.canonicalize().ok()?;
+        let (key, name) = match find_world(spec, dirs, saves) {
+            Some((dir, _)) => {
+                let full = dir.canonicalize().ok()?;
+                let name = folder_name(&full.to_string_lossy());
+                (full.as_os_str().as_encoded_bytes().to_vec(), name)
+            }
+            None => world_file::cache_key(spec)?,
+        };
         let root = self.map_cache_root()?;
         // The hash of the whole path keeps worlds with the same folder name apart.
-        let hash = fnv1a(full.as_os_str().as_encoded_bytes());
-        let name = folder_name(&full.to_string_lossy());
+        let hash = fnv1a(&key);
         Some(root.join(format!("{name}-{hash:08x}")))
     }
 
