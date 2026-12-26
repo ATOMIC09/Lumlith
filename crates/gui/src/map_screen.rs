@@ -109,6 +109,11 @@ pub struct MapScreen {
     open_scene_wanted: bool,
     /// A new box that waits for the question whether to save.
     wants_box: Option<NewBox>,
+    /// The size of the map chosen in the arrow's menu, with the part of it, if not all.
+    map_wanted: Option<(MapLevel, Option<[i32; 4]>)>,
+    /// What a job that draws the map needs beside the world.
+    packs: SharedPacks,
+    gpu: gpu::Gpu,
     /// The level and place to open at.
     resume: Option<(MapLevel, [f64; 2])>,
     /// What the box's heights were last made to follow.
@@ -190,7 +195,12 @@ impl MapScreen {
             ctx.clone(),
             kept.as_ref().map(|k| k.iso),
         );
-        let (worker, messages) = MapWorker::start(Arc::clone(&world), packs, gpu, ctx.clone());
+        let (worker, messages) = MapWorker::start(
+            Arc::clone(&world),
+            Arc::clone(&packs),
+            gpu.clone(),
+            ctx.clone(),
+        );
         let mut screen = MapScreen {
             world,
             name,
@@ -206,6 +216,9 @@ impl MapScreen {
             save_as_wanted: false,
             open_scene_wanted: false,
             wants_box: None,
+            map_wanted: None,
+            packs,
+            gpu,
             resume: None,
             followed: None,
             of: MapOf {
@@ -430,7 +443,7 @@ impl MapScreen {
         if self.tab == Tab::Preview && self.finished_box().is_none() && self.pending.is_none() {
             self.go_to(Tab::Map);
         }
-        let places = self.bar_places(ui, bar);
+        let places = self.bar_places(ui, bar, saving.map.running());
         if let Some(tab) = tabs(ui, bar, places.tabs, self.tab, drawn) {
             let boxed = self.finished_box().is_some() || self.pending.is_some();
             if tab == Tab::Preview && !boxed {

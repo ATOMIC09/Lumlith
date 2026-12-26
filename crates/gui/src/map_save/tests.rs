@@ -8,6 +8,7 @@ use world::Dimension;
 
 use super::*;
 use crate::light::Light;
+use crate::map_saving::MapSaving;
 use crate::map_worker::load_packs;
 
 /// How long a job on the synthetic world may take.
@@ -317,7 +318,8 @@ fn a_path_without_the_ending_replaces_nothing() {
 }
 
 /// Saves the whole overworld of the world at `LUMLITH_SAVE_WORLD` and prints the time of each
-/// part. The cache is at `LUMLITH_SAVE_CACHE`, or in `out/`.
+/// part, and the longest a small step of the window's kind waited on the same device while the
+/// picture was drawn. The cache is at `LUMLITH_SAVE_CACHE`, or in `out/`.
 #[test]
 #[ignore]
 fn a_whole_overworld_is_saved_and_timed() {
@@ -331,6 +333,8 @@ fn a_whole_overworld_is_saved_and_timed() {
         cache_dir: Some(var("LUMLITH_SAVE_CACHE").unwrap_or_else(|| out.join("cache"))),
         ..Folders::default()
     };
+    let gpu = gpu::Gpu::open(None).unwrap();
+    let window = gpu.clone();
     let request = Request {
         world: Arc::new(World {
             open: Arc::new(folders.open_world(world).unwrap()),
@@ -339,7 +343,7 @@ fn a_whole_overworld_is_saved_and_timed() {
             cache: folders.map_cache(world),
         }),
         packs: load_packs(folders.clone(), egui::Context::default()),
-        gpu: gpu::Gpu::open(None).unwrap(),
+        gpu,
         of: MapOf {
             dim: Dimension::Overworld,
             cut: None,
@@ -363,11 +367,32 @@ fn a_whole_overworld_is_saved_and_timed() {
             _ => stages.push((state.stage(), now, now, share)),
         }
     });
+    let (mut longest, mut steps) = (Duration::ZERO, 0);
     let saved = loop {
         if let Some(saved) = save.done() {
             break saved;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        // As a frame does: a submission, done only after all that was submitted before it.
+        let drawing = || {
+            let stages = stages.lock().unwrap();
+            stages.last().is_some_and(|s| s.0 == Stage::Drawing)
+        };
+        let during = drawing();
+        let done = Arc::new(AtomicBool::new(false));
+        let told = Arc::clone(&done);
+        let begun = Instant::now();
+        window.queue.submit([]);
+        window
+            .queue
+            .on_submitted_work_done(move || told.store(true, Ordering::Release));
+        while !done.load(Ordering::Acquire) {
+            window.device.poll(eframe::wgpu::PollType::Poll).unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        if during || drawing() {
+            (longest, steps) = (longest.max(begun.elapsed()), steps + 1);
+        }
+        std::thread::sleep(Duration::from_millis(1));
     };
     let ended = started.elapsed().as_secs_f32();
     saved.unwrap().unwrap();
@@ -375,4 +400,84 @@ fn a_whole_overworld_is_saved_and_timed() {
         println!("{stage:?}: from {first:.2} s to {last:.2} s, share {share:.3}");
     }
     println!("done after {ended:.2} s");
+    println!("while drawing: {steps} steps, the longest {longest:.1?}");
+}
+
+/// A job that waits for packs that never come, which needs no packs of the game.
+#[test]
+fn a_job_outlives_its_world_and_ends_with_the_program() {
+    let _guard = gpu::test_lock();
+    let Ok(gpu) = gpu::Gpu::open(None) else {
+        eprintln!("no graphics device; skipping");
+        return;
+    };
+    let world = Arc::new(World {
+        open: Arc::new(Folders::default().open_world("synthetic:demo").unwrap()),
+        named: String::new(),
+        key: PathBuf::new(),
+        cache: None,
+    });
+    let dir = temp("map-saving");
+    let ctx = egui::Context::default();
+    let mut saving = MapSaving::default();
+    let write = saving.write(Request {
+        world: Arc::clone(&world),
+        packs: SharedPacks::default(),
+        gpu,
+        of: MapOf {
+            dim: Dimension::Overworld,
+            cut: None,
+            light: Light::default(),
+        },
+        area: None,
+        level: MapLevel::ONE,
+        path: PathBuf::new(),
+    });
+    saving.poll(&ctx);
+    assert!(!saving.busy(), "nothing starts before a place is chosen");
+    write(dir.join("a.png"));
+    saving.poll(&ctx);
+    assert!(saving.running());
+    // The world is left: its screen lets go of it, and the job has its own hold.
+    saving.forget_note();
+    drop(world);
+    saving.poll(&ctx);
+    assert!(saving.running());
+    // The program ends.
+    saving.end();
+    assert!(!saving.busy());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_stopped_job_ends_without_a_note_and_a_saved_one_tells_its_file() {
+    let _guard = gpu::test_lock();
+    let Some(setup) = Setup::new() else {
+        return;
+    };
+    let dir = temp("map-saving-note");
+    let path = dir.join("a.png");
+    let ctx = egui::Context::default();
+    let mut saving = MapSaving::default();
+    for stop in [true, false] {
+        saving.write(setup.request(PathBuf::new()))(path.clone());
+        saving.poll(&ctx);
+        if stop {
+            saving.stop();
+            assert!(!saving.running() && saving.busy());
+        }
+        let until = Instant::now() + LIMIT;
+        while saving.busy() {
+            assert!(Instant::now() < until, "the job did not end");
+            std::thread::sleep(Duration::from_millis(1));
+            saving.poll(&ctx);
+        }
+        let told = (!stop).then(|| Ok(path.clone()));
+        assert_eq!(saving.take_fresh(), told.as_ref());
+        assert_eq!(saving.take_fresh(), None);
+        assert_eq!(saving.note(), told.as_ref());
+        assert_eq!(path.exists(), !stop);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }

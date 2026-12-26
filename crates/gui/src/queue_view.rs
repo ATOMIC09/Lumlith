@@ -45,7 +45,7 @@ pub enum Action {
 
 /// The small icons on the buttons.
 #[derive(Clone, Copy)]
-enum Icon {
+pub(crate) enum Icon {
     Up,
     Down,
     Cross,
@@ -381,7 +381,7 @@ fn button(ui: &mut egui::Ui, id: egui::Id, rect: Rect, list: Rect, face: Face) -
 }
 
 /// An icon in a 16 x 16 field at `at`, with round ends.
-fn draw_icon(painter: &Painter, at: Pos2, icon: Icon) {
+pub(crate) fn draw_icon(painter: &Painter, at: Pos2, icon: Icon) {
     let stroke = Stroke::new(1.6, theme::TEXT);
     let line = |from: [f32; 2], to: [f32; 2]| {
         let ends = [from, to].map(|[x, y]| at + vec2(x, y));

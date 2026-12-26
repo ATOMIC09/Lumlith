@@ -118,6 +118,8 @@ impl App {
                     None => self.kept_left().and_then(Kept::scene_to_save),
                 };
                 if let Some(what @ ToSave { serial, .. }) = what {
+                    // Something else is saved now.
+                    self.saving.map.forget_note();
                     let saved = write(what, &mut self.saving);
                     self.ask.save_started(serial, saved);
                 }

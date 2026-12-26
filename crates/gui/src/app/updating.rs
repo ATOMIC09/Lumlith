@@ -5,7 +5,7 @@ use std::time::Duration;
 use eframe::egui;
 
 use super::App;
-use crate::close_ask::only_answers;
+use crate::close_ask::{Lost, only_answers};
 use crate::focus;
 use crate::newer::{State, Version};
 use crate::scene_ask::Then;
@@ -56,12 +56,14 @@ impl App {
         self.give_back_focus(ctx);
     }
 
-    /// The click on "Update": the question first, if renders would be lost.
+    /// The click on "Update": the question first, if renders or the map would be lost.
     pub(super) fn want_update(&mut self, ctx: &egui::Context) {
         let State::Newer(version) = self.newer.state() else {
             return;
         };
-        if self.renders.unfinished() || self.update.pretends_unfinished() {
+        let renders = self.renders.unfinished() || self.update.pretends_unfinished();
+        if let Some(lost) = Lost::of(renders, self.saving.map.running()) {
+            self.update_lost = lost;
             self.update.ask(Some(version));
             ctx.request_repaint();
         } else {
@@ -97,10 +99,10 @@ impl App {
     pub(super) fn show_update(&mut self, ctx: &egui::Context) {
         if let Some(version) = self.update.asking() {
             self.update_box.forget();
-            if let Some(update) = update_box::ask(ctx, &mut self.drawn) {
+            if let Some(update) = update_box::ask(ctx, self.update_lost, &mut self.drawn) {
                 self.update.ask(None);
                 if update {
-                    // The renders' question came first; the scene's follows.
+                    // This question came first; the scene's follows.
                     self.want(ctx, Then::Update(version));
                 } else {
                     self.give_back_focus(ctx);

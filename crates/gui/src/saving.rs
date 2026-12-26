@@ -9,6 +9,7 @@ use project::Settings;
 
 use crate::ask_path::{AskPath, Reply, SaveAs};
 use crate::choose::Which;
+use crate::map_saving::MapSaving;
 
 /// The two files whose place is asked for each time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +82,8 @@ pub struct Saving {
     ask: AskPath,
     /// The folder field was clicked in this frame.
     wanted: bool,
+    /// The map being saved as one picture: here, as it outlives the screen of its world.
+    pub map: MapSaving,
 }
 
 impl Saving {
@@ -110,6 +113,7 @@ impl Saving {
             file,
             ask: AskPath::new(scripted),
             wanted: false,
+            map: MapSaving::default(),
         }
     }
 

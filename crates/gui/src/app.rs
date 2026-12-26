@@ -23,7 +23,7 @@ use crate::areas::Areas;
 use crate::card::Card;
 use crate::changed::Changed;
 use crate::choose::{Change, Choose};
-use crate::close_ask::{CloseAsk, only_answers};
+use crate::close_ask::{CloseAsk, Lost, only_answers};
 use crate::focus::Keys;
 use crate::iso_worker::IsoWorker;
 use crate::light::{self, Light};
@@ -141,6 +141,8 @@ pub struct App {
     opener: Arc<Opener>,
     renders: Renders,
     close: CloseAsk,
+    /// What the question before an update is about.
+    update_lost: Lost,
     /// The question before a scene is lost.
     ask: SceneAsk,
     /// The world left last, whose kept scene alone may have something unsaved.
@@ -271,6 +273,7 @@ impl App {
             opener,
             renders,
             close: CloseAsk::default(),
+            update_lost: Lost::default(),
             ask: SceneAsk::default(),
             left: None,
             closing: false,
@@ -603,6 +606,8 @@ impl App {
     fn go_back(&mut self) {
         self.screen.back();
         self.close_map();
+        // The note of a saved map stays until the world is left.
+        self.saving.map.forget_note();
         self.changed.forget();
         self.scanner.check(&self.items);
     }
@@ -779,10 +784,12 @@ impl App {
 
 impl App {
     /// Waits for what must be kept, and for nothing else: the map workers' icons and region
-    /// files, and the pictures and render files being written. The other workers get
+    /// files, a saved map's leaving nothing half done, and the pictures and render files being written. The other workers get
     /// [`LEAVE_WAIT`]: one that the graphics driver holds longer, building a pipeline, ends with
     /// the program.
     fn write_what_is_kept(&mut self) {
+        // Cancelled here, as the quick exit drops nothing.
+        self.saving.map.end();
         if let Some(map) = self.map.take() {
             let (worker, preview, iso, ..) = map.close();
             self.leaving.push(worker);
@@ -848,6 +855,8 @@ impl eframe::App for App {
             self.close.close(ctx);
             return;
         }
+        // A minimized window skips `ui`, and the question below needs to know.
+        self.saving.map.poll(ctx);
         self.follow_update(ctx);
         let requested = ctx.input(|i| i.viewport().close_requested());
         // Renders first, then the scene. While the scene's question is open, the window stays.
@@ -855,7 +864,8 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
         } else {
-            self.close.check(ctx, self.renders.unfinished());
+            let lost = Lost::of(self.renders.unfinished(), self.saving.map.running());
+            self.close.check(ctx, lost);
             if requested && !self.close.asking() && !self.close.sure() {
                 if let Some(map) = &mut self.map {
                     map.finish_typing();
@@ -950,6 +960,7 @@ impl eframe::App for App {
         }
         self.time_frame();
         self.saving.poll();
+        self.saving.map.poll(&ctx);
         self.chosen(&ctx);
         self.take_over(&ctx);
         self.choose.game_missing = matches!(self.packs.get(), Some(Err(_)));
@@ -967,6 +978,7 @@ impl eframe::App for App {
             || self.screen.is_opening()
             || self.scenes.asking()
             || self.saving.asking()
+            || self.saving.map.busy()
             || self.choose.asking()
             || (self.map.is_some() && self.packs.get().is_none());
         self.remember_switches(&ctx);

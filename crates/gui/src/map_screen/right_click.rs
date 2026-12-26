@@ -62,7 +62,7 @@ fn box_regions(area: BlockRect) -> impl Iterator<Item = (RegionPos, TileKey)> {
 /// The entry that copies a block's coordinates.
 fn copy(block: [i32; 3]) -> Entry {
     Entry {
-        label: "Copy coordinates",
+        label: "Copy coordinates".into(),
         note: Some(coordinates(block)),
         action: Action::Copy(block),
     }
@@ -77,8 +77,8 @@ fn block_entries(
     held: Option<BlockRect>,
 ) -> Vec<Entry> {
     let [x, y, z] = block;
-    let entry = |label, action| Entry {
-        label,
+    let entry = |label: &'static str, action| Entry {
+        label: label.into(),
         note: None,
         action,
     };
@@ -110,7 +110,7 @@ fn picture_entries(block: [i32; 3], turning: bool) -> Vec<Entry> {
         ("Turn around this block", Action::TurnAround(block))
     };
     let turn = Entry {
-        label,
+        label: label.into(),
         note: None,
         action,
     };
@@ -157,6 +157,9 @@ impl MapScreen {
             Action::LookFree => self.preview.turn_around(None),
             Action::SaveAs => self.save_as_wanted = true,
             Action::OpenScene => self.open_scene_wanted = true,
+            Action::SaveMap(level, area) => self.map_wanted = Some((level, area)),
+            // Never chosen.
+            Action::Heading | Action::Line => {}
         }
         ctx.request_repaint();
     }
@@ -353,7 +356,7 @@ mod tests {
     }
 
     fn labels(entries: &[Entry]) -> Vec<&str> {
-        entries.iter().map(|e| e.label).collect()
+        entries.iter().map(|e| &*e.label).collect()
     }
 
     #[test]

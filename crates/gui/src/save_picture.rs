@@ -239,6 +239,11 @@ pub fn picture_name(world_name: &str, of: &Of, folder: &Path) -> String {
     file_name(world_name, of.kind(), folder)
 }
 
+/// The name filled in for a picture of the whole map or a part of it, numbered like the others.
+pub fn map_name(world_name: &str, folder: &Path) -> String {
+    file_name(world_name, "map", folder)
+}
+
 /// The world's name is made valid before the kind is added, so that a long one keeps the kind.
 fn file_name(world_name: &str, kind: &str, folder: &Path) -> String {
     let stem = format!("{} {kind}", file_stem(world_name));

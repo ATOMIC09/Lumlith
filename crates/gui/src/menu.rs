@@ -1,6 +1,7 @@
 //! The menu at the pointer after a right click. It takes its input before the window sees it, so
 //! that a press that closes it does nothing else.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use eframe::egui::{
@@ -10,9 +11,13 @@ use eframe::egui::{
 
 use crate::fonts::regular;
 use crate::{text, theme};
+use map::MapLevel;
 
 /// The height of a row.
 const ROW: f32 = 32.0;
+/// The height of a heading, and of the room a line takes.
+const HEADING: f32 = 28.0;
+const BETWEEN: f32 = 9.0;
 /// Room above the first row and below the last.
 const EDGE: f32 = 4.0;
 /// Room left and right of a row's texts.
@@ -37,13 +42,34 @@ pub enum Action {
     SaveAs,
     /// Asks for a scene file.
     OpenScene,
+    /// Saves the map at this scale; all of the dimension without an area.
+    SaveMap(MapLevel, Option<[i32; 4]>),
+    /// Heads the rows below it; cannot be chosen.
+    Heading,
+    /// A line between two groups; cannot be chosen.
+    Line,
+}
+
+impl Action {
+    /// Whether the pointer and the arrow keys stop at the row.
+    fn can_be_chosen(self) -> bool {
+        !matches!(self, Action::Heading | Action::Line)
+    }
+
+    fn height(self) -> f32 {
+        match self {
+            Action::Heading => HEADING,
+            Action::Line => BETWEEN,
+            _ => ROW,
+        }
+    }
 }
 
 /// A row of the menu.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     /// What the row says.
-    pub label: &'static str,
+    pub label: Cow<'static, str>,
     /// What stands at its right end, quietly.
     pub note: Option<String>,
     /// What it does.
@@ -61,6 +87,8 @@ struct Open {
     at: Pos2,
     /// The least width: that of a menu that hangs under a control, 0 for one at the pointer.
     least: f32,
+    /// `at` is where its right edge goes, not its left.
+    from_right: bool,
     /// Where it was last painted.
     rect: Rect,
     /// The window it was painted in.
@@ -76,8 +104,24 @@ impl Open {
         if !self.rect.contains(at) {
             return None;
         }
-        let row = ((at.y - self.rect.top() - EDGE) / ROW).floor();
-        (row >= 0.0 && (row as usize) < self.entries.len()).then_some(row as usize)
+        let mut top = self.rect.top() + EDGE;
+        for (i, entry) in self.entries.iter().enumerate() {
+            let below = top + entry.action.height();
+            if at.y >= top && at.y < below {
+                return entry.action.can_be_chosen().then_some(i);
+            }
+            top = below;
+        }
+        None
+    }
+
+    /// The row the arrow keys go to from the one chosen, `down` or up, around the ends.
+    fn step(&self, down: bool) -> Option<usize> {
+        let rows = self.entries.len();
+        let from = self.row.unwrap_or(if down { rows - 1 } else { 0 });
+        (1..=rows)
+            .map(|n| (from + if down { n } else { rows - n }) % rows)
+            .find(|&i| self.entries[i].action.can_be_chosen())
     }
 }
 
@@ -97,6 +141,7 @@ impl Menu {
             entries,
             at,
             least: 0.0,
+            from_right: false,
             rect: Rect::NOTHING,
             screen: None,
             row: None,
@@ -112,9 +157,24 @@ impl Menu {
         }
     }
 
-    /// Whether the menu under a control is open.
+    /// The same with its top right at `at`.
+    pub fn open_under_right(&mut self, at: Pos2, entries: Vec<Entry>, least: f32) {
+        self.open_under(at, entries, least);
+        if let Some(open) = &mut self.open {
+            open.from_right = true;
+        }
+    }
+
+    /// Whether the menu under a control, from its left edge, is open.
     pub fn hangs(&self) -> bool {
-        self.open.as_ref().is_some_and(|open| open.least > 0.0)
+        self.open
+            .as_ref()
+            .is_some_and(|open| open.least > 0.0 && !open.from_right)
+    }
+
+    /// Whether the menu under a control, up to its right edge, is open.
+    pub fn hangs_right(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| open.from_right)
     }
 
     /// Whether the menu is open.
@@ -186,13 +246,10 @@ impl Menu {
                 let Some(open) = &mut self.open else {
                     return false;
                 };
-                let rows = open.entries.len();
                 match key {
                     Key::Escape => self.open = None,
-                    Key::ArrowDown => open.row = Some(open.row.map_or(0, |r| (r + 1) % rows)),
-                    Key::ArrowUp => {
-                        open.row = Some(open.row.map_or(rows - 1, |r| (r + rows - 1) % rows));
-                    }
+                    Key::ArrowDown => open.row = open.step(true),
+                    Key::ArrowUp => open.row = open.step(false),
                     Key::Enter => {
                         if let Some(row) = open.row {
                             self.act(row);
@@ -233,18 +290,29 @@ impl Menu {
             .iter()
             .map(|e| {
                 let note = e.note.as_ref().map(|n| lay(n, theme::QUIET));
-                (lay(e.label, theme::TEXT), note)
+                let colour = if e.action == Action::Heading {
+                    theme::QUIET
+                } else {
+                    theme::TEXT
+                };
+                (lay(&e.label, colour), note)
             })
             .collect();
         let wide = rows
             .iter()
             .map(|(label, note)| label.size().x + note.as_ref().map_or(0.0, |n| GAP + n.size().x))
             .fold(0.0, f32::max);
+        let high: f32 = open.entries.iter().map(|e| e.action.height()).sum();
         let size = vec2(
             (wide + 2.0 * SIDE).ceil().max(open.least),
-            rows.len() as f32 * ROW + 2.0 * EDGE,
+            high + 2.0 * EDGE,
         );
-        open.rect = place(open.at, size, screen);
+        let at = if open.from_right {
+            pos2(open.at.x - size.x, open.at.y)
+        } else {
+            open.at
+        };
+        open.rect = place(at, size, screen);
         let rect = open.rect;
         painter.rect_filled(rect, 3.0, theme::BAR);
         painter.rect_stroke(
@@ -253,20 +321,32 @@ impl Menu {
             Stroke::new(1.0, theme::BORDER),
             StrokeKind::Inside,
         );
-        for (i, (label, note)) in rows.into_iter().enumerate() {
-            let top = rect.top() + EDGE + i as f32 * ROW;
-            let row = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), ROW));
+        let mut top = rect.top() + EDGE;
+        for (i, ((label, note), entry)) in rows.into_iter().zip(&open.entries).enumerate() {
+            let high = entry.action.height();
+            let row = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), high));
+            top += high;
+            if entry.action == Action::Line {
+                let y = row.center().y.round();
+                painter.hline(rect.x_range(), y, Stroke::new(1.0, theme::BORDER));
+                continue;
+            }
             if open.row == Some(i) {
                 painter.rect_filled(row.shrink2(vec2(1.0, 0.0)), 0.0, theme::BUTTON);
             }
             let left = pos2(row.left() + SIDE, row.center().y);
-            text::galley(&painter, left, Align::Min, label, theme::TEXT);
+            let colour = if entry.action == Action::Heading {
+                theme::QUIET
+            } else {
+                theme::TEXT
+            };
+            text::galley(&painter, left, Align::Min, label, colour);
             if let Some(note) = note {
                 let right = pos2(row.right() - SIDE, row.center().y);
                 text::galley(&painter, right, Align::Max, note, theme::QUIET);
             }
         }
-        for entry in &open.entries {
+        for entry in open.entries.iter().filter(|e| e.action != Action::Line) {
             let note = entry
                 .note
                 .as_ref()
@@ -326,8 +406,8 @@ mod tests {
 
     fn menu() -> Menu {
         let mut menu = Menu::default();
-        let entry = |label, action| Entry {
-            label,
+        let entry = |label: &'static str, action| Entry {
+            label: label.into(),
             note: None,
             action,
         };
@@ -389,6 +469,61 @@ mod tests {
             assert_eq!(feed(&mut m, vec![button(5.0, 5.0, outside, false)]), 0);
             assert_eq!(feed(&mut m, vec![button(5.0, 5.0, outside, true)]), 1);
             assert_eq!(m.take(), None);
+        }
+    }
+
+    /// A menu as that of the map's sizes: a heading, a row, a line, a heading, two rows.
+    fn headed() -> Menu {
+        let entry = |action| Entry {
+            label: "a".into(),
+            note: None,
+            action,
+        };
+        let size = |p| Action::SaveMap(MapLevel::new(1, p).unwrap(), None);
+        let actions = [
+            Action::Heading,
+            size(16),
+            Action::Line,
+            Action::Heading,
+            size(4),
+            size(1),
+        ];
+        let mut menu = Menu::default();
+        menu.open(pos2(100.0, 100.0), actions.map(entry).to_vec());
+        if let Some(open) = &mut menu.open {
+            let high: f32 = actions.iter().map(|a| a.height()).sum();
+            open.rect = Rect::from_min_size(pos2(100.0, 100.0), vec2(288.0, high + 2.0 * EDGE));
+        }
+        menu
+    }
+
+    #[test]
+    fn the_pointer_and_the_arrow_keys_pass_headings_and_the_line() {
+        let size = |p| Some(Action::SaveMap(MapLevel::new(1, p).unwrap(), None));
+        let left = PointerButton::Primary;
+        // The middle of each row from the top.
+        let expected = [None, size(16), None, None, size(4), size(1)];
+        let middles = [118.0, 148.0, 168.0, 187.0, 217.0, 249.0];
+        for (y, chosen) in middles.into_iter().zip(expected) {
+            let mut m = headed();
+            let click = vec![button(150.0, y, left, true), button(150.0, y, left, false)];
+            assert_eq!(feed(&mut m, click), 0);
+            assert_eq!(m.take(), chosen, "{y}");
+            assert_eq!(m.is_open(), chosen.is_none(), "{y}");
+        }
+        for (keys, chosen) in [
+            (vec![Key::ArrowDown], size(16)),
+            (vec![Key::ArrowDown; 2], size(4)),
+            (vec![Key::ArrowDown; 4], size(16)),
+            (vec![Key::ArrowUp], size(1)),
+            (vec![Key::ArrowUp; 3], size(16)),
+            (vec![Key::ArrowUp; 4], size(1)),
+        ] {
+            let mut m = headed();
+            let mut events: Vec<Event> = keys.iter().map(|&k| key(k)).collect();
+            events.push(key(Key::Enter));
+            assert_eq!(feed(&mut m, events), 0);
+            assert_eq!(m.take(), chosen, "{keys:?}");
         }
     }
 

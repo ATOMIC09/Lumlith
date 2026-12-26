@@ -5,15 +5,16 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, Color32, Key, Rect, Sense, pos2, vec2};
 
-use crate::close_ask::{button, modal, question};
+use crate::close_ask::{Lost, button, modal, question};
 use crate::focus::Region;
 use crate::fonts::{regular, semibold};
 use crate::newer::Version;
 use crate::queue_view::BAR;
 use crate::{pixels, text, theme};
 
-/// What is asked while renders are not finished.
+/// What is asked while renders are not finished, and while only the map is being saved.
 const QUESTION: &str = "Renders are not finished. Update anyway?";
+const MAP_QUESTION: &str = "The map is not saved yet. Update anyway?";
 /// What the box says of what comes after the download.
 const RESTARTS: &str = "Lumlith will restart when the download is done.";
 /// The box's button.
@@ -25,9 +26,14 @@ const HEIGHT: f32 = 182.0;
 /// How long a speed stands before another is written.
 const SPEED_STANDS: Duration = Duration::from_millis(500);
 
-/// The answer to the question, if there is one: true to update, false to keep rendering.
-pub fn ask(ctx: &egui::Context, drawn: &mut Vec<String>) -> Option<bool> {
-    let (keep, update, dismissed) = question(ctx, QUESTION, "Update", drawn);
+/// The answer to the question about what would be `lost`, if there is one: true to update,
+/// false to go on with the work.
+pub fn ask(ctx: &egui::Context, lost: Lost, drawn: &mut Vec<String>) -> Option<bool> {
+    let says = match lost {
+        Lost::Renders => QUESTION,
+        Lost::Map => MAP_QUESTION,
+    };
+    let (keep, update, dismissed) = question(ctx, says, lost.keep(), "Update", drawn);
     (keep || update || dismissed).then_some(update)
 }
 
@@ -170,6 +176,33 @@ mod tests {
     use super::*;
 
     const MB: u64 = 1 << 20;
+
+    #[test]
+    fn the_question_before_an_update_is_about_what_would_be_lost() {
+        let asked = |renders, map| {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::fonts::system_fonts().unwrap());
+            let mut drawn = Vec::new();
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ask(ui.ctx(), Lost::of(renders, map).unwrap(), &mut drawn);
+            });
+            output.textures_delta.clear();
+            drawn
+        };
+        let renders = [
+            "Renders are not finished. Update anyway?",
+            "Keep rendering",
+            "Update",
+        ];
+        let map = [
+            "The map is not saved yet. Update anyway?",
+            "Keep saving",
+            "Update",
+        ];
+        assert_eq!(asked(false, true), map);
+        assert_eq!(asked(true, false), renders);
+        assert_eq!(asked(true, true), renders);
+    }
 
     #[test]
     fn percent_is_rounded_down() {

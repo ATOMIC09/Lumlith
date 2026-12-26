@@ -160,6 +160,8 @@ impl App {
         let since = self.card.since().unwrap_or_else(Instant::now);
         let deadline = Instant::now() + WAIT;
         let mut tab = self.back.tab;
+        // It draws on the lost device.
+        self.saving.map.end();
         if let Some(map) = self.map.take() {
             tab = Some(map.tab());
             let key = map.key().to_path_buf();

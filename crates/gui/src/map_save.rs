@@ -1,6 +1,4 @@
 //! Saving the map as one picture: the sizes offered and the job that draws and writes it.
-// Until the window offers it.
-#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

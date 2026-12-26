@@ -31,6 +31,7 @@ mod light;
 mod look_hold;
 mod map_layers;
 mod map_save;
+mod map_saving;
 mod map_screen;
 mod map_worker;
 mod menu;

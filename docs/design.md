@@ -116,6 +116,8 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Save"; "Saved" for 2 seconds; grey while a window to save is open | Writes the scene's file, without asking once it has one. A render never writes it |
 | "Open scene", only while there is no scene | The way to a saved one; with a scene it is in the menu. A scene file or a world folder dropped on the window opens too |
 | "Screenshot" | Keeps what is on the screen, without box and marks, where the user chooses. Not "picture": that reads like the finished render |
+| Small arrow beside "Screenshot", only on the map, hint "Save the whole map": a menu with sizes under "In view" (sharper than the screen) and "Whole map", each with its pixels | The map as one picture, larger than the screen. The pixels say what one gets. Quiet while a map is being saved and while the world's bounds are not known |
+| "Saving the map", the percent and an "x" (hint "Stop") while it is saved, on every tab; then where it was saved, or why not | Shows how long to wait while one goes on working, and stops it. In a narrow window the words go first |
 
 **"Save changes to "Cherry house"?"** ("Save this scene?" without a file), with "Save" (Enter), "Don't save" and "Cancel" (Escape), in the middle of the darkened window: only while the yellow dot stands, before a new box, another scene, another world, an update and closing. Going back to the worlds does not ask, as the world keeps its scene until another one is opened. A cancel in the window to save, or a file that cannot be written, leaves all as it is. Unfinished renders are asked about first.
 
@@ -196,9 +198,9 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Remove Lumlith? Your pictures and scenes stay.", asked by the program itself when it is removed in Windows' settings | A click there can be a mistake; says what is not lost |
 | Tick "Also delete saved maps and settings (243 MB)", on | They are of no use without the program; off for those who come back |
 
-**On every screen.** "The graphics card was reset. A running render starts again.", for 8 seconds: the window has just opened again by itself. "Renders are not finished. Close anyway?": hours of work would be lost by a click.
+**On every screen.** "The graphics card was reset. A running render starts again.", for 8 seconds: the window has just opened again by itself. "Renders are not finished. Close anyway?": hours of work would be lost by a click. "The map is not saved yet. Close anyway?" with "Keep saving" and "Close", for a map being saved; with unfinished renders theirs is asked and counts for both.
 
-**While an update is downloaded** the window is dimmed and only a box in its middle works, as with the question about renders: Lumlith closes right after it, so nobody may be in the middle of a world then. With unfinished renders "Renders are not finished. Update anyway?" comes first, right after the click on "Update".
+**While an update is downloaded** the window is dimmed and only a box in its middle works, as with the question about renders: Lumlith closes right after it, so nobody may be in the middle of a world then. With unfinished renders "Renders are not finished. Update anyway?" comes first, right after the click on "Update"; "The map is not saved yet. Update anyway?" likewise while only a map is being saved.
 
 | Part | Reason |
 | --- | --- |

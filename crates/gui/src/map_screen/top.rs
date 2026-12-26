@@ -3,10 +3,12 @@
 use std::path::PathBuf;
 
 use eframe::egui::{self, Rect, pos2};
+use map::MapLevel;
 use project::{SceneBox, SceneFile};
 
 use super::MapScreen;
-use crate::box_view;
+use crate::box_view::{self, Arrow, Ends};
+use crate::map_save::{self, Request, Size};
 use crate::menu::{Action, Entry};
 use crate::opened::{Tab, tabs_width};
 use crate::save;
@@ -17,6 +19,35 @@ use crate::scene_bar::{self, Places};
 
 /// The least width of the menu under the scene's name.
 const MENU: f32 = 188.0;
+/// That of the menu under the arrow beside "Screenshot".
+const SIZES: f32 = 288.0;
+
+/// The menu of the map's sizes: those of the part in view, `area`, and those of the whole map.
+fn size_entries(view: &[Size], area: [i32; 4], whole: &[Size]) -> Vec<Entry> {
+    let plain = |label: &'static str, action| Entry {
+        label: label.into(),
+        note: None,
+        action,
+    };
+    let size = |size: &Size, area| Entry {
+        label: size.label().into(),
+        note: Some(format!("{} x {}", size.pixels[0], size.pixels[1])),
+        action: Action::SaveMap(size.level, area),
+    };
+    let mut entries = Vec::new();
+    if !view.is_empty() {
+        entries.push(plain("In view", Action::Heading));
+        entries.extend(view.iter().map(|s| size(s, Some(area))));
+    }
+    if !whole.is_empty() {
+        if !entries.is_empty() {
+            entries.push(plain("", Action::Line));
+        }
+        entries.push(plain("Whole map", Action::Heading));
+        entries.extend(whole.iter().map(|s| size(s, None)));
+    }
+    entries
+}
 
 impl MapScreen {
     /// Takes Escape on the preview, or if a height field or the render box has a use for it.
@@ -111,14 +142,12 @@ impl MapScreen {
         Some(settings.scene(&self.world.named, self.of.dim, bounds))
     }
 
-    /// Where the names and the tabs go in `bar`.
-    pub(super) fn bar_places(&self, ui: &egui::Ui, bar: Rect) -> Places {
+    /// Where the names and the tabs go in `bar`; `saving` while the map is being saved.
+    pub(super) fn bar_places(&self, ui: &egui::Ui, bar: Rect, saving: bool) -> Places {
         let painter = ui.painter();
         let scene = self.doc_scene().map(|_| self.doc.name());
-        let mut right = bar.right() - 16.0 - scene_bar::button_width(painter, "Screenshot");
-        if scene.is_none() {
-            right -= 8.0 + scene_bar::button_width(painter, "Open scene");
-        }
+        let arrow = self.tab == Tab::Map;
+        let right = box_view::ends_left(painter, bar, scene.is_none(), arrow, saving);
         let tabs = tabs_width(painter);
         let wants = scene_bar::widths(painter, &self.name, scene.as_deref(), tabs);
         scene_bar::places(bar, right, &wants)
@@ -134,6 +163,13 @@ impl MapScreen {
     ) {
         let ctx = ui.ctx().clone();
         self.take_scenes_saved(&ctx);
+        // The map that has just been written is the last thing saved.
+        if let Some(file) = saving.map.take_fresh() {
+            (self.saved, self.saved_picture) = (None, None);
+            if let Ok(path) = file {
+                self.printed = Some(path.clone());
+            }
+        }
         let scene = self.doc_scene();
         // Only the last thing saved has a note, and only while it is what is on screen.
         let note = match (&self.saved, &self.saved_picture) {
@@ -142,15 +178,37 @@ impl MapScreen {
                 .filter(|_| scene.as_ref().is_some_and(|s| saved.is_of(s))),
             (None, Some(saved)) => (self.pictured(&ctx).as_ref() == Some(&saved.of))
                 .then(|| save::note(saved.file.as_deref().map_err(String::as_str))),
-            (None, None) => None,
+            (None, None) => {
+                (saving.map.note()).map(|file| save::note(file.as_deref().map_err(String::as_str)))
+            }
         };
         let note = note.as_ref().map(|(text, colour)| (text.as_str(), *colour));
         // Placed anew: the scene may have come or changed since the tabs were drawn.
-        let places = self.bar_places(ui, bar);
+        let share = saving.map.share();
+        let places = self.bar_places(ui, bar, share.is_some());
         let least = places.tabs + tabs_width(ui.painter()) + 16.0;
-        let (shot, open) =
-            box_view::screenshot_button(ui, bar, scene.is_none(), least, note, drawn);
-        self.open_scene_wanted |= open;
+        let arrow = (self.tab == Tab::Map).then(|| Arrow {
+            // The bounds are all zero while they are not known.
+            usable: !saving.map.busy() && !self.chunks.is_empty() && self.bounds != [0; 4],
+            open: self.menu.hangs_right(),
+        });
+        let ends = Ends {
+            open_scene: scene.is_none(),
+            arrow,
+            share,
+            note,
+        };
+        let right = box_view::screenshot_button(ui, bar, ends, least, drawn);
+        self.open_scene_wanted |= right.open_scene;
+        if right.stop {
+            saving.map.stop();
+            ctx.request_repaint();
+        }
+        if let Some(at) = right.arrow {
+            self.open_sizes(at);
+            ctx.request_repaint();
+        }
+        let shot = right.shot;
 
         let now = ctx.input(|i| i.time);
         let serial = self.doc.serial();
@@ -170,8 +228,8 @@ impl MapScreen {
         let pressed = scene_bar::draw(ui, bar, &self.name, shown, places, drawn);
         self.bar_drawn = true;
         if let Some(at) = pressed.menu {
-            let entry = |label, action| Entry {
-                label,
+            let entry = |label: &'static str, action| Entry {
+                label: label.into(),
                 note: None,
                 action,
             };
@@ -188,11 +246,60 @@ impl MapScreen {
             self.finish_fields();
             self.save_picture(&ctx, saving);
         }
+        if let Some((level, area)) = self.map_wanted.take() {
+            self.save_map(&ctx, level, area, saving);
+        }
         self.picture_step(&ctx);
         let save_as = std::mem::take(&mut self.save_as_wanted);
         if save_as || pressed.save {
             self.save_scene(&ctx, save_as, saving);
         }
+    }
+
+    /// Opens the menu of the sizes the map can be saved at, under the arrow's right end `at`.
+    fn open_sizes(&mut self, at: egui::Pos2) {
+        // What is still being typed is part of what is shown.
+        self.finish_fields();
+        let (area, view) = match &self.view {
+            Some(view) => {
+                let area = map_save::view_area(view, self.bounds);
+                (area, map_save::in_view(area, view.level()))
+            }
+            None => ([0; 4], Vec::new()),
+        };
+        let entries = size_entries(&view, area, &map_save::whole(self.bounds));
+        self.menu.open_under_right(at, entries, SIZES);
+    }
+
+    /// Asks where to save the map as it is now, at `level`, and has the job started there.
+    fn save_map(
+        &mut self,
+        ctx: &egui::Context,
+        level: MapLevel,
+        area: Option<[i32; 4]>,
+        saving: &mut Saving,
+    ) {
+        if !saving.free() || saving.map.busy() {
+            return;
+        }
+        (self.saved, self.saved_picture) = (None, None);
+        saving.map.forget_note();
+        let folder = saving
+            .screenshot_folder()
+            .unwrap_or(std::path::Path::new(""));
+        let name = save_picture::map_name(&self.name, folder);
+        let write = saving.map.write(Request {
+            world: std::sync::Arc::clone(&self.world),
+            packs: std::sync::Arc::clone(&self.packs),
+            gpu: self.gpu.clone(),
+            of: self.of,
+            area,
+            level,
+            // The one chosen takes its place.
+            path: PathBuf::new(),
+        });
+        saving.want_save(Kind::Screenshot, name, write);
+        ctx.request_repaint();
     }
 
     /// "Save", or "Save as": writes the scene to its file, or asks where.
@@ -207,6 +314,7 @@ impl MapScreen {
             return;
         }
         (self.saved, self.saved_picture) = (None, None);
+        saving.map.forget_note();
         let serial = self.doc.serial();
         if let Some(file) = scene_bar::writes_to(self.doc.file(), save_as) {
             let saved = save::save(file, scene);
@@ -229,5 +337,56 @@ impl MapScreen {
         while let Ok((serial, saved)) = self.scenes_written.1.try_recv() {
             self.scene_saved(ctx, serial, saved);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view::MapView;
+
+    /// The rows' texts, with the area of the sizes that can be chosen.
+    fn rows(shown: MapLevel) -> Vec<(String, Option<Option<[i32; 4]>>)> {
+        let bounds = [-256, -256, 256, 256];
+        let view = MapView::new(shown, [0, 0], [400, 300]);
+        let area = map_save::view_area(&view, bounds);
+        let in_view = map_save::in_view(area, shown);
+        let entries = size_entries(&in_view, area, &map_save::whole(bounds));
+        entries
+            .into_iter()
+            .map(|e| match e.action {
+                Action::SaveMap(_, area) => {
+                    (format!("{} {}", e.label, e.note.unwrap()), Some(area))
+                }
+                Action::Line => ("-".to_string(), None),
+                _ => (e.label.into_owned(), None),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_view_zoomed_out_is_offered_sharper_than_the_screen() {
+        let of_view = Some(Some([-200, -150, 200, 150]));
+        let whole = Some(None);
+        let expected = [
+            ("In view", None),
+            ("16 pixels per block 6400 x 4800", of_view),
+            ("4 pixels per block 1600 x 1200", of_view),
+            ("-", None),
+            ("Whole map", None),
+            ("16 pixels per block 8192 x 8192", whole),
+            ("4 pixels per block 2048 x 2048", whole),
+            ("1 pixel per block 512 x 512", whole),
+        ];
+        let expected = expected.map(|(words, area)| (words.to_string(), area));
+        assert_eq!(rows(MapLevel::ONE), expected);
+    }
+
+    #[test]
+    fn a_view_zoomed_all_the_way_in_offers_only_the_whole_map() {
+        let rows = rows(MapLevel::new(1, 16).unwrap());
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].0, "Whole map");
+        assert!(rows.iter().all(|r| r.0 != "-" && r.0 != "In view"));
     }
 }
