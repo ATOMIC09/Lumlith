@@ -29,6 +29,7 @@ mod model_cache;
 mod models;
 mod names;
 pub mod nbt;
+mod nudge;
 mod packed;
 mod pictures;
 mod quad;

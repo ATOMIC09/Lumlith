@@ -15,7 +15,9 @@ use crate::blockstates::{Looks, definition};
 use crate::build::{self, is_full_cube};
 use crate::cell_table::{self, Known};
 use crate::liquid;
+use crate::nudge;
 use crate::shown;
+use crate::state::short_name;
 use crate::things::{DATA, SHOWS};
 
 /// The block alone: the state without what a sign or an entity adds to it, which the rules do
@@ -30,17 +32,49 @@ fn block_alone(state: &BlockState) -> Cow<'_, BlockState> {
     Cow::Owned(state)
 }
 
+/// The models of plants in the middle of their block, by state and look: each is built once
+/// from the files and shifted for every place it moves to.
+type Unmoved = HashMap<(BlockState, u32), (Family, Model)>;
+
 /// The model of one layer's state with this context: the block, or water or lava, with all
 /// that shows in the cell. An air cell has only what shows.
-fn layer_model(files: &GameFiles, state: &BlockState, context: u32) -> (Family, Model) {
-    shown::joined(files, state, || {
-        liquid::model(state, context).unwrap_or_else(|| build::own_model(files, state, context))
+fn layer_model(
+    files: &GameFiles,
+    unmoved: &mut Unmoved,
+    state: &BlockState,
+    context: u32,
+) -> (Family, Model) {
+    // Water and lava use the whole context for their shape; they never move.
+    let moved = match liquid::kind(state) {
+        Some(_) => 0,
+        None => context >> nudge::SHIFT,
+    };
+    shown::joined(files, state, moved, || {
+        if let Some(liquid) = liquid::model(state, context) {
+            return liquid;
+        }
+        if moved == 0 {
+            return build::own_model(files, state, context);
+        }
+        let look = context & nudge::LOOK;
+        let (family, mut model) = unmoved
+            .entry((state.clone(), look))
+            .or_insert_with(|| build::own_model(files, state, look))
+            .clone();
+        // A stand-in for an unknown block stays where it is.
+        if !model.fallback {
+            nudge::apply(&mut model, short_name(state), moved);
+        }
+        (family, model)
     })
 }
 
-/// The rules of Java cells: a state with several looks takes one by the cell's place.
+/// The rules of Java cells: a state with several looks takes one by the cell's place, and a
+/// plant stands beside the middle by it.
 pub struct JavaRules<'a> {
     files: &'a GameFiles,
+    /// False: every plant stands in the middle.
+    moving: bool,
     /// Tells these rules apart from all others in the threads' tables.
     number: u64,
     /// Per state asked about: true when it is a whole opaque cube. The threads share it so that
@@ -54,9 +88,17 @@ impl<'a> JavaRules<'a> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         JavaRules {
             files,
+            moving: true,
             number: NEXT.fetch_add(1, Ordering::Relaxed),
             cubes: RwLock::new(HashMap::new()),
         }
+    }
+
+    fn moves(&self, known: &Known, state: &BlockState) -> bool {
+        self.moving
+            && *known
+                .moves
+                .get_or_init(|| nudge::range(short_name(state)).is_some())
     }
 
     fn is_cube(&self, state: &BlockState) -> bool {
@@ -127,19 +169,29 @@ fn place_hash([x, y, z]: [i32; 3]) -> u64 {
 }
 
 impl JavaRules<'_> {
+    /// The number of the move at this place, above [`nudge::SHIFT`]; 0 for a block that stays.
+    fn moved(&self, [x, _, z]: [i32; 3], known: &Known, state: &BlockState) -> u32 {
+        if !self.moves(known, state) {
+            return 0;
+        }
+        // The high bits, as the looks use the low ones of the same kind of number.
+        let number = (place_hash([x, 0, z]) >> 32) as u32 % nudge::MOVES + 1;
+        number << nudge::SHIFT
+    }
+
     /// Which of its looks the state takes at this place.
     fn look<'a>(
         &self,
         pos: [i32; 3],
+        known: &Known,
         state: &BlockState,
         lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
     ) -> u32 {
-        let known = cell_table::known(self.number, state);
         let looks = known.looks.get_or_init(|| {
             let state = block_alone(state);
             definition(self.files, &state).map_or(Looks::One, |d| d.looks(&state))
         });
-        if matches!(looks, Looks::One) || self.is_buried(state, &known, lookup) {
+        if matches!(looks, Looks::One) || self.is_buried(state, known, lookup) {
             0
         } else {
             looks.number(place_hash(pos))
@@ -152,7 +204,9 @@ impl CellRules for JavaRules<'_> {
         if state.name == AIR {
             return false;
         }
-        liquid::kind(state).is_some() || build::choices(self.files, &block_alone(state)) > 1
+        liquid::kind(state).is_some()
+            || (self.moving && nudge::range(short_name(state)).is_some())
+            || build::choices(self.files, &block_alone(state)) > 1
     }
 
     fn context<'a>(
@@ -169,7 +223,9 @@ impl CellRules for JavaRules<'_> {
         } else if layer0.name == AIR {
             0
         } else {
-            self.look(pos, layer0, &seen)
+            // One look in the thread's table for both: this is asked for every cell of grass.
+            let known = cell_table::known(self.number, layer0);
+            self.look(pos, &known, layer0, &seen) | self.moved(pos, &known, layer0)
         };
         Context {
             layer0: number,
@@ -183,6 +239,7 @@ impl CellRules for JavaRules<'_> {
 pub struct JavaCells<'a> {
     rules: JavaRules<'a>,
     registry: &'a mut Registry,
+    unmoved: Unmoved,
 }
 
 impl<'a> JavaCells<'a> {
@@ -191,7 +248,16 @@ impl<'a> JavaCells<'a> {
         JavaCells {
             rules: JavaRules::new(files),
             registry,
+            unmoved: Unmoved::new(),
         }
+    }
+
+    /// Cells like [`JavaCells::new`]'s but with every plant in the middle of its block, for
+    /// pictures seen from straight above.
+    pub fn centred(files: &'a GameFiles, registry: &'a mut Registry) -> JavaCells<'a> {
+        let mut cells = JavaCells::new(files, registry);
+        cells.rules.moving = false;
+        cells
     }
 
     /// The registry the models are in.
@@ -212,9 +278,10 @@ impl CellModels for JavaCells<'_> {
         ctx: Context,
     ) -> CellModel {
         let files = self.rules.files;
-        let id = self
-            .registry
-            .cell_in(layer0, layer1, ctx, |s, c| layer_model(files, s, c));
+        let unmoved = &mut self.unmoved;
+        let id = self.registry.cell_in(layer0, layer1, ctx, |s, c| {
+            layer_model(files, unmoved, s, c)
+        });
         CellModel {
             id,
             fallback: self.registry.get(id).fallback,

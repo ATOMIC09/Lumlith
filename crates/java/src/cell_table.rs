@@ -26,6 +26,8 @@ pub(crate) struct Known {
     pub(crate) looks: OnceCell<Looks>,
     /// True when the state is a whole opaque cube.
     pub(crate) cube: OnceCell<bool>,
+    /// True when the block stands beside the middle by its place.
+    pub(crate) moves: OnceCell<bool>,
 }
 
 /// A fast hasher for addresses.
@@ -83,6 +85,7 @@ impl Table {
                     state: state.clone(),
                     looks: OnceCell::new(),
                     cube: OnceCell::new(),
+                    moves: OnceCell::new(),
                 });
                 self.by_value.insert(state.clone(), Rc::clone(&known));
                 known

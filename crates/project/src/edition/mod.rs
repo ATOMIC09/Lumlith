@@ -106,6 +106,15 @@ impl Packs {
         }
     }
 
+    /// Like [`Packs::cells`], for the plain map: what moves a little beside the middle of its
+    /// block in a scene stays in the middle.
+    pub fn map_cells<'a>(&'a self, registry: &'a mut Registry) -> Cells<'a> {
+        match &self.files {
+            Files::Bedrock(_) => self.cells(registry),
+            Files::Java(java) => Cells::Java(Box::new(JavaCells::centred(&java.game, registry))),
+        }
+    }
+
     /// The edition's rules of which cells depend on their neighbours.
     pub fn rules(&self) -> Box<dyn CellRules + '_> {
         match &self.files {

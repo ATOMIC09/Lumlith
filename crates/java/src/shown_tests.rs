@@ -25,12 +25,12 @@ fn a_cell_of_air_has_only_what_shows_in_it() {
     let dir = TempDir::new("shown");
     let files = game(&dir);
     let own = || panic!("air has no block of its own");
-    let (family, model) = joined(&files, &air(&[frame([0; 3])]), own);
+    let (family, model) = joined(&files, &air(&[frame([0; 3])]), 0, own);
     assert_eq!(family, Family::Special);
     assert!(!model.parts.is_empty());
     assert!(!model.fallback);
     // Wholly outside: left out.
-    let (family, model) = joined(&files, &air(&[frame([1, 0, 0])]), own);
+    let (family, model) = joined(&files, &air(&[frame([1, 0, 0])]), 0, own);
     assert_eq!((family, model), (Family::Air, Model::air()));
 }
 
@@ -49,12 +49,12 @@ fn a_block_from_the_next_cell_is_moved_and_what_cannot_be_built_is_left_out() {
     ];
     let own = || (Family::Cube, Model::air());
     // A head of the cell below stays below.
-    let (_, model) = joined(&files, &air(&things), own);
+    let (_, model) = joined(&files, &air(&things), 0, own);
     assert!(model.parts.is_empty());
     // Beside its own block it joins the block's parts.
     let mut state = air(&[thing("minecraft:creeper_head", [0; 3])]);
     state.name = "minecraft:stone".into();
-    let (family, model) = joined(&files, &state, own);
+    let (family, model) = joined(&files, &state, 0, own);
     assert_eq!(family, Family::Cube);
     assert!(!model.parts.is_empty());
 }

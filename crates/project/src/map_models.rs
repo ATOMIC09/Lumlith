@@ -33,7 +33,7 @@ impl<'a> WorldModels<'a> {
         biomes: Option<&'a dyn BiomeSource>,
     ) -> WorldModels<'a> {
         WorldModels {
-            cells: packs.cells(registry),
+            cells: packs.map_cells(registry),
             packs,
             tints,
             biomes,

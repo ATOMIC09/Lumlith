@@ -6,16 +6,19 @@ use world::{BlockState, PropValue};
 use crate::GameFiles;
 use crate::build::own_model;
 use crate::hung;
+use crate::nudge;
 use crate::quad::{Affine, Quad, in_cell, parts};
 use crate::stand;
 use crate::state::property;
 use crate::things::{ARMOR_STAND, DATA, Data, ITEM_FRAME, PAINTING, SHOWS, Shown, shown_from_text};
 
 /// The model of a cell: the block's own (`own`, not asked for air) with the parts of all that
-/// shows in the cell. What cannot be built is left out.
+/// shows in the cell. What cannot be built is left out. `moved` is the move of the cell's block,
+/// which what stands above or below it in one piece takes too.
 pub(crate) fn joined(
     files: &GameFiles,
     state: &BlockState,
+    moved: u32,
     own: impl FnOnce() -> (Family, Model),
 ) -> (Family, Model) {
     let air = state.name == world::AIR;
@@ -44,7 +47,7 @@ pub(crate) fn joined(
             ARMOR_STAND => stand::stand(files, &thing.properties),
             name if name.starts_with("lumlith:") => Vec::new(),
             _ => {
-                model.parts.extend(block(files, &thing));
+                model.parts.extend(block(files, &thing, moved));
                 continue;
             }
         };
@@ -68,7 +71,7 @@ fn entity(quads: Vec<Quad>, at: [i32; 3]) -> Vec<Part> {
 }
 
 /// The parts of a block that reaches into the cell from its own.
-fn block(files: &GameFiles, thing: &Shown) -> Vec<Part> {
+fn block(files: &GameFiles, thing: &Shown, moved: u32) -> Vec<Part> {
     let properties = thing
         .properties
         .iter()
@@ -78,7 +81,10 @@ fn block(files: &GameFiles, thing: &Shown) -> Vec<Part> {
     if state.is_air() || state.name == world::AIR {
         return Vec::new();
     }
-    let (_, model) = own_model(files, &state, 0);
+    // A plant moves by x and z, so one from above or below stands where the cell's own does.
+    let column = thing.at[0] == 0 && thing.at[2] == 0;
+    let choice = if column { moved << nudge::SHIFT } else { 0 };
+    let (_, model) = own_model(files, &state, choice);
     if model.fallback {
         return Vec::new();
     }
