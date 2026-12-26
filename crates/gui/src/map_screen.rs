@@ -407,7 +407,6 @@ impl MapScreen {
         ui: &mut egui::Ui,
         below: Rect,
         bar: Rect,
-        packs: &SharedPacks,
         renders: &mut Renders,
         saving: &mut Saving,
         choose: &mut Choose,
@@ -422,7 +421,7 @@ impl MapScreen {
         self.bar_drawn = false;
         self.lined = false;
 
-        let failed = match (&self.error, packs.get()) {
+        let failed = match (&self.error, self.packs.get()) {
             (_, Some(Err(e))) => Some(e.clone()),
             (Some(e), _) => Some(e.clone()),
             _ => None,

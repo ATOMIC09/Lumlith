@@ -166,6 +166,7 @@ impl Setup {
             named: String::new(),
             key: PathBuf::new(),
             cache: None,
+            own: None,
         });
         let packs = load_packs(folders, egui::Context::default());
         Some(Setup { world, packs, gpu })
@@ -341,6 +342,7 @@ fn a_whole_overworld_is_saved_and_timed() {
             named: String::new(),
             key: PathBuf::new(),
             cache: folders.map_cache(world),
+            own: None,
         }),
         packs: load_packs(folders.clone(), egui::Context::default()),
         gpu,
@@ -416,6 +418,7 @@ fn a_job_outlives_its_world_and_ends_with_the_program() {
         named: String::new(),
         key: PathBuf::new(),
         cache: None,
+        own: None,
     });
     let dir = temp("map-saving");
     let ctx = egui::Context::default();

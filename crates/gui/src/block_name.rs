@@ -34,7 +34,8 @@ fn above_water(state: &BlockState) -> bool {
         .properties
         .iter()
         .any(|(name, value)| match (name.as_str(), value) {
-            ("minecraft:vertical_half", PropValue::Str(half)) => half == "top",
+            // Bedrock's slab, then Java's slab and Java's stairs or trapdoor.
+            ("minecraft:vertical_half" | "type" | "half", PropValue::Str(half)) => half == "top",
             ("upside_down_bit", PropValue::Bool(on)) => *on,
             ("upside_down_bit", PropValue::Int(on)) => *on != 0,
             _ => false,
@@ -299,6 +300,15 @@ mod tests {
         let water = state("water");
         let text = column_text(&packs(), [(&slab, Some(&water))]);
         assert_eq!(text.as_deref(), Some("Oak slab"));
+        // Java's names for the same.
+        for (name, value) in [("type", "top"), ("half", "top")] {
+            let at_top = BlockState::new(
+                "minecraft:oak_slab",
+                vec![(name.into(), PropValue::Str(value.into()))],
+            );
+            let text = column_text(&packs(), [(&at_top, Some(&water))]);
+            assert_eq!(text.as_deref(), Some("Oak slab"), "{name}");
+        }
     }
 
     #[test]

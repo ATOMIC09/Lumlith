@@ -9,6 +9,9 @@ use eframe::egui;
 use project::{Error, OpenWorld, Places};
 use world::SyntheticWorld;
 
+use crate::map_worker::SharedPacks;
+use crate::world_packs::{self, NO_JAVA};
+
 /// What to do about a world the game has open.
 pub const OPEN_IN_GAME: &str = "This world is open in Minecraft. Close it there, then click again.";
 /// What to do about a world that changed during the copy.
@@ -36,6 +39,15 @@ pub struct World {
     pub key: PathBuf,
     /// The folder of its map cache; `None` for no cache.
     pub cache: Option<PathBuf>,
+    /// Its own game files, for a Java world.
+    pub own: Option<SharedPacks>,
+}
+
+impl World {
+    /// The game files that draw it: its own, else those of `window`.
+    pub fn packs(&self, window: &SharedPacks) -> SharedPacks {
+        Arc::clone(self.own.as_ref().unwrap_or(window))
+    }
 }
 
 /// The worlds held open anywhere in the program, by their keys.
@@ -59,7 +71,12 @@ impl Opener {
 
     /// Whether `spec` stands for a world that is there.
     pub fn has(&self, spec: &str) -> bool {
-        SyntheticWorld::from_spec(spec).is_some() || world_dir(&self.places, spec).is_some()
+        SyntheticWorld::from_spec(spec).is_some() || self.places.world_dir(spec).is_some()
+    }
+
+    /// The folders it opens from.
+    pub fn places(&self) -> &Places {
+        &self.places
     }
 
     /// Waits for the turn to open.
@@ -70,7 +87,7 @@ impl Opener {
     /// The world named by `spec`: the held one if its folder is as it was, or else a new one if
     /// the game does not have it.
     pub fn open(&self, held: &mut Held, spec: &str) -> Result<Arc<OpenWorld>, Error> {
-        let dir = world_dir(&self.places, spec);
+        let dir = self.places.world_dir(spec);
         let key = world_key(dir.as_deref(), spec);
         held.retain(|_, world| world.strong_count() > 0);
         if let Some(world) = held.get(&key).and_then(Weak::upgrade)
@@ -234,24 +251,22 @@ pub fn again(
 /// Checks that the game does not have the world, then opens it.
 pub fn open(opener: &Opener, held: &mut Held, spec: &str) -> Answer<Arc<World>> {
     let places = &opener.places;
-    let dir = world_dir(places, spec);
+    let dir = places.world_dir(spec);
     // Also for a held copy: the game may have changed the world since.
     if dir.as_deref().is_some_and(project::open_in_game) {
         return Err(OPEN_IN_GAME.to_string());
     }
     let world = opener.open(held, spec).map_err(|e| message(&e))?;
     let key = world_key(dir.as_deref(), spec);
-    let name = dir
-        .and_then(|d| std::fs::read_to_string(d.join("levelname.txt")).ok())
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| project::folder_name(spec));
+    let name = world.name().unwrap_or_else(|| project::folder_name(spec));
+    let own = world_packs::own(places, &world).map_err(|e| message(&e))?;
     let cache = places.map_cache(spec);
     let world = World {
         open: world,
-        named: scene_name(spec, is_world),
+        named: scene_name(spec, project::is_world),
         key,
         cache,
+        own,
     };
     Ok((name, Arc::new(world)))
 }
@@ -277,19 +292,7 @@ fn world_key(dir: Option<&Path>, spec: &str) -> PathBuf {
 
 /// What tells the world `spec` stands for from others.
 pub fn key_of(places: &Places, spec: &str) -> PathBuf {
-    world_key(world_dir(places, spec).as_deref(), spec)
-}
-
-/// The folder `spec` stands for: a path, or a name in a worlds folder.
-fn world_dir(places: &Places, spec: &str) -> Option<PathBuf> {
-    std::iter::once(PathBuf::from(spec))
-        .chain(places.worlds_dirs().iter().map(|d| d.join(spec)))
-        .find(|d| is_world(d))
-}
-
-/// True when the folder has what a world has.
-pub fn is_world(dir: &Path) -> bool {
-    dir.join("level.dat").is_file() && dir.join("db").is_dir()
+    world_key(places.world_dir(spec).as_deref(), spec)
 }
 
 /// The text of a failure, saying what to do where we know it.
@@ -299,6 +302,7 @@ fn message(error: &Error) -> String {
         Error::Changed(_) => CHANGED.to_string(),
         Error::Damaged(_) => DAMAGED.to_string(),
         Error::InUse(_) => IN_USE.to_string(),
+        Error::NoJavaGame => NO_JAVA.to_string(),
         other => format!("This world cannot be opened. {other}"),
     }
 }
@@ -470,6 +474,7 @@ mod tests {
         assert_eq!(message(&Error::Damaged("x".into())), DAMAGED);
         assert_eq!(message(&Error::InUse("x".into())), IN_USE);
         assert_eq!(message(&Error::NotAWorld("x".into())), NOT_A_WORLD);
+        assert_eq!(message(&Error::NoJavaGame), NO_JAVA);
         assert_eq!(
             message(&Error::Other("boom".into())),
             "This world cannot be opened. boom"

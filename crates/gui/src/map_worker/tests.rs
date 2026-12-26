@@ -45,6 +45,7 @@ fn one_maker_serves_two_heights_and_sleeps_between_them() {
         named: String::new(),
         key: PathBuf::new(),
         cache: None,
+        own: None,
     });
     let ctx = egui::Context::default();
     let packs = load_packs(folders, ctx.clone());
@@ -131,6 +132,7 @@ fn names_the_top_block_shown() {
         named: String::new(),
         key: PathBuf::new(),
         cache: None,
+        own: None,
     });
     let ctx = egui::Context::default();
     let packs = load_packs(folders, ctx.clone());

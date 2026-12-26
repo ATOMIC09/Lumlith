@@ -9,7 +9,6 @@ use project::Places;
 use crate::ask_path::AskPath;
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
-use crate::opening::is_world;
 use crate::saving::Saving;
 use crate::{pixels, text, theme};
 
@@ -158,7 +157,7 @@ impl Choose {
     }
 
     fn take(&mut self, of: (Which, From), folder: &Path, saving: &mut Saving) -> Option<Change> {
-        if of.0 == Which::Worlds && is_world(folder) {
+        if of.0 == Which::Worlds && project::is_world(folder) {
             return Some(Change::World(folder.to_path_buf()));
         }
         let fits = match of.0 {

@@ -7,7 +7,7 @@ use eframe::egui;
 
 use super::App;
 use crate::map_screen::{Kept, MapScreen};
-use crate::opening::{self, Screen, Tile, is_world};
+use crate::opening::{self, Screen, Tile};
 use crate::save::Saved;
 use crate::scene_ask::{Answer, Then, ToSave, drop_loses, write};
 use crate::scene_open::is_scene_file;
@@ -43,7 +43,7 @@ impl App {
         }
         let loses = match &then {
             Then::Drop(path) => {
-                let world = is_world(path);
+                let world = project::is_world(path);
                 let same = world && self.same_world(path);
                 drop_loses(is_scene_file(path), world, same, self.scenes.waiting())
             }

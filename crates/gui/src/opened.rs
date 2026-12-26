@@ -11,7 +11,7 @@ use eframe::egui::{
 
 use crate::focus::{self, Region};
 use crate::fonts::{SEMIBOLD, regular, semibold};
-use crate::opening::{ONE_AT_A_TIME, is_world};
+use crate::opening::ONE_AT_A_TIME;
 use crate::scene_open::is_scene_file;
 use crate::wall::dashed;
 use crate::{pixels, text, theme};
@@ -207,7 +207,7 @@ pub fn one_line(
 /// What dropping the held folders would do.
 fn held_text(held: &[PathBuf]) -> String {
     match held {
-        [one] if is_world(one) || is_scene_file(one) => {
+        [one] if project::is_world(one) || is_scene_file(one) => {
             let name = one.file_name().unwrap_or(one.as_os_str());
             format!("Open {}", name.to_string_lossy())
         }

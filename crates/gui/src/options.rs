@@ -9,12 +9,13 @@ use crate::self_update::After;
 
 /// The text of `--help`.
 pub const USAGE: &str = "\
-usage: lumlith-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--packs-dir <dir>] [--cache-dir <dir>] [--scenes-dir <dir>] [--settings <file>] [--adapter <text>] [--script <file>]
+usage: lumlith-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--packs-dir <dir>] [--java-dir <dir>] [--cache-dir <dir>] [--scenes-dir <dir>] [--settings <file>] [--adapter <text>] [--script <file>]
 
   <world>               a world to open at once: a world folder or its name
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
   --packs-dir <dir>     the game's resource packs folder (default: the game's own folder)
+  --java-dir <dir>      the Java game's folder or one of its jars (default: .minecraft)
   --cache-dir <dir>     where map caches are kept (default: a cache folder)
   --scenes-dir <dir>    where files are saved, for this run (default: the folder last chosen,
                         else Lumlith in the documents folder)
@@ -88,10 +89,11 @@ pub struct Options {
 }
 
 /// The options that take a value.
-const VALUED: [&str; 8] = [
+const VALUED: [&str; 9] = [
     "--worlds-dir",
     "--snapshot-dir",
     "--packs-dir",
+    "--java-dir",
     "--cache-dir",
     "--scenes-dir",
     "--settings",
@@ -153,6 +155,7 @@ pub fn parse(args: &[OsString]) -> Result<Command, String> {
             "--worlds-dir" => options.folders.worlds_dir = Some(value()?.into()),
             "--snapshot-dir" => options.folders.snapshot_dir = Some(value()?.into()),
             "--packs-dir" => options.folders.packs_dir = Some(value()?.into()),
+            "--java-dir" => options.folders.java_dir = Some(value()?.into()),
             "--cache-dir" => options.folders.cache_dir = Some(value()?.into()),
             "--scenes-dir" => options.scenes_dir = Some(value()?.into()),
             "--settings" => options.settings = Some(value()?.into()),
@@ -197,6 +200,8 @@ mod tests {
             "s",
             "--packs-dir",
             "p",
+            "--java-dir",
+            "j",
             "--cache-dir",
             "c",
             "--scenes-dir",
@@ -213,6 +218,7 @@ mod tests {
         assert_eq!(o.folders.worlds_dir, Some(PathBuf::from("w")));
         assert_eq!(o.folders.snapshot_dir, Some(PathBuf::from("s")));
         assert_eq!(o.folders.packs_dir, Some(PathBuf::from("p")));
+        assert_eq!(o.folders.java_dir, Some(PathBuf::from("j")));
         assert_eq!(o.folders.cache_dir, Some(PathBuf::from("c")));
         assert_eq!(o.scenes_dir, Some(PathBuf::from("n")));
         assert_eq!(o.settings, Some(PathBuf::from("t")));

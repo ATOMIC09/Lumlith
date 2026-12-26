@@ -141,6 +141,11 @@ impl Saving {
         }
     }
 
+    /// The folder the user chose for the Java game.
+    pub fn java_folder(&self) -> Option<&Path> {
+        self.kept.folders.java.as_deref()
+    }
+
     /// Keeps the folder chosen for the game or the worlds; `None` for automatic.
     pub fn set_chosen(&mut self, which: Which, folder: Option<PathBuf>) {
         match which {

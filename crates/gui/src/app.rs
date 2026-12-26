@@ -32,7 +32,7 @@ use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
 use crate::newer::{self, Newer};
 use crate::opened::{bar_rooms, held_folders, top_bar, world_name, world_screen};
-use crate::opening::{self, ONE_AT_A_TIME, Opener, Screen, Tile, World, is_world};
+use crate::opening::{self, ONE_AT_A_TIME, Opener, Screen, Tile, World};
 use crate::pictures::Pictures;
 use crate::preview_worker::PreviewWorker;
 use crate::queue_host::Host;
@@ -428,7 +428,9 @@ impl App {
     fn read_packs(&mut self, ctx: &egui::Context) {
         self.packs = load_packs(self.lasting.places.clone(), ctx.clone());
         self.renders.set_packs(Arc::clone(&self.packs));
-        if self.map.is_some() {
+        // A Java world has game files of its own.
+        let windows = matches!(&self.screen, Screen::Opened { world, .. } if world.own.is_none());
+        if windows && self.map.is_some() {
             self.back.tab = self.map.as_ref().map(MapScreen::tab);
             // Its workers have the old packs; a new one is made in `take_over`.
             self.close_map();
@@ -484,7 +486,7 @@ impl App {
                 Arc::clone(world),
                 name.clone(),
                 self.kept.remove(&world.key),
-                Arc::clone(&self.packs),
+                world.packs(&self.packs),
                 self.gpu.clone(),
                 ctx.clone(),
             ));
@@ -548,7 +550,7 @@ impl App {
             // A world folder or a scene file opens as on the first page; anything else is
             // left alone, so that a slip does not end the work.
             if let [one] = dropped.as_slice()
-                && (is_world(one) || is_scene_file(one))
+                && (project::is_world(one) || is_scene_file(one))
             {
                 self.want(&ctx, Then::Drop(one.clone()));
             }
@@ -659,7 +661,6 @@ impl App {
                     ui,
                     screen.below,
                     screen.bar,
-                    &self.packs,
                     &mut self.renders,
                     &mut self.saving,
                     &mut self.choose,

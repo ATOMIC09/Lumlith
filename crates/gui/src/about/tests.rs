@@ -1,8 +1,7 @@
 use std::path::Path;
 
-use bedrock::discover::WorldEntry;
 use eframe::egui::{Event, Modifiers, PointerButton, RawInput};
-use project::Places;
+use project::{Edition, Places, WorldEntry};
 
 use super::*;
 use crate::ask_path::AskPath;
@@ -38,6 +37,7 @@ fn item(name: &str) -> Item {
             path: PathBuf::from(name),
             changed: None,
             picture: None,
+            edition: Edition::Bedrock,
         },
         picture_date: None,
         in_game: false,

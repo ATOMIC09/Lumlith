@@ -3,11 +3,12 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eframe::egui;
-use project::{Error, OpenWorld, Packs, QueueHost, Tints};
+use project::{Edition, Error, OpenWorld, Packs, QueueHost, Tints};
 
 use crate::card::Card;
 use crate::map_worker::SharedPacks;
 use crate::opening::Opener;
+use crate::world_packs::{self, NO_JAVA};
 
 /// Where the queue finds the packs, which are read anew when another game folder is chosen.
 pub type CurrentPacks = Arc<Mutex<SharedPacks>>;
@@ -29,7 +30,14 @@ impl QueueHost for Host {
         self.opener.open(&mut self.opener.lock(), world)
     }
 
-    fn packs(&self) -> Result<(Arc<Packs>, Arc<Tints>), Error> {
+    fn packs(&self, world: &OpenWorld) -> Result<(Arc<Packs>, Arc<Tints>), Error> {
+        if world.edition() == Some(Edition::Java) {
+            let loaded = world_packs::read(self.opener.places(), world).map_err(|e| match e {
+                Error::NoJavaGame => Error::Other(NO_JAVA.to_string()),
+                other => other,
+            })?;
+            return Ok((loaded.packs, loaded.tints));
+        }
         let lock = self.packs.lock().unwrap_or_else(PoisonError::into_inner);
         let shared = SharedPacks::clone(&lock);
         drop(lock);
