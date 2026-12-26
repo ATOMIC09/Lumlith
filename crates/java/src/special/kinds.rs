@@ -65,7 +65,7 @@ pub(super) fn pieces(state: &BlockState, has: &dyn Fn(&str) -> bool) -> Option<V
         _ => copper_chest(state, name)
             .or_else(|| coloured_shulker(state, name))
             .or_else(|| head(state, name))
-            .or_else(|| golem(state, name))
+            .or_else(|| golem(state, name, has))
             .or_else(|| banners(state, name, has))
             .or_else(|| bed(state, name))
             .or_else(|| sign(state, name)),
@@ -196,7 +196,7 @@ fn head(state: &BlockState, name: &str) -> Option<Vec<Piece>> {
     Some(vec![head])
 }
 
-fn golem(state: &BlockState, name: &str) -> Option<Vec<Piece>> {
+fn golem(state: &BlockState, name: &str, has: &dyn Fn(&str) -> bool) -> Option<Vec<Piece>> {
     let name = name.strip_prefix("waxed_").unwrap_or(name);
     let age = name.strip_suffix("copper_golem_statue")?;
     let end = match age {
@@ -215,11 +215,15 @@ fn golem(state: &BlockState, name: &str) -> Option<Vec<Piece>> {
     };
     let map = Map::scale([-1.0, -1.0, 1.0], [8.0, ground, 8.0])
         .then(clockwise(angle(&facing(state, "north")) + 180.0));
-    Some(vec![piece(
-        layer,
-        format!("entity/copper_golem/copper_golem{end}"),
-        map,
-    )])
+    // Games before 26.1 put the age before the golem's name.
+    let picture = first(
+        has,
+        [
+            format!("entity/copper_golem/copper_golem{end}"),
+            format!("entity/copper_golem/{age}copper_golem"),
+        ],
+    );
+    Some(vec![piece(layer, picture, map)])
 }
 
 fn pot(state: &BlockState) -> Vec<Piece> {

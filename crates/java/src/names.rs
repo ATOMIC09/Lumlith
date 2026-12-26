@@ -7,6 +7,7 @@ use world::BlockState;
 
 use crate::biomes::id_of;
 use crate::files::GameFiles;
+use crate::renamed::older_name;
 use crate::tints::BIOME_DIR;
 
 /// The words of names that keep their capital after the first word.
@@ -57,10 +58,14 @@ impl Names {
     /// The name of a block: the game's, or the words of its id.
     pub fn block(&self, state: &BlockState) -> String {
         let id = state.name.strip_prefix("minecraft:").unwrap_or(&state.name);
-        self.blocks
-            .get(id)
+        // An older game's entry is under the older name, and says what that game calls it.
+        let find = |id: &str| {
+            let older = || older_name(id).and_then(|id| self.blocks.get(id));
+            self.blocks.get(id).or_else(older)
+        };
+        find(id)
             // Wall banners, for one, share the name of the standing block.
-            .or_else(|| self.blocks.get(&id.replacen("wall_", "", 1)))
+            .or_else(|| find(&id.replacen("wall_", "", 1)))
             .cloned()
             .unwrap_or_else(|| words(id))
     }

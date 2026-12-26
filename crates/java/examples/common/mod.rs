@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use java::GameFiles;
 use java::versions::newest;
+use java::{GameFiles, newest_name};
 use serde_json::Value;
 use world::{BlockState, PropValue};
 
@@ -20,17 +20,20 @@ pub fn open(path: &Path) -> Result<GameFiles, String> {
     GameFiles::open(&jar).map_err(|e| e.to_string())
 }
 
-/// The names of the blocks with a block state file, without the namespace.
+/// The newest names of the blocks with a block state file, without the namespace.
 #[allow(dead_code)] // The sheet names its blocks itself.
 pub fn blocks(files: &GameFiles) -> Vec<String> {
     let mut names: Vec<String> = files
         .names("assets/minecraft/blockstates/")
         .filter_map(|n| {
             let file = n.rsplit('/').next()?;
-            file.strip_suffix(".json").map(str::to_string)
+            // The world gives the newest name, whatever the file of this game is called.
+            file.strip_suffix(".json")
+                .map(|name| newest_name(name).to_string())
         })
         .collect();
     names.sort();
+    names.dedup();
     names
 }
 
@@ -67,8 +70,9 @@ fn add_condition(values: &mut Values, when: &Value) {
 
 /// Every combination of the values the block's file names for its properties.
 pub fn states(files: &GameFiles, name: &str) -> Vec<BlockState> {
-    let path = format!("assets/minecraft/blockstates/{name}.json");
-    let json = files.json(&path).unwrap_or_default();
+    let json = files
+        .json(&files.blockstate_entry(name))
+        .unwrap_or_default();
     let mut values = Values::new();
     for key in json["variants"].as_object().into_iter().flatten() {
         for (k, v) in key.0.split(',').filter_map(|pair| pair.split_once('=')) {

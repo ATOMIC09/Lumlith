@@ -56,8 +56,7 @@ pub(crate) enum Definition {
 pub(crate) fn definition(files: &GameFiles, state: &BlockState) -> Option<Arc<Definition>> {
     let name = short_name(state);
     files.parsed.definitions.get(name, || {
-        let path = format!("assets/minecraft/blockstates/{name}.json");
-        parse(&files.json(&path).ok()?).map(Arc::new)
+        parse(&files.json(&files.blockstate_entry(name)).ok()?).map(Arc::new)
     })
 }
 

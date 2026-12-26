@@ -316,10 +316,15 @@ fn block_shape(files: &GameFiles, id: &str) -> Vec<Quad> {
 /// none to show.
 pub(crate) fn look(files: &GameFiles, id: &str, colour: Option<u32>) -> Option<Look> {
     let mut named = Vec::new();
-    match files.json(&format!("assets/minecraft/items/{id}.json")) {
+    // The files may go by an older name; tints and shapes still go by the newest.
+    let known = files.known_as(
+        id,
+        &["assets/minecraft/items/", "assets/minecraft/models/item/"],
+    );
+    match files.json(&format!("assets/minecraft/items/{known}.json")) {
         Ok(file) => walk(file.get("model")?, 0, &mut named),
         Err(_) => named.push(Named {
-            model: format!("item/{id}"),
+            model: format!("item/{known}"),
             tints: Vec::new(),
             special: false,
         }),

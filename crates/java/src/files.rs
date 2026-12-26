@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::font::Font;
 use crate::model_cache::Parsed;
+use crate::renamed::older_name;
 use crate::special::banner;
 use crate::text;
 use crate::versions::Version;
@@ -27,6 +28,9 @@ const WANTED: [&str; 11] = [
     "data/minecraft/painting_variant/",
     "data/minecraft/banner_pattern/",
 ];
+
+/// Where the block state files lie.
+const BLOCKSTATES: &str = "assets/minecraft/blockstates/";
 
 /// The block shapes, pictures, colours and names of an installed game.
 pub struct GameFiles {
@@ -82,6 +86,26 @@ impl GameFiles {
     /// The full entry names that start with `prefix`.
     pub fn names<'a>(&'a self, prefix: &str) -> impl Iterator<Item = &'a str> + use<'a> {
         self.archive.names_under(prefix)
+    }
+
+    /// The name under which the game has a JSON file for this newest name in one of the folders:
+    /// the name itself, or the older one when only that is there.
+    pub(crate) fn known_as<'a>(&self, name: &'a str, folders: &[&str]) -> &'a str {
+        let has = |name: &str| {
+            folders
+                .iter()
+                .any(|f| self.archive.contains(&format!("{f}{name}.json")))
+        };
+        match older_name(name) {
+            Some(older) if !has(name) && has(older) => older,
+            _ => name,
+        }
+    }
+
+    /// The entry name of the block state file of the block of this newest name.
+    pub fn blockstate_entry(&self, name: &str) -> String {
+        let name = self.known_as(name, &[BLOCKSTATES]);
+        format!("{BLOCKSTATES}{name}.json")
     }
 
     /// The whole picture of a key such as `minecraft:block/stone` or `block/stone`.

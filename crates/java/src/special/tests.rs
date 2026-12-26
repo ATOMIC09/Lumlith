@@ -243,6 +243,17 @@ fn a_statue_stands_on_the_ground_in_every_pose() {
 }
 
 #[test]
+fn a_statue_takes_the_picture_by_either_name() {
+    let statue = state("exposed_copper_golem_statue", &[]);
+    let older = "entity/copper_golem/exposed_copper_golem";
+    let newer = "entity/copper_golem/copper_golem_exposed";
+    for there in [older, newer] {
+        let found = pieces(&statue, &|key| key == there).unwrap();
+        assert_eq!(found[0].image, there);
+    }
+}
+
+#[test]
 fn a_turned_face_is_no_box() {
     // The top of a skull turned by 45 degrees still looks up, but spans no box.
     let sides = sides("skeleton_skull", &[("rotation", "2")]);
