@@ -67,8 +67,7 @@ pub struct JobState {
 
 impl JobState {
     /// A state that calls `listener` after each new stage and progress report, and reads from
-    /// `in_use` whether a window is in use. Outside the crate for tests only.
-    #[doc(hidden)]
+    /// `in_use` whether a window is in use.
     pub fn listened(
         in_use: Arc<AtomicBool>,
         listener: impl Fn(&JobState) + Send + Sync + 'static,

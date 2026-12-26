@@ -14,7 +14,7 @@ use crate::map_png::write_png_rgba;
 use crate::{BedrockMap, Device, Error, JobState, OpenWorld, Packs, Stage, other};
 
 /// The largest image drawn, in pixels.
-const MAX_PIXELS: u64 = 400_000_000;
+pub const MAX_PIXELS: u64 = 400_000_000;
 
 /// Where each column scan starts: at `top` when given, else under the roof in the nether and at
 /// the top of the column elsewhere.
@@ -159,6 +159,14 @@ pub fn write_map_png(path: &Path, image: &Image, alpha: &[u8]) -> Result<(), Err
         write_png_rgba(path, image, alpha)
     }
     .map_err(Error::Other)
+}
+
+/// Writes an opaque map as a PNG row by row, as the `Writing` stage of `state`, which is told the
+/// rows done; `false` when it was cancelled. After that, as after an error, no part is left and
+/// an older file stays.
+pub fn write_map_png_watched(path: &Path, image: &Image, state: &JobState) -> Result<bool, Error> {
+    state.set_stage(Stage::Writing);
+    trace::write_png_watched(path, image, state).map_err(Error::Other)
 }
 
 /// The shading of the map crate for the sun and water of `shade`.

@@ -52,7 +52,10 @@ pub use iso_tiles::{
 pub use job::{JobState, Stage};
 pub use loaded::LoadedScene;
 pub use map_cache::{clear_map_caches, map_caches_size, prune_cut_caches};
-pub use map_job::{MapDrawing, MapGpuStats, MapJob, MapShade, scan_start, write_map_png};
+pub use map_job::{
+    MAX_PIXELS, MapDrawing, MapGpuStats, MapJob, MapShade, scan_start, write_map_png,
+    write_map_png_watched,
+};
 pub use map_models::{BedrockMap, WorldBiomes};
 pub use map_tiles::{
     Column, MapTiles, NO_TOP, Step, TILE_CACHE, Tile, TileSettings, TileStats, with_map_tiles,

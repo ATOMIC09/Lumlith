@@ -30,6 +30,7 @@ mod leave;
 mod light;
 mod look_hold;
 mod map_layers;
+mod map_save;
 mod map_screen;
 mod map_worker;
 mod menu;
