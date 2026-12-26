@@ -110,6 +110,14 @@ impl GameFiles {
             .all(|k| picture_path(k).is_ok_and(|path| self.archive.contains(&path)))
     }
 
+    /// True when the picture of the key has frames that change.
+    pub(crate) fn moves(&self, key: &str) -> bool {
+        picture_path(key).is_ok_and(|path| {
+            self.json(&format!("{path}.mcmeta"))
+                .is_ok_and(|meta| meta.get("animation").is_some())
+        })
+    }
+
     fn frame(&self, key: &str) -> Result<RgbaImage, String> {
         let image = self.image(key)?;
         let meta = format!("{}.mcmeta", picture_path(key)?);

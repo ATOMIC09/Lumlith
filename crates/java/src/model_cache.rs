@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
 use blocks::Opacity;
+use blocks::image::RgbaImage;
 
 use crate::blockstates::Definition;
 use crate::font::Font;
@@ -36,5 +37,7 @@ pub(crate) struct Parsed {
     pub(crate) definitions: Kept<Option<Arc<Definition>>>,
     pub(crate) models: Kept<Option<Arc<BlockModel>>>,
     pub(crate) opacities: Kept<Opacity>,
+    /// Pictures that do not move, to look for holes in.
+    pub(crate) stills: Kept<Option<Arc<RgbaImage>>>,
     pub(crate) font: OnceLock<Font>,
 }

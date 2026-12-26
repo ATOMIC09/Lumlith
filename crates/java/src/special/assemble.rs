@@ -6,6 +6,7 @@ use blocks::{Face, Material, Medium, ModelFace, Opacity, Part, Shape};
 use super::kinds::Piece;
 use super::layer;
 use crate::GameFiles;
+use crate::clear::{Holes, holes};
 use crate::faces::{box_corners, normal_of, region};
 
 /// Sides narrower than this, in 1/16 block, are the edges of paper-thin boxes. They cannot be
@@ -22,11 +23,16 @@ pub(super) struct Placed {
     pub(super) uvs: [[f32; 2]; 4],
     /// A flat part that looks the same from both sides and is one quad.
     flat: bool,
+    /// The number of the box the side belongs to, among all boxes of the pieces.
+    cube: usize,
+    /// The box has a thickness in every direction, so it has an inside.
+    hollow: bool,
 }
 
 /// The sides with an area that the pieces show, in the cell.
 pub(super) fn placed(pieces: &[Piece]) -> Vec<Placed> {
     let mut out = Vec::new();
+    let mut boxes = 0;
     for piece in pieces {
         let Some(layer) = layer(piece.layer) else {
             continue;
@@ -36,6 +42,8 @@ pub(super) fn placed(pieces: &[Piece]) -> Vec<Placed> {
                 continue;
             }
             let flat = cube.size[2] == 0.0;
+            let hollow = cube.size.iter().all(|&s| s != 0.0);
+            boxes += 1;
             for (number, side) in cube.sides(layer.picture) {
                 // Of a flat part the front at its low z stands for both sides.
                 if flat && number != 3 {
@@ -56,6 +64,8 @@ pub(super) fn placed(pieces: &[Piece]) -> Vec<Placed> {
                         corners,
                         uvs: side.uvs,
                         flat,
+                        cube: boxes,
+                        hollow,
                     });
                 }
             }
@@ -98,13 +108,42 @@ pub(super) fn square(corners: &[[f32; 3]; 4]) -> Option<(Face, [f32; 3], [f32; 3
     corners.iter().all(at_an_end).then_some((side, min, max))
 }
 
+/// The inside of every side of a box that can be seen through the holes of another of its
+/// sides; the game draws such boxes from both sides.
+pub(super) fn insides(files: &GameFiles, sides: &[Placed]) -> Vec<Placed> {
+    let found: Vec<Holes> = sides
+        .iter()
+        .map(|s| holes(files, &s.image, &s.uvs))
+        .collect();
+    sides
+        .iter()
+        .enumerate()
+        .filter(|&(i, side)| {
+            side.hollow
+                // A side that is no box face is a quad, which is seen from both sides already.
+                && square(&side.corners).is_some()
+                && found[i] != Holes::All
+                && (0..sides.len())
+                    .any(|j| j != i && sides[j].cube == side.cube && found[j] == Holes::Some)
+        })
+        .map(|(_, side)| {
+            let mut inside = side.clone();
+            inside.corners.reverse();
+            inside.uvs.reverse();
+            inside
+        })
+        .collect()
+}
+
 /// The parts of the pieces; `None` when a picture is missing.
 pub(super) fn parts(files: &GameFiles, pieces: &[Piece], light: u8) -> Option<Vec<Part>> {
     if !pieces.iter().all(|p| files.has_texture(&p.image)) {
         return None;
     }
     let mut parts: Vec<Part> = Vec::new();
-    for side in placed(pieces) {
+    let mut sides = placed(pieces);
+    sides.extend(insides(files, &sides));
+    for side in sides {
         let material = Material {
             opacity: opacity(files, &side.image),
             emission: f32::from(light),

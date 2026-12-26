@@ -2,6 +2,9 @@ use world::{BlockState, PropValue};
 
 use super::assemble::{Placed, placed, square};
 use super::kinds::{additions, pieces};
+use super::model;
+use crate::GameFiles;
+use crate::testing::{Entry, TempDir, archive, rgba_png, version_json};
 
 fn state(name: &str, properties: &[(&str, &str)]) -> BlockState {
     let properties = properties
@@ -222,6 +225,40 @@ fn a_turned_face_is_no_box() {
             |s| square(&s.corners).is_none_or(|(to, ..)| { blocks::surface::plane(to).0 != 1 })
         )
     );
+}
+
+/// How many faces a skeleton's skull has with a picture that is solid but for the alpha 0
+/// pixels in the square of this size on its underside.
+fn skull_faces(name: &str, hole: u32) -> usize {
+    let dir = TempDir::new(name);
+    let pixels: Vec<[u8; 4]> = (0..32 * 64u32)
+        .map(|i| {
+            let (x, y) = (i % 64, i / 64);
+            // The underside is the second cap, 8 x 8 texels from (16, 0).
+            let clear = (17..17 + hole).contains(&x) && (1..1 + hole).contains(&y);
+            [200, 200, 200, if clear { 0 } else { 255 }]
+        })
+        .collect();
+    let jar = dir.path().join("game.jar");
+    let entries = [
+        Entry::stored("version.json", &version_json("9.9", 9999, true)),
+        Entry::stored(
+            "assets/minecraft/textures/entity/skeleton/skeleton.png",
+            &rgba_png(64, 32, &pixels),
+        ),
+    ];
+    std::fs::write(&jar, archive(&entries)).unwrap();
+    let files = GameFiles::open(&jar).unwrap();
+    let skull = state("skeleton_skull", &[("rotation", "0")]);
+    let (_, built) = model(&files, &skull).expect("a shape");
+    built.parts.iter().map(|p| p.model_faces().count()).sum()
+}
+
+#[test]
+fn a_head_with_a_hole_has_insides() {
+    assert_eq!(skull_faces("whole-skull", 0), 6);
+    // The five other sides are seen from inside; the holed one needs no inside.
+    assert_eq!(skull_faces("holed-skull", 6), 11);
 }
 
 #[test]

@@ -6,6 +6,7 @@ use world::BlockState;
 
 use crate::GameFiles;
 use crate::blockstates::definition;
+use crate::clear::{Holes, holes};
 use crate::faces::{Placed, normal_of, place, region, turned};
 use crate::models::model as block_model;
 use crate::state::short_name;
@@ -96,6 +97,11 @@ pub fn model(files: &GameFiles, state: &BlockState, choice: u32) -> (Family, Mod
             };
             for (source, placed) in place(element, chosen.turn, chosen.uvlock) {
                 let (image, forced) = model.texture(&source.texture).unwrap_or(("", false));
+                // A face that shows nothing is left out, so nothing lies behind it either.
+                let points = placed.uvs.map(|p| p.map(|v| v / 16.0));
+                if holes(files, image, &points) == Holes::All {
+                    continue;
+                }
                 let opacity = if forced {
                     Opacity::Blend
                 } else {
@@ -247,6 +253,35 @@ fn join(faces: &mut Vec<Drawn>, mut add: Drawn) {
     faces.push(add);
 }
 
+/// How far each face goes back from its place to keep it apart from the others there; a
+/// negative number brings it forward.
+fn setbacks(faces: &[Drawn]) -> Vec<f32> {
+    let keys: Vec<_> = faces.iter().map(|f| (place_key(f), part_key(f))).collect();
+    faces
+        .iter()
+        .zip(&keys)
+        .map(|(f, key)| {
+            let ((corners, normal), _) = key;
+            let opposite = normal.map(|v| -v);
+            let both_ways = f.placed.thin
+                && keys
+                    .iter()
+                    .any(|((c, n), _)| c == corners && *n == opposite);
+            if !both_ways {
+                return f.depth as f32 * BEHIND;
+            }
+            // A face put behind would pass through the back of its opposite, so of a flat box
+            // the deepest face stays and those over it come forward.
+            let deepest = faces
+                .iter()
+                .zip(&keys)
+                .filter(|(_, other)| *other == key)
+                .fold(0, |most, (g, _)| most.max(g.depth));
+            -((deepest - f.depth) as f32) * BEHIND
+        })
+        .collect()
+}
+
 /// The faces of one box part as they are gathered.
 struct Group {
     min: [f32; 3],
@@ -283,7 +318,8 @@ fn assemble(mut faces: Vec<Drawn>, ior: f32) -> Model {
         Quad(Part),
     }
     let mut entries: Vec<Entry> = Vec::new();
-    for f in faces {
+    let backs = setbacks(&faces);
+    for (f, back) in faces.into_iter().zip(backs) {
         let material = Material {
             opacity: f.opacity,
             emission: f32::from(f.emission),
@@ -300,10 +336,9 @@ fn assemble(mut faces: Vec<Drawn>, ior: f32) -> Model {
             .overlay
             .then(|| Rgb(TintColours::default().colour(f.tint)));
         face.cull = f.cull;
-        let back = f.depth as f32 * BEHIND;
         match f.placed.in_box {
             Some((side, mut min, mut max)) => {
-                if f.depth > 0 {
+                if back != 0.0 {
                     let (axis, high) = blocks::surface::plane(side);
                     let at = if high {
                         max[axis] - back

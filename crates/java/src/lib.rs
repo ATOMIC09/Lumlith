@@ -9,6 +9,7 @@ mod cache;
 mod carried;
 mod cells;
 mod chunk;
+mod clear;
 pub mod discover;
 mod entities;
 mod faces;

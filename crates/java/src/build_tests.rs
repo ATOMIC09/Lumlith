@@ -403,6 +403,49 @@ fn faces_in_the_same_place() {
     assert_eq!((min[1], max[1]), (15.99, 15.99));
 }
 
+/// The heights of the faces of a flat block of two layers, looking up and looking down.
+fn flat_layers(name: &str, upper: [u8; 4]) -> [Vec<(String, f32)>; 2] {
+    let layer = |texture: &str| {
+        json!({"from": [0, 0.25, 0], "to": [16, 0.25, 16],
+            "faces": {"up": {"texture": texture}, "down": {"texture": texture}}})
+    };
+    let wire = json!({"textures": {"line": "block/line", "over": "block/over"},
+        "elements": [layer("#line"), layer("#over")]});
+    let states = [("wire", json!({"variants": {"": {"model": "wire"}}}))];
+    let pictures = [("block/line", HOLES), ("block/over", upper)];
+    let (_dir, files) = game(name, &states, &[("wire", wire)], &pictures);
+    let (_, built) = model(&files, &state("wire", &[]), 0);
+    [Face::Up, Face::Down].map(|side| {
+        let mut found: Vec<(String, f32)> = built
+            .parts
+            .iter()
+            .filter_map(|part| {
+                let (min, max, faces) = box_of(part);
+                assert_eq!(min[1], max[1]);
+                let face = faces[side.index()].as_ref()?;
+                Some((face.image.clone(), min[1]))
+            })
+            .collect();
+        found.sort_by(|a, b| a.1.total_cmp(&b.1));
+        found
+    })
+}
+
+#[test]
+fn a_clear_layer_is_not_made() {
+    for side in flat_layers("clear-layer", [0; 4]) {
+        assert_eq!(side, [("block/line".to_string(), 0.25)]);
+    }
+}
+
+#[test]
+fn flat_layers_never_pass_through_their_opposite() {
+    let [up, down] = flat_layers("two-layers", HOLES);
+    let at = |image: &str, y: f32| (image.to_string(), y);
+    assert_eq!(up, [at("block/line", 0.25), at("block/over", 0.26)]);
+    assert_eq!(down, [at("block/over", 0.24), at("block/line", 0.25)]);
+}
+
 #[test]
 fn light_of_single_elements_and_a_missing_waterlogged() {
     let mut bright = cuboid([4.0; 3], [12.0; 3], "#t");
