@@ -7,6 +7,7 @@ mod book;
 pub(crate) mod chest;
 pub(crate) mod geometry;
 mod heads;
+mod held;
 mod items;
 mod pot;
 mod stand;
@@ -242,6 +243,8 @@ pub struct Sources<'a> {
     pub font: &'a mut Font,
     /// Whether the packs have an image of this key.
     pub has_image: &'a dyn Fn(&str) -> bool,
+    /// The bytes of a game file by its path in a pack.
+    pub read: &'a dyn Fn(&str) -> Option<Vec<u8>>,
     /// The image of this key, one frame of an animated one.
     pub image: &'a dyn Fn(&str) -> Option<RgbaImage>,
     /// The image name of the picture of a map, by its id.
@@ -529,6 +532,7 @@ mod tests {
         Sources {
             font,
             has_image: &|_| true,
+            read: &|_| None,
             image,
             map: &|_| None,
             block_model,

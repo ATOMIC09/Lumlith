@@ -68,6 +68,8 @@ pub struct Item {
     pub trim: Option<(String, String)>,
     /// Whether the item has enchantments.
     pub enchanted: bool,
+    /// The dye number of a shield's cloth and its patterns, the lowest first.
+    pub cloth: Option<(i32, Vec<BannerPattern>)>,
 }
 
 /// The text on one side of a sign.
@@ -304,6 +306,10 @@ fn item(tag: &Tag) -> Option<Item> {
             text(t, "Material")?.to_string(),
         ))
     });
+    let cloth = extra
+        .filter(|_| name == "minecraft:shield")
+        .filter(|t| t.get("Base").is_some() || t.get("Patterns").is_some())
+        .map(|t| (int(t, "Base").unwrap_or(0), patterns(t)));
     Some(Item {
         name: name.to_string(),
         damage: int(tag, "Damage").unwrap_or(0) as i16,
@@ -316,7 +322,21 @@ fn item(tag: &Tag) -> Option<Item> {
         custom_colour: extra.and_then(|t| int(t, "customColor")).map(|c| c as u32),
         trim,
         enchanted: extra.is_some_and(|t| !list(t, "ench").is_empty()),
+        cloth,
     })
+}
+
+/// The pattern layers of a banner's or a shield's compound.
+fn patterns(tag: &Tag) -> Vec<BannerPattern> {
+    list(tag, "Patterns")
+        .iter()
+        .filter_map(|p| {
+            Some(BannerPattern {
+                code: text(p, "Pattern")?.to_string(),
+                colour: int(p, "Color")?,
+            })
+        })
+        .collect()
 }
 
 /// The first `N` slots of a list of item compounds.
@@ -359,15 +379,7 @@ pub fn block_entity(tag: &Tag) -> Option<BlockEntity> {
         "Banner" => BlockEntityKind::Banner {
             base: int(tag, "Base").unwrap_or(0),
             ominous: int(tag, "Type") == Some(1),
-            patterns: list(tag, "Patterns")
-                .iter()
-                .filter_map(|p| {
-                    Some(BannerPattern {
-                        code: text(p, "Pattern")?.to_string(),
-                        colour: int(p, "Color")?,
-                    })
-                })
-                .collect(),
+            patterns: patterns(tag),
         },
         "Bed" => BlockEntityKind::Bed {
             colour: int(tag, "color").unwrap_or(0) as u8,
@@ -723,6 +735,25 @@ mod tests {
         assert_eq!(front.colour, 0xFFFF_FFFF);
         assert!(front.glow);
         assert!(back.lines.is_empty() && !back.glow);
+    }
+
+    #[test]
+    fn a_shield_keeps_its_dye_and_patterns() {
+        let pattern = compound(&[("Pattern", string("bo")), ("Color", Tag::Int(1))]);
+        let shield = |extra| {
+            let tag = compound(&[("Name", string("minecraft:shield")), ("tag", extra)]);
+            item(&tag).unwrap().cloth
+        };
+        let extra = compound(&[
+            ("Base", Tag::Int(4)),
+            ("Patterns", Tag::List(vec![pattern])),
+        ]);
+        let border = BannerPattern {
+            code: "bo".into(),
+            colour: 1,
+        };
+        assert_eq!(shield(extra), Some((4, vec![border])));
+        assert_eq!(shield(compound(&[("Damage", Tag::Int(2))])), None);
     }
 
     #[test]

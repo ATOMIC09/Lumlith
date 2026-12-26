@@ -36,7 +36,7 @@ const DYES: [[u8; 3]; 16] = [
 ];
 
 /// The image name (after `banner_`) of a pattern code.
-fn pattern_name(code: &str) -> Option<&'static str> {
+pub(super) fn pattern_name(code: &str) -> Option<&'static str> {
     Some(match code {
         "bs" => "stripe_bottom",
         "ts" => "stripe_top",
@@ -84,7 +84,7 @@ fn pattern_name(code: &str) -> Option<&'static str> {
     })
 }
 
-fn dye(number: i32) -> [u8; 3] {
+pub(super) fn dye(number: i32) -> [u8; 3] {
     usize::try_from(number)
         .ok()
         .and_then(|n| DYES.get(n))
@@ -94,6 +94,24 @@ fn dye(number: i32) -> [u8; 3] {
 
 fn times(a: u8, b: u8) -> u8 {
     ((u16::from(a) * u16::from(b) + 127) / 255) as u8
+}
+
+/// Lays `mask` in `colour` over the region of `image` from its top left, by the mask's alpha.
+pub(super) fn lay(image: &mut RgbaImage, mask: &RgbaImage, colour: [u8; 3], region: (u32, u32)) {
+    let (w, h) = (image.width, image.height);
+    for y in 0..region.1.min(h) {
+        for x in 0..region.0.min(w) {
+            let at = ((y * w + x) * 4) as usize;
+            let from = ((y * mask.height / h * mask.width + x * mask.width / w) * 4) as usize;
+            let alpha = u32::from(mask.pixels[from + 3]);
+            for (c, tone) in colour.into_iter().enumerate() {
+                let over = u32::from(times(mask.pixels[from + c], tone));
+                let under = u32::from(image.pixels[at + c]);
+                let blended = (over * alpha + under * (255 - alpha) + 127) / 255;
+                image.pixels[at + c] = blended as u8;
+            }
+        }
+    }
 }
 
 /// The base image with the cloth dyed `base` and the patterns over it, the lowest first.
@@ -122,20 +140,7 @@ fn cloth(
         else {
             continue;
         };
-        let colour = dye(pattern.colour);
-        for y in 0..region.1.min(h) {
-            for x in 0..region.0.min(w) {
-                let at = ((y * w + x) * 4) as usize;
-                let from = ((y * mask.height / h * mask.width + x * mask.width / w) * 4) as usize;
-                let alpha = u32::from(mask.pixels[from + 3]);
-                for (c, tone) in colour.into_iter().enumerate() {
-                    let over = u32::from(times(mask.pixels[from + c], tone));
-                    let under = u32::from(image.pixels[at + c]);
-                    let blended = (over * alpha + under * (255 - alpha) + 127) / 255;
-                    image.pixels[at + c] = blended as u8;
-                }
-            }
-        }
+        lay(&mut image, &mask, dye(pattern.colour), region);
     }
     image
 }

@@ -329,7 +329,8 @@ impl ViewSource<'_> {
         if let Some((stack, list)) = stands {
             for stand in &list {
                 let (cell, _) = details::stand_place(stand);
-                let data = view_data::stand_data(stand);
+                let map = |id| entities.map_image(id);
+                let data = view_data::stand_data(stand, &map);
                 let parts = view_data::stand_parts(stack, &data);
                 let offsets: BTreeSet<[i32; 3]> = parts.iter().map(|(o, _)| *o).collect();
                 for offset in offsets {

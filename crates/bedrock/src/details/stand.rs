@@ -8,7 +8,7 @@ use serde_json::Value;
 use world::{BlockState, PropValue};
 
 use super::geometry::{Affine, Bone, Geometry, Library, cube_faces};
-use super::{Detail, Details, Sources, items};
+use super::{Detail, Details, Sources, held, items};
 use crate::entities::{ArmorStand, Item};
 use crate::models::heads;
 use crate::packs::{RgbaImage, parse_game_json};
@@ -57,8 +57,6 @@ const DRAGON_CENTRE: [f32; 3] = [8.0, 4.0, 4.5];
 /// The folder of the armor trims and of their colours.
 const TRIMS: &str = "textures/trims";
 
-/// The picture of a map in a hand: blank paper.
-const PAPER: &str = "textures/map/map_background";
 /// The side of a block in a hand, in 1/16 block.
 const HELD_BLOCK: f32 = 6.0;
 
@@ -216,7 +214,7 @@ impl Ground {
 }
 
 /// Whether the part of `image` behind `pixels` (of a texture of size `texture`) shows anything.
-fn shows(image: &RgbaImage, texture: [f32; 2], pixels: [f32; 4]) -> bool {
+pub(super) fn shows(image: &RgbaImage, texture: [f32; 2], pixels: [f32; 4]) -> bool {
     let span = |a: f32, b: f32, size: f32, n: u32| {
         let scale = n as f32 / size;
         let lo = (a.min(b) * scale).floor().max(0.0) as u32;
@@ -420,7 +418,7 @@ impl<'a, 's> Stands<'a, 's> {
             let [x, y, z] = pivot.unwrap_or([side, 15.0, 1.0]);
             let hand = [x, y - 2.0, z - 1.0];
             let at = placed(&shape, &turns, bone);
-            let Some(held) = self.held(item, hand) else {
+            let Some(held) = self.held(item, (hand, side < 0.0), details) else {
                 count(details, format!("in a stand's hand: {}", item.name));
                 continue;
             };
@@ -436,10 +434,22 @@ impl<'a, 's> Stands<'a, 's> {
 
     /// The parts of an item in the hand at `hand` of the standing model; `None` when there is
     /// nothing to show it with.
-    fn held(&mut self, item: &Item, hand: [f32; 3]) -> Option<Vec<Part>> {
+    fn held(
+        &mut self,
+        item: &Item,
+        (hand, right): ([f32; 3], bool),
+        details: &mut Details,
+    ) -> Option<Vec<Part>> {
         let sources = self.sources;
         let has = |key: &str| (sources.has_image)(key);
-        let face = match items::item_picture(item, &has, sources.block_model)? {
+        let name = item.name.strip_prefix("minecraft:").unwrap_or(&item.name);
+        if name == "trident"
+            && let Some(parts) = held::trident_in_hand(right, &mut self.held, sources)
+        {
+            return Some(parts);
+        }
+        let ([u, v], turn, size) = grip(name);
+        let mut parts = match items::item_picture(item, &has, sources.block_model)? {
             items::ItemPicture::Solid(mut parts) => {
                 let scale = HELD_BLOCK / 16.0;
                 for part in &mut parts {
@@ -456,13 +466,18 @@ impl<'a, 's> Stands<'a, 's> {
                 }
                 return Some(parts);
             }
-            items::ItemPicture::Flat(face) => *face,
-            items::ItemPicture::Map(_) => ModelFace::new(PAPER),
+            items::ItemPicture::Flat(face) => {
+                let image = self.held.get(&face.image, sources)?;
+                items::slab(&face, image, size, Material::plain(Opacity::Cutout))
+            }
+            items::ItemPicture::Shield => {
+                return held::shield_in_hand(item, right, &mut self.held, sources, details);
+            }
+            // The picture is on the side away from the stand.
+            items::ItemPicture::Map(id) => {
+                held::map_sheet(id, size, right, &mut self.held, sources)?
+            }
         };
-        let name = item.name.strip_prefix("minecraft:").unwrap_or(&item.name);
-        let ([u, v], turn, size) = grip(name);
-        let image = self.held.get(&face.image, sources)?;
-        let mut parts = items::slab(&face, image, size, Material::plain(Opacity::Cutout));
         let (sin, cos) = turn.to_radians().sin_cos();
         let held = [(u / 16.0 - 0.5) * size, (0.5 - v / 16.0) * size];
         for part in &mut parts {
@@ -774,6 +789,7 @@ mod tests {
             map_id: None,
             trim: None,
             enchanted: false,
+            cloth: None,
         };
         with.armor[0] = Some(item("leather_helmet"));
         with.armor[1] = Some(item("elytra"));
@@ -819,6 +835,7 @@ mod tests {
             map_id: None,
             trim: None,
             enchanted: false,
+            cloth: None,
         });
         with.off_hand = with.main_hand.clone();
         let details = built(&[with], &files);

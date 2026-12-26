@@ -163,6 +163,7 @@ fn compare(
     let mut sources = Sources {
         font: &mut font,
         has_image: &|key| stack.files.contains_key(key),
+        read: &|path| read_latest(dir, stack, path),
         image: &|key| load_texture(stack, key).ok(),
         map: &|id| entities.map_image(id),
         block_model: &|state| build_model(stack, state),
@@ -228,6 +229,7 @@ fn item(name: &str, block: Option<BlockState>) -> Item {
         custom_colour: None,
         trim: None,
         enchanted: false,
+        cloth: None,
     }
 }
 

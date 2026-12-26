@@ -304,6 +304,7 @@ mod tests {
         let sources = Sources {
             font: &mut font,
             has_image: &|_| false,
+            read: &|_| None,
             image: &image,
             map: &|_| None,
             block_model: &|_| (blocks::Family::Unknown, blocks::Model::air()),

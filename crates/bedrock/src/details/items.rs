@@ -6,17 +6,15 @@ use std::collections::HashMap;
 use blocks::{Face, Family, Material, Model, ModelFace, Opacity, Part, Shape, tilted_box};
 use world::BlockState;
 
-use super::{Detail, Details, GLOW_LEVEL, Sources, short_name};
+use super::geometry::Geometry;
+use super::{Detail, Details, GLOW_LEVEL, Sources, held, short_name};
 use crate::entities::Item;
 use crate::models::{cardinal_front, face_offset, frame_front};
 use crate::packs::RgbaImage;
 
-/// The picture of a map that has no readable record.
-const MAP: &str = "textures/map/map_background";
-
-/// The sizes, in 1/16 block, of a flat item and of a block in a frame and on a shelf.
-const FRAME_SIZES: (f32, f32) = (8.0, 6.0);
-const SHELF_SIZES: (f32, f32) = (4.0, 3.0);
+/// The sizes, in 1/16 block, of a flat item, a block and a shield in a frame and on a shelf.
+const FRAME_SIZES: (f32, f32, f32) = (8.0, 6.0, 6.0);
+const SHELF_SIZES: (f32, f32, f32) = (4.0, 3.0, 7.7);
 /// How far a frame's plate is from the wall, and a map's picture (before the border).
 const PLATE: f32 = 0.5;
 const MAP_AT: f32 = 1.02;
@@ -32,6 +30,8 @@ pub enum ItemPicture {
     Flat(Box<ModelFace>),
     /// The model of the block the item is.
     Solid(Vec<Part>),
+    /// A shield's shape.
+    Shield,
     /// A map, by the id of its record.
     Map(Option<i64>),
 }
@@ -215,6 +215,9 @@ pub fn item_picture(
     if name == "filled_map" {
         return Some(ItemPicture::Map(item.map_id));
     }
+    if name == "shield" {
+        return Some(ItemPicture::Shield);
+    }
     if let Some(key) = image_keys(name).into_iter().find(|k| has_image(k)) {
         return Some(ItemPicture::Flat(Box::new(ModelFace::new(key))));
     }
@@ -319,11 +322,12 @@ pub(super) fn slab(
     parts
 }
 
-/// The images read and the maps named so far.
+/// The images and shapes read and the maps named so far.
 #[derive(Default)]
 pub(super) struct Images {
     images: HashMap<String, Option<RgbaImage>>,
     maps: HashMap<i64, Option<String>>,
+    pub(super) shapes: HashMap<&'static str, Option<Geometry>>,
 }
 
 impl Images {
@@ -334,7 +338,7 @@ impl Images {
             .as_ref()
     }
 
-    fn map(&mut self, id: i64, sources: &Sources<'_>) -> Option<String> {
+    pub(super) fn map(&mut self, id: i64, sources: &Sources<'_>) -> Option<String> {
         self.maps
             .entry(id)
             .or_insert_with(|| (sources.map)(id))
@@ -348,10 +352,11 @@ type Local = (Vec<Part>, f32, Option<Option<i64>>);
 /// The parts of `item` about the origin with their front towards +z, and half their depth.
 fn local(
     item: &Item,
-    (flat, block): (f32, f32),
+    (flat, block, shield): (f32, f32, f32),
     glow: bool,
     sources: &Sources<'_>,
     images: &mut Images,
+    details: &mut Details,
 ) -> Option<Local> {
     let has = |key: &str| (sources.has_image)(key);
     let mut material = Material::plain(Opacity::Cutout);
@@ -371,6 +376,11 @@ fn local(
                 }
             }
             Some((parts, block / 2.0, None))
+        }
+        ItemPicture::Shield => {
+            let (parts, depth) =
+                held::shield_upright(item, shield, material, images, sources, details)?;
+            Some((parts, depth, None))
         }
         ItemPicture::Map(id) => Some((Vec::new(), 0.0, Some(id))),
     }
@@ -448,7 +458,8 @@ pub(super) fn frame(
         .iter()
         .find(|s| matches!(short_name(s), "frame" | "glow_frame"))?;
     let at = basis(frame_front(state)?);
-    let Some((mut parts, depth, map)) = local(item, FRAME_SIZES, glow, sources, images) else {
+    let shown = local(item, FRAME_SIZES, glow, sources, images, details);
+    let Some((mut parts, depth, map)) = shown else {
         count_missing(item, details);
         return None;
     };
@@ -469,7 +480,7 @@ pub(super) fn frame(
                 [8.0, -8.0, 0.0],
                 [-8.0, -8.0, 0.0],
             ],
-            ModelFace::new(picture.as_deref().unwrap_or(MAP)),
+            ModelFace::new(picture.as_deref().unwrap_or(held::PAPER)),
             material,
         )];
         MAP_AT
@@ -497,23 +508,15 @@ pub(super) fn shelf(
     let mut parts = Vec::new();
     for (slot, item) in items.iter().enumerate() {
         let Some(item) = item else { continue };
-        let Some((mut own, _, map)) = local(item, SHELF_SIZES, false, sources, images) else {
+        let shown = local(item, SHELF_SIZES, false, sources, images, details);
+        let shown = shown.and_then(|(own, _, map)| match map {
+            Some(id) => held::map_sheet(id, SHELF_SIZES.0, false, images, sources),
+            None => Some(own),
+        });
+        let Some(own) = shown else {
             count_missing(item, details);
             continue;
         };
-        if map.is_some() {
-            let face = ModelFace::new(MAP);
-            let Some(image) = images.get(MAP, sources) else {
-                count_missing(item, details);
-                continue;
-            };
-            own = slab(
-                &face,
-                image,
-                SHELF_SIZES.0,
-                Material::plain(Opacity::Cutout),
-            );
-        }
         let mut centre = towards(&at, SHELF_FRONT);
         let along = (slot as f32 - 1.0) * SHELF_STEP;
         for (c, r) in centre.iter_mut().zip(at[0]) {
@@ -545,6 +548,7 @@ mod tests {
             custom_colour: None,
             trim: None,
             enchanted: false,
+            cloth: None,
         }
     }
 
@@ -652,7 +656,7 @@ mod tests {
             "minecraft:frame".to_string(),
             vec![("facing_direction".to_string(), PropValue::Int(3))],
         )];
-        for (id, image) in [(5, "world/map/5"), (6, MAP)] {
+        for (id, image) in [(5, "world/map/5"), (6, held::PAPER)] {
             let mut map = item("filled_map");
             map.map_id = Some(id);
             let shown = frame(

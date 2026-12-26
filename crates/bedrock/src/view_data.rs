@@ -129,6 +129,19 @@ impl Out {
         if let Some(block) = &item.block {
             self.state(block);
         }
+        self.num(item.cloth.is_some());
+        if let Some((base, patterns)) = &item.cloth {
+            self.num(*base);
+            self.patterns(patterns);
+        }
+    }
+
+    fn patterns(&mut self, patterns: &[BannerPattern]) {
+        self.num(patterns.len() as i64);
+        for pattern in patterns {
+            self.text(&pattern.code);
+            self.num(pattern.colour);
+        }
     }
 }
 
@@ -176,15 +189,28 @@ impl<'a> In<'a> {
         Some(BlockState::new(name, properties))
     }
 
-    /// An item slot with the image name of its map; the outer `None` is unreadable, the inner one
-    /// empty. A map with a picture gets an id that stands for that name.
-    fn item(&mut self) -> Option<Option<(Item, Option<String>)>> {
+    fn patterns(&mut self) -> Option<Vec<BannerPattern>> {
+        let count: u16 = self.num()?;
+        (0..count)
+            .map(|_| {
+                Some(BannerPattern {
+                    code: self.text()?.to_string(),
+                    colour: self.num()?,
+                })
+            })
+            .collect()
+    }
+
+    /// An item slot; the outer `None` is unreadable, the inner one empty. The image name of a
+    /// map's picture is added to `maps`, and the map gets its place there as its id.
+    fn item(&mut self, maps: &mut Vec<String>) -> Option<Option<Item>> {
         if !self.flag()? {
             return Some(None);
         }
         let name = self.text()?.to_string();
-        let map = if self.flag()? {
-            Some(self.text()?.to_string())
+        let map_id = if self.flag()? {
+            maps.push(self.text()?.to_string());
+            Some(maps.len() as i64 - 1)
         } else {
             None
         };
@@ -193,17 +219,22 @@ impl<'a> In<'a> {
         } else {
             None
         };
-        let item = Item {
+        let cloth = if self.flag()? {
+            Some((self.num()?, self.patterns()?))
+        } else {
+            None
+        };
+        Some(Some(Item {
             name,
             damage: 0,
             count: 1,
             block,
-            map_id: map.is_some().then_some(0),
+            map_id,
             custom_colour: None,
             trim: None,
             enchanted: false,
-        };
-        Some(Some((item, map)))
+            cloth,
+        }))
     }
 }
 
@@ -250,11 +281,7 @@ pub(crate) fn data_of(
             out.num(*ominous);
             if !*ominous {
                 out.num(*base);
-                out.num(patterns.len() as i64);
-                for pattern in patterns {
-                    out.text(&pattern.code);
-                    out.num(pattern.colour);
-                }
+                out.patterns(patterns);
             }
         }
         BlockEntityKind::Frame {
@@ -273,8 +300,8 @@ pub(crate) fn data_of(
         {
             out.text("shelf");
             for item in items.iter() {
-                // Maps on shelves stay plain paper.
-                out.item(item.as_ref(), None);
+                let map = item.as_ref().and_then(|i| i.map_id.and_then(map));
+                out.item(item.as_ref(), map.as_deref());
             }
         }
         BlockEntityKind::Skull {
@@ -314,10 +341,10 @@ pub(crate) fn data_of(
     Some(out.0)
 }
 
-/// The block entity kind a value of [`DATA`] stands for, and the image name of the map in it.
-fn read(value: &str) -> Option<(BlockEntityKind, Option<String>)> {
+/// The block entity kind a value of [`DATA`] stands for, and the image names of its maps.
+fn read(value: &str) -> Option<(BlockEntityKind, Vec<String>)> {
     let mut data = In(value);
-    let mut map = None;
+    let mut maps = Vec::new();
     let kind = match data.text()? {
         "bed" => BlockEntityKind::Bed {
             colour: data.num()?,
@@ -351,13 +378,7 @@ fn read(value: &str) -> Option<(BlockEntityKind, Option<String>)> {
             let (mut base, mut patterns) = (0, Vec::new());
             if !ominous {
                 base = data.num()?;
-                let count: u16 = data.num()?;
-                for _ in 0..count {
-                    patterns.push(BannerPattern {
-                        code: data.text()?.to_string(),
-                        colour: data.num()?,
-                    });
-                }
+                patterns = data.patterns()?;
             }
             BlockEntityKind::Banner {
                 base,
@@ -368,10 +389,7 @@ fn read(value: &str) -> Option<(BlockEntityKind, Option<String>)> {
         "frame" => {
             let glow = data.flag()?;
             let rotation = f32::from_bits(data.num()?);
-            let item = data.item()?.map(|(item, name)| {
-                map = name;
-                item
-            });
+            let item = data.item(&mut maps)?;
             BlockEntityKind::Frame {
                 glow,
                 rotation,
@@ -379,7 +397,7 @@ fn read(value: &str) -> Option<(BlockEntityKind, Option<String>)> {
             }
         }
         "shelf" => {
-            let mut slot = || Some(data.item()?.map(|(item, _)| item));
+            let mut slot = || data.item(&mut maps);
             BlockEntityKind::Shelf {
                 items: Box::new([slot()?, slot()?, slot()?]),
             }
@@ -408,7 +426,7 @@ fn read(value: &str) -> Option<(BlockEntityKind, Option<String>)> {
         },
         _ => return None,
     };
-    data.0.is_empty().then_some((kind, map))
+    data.0.is_empty().then_some((kind, maps))
 }
 
 /// Something whose parts reach into a cell.
@@ -469,8 +487,8 @@ fn read_reach(value: &str) -> Option<Vec<Source>> {
 }
 
 /// All that the parts of a stand depend on: its place within its cell, its yaw, its pose and
-/// what it wears and holds.
-pub(crate) fn stand_data(stand: &ArmorStand) -> String {
+/// what it wears and holds. `map` gives the image name of a map by its id.
+pub(crate) fn stand_data(stand: &ArmorStand, map: &dyn Fn(i64) -> Option<String>) -> String {
     let mut out = Out::default();
     for v in stand_place(stand).1 {
         out.num(v.to_bits());
@@ -494,13 +512,15 @@ pub(crate) fn stand_data(stand: &ArmorStand) -> String {
         }
     }
     for hand in [&stand.main_hand, &stand.off_hand] {
-        out.item(hand.as_ref(), None);
+        let map = hand.as_ref().and_then(|i| i.map_id.and_then(map));
+        out.item(hand.as_ref(), map.as_deref());
     }
     out.0
 }
 
-/// The stand [`stand_data`] stands for, without its position, and its place within its cell.
-fn read_stand(value: &str) -> Option<(ArmorStand, [f32; 3])> {
+/// The stand [`stand_data`] stands for, without its position, its place within its cell and
+/// the image names of its maps.
+fn read_stand(value: &str) -> Option<(ArmorStand, [f32; 3], Vec<String>)> {
     let mut data = In(value);
     let mut float = || Some(f32::from_bits(data.num()?));
     let at = [float()?, float()?, float()?];
@@ -532,9 +552,11 @@ fn read_stand(value: &str) -> Option<(ArmorStand, [f32; 3])> {
             custom_colour,
             trim,
             enchanted: false,
+            cloth: None,
         });
     }
-    let mut hand = || Some(data.item()?.map(|(item, _)| item));
+    let mut maps = Vec::new();
+    let mut hand = || data.item(&mut maps);
     let (main_hand, off_hand) = (hand()?, hand()?);
     let stand = ArmorStand {
         pos: [0.0; 3],
@@ -544,13 +566,14 @@ fn read_stand(value: &str) -> Option<(ArmorStand, [f32; 3])> {
         off_hand,
         pose,
     };
-    data.0.is_empty().then_some((stand, at))
+    data.0.is_empty().then_some((stand, at, maps))
 }
 
-/// What the parts of details are made with in a view; `map` is the image name of a framed map.
+/// What the parts of details are made with in a view; `maps` are the image names of its maps,
+/// by their ids.
 fn with_sources<R>(
     stack: &PackStack,
-    map: Option<String>,
+    maps: Vec<String>,
     build: impl FnOnce(&mut Sources<'_>) -> R,
 ) -> R {
     let mut font = stack
@@ -562,8 +585,9 @@ fn with_sources<R>(
     build(&mut Sources {
         font,
         has_image: &|key| stack.files.contains_key(key),
+        read: &|path| read_latest(stack.dir(), stack, path),
         image: &|key| load_texture(stack, key).ok(),
-        map: &|_| map.clone(),
+        map: &|id| usize::try_from(id).ok().and_then(|i| maps.get(i).cloned()),
         block_model: &|state| build_model(stack, state),
     })
 }
@@ -590,13 +614,13 @@ pub(crate) fn stand_parts(stack: &PackStack, data: &str) -> StandParts {
     }
     drop(known);
     let mut details = Details::default();
-    let parts = read_stand(data).and_then(|(stand, at)| {
+    let parts = read_stand(data).and_then(|(stand, at, maps)| {
         let read = |path: &str| read_latest(stack.dir(), stack, path);
         let files = stack
             .view
             .stand_files
             .get_or_init(|| StandFiles::load(&read));
-        with_sources(stack, None, |sources| {
+        with_sources(stack, maps, |sources| {
             let mut stands = Stands::new(files, &read, sources)?;
             Some(stands.parts(&stand, at, &mut details))
         })
@@ -632,10 +656,10 @@ fn detail_parts(
     data: &str,
     step: i32,
 ) -> Option<(bool, Vec<Part>)> {
-    let (kind, map) = read(data)?;
+    let (kind, maps) = read(data)?;
     let entity = BlockEntity { pos: [0; 3], kind };
     let states = [state.clone()];
-    let mut found = with_sources(stack, map, |sources| {
+    let mut found = with_sources(stack, maps, |sources| {
         block_details(
             std::slice::from_ref(&entity),
             |pos| (pos == [0; 3]).then_some((&states[..], model)),
@@ -719,6 +743,7 @@ mod tests {
             custom_colour: None,
             trim: None,
             enchanted: false,
+            cloth: None,
         }
     }
 
@@ -769,7 +794,20 @@ mod tests {
             (
                 "oak_shelf",
                 BlockEntityKind::Shelf {
-                    items: Box::new([None, Some(item("oak_log", None, Some(log))), None]),
+                    items: Box::new([
+                        Some(item("filled_map", Some(0), None)),
+                        Some(item("oak_log", None, Some(log))),
+                        Some(Item {
+                            cloth: Some((
+                                4,
+                                vec![BannerPattern {
+                                    code: "bo".into(),
+                                    colour: 1,
+                                }],
+                            )),
+                            ..item("shield", None, None)
+                        }),
+                    ]),
                 },
             ),
             (
@@ -817,8 +855,9 @@ mod tests {
         for (name, kind) in samples() {
             let value = written(&kind, &state(name)).unwrap();
             assert!(can_hold(&state(name)));
-            let picture = (name == "frame").then(|| "picture 0".to_string());
-            assert_eq!(read(&value), Some((kind.clone(), picture)), "{value}");
+            let maps = matches!(name, "frame" | "oak_shelf").then(|| "picture 0".to_string());
+            let maps: Vec<String> = maps.into_iter().collect();
+            assert_eq!(read(&value), Some((kind.clone(), maps)), "{value}");
             // A block of another kind takes nothing.
             assert_eq!(written(&kind, &state("stone")), None);
         }
@@ -882,8 +921,9 @@ mod tests {
             off_hand: Some(block),
             pose: 7,
         };
-        let value = stand_data(&stand);
-        let (read, at) = read_stand(&value).unwrap();
+        let value = stand_data(&stand, &|_| None);
+        let (read, at, maps) = read_stand(&value).unwrap();
+        assert!(maps.is_empty());
         assert_eq!(at, [8.0, 4.0, 0.0]);
         let pos = [0.0; 3];
         assert_eq!(read, ArmorStand { pos, ..stand });
