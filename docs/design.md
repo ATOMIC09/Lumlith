@@ -73,16 +73,16 @@ Everything but drawing and moving the box on the map works without a pointer.
 
 ## Screens, and the reason for each part
 
-**World picker.** The window is a wall of the worlds' own pictures, edge to edge with gaps of 4. The newest world is two rows high; the others follow by date. The pictures are as large as they can be with all worlds in view; only when there are too many does the wall scroll, as a page. A click on a picture opens the world. No headings. Above the wall is the top bar of the other screens, with the program's name at the left and "Open scene" at the right.
+**World picker.** The window is a wall of the worlds' own pictures, edge to edge with gaps of 4. The newest world is two rows high; the others follow by date. The pictures are as large as they can be with all worlds in view; only when there are too many does the wall scroll, as a page. A click on a picture opens the world. No headings. Both editions stand on one wall. A small picture (at most 128 pixels high; Java keeps icons of 64) is not stretched: it stands in the middle of the tile's width, 8 points under its top, at the largest whole multiple of its pixels that fits, sharp, over a strongly blurred and darkened copy of itself that fills the tile. A world without a picture has a plain tile. Above the wall is the top bar of the other screens, with the program's name at the left and "Open scene" at the right.
 
 | Part | Reason |
 | --- | --- |
 | World's own picture | Tells the worlds apart, also those with the same name |
 | Newest world largest | It is the one most likely to be opened |
 | Name, on the picture | Finds the world |
-| Date of the last change, on the picture | The order of the wall, and tells old copies from new ones |
+| Edition and date of the last change, on the picture ("Java · 16 Jun 2025"; without a date the edition alone) | One name can be in both editions; the date is the order of the wall and tells old copies from new ones |
 | Accent line on the picture under the pointer or with keyboard focus | Shows what a click or Enter opens |
-| "Open in Minecraft", on the picture | Only on a world the game has open: it must not be read then |
+| "Java · Open in Minecraft" in the accent colour in place of the date | Only on a world the game has open: it must not be read then |
 | Drop tile, always the last: "Drop a world folder or scene file here" | Opens a world outside the game's folder, or a scene |
 | Without any world: "No worlds found in Minecraft's folders.", the button "Choose worlds folder", "or drop a world folder or scene file here" | Says where was looked and offers the way on; the folder is remembered, its worlds stand beside the game's own |
 | Error text, on the picture or the drop tile it belongs to | Says what to do next |

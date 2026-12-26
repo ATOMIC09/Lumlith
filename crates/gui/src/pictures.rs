@@ -1,4 +1,5 @@
-//! Reading the worlds' pictures on worker threads, into textures with mipmaps.
+//! Reading the worlds' pictures on worker threads, into textures with mipmaps. A small picture,
+//! an icon, is kept sharp, with a tiny copy of it to blur behind it.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -11,6 +12,11 @@ use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 
+/// A picture at most this high is an icon.
+const SMALL: u32 = 128;
+/// The longer side of an icon's tiny copy, at most: smoothly magnified, it is a strong blur.
+const TINY: u32 = 4;
+
 /// A picture ready to draw.
 #[derive(Clone, Copy, Debug)]
 pub struct Shown {
@@ -18,13 +24,34 @@ pub struct Shown {
     pub id: egui::TextureId,
     /// Width over height.
     pub aspect: f32,
+    /// Its size in pixels.
+    pub size: [u32; 2],
+    /// The blurred copy of a small picture, which is drawn sharp over it.
+    pub blurred: Option<egui::TextureId>,
     /// The time of the frame it arrived in, for the fade.
     pub since: f64,
 }
 
 type Job = (PathBuf, Option<SystemTime>);
 type Jobs = Arc<Mutex<VecDeque<Job>>>;
-type Loaded = (Job, Option<(wgpu::TextureView, f32)>);
+type Loaded = (Job, Option<Read>);
+
+/// The textures of a picture as a worker made them.
+struct Read {
+    view: wgpu::TextureView,
+    /// The tiny copy of a small picture.
+    tiny: Option<wgpu::TextureView>,
+    size: [u32; 2],
+}
+
+impl Shown {
+    fn free(self, renderer: &mut eframe::egui_wgpu::Renderer) {
+        renderer.free_texture(&self.id);
+        if let Some(blurred) = self.blurred {
+            renderer.free_texture(&blurred);
+        }
+    }
+}
 
 /// What is known of one picture file.
 struct Held {
@@ -71,7 +98,7 @@ impl Pictures {
         self.held.retain(|path, held| {
             let kept = wanted.iter().any(|(p, _)| p == path);
             if let (false, Some(shown)) = (kept, held.shown) {
-                render.renderer.write().free_texture(&shown.id);
+                shown.free(&mut render.renderer.write());
             }
             kept
         });
@@ -114,27 +141,41 @@ impl Pictures {
             let Some(held) = self.held.get_mut(&path).filter(|h| h.date == date) else {
                 continue;
             };
-            let Some((view, aspect)) = loaded else {
+            let Some(read) = loaded else {
                 continue;
             };
-            let sampler = wgpu::SamplerDescriptor {
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                mipmap_filter: wgpu::MipmapFilterMode::Linear,
-                ..Default::default()
-            };
             let mut renderer = render.renderer.write();
-            let id = renderer.register_native_texture_with_sampler_options(
-                &render.device,
-                &view,
-                sampler,
-            );
+            let mut register = |view: &wgpu::TextureView, filter| {
+                let sampler = wgpu::SamplerDescriptor {
+                    mag_filter: filter,
+                    min_filter: filter,
+                    mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                    ..Default::default()
+                };
+                renderer.register_native_texture_with_sampler_options(&render.device, view, sampler)
+            };
+            // An icon's pixels stay sharp.
+            let filter = if read.tiny.is_some() {
+                wgpu::FilterMode::Nearest
+            } else {
+                wgpu::FilterMode::Linear
+            };
+            let id = register(&read.view, filter);
+            let tiny = read.tiny.as_ref();
+            let blurred = tiny.map(|view| register(view, wgpu::FilterMode::Linear));
             // A picture that replaces another does not fade in again.
             let since = held.shown.map_or(now, |old| old.since);
             if let Some(old) = held.shown {
-                renderer.free_texture(&old.id);
+                old.free(&mut renderer);
             }
-            held.shown = Some(Shown { id, aspect, since });
+            let [width, height] = read.size;
+            held.shown = Some(Shown {
+                id,
+                aspect: width as f32 / height as f32,
+                size: read.size,
+                blurred,
+                since,
+            });
         }
     }
 
@@ -180,14 +221,29 @@ fn work(jobs: &Jobs, send: &Sender<Loaded>, gpu: &gpu::Gpu, ctx: &egui::Context)
             .ok()
             .filter(|p| p.width > 0 && p.height > 0)
             .map(|p| {
-                let aspect = p.width as f32 / p.height as f32;
-                (upload(gpu, p), aspect)
+                let size = [p.width, p.height];
+                let tiny = (p.height <= SMALL).then(|| upload(gpu, tiny(&p)));
+                let view = upload(gpu, p);
+                Read { view, tiny, size }
             });
         if send.send(((path, date), loaded)).is_err() {
             return;
         }
         ctx.request_repaint();
     }
+}
+
+/// The picture halved until neither side is longer than [`TINY`].
+fn tiny(picture: &project::Picture) -> project::Picture {
+    let mut small = project::Picture {
+        width: picture.width,
+        height: picture.height,
+        rgba: picture.rgba.clone(),
+    };
+    while small.width.max(small.height) > TINY {
+        (small.rgba, small.width, small.height) = halve(&small.rgba, small.width, small.height);
+    }
+    small
 }
 
 /// Makes a texture of the picture and of its halvings, so that small tiles do not look jagged.

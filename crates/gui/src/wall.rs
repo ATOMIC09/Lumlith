@@ -1,17 +1,14 @@
 //! The wall of worlds: drawing, pointer, keyboard focus and scrolling.
 
+mod tile;
+
 use std::time::SystemTime;
 
-use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    self, Align, Color32, CursorIcon, FontFamily, FontId, Galley, Id, Key, Mesh, Painter, Pos2,
-    Rect, Shape, Stroke, StrokeKind, TextFormat, pos2, vec2,
+    self, Align, Color32, CursorIcon, Id, Key, Painter, Rect, Shape, Stroke, StrokeKind, pos2, vec2,
 };
-use project::WorldEntry;
 
 use crate::choose::{self, Choose, Which};
-use crate::dates::local_date_text;
-use crate::fonts::SEMIBOLD;
 use crate::layout::{Wall, layout};
 use crate::opening::Tile;
 use crate::pictures::Pictures;
@@ -210,6 +207,7 @@ impl WallView {
         // The chosen tile is not faded, also while the others fade back in.
         let shade = theme::BACKGROUND.gamma_multiply(fade * (1.0 - theme::FADED));
         let chosen = marked.map(|(_, index)| index);
+        let today = SystemTime::now();
 
         for (index, item) in items.iter().enumerate() {
             // On pixels, so that picture, shade and line share their edges.
@@ -234,34 +232,20 @@ impl WallView {
                     changing = true;
                     ctx.request_repaint();
                 }
-                let shape = egui::epaint::RectShape::filled(
-                    rect,
-                    theme::CORNER,
-                    Color32::WHITE.gamma_multiply(alpha),
-                )
-                .with_texture(picture.id, cover(picture.aspect, rect));
-                painter.add(shape);
+                tile::picture(painter, rect, picture, alpha);
             }
             let failed = match mark {
                 Mark::Failed(_, message) if chosen == Some(index) => Some(message),
                 _ => None,
             };
             if let Some(message) = failed {
-                error(painter, rect, message);
+                tile::error(painter, rect, message);
                 drawn.push(message.to_string());
             } else {
-                painter.add(gradient(rect, egui::lerp(0.78..=0.62, light)));
-                let under = if opening && chosen == Some(index) {
-                    Some(("Opening".to_string(), theme::QUIET))
-                } else if item.in_game {
-                    Some(("Open in Minecraft".to_string(), theme::ACCENT))
-                } else {
-                    item.world.changed.map(|changed| {
-                        let date = local_date_text(changed, SystemTime::now());
-                        (date, theme::QUIET)
-                    })
-                };
-                texts(painter, rect, &item.world, index == 0, under, drawn);
+                painter.add(tile::gradient(rect, egui::lerp(0.78..=0.62, light)));
+                let here = opening && chosen == Some(index);
+                let under = tile::under_line(&item.world, here, item.in_game, today);
+                tile::texts(painter, rect, &item.world, index == 0, under, drawn);
             }
             if light > 0.0 {
                 painter.rect_stroke(
@@ -341,47 +325,6 @@ pub(crate) fn progress(painter: &Painter, rect: Rect, now: f64) {
     painter.rect_filled(part.intersect(rect), 0.0, theme::ACCENT);
 }
 
-/// The error of a world's tile, in place of its name and date.
-fn error(painter: &Painter, rect: Rect, message: &str) {
-    painter.rect_filled(
-        rect,
-        theme::CORNER,
-        Color32::from_black_alpha((theme::ERROR_SHADE * 255.0).round() as u8),
-    );
-    let width = rect.width() - 2.0 * theme::TEXT_LEFT;
-    let height = rect.height() - 2.0 * theme::TEXT_BOTTOM;
-    let galley = wrapped(
-        painter,
-        message,
-        theme::TEXT,
-        width,
-        height,
-        egui::Align::LEFT,
-    );
-    let at = pos2(
-        rect.left() + theme::TEXT_LEFT,
-        (rect.bottom() - theme::TEXT_BOTTOM - galley.size().y).round(),
-    );
-    painter.galley(at, galley, theme::TEXT);
-}
-
-/// Text of size 15 wrapped to `width`, cut with `…` where `height` ends.
-fn wrapped(
-    painter: &Painter,
-    text: &str,
-    colour: Color32,
-    width: f32,
-    height: f32,
-    align: egui::Align,
-) -> std::sync::Arc<Galley> {
-    let font = FontId::proportional(15.0);
-    let mut job = LayoutJob::simple(text.to_string(), font.clone(), colour, width.max(0.0));
-    let line = painter.ctx().fonts_mut(|f| f.row_height(&font));
-    job.wrap.max_rows = ((height / line) as usize).max(1);
-    job.halign = align;
-    painter.layout_job(job)
-}
-
 /// The tile an arrow moves the focus to; `None` if it does not move it.
 fn next_focus(tiles: &[Rect], focus: Option<usize>, key: Key) -> Option<usize> {
     let count = tiles.len();
@@ -420,89 +363,6 @@ fn next_focus(tiles: &[Rect], focus: Option<usize>, key: Key) -> Option<usize> {
         .map(|(_, i)| i)
 }
 
-/// The part of a picture that fills `rect` without being squeezed.
-fn cover(aspect: f32, rect: Rect) -> Rect {
-    let shape = rect.width() / rect.height();
-    let part = if aspect > shape {
-        vec2(shape / aspect, 1.0)
-    } else {
-        vec2(1.0, aspect / shape)
-    };
-    Rect::from_center_size(pos2(0.5, 0.5), part)
-}
-
-/// Black over the lower part of a tile, from nothing to `strength`.
-fn gradient(rect: Rect, strength: f32) -> Shape {
-    let tall = (rect.height() * 0.6).max(96.0).min(rect.height());
-    let clear = Color32::TRANSPARENT;
-    let dark = Color32::from_black_alpha((strength * 255.0).round() as u8);
-    // Square corners: corners cut by hand would leave bright specks of picture.
-    let mut mesh = Mesh::default();
-    mesh.colored_vertex(pos2(rect.left(), rect.bottom() - tall), clear);
-    mesh.colored_vertex(pos2(rect.right(), rect.bottom() - tall), clear);
-    mesh.colored_vertex(rect.right_bottom(), dark);
-    mesh.colored_vertex(rect.left_bottom(), dark);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    Shape::mesh(mesh)
-}
-
-/// One line of text, cut with `…` at `width`.
-fn line(
-    painter: &Painter,
-    text: &str,
-    size: f32,
-    family: FontFamily,
-    colour: Color32,
-    width: f32,
-) -> std::sync::Arc<Galley> {
-    let format = TextFormat::simple(FontId::new(size, family), colour);
-    let mut job = LayoutJob::single_section(text.to_string(), format);
-    job.wrap = TextWrapping::truncate_at_width(width);
-    painter.layout_job(job)
-}
-
-/// The name, and the line under it, at the foot of a tile.
-fn texts(
-    painter: &Painter,
-    rect: Rect,
-    world: &WorldEntry,
-    newest: bool,
-    under: Option<(String, Color32)>,
-    drawn: &mut Vec<String>,
-) {
-    let (name_size, date_size) = if newest { (28.0, 15.0) } else { (17.0, 13.0) };
-    let width = rect.width() - 2.0 * theme::TEXT_LEFT;
-    let left = rect.left() + theme::TEXT_LEFT;
-    let mut bottom = rect.bottom() - theme::TEXT_BOTTOM;
-    let mut put = |galley: std::sync::Arc<Galley>| {
-        bottom -= galley.size().y;
-        let at: Pos2 = pos2(left, bottom.round());
-        painter.galley(at, galley, theme::TEXT);
-    };
-    if let Some((text, colour)) = under {
-        put(line(
-            painter,
-            &text,
-            date_size,
-            FontFamily::Proportional,
-            colour,
-            width,
-        ));
-        drawn.push(text);
-    }
-    let name = world.name.as_deref().unwrap_or(&world.folder);
-    put(line(
-        painter,
-        name,
-        name_size,
-        FontFamily::Name(SEMIBOLD.into()),
-        theme::TEXT,
-        width,
-    ));
-    drawn.push(name.to_string());
-}
-
 /// The dashed line inside the drop tile's edge; returns what it goes around.
 fn frame(painter: &Painter, rect: Rect) -> Rect {
     // Half the line in, so that it covers whole pixels.
@@ -516,7 +376,7 @@ fn frame(painter: &Painter, rect: Rect) -> Rect {
 /// A dashed line inside the edge and the text in the middle.
 fn drop_tile(painter: &Painter, rect: Rect, text: &str, colour: Color32) {
     let inner = frame(painter, rect);
-    let galley = wrapped(
+    let galley = tile::wrapped(
         painter,
         text,
         colour,
@@ -562,15 +422,5 @@ mod tests {
         assert_eq!(next_focus(tiles, Some(0), Key::ArrowLeft), None);
         let down = next_focus(tiles, Some(0), Key::ArrowDown).unwrap();
         assert!(tiles[down].top() > tiles[0].bottom());
-    }
-
-    #[test]
-    fn pictures_are_cropped_not_squeezed() {
-        let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 100.0));
-        let uv = cover(2.0, wide);
-        assert_eq!((uv.width(), uv.height()), (1.0, 0.5));
-        let tall = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 100.0));
-        let uv = cover(2.0, tall);
-        assert_eq!((uv.width(), uv.height()), (0.5, 1.0));
     }
 }
