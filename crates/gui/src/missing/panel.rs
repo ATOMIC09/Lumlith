@@ -1,49 +1,34 @@
-//! The label "7 blocks missing" in the top bar and the panel under it. The panel takes its input
-//! before the window sees it, as the one under "?" does.
+//! The label "7 blocks missing" in the top bar and the panel under it.
 
 use std::sync::Arc;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    self, Align, Color32, Context, CursorIcon, Event, Galley, Id, Key, LayerId, Order,
-    PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
+    self, Align, Color32, Context, CursorIcon, Galley, Id, Pos2, Rect, Sense, pos2, vec2,
 };
 
 use super::{Game, Group, Tally, groups, listed};
+use crate::bar_panel::{self, ARROW, Panel, SIDE, arrow};
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
-use crate::{pixels, text, theme, view_keys};
+use crate::{text, theme};
 
 /// The pure colour of a block without files.
 const MAGENTA: Color32 = Color32::from_rgb(255, 0, 255);
 /// Room inside the label at its ends and between its parts.
 const PAD: f32 = 10.0;
-/// The side of the square, and the width of the small arrow.
+/// The side of the square.
 const SQUARE: f32 = 12.0;
-const ARROW: f32 = 10.0;
 /// The size of the label's words.
 const WORDS: f32 = 14.0;
-/// The panel's width, its room left and right, above and below.
+/// The panel's width, its room above and below.
 const WIDTH: f32 = 330.0;
-const SIDE: f32 = 18.0;
 const TOP: f32 = 10.0;
 const BOTTOM: f32 = 12.0;
 /// The height of a heading, of a name's row and of a line with its room.
 const HEADING: f32 = 32.0;
 const ROW: f32 = 24.0;
 const LINE: f32 = 25.0;
-/// The keys that act on a view and do nothing while the panel is open, by their places.
-const STOPPED: [Key; 8] = [
-    Key::W,
-    Key::A,
-    Key::S,
-    Key::D,
-    Key::E,
-    Key::Q,
-    Key::P,
-    Key::Home,
-];
-
 /// The label's words.
 fn words(count: usize) -> String {
     let blocks = if count == 1 { "block" } else { "blocks" };
@@ -57,49 +42,15 @@ fn width_of(painter: &egui::Painter, words: &str) -> f32 {
 }
 
 /// The label's state and the panel's.
+#[derive(Default)]
 pub struct Missing {
     /// What was found.
     pub tally: Tally,
-    open: bool,
-    /// Where the label and "?" were drawn last.
-    button: Rect,
-    help: Rect,
-    /// Where the panel was drawn last.
-    panel: Rect,
-    /// Buttons whose press the panel took, so their release is its own too.
-    swallowed: Vec<PointerButton>,
-}
-
-impl Default for Missing {
-    fn default() -> Missing {
-        Missing {
-            tally: Tally::default(),
-            open: false,
-            button: Rect::NOTHING,
-            help: Rect::NOTHING,
-            panel: Rect::NOTHING,
-            swallowed: Vec::new(),
-        }
-    }
+    /// The panel under the label.
+    pub panel: Panel,
 }
 
 impl Missing {
-    /// Whether the panel is open.
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
-    /// Takes the panel off the screen.
-    pub fn close(&mut self) {
-        self.open = false;
-        self.panel = Rect::NOTHING;
-    }
-
-    /// Tells where "?" is, or that there is none.
-    pub fn set_help(&mut self, help: Option<Rect>) {
-        self.help = help.unwrap_or(Rect::NOTHING);
-    }
-
     /// The label's width in its long and in its short form; `None` while nothing is missing.
     pub fn widths(&self, painter: &egui::Painter) -> Option<[f32; 2]> {
         let count = self.tally.count();
@@ -127,7 +78,7 @@ impl Missing {
         };
         let size = vec2(width_of(ui.painter(), &says), 32.0);
         let rect = Rect::from_min_size(pos2(at.x, at.y - 16.0).round(), size);
-        self.button = rect;
+        self.panel.set_button(rect);
         let response = ui.interact(rect, Id::unique("missing blocks"), Sense::click());
         focus::stop(ui.ctx(), Region::Bar, response.id, rect);
         if response.hovered() {
@@ -153,70 +104,17 @@ impl Missing {
         arrow(
             painter,
             pos2(rect.right() - PAD - ARROW / 2.0, at.y),
-            self.open,
+            self.panel.is_open(),
         );
         let clicked = response.clicked();
         if clicked {
-            if self.open {
-                self.close();
+            if self.panel.is_open() {
+                self.panel.close();
             } else {
-                self.open = true;
+                self.panel.open();
             }
         }
         clicked
-    }
-
-    /// Takes out of a frame's input what belongs to the panel.
-    pub fn filter(&mut self, raw: &mut egui::RawInput) {
-        raw.events.retain(|event| !self.takes(event));
-    }
-
-    /// Acts on one event; true if nothing else may see it.
-    fn takes(&mut self, event: &Event) -> bool {
-        match event {
-            Event::PointerButton {
-                pos,
-                button,
-                pressed: true,
-                ..
-            } => {
-                // A release that never came.
-                self.swallowed.retain(|b| b != button);
-                // The label closes the panel itself.
-                if !self.open || self.button.contains(*pos) {
-                    return false;
-                }
-                if !self.panel.contains(*pos) {
-                    self.close();
-                    // "?" closes this and opens its own.
-                    if self.help.contains(*pos) {
-                        return false;
-                    }
-                }
-                self.swallowed.push(*button);
-                true
-            }
-            Event::PointerButton { button, .. } => {
-                let own = self.swallowed.contains(button);
-                self.swallowed.retain(|b| b != button);
-                own
-            }
-            Event::MouseWheel { .. } | Event::Zoom(_) => self.open,
-            // Releases pass, so that no key stays held.
-            Event::Key {
-                key,
-                physical_key,
-                pressed: true,
-                ..
-            } if self.open => {
-                if *key == Key::Escape {
-                    self.close();
-                    return true;
-                }
-                STOPPED.contains(&view_keys::place(*key, *physical_key))
-            }
-            _ => false,
-        }
     }
 
     /// Draws the panel under the label, over everything; `name` is the game's name for a block.
@@ -227,10 +125,10 @@ impl Missing {
         name: impl Fn(&str) -> String,
         drawn: &mut Vec<String>,
     ) {
-        if !self.open || self.button == Rect::NOTHING {
+        if !self.panel.is_open() || self.panel.button() == Rect::NOTHING {
             return;
         }
-        let layer = LayerId::new(Order::Foreground, Id::unique("missing"));
+        let layer = bar_panel::layer("missing");
         let painter = ctx.layer_painter(layer);
         let groups = groups(&self.tally.ordered(), game, name);
         let inner = WIDTH - 2.0 * SIDE;
@@ -258,7 +156,7 @@ impl Missing {
                 .map(|s| LINE + s.size().y)
                 .sum::<f32>();
         let screen = ctx.content_rect();
-        let top = self.button.bottom() + 4.0;
+        let top = bar_panel::top(self.panel.button());
         let room = screen.bottom() - 8.0 - top - fixed;
         let shown = listed(&groups, (room / ROW).max(0.0) as usize);
         let rows: usize = shown
@@ -268,16 +166,8 @@ impl Missing {
             .sum();
         let high = fixed + ROW * rows as f32;
 
-        let ppp = ctx.pixels_per_point();
-        let left = self
-            .button
-            .left()
-            .min(screen.right() - 8.0 - WIDTH)
-            .max(screen.left());
-        let panel = pixels::rect(ppp, Rect::from_min_size(pos2(left, top), vec2(WIDTH, high)));
-        self.panel = panel;
-        let line = Stroke::new(pixels::width(ppp, 1.0), theme::BORDER);
-        painter.rect(panel, 3.0, theme::BAR, line, StrokeKind::Inside);
+        let line = bar_panel::border(ctx.pixels_per_point());
+        let panel = self.panel.ground(ctx, &painter, WIDTH, high);
 
         let left = panel.left() + SIDE;
         let mut y = panel.top() + TOP;
@@ -318,24 +208,6 @@ impl Missing {
                 y += says.size().y;
             }
         }
-        // Keeps the pointer from what is under the panel.
-        egui::Area::new(layer.id)
-            .order(layer.order)
-            .fixed_pos(panel.min)
-            .constrain(false)
-            .fade_in(false)
-            .show(ctx, |ui| {
-                ui.allocate_exact_size(panel.size(), Sense::hover());
-            });
-    }
-}
-
-/// A small arrow around `at`, up while the panel is open.
-fn arrow(painter: &egui::Painter, at: Pos2, up: bool) {
-    let stroke = Stroke::new(1.5, theme::QUIET);
-    let turn = if up { -1.0 } else { 1.0 };
-    let points = [(-4.0, -2.0), (0.0, 2.0), (4.0, -2.0)].map(|(x, y)| at + vec2(x, y * turn));
-    for ends in points.windows(2) {
-        painter.line_segment([ends[0], ends[1]], stroke);
+        self.panel.block(ctx, layer, |_| ());
     }
 }

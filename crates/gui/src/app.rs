@@ -591,6 +591,7 @@ impl App {
         self.screen.back();
         self.close_map();
         self.forget_missing();
+        self.forget_info();
         // The note of a saved map stays until the world is left.
         self.saving.map.forget_note();
         self.changed.forget();

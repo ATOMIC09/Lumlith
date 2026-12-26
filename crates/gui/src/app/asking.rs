@@ -13,6 +13,13 @@ use crate::scene_ask::{Answer, Then, ToSave, drop_loses, write};
 use crate::scene_open::is_scene_file;
 
 impl App {
+    /// What was read about the world just left goes, and its count stops.
+    pub(super) fn forget_info(&mut self) {
+        if let Some(kept) = self.left.as_ref().and_then(|left| self.kept.get_mut(left)) {
+            kept.forget_info();
+        }
+    }
+
     /// The kept scene of the world that was left, while no world is on screen.
     fn kept_left(&self) -> Option<&Kept> {
         self.left.as_ref().and_then(|key| self.kept.get(key))

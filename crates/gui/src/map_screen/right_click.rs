@@ -17,6 +17,7 @@ use crate::missing::{Game, is_newer};
 use crate::opened::Tab;
 use crate::render_box::{BlockRect, RenderBox};
 use crate::scene_ask::NewBox;
+use crate::world_info;
 
 /// The side of the box "Open 3D here" makes, in blocks.
 const HERE: i32 = 256;
@@ -129,10 +130,11 @@ impl MapScreen {
         self.help.filter(raw, typing);
         if self.help.is_open() {
             self.menu.close();
-            self.missing.close();
+            self.close_panels();
         }
-        self.missing.filter(raw);
-        if self.missing.is_open() {
+        self.missing.panel.filter(raw);
+        self.info.panel.filter(raw);
+        if self.panel_open() {
             self.menu.close();
         }
     }
@@ -141,7 +143,18 @@ impl MapScreen {
     pub fn close_menu(&mut self) {
         self.menu.close();
         self.help.close();
-        self.missing.close();
+        self.close_panels();
+    }
+
+    /// Whether the label's panel or the one about the world is open.
+    pub(super) fn panel_open(&self) -> bool {
+        self.missing.panel.is_open() || self.info.panel.is_open()
+    }
+
+    /// Takes both off the screen.
+    pub(super) fn close_panels(&mut self) {
+        self.missing.panel.close();
+        self.info.panel.close();
     }
 
     /// Draws the menu or the panel under "?" over the screen.
@@ -149,6 +162,22 @@ impl MapScreen {
         self.menu.paint(ctx, drawn);
         self.help.paint(ctx, self.tab, drawn);
         self.paint_missing(ctx, drawn);
+        self.paint_info(ctx, drawn);
+    }
+
+    /// Draws the panel about the world.
+    fn paint_info(&mut self, ctx: &egui::Context, drawn: &mut Vec<String>) {
+        let missing = self.missing.tally.ordered();
+        let from = world_info::Sources {
+            world: &self.world.open,
+            packs: &self.packs,
+            dims: &self.dims,
+            card: self.gpu.adapter.get_info().name,
+            missing: missing.into_iter().map(str::to_string).collect(),
+        };
+        if let Some(text) = self.info.paint(ctx, from, drawn) {
+            self.copy = Some(text);
+        }
     }
 
     /// Draws the panel of the missing blocks, with the names and the version of this world's game.

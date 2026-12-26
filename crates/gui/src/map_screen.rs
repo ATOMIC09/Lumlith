@@ -40,6 +40,7 @@ use crate::slide::Slide;
 use crate::switch;
 use crate::theme;
 use crate::view::MapView;
+use crate::world_info::{self, WorldInfo};
 
 mod flow;
 mod follow;
@@ -81,6 +82,8 @@ pub struct Kept {
     iso: IsoKept,
     /// The blocks found missing, while the world stays open.
     missing: Tally,
+    /// What was read for the panel about the world; gone once the world is left.
+    info: Option<world_info::Held>,
     /// The world as a scene file names it, and its name.
     named: String,
     name: String,
@@ -90,6 +93,11 @@ impl Kept {
     /// Drops what was found missing.
     pub fn forget_missing(&mut self) {
         self.missing = Tally::default();
+    }
+
+    /// Drops what was read about the world and stops the count.
+    pub fn forget_info(&mut self) {
+        self.info = None;
     }
 }
 
@@ -177,6 +185,8 @@ pub struct MapScreen {
     help: Help,
     /// The label of the blocks without files, and its panel.
     missing: Missing,
+    /// The panel under the world's name.
+    info: WorldInfo,
     /// The keys held that slide the map and the isometric view.
     slide: Slide,
     /// The text for the clipboard.
@@ -211,6 +221,7 @@ impl MapScreen {
             ctx.clone(),
             kept.as_ref().map(|k| k.iso),
         );
+        let info = WorldInfo::new(&world.open, None);
         let (worker, messages) = MapWorker::start(
             Arc::clone(&world),
             Arc::clone(&packs),
@@ -273,12 +284,14 @@ impl MapScreen {
             menu: Menu::default(),
             help: Help::default(),
             missing: Missing::default(),
+            info,
             slide: Slide::default(),
             copy: None,
             pending: None,
             lined: false,
         };
-        if let Some(kept) = kept.filter(|k| screen.dims.contains(&k.of.dim)) {
+        if let Some(mut kept) = kept.filter(|k| screen.dims.contains(&k.of.dim)) {
+            screen.info = WorldInfo::new(&screen.world.open, kept.info.take());
             screen.of = MapOf {
                 light: screen.of.light,
                 ..kept.of
@@ -448,7 +461,8 @@ impl MapScreen {
             // There is no bar, so no "?".
             self.help.close();
             self.help.set_button(None);
-            self.missing.close();
+            self.missing.panel.close();
+            self.info.panel.close();
             // The releases are not read here.
             self.slide.clear();
             ui.painter().rect_filled(area, 0.0, Color32::BLACK);
@@ -493,6 +507,7 @@ impl MapScreen {
         {
             self.doc.seen_in_3d();
             let scene_name = self.doc.file_name();
+            let keys_taken = self.help.is_open() || self.panel_open();
             let settings = self.settings.entry(self.of.dim).or_default();
             let of = (self.of.dim, bounds);
             let aside = Aside {
@@ -502,8 +517,7 @@ impl MapScreen {
                 renders,
                 world: &self.world.open,
             };
-            self.preview
-                .stop_keys(self.help.is_open() || self.missing.is_open());
+            self.preview.stop_keys(keys_taken);
             let changing = self.preview.ui(ui, &areas, bar, of, settings, aside, drawn);
             if let Some(camera) = self.preview.take_rendered() {
                 self.doc.render_started(camera);

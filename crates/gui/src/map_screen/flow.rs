@@ -144,6 +144,7 @@ impl MapScreen {
             settings: self.settings,
             doc: self.doc,
             missing: self.missing.tally,
+            info: Some(self.info.keep()),
             named,
             name,
             iso: iso_kept,

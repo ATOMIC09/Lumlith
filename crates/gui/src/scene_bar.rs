@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    self, Align, Color32, CursorIcon, Galley, Id, LayerId, Order, Pos2, Rect, Sense, Stroke, pos2,
-    vec2,
+    self, Align, Color32, CursorIcon, Galley, Id, LayerId, Order, Pos2, Rect, Sense, pos2, vec2,
 };
 
 use crate::about::{tip, tip_wanted};
+use crate::bar_panel::{self, ARROW};
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::opened::one_line;
@@ -25,8 +25,9 @@ const AFTER_SLASH: f32 = 4.0;
 const PAD: f32 = 8.0;
 /// The diameter of the dot that says something is not saved.
 const DOT: f32 = 8.0;
-/// The width of the small arrow down.
-const ARROW: f32 = 10.0;
+/// What the button of the world's name takes beside the name, to its right: the arrow with
+/// the room before and after it.
+const WORLD_ARROW: f32 = PAD + ARROW + PAD;
 /// From the scene's control to "Save".
 const BEFORE_SAVE: f32 = 8.0;
 /// The least room on either side of the tabs.
@@ -118,7 +119,18 @@ pub fn places(bar: Rect, right: f32, wants: &Widths) -> Places {
         world -= over.clamp(0.0, world);
     }
     let middle = bar.center().x - wants.tabs / 2.0;
-    let tabs = middle.max(end(world, name) + CLEAR).min(most).round();
+    let mut tabs = middle.max(end(world, name) + CLEAR).min(most).round();
+    // The arrow of the world's button does not move the tabs: the names make room for it.
+    let end = |world: f32, name: f32| end(world, name) + WORLD_ARROW;
+    let mut over = (end(world, name) + CLEAR - tabs).max(0.0);
+    let cut = over.min((name - LEAST_NAME).max(0.0));
+    name -= cut;
+    over -= cut;
+    world -= over.min((world - LEAST_WORLD).max(0.0));
+    // Only where both names are as short as they get do the tabs give way, and after them
+    // the world's name once more.
+    tabs = tabs.max(end(world, name) + CLEAR).min(most).round();
+    world = (world - (end(world, name) + CLEAR - tabs).max(0.0)).max(0.0);
     let mut long = false;
     if let Some([whole, short]) = wants.label {
         let room = tabs - CLEAR - BEFORE_LABEL - end(world, name);
@@ -130,7 +142,10 @@ pub fn places(bar: Rect, right: f32, wants: &Widths) -> Places {
             over -= cut;
             let cut = over.min((name - LEAST_NAME).max(0.0));
             name -= cut;
-            world -= (over - cut).clamp(0.0, world);
+            over -= cut;
+            let cut = over.min(world);
+            world -= cut;
+            name -= (over - cut).min(name);
         }
     }
     Places {
@@ -165,6 +180,10 @@ pub struct Scene<'a> {
 /// What was pressed.
 #[derive(Default)]
 pub struct Pressed {
+    /// The world's name, which opens the panel about the world.
+    pub world: bool,
+    /// Where that button is.
+    pub world_button: Option<Rect>,
     /// The scene's name: where its menu goes.
     pub menu: Option<Pos2>,
     /// "Save".
@@ -173,11 +192,12 @@ pub struct Pressed {
     pub end: f32,
 }
 
-/// Draws the names and "Save" in `bar` as `places` says.
+/// Draws the names and "Save" in `bar` as `places` says; `open` while the panel about the
+/// world is.
 pub fn draw(
     ui: &mut egui::Ui,
     bar: Rect,
-    world: &str,
+    (world, open): (&str, bool),
     scene: Option<Scene<'_>>,
     places: Places,
     drawn: &mut Vec<String>,
@@ -187,24 +207,37 @@ pub fn draw(
     let galley = one_line(ui.painter(), world, NAMES, places.world);
     let elided = galley.elided;
     let left = bar.left() + LEFT;
+    let wide = galley.size().x.ceil();
+    let button = Rect::from_min_size(
+        pos2(left - PAD, middle - 16.0).round(),
+        vec2(PAD + wide + WORLD_ARROW, 32.0),
+    );
+    let response = ui.interact(button, Id::unique("world name"), Sense::click());
+    focus::stop(&ctx, Region::Bar, response.id, button);
+    if response.hovered() {
+        ctx.set_cursor_icon(CursorIcon::PointingHand);
+    }
+    if response.hovered() || open {
+        ui.painter().rect_filled(button, 3.0, theme::BUTTON);
+    }
     let at = pos2(left, middle);
-    let shown = text::galley(ui.painter(), at, Align::Min, galley, theme::TEXT);
+    text::galley(ui.painter(), at, Align::Min, galley, theme::TEXT);
+    let at = pos2(button.right() - PAD - ARROW / 2.0, middle);
+    bar_panel::arrow(ui.painter(), at, open);
     drawn.push(world.to_string());
     // At most one hint shows: what it hangs under and says.
     let mut hint = None;
-    if elided {
-        let over = Rect::from_x_y_ranges(shown.x_range(), bar.y_range());
-        let response = ui.interact(over, Id::unique("world name"), Sense::hover());
-        if response.hovered() {
-            hint = Some((over.shrink2(vec2(0.0, 8.0)), world.to_string()));
-        }
+    if elided && !open && response.hovered() {
+        hint = Some((button, world.to_string()));
     }
     let mut pressed = Pressed {
-        end: shown.right(),
+        world: response.clicked(),
+        world_button: Some(button),
+        end: button.right(),
         ..Pressed::default()
     };
     if let Some(scene) = scene {
-        let at = pos2(shown.right() + BEFORE_SLASH, middle);
+        let at = pos2(button.right() + BEFORE_SLASH, middle);
         let slash = text::line(
             ui.painter(),
             at,
@@ -269,7 +302,8 @@ fn control(
     if scene.unsaved {
         ui.painter().circle_filled(centre, DOT / 2.0, theme::ACCENT);
     }
-    arrow(ui.painter(), pos2(rect.right() - PAD - ARROW / 2.0, at.y));
+    let tip_of = pos2(rect.right() - PAD - ARROW / 2.0, at.y);
+    bar_panel::arrow(ui.painter(), tip_of, false);
     if tip_wanted(&ctx, &response) && !scene.menu_open {
         let over_dot = scene.unsaved
             && ui
@@ -295,15 +329,6 @@ fn name_galley(painter: &egui::Painter, name: &str, width: f32) -> Arc<Galley> {
     let mut job = LayoutJob::simple_singleline(name.to_string(), regular(NAMES), theme::TEXT);
     job.wrap = TextWrapping::truncate_at_width(width.max(0.0));
     painter.layout_job(job)
-}
-
-/// A small arrow down around `at`.
-fn arrow(painter: &egui::Painter, at: Pos2) {
-    let stroke = Stroke::new(1.5, theme::QUIET);
-    let points = [vec2(-4.0, -2.0), vec2(0.0, 2.0), vec2(4.0, -2.0)].map(|p| at + p);
-    for ends in points.windows(2) {
-        painter.line_segment([ends[0], ends[1]], stroke);
-    }
 }
 
 /// "Save", or "Saved", with its left middle at `at`; grey and dead while a window of the system
@@ -372,13 +397,13 @@ mod tests {
         } else {
             0.0
         };
-        48.0 + places.world + places.name + fixed
+        48.0 + places.world + WORLD_ARROW + places.name + fixed
     }
 
     #[test]
     fn the_tabs_keep_the_middle_while_there_is_room() {
         for width in [1280.0, 800.0] {
-            for scene in [None, Some(70.0)] {
+            for scene in [None, Some(50.0)] {
                 let places = places(bar(width), right(width), &wants(36.0, scene));
                 assert_eq!(places.tabs, width / 2.0 - 72.0, "{width} {scene:?}");
                 assert_eq!((places.world, places.name), (36.0, scene.unwrap_or(0.0)));
@@ -389,7 +414,8 @@ mod tests {
     #[test]
     fn then_the_tabs_move_right() {
         let places = places(bar(800.0), right(800.0), &wants(100.0, Some(120.0)));
-        assert_eq!((places.world, places.name), (100.0, 120.0));
+        // The arrow's room comes from the name, not from the tabs.
+        assert_eq!((places.world, places.name), (100.0, 94.0));
         assert_eq!(places.tabs, end(places, true) + 20.0);
         assert!(places.tabs > 800.0 / 2.0 - 72.0);
         assert!(places.tabs + 144.0 + 20.0 <= right(800.0));
@@ -411,9 +437,9 @@ mod tests {
         }
         // A short name of a scene is not cut for a long world.
         assert_eq!(at(600.0, 50.0).name, 50.0);
-        // At 1280 the same names are whole.
+        // At 1280 the same names fit but for the arrow, which does not move the tabs.
         let wide = places(bar(1280.0), right(1280.0), &wants(400.0, Some(300.0)));
-        assert_eq!((wide.world, wide.name), (400.0, 300.0));
+        assert_eq!((wide.world, wide.name), (400.0, 274.0));
     }
 
     #[test]
@@ -432,13 +458,13 @@ mod tests {
             wanted.label = label;
             places(bar(width), right(width), &wanted)
         };
-        let label = Some([170.0, 75.0]);
+        let label = Some([140.0, 75.0]);
         for (width, world, scene) in [(1280.0, 90.0, Some(80.0)), (800.0, 90.0, Some(80.0))] {
             let without = at(width, world, scene, None);
             let with = at(width, world, scene, label);
             assert_eq!(with.tabs, without.tabs, "{width}");
             // Long where there is room, else short, else the world's name gives way.
-            let size = if with.long { 170.0 } else { 75.0 };
+            let size = if with.long { 140.0 } else { 75.0 };
             assert_eq!(with.long, width > 1000.0);
             assert!(end(with, true) + BEFORE_LABEL + size + 20.0 <= with.tabs + 0.5);
         }
@@ -448,6 +474,13 @@ mod tests {
         let cut = at(800.0, 300.0, None, label);
         assert!(!cut.long && cut.world < 300.0);
         assert!(end(cut, false) + BEFORE_LABEL + 75.0 + 20.0 <= cut.tabs + 0.5);
+    }
+
+    #[test]
+    fn the_arrow_shortens_a_name_before_it_moves_the_tabs() {
+        let without = 48.0 + 100.0 + 139.0 + 120.0 + 20.0;
+        let places = places(bar(800.0), right(800.0), &wants(100.0, Some(120.0)));
+        assert_eq!((places.tabs, places.name), (without, 94.0));
     }
 
     #[test]

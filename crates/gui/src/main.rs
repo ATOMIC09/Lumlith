@@ -7,6 +7,7 @@ mod about;
 mod app;
 mod areas;
 mod ask_path;
+mod bar_panel;
 mod block_name;
 mod box_settings;
 mod box_view;
@@ -87,6 +88,7 @@ mod update_box;
 mod view;
 mod view_keys;
 mod wall;
+mod world_info;
 mod world_packs;
 
 use std::io::Write as _;

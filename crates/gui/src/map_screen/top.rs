@@ -70,7 +70,7 @@ impl MapScreen {
 
     /// Whether the keys do not slide the view: a field or the menu has them.
     pub(super) fn keys_stopped(&self) -> bool {
-        self.editing() || self.menu.is_open() || self.help.is_open() || self.missing.is_open()
+        self.editing() || self.menu.is_open() || self.help.is_open() || self.panel_open()
     }
 
     /// Goes to a tab.
@@ -80,7 +80,7 @@ impl MapScreen {
         }
         self.menu.close();
         self.help.close();
-        self.missing.close();
+        self.close_panels();
         self.slide.clear();
         self.pending = None;
         // The map takes over the place of the view that is left.
@@ -206,7 +206,13 @@ impl MapScreen {
         let right = box_view::screenshot_button(ui, bar, ends, least, drawn);
         self.open_scene_wanted |= right.open_scene;
         self.help.set_button(right.help_at);
-        self.missing.set_help(right.help_at);
+        let help_at = right.help_at.unwrap_or(Rect::NOTHING);
+        self.missing
+            .panel
+            .set_through([help_at, self.info.panel.button()]);
+        self.info
+            .panel
+            .set_through([help_at, self.missing.panel.button()]);
         if right.help {
             self.help.toggle();
             ctx.request_repaint();
@@ -221,6 +227,7 @@ impl MapScreen {
         }
         if let Some(at) = right.arrow {
             self.open_sizes(at);
+            self.close_panels();
             ctx.request_repaint();
         }
         let shot = right.shot;
@@ -240,13 +247,25 @@ impl MapScreen {
             free: saving.free(),
             menu_open: self.menu.hangs(),
         });
-        let pressed = scene_bar::draw(ui, bar, &self.name, shown, places, drawn);
+        let world = (self.name.as_str(), self.info.panel.is_open());
+        let pressed = scene_bar::draw(ui, bar, world, shown, places, drawn);
         self.bar_drawn = true;
+        self.info
+            .panel
+            .set_button(pressed.world_button.unwrap_or(Rect::NOTHING));
+        if pressed.world {
+            self.help.close();
+            self.menu.close();
+            self.missing.panel.close();
+            self.info.toggle();
+            ctx.request_repaint();
+        }
         if self.missing.tally.count() > 0 {
             let at = pos2(pressed.end + scene_bar::BEFORE_LABEL, bar.center().y);
             if self.missing.label(ui, at, places.long, drawn) {
                 self.help.close();
                 self.menu.close();
+                self.info.panel.close();
                 ctx.request_repaint();
             }
         }
@@ -261,6 +280,7 @@ impl MapScreen {
                 entry("Open scene", Action::OpenScene),
             ];
             self.menu.open_under(pos2(at.x, at.y), entries, MENU);
+            self.close_panels();
             ctx.request_repaint();
         }
 
