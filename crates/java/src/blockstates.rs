@@ -123,17 +123,26 @@ impl Definition {
         }
     }
 
-    /// The number of the choice that a random `hash` picks by the weights.
-    pub(crate) fn number_for(&self, state: &BlockState, hash: u64) -> u32 {
+    /// How a random number chooses among the state's looks.
+    pub(crate) fn looks(&self, state: &BlockState) -> Looks {
         let count = self.count(state);
         if count < 2 {
-            return 0;
+            return Looks::One;
         }
         match (self, self.lists(state)) {
             (Definition::Variants(_), Some(lists)) => {
-                weighted(lists[0], hash % u64::from(total_weight(lists[0]))) as u32
+                let mut end = 0;
+                Looks::Weighted(
+                    lists[0]
+                        .iter()
+                        .map(|c| {
+                            end += c.weight;
+                            end
+                        })
+                        .collect(),
+                )
             }
-            _ => (hash % u64::from(count)) as u32,
+            _ => Looks::Even(count),
         }
     }
 
@@ -154,6 +163,30 @@ impl Definition {
                 &list[at]
             })
             .collect()
+    }
+}
+
+/// How a state chooses among its looks, worked out so that choosing reads no file content.
+#[derive(Debug)]
+pub(crate) enum Looks {
+    One,
+    /// This many, all as likely.
+    Even(u32),
+    /// The choices of one list: the sum of the weights up to and with each.
+    Weighted(Box<[u32]>),
+}
+
+impl Looks {
+    /// The number of the look that a random `hash` picks.
+    pub(crate) fn number(&self, hash: u64) -> u32 {
+        match self {
+            Looks::One => 0,
+            Looks::Even(count) => (hash % u64::from(*count)) as u32,
+            Looks::Weighted(ends) => {
+                let slot = hash % u64::from(ends[ends.len() - 1]);
+                ends.partition_point(|&end| u64::from(end) <= slot) as u32
+            }
+        }
     }
 }
 

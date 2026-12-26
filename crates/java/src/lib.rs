@@ -7,6 +7,7 @@ mod blockstates;
 pub mod build;
 mod cache;
 mod carried;
+mod cell_table;
 mod cells;
 mod chunk;
 mod clear;

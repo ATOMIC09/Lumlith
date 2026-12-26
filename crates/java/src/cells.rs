@@ -4,14 +4,16 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use blocks::{Context, Family, Model, Registry};
 use scene::{Cell, CellModel, CellModels, CellRules};
 use world::{AIR, BlockState};
 
 use crate::GameFiles;
-use crate::blockstates::definition;
+use crate::blockstates::{Looks, definition};
 use crate::build::{self, is_full_cube};
+use crate::cell_table::{self, Known};
 use crate::liquid;
 use crate::shown;
 use crate::things::{DATA, SHOWS};
@@ -39,20 +41,33 @@ fn layer_model(files: &GameFiles, state: &BlockState, context: u32) -> (Family, 
 /// The rules of Java cells: a state with several looks takes one by the cell's place.
 pub struct JavaRules<'a> {
     files: &'a GameFiles,
-    /// Per state asked about: true when it is a whole opaque cube.
+    /// Tells these rules apart from all others in the threads' tables.
+    number: u64,
+    /// Per state asked about: true when it is a whole opaque cube. The threads share it so that
+    /// each model is built once; a thread asks once per state.
     cubes: RwLock<HashMap<BlockState, bool>>,
 }
 
 impl<'a> JavaRules<'a> {
     /// Rules that read the block state files of `files`.
     pub fn new(files: &'a GameFiles) -> JavaRules<'a> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         JavaRules {
             files,
+            number: NEXT.fetch_add(1, Ordering::Relaxed),
             cubes: RwLock::new(HashMap::new()),
         }
     }
 
     fn is_cube(&self, state: &BlockState) -> bool {
+        self.cube_of(&cell_table::known(self.number, state), state)
+    }
+
+    fn cube_of(&self, known: &Known, state: &BlockState) -> bool {
+        *known.cube.get_or_init(|| self.shared_cube(state))
+    }
+
+    fn shared_cube(&self, state: &BlockState) -> bool {
         // By the block alone: one answer for all the signs and frames it may carry.
         let state = block_alone(state);
         let cubes = self.cubes.read().expect("no panic holds it");
@@ -75,6 +90,7 @@ impl<'a> JavaRules<'a> {
     fn is_buried<'b>(
         &self,
         state: &BlockState,
+        known: &Known,
         lookup: &dyn Fn(i32, i32, i32) -> Cell<'b>,
     ) -> bool {
         const SIDES: [[i32; 3]; 6] = [
@@ -85,12 +101,11 @@ impl<'a> JavaRules<'a> {
             [1, 0, 0],
             [-1, 0, 0],
         ];
-        // Most neighbours of a buried cell are of its own kind.
-        let mut own = None;
+        // Most neighbours of a buried cell are of its own kind, and mostly the very same state.
         SIDES.iter().all(|&[dx, dy, dz]| {
             lookup(dx, dy, dz)[0].is_some_and(|other| {
-                if other == state {
-                    *own.get_or_insert_with(|| self.is_cube(state))
+                if std::ptr::eq(other, state) || other == state {
+                    self.cube_of(known, state)
                 } else {
                     self.is_cube(other)
                 }
@@ -119,14 +134,16 @@ impl JavaRules<'_> {
         state: &BlockState,
         lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
     ) -> u32 {
-        let state = block_alone(state);
-        definition(self.files, &state).map_or(0, |d| {
-            if d.count(&state) < 2 || self.is_buried(&state, lookup) {
-                0
-            } else {
-                d.number_for(&state, place_hash(pos))
-            }
-        })
+        let known = cell_table::known(self.number, state);
+        let looks = known.looks.get_or_init(|| {
+            let state = block_alone(state);
+            definition(self.files, &state).map_or(Looks::One, |d| d.looks(&state))
+        });
+        if matches!(looks, Looks::One) || self.is_buried(state, &known, lookup) {
+            0
+        } else {
+            looks.number(place_hash(pos))
+        }
     }
 }
 
