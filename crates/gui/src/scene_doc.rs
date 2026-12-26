@@ -196,6 +196,7 @@ mod tests {
         vec![
             ("time", under(|s| s.time = Some(100.0))),
             ("clouds", under(|s| s.no_clouds = true)),
+            ("cloud height", under(|s| s.cloud_height = Some(256.0))),
             ("brightness", under(|s| s.exposure = 0.5)),
             ("field of view", under(|s| s.fov = Some(70.0))),
             ("fog", under(|s| s.fog = 500.0)),

@@ -779,6 +779,20 @@ fn clouds_dim_the_sun_and_cover_the_land_in_perspective_views() {
     let within = seen(194.0, None, true);
     assert!((within - shaded).abs() < 0.01, "{within} {shaded}");
     assert_eq!(seen(8.0, Some(0.1), true), seen(8.0, Some(0.1), false));
+    // At another height: the same shadow below them, their top from above, nothing between
+    // them and the floor.
+    let moved = |height: f64| {
+        let path = PathSettings {
+            sun: trace::sun_at_time(6000.0),
+            cloud_height: 300.0,
+            ..PathSettings::default()
+        };
+        let cam = narrow([6.5, height, 8.5], 0.0, 90.0);
+        let out = render_path(&tracer, &cam, &Settings::default(), &path).unwrap();
+        out.linear[13]
+    };
+    assert!((moved(200.0) - shaded).abs() < 0.01);
+    assert!((moved(310.0) - (0.6 + 0.4 * shaded)).abs() < 0.01);
 }
 
 #[test]

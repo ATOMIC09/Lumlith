@@ -1,6 +1,6 @@
 //! A switch: a row with a label on the left and, at its right end, a track whose knob lies to
 //! the right when on. And the settings that have one: shading, path tracing, remove noise, the
-//! scene file, clouds and the chunk grid.
+//! scene file, the End's purple glow and the chunk grid.
 
 use eframe::egui::{self, Align, CursorIcon, Rect, Sense, pos2, vec2};
 use world::Dimension;
@@ -21,9 +21,7 @@ pub const PATH_TRACING: &str = "Path tracing";
 pub const PATH_PREVIEW: &str = "Path traced preview";
 /// What the remove noise switch says.
 const REMOVE_NOISE: &str = "Remove noise";
-/// What the clouds switch says.
-const CLOUDS: &str = "Clouds";
-/// What takes its place in the End.
+/// What the switch for the sky of the End says.
 const GLOW: &str = "Purple glow";
 /// What the shading switch says.
 const SHADING: &str = "Shading";
@@ -162,8 +160,9 @@ pub fn clean_row(ui: &mut egui::Ui, row: Rect, drawn: &mut Vec<String>) -> bool 
     on
 }
 
-/// The switch for the sky of a box in `dim`, in `row`, `off` being its opposite: "Clouds" in
-/// the overworld, "Purple glow" in the End and none in the Nether. Returns whether it drew one.
+/// The switch for the sky of a box in `dim`, in `row`, `off` being its opposite: "Purple glow"
+/// in the End, none elsewhere (the overworld's clouds have a slider). Returns whether it drew
+/// one.
 pub fn sky_row(
     ui: &mut egui::Ui,
     row: Rect,
@@ -171,13 +170,11 @@ pub fn sky_row(
     off: &mut bool,
     drawn: &mut Vec<String>,
 ) -> bool {
-    let label = match dim {
-        Dimension::Overworld => CLOUDS,
-        Dimension::Nether => return false,
-        Dimension::End => GLOW,
-    };
+    if dim != Dimension::End {
+        return false;
+    }
     let mut on = !*off;
-    self::ui(ui, row, label, &mut on, Region::Side, drawn);
+    self::ui(ui, row, GLOW, &mut on, Region::Side, drawn);
     *off = !on;
     true
 }
@@ -310,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn each_dimension_has_its_own_sky_switch() {
+    fn only_the_end_has_a_sky_switch() {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts::system_fonts().unwrap());
         let row_of = |dim| {
@@ -322,10 +319,7 @@ mod tests {
             assert!(!off);
             (any, drawn)
         };
-        assert_eq!(
-            row_of(Dimension::Overworld),
-            (true, vec![CLOUDS.to_string()])
-        );
+        assert_eq!(row_of(Dimension::Overworld), (false, Vec::new()));
         assert_eq!(row_of(Dimension::Nether), (false, Vec::new()));
         assert_eq!(row_of(Dimension::End), (true, vec![GLOW.to_string()]));
     }

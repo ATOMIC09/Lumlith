@@ -22,7 +22,9 @@ use crate::preview_column::{self, Aside};
 use crate::preview_parts::{Plate, flown, status};
 use crate::preview_worker::{Message, PreviewWorker, Want};
 use crate::save_picture::Take;
-use crate::slider::{BRIGHTNESS, FIELD_OF_VIEW, fog_blocks, fog_in, fog_place};
+use crate::slider::{
+    BRIGHTNESS, CLOUDS, FIELD_OF_VIEW, cloud_height, cloud_place, fog_blocks, fog_in, fog_place,
+};
 use crate::switch;
 use crate::time_strip;
 use crate::view_keys;
@@ -388,7 +390,20 @@ impl PreviewScreen {
             pos2(left, (time_bottom + space.above).round()),
             vec2(width, high),
         );
-        if switch::sky_row(ui, row, of.0, &mut settings.no_clouds, drawn) {
+        if of.0 == Dimension::Overworld {
+            let place = if settings.no_clouds {
+                0.0
+            } else {
+                cloud_place(scene.render.cloud_height)
+            };
+            let new = CLOUDS.ui(ui, row, place, drawn);
+            if new != place {
+                settings.no_clouds = new < 1.0;
+                settings.cloud_height = cloud_height(new);
+                self.dragged_at = now;
+            }
+            row = row.translate(vec2(0.0, high));
+        } else if switch::sky_row(ui, row, of.0, &mut settings.no_clouds, drawn) {
             row = row.translate(vec2(0.0, high));
         }
         settings.exposure = BRIGHTNESS.ui(ui, row, settings.exposure, drawn);

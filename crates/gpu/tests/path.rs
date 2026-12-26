@@ -760,13 +760,20 @@ fn the_gpu_has_the_cpus_clouds_from_below_within_and_above() {
     };
     // Below the clouds looking up past the box, within their layer and above them looking down
     // towards the box, with the sky around it.
-    for (height, pitch, fov) in [
-        (20.0, -30.0, 60.0),
-        (194.0, 60.0, 60.0),
-        (260.0, 60.0, 60.0),
+    // The last two have the clouds at other heights, above and below the camera.
+    for (cloud_height, height, pitch) in [
+        (192.0, 20.0, -30.0),
+        (192.0, 194.0, 60.0),
+        (192.0, 260.0, 60.0),
+        (300.0, 20.0, -30.0),
+        (96.0, 140.0, 60.0),
     ] {
+        let path = PathSettings {
+            cloud_height,
+            ..path
+        };
         let mut cam = camera([-60.0, height, -60.0], -45.0, pitch, None);
-        cam.fov = fov;
+        cam.fov = 60.0;
         let cpu = trace::render_path(&tracer, &cam, &settings, &path).unwrap();
         let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
         let out = gpu::render_path(&on_gpu, &params, &settings, &path).unwrap();

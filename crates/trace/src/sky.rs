@@ -100,11 +100,11 @@ const STAR_FADE: (f64, f64) = (-4.0, -14.0);
 // The clouds: a flat layer of cells, seen against the sky and in front of what lies behind them.
 // The shader has the same numbers.
 
-/// The height of the clouds' under side.
+/// The usual height of the clouds' under side, which a scene may move.
 pub const CLOUD_BASE: f64 = 192.0;
 
-/// The height of the clouds' top side.
-const CLOUD_TOP: f64 = 196.0;
+/// How thick the clouds are.
+const CLOUD_THICKNESS: f64 = 4.0;
 
 /// The side of a cell of the clouds in blocks; one texel of their picture is one cell.
 const CLOUD_CELL: f64 = 16.0;
@@ -378,7 +378,7 @@ pub struct SeenSky {
     /// the moon's picture over its distance.
     down: [f32; 4],
     /// Cosine and sine of the angle the stars have turned by; then the factor on the moon's
-    /// texels, then 0.
+    /// texels, then the height of the clouds' under side.
     turn: [f32; 4],
     /// The cells along a cube face, the chance of a star in a cell at a face's middle, the least
     /// and most width of a star in radians.
@@ -468,7 +468,7 @@ impl SeenSky {
                 down[2],
                 (MOON_SIDE.0 + MOON_SIDE.1 * moon_low) as f32,
             ],
-            turn: [cos as f32, sin as f32, MOON_GAIN, 0.0],
+            turn: [cos as f32, sin as f32, MOON_GAIN, CLOUD_BASE as f32],
             grid: [
                 STAR_CELLS as f32,
                 chance as f32,
@@ -489,6 +489,18 @@ impl SeenSky {
     pub fn with_clouds(mut self, shown: bool) -> SeenSky {
         self.cloud[3] = f32::from(u8::from(shown));
         self
+    }
+
+    /// With the under side of the clouds at `height`; at first it is [`CLOUD_BASE`].
+    pub fn at_height(mut self, height: f64) -> SeenSky {
+        self.turn[3] = height as f32;
+        self
+    }
+
+    /// The heights of the clouds' two sides.
+    fn cloud_sides(&self) -> [f64; 2] {
+        let base = f64::from(self.turn[3]);
+        [base, base + CLOUD_THICKNESS]
     }
 
     /// The numbers in the order of `SeenSky` in `light.wgsl`.
@@ -599,14 +611,15 @@ impl SeenSky {
             return None;
         }
         let d = dir.map(f64::from);
+        let [base, top] = self.cloud_sides();
         // The part of the ray between the heights of the two sides.
         let (mut enter, mut leave) = if d[1] == 0.0 {
-            if !(CLOUD_BASE..CLOUD_TOP).contains(&origin[1]) {
+            if !(base..top).contains(&origin[1]) {
                 return None;
             }
             (0.0, f64::INFINITY)
         } else {
-            let [a, b] = [CLOUD_BASE, CLOUD_TOP].map(|h| (h - origin[1]) / d[1]);
+            let [a, b] = [base, top].map(|h| (h - origin[1]) / d[1]);
             (a.min(b), a.max(b))
         };
         if leave <= 0.0 {
@@ -689,7 +702,8 @@ impl SeenSky {
             let cell = [0, 2].map(|a| ((point[a] + dir[a] * t) / CLOUD_CELL).floor() as i64);
             cloud_at(cell, pictures)
         };
-        if crosses(CLOUD_BASE) || crosses(CLOUD_TOP) {
+        let [base, top] = self.cloud_sides();
+        if crosses(base) || crosses(top) {
             (1.0 - CLOUD_COVER) as f32
         } else {
             1.0

@@ -225,8 +225,8 @@ fn sky_square(dir: vec3<f32>, at: vec3<f32>, down: vec3<f32>, side: f32, gain: f
 }
 
 // The clouds' numbers, see sky.rs.
-const CLOUD_BASE: i32 = 192;
-const CLOUD_TOP: i32 = 196;
+// The under side's height is the scene's, `seen.turn.w`.
+const CLOUD_THICKNESS: f32 = 4.0;
 const CLOUD_CELL: f32 = 16.0;
 const CLOUD_UNDER: f32 = 0.75;
 const CLOUD_OVER: f32 = 1.0;
@@ -251,8 +251,8 @@ fn cloud_at(cell: vec2<i32>, first: u32, side: i32) -> bool {
 // `SeenSky::cloud_shadow`: the share of the sun's or the moon's light that gets past the clouds to
 // `point` from the unit vector `dir`. Only perspective cameras see it.
 fn cloud_shadow(point: vec3<f32>, dir: vec3<f32>) -> f32 {
-    let base = f32(CLOUD_BASE - light.box_min.y);
-    let top = base + f32(CLOUD_TOP - CLOUD_BASE);
+    let base = light.seen.turn.w - f32(light.box_min.y);
+    let top = base + CLOUD_THICKNESS;
     if light.seen.cloud.w == 0.0 || light.sky_at == 0u || cam.ortho != 0u || dir.y <= 0.0 || point.y >= top {
         return 1.0;
     }
@@ -295,8 +295,8 @@ fn cloud_hit(origin: vec3<f32>, dir: vec3<f32>, reach: f32) -> CloudHit {
         return none;
     }
     // The part of the ray between the heights of the two sides.
-    let base = f32(CLOUD_BASE - light.box_min.y);
-    let top = f32(CLOUD_TOP - light.box_min.y);
+    let base = light.seen.turn.w - f32(light.box_min.y);
+    let top = base + CLOUD_THICKNESS;
     var enter = 0.0;
     var leave = 1e30;
     if dir.y == 0.0 {

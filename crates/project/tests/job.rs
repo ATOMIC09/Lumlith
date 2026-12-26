@@ -69,6 +69,7 @@ fn job(dir: &Temp, device: Device, size: (u32, u32), samples: u32) -> RenderJob 
             exposure: 0.0,
             tone: Tone::Shoulder,
             clouds: true,
+            cloud_height: trace::CLOUD_BASE,
             fog: 0.0,
             place: Default::default(),
         }),

@@ -122,6 +122,8 @@ pub struct SceneRender {
     pub clouds: bool,
     /// The clouds are drawn also when the eye is above them; see [`SceneFile::clouds_shown`].
     pub clouds_above: bool,
+    /// The height of the clouds' under side; usually [`CLOUD_BASE`].
+    pub cloud_height: f64,
 }
 
 /// What is rendered.
@@ -173,6 +175,13 @@ struct Form {
     /// Only written when it says something, so that other files keep their form.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     clouds_above: bool,
+    /// Left out at the usual height, so that other files keep their form.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "whole"
+    )]
+    cloud_height: Option<f64>,
     brightness: f32,
     #[serde(serialize_with = "whole_fog")]
     fog: f32,
@@ -323,6 +332,7 @@ impl Form {
             time,
             clouds: render.clouds,
             clouds_above: render.clouds_above && scene.above_clouds(),
+            cloud_height: differs(render.cloud_height, CLOUD_BASE),
             brightness: render.exposure,
             fog: render.fog,
             output: OutputForm {
@@ -401,6 +411,7 @@ impl Form {
                 fog: self.fog,
                 clouds: self.clouds,
                 clouds_above: self.clouds_above,
+                cloud_height: self.cloud_height.unwrap_or(CLOUD_BASE),
             },
             biome: advanced.biome,
         })
@@ -471,6 +482,7 @@ impl SceneFile {
                 fog: 0.0,
                 clouds: true,
                 clouds_above: false,
+                cloud_height: CLOUD_BASE,
             },
             biome: None,
         };
@@ -480,7 +492,7 @@ impl SceneFile {
 
     /// Whether the eye is above the clouds' under side, where they show only when asked for.
     fn above_clouds(&self) -> bool {
-        self.camera.eye[1] > CLOUD_BASE
+        self.camera.eye[1] > self.render.cloud_height
     }
 
     /// Whether the clouds are on for the height of the eye. In the End, where `clouds` is the
@@ -586,6 +598,11 @@ impl SceneFile {
         if !(self.render.fog.is_finite() && self.render.fog >= 0.0) {
             return fail("fog must be a number of blocks, 0 or more".to_string());
         }
+        if !(LEAST_CLOUD_HEIGHT..=MOST_CLOUD_HEIGHT).contains(&self.render.cloud_height) {
+            return fail(format!(
+                "cloud_height must be a number from {LEAST_CLOUD_HEIGHT} to {MOST_CLOUD_HEIGHT}"
+            ));
+        }
         Ok(())
     }
 
@@ -635,6 +652,7 @@ impl SceneFile {
             tone: self.render.tone,
             fog: self.render.fog,
             clouds: self.clouds_shown(),
+            cloud_height: self.render.cloud_height,
             place: match place_of(self.dimension) {
                 // The switch of the clouds is that of the purple glow in the End.
                 Place::End { .. } => Place::End {
@@ -679,6 +697,11 @@ pub fn light_in(light: PathSettings, dimension: Dimension) -> PathSettings {
         ..light
     }
 }
+
+/// The lowest height a scene's clouds may have.
+const LEAST_CLOUD_HEIGHT: f64 = -64.0;
+/// The highest.
+const MOST_CLOUD_HEIGHT: f64 = 2048.0;
 
 /// How steeply a new box is looked down on, in degrees, where the clouds allow it.
 const FIRST_PITCH: f64 = 35.0;
@@ -818,6 +841,42 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn the_height_of_the_clouds_is_written_only_when_it_is_not_the_usual() {
+        let bounds = SceneBox {
+            min: [0; 3],
+            max: [1; 3],
+        };
+        let mut scene = SceneFile::for_box("w".to_string(), Dimension::Overworld, bounds);
+        let usual = scene.to_text().unwrap();
+        assert!(!usual.contains("cloud_height"), "{usual}");
+        assert_eq!(scene.path_settings().cloud_height, CLOUD_BASE);
+        for (height, written) in [(-64.0, "-64.0"), (256.0, "256"), (2048.0, "2048")] {
+            scene.render.cloud_height = height;
+            let text = scene.to_text().unwrap();
+            let line = format!("\"cloud_height\": {written},");
+            assert!(text.contains(&line), "{text}");
+            let read = SceneFile::from_text(&text).unwrap();
+            assert_eq!(read, scene);
+            assert_eq!(read.path_settings().cloud_height, height);
+        }
+        // "Above" is above the scene's own height.
+        (scene.render.cloud_height, scene.camera.eye[1]) = (300.0, 250.0);
+        assert!(scene.clouds_shown());
+        scene.render.cloud_height = 200.0;
+        assert!(!scene.clouds_shown());
+        for height in [-64.5, 2048.5, f64::NAN, f64::INFINITY] {
+            scene.render.cloud_height = height;
+            let error = scene.to_text().unwrap_err().to_string();
+            assert!(error.contains("cloud_height must be"), "{error}");
+        }
+        let text = usual.replace(
+            "\"clouds\": true,",
+            "\"clouds\": true, \"cloud_height\": 3000,",
+        );
+        assert!(SceneFile::from_text(&text).is_err());
     }
 
     #[test]
@@ -988,6 +1047,7 @@ mod tests {
                 fog: 0.0,
                 clouds: true,
                 clouds_above: false,
+                cloud_height: CLOUD_BASE,
             },
             biome: None,
         }

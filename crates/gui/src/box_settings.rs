@@ -22,6 +22,8 @@ pub struct BoxSettings {
     pub fog: f32,
     /// The user has turned "Clouds" off, at every height, or in the End "Purple glow".
     pub no_clouds: bool,
+    /// The height of the clouds, once the user or a file has set it; else the game's.
+    pub cloud_height: Option<f64>,
 }
 
 /// Whether the time of day changes anything in `dim`: only the overworld has a sun.
@@ -54,11 +56,12 @@ impl BoxSettings {
             fog: scene.render.fog,
             // What the file draws: an older one may hold `clouds` and show none from above.
             no_clouds: !scene.clouds_shown(),
+            cloud_height: Some(scene.render.cloud_height),
         }
     }
 
     /// What a new box in `to` takes from the scene before it, in `from`: all but where the
-    /// camera was and the fog.
+    /// camera was, the fog and the height of the clouds.
     pub fn for_new_box(self, from: Dimension, to: Dimension) -> BoxSettings {
         // In the End the switch for the clouds is another one, the purple glow, so it does not
         // go there or back: it starts on.
@@ -68,6 +71,8 @@ impl BoxSettings {
             // Off, so that the new box is seen: it is looked at from outside.
             fog: 0.0,
             no_clouds: self.no_clouds && !other_switch,
+            // A new scene has them at the game's height.
+            cloud_height: None,
             ..self
         }
     }
@@ -108,6 +113,9 @@ impl BoxSettings {
         scene.render.exposure = self.exposure;
         scene.render.fog = self.fog;
         scene.render.clouds = !self.no_clouds;
+        if let Some(height) = self.cloud_height {
+            scene.render.cloud_height = height;
+        }
         // Asked for above them too, so that the height changes nothing.
         scene.render.clouds_above = !self.no_clouds && dimension == Dimension::Overworld;
         scene
@@ -346,6 +354,20 @@ mod tests {
                 assert_eq!(BoxSettings::of_scene(&read).no_clouds, !on);
             }
         }
+    }
+
+    #[test]
+    fn the_height_of_the_clouds_is_taken_over_but_not_to_a_new_box() {
+        let dim = Dimension::Overworld;
+        let (bounds, _) = below_and_above();
+        let mut saved = SceneFile::for_box("w".to_string(), dim, bounds);
+        assert_eq!(saved.render.cloud_height, CLOUD_BASE);
+        // Between two places of the slider, and kept so.
+        saved.render.cloud_height = 301.5;
+        let settings = BoxSettings::of_scene(&saved);
+        assert_eq!(settings.scene("w", dim, bounds).render.cloud_height, 301.5);
+        let next = settings.for_new_box(dim, dim).scene("w", dim, bounds);
+        assert_eq!(next.render.cloud_height, CLOUD_BASE);
     }
 
     #[test]

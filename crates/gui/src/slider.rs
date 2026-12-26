@@ -1,6 +1,7 @@
-//! The sliders of the preview's side column: brightness, field of view and fog.
+//! The sliders of the preview's side column: clouds, brightness, field of view and fog.
 
 use eframe::egui::{self, Align, CursorIcon, LayerId, Order, Rect, Sense, pos2, vec2};
+use project::CLOUD_BASE;
 use world::Dimension;
 
 use crate::about::{tip, tip_wanted};
@@ -61,6 +62,50 @@ pub const FIELD_OF_VIEW: Slider = Slider {
     steps: [1, 10],
     written: |value| Some(format!("{}\u{b0}", value.round())),
 };
+
+/// The height of the clouds: 0 is off, then from [`CLOUDS_LOWEST`] in even steps of
+/// [`CLOUDS_STEP`] blocks, see [`cloud_height`].
+pub const CLOUDS: Slider = Slider {
+    id: "clouds",
+    label: "Clouds",
+    least: 0.0,
+    most: CLOUDS_PLACES,
+    rest: CLOUDS_USUAL,
+    mark: Some((CLOUDS_USUAL, clouds_hint)),
+    per_unit: 1.0,
+    // Eight places are 64 blocks.
+    steps: [1, 8],
+    written: |place| Some(clouds_text(place)),
+};
+
+/// The least height on the slider of the clouds, and the blocks between two places.
+const CLOUDS_LOWEST: f64 = 64.0;
+const CLOUDS_STEP: f64 = 8.0;
+/// Its last place, at height 512.
+const CLOUDS_PLACES: f32 = 57.0;
+/// The place of the game's own height, 192.
+const CLOUDS_USUAL: f32 = 17.0;
+
+/// The height of the clouds at `place` of [`CLOUDS`]; none for "Off".
+pub fn cloud_height(place: f32) -> Option<f64> {
+    (place >= 1.0).then(|| CLOUDS_LOWEST + f64::from(place.min(CLOUDS_PLACES) - 1.0) * CLOUDS_STEP)
+}
+
+/// The place of [`CLOUDS`] whose height is nearest to `height`.
+pub fn cloud_place(height: f64) -> f32 {
+    let steps = ((height - CLOUDS_LOWEST) / CLOUDS_STEP).round() as f32;
+    (1.0 + steps).clamp(1.0, CLOUDS_PLACES)
+}
+
+/// What is written beside the slider of the clouds.
+fn clouds_text(place: f32) -> String {
+    cloud_height(place).map_or_else(|| "Off".to_string(), |y| format!("Y {y}"))
+}
+
+/// The hint of the mark of the clouds.
+fn clouds_hint() -> String {
+    format!("In the game: Y {CLOUD_BASE}")
+}
 
 /// The fog: 0 is off, then places from a full fog at [`FOG_FARTHEST`] blocks to one at
 /// [`FOG_NEAREST`], see [`fog_blocks`].
@@ -352,6 +397,29 @@ mod tests {
         assert_eq!(fog_text(1.0), "2048 blocks");
         assert_eq!(fog_text(11.0), "1024 blocks");
         assert_eq!(fog_text(51.0), "64 blocks");
+    }
+
+    #[test]
+    fn the_clouds_go_from_off_over_64_to_512_in_steps_of_8() {
+        assert_eq!(cloud_height(0.0), None);
+        assert_eq!(
+            [1.0, 2.0, CLOUDS_USUAL, CLOUDS_PLACES].map(cloud_height),
+            [Some(64.0), Some(72.0), Some(CLOUD_BASE), Some(512.0)]
+        );
+        for place in 1..=57u8 {
+            let place = f32::from(place);
+            assert_eq!(cloud_place(cloud_height(place).unwrap()), place);
+        }
+        assert_eq!([-64.0, 195.0, 2048.0].map(cloud_place), [1.0, 17.0, 57.0]);
+        assert_eq!(clouds_text(0.0), "Off");
+        assert_eq!(clouds_text(CLOUDS_USUAL), "Y 192");
+        assert_eq!(clouds_hint(), "In the game: Y 192");
+        assert_eq!(CLOUDS.keyed(0.0, (1, false)), 1.0);
+        assert_eq!(CLOUDS.keyed(1.0, (-1, false)), 0.0);
+        assert_eq!(CLOUDS.keyed(CLOUDS_USUAL, (1, true)), 25.0);
+        let tick = CLOUDS.place(CLOUDS_USUAL, 100.0, 208.0);
+        assert_eq!(CLOUDS.pointed(tick + SNAP, 100.0, 208.0), CLOUDS_USUAL);
+        assert_eq!(CLOUDS.pointed(100.0, 100.0, 208.0), 0.0);
     }
 
     #[test]

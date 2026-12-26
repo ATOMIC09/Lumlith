@@ -7,7 +7,8 @@ use crate::colour::{Tone, srgb_encode, tone_map};
 use crate::emitter::day_factor;
 use crate::render::{Image, Pixel, Render, RenderStats, draw_with, fnv1a, in_pool, jitter, mix};
 use crate::sky::{
-    Lamp, SUN_IRRADIANCE, SUN_RADIUS_DEGREES, SeenSky, end_sky, sky_k, sky_luminance, sky_radiance,
+    CLOUD_BASE, Lamp, SUN_IRRADIANCE, SUN_RADIUS_DEGREES, SeenSky, end_sky, sky_k, sky_luminance,
+    sky_radiance,
 };
 use crate::walk::MAX_PARTIAL;
 use crate::water::{WATER_DEEP, Wet, water_level};
@@ -32,6 +33,8 @@ pub struct PathSettings {
     /// The clouds are drawn, whatever the camera's height: in the sky, in front of what is behind
     /// them and as shadows; never in parallel views.
     pub clouds: bool,
+    /// The height of the clouds' under side; usually [`CLOUD_BASE`].
+    pub cloud_height: f64,
     /// The dimension; the sun, the clouds and the seen sky count only in the overworld.
     pub place: Place,
 }
@@ -45,6 +48,7 @@ impl Default for PathSettings {
             tone: Tone::Shoulder,
             fog: 0.0,
             clouds: true,
+            cloud_height: CLOUD_BASE,
             place: Place::Overworld,
         }
     }
@@ -584,7 +588,9 @@ pub fn render_path_watched(
         lamp: from_sky.lamp,
         day: day_factor(sun[1]),
         sky: from_sky.sky,
-        seen: SeenSky::new(sun).with_clouds(path.clouds),
+        seen: SeenSky::new(sun)
+            .with_clouds(path.clouds)
+            .at_height(path.cloud_height),
         colour: from_sky.colour,
         fog: path.fog,
         fog_colour: plain.unwrap_or_else(|| SeenSky::new(sun).horizon_light()),

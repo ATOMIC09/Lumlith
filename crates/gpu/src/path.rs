@@ -161,7 +161,10 @@ pub(crate) fn light_params(
         even: path.place.even_faces().unwrap_or_default().map(v4),
         water: v4(trace::water_level(path.place, sun)),
         sky_at: sky_at.word,
-        seen: trace::SeenSky::new(sun).with_clouds(path.clouds).to_array(),
+        seen: trace::SeenSky::new(sun)
+            .with_clouds(path.clouds)
+            .at_height(path.cloud_height)
+            .to_array(),
         box_min: {
             let [x, y, z] = sky_at.box_min;
             [x, y, z, 0]
