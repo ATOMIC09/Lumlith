@@ -16,6 +16,9 @@ When a session starts, read [docs/handoff.md](docs/handoff.md) first (state and 
 - Wait for the user's OK before every step and every task, including read-only runs. Task prompts are not shown before the coder is spawned; the user reviews the result (decision 26). After each step, report one proof (an image or a number), what is still unproven and the next step; then stop.
 - Never accept "it works". Re-run each acceptance check yourself and look at the output.
 - When a task fails, do not patch it. Find the cause and write a smaller follow-up task with the evidence.
+- Testing and pushing (decision 359):
+  - **The user is here:** make a build on this machine and give the user a checklist (about 2 minutes). No full test before the user has gone through it, and no push without the user's word.
+  - **The user is away:** only by a detailed plan the user agreed to before leaving. The full test comes at the end, then the push, and GitHub builds the draft.
 - Log every decision in `docs/decisions.md`: what, why, and what it replaced.
 - After every task and step, update `docs/handoff.md` (state, what exists, next task) and commit it, so another session can continue.
 - Rules live in this repository, never in Claude's memory: memory does not move between the user's machines.
@@ -44,7 +47,7 @@ When a session starts, read [docs/handoff.md](docs/handoff.md) first (state and 
 
 ## Git
 
-- Commit locally on `main`. Never push and never touch GitHub: the user pushes.
+- Commit locally on `main`. Never push and never touch GitHub without the user's word or an agreed plan (decision 359).
 - Commit messages are one short line with a prefix, and a scope where it helps: `feat(world): synthetic world`, `docs(handoff): M1 T3 done`.
 - No co-author or other attribution lines.
 
