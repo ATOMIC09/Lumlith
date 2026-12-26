@@ -31,6 +31,8 @@ mod models;
 mod names;
 pub mod nbt;
 mod nudge;
+#[cfg(test)]
+mod older_tests;
 mod packed;
 mod pictures;
 mod quad;

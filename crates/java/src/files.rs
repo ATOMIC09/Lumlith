@@ -40,6 +40,9 @@ pub struct GameFiles {
     pub(crate) parsed: Parsed,
     /// Where the world's map files lie.
     maps: Option<PathBuf>,
+    /// For a test: the block state files are read as the game wrote them.
+    #[cfg(test)]
+    pub(crate) as_written: bool,
 }
 
 impl GameFiles {
@@ -53,6 +56,8 @@ impl GameFiles {
             version,
             parsed,
             maps: None,
+            #[cfg(test)]
+            as_written: false,
         })
     }
 
@@ -88,7 +93,9 @@ impl GameFiles {
         let mut value: Value = serde_json::from_slice(&self.bytes(path)?)
             .map_err(|e| Error::Bad(format!("{path}: {e}")))?;
         let block = path.strip_prefix(BLOCKSTATES);
-        if let Some(name) = block.and_then(|n| n.strip_suffix(".json")) {
+        if let Some(name) = block.and_then(|n| n.strip_suffix(".json"))
+            && !self.as_written()
+        {
             as_today(name, &mut value);
         }
         Ok(value)
@@ -117,6 +124,13 @@ impl GameFiles {
     pub fn blockstate_entry(&self, name: &str) -> String {
         let name = self.known_as(name, &[BLOCKSTATES]);
         format!("{BLOCKSTATES}{name}.json")
+    }
+
+    fn as_written(&self) -> bool {
+        #[cfg(test)]
+        return self.as_written;
+        #[cfg(not(test))]
+        false
     }
 
     /// The whole picture of a key such as `minecraft:block/stone` or `block/stone`.

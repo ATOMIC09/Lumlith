@@ -49,7 +49,8 @@ pub(crate) fn as_today(name: &str, file: &mut Value) {
         for part in parts {
             for side in ["north", "east", "south", "west"] {
                 if let Some(value) = part.get_mut("when").and_then(|w| w.get_mut(side))
-                    && value == "true"
+                    // One wall's file of 1.14 and 1.15 has the word bare, not as a text.
+                    && (value == "true" || value == &Value::Bool(true))
                 {
                     *value = "low|tall".into();
                 }
@@ -78,6 +79,28 @@ pub(crate) fn as_today(name: &str, file: &mut Value) {
         && let Some(empty) = variants.remove("level=0")
     {
         variants.insert("~".to_string(), empty);
+    }
+    // In 1.21.4 a heart was active or not; today it is awake, dormant or uprooted.
+    if name == "creaking_heart" {
+        let old: Vec<String> = variants.keys().cloned().collect();
+        for key in old {
+            let states: &[&str] = if key.contains("active=true") {
+                &["awake"]
+            } else if key.contains("active=false") {
+                &["dormant", "uprooted"]
+            } else {
+                continue;
+            };
+            let Some(model) = variants.remove(&key) else {
+                continue;
+            };
+            for state in states {
+                let new = key
+                    .replace("active=true", &format!("creaking_heart_state={state}"))
+                    .replace("active=false", &format!("creaking_heart_state={state}"));
+                variants.insert(new, model.clone());
+            }
+        }
     }
     if name == "jigsaw" {
         for (facing, orientation) in JIGSAW {
@@ -180,6 +203,9 @@ mod tests {
             {"when": {"east": "true"}, "apply": {"model": "east"}}]});
         let cauldron = json!({"variants": {"level=0": {"model": "empty"},
             "level=1": {"model": "one"}, "level=3": {"model": "full"}}});
+        let mossy = json!({"multipart": [{"when": {"north": true}, "apply": {"model": "north"}}]});
+        let heart = json!({"variants": {"active=false,axis=y": {"model": "still"},
+            "active=true,axis=y": {"model": "active"}}});
         let jigsaw = json!({"variants": {"facing=up": {"model": "up"},
             "facing=east": {"model": "east"}}});
         let files = game(
@@ -187,6 +213,8 @@ mod tests {
             &[
                 ("blockstates/cobblestone_wall", wall),
                 ("blockstates/cauldron", cauldron),
+                ("blockstates/mossy_cobblestone_wall", mossy),
+                ("blockstates/creaking_heart", heart),
                 ("blockstates/jigsaw", jigsaw),
                 ("blockstates/grass_path", state_file("path")),
                 ("blockstates/skeleton_skull", state_file("block/soul_sand")),
@@ -200,6 +228,16 @@ mod tests {
         );
         let none = [("up", "false"), ("north", "none"), ("east", "none")];
         assert!(drawn(&files, "cobblestone_wall", &none).is_empty());
+        let north = [("north", "low")];
+        assert_eq!(drawn(&files, "mossy_cobblestone_wall", &north), ["north"]);
+        for (heart, model) in [
+            ("awake", "active"),
+            ("dormant", "still"),
+            ("uprooted", "still"),
+        ] {
+            let properties = [("axis", "y"), ("creaking_heart_state", heart)];
+            assert_eq!(drawn(&files, "creaking_heart", &properties), [model]);
+        }
         assert_eq!(drawn(&files, "cauldron", &[]), ["empty"]);
         assert_eq!(drawn(&files, "water_cauldron", &[("level", "3")]), ["full"]);
         assert_eq!(drawn(&files, "water_cauldron", &[("level", "1")]), ["one"]);
