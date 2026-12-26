@@ -178,7 +178,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | X, Y and Z of the camera, in whole blocks, at the left of the status bar | Says where one stands, as the map does under the pointer |
 | Heading "Scene" | Says what the scene's file keeps: all that stands below it down to the line, and the box |
 | Time of day strip and clock, in the overworld | Sets the sun; the colours show where night starts. The scene keeps the time in the other dimensions, which have no sun |
-| "Clouds", in the overworld; one value for every height, on in a new scene, never changes by itself | Whether the sky has clouds |
+| "Clouds", in the overworld: "Off", or their height, Y 64 to 512, with a mark at 192 and the hint "In the game: Y 192"; at 192 in a new scene, never changes by itself | A big box is seen from far above and a tall building reaches over them: there the clouds are in the way, or wanted at another height. One row like "Fog", so the column gets no higher |
 | "Purple glow", in the End, in the place of "Clouds"; on in a new scene | Whether the End's sky glows |
 | "Brightness" | Makes a dark place readable, or a bright one softer |
 | "Field of view", 30 to 110 degrees | How much of the scene the picture takes in; a wide angle for rooms, a narrow one for far buildings |
