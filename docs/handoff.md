@@ -578,4 +578,12 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 - The full test of the version as it is now is done on `995c149` (only documents changed after it): 1,658 tests in 71 programs, none failed, 13 marked `ignore`; format, clippy, dependencies and licences are clean, all 19 world manifests right, no private words in the commits since 1.1.1. It took 17 minutes, as other programs used a third of the processor.
 - The user tried the build on this machine (359) and found four things, all done: "Copy" (356), single vowels in names (357), clouds in the way (360: their height is a setting) and one reset of the graphics card that could not be repeated (358). The user approved 1.2.0 after that.
 - The full test of the final state is done on `8d4a40a` (only documents changed after it): 1,669 tests in 71 programs, none failed, 13 marked `ignore`; format, clippy, dependencies and licences are clean, all 19 world manifests right, no private words in the commits since 1.1.1.
-- Next: the draft that GitHub builds from the tag `v1.2.0` is checked as before (`out/v12/draft.sh`, a Java world of 26.4.1 and a Bedrock world in its window); the user publishes it. State in detail: the last section of `out/prompts/v12-notes.md` (private).
+- Published by the user on 2026-12-27; its text was made short afterwards (361).
+
+## 1.2.1, missing details (2026-12-27): built while the user was away, by the agreed plan (359)
+
+- On `main`, decisions 362 to 370: worlds in `.mcworld` and `.zip` files (`crates/project/src/world_file/`, `crates/gui/src/file_list.rs`, `app/file_screen.rs`), time and folder for worlds of the same name (`wall/tile.rs`), shields, tridents and maps in hands (`crates/java/src/special/held.rs`, `crates/bedrock/src/details/held.rs`), the shine (`crates/blocks/src/glint.rs`, `shine.rs` in both editions), smoke (`crates/project/src/smoke.rs`), clouds up to Y 1,024.
+- Not as the plan said: maps in hands and on shelves show their picture only in Bedrock; the Java game shows the small map item there (365).
+- The full test is done on the state of the tag (only documents changed after it): 1,710 tests in 73 programs, none failed, 15 marked `ignore`; the one that failed at first expected the old help text and was corrected. Format, clippy, dependencies and licences are clean, all 19 world manifests right, no private words in the commits since 1.2.0. Compared with 1.2.0, 10 of 17 Bedrock pictures and three of four Java maps are the same to the byte; in the others only smoke, the shine and a shield are new.
+- One crash is not explained (370).
+- Next: the user tries the draft of 1.2.1 that GitHub built, and publishes it. State in detail: `out/prompts/v121-state.md` (private).
