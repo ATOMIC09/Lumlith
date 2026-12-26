@@ -5,9 +5,12 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 use world::{Bounds, Chunk, ChunkPos, Dimension, WorldError, WorldSource};
 
+use crate::around::Around;
+use crate::attach;
 use crate::biomes::ChunkBiomes;
 use crate::cache::{Cache, Key};
 use crate::chunk::convert;
+use crate::entities::Thing;
 use crate::level::Level;
 use crate::nbt::{Tag, read_root};
 use crate::region::{self, Table};
@@ -41,8 +44,17 @@ fn slot(dim: Dimension) -> usize {
     }
 }
 
+/// A converted chunk that still lacks what shows in its cells, and the things its own data
+/// gives for that.
+#[derive(Clone)]
+struct Bare {
+    chunk: Chunk,
+    reaching: Vec<Thing>,
+    entities: Vec<Thing>,
+}
+
 /// A chunk as read: its table entry, and the chunk and biomes if it is finished.
-type Loaded = (region::Entry, Option<Chunk>, Option<ChunkBiomes>);
+type Loaded = (region::Entry, Option<Bare>, Option<ChunkBiomes>);
 
 /// An opened Java Edition world.
 pub struct JavaWorld {
@@ -54,7 +66,8 @@ pub struct JavaWorld {
     /// `None` is kept for unfinished chunks.
     biomes: Cache<Option<ChunkBiomes>>,
     /// Chunks that were converted for their biomes and not asked for yet.
-    waiting: Cache<Option<Chunk>>,
+    waiting: Cache<Option<Bare>>,
+    around: Around,
 }
 
 fn fnv(hash: u64, bytes: &[u8]) -> u64 {
@@ -83,6 +96,7 @@ impl JavaWorld {
             .collect::<Result<_, _>>()?;
 
         let mut chunks: [Vec<ChunkPos>; 3] = Default::default();
+        let mut filed: [Vec<ChunkPos>; 3] = Default::default();
         let mut stamp = 0xCBF2_9CE4_8422_2325;
         for ((dim, kind, at, _), table) in files.iter().zip(&tables) {
             let Some(table) = table else {
@@ -92,11 +106,23 @@ impl JavaWorld {
             stamp = fnv(stamp, &at.x.to_le_bytes());
             stamp = fnv(stamp, &at.z.to_le_bytes());
             stamp = fnv(stamp, table.bytes());
-            if *kind == 0 {
-                chunks[*dim].extend(table.chunks(*at));
-            }
+            let listed = if *kind == 0 {
+                &mut chunks[*dim]
+            } else {
+                &mut filed[*dim]
+            };
+            listed.extend(table.chunks(*at));
         }
         chunks.iter_mut().for_each(|c| c.sort_unstable());
+        filed.iter_mut().for_each(|c| c.sort_unstable());
+        let around = Around::new(
+            folders
+                .each_ref()
+                .map(|d| (d.join(REGION), d.join(ENTITIES))),
+            filed,
+            chunks.clone(),
+            level.data_version,
+        );
         Ok(JavaWorld {
             folders,
             level,
@@ -104,6 +130,7 @@ impl JavaWorld {
             stamp,
             biomes: Cache::new(BIOMES_KEPT),
             waiting: Cache::new(CHUNKS_KEPT),
+            around,
         })
     }
 
@@ -173,10 +200,41 @@ impl JavaWorld {
             Ok(convert(&read_root(&bytes)?.1, dim, pos))
         })?;
         Ok(read.map(|(entry, converted)| {
-            let (chunk, biomes) = converted.unzip();
+            let (bare, biomes) = converted
+                .map(|c| {
+                    self.around.remember(slot(dim), key, &c.entities);
+                    let bare = Bare {
+                        chunk: c.chunk,
+                        reaching: c.reaching,
+                        entities: c.entities,
+                    };
+                    (bare, c.biomes)
+                })
+                .unzip();
             self.biomes.put(key, entry, biomes.clone());
-            (entry, chunk, biomes)
+            (entry, bare, biomes)
         }))
+    }
+
+    /// The heights between which the game can hold blocks: from, and to without it.
+    fn heights(&self, dim: Dimension) -> (i32, i32) {
+        match dim {
+            Dimension::Overworld if self.level.data_version >= TALL_FROM => (-64, 320),
+            _ => (0, 256),
+        }
+    }
+
+    /// Adds to a converted chunk what shows in its cells.
+    fn complete(&self, dim: Dimension, bare: Bare) -> Chunk {
+        let Bare {
+            mut chunk,
+            reaching,
+            entities,
+        } = bare;
+        let near = self.around.near(slot(dim), dim, chunk.pos, entities);
+        let things = near.iter().flat_map(|part| part.iter()).chain(&reaching);
+        attach::shown(&mut chunk.sections, chunk.pos, self.heights(dim), things);
+        chunk
     }
 
     /// The biomes of a finished chunk.
@@ -193,10 +251,10 @@ impl JavaWorld {
         if let Some(biomes) = self.biomes.get(key, now) {
             return Ok(biomes);
         }
-        let Some((entry, chunk, biomes)) = self.load(&path, key)? else {
+        let Some((entry, bare, biomes)) = self.load(&path, key)? else {
             return Ok(None);
         };
-        self.waiting.put(key, entry, chunk);
+        self.waiting.put(key, entry, bare);
         Ok(biomes)
     }
 }
@@ -219,10 +277,11 @@ impl WorldSource for JavaWorld {
         let Some(now) = region::entry(&path, pos)? else {
             return Ok(None);
         };
-        if let Some(chunk) = self.waiting.take(key, now) {
-            return Ok(chunk);
-        }
-        Ok(self.load(&path, key)?.and_then(|(_, chunk, _)| chunk))
+        let bare = match self.waiting.take(key, now) {
+            Some(bare) => bare,
+            None => self.load(&path, key)?.and_then(|(_, bare, _)| bare),
+        };
+        Ok(bare.map(|bare| self.complete(dim, bare)))
     }
 
     fn bounds(&self, dim: Dimension) -> Result<Option<Bounds>, WorldError> {

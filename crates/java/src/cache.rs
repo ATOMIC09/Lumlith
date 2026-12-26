@@ -67,6 +67,20 @@ impl<T: Clone> Cache<T> {
         (*at == entry).then(|| value.clone())
     }
 
+    /// Keeps a value that is good for as long as the world is open.
+    pub(crate) fn keep(&self, key: Key, value: T) {
+        let entry = Entry {
+            location: 0,
+            timestamp: 0,
+        };
+        self.put(key, entry, value);
+    }
+
+    /// The value given to [`Cache::keep`], if it is still there.
+    pub(crate) fn kept(&self, key: Key) -> Option<T> {
+        self.shard(key).values.get(&key).map(|(_, v)| v.clone())
+    }
+
     /// [`Cache::get`], removing the value.
     pub(crate) fn take(&self, key: Key, entry: Entry) -> Option<T> {
         let mut shard = self.shard(key);

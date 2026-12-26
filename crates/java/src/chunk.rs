@@ -4,7 +4,10 @@ use std::collections::HashMap;
 
 use world::{BlockState, Chunk, ChunkPos, Dimension, PropValue, Section, SectionLayer};
 
+use crate::around::in_data;
+use crate::attach::block_entities;
 use crate::biomes::{ChunkBiomes, name_of_number};
+use crate::entities::Thing;
 use crate::nbt::Tag;
 use crate::packed::{bits_for, long_count, unpack};
 
@@ -23,19 +26,33 @@ const ALWAYS_WET: [&str; 5] = [
 /// A section or a part of it that does not follow the format.
 struct Damaged;
 
-/// Converts a finished chunk; `None` for any other, which the game does not show.
-///
-/// A damaged section is left out. `Chunk.biomes` holds, for every column, the biomes of the
-/// lowest stored cells; nobody draws from it, the full set is the [`ChunkBiomes`].
-pub(crate) fn convert(root: &Tag, dim: Dimension, pos: ChunkPos) -> Option<(Chunk, ChunkBiomes)> {
-    let version = root.get("DataVersion").and_then(Tag::as_int).unwrap_or(0);
+/// The part of a finished chunk that holds its data; `None` for any other, which the game does
+/// not show.
+pub(crate) fn finished(root: &Tag) -> Option<&Tag> {
     // Up to 1.17 everything lies in `Level`.
     let level = root.get("Level").unwrap_or(root);
     let status = level.get("Status").and_then(Tag::as_str)?;
     let status = status.strip_prefix("minecraft:").unwrap_or(status);
-    if !matches!(status, "full" | "fullchunk" | "postprocessed") {
-        return None;
-    }
+    matches!(status, "full" | "fullchunk" | "postprocessed").then_some(level)
+}
+
+/// A converted chunk.
+pub(crate) struct Converted {
+    pub chunk: Chunk,
+    pub biomes: ChunkBiomes,
+    /// Banners, which show in a cell above or below their own.
+    pub reaching: Vec<Thing>,
+    /// The things among the entities the chunk's data holds.
+    pub entities: Vec<Thing>,
+}
+
+/// Converts a finished chunk, without what shows in its cells; `None` for any other.
+///
+/// A damaged section is left out. `Chunk.biomes` holds, for every column, the biomes of the
+/// lowest stored cells; nobody draws from it, the full set is the [`ChunkBiomes`].
+pub(crate) fn convert(root: &Tag, dim: Dimension, pos: ChunkPos) -> Option<Converted> {
+    let version = root.get("DataVersion").and_then(Tag::as_int).unwrap_or(0);
+    let level = finished(root)?;
     let list = level
         .get("sections")
         .or_else(|| level.get("Sections"))
@@ -58,7 +75,14 @@ pub(crate) fn convert(root: &Tag, dim: Dimension, pos: ChunkPos) -> Option<(Chun
         sections,
         biomes: biomes.lowest(),
     };
-    Some((chunk, biomes))
+    let mut converted = Converted {
+        chunk,
+        biomes,
+        reaching: Vec::new(),
+        entities: in_data(level),
+    };
+    converted.reaching = block_entities(&mut converted.chunk.sections, level, pos, version);
+    Some(converted)
 }
 
 fn section_y(section: &Tag) -> Option<i8> {
