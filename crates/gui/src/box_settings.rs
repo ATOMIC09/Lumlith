@@ -167,6 +167,28 @@ mod tests {
     }
 
     #[test]
+    fn the_first_camera_ignores_the_clouds_and_a_moved_one_stays() {
+        let dim = Dimension::Overworld;
+        let bounds = SceneBox {
+            min: [0, 60, 0],
+            max: [80, 150, 80],
+        };
+        let mut settings = BoxSettings::default();
+        for (size, fov) in [(None, None), (Some([800, 800]), Some(70.0))] {
+            (settings.size, settings.fov) = (size, fov);
+            settings.no_clouds = false;
+            let on = settings.scene("w", dim, bounds);
+            settings.no_clouds = true;
+            assert_eq!(settings.scene("w", dim, bounds).camera, on.camera);
+            assert!(on.camera.eye[1] <= 190.0, "{:?}", on.camera);
+        }
+        let mut moved = settings.scene("w", dim, bounds).camera;
+        (moved.eye, moved.pitch) = ([1.0, 300.0, 2.0], 50.0);
+        settings.camera = Some(moved);
+        assert_eq!(settings.scene("w", dim, bounds).camera, moved);
+    }
+
+    #[test]
     fn the_brightness_goes_into_the_scene_and_its_file() {
         let bounds = SceneBox {
             min: [0, 0, 0],

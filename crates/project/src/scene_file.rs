@@ -438,7 +438,7 @@ impl SceneFile {
     }
 
     /// A scene of the whole box with the program's usual settings, seen from the south-east and
-    /// above, as near as the box allows.
+    /// above, as near as the box allows; see [`SceneFile::frame_box`] for the angle.
     pub fn for_box(world: String, dimension: Dimension, bounds: SceneBox) -> SceneFile {
         let mut scene = SceneFile {
             version: VERSION,
@@ -448,7 +448,7 @@ impl SceneFile {
             camera: SceneCamera {
                 eye: [0.0; 3],
                 yaw: 135.0,
-                pitch: 35.0,
+                pitch: FIRST_PITCH,
                 lens: Lens::Perspective {
                     fov: 50.0,
                     axis: Axis::Vertical,
@@ -501,9 +501,21 @@ impl SceneFile {
         }
     }
 
-    /// Moves the eye to where the whole box is seen in an image of the present size, looking as
-    /// the camera does.
+    /// Moves the eye to where the whole box is seen in an image of the present size, for a
+    /// camera that nobody has moved. In the overworld it also sets the pitch: the steepest
+    /// whole degree from 35 down to 15 that keeps the eye under the clouds, which would hide
+    /// the box, and 35 where none does. Elsewhere the camera looks on as it did.
     pub fn frame_box(&mut self) {
+        if self.dimension == Dimension::Overworld {
+            for degrees in (LEAST_FIRST_PITCH..=FIRST_PITCH as u8).rev() {
+                self.camera.pitch = f64::from(degrees);
+                self.camera.eye = framing_eye(&self.camera(), self.bounds);
+                if self.camera.eye[1] <= HIGHEST_FIRST_EYE {
+                    return;
+                }
+            }
+            self.camera.pitch = FIRST_PITCH;
+        }
         self.camera.eye = framing_eye(&self.camera(), self.bounds);
     }
 
@@ -667,6 +679,13 @@ pub fn light_in(light: PathSettings, dimension: Dimension) -> PathSettings {
         ..light
     }
 }
+
+/// How steeply a new box is looked down on, in degrees, where the clouds allow it.
+const FIRST_PITCH: f64 = 35.0;
+/// The flattest first look; from flatter the box hides too much of itself.
+const LEAST_FIRST_PITCH: u8 = 15;
+/// The highest first eye in the overworld, a little under the clouds.
+const HIGHEST_FIRST_EYE: f64 = CLOUD_BASE - 2.0;
 
 /// The part of the image left free on each side of a framed box.
 const MARGIN: f64 = 0.05;
@@ -862,6 +881,76 @@ mod tests {
         let mut end = SceneFile::for_box(String::new(), Dimension::End, bounds);
         end.render.clouds = false;
         assert_eq!(end.path_settings().place, Place::End { glow: false });
+    }
+
+    fn new_scene(dimension: Dimension, min: [i32; 3], max: [i32; 3]) -> SceneFile {
+        SceneFile::for_box("w".to_string(), dimension, SceneBox { min, max })
+    }
+
+    /// The eye of the whole box seen from `pitch` degrees above.
+    fn eye_at(scene: &SceneFile, pitch: f64) -> [f64; 3] {
+        let mut scene = scene.clone();
+        scene.camera.pitch = pitch;
+        framing_eye(&scene.camera(), scene.bounds)
+    }
+
+    #[test]
+    fn a_small_low_box_is_seen_from_35_degrees() {
+        let scene = new_scene(Dimension::Overworld, [0, 60, 0], [16, 76, 16]);
+        assert_eq!(scene.camera.pitch, 35.0);
+        assert_eq!(scene.camera.eye, eye_at(&scene, 35.0));
+    }
+
+    #[test]
+    fn a_new_box_is_seen_from_below_the_clouds() {
+        let scene = new_scene(Dimension::Overworld, [0, 60, 0], [80, 150, 80]);
+        let pitch = scene.camera.pitch;
+        assert!((15.0..35.0).contains(&pitch) && pitch.fract() == 0.0);
+        assert_eq!(scene.camera.eye, eye_at(&scene, pitch));
+        assert!(scene.camera.eye[1] <= 190.0);
+        assert!(eye_at(&scene, pitch + 1.0)[1] > 190.0, "not the steepest");
+        // The whole box is in the image.
+        let camera = scene.camera();
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let tan_y = (camera.fov.to_radians() / 2.0).tan();
+        let tan_x = tan_y * f64::from(camera.width) / f64::from(camera.height);
+        for corner in 0..8 {
+            let p = [0, 1, 2].map(|k| {
+                let b = scene.bounds;
+                f64::from(if corner >> k & 1 == 0 {
+                    b.min[k]
+                } else {
+                    b.max[k]
+                })
+            });
+            let to = [0, 1, 2].map(|k| p[k] - camera.eye[k]);
+            let depth = dot(to, camera.forward());
+            assert!(depth > 0.0);
+            assert!(dot(to, camera.right()).abs() < depth * tan_x);
+            assert!(dot(to, camera.up()).abs() < depth * tan_y);
+        }
+    }
+
+    #[test]
+    fn where_no_angle_is_below_the_clouds_it_stays_35_degrees() {
+        for (min, max) in [
+            ([0, 60, 0], [1000, 150, 1000]),
+            ([0, 250, 0], [16, 266, 16]),
+        ] {
+            let scene = new_scene(Dimension::Overworld, min, max);
+            assert!(eye_at(&scene, 15.0)[1] > 190.0);
+            assert_eq!(scene.camera.pitch, 35.0);
+            assert_eq!(scene.camera.eye, eye_at(&scene, 35.0));
+        }
+    }
+
+    #[test]
+    fn the_other_dimensions_are_seen_from_35_degrees() {
+        for dimension in [Dimension::Nether, Dimension::End] {
+            let scene = new_scene(dimension, [0, 60, 0], [80, 150, 80]);
+            assert_eq!(scene.camera.pitch, 35.0);
+            assert_eq!(scene.camera.eye, eye_at(&scene, 35.0));
+        }
     }
 
     fn sample() -> SceneFile {
