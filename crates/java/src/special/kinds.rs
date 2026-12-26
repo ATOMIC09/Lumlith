@@ -11,6 +11,12 @@ use crate::things::Data;
 /// How far the cloth of a banner swings out from its upper edge, in degrees.
 const SWING: f32 = -2.25;
 
+/// How far the dragon head's lower jaw hangs open with no power, in radians.
+const GAPE: f32 = 0.2;
+
+/// The jaw's hinge in the frame of the dragon head's layer.
+const HINGE: [f32; 3] = [0.0, -2.99, -6.0];
+
 /// One layer in the cell, or some of its parts.
 pub(super) struct Piece {
     pub(super) layer: &'static str,
@@ -179,7 +185,15 @@ fn head(state: &BlockState, name: &str) -> Option<Vec<Piece>> {
     } else {
         stand.then(clockwise(rotation(state)))
     };
-    Some(vec![piece(layer, format!("entity/{picture}"), map)])
+    let mut head = piece(layer, format!("entity/{picture}"), map);
+    if kind == "dragon" {
+        // The table holds the boxes at rest; the game turns the jaw when it draws the head.
+        head.pose = Box::new(|part| match part {
+            "jaw" => Map::turn(0, GAPE.to_degrees(), HINGE),
+            _ => Map::shift([0.0; 3]),
+        });
+    }
+    Some(vec![head])
 }
 
 fn golem(state: &BlockState, name: &str) -> Option<Vec<Piece>> {

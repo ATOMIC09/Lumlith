@@ -143,6 +143,32 @@ fn a_head_looks_along_its_rotation() {
 }
 
 #[test]
+fn the_dragon_has_its_mouth_open() {
+    let sides = sides("dragon_head", &[("rotation", "0")]);
+    let corners: Vec<[f32; 3]> = part(&sides, "jaw").flat_map(|s| s.corners).collect();
+    // The box is 9 wide, 3 high and 12 long, hinged at its back (z = 2), and faces north.
+    // Turned by 0.2 radians about the hinge, its front has come down.
+    let expected = [
+        [2.99, 2.0],      // top, back
+        [0.0498, 2.596],  // bottom, back
+        [0.606, -9.761],  // top, front
+        [-2.334, -9.165], // bottom, front
+    ];
+    for [y, z] in expected {
+        for x in [3.5, 12.5] {
+            let found = |c: &[f32; 3]| near(c[0], x) && near(c[1], y) && near(c[2], z);
+            assert!(corners.iter().any(found), "{x} {y} {z}: {corners:?}");
+        }
+    }
+    let known = |c: &[f32; 3]| {
+        expected
+            .iter()
+            .any(|&[y, z]| near(c[1], y) && near(c[2], z))
+    };
+    assert!(corners.iter().all(known), "{corners:?}");
+}
+
+#[test]
 fn a_pot_has_four_sides() {
     // For a pot facing north the front is south and the left west.
     for (turn, facing) in ["north", "east", "south", "west"].into_iter().enumerate() {
