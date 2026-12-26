@@ -170,7 +170,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Purple glow", in the End, in the place of "Clouds"; on in a new scene | Whether the End's sky glows |
 | "Brightness" | Makes a dark place readable, or a bright one softer |
 | "Field of view", 30 to 110 degrees | How much of the scene the picture takes in; a wide angle for rooms, a narrow one for far buildings |
-| "Fog": "Off", or the distance where nothing but fog is left, 2048 to 64 blocks | Lets the cut edge of a box melt into the sky, and gives depth. Starts "Off" in every new box |
+| "Fog": "Off", or the distance where nothing but fog is left, 2048 to 64 blocks | Lets the cut edge of a box melt into the sky, and gives depth. Starts "Off" in every new box. In the Nether a mark and the hint "In the game: 96 blocks" give the game's own distance, to find and set it |
 | "Resolution", "Samples" | The output of this scene |
 | A line and the heading "Settings" | What stands below is the same for every scene |
 | "Path traced preview" | Changes only the picture on screen; a render is always path traced. Off shows a quick light without noise and leaves the graphics card at rest; on shows the light of the render |

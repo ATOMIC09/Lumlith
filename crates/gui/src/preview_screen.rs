@@ -22,7 +22,7 @@ use crate::preview_column::{self, Aside};
 use crate::preview_parts::{Plate, flown, status};
 use crate::preview_worker::{Message, PreviewWorker, Want};
 use crate::save_picture::Take;
-use crate::slider::{BRIGHTNESS, FIELD_OF_VIEW, FOG, fog_blocks, fog_place};
+use crate::slider::{BRIGHTNESS, FIELD_OF_VIEW, fog_blocks, fog_in, fog_place};
 use crate::switch;
 use crate::time_strip;
 use crate::view_keys;
@@ -388,7 +388,7 @@ impl PreviewScreen {
         }
         row = row.translate(vec2(0.0, high));
         let place = fog_place(scene.render.fog);
-        let new = FOG.ui(ui, row, place, drawn);
+        let new = fog_in(of.0).ui(ui, row, place, drawn);
         if new != place {
             settings.fog = fog_blocks(new);
             self.dragged_at = now;

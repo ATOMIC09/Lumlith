@@ -1,7 +1,9 @@
 //! The sliders of the preview's side column: brightness, field of view and fog.
 
-use eframe::egui::{self, Align, CursorIcon, Rect, Sense, pos2, vec2};
+use eframe::egui::{self, Align, CursorIcon, LayerId, Order, Rect, Sense, pos2, vec2};
+use world::Dimension;
 
+use crate::about::{tip, tip_wanted};
 use crate::focus::{self, Region};
 use crate::fonts::regular;
 use crate::{pixels, text, theme};
@@ -12,6 +14,8 @@ const WIDTH: f32 = 120.0;
 const KNOB: f32 = 6.0;
 /// Half the height of the tick at the resting value.
 const TICK: f32 = 5.0;
+/// How near the pointer takes the marked value: one place may be too narrow to hit.
+const SNAP: f32 = 4.0;
 
 /// A slider with its label and value.
 pub struct Slider {
@@ -21,6 +25,8 @@ pub struct Slider {
     most: f32,
     /// The value a double click brings back, marked by a tick.
     rest: f32,
+    /// A value of note: marked by a second tick, easy to hit with the pointer, told by a hint.
+    mark: Option<(f32, fn() -> String)>,
     /// Least steps in one unit.
     per_unit: f32,
     /// The least steps an arrow moves, and with Shift.
@@ -36,6 +42,7 @@ pub const BRIGHTNESS: Slider = Slider {
     least: -3.0,
     most: 3.0,
     rest: 0.0,
+    mark: None,
     per_unit: 4.0,
     steps: [1, 4],
     // Nothing to say at 0.
@@ -49,6 +56,7 @@ pub const FIELD_OF_VIEW: Slider = Slider {
     least: 30.0,
     most: 110.0,
     rest: 50.0,
+    mark: None,
     per_unit: 1.0,
     steps: [1, 10],
     written: |value| Some(format!("{}\u{b0}", value.round())),
@@ -62,6 +70,7 @@ pub const FOG: Slider = Slider {
     least: 0.0,
     most: FOG_PLACES,
     rest: 0.0,
+    mark: None,
     per_unit: 1.0,
     // Ten places halve or double the distance.
     steps: [1, 10],
@@ -75,6 +84,18 @@ const FOG_NEAREST: f32 = 64.0;
 const FOG_PLACES: f32 = 51.0;
 /// The distance of the Nether's fog in the game.
 const NETHER_FOG: f32 = 96.0;
+
+/// The slider [`FOG`] of a box in `dim`: in the Nether the game's own distance is marked.
+pub fn fog_in(dim: Dimension) -> Slider {
+    let mark =
+        (dim == Dimension::Nether).then(|| (fog_place(NETHER_FOG), nether_hint as fn() -> String));
+    Slider { mark, ..FOG }
+}
+
+/// The hint of the Nether's mark.
+fn nether_hint() -> String {
+    format!("In the game: {NETHER_FOG} blocks")
+}
 
 /// The distance of the full fog in blocks at `place` of [`FOG`]; 0 for no fog. Even steps are
 /// even factors.
@@ -125,6 +146,14 @@ impl Slider {
         self.count(value.clamp(self.least, self.most)) as f32 / self.per_unit
     }
 
+    /// The value the pointer at `x` picks: the marked one when near its tick.
+    fn pointed(&self, x: f32, left: f32, right: f32) -> f32 {
+        match self.mark {
+            Some((mark, _)) if (x - self.place(mark, left, right)).abs() <= SNAP => mark,
+            _ => self.value_at(x, left, right),
+        }
+    }
+
     /// Where the knob of `value` lies between `left` and `right`.
     fn place(&self, value: f32, left: f32, right: f32) -> f32 {
         let share = (value.clamp(self.least, self.most) - self.least) / (self.most - self.least);
@@ -158,7 +187,7 @@ impl Slider {
         } else if response.is_pointer_button_down_on()
             && let Some(at) = response.interact_pointer_pos()
         {
-            value = self.value_at(at.x, left, right);
+            value = self.pointed(at.x, left, right);
         }
         if value != before {
             ui.ctx().request_repaint();
@@ -193,14 +222,25 @@ impl Slider {
             vec2(right - left, high),
         );
         painter.rect_filled(line, 0.0, theme::LINE);
-        let centre = pos2(self.place(self.rest, left, right), middle);
-        let tick = pixels::around(ppp, centre, vec2(2.0, 2.0 * TICK));
-        painter.rect_filled(tick, 0.0, theme::BORDER);
+        let marked = self.mark.map(|(mark, _)| mark);
+        for at in [Some(self.rest), marked].into_iter().flatten() {
+            let centre = pos2(self.place(at, left, right), middle);
+            let tick = pixels::around(ppp, centre, vec2(2.0, 2.0 * TICK));
+            painter.rect_filled(tick, 0.0, theme::BORDER);
+        }
         painter.circle_filled(
             pos2(self.place(value, left, right), middle),
             KNOB,
             theme::TEXT,
         );
+        if let Some((_, hint)) = self.mark
+            && tip_wanted(ui.ctx(), &response)
+        {
+            let says = hint();
+            let layer = LayerId::new(Order::Tooltip, id.with("hint"));
+            tip(&ui.ctx().layer_painter(layer), slider, &says);
+            drawn.push(says);
+        }
         value
     }
 }
@@ -328,5 +368,64 @@ mod tests {
         assert_eq!(fov.keyed(50.0, (-1, true)), 40.0);
         assert_eq!(fov.keyed(110.0, (1, false)), 110.0);
         assert_eq!((fov.written)(50.0), Some("50\u{b0}".to_string()));
+    }
+
+    #[test]
+    fn the_nether_marks_96_blocks_and_the_pointer_takes_it_nearby() {
+        let fog = fog_in(Dimension::Nether);
+        let (left, right) = (100.0, 208.0);
+        let (mark, _) = fog.mark.unwrap();
+        let tick = fog.place(mark, left, right);
+        let at = |x| fog_blocks(fog.pointed(x, left, right));
+        assert_eq!(fog_blocks(fog.value_at(tick, left, right)), 96.0);
+        assert_eq!([tick - SNAP, tick, tick + SNAP].map(at), [96.0, 96.0, 96.0]);
+        assert_ne!(at(tick - SNAP - 1.0), 96.0);
+        assert_ne!(at(tick + SNAP + 1.0), 96.0);
+        // The arrows still reach the places beside it.
+        for way in [-1, 1] {
+            let beside = fog.keyed(mark, (way, false));
+            assert_eq!(beside, mark + way as f32);
+            assert_ne!(fog_blocks(beside), 96.0);
+        }
+        for dim in [Dimension::Overworld, Dimension::End] {
+            let fog = fog_in(dim);
+            assert!(fog.mark.is_none());
+            assert_eq!(
+                fog.pointed(tick + 3.0, left, right),
+                fog.value_at(tick + 3.0, left, right)
+            );
+        }
+    }
+
+    #[test]
+    fn a_hint_in_the_nether_tells_the_number_inside_a_small_window() {
+        assert_eq!(nether_hint(), "In the game: 96 blocks");
+        for dim in [Dimension::Nether, Dimension::Overworld, Dimension::End] {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::fonts::system_fonts().unwrap());
+            let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 500.0));
+            // The last row that fits, at the right end of the window.
+            let row = Rect::from_min_size(pos2(520.0, 468.0), vec2(268.0, 32.0));
+            let mut drawn = Vec::new();
+            // The first frame places the slider, later ones see the pointer on it.
+            for _ in 0..3 {
+                let raw = egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![egui::Event::PointerMoved(pos2(728.0, 484.0))],
+                    ..egui::RawInput::default()
+                };
+                let mut output = ctx.run_ui(raw, |root| {
+                    drawn.clear();
+                    fog_in(dim).ui(root, row, 0.0, &mut drawn);
+                    let anchor = row.with_min_x(row.right() - WIDTH);
+                    let painter = root.ctx().layer_painter(LayerId::background());
+                    let (plate, _) = crate::about::tip_plate(&painter, anchor, &nether_hint());
+                    assert!(screen.contains_rect(plate), "{plate:?}");
+                });
+                output.textures_delta.clear();
+            }
+            let told = drawn.contains(&nether_hint());
+            assert_eq!(told, dim == Dimension::Nether, "{dim:?}");
+        }
     }
 }
