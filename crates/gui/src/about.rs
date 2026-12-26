@@ -23,6 +23,7 @@ use eframe::egui::{
 use crate::choose::{Choose, From, Which};
 use crate::focus::{self, Keys, Region};
 use crate::fonts::{regular, semibold};
+use crate::help::{REPORT_WORDS, report_address};
 use crate::newer::{CURRENT as VERSION, Newer, State};
 use crate::open_file::{open_address, open_file};
 use crate::saving::Saving;
@@ -385,6 +386,11 @@ impl About {
         self.clearing = clear;
     }
 
+    /// Opens a web address for another screen, as the panel's own rows do.
+    pub fn visit(&self, address: String) {
+        self.go(&Outside::Address(address));
+    }
+
     /// Opens the browser or the file manager; a script run only says what it would open.
     fn go(&self, to: &Outside) {
         let done = match to {
@@ -571,7 +577,7 @@ impl About {
         let ctx = ui.ctx().clone();
         let ppp = ctx.pixels_per_point();
         // Without an address there are no links, and no release to look for.
-        let links = self.source.map_or(0, |_| 3);
+        let links = self.source.map_or(0, |_| 4);
         let switches = self.source.map_or(0, |_| 1);
         let release = match state {
             State::Newer(version) => self.source.map(|source| (version, source)),
@@ -637,6 +643,7 @@ impl About {
             let file = |name: &str| format!("{source}/blob/v{VERSION}/{name}");
             let rows = [
                 ("Source code", "GitHub", source.to_string()),
+                (REPORT_WORDS, "", report_address(source, VERSION)),
                 ("Licence", "AGPL-3.0", file("LICENSE")),
                 ("Library licences", "", file("THIRD-PARTY-LICENCES.txt")),
             ];
@@ -905,7 +912,7 @@ fn folder_row(
 }
 
 /// The arrow of a row that leads out of the window, at its right end; returns its corner.
-fn outward(painter: &Painter, row: Rect, colour: Color32) -> Pos2 {
+pub(crate) fn outward(painter: &Painter, row: Rect, colour: Color32) -> Pos2 {
     let arrow = pos2(row.right() - INSET - 11.0, row.center().y - 5.5);
     let head = [(3.0, 1.0), (10.0, 1.0), (10.0, 8.0)];
     strokes(painter, arrow, &head, 1.4, colour, false);

@@ -64,7 +64,7 @@ The system's interface font (decision 120), regular and semibold.
 
 Everything but drawing and moving the box on the map works without a pointer.
 
-- Tab and Shift+Tab go through the controls in reading order: top bar, side column, status bar. The focused control has a line of 2 points in the accent colour, 2 points outside its shape; a click does not show it.
+- Tab and Shift+Tab go through the controls in reading order: top bar, side column, status bar. The focused control has a line of 2 points in the accent colour, 2 points outside its shape; a click does not show it. The "?" is the last of the top bar; after it comes the open panel's "Report a problem".
 - Enter and Space press the focused button. Left and right change a segment, a tab or the time of day (5 minutes, with Shift an hour); up and down change a height or a number by 1 (with Shift by 10).
 - In 3D W and S fly along the view, A and D sideways, E and Q (or Space and Shift) straight up and down, Ctrl makes it 5 times faster; with a focused button Space presses it.
 - On the map and in the isometric view W, A, S and D slide the view up, left, down and right on the screen while they are held: 0.6 of its longer side a second at every zoom, with Ctrl 5 times faster. They rest while a number is typed or a menu is open. The map does not turn: north stays up.
@@ -117,6 +117,8 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Open scene", only while there is no scene | The way to a saved one; with a scene it is in the menu. A scene file or a world folder dropped on the window opens too |
 | "Screenshot" | Keeps what is on the screen, without box and marks, where the user chooses. Not "picture": that reads like the finished render |
 | Small arrow beside "Screenshot", only on the map, hint "Save the whole map": a menu with sizes under "In view" (sharper than the screen) and "Whole map", each with its pixels | The map as one picture, larger than the screen. The pixels say what one gets. Quiet while a map is being saved and while the world's bounds are not known |
+| "?" at the right end, hint "Keys and help", also F1: a panel with the keys of the tab on screen and, after a line, "Report a problem". Closes with Escape, "?" or F1 again, a click beside it, another tab | The keys cannot be seen anywhere else; a list that one looks for may stand behind an icon. The keys it lists rest while it is open |
+| "Report a problem", in that panel and under the name after "Source code" | Opens a new issue on GitHub with only the version filled in, so that a fault can be told without looking for the place. Left out in a build that does not know its address |
 | "Saving the map", the percent and an "x" (hint "Stop") while it is saved, on every tab; then where it was saved, or why not | Shows how long to wait while one goes on working, and stops it. In a narrow window the words go first |
 
 **"Save changes to "Cherry house"?"** ("Save this scene?" without a file), with "Save" (Enter), "Don't save" and "Cancel" (Escape), in the middle of the darkened window: only while the yellow dot stands, before a new box, another scene, another world, an update and closing. Going back to the worlds does not ask, as the world keeps its scene until another one is opened. A cancel in the window to save, or a file that cannot be written, leaves all as it is. Unfinished renders are asked about first.

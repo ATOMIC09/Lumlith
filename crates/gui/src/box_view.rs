@@ -9,6 +9,7 @@ use eframe::egui::{
 use crate::about::{tip, tip_wanted};
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
+use crate::help;
 use crate::queue_view::{Icon, draw_icon};
 use crate::render_box::{GRIP, grip_centre, handles, label_places, size_text};
 use crate::scene_bar;
@@ -22,6 +23,9 @@ const PADDING: Vec2 = vec2(8.0, 4.0);
 /// The width of the arrow beside "Screenshot", and of the line between them.
 const ARROW: f32 = 28.0;
 const BETWEEN: f32 = 1.0;
+/// The side of "?" and the room before it.
+const HELP: f32 = 32.0;
+const BEFORE_HELP: f32 = 8.0;
 /// The side of the button that stops the saving of the map.
 const STOP: f32 = 24.0;
 /// From the buttons to the progress and between its words and the number, and from the number
@@ -32,6 +36,8 @@ const BEFORE_STOP: f32 = 8.0;
 const SAVING: &str = "Saving the map";
 const SAVE_MAP: &str = "Save the whole map";
 const STOP_HINT: &str = "Stop";
+/// The name and hint of "?".
+const HELP_NAME: &str = "Keys and help";
 
 /// The button that begins and ends the draw mode; true when clicked.
 pub fn button(
@@ -117,6 +123,8 @@ pub struct Arrow {
 pub struct Ends<'a> {
     /// "Open scene" is asked for.
     pub open_scene: bool,
+    /// The panel under "?" is open.
+    pub help: bool,
     /// Only on the map.
     pub arrow: Option<Arrow>,
     /// How much of the map is saved, while it is being saved.
@@ -128,6 +136,10 @@ pub struct Ends<'a> {
 /// What was clicked there.
 #[derive(Default)]
 pub struct EndsPressed {
+    /// "?".
+    pub help: bool,
+    /// Where "?" is.
+    pub help_at: Option<Rect>,
     /// "Screenshot".
     pub shot: bool,
     /// "Open scene".
@@ -149,7 +161,8 @@ fn percent_width(painter: &Painter) -> f32 {
 /// Where what is never left out at the right end of `bar` begins: the buttons, and the number
 /// and "x" while the map is saved. The words and notes left of it take what room is left.
 pub fn ends_left(painter: &Painter, bar: Rect, open: bool, arrow: bool, saving: bool) -> f32 {
-    let mut left = bar.right() - 16.0 - scene_bar::button_width(painter, "Screenshot");
+    let mut left = bar.right() - 16.0 - HELP - BEFORE_HELP;
+    left -= scene_bar::button_width(painter, "Screenshot");
     if arrow {
         left -= ARROW + BETWEEN;
     }
@@ -162,8 +175,8 @@ pub fn ends_left(painter: &Painter, bar: Rect, open: bool, arrow: bool, saving: 
     left
 }
 
-/// "Screenshot" at the right end of the top bar `bar`, its arrow, "Open scene" left of them,
-/// and left of those the progress and the note, not beginning before `least`.
+/// "?" at the right end of the top bar `bar`, "Screenshot" and its arrow left of it, then
+/// "Open scene", and left of those the progress and the note, not beginning before `least`.
 pub fn screenshot_button(
     ui: &mut egui::Ui,
     bar: Rect,
@@ -176,6 +189,16 @@ pub fn screenshot_button(
     let mut right = bar.right() - 16.0;
     let mut hint = None;
     let shot_rect;
+    let rect = Rect::from_min_size(
+        pos2(right - HELP, middle - HELP / 2.0).round(),
+        Vec2::splat(HELP),
+    );
+    let (clicked, hovered) = help_button(ui, rect, ends.help, drawn);
+    (pressed.help, pressed.help_at) = (clicked, Some(rect));
+    if hovered && !ends.help {
+        hint = Some((rect, HELP_NAME));
+    }
+    right = rect.left() - BEFORE_HELP;
     if let Some(arrow) = ends.arrow {
         let rect = Rect::from_min_size(
             pos2(right - ARROW, middle - 16.0).round(),
@@ -259,6 +282,25 @@ pub fn screenshot_button(
         drawn.push(says.to_string());
     }
     pressed
+}
+
+/// "?"; lit while its panel is open. Returns whether it was clicked and whether its hint is
+/// wanted.
+fn help_button(ui: &mut egui::Ui, rect: Rect, open: bool, drawn: &mut Vec<String>) -> (bool, bool) {
+    let response = ui.interact(rect, help::button_id(), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, HELP_NAME));
+    focus::stop(ui.ctx(), Region::Bar, response.id, rect);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let lit = open || response.hovered();
+    let fill = if lit { theme::CHOSEN } else { theme::BUTTON };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 3.0, fill);
+    let at = rect.center();
+    text::line(painter, at, Align::Center, "?", regular(14.0), theme::TEXT);
+    drawn.push("?".to_string());
+    (response.clicked(), tip_wanted(ui.ctx(), &response))
 }
 
 /// The small arrow down; grey and dead while it cannot be used. Returns whether it was clicked
@@ -439,6 +481,7 @@ mod tests {
             let mut drawn = Vec::new();
             let ends = Ends {
                 open_scene,
+                help: false,
                 arrow: Some(Arrow {
                     usable: false,
                     open: false,
@@ -458,6 +501,12 @@ mod tests {
                 places.tabs + tabs + 16.0 <= pressed.left,
                 "{width} {open_scene}"
             );
+            // "?" ends the bar, and the rest stands left of it.
+            let help = pressed.help_at.unwrap();
+            assert_eq!(help.right(), width - 16.0);
+            assert_eq!(help.size(), Vec2::splat(32.0));
+            assert!(drawn.contains(&"?".to_string()));
+            assert!(places.world >= 0.0 && pressed.left < help.left());
             result = Some((places, pressed, drawn));
         });
         output.textures_delta.clear();

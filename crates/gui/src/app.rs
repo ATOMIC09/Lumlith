@@ -754,10 +754,17 @@ impl App {
     /// Draws the right click's menu and puts what it copied on the clipboard. A script run
     /// prints that instead: the machine's clipboard is not the script's.
     fn menu(&mut self, ctx: &egui::Context) {
+        let blocked = self.close.asking() || self.ask.asking() || self.update_blocks();
         let Some(map) = &mut self.map else {
             return;
         };
+        if blocked {
+            map.close_menu();
+        }
         map.paint_menu(ctx, &mut self.drawn);
+        if let Some(address) = map.take_report() {
+            self.about.visit(address);
+        }
         match map.take_copy() {
             Some(text) if self.script.is_some() => {
                 let _ = writeln!(std::io::stdout(), "copied: {text}");
@@ -784,7 +791,8 @@ impl App {
 
 impl App {
     /// Waits for what must be kept, and for nothing else: the map workers' icons and region
-    /// files, a saved map's leaving nothing half done, and the pictures and render files being written. The other workers get
+    /// files, a saved map's leaving nothing half done, and the pictures and render files being
+    /// written. The other workers get
     /// [`LEAVE_WAIT`]: one that the graphics driver holds longer, building a pipeline, ends with
     /// the program.
     fn write_what_is_kept(&mut self) {
@@ -934,8 +942,9 @@ impl eframe::App for App {
             raw.hovered_files.clear();
         }
         self.filter_for_update(raw);
+        let blocked = self.close.asking() || self.ask.asking() || self.update_blocks();
         if let Some(map) = &mut self.map {
-            if self.close.asking() || self.ask.asking() {
+            if blocked {
                 map.close_menu();
             }
             map.menu_filter(raw);

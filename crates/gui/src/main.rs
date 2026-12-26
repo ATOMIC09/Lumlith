@@ -21,6 +21,7 @@ mod fly;
 mod focus;
 mod folder_field;
 mod fonts;
+mod help;
 mod icon;
 mod iso_pick;
 mod iso_screen;

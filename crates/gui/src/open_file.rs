@@ -14,6 +14,10 @@ pub fn open_file(file: &Path) -> io::Result<()> {
 
 /// Opens a web address in the system's browser.
 pub fn open_address(address: &str) -> io::Result<()> {
+    // File Explorer reads "=" and "," in a bare argument as its own; quotes keep a query whole.
+    #[cfg(windows)]
+    return run(explorer(&quoted("", address.as_ref())));
+    #[cfg(not(windows))]
     start(address.as_ref())
 }
 

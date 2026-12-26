@@ -184,12 +184,22 @@ fn the_name_opens_the_panel_and_closes_it() {
 }
 
 #[test]
+fn a_problem_is_reported_in_the_row_after_the_source() {
+    let mut window = Window::new(None);
+    window.opened();
+    let at = |words: &str| window.drawn.iter().position(|d| d == words).unwrap();
+    assert_eq!(at(REPORT_WORDS), at("GitHub") + 1);
+    assert!(at("Licence") > at(REPORT_WORDS));
+}
+
+#[test]
 fn without_an_address_there_are_no_links() {
     let mut window = Window::new(None);
     window.about.source = None;
     window.opened();
     assert!(window.says("Map cache") && !window.says("Source code"));
     assert!(!window.says("Licence") && !window.says("Library licences"));
+    assert!(!window.says(REPORT_WORDS));
     assert!(!window.says(UPDATES));
 }
 
@@ -254,6 +264,7 @@ fn tab_goes_from_the_name_to_the_worlds_and_through_the_open_panel() {
         scene_id(),
         id(page::ROW_ID),
         id("Source code"),
+        id(REPORT_WORDS),
         id("Licence"),
         id("Library licences"),
         Id::unique(("switch", UPDATES)),
@@ -285,9 +296,9 @@ fn free_up_deletes_and_says_empty() {
     let mut window = Window::new(Some(dir.clone()));
     window.opened();
     assert!(window.says("Free up 3 MB"));
-    // The keyboard: the name, "Open scene", "What's new", three links, the switch, the two
+    // The keyboard: the name, "Open scene", "What's new", four links, the switch, the two
     // folders, the cache's folder and the button.
-    for _ in 0..11 {
+    for _ in 0..12 {
         window.press(Key::Tab);
     }
     assert_eq!(window.focused(), Some(id("free")));

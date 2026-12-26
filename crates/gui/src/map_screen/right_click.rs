@@ -118,19 +118,32 @@ fn picture_entries(block: [i32; 3], turning: bool) -> Vec<Entry> {
 }
 
 impl MapScreen {
-    /// Takes the menu's input out of a frame's, before anything sees it.
+    /// Takes the input of the menu and of the panel under "?" out of a frame's, before
+    /// anything sees it.
     pub fn menu_filter(&mut self, raw: &mut egui::RawInput) {
         self.menu.filter(raw);
+        let typing = self.editing();
+        self.help.filter(raw, typing);
+        if self.help.is_open() {
+            self.menu.close();
+        }
     }
 
-    /// Closes the menu without acting.
+    /// Closes the menu without acting, and the panel under "?".
     pub fn close_menu(&mut self) {
         self.menu.close();
+        self.help.close();
     }
 
-    /// Draws the menu over the screen.
+    /// Draws the menu or the panel under "?" over the screen.
     pub fn paint_menu(&mut self, ctx: &egui::Context, drawn: &mut Vec<String>) {
         self.menu.paint(ctx, drawn);
+        self.help.paint(ctx, self.tab, drawn);
+    }
+
+    /// The address to open that the panel under "?" asked for since the last call.
+    pub fn take_report(&mut self) -> Option<String> {
+        self.help.take_report()
     }
 
     /// The text the menu asked to have on the clipboard since the last call.

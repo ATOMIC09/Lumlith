@@ -8,6 +8,7 @@ use project::{SceneBox, SceneFile};
 
 use super::MapScreen;
 use crate::box_view::{self, Arrow, Ends};
+use crate::help;
 use crate::map_save::{self, Request, Size};
 use crate::menu::{Action, Entry};
 use crate::opened::{Tab, tabs_width};
@@ -69,7 +70,7 @@ impl MapScreen {
 
     /// Whether the keys do not slide the view: a field or the menu has them.
     pub(super) fn keys_stopped(&self) -> bool {
-        self.editing() || self.menu.is_open()
+        self.editing() || self.menu.is_open() || self.help.is_open()
     }
 
     /// Goes to a tab.
@@ -78,6 +79,7 @@ impl MapScreen {
             return;
         }
         self.menu.close();
+        self.help.close();
         self.slide.clear();
         self.pending = None;
         // The map takes over the place of the view that is left.
@@ -194,12 +196,22 @@ impl MapScreen {
         });
         let ends = Ends {
             open_scene: scene.is_none(),
+            help: self.help.is_open(),
             arrow,
             share,
             note,
         };
         let right = box_view::screenshot_button(ui, bar, ends, least, drawn);
         self.open_scene_wanted |= right.open_scene;
+        self.help.set_button(right.help_at);
+        if right.help {
+            self.help.toggle();
+            ctx.request_repaint();
+        }
+        // The focus goes back from a row that is gone.
+        if !self.help.is_open() && ctx.memory(|m| m.has_focus(help::row_id())) {
+            ctx.memory_mut(|m| m.request_focus(help::button_id()));
+        }
         if right.stop {
             saving.map.stop();
             ctx.request_repaint();

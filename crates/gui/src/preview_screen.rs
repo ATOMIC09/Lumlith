@@ -80,6 +80,8 @@ pub struct PreviewScreen {
     goal: Option<u32>,
     /// The movement keys held down, by their place on the keyboard.
     held: HashSet<Key>,
+    /// The panel under "?" is open: no key flies.
+    keys_off: bool,
     /// Blocks per second.
     speed: f64,
     speed_until: f64,
@@ -128,6 +130,7 @@ impl PreviewScreen {
             freed: Vec::new(),
             goal: None,
             held: HashSet::new(),
+            keys_off: false,
             speed: fly::FIRST_SPEED,
             speed_until: 0.0,
             dragged_at: f64::NEG_INFINITY,
@@ -181,6 +184,11 @@ impl PreviewScreen {
     /// The place and block of a right click answered since the last call.
     pub fn take_click(&mut self) -> Option<(Pos2, [i32; 3])> {
         self.clicked.take()
+    }
+
+    /// Stops the keys from flying, or lets them again.
+    pub fn stop_keys(&mut self, off: bool) {
+        self.keys_off = off;
     }
 
     /// Whether a field of the column is being edited.
@@ -627,8 +635,8 @@ impl PreviewScreen {
         // Held for as long as this is called each frame; a mere click is not a drag.
         let holding = response.dragged() && look_hold::keep(&ctx);
 
-        // While a field is edited the keys belong to it.
-        let typing = self.fields.editing();
+        // While a field is edited the keys belong to it, and none flies under the panel of "?".
+        let stopped = self.fields.editing() || self.keys_off;
         // Space and Shift belong to a focused control; W A S D, E and Q still move.
         let focused = ctx.memory(|m| m.focused()).is_some();
         if focused {
@@ -647,7 +655,7 @@ impl PreviewScreen {
                         if !pressed {
                             self.held.remove(&key);
                         } else if fly::KEYS.contains(&key)
-                            && !typing
+                            && !stopped
                             && !(focused && key == Key::Space)
                         {
                             self.held.insert(key);
@@ -657,12 +665,12 @@ impl PreviewScreen {
                     _ => {}
                 }
             }
-            if typing {
+            if stopped {
                 self.held.clear();
             }
             (
-                i.focused && i.modifiers.shift && !typing && !focused,
-                i.focused && i.modifiers.ctrl && !typing,
+                i.focused && i.modifiers.shift && !stopped && !focused,
+                i.focused && i.modifiers.ctrl && !stopped,
                 f64::from(i.stable_dt),
             )
         });

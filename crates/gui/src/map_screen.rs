@@ -16,6 +16,7 @@ use crate::box_view;
 use crate::choose::{self, Choose, Which};
 use crate::chunk_grid;
 use crate::column::{self, Cut, Places};
+use crate::help::Help;
 use crate::iso_screen::{IsoKept, IsoScreen};
 use crate::light;
 use crate::map_layers::{Draw, draw_order, shape_texture};
@@ -161,6 +162,8 @@ pub struct MapScreen {
     corner: [f32; 2],
     /// The menu of a right click.
     menu: Menu,
+    /// The panel under "?".
+    help: Help,
     /// The keys held that slide the map and the isometric view.
     slide: Slide,
     /// The text for the clipboard.
@@ -255,6 +258,7 @@ impl MapScreen {
             progress: Progress::default(),
             corner: [0.0; 2],
             menu: Menu::default(),
+            help: Help::default(),
             slide: Slide::default(),
             copy: None,
             pending: None,
@@ -427,6 +431,9 @@ impl MapScreen {
             self.cut = Cut::default();
             self.boxes.stop();
             self.go_to(Tab::Map);
+            // There is no bar, so no "?".
+            self.help.close();
+            self.help.set_button(None);
             // The releases are not read here.
             self.slide.clear();
             ui.painter().rect_filled(area, 0.0, Color32::BLACK);
@@ -480,6 +487,7 @@ impl MapScreen {
                 renders,
                 world: &self.world.open,
             };
+            self.preview.stop_keys(self.help.is_open());
             let changing = self.preview.ui(ui, &areas, bar, of, settings, aside, drawn);
             if let Some(camera) = self.preview.take_rendered() {
                 self.doc.render_started(camera);

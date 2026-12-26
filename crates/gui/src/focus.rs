@@ -17,6 +17,8 @@ pub const UPWARD: [Key; 2] = [Key::ArrowDown, Key::ArrowUp];
 pub enum Region {
     /// The top bar.
     Bar,
+    /// The panel under "?", which lies over what comes after.
+    Help,
     /// The side column.
     Side,
     /// The status bar.
@@ -244,7 +246,7 @@ impl Keys {
         if !by_keys(ctx) && !question {
             return;
         }
-        let order = if over(stop.region) {
+        let order = if over(stop.region) || stop.region == Region::Help {
             Order::Tooltip
         } else {
             Order::Middle
