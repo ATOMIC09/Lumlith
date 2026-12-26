@@ -94,6 +94,7 @@ fn armor_in_both_layouts() {
                 id: id.to_owned(),
                 map: None,
                 colour: None,
+                ..Item::default()
             };
             item.to_text()
         };

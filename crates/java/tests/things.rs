@@ -161,6 +161,7 @@ fn plain_banners_pots_and_blank_signs_carry_nothing() {
             id: id.to_owned(),
             map,
             colour,
+            ..Item::default()
         })
     };
     assert_eq!(

@@ -1,6 +1,16 @@
 use super::*;
 use crate::testing::{Entry, TempDir, archive, rgba_png, version_json};
 
+/// The look of an item of this id and dyed colour in a frame.
+pub(crate) fn look(files: &GameFiles, id: &str, colour: Option<u32>) -> Option<Look> {
+    let item = Item {
+        id: id.to_owned(),
+        colour,
+        ..Item::default()
+    };
+    super::look(files, &item, At::Frame)
+}
+
 const WHITE: [u8; 4] = [255, 255, 255, 255];
 const CLEAR: [u8; 4] = [0, 0, 0, 0];
 

@@ -16,6 +16,8 @@ use crate::carried::short;
 use crate::faces::{box_corners, place};
 use crate::models::{BlockModel, resolve};
 use crate::quad::{Affine, Quad, of_part, quad, rect};
+use crate::special::{banner, held};
+use crate::things::Item;
 use crate::{GameFiles, special, tint_kinds};
 
 /// The start of the keys of made item pictures.
@@ -90,6 +92,30 @@ pub(crate) struct Look {
     pub(crate) fixed: Display,
     /// Where the right hand holds it.
     pub(crate) hand: Display,
+    /// Where the left hand holds it, when that is read from the model and not mirrored from
+    /// the right one.
+    pub(crate) left: Option<Display>,
+    /// Where a shelf puts it, when that is not as in a frame.
+    pub(crate) shelf: Option<Display>,
+}
+
+/// Where an item's look is asked for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum At {
+    Hand,
+    Frame,
+    Shelf,
+}
+
+impl At {
+    /// The name item files have for the place; none of those a hand has is ever named.
+    fn context(self) -> Option<&'static str> {
+        match self {
+            At::Hand => None,
+            At::Frame => Some("fixed"),
+            At::Shelf => Some("on_shelf"),
+        }
+    }
 }
 
 /// One model an item file names.
@@ -100,15 +126,29 @@ struct Named {
     special: bool,
 }
 
+/// The model of the case of a choice by place that names `context`.
+fn case_of<'a>(value: &'a Value, context: &str) -> Option<&'a Value> {
+    if short(value.get("property")?.as_str()?) != "display_context" {
+        return None;
+    }
+    let cases = value.get("cases")?.as_array()?;
+    let names = |when: &Value| match when.as_array() {
+        Some(list) => list.iter().any(|w| w == context),
+        None => when == context,
+    };
+    let case = cases.iter().find(|c| c.get("when").is_some_and(names))?;
+    case.get("model")
+}
+
 /// The models of the part of an item file that shows when nothing special is going on.
-fn walk(value: &Value, depth: u32, out: &mut Vec<Named>) {
+fn walk(value: &Value, depth: u32, context: Option<&str>, out: &mut Vec<Named>) {
     let kind = value.get("type").and_then(Value::as_str).map(short);
     if depth > 32 {
         return;
     }
     let mut next = |v: Option<&Value>| {
         if let Some(v) = v {
-            walk(v, depth + 1, out);
+            walk(v, depth + 1, context, out);
         }
     };
     let text = |key| value.get(key).and_then(Value::as_str).map(str::to_owned);
@@ -143,11 +183,11 @@ fn walk(value: &Value, depth: u32, out: &mut Vec<Named>) {
             }
         }
         Some("condition") => next(value.get("on_false")),
-        Some("select") => next(
+        Some("select") => next(context.and_then(|c| case_of(value, c)).or_else(|| {
             value
                 .get("fallback")
-                .or_else(|| value.get("cases")?.get(0)?.get("model")),
-        ),
+                .or_else(|| value.get("cases")?.get(0)?.get("model"))
+        })),
         Some("range_dispatch") => next(
             value
                 .get("fallback")
@@ -164,6 +204,8 @@ struct Chain {
     flat: bool,
     fixed: Display,
     hand: Display,
+    left: Option<Display>,
+    shelf: Option<Display>,
 }
 
 fn chain(files: &GameFiles, name: &str) -> Option<Chain> {
@@ -185,17 +227,19 @@ fn chain(files: &GameFiles, name: &str) -> Option<Chain> {
     })?;
     let read = read.into_inner();
     // The nearest model that says it.
-    let display = |key: &str| {
+    let said = |key: &str| {
         read.iter()
             .find_map(|v| v.get("display")?.get(key))
             .map(Display::of)
-            .unwrap_or_default()
     };
+    let display = |key: &str| said(key).unwrap_or_default();
     Some(Chain {
         model,
         flat: flat.get(),
         fixed: display("fixed"),
         hand: display("thirdperson_righthand"),
+        left: said("thirdperson_lefthand"),
+        shelf: said("on_shelf"),
     })
 }
 
@@ -312,9 +356,38 @@ fn block_shape(files: &GameFiles, id: &str) -> Vec<Quad> {
         .unwrap_or_default()
 }
 
-/// The look of the item of this id (without the namespace) and dyed colour; `None` when there is
-/// none to show.
-pub(crate) fn look(files: &GameFiles, id: &str, colour: Option<u32>) -> Option<Look> {
+/// The shape of an item the game's program draws by itself; `None` for any other item and for
+/// a model that has a shape of its own.
+fn held_shape(files: &GameFiles, item: &Item, chain: &Chain) -> Option<Vec<Quad>> {
+    if chain.flat || !chain.model.elements.is_empty() {
+        return None;
+    }
+    match item.id.as_str() {
+        "shield" => Some(held::shield(files, &shield_picture(files, item))),
+        "trident" => Some(held::trident(files)),
+        _ => None,
+    }
+}
+
+/// The key of the picture of a shield.
+fn shield_picture(files: &GameFiles, item: &Item) -> String {
+    let has = |key: &str| files.has_texture(key);
+    if item.base.is_none() && item.patterns.is_empty() {
+        let newer = "entity/shield/shield_base_nopattern";
+        let key = if has(newer) {
+            newer
+        } else {
+            "entity/shield_base_nopattern"
+        };
+        return key.to_owned();
+    }
+    let colour = item.base.as_deref().unwrap_or("white");
+    banner::key_on(&banner::SHIELD, colour, &item.patterns, &has)
+}
+
+/// The look of an item where it is asked for; `None` when there is none to show.
+pub(crate) fn look(files: &GameFiles, item: &Item, at: At) -> Option<Look> {
+    let id = item.id.as_str();
     let mut named = Vec::new();
     // The files may go by an older name; tints and shapes still go by the newest.
     let known = files.known_as(
@@ -322,9 +395,18 @@ pub(crate) fn look(files: &GameFiles, id: &str, colour: Option<u32>) -> Option<L
         &["assets/minecraft/items/", "assets/minecraft/models/item/"],
     );
     match files.json(&format!("assets/minecraft/items/{known}.json")) {
-        Ok(file) => walk(file.get("model")?, 0, &mut named),
+        Ok(file) => {
+            // Only the trident is looked up by its place; others show as they did.
+            let context = at.context().filter(|_| id == "trident");
+            walk(file.get("model")?, 0, context, &mut named);
+        }
         Err(_) => named.push(Named {
-            model: format!("item/{known}"),
+            // Before item files the game's program chose the model of a trident in a hand.
+            model: if id == "trident" && at == At::Hand {
+                "item/trident_in_hand".to_owned()
+            } else {
+                format!("item/{known}")
+            },
             tints: Vec::new(),
             special: false,
         }),
@@ -334,12 +416,16 @@ pub(crate) fn look(files: &GameFiles, id: &str, colour: Option<u32>) -> Option<L
         let Some(chain) = chain(files, &named.model) else {
             continue;
         };
-        let quads = if named.special {
+        let shape = held_shape(files, item, &chain);
+        let own = shape.is_some();
+        let quads = if let Some(shape) = shape {
+            shape
+        } else if named.special {
             block_shape(files, id)
         } else if !chain.model.elements.is_empty() {
             boxes(files, &chain.model, id).unwrap_or_default()
         } else if chain.flat {
-            sheet(files, &chain, id, named, colour)
+            sheet(files, &chain, id, named, item.colour)
         } else {
             block_shape(files, id)
         };
@@ -353,6 +439,8 @@ pub(crate) fn look(files: &GameFiles, id: &str, colour: Option<u32>) -> Option<L
                     quads,
                     fixed: chain.fixed,
                     hand: chain.hand,
+                    left: chain.left.filter(|_| own),
+                    shelf: chain.shelf.filter(|_| own),
                 });
             }
         }

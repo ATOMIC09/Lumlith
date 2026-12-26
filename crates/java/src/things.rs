@@ -49,7 +49,7 @@ impl Default for Side {
 }
 
 /// An item, as far as it is seen.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Item {
     /// Without `minecraft:`.
     pub id: String,
@@ -57,6 +57,10 @@ pub struct Item {
     pub map: Option<i32>,
     /// A dyed colour, `0xrrggbb`.
     pub colour: Option<u32>,
+    /// The dye a shield is painted with.
+    pub base: Option<String>,
+    /// A shield's pairs of pattern (without `minecraft:`) and dye, bottom first.
+    pub patterns: Vec<(String, String)>,
 }
 
 /// What a block itself carries.
@@ -159,8 +163,26 @@ impl Side {
     }
 }
 
+/// Pairs of pattern and dye as written by their list.
+fn pairs_of(value: &Value) -> Option<Vec<(String, String)>> {
+    list(value, |pair| {
+        Some((
+            pair.get(0)?.as_str()?.to_owned(),
+            pair.get(1)?.as_str()?.to_owned(),
+        ))
+    })
+}
+
 fn item_value(item: &Item) -> Value {
-    json!({ "id": item.id, "map": item.map, "colour": item.colour })
+    let mut value = json!({ "id": item.id, "map": item.map, "colour": item.colour });
+    // Only where there is something, so that other items read as they did.
+    if let Some(base) = &item.base {
+        value["base"] = json!(base);
+    }
+    if !item.patterns.is_empty() {
+        value["patterns"] = json!(item.patterns);
+    }
+    value
 }
 
 fn item_of(value: &Value) -> Option<Item> {
@@ -168,6 +190,14 @@ fn item_of(value: &Value) -> Option<Item> {
         id: value.get("id")?.as_str()?.to_owned(),
         map: optional(value.get("map")?, |v| i32::try_from(v.as_i64()?).ok())?,
         colour: optional(value.get("colour")?, |v| u32::try_from(v.as_u64()?).ok())?,
+        base: match value.get("base") {
+            Some(base) => Some(base.as_str()?.to_owned()),
+            None => None,
+        },
+        patterns: match value.get("patterns") {
+            Some(patterns) => pairs_of(patterns)?,
+            None => Vec::new(),
+        },
     })
 }
 
@@ -211,12 +241,7 @@ impl Data {
             });
         }
         if let Some(banner) = value.get("banner") {
-            let patterns = list(banner.get("patterns")?, |pair| {
-                Some((
-                    pair.get(0)?.as_str()?.to_owned(),
-                    pair.get(1)?.as_str()?.to_owned(),
-                ))
-            })?;
+            let patterns = pairs_of(banner.get("patterns")?)?;
             return Some(Data::Banner { patterns });
         }
         if let Some(pot) = value.get("pot") {
@@ -284,6 +309,13 @@ mod tests {
             id: "filled_map".to_owned(),
             map: Some(3),
             colour: Some(0xff_0000),
+            ..Item::default()
+        };
+        let shield = Item {
+            id: "shield".to_owned(),
+            base: Some("blue".to_owned()),
+            patterns: vec![("cross".to_owned(), "white".to_owned())],
+            ..Item::default()
         };
         for data in [
             Data::Sign {
@@ -304,6 +336,11 @@ mod tests {
             assert_eq!(Data::from_text(&data.to_text()), Some(data));
         }
         assert_eq!(Item::from_text(&item.to_text()), Some(item));
+        assert_eq!(Item::from_text(&shield.to_text()), Some(shield));
+        // A text without a shield's parts is as it was before there were any.
+        let plain = r#"{"colour":null,"id":"apple","map":null}"#;
+        let read = Item::from_text(plain).unwrap();
+        assert_eq!(read.to_text(), plain);
         let shown = vec![Shown {
             at: [0, -1, 0],
             name: PAINTING.to_owned(),

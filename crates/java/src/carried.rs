@@ -60,11 +60,36 @@ pub(crate) fn item(tag: &Tag, version: i32) -> Option<Item> {
         .and_then(|c| c.as_int().or_else(|| c.get("rgb")?.as_int()))
         .or_else(|| old?.get("display")?.get("color")?.as_int())
         .map(|c| c as u32 & 0xFF_FFFF);
+    let (base, patterns) = if id == "shield" {
+        shield(tag)
+    } else {
+        Default::default()
+    };
     Some(Item {
         id: id.to_owned(),
         map,
         colour,
+        base,
+        patterns,
     })
+}
+
+/// The base colour and patterns of a shield item.
+fn shield(tag: &Tag) -> (Option<String>, Vec<(String, String)>) {
+    let component = |name| tag.get("components").and_then(|c| c.get(name));
+    let old = tag.get("tag").and_then(|t| t.get("BlockEntityTag"));
+    let base = component("minecraft:base_color")
+        .and_then(Tag::as_str)
+        .and_then(dye)
+        .or_else(|| {
+            let number = usize::try_from(old?.get("Base")?.as_int()?).ok()?;
+            DYES.get(number).copied()
+        });
+    let patterns = patterns(
+        component("minecraft:banner_patterns"),
+        old.and_then(|o| o.get("Patterns")),
+    );
+    (base.map(str::to_owned), patterns.unwrap_or_default())
 }
 
 fn dye(name: &str) -> Option<&'static str> {
@@ -130,10 +155,11 @@ fn pattern_of(value: &Tag) -> Option<&str> {
         .map(short)
 }
 
-fn banner(tag: &Tag) -> Option<Data> {
-    let new = tag.get("patterns").and_then(Tag::as_list);
-    let old = tag.get("Patterns").and_then(Tag::as_list);
-    let patterns: Vec<(String, String)> = match (new, old) {
+/// The patterns of today's list or else of the older one; `None` without either.
+fn patterns(new: Option<&Tag>, old: Option<&Tag>) -> Option<Vec<(String, String)>> {
+    let new = new.and_then(Tag::as_list);
+    let old = old.and_then(Tag::as_list);
+    Some(match (new, old) {
         (Some(list), _) => list
             .iter()
             .filter_map(|p| {
@@ -153,7 +179,11 @@ fn banner(tag: &Tag) -> Option<Data> {
             .take(MAX_PATTERNS)
             .collect(),
         (None, None) => return None,
-    };
+    })
+}
+
+fn banner(tag: &Tag) -> Option<Data> {
+    let patterns = patterns(tag.get("patterns"), tag.get("Patterns"))?;
     (!patterns.is_empty()).then_some(Data::Banner { patterns })
 }
 

@@ -1,9 +1,14 @@
 //! Draws the cells of a box of a world that show more than their block, each with its place:
 //! `cargo run --release -p java --example shown -- <game folder> <world folder>
 //! <x> <y> <z> <x> <y> <z> <out.png>`, both corners included, in the overworld.
+//!
+//! `... --example shown -- <game folder or jar> --held <out.png>` draws made-up armor stands,
+//! item frames and shelves with shields and tridents instead.
 
 #[allow(dead_code)] // Only opening the game is used.
 mod common;
+#[path = "common/held.rs"]
+mod held;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -53,6 +58,11 @@ fn view(state: &BlockState) -> View {
 }
 
 fn run(args: &[String]) -> Result<(), String> {
+    if let [game, mode, out] = args
+        && mode == "--held"
+    {
+        return held::draw(&common::open(&PathBuf::from(game))?, out);
+    }
     let [game, world, corners @ .., out] = args else {
         return Err(USAGE.to_owned());
     };

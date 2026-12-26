@@ -153,7 +153,10 @@ impl GameFiles {
             return text::picture(self, spec);
         }
         if let Some(spec) = key.strip_prefix(banner::PREFIX) {
-            return banner::picture(self, spec);
+            return banner::picture(self, &banner::BANNER, spec);
+        }
+        if let Some(spec) = key.strip_prefix(banner::SHIELD.prefix) {
+            return banner::picture(self, &banner::SHIELD, spec);
         }
         if let Some(name) = key.strip_prefix(old_pictures::CHEST) {
             return old_pictures::chest(self, name);
@@ -180,7 +183,10 @@ impl GameFiles {
             return true;
         }
         if let Some(spec) = key.strip_prefix(banner::PREFIX) {
-            return banner::has_parts(self, spec);
+            return banner::has_parts(self, &banner::BANNER, spec);
+        }
+        if let Some(spec) = key.strip_prefix(banner::SHIELD.prefix) {
+            return banner::has_parts(self, &banner::SHIELD, spec);
         }
         if let Some(name) = key.strip_prefix(old_pictures::CHEST) {
             return old_pictures::has_chest(self, name);

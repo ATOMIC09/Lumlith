@@ -7,6 +7,7 @@ mod book;
 mod containers;
 mod golem;
 mod heads;
+pub(crate) mod held;
 mod kinds;
 pub(crate) mod old_pictures;
 mod older;

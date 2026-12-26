@@ -20,6 +20,7 @@ fn item(id: &str, map: Option<i32>) -> String {
         id,
         map,
         colour: None,
+        ..Item::default()
     }
     .to_text()
 }
@@ -190,6 +191,7 @@ fn a_shelf_holds_its_items_in_thirds() {
             id: id.to_owned(),
             map: None,
             colour: None,
+            ..Item::default()
         })
     };
     let state = BlockState::new("minecraft:oak_shelf", Vec::new());

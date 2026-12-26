@@ -10,7 +10,7 @@ mod tests;
 use crate::GameFiles;
 use crate::build::own_model;
 use crate::hung::{number, value};
-use crate::items::{self, LEATHER, block_of, look};
+use crate::items::{self, At, LEATHER, block_of, look};
 use crate::quad::{Affine, Quad, of_part, quad};
 use crate::special;
 use crate::things::Item;
@@ -250,11 +250,13 @@ fn on_head(files: &GameFiles, id: &str, small: bool, pose: &Pose) -> Vec<Quad> {
 /// An item in a hand, hanging from the arm as posed.
 fn held(files: &GameFiles, item: &Item, left: bool, small: bool, pose: &Pose) -> Vec<Quad> {
     let part = if left { "left_arm" } else { "right_arm" };
-    let (Some(arm), Some(look)) = (main_part(part), look(files, &item.id, item.colour)) else {
+    let (Some(arm), Some(look)) = (main_part(part), look(files, item, At::Hand)) else {
         return Vec::new();
     };
     let mut place = look.hand;
     let side = if left {
+        // A left place of its own is mirrored as the right one is.
+        place = look.left.unwrap_or(place);
         place.translation[0] = -place.translation[0];
         place.rotation[1] = -place.rotation[1];
         place.rotation[2] = -place.rotation[2];

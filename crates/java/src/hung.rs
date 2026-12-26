@@ -7,7 +7,7 @@ use world::{BlockState, PropValue};
 use crate::GameFiles;
 use crate::build::own_model;
 use crate::faces::box_corners;
-use crate::items::look;
+use crate::items::{At, look};
 use crate::maps;
 use crate::quad::{Affine, Quad, of_part, quad, rect};
 use crate::state::property;
@@ -112,7 +112,7 @@ pub(crate) fn frame(files: &GameFiles, properties: &[(String, String)]) -> Vec<Q
             quads.push(spin.quad(face));
         }
     } else if let Some(item) = item
-        && let Some(look) = look(files, &item.id, item.colour)
+        && let Some(look) = look(files, &item, At::Frame)
     {
         let place = Affine::scale(0.5)
             .then(Affine::turn(2, 45.0 * rotation as f32))
@@ -182,13 +182,18 @@ pub(crate) fn shelf(
         let Some(item) = item else {
             continue;
         };
-        let Some(look) = look(files, &item.id, item.colour) else {
+        let Some(look) = look(files, item, At::Shelf) else {
             continue;
         };
-        // Only the turn of the fixed place: the size is the shelf's own.
+        // Only the turn of the fixed place: the size is the shelf's own. A place made for
+        // shelves also says a size, and counts from half a turn about.
+        let (turn, size) = match look.shelf {
+            Some(on) => (on.turn().then(Affine::turn(1, 180.0)), on.scale[0]),
+            None => (look.fixed.turn(), 1.0),
+        };
         let turned: Vec<Quad> = Affine::shift([-8.0; 3])
-            .then(look.fixed.turn())
-            .then(Affine::scale(0.25))
+            .then(turn)
+            .then(Affine::scale(0.25 * size))
             .all(look.quads);
         let ends = |k: usize| {
             let all = turned.iter().flat_map(|q| q.corners.map(|c| c[k]));

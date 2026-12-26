@@ -275,13 +275,13 @@ mod tests {
         let dir = TempDir::new("older-items");
         // Without item files, as before 1.21.4: only the models say what there is.
         let files = game(&dir, &[("models/item/scute", flat())]);
-        assert!(items::look(&files, "turtle_scute", None).is_some());
+        assert!(items::tests::look(&files, "turtle_scute", None).is_some());
         // With item files.
         let dir = TempDir::new("older-item-files");
         let tree = json!({"model": {"type": "model", "model": "item/x"}});
         let files = game(&dir, &[("items/chain", tree), ("models/item/x", flat())]);
-        assert!(items::look(&files, "iron_chain", None).is_some());
-        assert!(items::look(&files, "turtle_scute", None).is_none());
+        assert!(items::tests::look(&files, "iron_chain", None).is_some());
+        assert!(items::tests::look(&files, "turtle_scute", None).is_none());
     }
 
     #[test]
