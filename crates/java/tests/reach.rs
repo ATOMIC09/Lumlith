@@ -135,3 +135,42 @@ fn a_dragon_head_reaches_by_its_turn() {
     assert!(shows_at(&chunk, [8, 0, 9]).is_empty());
     assert!(shows_at(&chunk, [7, 0, 8]).is_empty());
 }
+
+#[test]
+fn plants_and_statues_reach_by_their_shapes() {
+    let placed: &Placed = &[
+        ([1, 2, 1], "wheat", &[]),
+        ([3, 2, 1], "copper_golem_statue", &[]),
+        ([5, 2, 1], "rail", &[("shape", "ascending_east")]),
+        ([7, 2, 1], "rail", &[("shape", "north_south")]),
+    ];
+    let (_temp, world) = world("reach-shapes", &[(0, 0, placed)], Vec::new());
+    let chunk = read(&world, 0, 0);
+    assert_eq!(seen(&chunk, [1, 1, 1]), [thing("wheat", [0, 1, 0])]);
+    let statue = [thing("copper_golem_statue", [0, -1, 0])];
+    assert_eq!(seen(&chunk, [3, 3, 1]), statue);
+    assert_eq!(seen(&chunk, [5, 3, 1]), [thing("rail", [0, -1, 0])]);
+    assert!(shows_at(&chunk, [7, 3, 1]).is_empty());
+}
+
+#[test]
+fn what_spreads_reaches_across_chunk_sides() {
+    let west: &Placed = &[
+        ([15, 0, 2], "brain_coral_fan", &[]),
+        ([15, 0, 6], "spore_blossom", &[]),
+        (
+            [15, 0, 10],
+            "straw_bed",
+            &[("facing", "north"), ("part", "head")],
+        ),
+    ];
+    let (_temp, world) = world("reach-spread", &[(0, 0, west), (1, 0, &[])], Vec::new());
+    let east = read(&world, 1, 0);
+    for (z, name) in [
+        (2, "brain_coral_fan"),
+        (6, "spore_blossom"),
+        (10, "straw_bed"),
+    ] {
+        assert_eq!(seen(&east, [0, 0, z]), [thing(name, [-1, 0, 0])]);
+    }
+}

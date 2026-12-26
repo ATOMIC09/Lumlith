@@ -121,6 +121,16 @@ fn drop_unused(layer: &mut SectionLayer) {
     layer.palette = palette;
 }
 
+/// The cell, up or down from its own, in which [`block_entities`] has a banner shown.
+pub(crate) fn banner_step(name: &str) -> Option<i32> {
+    // A wall banner hangs down, a standing one reaches up.
+    if name.ends_with("_wall_banner") {
+        Some(-1)
+    } else {
+        name.ends_with("_banner").then_some(1)
+    }
+}
+
 /// Gives the blocks of the chunk at `pos` their data and returns the things that reach out of
 /// their cells: the banners.
 pub(crate) fn block_entities(
@@ -163,12 +173,7 @@ pub(crate) fn block_entities(
                 .collect();
             properties.extend(data.iter().map(|d| (DATA.to_owned(), d.clone())));
             properties.sort();
-            // A wall banner hangs down, a standing one reaches up.
-            let step = if short(&state.name).ends_with("_wall_banner") {
-                -1
-            } else {
-                1
-            };
+            let step = banner_step(short(&state.name)).unwrap_or(1);
             let cell = [x, y + step, z];
             reaching.push(Thing {
                 own: [x, y, z],

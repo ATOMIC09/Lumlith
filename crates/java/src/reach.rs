@@ -7,7 +7,7 @@ use crate::special;
 use crate::state::{is_true, property, short_name};
 
 /// How far, in 1/16 block, a shape must go past its cell to count.
-const PAST: f32 = 0.1;
+const PAST: f32 = 0.5;
 
 /// Full cubes by name: nothing that reaches into one of them can be seen there. A block that
 /// is not listed is written to.
@@ -56,21 +56,62 @@ fn is_full(name: &str) -> bool {
     FULL.contains(&name) || FULL_KINDS.iter().any(|end| name.ends_with(end))
 }
 
-/// True for the names of blocks of which some state may leave its cell.
-fn may_reach(name: &str) -> bool {
+/// Plants that stand on farmland, which is lower than their cell: their lowest row of pixels
+/// hangs below it.
+fn on_farmland(name: &str) -> bool {
     matches!(
         name,
-        "fire"
-            | "soul_fire"
-            | "campfire"
-            | "soul_campfire"
-            | "dragon_head"
-            | "dragon_wall_head"
-            | "piston_head"
-            | "decorated_pot"
-    ) || (name.ends_with("_sign")
-        && !name.ends_with("wall_sign")
-        && !name.ends_with("hanging_sign"))
+        "wheat"
+            | "carrots"
+            | "potatoes"
+            | "beetroots"
+            | "melon_stem"
+            | "pumpkin_stem"
+            | "attached_melon_stem"
+            | "attached_pumpkin_stem"
+    )
+}
+
+/// Blocks on the floor or the ceiling that spread past all four sides of their cell. Those
+/// that are new here must be known to [`mentions`] too.
+fn spreads(name: &str) -> bool {
+    // The tube corals' fans are the only ones narrow enough to stay inside.
+    name.ends_with("_coral_fan") && !name.ends_with("tube_coral_fan")
+        || matches!(name, "spore_blossom" | "straw_bed")
+}
+
+/// Blocks whose shape is ours and goes past its cell by a pose or a turn.
+fn measured(name: &str) -> bool {
+    matches!(name, "dragon_head" | "dragon_wall_head") || name.ends_with("copper_golem_statue")
+}
+
+/// True for the names of blocks of which some state may leave its cell.
+fn may_reach(name: &str) -> bool {
+    on_farmland(name)
+        || spreads(name)
+        || measured(name)
+        || matches!(
+            name,
+            "fire"
+                | "soul_fire"
+                | "campfire"
+                | "soul_campfire"
+                | "piston_head"
+                | "decorated_pot"
+                | "rail"
+                | "powered_rail"
+                | "detector_rail"
+                | "activator_rail"
+                | "lectern"
+                | "enchanting_table"
+                | "calibrated_sculk_sensor"
+                | "potted_bamboo"
+                | "pitcher_crop"
+                | "pitcher_plant"
+        )
+        || (name.ends_with("_sign")
+            && !name.ends_with("wall_sign")
+            && !name.ends_with("hanging_sign"))
 }
 
 fn step(facing: &str) -> Option<[i32; 3]> {
@@ -111,20 +152,61 @@ fn cells_of(sides: &[[[f32; 3]; 4]]) -> Vec<[i32; 3]> {
 
 /// The cells, seen from its own, that a state reaches into.
 pub(crate) fn offsets(state: &BlockState) -> Vec<[i32; 3]> {
+    const UP: [i32; 3] = [0, 1, 0];
+    const DOWN: [i32; 3] = [0, -1, 0];
     let name = short_name(state);
     if !may_reach(name) {
         return Vec::new();
     }
-    let facing = || property(state, "facing").and_then(|f| step(&f));
-    match name {
-        "campfire" | "soul_campfire" if !is_true(state, "lit") => Vec::new(),
-        "dragon_head" => cells_of(&special::sides(state)),
-        "dragon_wall_head" => facing().into_iter().collect(),
-        "piston_head" if property(state, "short").is_some_and(|s| s == "false") => {
-            facing().map(|s| s.map(|v| -v)).into_iter().collect()
+    if measured(name) {
+        return cells_of(&special::sides(state));
+    }
+    if on_farmland(name) {
+        return vec![DOWN];
+    }
+    if name == "straw_bed" {
+        // Past both long sides, and at the foot past its end too.
+        let Some([x, _, z]) = property(state, "facing").and_then(|f| step(&f)) else {
+            return Vec::new();
+        };
+        let mut cells = vec![[z, 0, x], [-z, 0, -x]];
+        if property(state, "part").is_some_and(|p| p == "foot") {
+            cells.push([-x, 0, -z]);
         }
+        return cells;
+    }
+    if spreads(name) {
+        return vec![[-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]];
+    }
+    let is = |key, value: &str| property(state, key).is_some_and(|v| v == value);
+    let up = |reaches: bool| if reaches { vec![UP] } else { Vec::new() };
+    match name {
+        // Fire on a ceiling alone stays under it.
+        "fire" => up(!is_true(state, "up")
+            || ["north", "east", "south", "west"]
+                .iter()
+                .any(|side| is_true(state, side))),
+        "campfire" | "soul_campfire" => up(is_true(state, "lit")),
+        "rail" | "powered_rail" | "detector_rail" | "activator_rail" => {
+            up(property(state, "shape").is_some_and(|s| s.starts_with("ascending")))
+        }
+        // The lower half is rooted in farmland; grown once, its leaves stand above it.
+        "pitcher_crop" if is("half", "lower") => {
+            let mut cells = vec![DOWN];
+            cells.extend(up(is("age", "2")));
+            cells
+        }
+        "pitcher_crop" => Vec::new(),
+        // The flower hangs into the stem below.
+        "pitcher_plant" if is("half", "upper") => vec![DOWN],
+        "pitcher_plant" => Vec::new(),
+        "piston_head" if is("short", "false") => property(state, "facing")
+            .and_then(|f| step(&f))
+            .map(|s| s.map(|v| -v))
+            .into_iter()
+            .collect(),
         "piston_head" => Vec::new(),
-        _ => vec![[0, 1, 0]],
+        _ => vec![UP],
     }
 }
 
@@ -205,10 +287,23 @@ pub(crate) fn takes(sections: &[Section], pos: ChunkPos, thing: &Thing) -> bool 
 /// True when the stored data of a chunk names a block that can reach across its side. A quick
 /// look at the bytes, so that most chunks beside need no parsing.
 pub(crate) fn mentions(bytes: &[u8]) -> bool {
-    // `piston_head` and `dragon_head` both end in `on_head`.
+    // `piston_head` and `dragon_head` both end in `on_head`; every floor coral fan has
+    // `_coral_fan` in its name.
+    const SPLIT: [(&[u8], &[u8]); 5] = [
+        (b"on", b"_head"),
+        (b"dragon", b"_wall_head"),
+        (b"", b"_coral_fan"),
+        (b"spore", b"_blossom"),
+        (b"straw", b"_bed"),
+    ];
     bytes.iter().enumerate().any(|(i, &b)| {
         b == b'_'
-            && (bytes[..i].ends_with(b"on") && bytes[i..].starts_with(b"_head")
-                || bytes[..i].ends_with(b"dragon") && bytes[i..].starts_with(b"_wall_head"))
+            && SPLIT.iter().any(|(before, after)| {
+                bytes[i..].starts_with(after) && bytes[..i].ends_with(before)
+            })
     })
 }
+
+#[cfg(test)]
+#[path = "reach_tests.rs"]
+mod tests;
