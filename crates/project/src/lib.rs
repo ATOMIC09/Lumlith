@@ -1,15 +1,16 @@
 //! Work shared by the program's front ends: finding and opening worlds and the game's packs.
 
 use std::fmt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use bedrock::BedrockWorld;
-pub use bedrock::discover::{WorldEntry, open_in_game};
+pub use bedrock::discover::WorldEntry;
 use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
 use bedrock::packs::{PackStack, default_packs_dir};
-use bedrock::snapshot::{Marks, default_snapshot_dir, marks, snapshot_held};
+use bedrock::snapshot::{default_snapshot_dir, snapshot_held};
 pub use bedrock::snapshot::{delete_held_before_exit, finish_removals};
-use world::{Dimension, SyntheticWorld, WorldError, WorldSource};
+use java::JavaWorld;
+use world::{Dimension, SyntheticWorld, WorldError};
 
 mod column_tints;
 mod edition;
@@ -29,6 +30,7 @@ mod map_models;
 mod map_png;
 mod map_tiles;
 mod nether_fog;
+mod open_world;
 mod own_data;
 mod picture;
 mod places;
@@ -41,7 +43,7 @@ mod scene_path;
 mod settings;
 
 pub use column_tints::column_tints;
-pub use edition::{Cells, Packs, Tints, WorldBiomes};
+pub use edition::{Cells, Edition, Packs, Tints, WorldBiomes};
 pub use iso_pick::{IsoBlocks, IsoHit, IsoTops};
 pub use iso_plane::{ISO_PITCH, IsoPlane};
 pub use iso_regions::{IsoLibrary, IsoPrepared};
@@ -60,6 +62,8 @@ pub use map_models::WorldModels;
 pub use map_tiles::{
     Column, MapTiles, NO_TOP, Step, TILE_CACHE, Tile, TileSettings, TileStats, with_map_tiles,
 };
+use open_world::{Kind, Marks, find_world};
+pub use open_world::{OpenWorld, open_in_game};
 pub use own_data::{
     UPDATE_INSTALLER, UPDATE_PROGRAM, delete_own_data, delete_update, own_data_folder,
     own_data_size, update_folder,
@@ -87,6 +91,8 @@ pub enum Error {
     NoWorldsFolder,
     /// No packs folder was given and the game has none on this machine.
     NoPacksFolder,
+    /// No installed Java Edition that can be read was found.
+    NoJavaGame,
     /// No snapshot folder was given and there is no default one.
     NoSnapshotFolder,
     /// The text names no world folder.
@@ -113,9 +119,13 @@ impl fmt::Display for Error {
         match self {
             Error::NoWorldsFolder => f.write_str("no game worlds folder found"),
             Error::NoPacksFolder => f.write_str("no game resource packs folder found"),
+            Error::NoJavaGame => f.write_str("no installed Java Edition of 1.20 or newer found"),
             Error::NoSnapshotFolder => f.write_str("no snapshot folder available"),
             Error::NotAWorld(spec) => {
-                write!(f, "'{spec}' is not a world folder (no level.dat and db/)")
+                write!(
+                    f,
+                    "'{spec}' is not a world folder (no level.dat with db/ or region/)"
+                )
             }
             Error::ImageTooLarge { pixels, limit } => write!(
                 f,
@@ -160,6 +170,8 @@ pub struct Folders {
     pub packs_dir: Option<PathBuf>,
     /// Where map caches are kept.
     pub cache_dir: Option<PathBuf>,
+    /// The folder of the Java game (`.minecraft`) or one of its jars.
+    pub java_dir: Option<PathBuf>,
 }
 
 impl Folders {
@@ -191,27 +203,48 @@ impl Folders {
         Ok(worlds)
     }
 
-    /// Opens the world named by `spec`: `synthetic:...` or a Bedrock world.
-    ///
-    /// A world inside a worlds folder is copied to the snapshot folder first; the copy is
-    /// deleted once the opened world is dropped (see [`finish_removals`]).
-    pub fn open_world(&self, spec: &str) -> Result<OpenWorld, Error> {
-        self.open_in(spec, &self.worlds_dirs())
+    /// The folders of the Java game's saves.
+    fn saves_dirs(&self) -> Vec<PathBuf> {
+        let games = match &self.java_dir {
+            Some(dir) if !dir.is_file() => vec![dir.clone()],
+            _ => java::discover::default_folders(),
+        };
+        games.iter().map(|g| g.join("saves")).collect()
     }
 
-    /// [`Folders::open_world`] with these worlds folders.
-    fn open_in(&self, spec: &str, dirs: &[PathBuf]) -> Result<OpenWorld, Error> {
+    /// Opens the world named by `spec`: `synthetic:...`, a Bedrock world or a Java world.
+    ///
+    /// A Bedrock world inside a worlds folder is copied to the snapshot folder first; the copy
+    /// is deleted once the opened world is dropped (see [`finish_removals`]). A Java world is
+    /// read in its own folder.
+    pub fn open_world(&self, spec: &str) -> Result<OpenWorld, Error> {
+        self.open_in(spec, &self.worlds_dirs(), true)
+    }
+
+    /// [`Folders::open_world`] with these worlds folders; `java` says that a Java world may be
+    /// opened.
+    fn open_in(&self, spec: &str, dirs: &[PathBuf], java: bool) -> Result<OpenWorld, Error> {
         if let Some(world) = SyntheticWorld::from_spec(spec) {
             return Ok(OpenWorld {
                 kind: Kind::Synthetic(world),
                 origin: None,
             });
         }
-        let Some(dir) = find_world_dir(spec, dirs) else {
-            return Err(Error::NotAWorld(spec.to_string()));
-        };
+        let saves = if java { self.saves_dirs() } else { Vec::new() };
+        let not_a_world = || Error::NotAWorld(spec.to_string());
+        let (dir, edition) = find_world(spec, dirs, &saves).ok_or_else(not_a_world)?;
         // Before the world is read, so that no later change is missed.
-        let origin = marks(&dir).map(|marks| (dir.clone(), marks));
+        let origin = Marks::of(&dir, edition).map(|marks| (dir.clone(), marks));
+        if edition == Edition::Java {
+            if !java {
+                return Err(not_a_world());
+            }
+            let world = JavaWorld::open(&dir).map_err(world_error)?;
+            return Ok(OpenWorld {
+                kind: Kind::Java(Box::new(world)),
+                origin,
+            });
+        }
         let copied = dirs.iter().any(|d| is_inside(&dir, d));
         let world = if copied {
             let root = self
@@ -233,6 +266,31 @@ impl Folders {
     /// Opens the resource packs.
     pub fn open_packs(&self) -> Result<Packs, Error> {
         self.packs_with(None)
+    }
+
+    /// Opens the game files that draw `world`: the resource packs for a Bedrock world, an
+    /// installed Java Edition for a Java world, and for the synthetic world Bedrock's, or Java's
+    /// when there is no Bedrock game.
+    pub fn packs_for(&self, world: &OpenWorld) -> Result<Packs, Error> {
+        match world.edition() {
+            Some(Edition::Bedrock) => self.open_packs(),
+            Some(Edition::Java) => self.open_java(),
+            // Only a missing Bedrock game is passed over; damaged or wrongly named packs are not.
+            None => match self.open_packs() {
+                Err(Error::NoPacksFolder) => self.open_java().map_err(|e| match e {
+                    Error::NoJavaGame => Error::NoPacksFolder,
+                    other => other,
+                }),
+                found => found,
+            },
+        }
+    }
+
+    /// Opens the files of the Java game.
+    fn open_java(&self) -> Result<Packs, Error> {
+        let jar = edition::java_jar(self.java_dir.as_deref()).ok_or(Error::NoJavaGame)?;
+        let files = edition::JavaFiles::open(&jar)?;
+        Ok(Packs::from_java(jar, files))
     }
 
     /// [`Folders::open_packs`] with the game folder the user chose, if any.
@@ -257,84 +315,6 @@ fn sort_newest_first(worlds: &mut [WorldEntry]) {
     });
 }
 
-/// A world opened by [`Folders::open_world`].
-pub struct OpenWorld {
-    kind: Kind,
-    /// The folder the world was read from and its marks then.
-    origin: Option<(PathBuf, Marks)>,
-}
-
-impl fmt::Debug for OpenWorld {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let origin = self.origin.as_ref().map(|(dir, _)| dir);
-        f.debug_struct("OpenWorld")
-            .field("origin", &origin)
-            .finish_non_exhaustive()
-    }
-}
-
-enum Kind {
-    Synthetic(SyntheticWorld),
-    /// A Bedrock world and whether it was read from a snapshot copy.
-    Bedrock(Box<BedrockWorld>, bool),
-}
-
-impl OpenWorld {
-    /// x and z of the spawn point; `None` for the synthetic world or when the world names none.
-    pub fn spawn(&self) -> Option<[i32; 2]> {
-        self.bedrock().and_then(BedrockWorld::spawn)
-    }
-
-    /// The world, whatever its kind.
-    pub fn source(&self) -> &dyn WorldSource {
-        match &self.kind {
-            Kind::Synthetic(w) => w,
-            Kind::Bedrock(w, _) => w.as_ref(),
-        }
-    }
-
-    /// The Bedrock world, if it is one.
-    pub fn bedrock(&self) -> Option<&BedrockWorld> {
-        match &self.kind {
-            Kind::Synthetic(_) => None,
-            Kind::Bedrock(w, _) => Some(w),
-        }
-    }
-
-    /// True when the world's folder differs from how it was when it was read and the game does
-    /// not have it open. A folder that cannot be read just now counts as unchanged.
-    pub fn changed_on_disk(&self) -> bool {
-        self.origin.as_ref().is_some_and(|(dir, then)| {
-            marks(dir).is_some_and(|now| now != *then) && !open_in_game(dir)
-        })
-    }
-
-    /// True when the world is read from a snapshot copy.
-    pub fn from_snapshot(&self) -> bool {
-        matches!(self.kind, Kind::Bedrock(_, true))
-    }
-}
-
-/// True when `dir` looks like a Bedrock world folder.
-fn is_world_dir(dir: &Path) -> bool {
-    dir.join("level.dat").is_file() && dir.join("db").is_dir()
-}
-
-/// Finds the world folder for `spec`: a path, or a folder name in a worlds folder.
-fn find_world_dir(spec: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
-    let path = Path::new(spec);
-    if is_world_dir(path) {
-        return Some(path.to_path_buf());
-    }
-    // A bare folder name only; never a path that could leave the worlds folder.
-    let mut parts = path.components();
-    let bare = matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none();
-    if !bare {
-        return None;
-    }
-    dirs.iter().map(|d| d.join(path)).find(|p| is_world_dir(p))
-}
-
 /// The name of the world folder, for file names.
 pub fn folder_name(spec: &str) -> String {
     let path = Path::new(spec);
@@ -356,6 +336,7 @@ pub fn dimension_name(dim: Dimension) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use super::open_world::is_world_dir;
     use super::*;
 
     /// A temporary folder, removed when dropped.
@@ -402,7 +383,8 @@ mod tests {
         let name = format!("bare-{}", std::process::id());
         fake_world(&tmp.0.join(&name));
         let dirs = [tmp.0.clone()];
-        assert_eq!(find_world_dir(&name, &dirs), Some(tmp.0.join(&name)));
+        let found = Some((tmp.0.join(&name), Edition::Bedrock));
+        assert_eq!(find_world(&name, &dirs, &[]), found);
     }
 
     #[test]
@@ -413,7 +395,7 @@ mod tests {
         let worlds = tmp.0.join("worlds");
         std::fs::create_dir_all(&worlds).unwrap();
         let spec = format!("../{name}");
-        assert_eq!(find_world_dir(&spec, std::slice::from_ref(&worlds)), None);
+        assert_eq!(find_world(&spec, std::slice::from_ref(&worlds), &[]), None);
         let folders = Folders {
             worlds_dir: Some(worlds),
             ..Folders::default()
@@ -422,6 +404,31 @@ mod tests {
             folders.open_world(&spec).err(),
             Some(Error::NotAWorld(spec))
         );
+    }
+
+    #[test]
+    fn a_java_world_is_found_by_path_and_in_the_saves() {
+        let tmp = Temp::new("java-found");
+        let game = tmp.0.join("game");
+        let name = format!("java-{}", std::process::id());
+        let dir = game.join("saves").join(&name);
+        std::fs::create_dir_all(dir.join("region")).unwrap();
+        std::fs::write(dir.join("level.dat"), b"x").unwrap();
+        let saves = [game.join("saves")];
+        let found = Some((dir.clone(), Edition::Java));
+        assert_eq!(find_world(dir.to_str().unwrap(), &[], &[]), found);
+        assert_eq!(find_world(&name, &[], &saves), found);
+        assert_eq!(find_world(&name, &[], &[]), None);
+        let folders = Folders {
+            worlds_dir: Some(tmp.0.join("none")),
+            java_dir: Some(game),
+            ..Folders::default()
+        };
+        // The window takes no Java world yet.
+        let error = folders.open_in(&name, &[], false).unwrap_err();
+        assert_eq!(error, Error::NotAWorld(name.clone()));
+        let error = folders.open_world(&name).unwrap_err();
+        assert!(!matches!(error, Error::NotAWorld(_)), "{error:?}");
     }
 
     #[test]
@@ -566,6 +573,7 @@ mod tests {
         for e in [
             Error::NoWorldsFolder,
             Error::NoPacksFolder,
+            Error::NoJavaGame,
             Error::NoSnapshotFolder,
             Error::NotAWorld("x".to_string()),
             Error::ImageTooLarge {

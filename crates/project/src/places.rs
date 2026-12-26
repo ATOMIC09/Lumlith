@@ -75,9 +75,10 @@ impl Places {
         newest_first(&self.worlds_dirs(), chosen.as_deref())
     }
 
-    /// [`Folders::open_world`]; a world in the chosen folder is copied first too.
+    /// [`Folders::open_world`] for Bedrock worlds alone; a world in the chosen folder is copied
+    /// first too.
     pub fn open_world(&self, spec: &str) -> Result<OpenWorld, Error> {
-        self.folders.open_in(spec, &self.worlds_dirs())
+        self.folders.open_in(spec, &self.worlds_dirs(), false)
     }
 
     /// [`Folders::open_packs`], with the chosen game folder before the found ones.

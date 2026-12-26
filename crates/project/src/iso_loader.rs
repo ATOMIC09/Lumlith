@@ -185,7 +185,7 @@ fn load(
         .collect();
     let (region, _) = iso::scan_region_while(
         job.source,
-        job.packs.rules(),
+        &*job.packs.rules(),
         &mut look,
         job.biomes,
         params,
