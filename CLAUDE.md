@@ -48,6 +48,7 @@ When a session starts, read [docs/handoff.md](docs/handoff.md) first (state and 
 ## Git
 
 - Commit locally on `main`. Never push and never touch GitHub without the user's word or an agreed plan (decision 359).
+- A correction to work that is committed but not pushed goes into that commit (amend or squash), not into a new one. Pushed history is never rewritten.
 - Commit messages are one short line with a prefix, and a scope where it helps: `feat(world): synthetic world`, `docs(handoff): M1 T3 done`.
 - No co-author or other attribution lines.
 
