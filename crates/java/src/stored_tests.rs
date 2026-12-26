@@ -321,3 +321,23 @@ fn every_state_of_every_version_reads_as_today() {
     }
     assert!(wrong.is_empty());
 }
+
+#[test]
+fn a_dry_sea_pickle_stays_dry_and_dark() {
+    let definition = crate::blockstates::parse(&json!({"variants": {
+        "waterlogged=false": {"model": "dead"},
+        "waterlogged=true": {"model": "alive"}
+    }}))
+    .unwrap();
+    for (waterlogged, expected, model, light) in [
+        ("false", "sea_pickle pickles=2 waterlogged=false", "dead", 0),
+        ("true", "sea_pickle pickles=2 wet", "alive", 9),
+    ] {
+        let properties = json!({"pickles": "2", "waterlogged": waterlogged});
+        assert_eq!(old("sea_pickle", properties.clone(), NOW), expected);
+        let entry = json!({"Name": "minecraft:sea_pickle", "Properties": properties});
+        let (state, _) = read(entry, NOW);
+        assert_eq!(definition.lists(&state).unwrap()[0][0].model, model);
+        assert_eq!(crate::light::level(&state), light);
+    }
+}

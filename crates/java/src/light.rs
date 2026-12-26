@@ -56,8 +56,7 @@ pub fn level(state: &BlockState) -> u8 {
         | "calibrated_sculk_sensor" => 1,
         "light" => number(state, "level").min(15) as u8,
         "respawn_anchor" => [0, 3, 7, 11, 15][number(state, "charges").min(4) as usize],
-        // The world reader takes `waterlogged` out of the state, so a pickle counts as wet
-        // unless the state says it is dry.
+        // The world reader takes `waterlogged` out of the state, but a dry pickle keeps it.
         "sea_pickle" => {
             if property(state, "waterlogged").is_some_and(|v| v == "false") {
                 0

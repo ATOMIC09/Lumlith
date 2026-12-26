@@ -167,12 +167,15 @@ pub(crate) fn state(entry: &Tag, version: i32) -> Option<(BlockState, bool)> {
             }
         }
     }
-    // Water is the cell's, not the state's.
+    // Water is the cell's, not the state's. The sea pickle alone looks and shines otherwise
+    // when it is dry, so a dry one keeps the property.
     let mut wet = ALWAYS_WET.contains(&name);
     wet |= get(&properties, "waterlogged") == Some("true");
+    let dry_pickle =
+        name == "minecraft:sea_pickle" && get(&properties, "waterlogged") == Some("false");
     let properties = properties
         .into_iter()
-        .filter(|(key, _)| key != "waterlogged")
+        .filter(|(key, _)| key != "waterlogged" || dry_pickle)
         .map(|(key, value)| (key, PropValue::Str(value)))
         .collect();
     Some((BlockState::new(name, properties), wet))

@@ -43,8 +43,6 @@ fn untinted(mut shape: Shape) -> Shape {
 fn right(name: &str, properties: &[(String, String)], version: i32) -> Option<&'static str> {
     let is = |key: &str, value: &str| properties.iter().any(|(k, v)| k == key && v == value);
     match name {
-        // `stored.rs` takes `waterlogged` out of every state: water belongs to the cell.
-        "sea_pickle" if is("waterlogged", "false") => Some("a dry pickle is drawn as a wet one"),
         // Since 1.16 a wire with no connection is a cross; the game turns old worlds' dots too.
         "redstone_wire"
             if version < 2529

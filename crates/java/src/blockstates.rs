@@ -79,8 +79,8 @@ impl Definition {
                 .find(|(wanted, _)| {
                     wanted.iter().all(|(k, v)| match property(state, k) {
                         Some(have) => have == v.as_str(),
-                        // The world reader takes `waterlogged` out of the state; only the
-                        // sea pickle's file asks for it, and a pickle counts as wet.
+                        // The world reader takes `waterlogged` out of the state. Only the
+                        // sea pickle's file asks for it, and only a dry pickle keeps it.
                         None => k == "waterlogged" && v == "true",
                     })
                 })
