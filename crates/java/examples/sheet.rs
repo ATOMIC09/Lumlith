@@ -1,5 +1,6 @@
 //! Draws block models with their names on one picture, in the plains' colours:
-//! `cargo run --release -p java --example sheet -- <game folder> <out.png> [--names a,b,c]`.
+//! `cargo run --release -p java --example sheet -- <game folder> <out.png>
+//! [--names a,b,c | --states <file of lines `name key=value ...`>]`.
 
 mod common;
 
@@ -25,18 +26,25 @@ const DEFAULT: &str = include_str!("sheet_states.txt");
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let (Some(game), Some(out)) = (args.first(), args.get(1)) else {
-        eprintln!("usage: sheet <game folder> <out.png> [--names a,b,c]");
+        eprintln!("usage: sheet <game folder> <out.png> [--names a,b,c | --states <file>]");
         return ExitCode::FAILURE;
     };
-    let names = match (args.get(2).map(String::as_str), args.get(3)) {
-        (Some("--names"), Some(names)) => Some(names.as_str()),
-        (None, _) => None,
+    let wanted = match (args.get(2).map(String::as_str), args.get(3)) {
+        (Some("--names"), Some(names)) => Wanted::Names(names),
+        (Some("--states"), Some(file)) => match std::fs::read_to_string(file) {
+            Ok(lines) => Wanted::Lines(lines),
+            Err(e) => {
+                eprintln!("{file}: {e}");
+                return ExitCode::FAILURE;
+            }
+        },
+        (None, _) => Wanted::Lines(DEFAULT.to_string()),
         _ => {
-            eprintln!("usage: sheet <game folder> <out.png> [--names a,b,c]");
+            eprintln!("usage: sheet <game folder> <out.png> [--names a,b,c | --states <file>]");
             return ExitCode::FAILURE;
         }
     };
-    match run(PathBuf::from(game), PathBuf::from(out), names) {
+    match run(PathBuf::from(game), PathBuf::from(out), wanted) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
@@ -45,14 +53,20 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(game: PathBuf, out: PathBuf, names: Option<&str>) -> Result<(), String> {
+/// Which states to draw: blocks by name, or one state per line.
+enum Wanted<'a> {
+    Names(&'a str),
+    Lines(String),
+}
+
+fn run(game: PathBuf, out: PathBuf, wanted: Wanted<'_>) -> Result<(), String> {
     let files = common::open(&game)?;
-    let states: Vec<BlockState> = match names {
-        Some(names) => names
+    let states: Vec<BlockState> = match wanted {
+        Wanted::Names(names) => names
             .split(',')
             .flat_map(|name| common::states(&files, name).into_iter().take(MOST))
             .collect(),
-        None => DEFAULT
+        Wanted::Lines(lines) => lines
             .lines()
             .filter_map(|line| line_state(&files, line))
             .collect(),

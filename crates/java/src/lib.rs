@@ -27,6 +27,7 @@ mod pictures;
 pub mod region;
 mod save;
 pub mod sky;
+pub mod special;
 mod state;
 #[cfg(test)]
 mod testing;

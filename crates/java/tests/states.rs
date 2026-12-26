@@ -16,7 +16,11 @@ const VERSION: &str = "26.4.1";
 
 /// The blocks that are a whole opaque cube in the game but not one in our model, or the other
 /// way round, each with why.
-const EXCEPTIONS: [(&str, &str); 2] = [
+const EXCEPTIONS: [(&str, &str); 3] = [
+    (
+        "end_gateway",
+        "a whole cube of stars; the game draws it apart and lets light past it",
+    ),
     (
         "chiseled_bookshelf",
         "its front is six pieces, one per slot, so the model is not one box",

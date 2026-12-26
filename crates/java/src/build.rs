@@ -9,7 +9,7 @@ use crate::blockstates::definition;
 use crate::faces::{Placed, normal_of, place, region, turned};
 use crate::models::model as block_model;
 use crate::state::short_name;
-use crate::{light, tint_kinds};
+use crate::{light, special, tint_kinds};
 
 /// Blocks that show nothing although the files give them no boxes.
 const UNSEEN: [&str; 7] = [
@@ -52,7 +52,9 @@ pub fn model(files: &GameFiles, state: &BlockState, choice: u32) -> (Family, Mod
     if UNSEEN.contains(&name) {
         return (Family::Air, Model::air());
     }
-    let fallback = || (Family::Special, Model::fallback());
+    // A state without boxes may have a shape that only the game's program holds.
+    let fallback =
+        || special::model(files, state).unwrap_or_else(|| (Family::Special, Model::fallback()));
     let Some(definition) = definition(files, state) else {
         return fallback();
     };
@@ -120,7 +122,9 @@ pub fn model(files: &GameFiles, state: &BlockState, choice: u32) -> (Family, Mod
             }
         }
     }
-    (Family::Special, assemble(faces, ior(name)))
+    let mut built = assemble(faces, ior(name));
+    special::add(files, state, &mut built);
+    (Family::Special, built)
 }
 
 /// The opacity the picture's own alpha asks for; opaque when there is no picture.

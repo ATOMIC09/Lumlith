@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::model_cache::Parsed;
 use crate::pictures;
+use crate::special::banner;
 use crate::versions::Version;
 use crate::zip::{Archive, Error};
 
@@ -73,9 +74,13 @@ impl GameFiles {
         pictures::decode(&bytes).map_err(|e| format!("{path}: {e}"))
     }
 
-    /// The first frame of a picture; `<a>+<b>` lays the picture `b` over `a` as one image
+    /// The first frame of a picture, or a made banner; `<a>+<b>` lays the picture `b` over `a` as one image
     /// whose alpha marks where `b` shows.
     pub fn texture(&self, key: &str) -> Result<RgbaImage, String> {
+        // A banner's cloth is made and not read.
+        if let Some(spec) = key.strip_prefix(banner::PREFIX) {
+            return banner::picture(self, spec);
+        }
         match key.split_once('+') {
             Some((under, over)) => pictures::layered(self.frame(under)?, self.frame(over)?)
                 .map_err(|e| format!("{key}: {e}")),
@@ -85,6 +90,9 @@ impl GameFiles {
 
     /// True when the picture of the key is there (for `<a>+<b>`, both).
     pub fn has_texture(&self, key: &str) -> bool {
+        if let Some(spec) = key.strip_prefix(banner::PREFIX) {
+            return banner::has_parts(self, spec);
+        }
         key.split('+')
             .all(|k| picture_path(k).is_ok_and(|path| self.archive.contains(&path)))
     }
