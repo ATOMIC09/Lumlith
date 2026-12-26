@@ -131,14 +131,14 @@ fn load(
 ) -> Result<Option<LoadedScene>, Error> {
     let scene = &order.scene;
     let bbox = scene.render_box()?;
-    let (packs, tints) = host.packs()?;
-    let colours = tints
-        .colours(scene.biome.as_deref().unwrap_or("plains"))
-        .map_err(|e| Error::Other(format!("the scene's biome: {e}")))?;
     let opened = match &order.world {
         Some(world) => Arc::clone(world),
         None => host.open_world(&scene.world).map_err(world_sentence)?,
     };
+    let (packs, tints) = host.packs(&opened)?;
+    let colours = tints
+        .colours(scene.biome.as_deref().unwrap_or("plains"))
+        .map_err(|e| Error::Other(format!("the scene's biome: {e}")))?;
     // Without a biome each column takes its tint from the world's own biomes.
     let world_tints = scene.biome.is_none();
     LoadedScene::load(&opened, &packs, &tints, colours, world_tints, bbox, state)

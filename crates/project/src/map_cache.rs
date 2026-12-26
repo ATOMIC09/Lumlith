@@ -15,15 +15,20 @@ impl Folders {
     ///
     /// `None` for a synthetic world, when `spec` names no world and when there is no cache folder.
     pub fn map_cache(&self, spec: &str) -> Option<PathBuf> {
-        self.map_cache_in(spec, &self.worlds_dirs())
+        self.map_cache_in(spec, &self.worlds_dirs(), &self.saves_dirs())
     }
 
-    /// [`Folders::map_cache`] with these worlds folders.
-    pub(crate) fn map_cache_in(&self, spec: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    /// [`Folders::map_cache`] with these worlds folders and saves folders.
+    pub(crate) fn map_cache_in(
+        &self,
+        spec: &str,
+        dirs: &[PathBuf],
+        saves: &[PathBuf],
+    ) -> Option<PathBuf> {
         if SyntheticWorld::from_spec(spec).is_some() {
             return None;
         }
-        let (dir, _) = find_world(spec, dirs, &[])?;
+        let (dir, _) = find_world(spec, dirs, saves)?;
         let full = dir.canonicalize().ok()?;
         let root = self.map_cache_root()?;
         // The hash of the whole path keeps worlds with the same folder name apart.

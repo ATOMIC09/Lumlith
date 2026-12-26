@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const USAGE: &str = "\
-usage: lumlith worlds [--worlds-dir <dir>]
+usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
        lumlith info <world> [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -413,12 +413,14 @@ fn worlds_lists_a_folder() {
     );
     fake_world(&tmp.0.join("ida"), None);
     std::fs::create_dir_all(tmp.0.join("idc")).unwrap();
-    let out = run(&["worlds", "--worlds-dir", tmp.0.to_str().unwrap()]);
+    // The folder has no saves, so the machine's own Java worlds are not listed.
+    let folder = tmp.0.to_str().unwrap();
+    let out = run(&["worlds", "--worlds-dir", folder, "--java-dir", folder]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         String::from_utf8(out.stdout).unwrap(),
-        "ida  (no name)
-idb  Beta
+        "ida  Bedrock  (no name)
+idb  Bedrock  Beta
 2 worlds
 "
     );
@@ -428,7 +430,8 @@ idb  Beta
 fn worlds_missing_folder_exits_one() {
     let tmp = Temp::new("worlds-missing");
     let missing = tmp.0.join("missing");
-    assert_fails_silently(&["worlds", "--worlds-dir", missing.to_str().unwrap()]);
+    let missing = missing.to_str().unwrap();
+    assert_fails_silently(&["worlds", "--worlds-dir", missing, "--java-dir", missing]);
 }
 
 /// Copies the files of a world that the reader needs.

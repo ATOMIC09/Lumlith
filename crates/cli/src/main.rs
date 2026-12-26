@@ -46,7 +46,7 @@ mod mapcheck;
 mod maptiles;
 
 const USAGE: &str = "\
-usage: lumlith worlds [--worlds-dir <dir>]
+usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
        lumlith info <world> [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -457,7 +457,8 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--java-dir"
                 if matches!(
                     command,
-                    Command::Info
+                    Command::Worlds
+                        | Command::Info
                         | Command::Scene
                         | Command::Render
                         | Command::Columns
@@ -1019,8 +1020,9 @@ fn worlds(opts: &Options) -> Result<String, String> {
     let mut out = String::new();
     for w in found {
         out.push_str(&format!(
-            "{}  {}\n",
+            "{}  {}  {}\n",
             w.folder,
+            w.edition.name(),
             w.name.as_deref().unwrap_or("(no name)")
         ));
     }

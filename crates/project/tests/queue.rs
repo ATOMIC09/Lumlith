@@ -59,7 +59,7 @@ impl QueueHost for Host {
         self.folders.open_world(world).map(Arc::new)
     }
 
-    fn packs(&self) -> Result<(Arc<Packs>, Arc<Tints>), Error> {
+    fn packs(&self, _: &OpenWorld) -> Result<(Arc<Packs>, Arc<Tints>), Error> {
         Ok((Arc::clone(&self.packs), Arc::clone(&self.tints)))
     }
 

@@ -1,18 +1,23 @@
-//! The folders the program looks in, with the two the user can choose in the window.
+//! The folders the program looks in, with the three the user can choose.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
-use bedrock::discover::{WorldEntry, default_worlds_dirs, list_worlds};
+use bedrock::discover::{default_worlds_dirs, list_worlds};
 
-use crate::{Error, Folders, OpenWorld, Packs, other, sort_newest_first};
+use crate::open_world::find_world;
+use crate::{
+    Edition, Error, Folders, OpenWorld, Packs, WorldEntry, edition, saves_of, sort_newest_first,
+    worlds,
+};
 
 /// What the user chose; all clones of a [`Places`] share it.
 #[derive(Debug, Default)]
 struct Chosen {
     game: Option<PathBuf>,
     worlds: Option<PathBuf>,
+    java: Option<PathBuf>,
 }
 
 /// The [`Folders`] of a run and the user's own choices, which may change while it runs.
@@ -47,6 +52,43 @@ impl Places {
         chosen.worlds = folder;
     }
 
+    /// Chooses the Java game's folder, or with `None` leaves it to be found.
+    pub fn choose_java(&self, folder: Option<PathBuf>) {
+        let mut chosen = self.chosen.write().unwrap_or_else(PoisonError::into_inner);
+        chosen.java = folder;
+    }
+
+    /// The chosen Java folder, also while it is not there.
+    pub fn java(&self) -> Option<PathBuf> {
+        let chosen = self.chosen.read().unwrap_or_else(PoisonError::into_inner);
+        chosen.java.clone()
+    }
+
+    /// The Java folder given for this run alone, else the chosen one and then the game's own,
+    /// each once.
+    pub fn java_dirs(&self) -> Vec<PathBuf> {
+        if let Some(given) = &self.folders.java_dir {
+            return vec![given.clone()];
+        }
+        let mut dirs: Vec<PathBuf> = self.java().filter(|d| d.is_dir()).into_iter().collect();
+        dirs.extend(java::discover::default_folders());
+        let mut seen = HashSet::new();
+        dirs.retain(|d| seen.insert(d.canonicalize().unwrap_or_else(|_| d.clone())));
+        dirs
+    }
+
+    /// The jar of the first Java folder that has a usable version.
+    fn java_jar(&self) -> Option<PathBuf> {
+        let dirs = self.java_dirs();
+        dirs.iter().find_map(|d| edition::java_jar(Some(d)))
+    }
+
+    /// Whether an installed Java Edition that can be read is there. It reads the game's files:
+    /// not for the window's thread.
+    pub fn java_game_found(&self) -> bool {
+        self.java_jar().is_some()
+    }
+
     /// The chosen game folder, also while it is not there.
     pub fn game(&self) -> Option<PathBuf> {
         let chosen = self.chosen.read().unwrap_or_else(PoisonError::into_inner);
@@ -69,16 +111,47 @@ impl Places {
         dirs
     }
 
-    /// All worlds, each once, the last changed first.
+    /// All worlds of both editions, each once, the last changed first.
     pub fn worlds_newest_first(&self) -> Result<Vec<WorldEntry>, Error> {
         let chosen = self.worlds();
-        newest_first(&self.worlds_dirs(), chosen.as_deref())
+        let saves = saves_of(self.java_dirs());
+        newest_first(&self.worlds_dirs(), &saves, chosen.as_deref())
     }
 
-    /// [`Folders::open_world`] for Bedrock worlds alone; a world in the chosen folder is copied
-    /// first too.
+    /// [`Folders::open_world`]; a Bedrock world in the chosen folder is copied first too.
     pub fn open_world(&self, spec: &str) -> Result<OpenWorld, Error> {
-        self.folders.open_in(spec, &self.worlds_dirs(), false)
+        let saves = saves_of(self.java_dirs());
+        self.folders.open_in(spec, &self.worlds_dirs(), &saves)
+    }
+
+    /// The folder `spec` stands for: a path, or a name in a worlds folder or a saves folder.
+    pub fn world_dir(&self, spec: &str) -> Option<PathBuf> {
+        let saves = saves_of(self.java_dirs());
+        find_world(spec, &self.worlds_dirs(), &saves).map(|(dir, _)| dir)
+    }
+
+    /// [`Folders::packs_for`], with the user's chosen folders.
+    pub fn packs_for(&self, world: &OpenWorld) -> Result<Packs, Error> {
+        match world.edition() {
+            Some(Edition::Bedrock) => return self.open_packs(),
+            Some(Edition::Java) => {}
+            // As for `Folders`: only a missing Bedrock game is passed over.
+            None => match self.open_packs() {
+                Err(Error::NoPacksFolder) => {}
+                found => return found,
+            },
+        }
+        let Some(jar) = self.java_jar() else {
+            return Err(match world.edition() {
+                Some(_) => Error::NoJavaGame,
+                None => Error::NoPacksFolder,
+            });
+        };
+        let folders = Folders {
+            java_dir: Some(jar),
+            ..self.folders.clone()
+        };
+        folders.packs_for(world)
     }
 
     /// [`Folders::open_packs`], with the chosen game folder before the found ones.
@@ -88,28 +161,42 @@ impl Places {
 
     /// [`Folders::map_cache`].
     pub fn map_cache(&self, spec: &str) -> Option<PathBuf> {
-        self.folders.map_cache_in(spec, &self.worlds_dirs())
+        let saves = saves_of(self.java_dirs());
+        self.folders.map_cache_in(spec, &self.worlds_dirs(), &saves)
     }
 }
 
-/// The worlds of `dirs`, each once. A `chosen` folder that cannot be read has none.
-fn newest_first(dirs: &[PathBuf], chosen: Option<&Path>) -> Result<Vec<WorldEntry>, Error> {
-    if dirs.is_empty() {
-        return Err(Error::NoWorldsFolder);
-    }
-    let mut worlds = Vec::new();
-    for dir in dirs {
-        match list_worlds(dir) {
-            Ok(found) => worlds.extend(found),
-            Err(_) if Some(dir.as_path()) == chosen => {}
-            Err(e) => return Err(other(e)),
-        }
-    }
-    // The chosen folder may be one of the game's, under another name.
+/// The worlds of `dirs` and `saves`, each once, the last changed first; see [`worlds::list`].
+fn newest_first(
+    dirs: &[PathBuf],
+    saves: &[PathBuf],
+    chosen: Option<&Path>,
+) -> Result<Vec<WorldEntry>, Error> {
+    let mut worlds = worlds::list(dirs, saves, chosen)?;
+    // Two folders may be one under other names.
     let mut seen = HashSet::new();
     worlds.retain(|w| seen.insert(w.path.canonicalize().unwrap_or_else(|_| w.path.clone())));
     sort_newest_first(&mut worlds);
     Ok(worlds)
+}
+
+/// The folder to keep for the Java folder the user picked: `picked` itself when it has a usable
+/// version of the game or worlds, the folder around a picked `saves`, or `picked/.minecraft`.
+pub fn java_folder(picked: &Path) -> Option<PathBuf> {
+    let fits = |dir: &Path| {
+        java::versions::newest(dir).is_some()
+            || java::discover::list_worlds(&dir.join("saves")).is_ok_and(|w| !w.is_empty())
+    };
+    if fits(picked) {
+        return Some(picked.to_path_buf());
+    }
+    if picked.file_name().is_some_and(|n| n == "saves")
+        && let Some(around) = picked.parent()
+        && fits(around)
+    {
+        return Some(around.to_path_buf());
+    }
+    Some(picked.join(".minecraft")).filter(|d| fits(d))
 }
 
 /// The resource packs folder of `folder`: itself, or where an installed game keeps it.
@@ -172,11 +259,58 @@ mod tests {
         std::fs::write(dir.join("w").join("level.dat"), b"x").unwrap();
         assert!(has_worlds(&dir) && !has_worlds(&dir.join("w")));
         let twice = [dir.clone(), dir.join("w").join("..")];
-        assert_eq!(newest_first(&twice, None).unwrap().len(), 1);
+        assert_eq!(newest_first(&twice, &[], None).unwrap().len(), 1);
         let gone = dir.join("gone");
         let dirs = [dir.clone(), gone.clone()];
-        assert_eq!(newest_first(&dirs, Some(&gone)).unwrap().len(), 1);
-        assert!(newest_first(&dirs, None).is_err());
+        assert_eq!(newest_first(&dirs, &[], Some(&gone)).unwrap().len(), 1);
+        assert!(newest_first(&dirs, &[], None).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn both_editions_are_listed_and_neither_hides_the_other() {
+        let dir = temp("both");
+        let bedrock = dir.join("bedrock");
+        std::fs::create_dir_all(bedrock.join("b").join("db")).unwrap();
+        std::fs::write(bedrock.join("b").join("level.dat"), b"x").unwrap();
+        let saves = dir.join("game").join("saves");
+        std::fs::create_dir_all(saves.join("j").join("region")).unwrap();
+        std::fs::write(saves.join("j").join("level.dat"), b"x").unwrap();
+        let gone = dir.join("gone");
+        let editions = |dirs: &[PathBuf], saves: &[PathBuf]| {
+            let found = newest_first(dirs, saves, None).unwrap();
+            let mut found: Vec<_> = found.iter().map(|w| w.edition.name()).collect();
+            found.sort_unstable();
+            found
+        };
+        let (dirs, saved) = ([bedrock.clone()], [saves.clone(), saves.clone()]);
+        assert_eq!(editions(&dirs, &saved), ["Bedrock", "Java"]);
+        assert_eq!(editions(&dirs, std::slice::from_ref(&gone)), ["Bedrock"]);
+        assert_eq!(editions(std::slice::from_ref(&gone), &saved), ["Java"]);
+        assert_eq!(editions(&[], &saved), ["Java"]);
+        let game = dir.join("game");
+        assert_eq!(java_folder(&game), Some(game.clone()));
+        assert_eq!(java_folder(&saves), Some(game.clone()));
+        assert_eq!(java_folder(&bedrock), None);
+        std::fs::rename(&game, dir.join(".minecraft")).unwrap();
+        assert_eq!(java_folder(&dir), Some(dir.join(".minecraft")));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_java_folders_are_the_given_one_or_the_chosen_first() {
+        let dir = temp("java-dirs");
+        let places = Places::default();
+        places.choose_java(Some(dir.clone()));
+        assert_eq!(places.java_dirs().first(), Some(&dir));
+        places.choose_java(Some(dir.join("gone")));
+        assert!(!places.java_dirs().contains(&dir.join("gone")));
+        let given = Places::from(Folders {
+            java_dir: Some(PathBuf::from("given")),
+            ..Folders::default()
+        });
+        given.choose_java(Some(dir.clone()));
+        assert_eq!(given.java_dirs(), [PathBuf::from("given")]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

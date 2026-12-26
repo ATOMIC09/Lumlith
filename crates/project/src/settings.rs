@@ -35,6 +35,8 @@ pub struct SavedFolders {
     pub game: Option<PathBuf>,
     /// The folder the user chose for further worlds.
     pub worlds: Option<PathBuf>,
+    /// The folder the user chose for the Java game.
+    pub java: Option<PathBuf>,
     /// The folder renders are saved in.
     pub renders: Option<PathBuf>,
     /// The folder a screenshot was last saved in.
@@ -116,6 +118,7 @@ impl Settings {
             folders: SavedFolders {
                 game: folder("/folders/game"),
                 worlds: folder("/folders/worlds"),
+                java: folder("/folders/java"),
                 renders: folder("/folders/renders"),
                 screenshots: folder("/folders/screenshots"),
                 scenes: folder("/folders/scenes"),
@@ -144,6 +147,7 @@ impl Settings {
             folders: SavedFolders {
                 game: text(&folders.game),
                 worlds: text(&folders.worlds),
+                java: text(&folders.java),
                 renders: text(&folders.renders),
                 screenshots: text(&folders.screenshots),
                 scenes: text(&folders.scenes),
@@ -220,6 +224,7 @@ mod tests {
             folders: SavedFolders {
                 game: Some(temp.0.join("game")),
                 worlds: Some(temp.0.join("worlds")),
+                java: Some(temp.0.join("java")),
                 renders: Some(temp.0.join("renders")),
                 screenshots: Some(temp.0.join("shots")),
                 scenes: Some(temp.0.join("scenes")),
@@ -255,6 +260,7 @@ mod tests {
   "folders": {
     "game": null,
     "worlds": null,
+    "java": null,
     "renders": null,
     "screenshots": null,
     "scenes": null
@@ -311,6 +317,7 @@ mod tests {
             folders: SavedFolders {
                 game: Some("game".into()),
                 worlds: Some("worlds".into()),
+                java: None,
                 renders: Some("renders".into()),
                 screenshots: Some("shots".into()),
                 scenes: Some("scenes".into()),

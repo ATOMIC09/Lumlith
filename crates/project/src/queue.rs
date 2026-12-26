@@ -20,8 +20,8 @@ pub trait QueueHost: Send + Sync + 'static {
     /// Opens the world a scene names; the queue lets go of it once the scene is loaded.
     fn open_world(&self, world: &str) -> Result<Arc<OpenWorld>, Error>;
 
-    /// The resource packs and their biome tints.
-    fn packs(&self) -> Result<(Arc<Packs>, Arc<Tints>), Error>;
+    /// The game files that draw `world` and their biome tints.
+    fn packs(&self, world: &OpenWorld) -> Result<(Arc<Packs>, Arc<Tints>), Error>;
 
     /// The rows changed.
     fn changed(&self);

@@ -66,6 +66,8 @@ fn listing_and_checking_give_dates_and_pictures_and_change_nothing() {
     let before = contents(&tmp.0);
     let folders = Folders {
         worlds_dir: Some(tmp.0.clone()),
+        // It has no saves, so the machine's own Java worlds are not listed.
+        java_dir: Some(tmp.0.clone()),
         ..Folders::default()
     };
     let worlds = folders.worlds_newest_first().unwrap();

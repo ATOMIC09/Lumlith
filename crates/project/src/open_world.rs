@@ -66,6 +66,19 @@ impl OpenWorld {
         }
     }
 
+    /// The name the world gives itself; `None` if it gives none.
+    pub fn name(&self) -> Option<String> {
+        let name = match &self.kind {
+            Kind::Synthetic(_) => None,
+            Kind::Bedrock(..) => {
+                let (dir, _) = self.origin.as_ref()?;
+                std::fs::read_to_string(dir.join("levelname.txt")).ok()
+            }
+            Kind::Java(w) => w.name().map(str::to_string),
+        }?;
+        Some(name.trim().to_string()).filter(|n| !n.is_empty())
+    }
+
     /// The edition of the world; `None` for the synthetic world.
     pub fn edition(&self) -> Option<Edition> {
         match &self.kind {
@@ -122,6 +135,11 @@ impl OpenWorld {
 /// True when `dir` looks like a Bedrock world folder.
 pub(crate) fn is_world_dir(dir: &Path) -> bool {
     dir.join("level.dat").is_file() && dir.join("db").is_dir()
+}
+
+/// True when `dir` looks like a world folder of either edition; nothing is opened.
+pub fn is_world(dir: &Path) -> bool {
+    edition_of(dir).is_some()
 }
 
 /// The edition of the world in `dir`, `None` when it holds none.
