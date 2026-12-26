@@ -6,7 +6,6 @@ use std::path::{Component, Path, PathBuf};
 use eframe::egui::Color32;
 use project::SceneFile;
 
-use crate::box_settings::as_drawn;
 use crate::theme;
 
 /// What became of the last save.
@@ -52,8 +51,7 @@ pub fn note(file: Result<&Path, &str>) -> (String, Color32) {
 
 /// Saves `scene` at the path chosen.
 pub fn save(chosen: &Path, scene: SceneFile) -> Saved {
-    // `Saved` keeps the scene as the window holds it, which is what it is compared with.
-    let file = as_drawn(scene.clone())
+    let file = scene
         .to_text()
         .map_err(|e| e.to_string())
         .and_then(|text| write_chosen(chosen, "json", text.as_bytes()).map_err(|e| e.to_string()));

@@ -166,7 +166,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | X, Y and Z of the camera, in whole blocks, at the left of the status bar | Says where one stands, as the map does under the pointer |
 | Heading "Scene" | Says what the scene's file keeps: all that stands below it down to the line, and the box |
 | Time of day strip and clock, in the overworld | Sets the sun; the colours show where night starts. The scene keeps the time in the other dimensions, which have no sun |
-| "Clouds", in the overworld, with one value for a camera at 192 or below (on in a new scene) and one above (off); it shows that of the camera's height | Whether the sky has clouds; from above they lie before the land, so there they are asked for separately |
+| "Clouds", in the overworld; one value for every height, on in a new scene, never changes by itself | Whether the sky has clouds |
 | "Purple glow", in the End, in the place of "Clouds"; on in a new scene | Whether the End's sky glows |
 | "Brightness" | Makes a dark place readable, or a bright one softer |
 | "Field of view", 30 to 110 degrees | How much of the scene the picture takes in; a wide angle for rooms, a narrow one for far buildings |

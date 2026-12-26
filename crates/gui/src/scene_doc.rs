@@ -139,8 +139,7 @@ fn differs(a: &SceneFile, b: &SceneFile) -> bool {
         let mut scene = scene.clone();
         // The window has one world, however the file that was opened names it.
         scene.world.clear();
-        // From above the clouds, where the file says both values of "Clouds".
-        scene.camera.eye = [0.0, project::CLOUD_BASE + 1.0, 0.0];
+        scene.camera.eye = [0.0; 3];
         (scene.camera.yaw, scene.camera.pitch) = (0.0, 0.0);
         scene
     };
@@ -197,7 +196,6 @@ mod tests {
         vec![
             ("time", under(|s| s.time = Some(100.0))),
             ("clouds", under(|s| s.no_clouds = true)),
-            ("clouds from above", under(|s| s.clouds_above = true)),
             ("brightness", under(|s| s.exposure = 0.5)),
             ("field of view", under(|s| s.fov = Some(70.0))),
             ("fog", under(|s| s.fog = Some(500.0))),
@@ -252,20 +250,34 @@ mod tests {
 
     #[test]
     fn flying_across_the_clouds_is_not_a_change() {
-        let settings = BoxSettings {
-            no_clouds: true,
-            clouds_above: true,
-            ..BoxSettings::default()
-        };
-        let mut low = window(&settings);
-        low.camera.eye[1] = 100.0;
-        let mut high = low.clone();
-        high.camera.eye[1] = 300.0;
-        for (kept, now) in [(&low, &high), (&high, &low)] {
-            let mut doc = SceneDoc::default();
-            doc.opened(PathBuf::from("a.json"), kept.clone());
-            assert!(!doc.unsaved(now));
+        for no_clouds in [false, true] {
+            let settings = BoxSettings {
+                no_clouds,
+                ..BoxSettings::default()
+            };
+            let mut low = window(&settings);
+            low.camera.eye[1] = 100.0;
+            let mut high = low.clone();
+            high.camera.eye[1] = 300.0;
+            for (kept, now) in [(&low, &high), (&high, &low)] {
+                let mut doc = SceneDoc::default();
+                doc.opened(PathBuf::from("a.json"), kept.clone());
+                assert!(!doc.unsaved(now));
+            }
         }
+    }
+
+    #[test]
+    fn an_older_file_from_above_opens_without_the_dot() {
+        let mut old = start();
+        old.camera.eye[1] = 300.0;
+        old.render.clouds_above = false;
+        // As the window takes it over: the switch off, as the file looks.
+        let shown = window(&BoxSettings::of_scene(&old));
+        assert!(!shown.render.clouds);
+        let mut doc = SceneDoc::default();
+        doc.opened(PathBuf::from("a.json"), shown.clone());
+        assert!(!doc.unsaved(&shown));
     }
 
     #[test]

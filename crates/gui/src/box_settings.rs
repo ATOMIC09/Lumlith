@@ -1,6 +1,6 @@
 //! What belongs to a render box besides its area.
 
-use project::{Axis, CLOUD_BASE, Lens, SceneBox, SceneCamera, SceneFile, Sun, usual_fog};
+use project::{Axis, Lens, SceneBox, SceneCamera, SceneFile, Sun, usual_fog};
 use world::Dimension;
 
 /// The settings of the box of one dimension.
@@ -21,22 +21,8 @@ pub struct BoxSettings {
     /// The distance of the full fog in blocks, 0 for no fog; `None` while it is the usual one
     /// of the dimension, so that a box in another dimension takes that one's.
     pub fog: Option<f32>,
-    /// The user has turned "Clouds" off below them, or in the End "Purple glow".
+    /// The user has turned "Clouds" off, at every height, or in the End "Purple glow".
     pub no_clouds: bool,
-    /// The user has turned "Clouds" on with the camera above them.
-    pub clouds_above: bool,
-}
-
-/// Whether a camera of a box in `dim` is where "Clouds" has its value for above them.
-fn over_clouds(dim: Dimension, camera: &SceneCamera) -> bool {
-    dim == Dimension::Overworld && camera.eye[1] > CLOUD_BASE
-}
-
-/// `scene` as it is drawn and written to its file. The window holds the two values of "Clouds"
-/// apart, but a scene has clouds above them only with those below on too.
-pub fn as_drawn(mut scene: SceneFile) -> SceneFile {
-    scene.render.clouds |= scene.render.clouds_above && over_clouds(scene.dimension, &scene.camera);
-    scene
 }
 
 /// Whether the time of day changes anything in `dim`: only the overworld has a sun.
@@ -72,9 +58,8 @@ impl BoxSettings {
             exposure: scene.render.exposure,
             fov,
             fog: own_fog(scene.render.fog, scene.dimension),
-            no_clouds: !scene.render.clouds,
-            // Without `clouds` a file draws none from above either.
-            clouds_above: scene.render.clouds && scene.render.clouds_above,
+            // What the file draws: an older one may hold `clouds` and show none from above.
+            no_clouds: !scene.clouds_shown(),
         }
     }
 
@@ -96,32 +81,13 @@ impl BoxSettings {
         self.fog = own_fog(blocks, dim);
     }
 
-    /// Whether the switch for the sky is off, for a box in `dim` seen from `camera`.
-    pub fn sky_off(&self, dim: Dimension, camera: &SceneCamera) -> bool {
-        if over_clouds(dim, camera) {
-            !self.clouds_above
-        } else {
-            self.no_clouds
-        }
-    }
-
-    /// Turns that switch off or on; the value for the other side of the clouds stays.
-    pub fn set_sky_off(&mut self, dim: Dimension, camera: &SceneCamera, off: bool) {
-        if over_clouds(dim, camera) {
-            self.clouds_above = !off;
-        } else {
-            self.no_clouds = off;
-        }
-    }
-
     /// Sets the field of view; `camera`, the one on screen, keeps its eye and direction.
     pub fn set_fov(&mut self, fov: f64, camera: SceneCamera) {
         self.fov = Some(fov);
         self.camera = Some(camera);
     }
 
-    /// The scene of the box `bounds` with these settings, of the world named `world`. It holds
-    /// the two values of "Clouds" as they are; see [`as_drawn`].
+    /// The scene of the box `bounds` with these settings, of the world named `world`.
     pub fn scene(&self, world: &str, dimension: Dimension, bounds: SceneBox) -> SceneFile {
         let mut scene = SceneFile::for_box(world.to_string(), dimension, bounds);
         if let Some(ticks) = self.time {
@@ -151,13 +117,16 @@ impl BoxSettings {
         scene.render.exposure = self.exposure;
         scene.render.fog = self.fog.unwrap_or(usual_fog(dimension));
         scene.render.clouds = !self.no_clouds;
-        scene.render.clouds_above = self.clouds_above && dimension == Dimension::Overworld;
+        // Asked for above them too, so that the height changes nothing.
+        scene.render.clouds_above = !self.no_clouds && dimension == Dimension::Overworld;
         scene
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use project::CLOUD_BASE;
+
     use super::*;
 
     #[test]
@@ -299,57 +268,69 @@ mod tests {
         assert!(off.for_new_box(Overworld, Nether).no_clouds);
     }
 
-    #[test]
-    fn clouds_have_a_value_below_and_one_above() {
-        let dim = Dimension::Overworld;
+    /// A box and two cameras of it, one under the clouds and one above them.
+    fn below_and_above() -> (SceneBox, [SceneCamera; 2]) {
         let bounds = SceneBox {
             min: [0, 0, 0],
             max: [16, 16, 16],
         };
-        let mut low = SceneFile::for_box("w".to_string(), dim, bounds).camera;
-        low.eye[1] = CLOUD_BASE;
-        let mut high = low;
-        high.eye[1] = CLOUD_BASE + 1.0;
-        let mut s = BoxSettings::default();
-        assert!(!s.sky_off(dim, &low) && s.sky_off(dim, &high));
-        s.set_sky_off(dim, &low, true);
-        s.set_sky_off(dim, &high, false);
-        // Each stays as it was set.
-        assert!(s.sky_off(dim, &low) && !s.sky_off(dim, &high));
-        let kept = s.for_new_box(dim, dim);
-        assert_eq!((kept.no_clouds, kept.clouds_above), (true, true));
-        // What is drawn is what the switch shows, at both heights.
-        for (camera, shown) in [(low, false), (high, true)] {
-            s.camera = Some(camera);
-            let drawn = as_drawn(s.scene("w", dim, bounds));
-            assert_eq!(drawn.clouds_shown(), shown);
+        let scene = SceneFile::for_box("w".to_string(), Dimension::Overworld, bounds);
+        let at = |height| {
+            let mut camera = scene.camera;
+            camera.eye[1] = height;
+            camera
+        };
+        (bounds, [at(CLOUD_BASE), at(CLOUD_BASE + 1.0)])
+    }
+
+    #[test]
+    fn clouds_are_one_value_for_every_height() {
+        let dim = Dimension::Overworld;
+        let (bounds, cameras) = below_and_above();
+        // A new scene has them on, and each value stays on both sides.
+        for no_clouds in [false, true] {
+            let mut s = BoxSettings {
+                no_clouds,
+                ..BoxSettings::default()
+            };
+            for camera in cameras {
+                s.camera = Some(camera);
+                let drawn = s.scene("w", dim, bounds);
+                assert_eq!(drawn.clouds_shown(), !no_clouds);
+                assert_eq!(BoxSettings::of_scene(&drawn).no_clouds, no_clouds);
+            }
+            assert_eq!(s.for_new_box(dim, dim).no_clouds, no_clouds);
         }
-        // From above the file holds that they are on there, and gives it back.
-        let text = as_drawn(s.scene("w", dim, bounds)).to_text().unwrap();
-        let read = BoxSettings::of_scene(&SceneFile::from_text(&text).unwrap());
-        assert!(read.clouds_above);
-        // From below it does not.
-        s.camera = Some(low);
-        let text = as_drawn(s.scene("w", dim, bounds)).to_text().unwrap();
-        let read = BoxSettings::of_scene(&SceneFile::from_text(&text).unwrap());
-        assert_eq!((read.no_clouds, read.clouds_above), (true, false));
-        // The End's switch is one at every height.
-        s.set_sky_off(Dimension::End, &high, false);
-        assert!(!s.no_clouds);
     }
 
     #[test]
     fn clouds_go_into_the_scene_and_its_file() {
-        let bounds = SceneBox {
-            min: [0, 0, 0],
-            max: [16, 16, 16],
-        };
-        let mut settings = BoxSettings::default();
-        let scene = |s: &BoxSettings| s.scene("w", Dimension::Overworld, bounds);
-        assert!(scene(&settings).render.clouds);
-        settings.no_clouds = true;
-        let saved = scene(&settings).to_text().unwrap();
-        assert!(!SceneFile::from_text(&saved).unwrap().render.clouds);
+        let dim = Dimension::Overworld;
+        let (bounds, [low, high]) = below_and_above();
+        for (camera, above) in [(low, false), (high, true)] {
+            for on in [false, true] {
+                let settings = BoxSettings {
+                    camera: Some(camera),
+                    no_clouds: !on,
+                    ..BoxSettings::default()
+                };
+                let text = settings.scene("w", dim, bounds).to_text().unwrap();
+                assert!(text.contains(&format!("\"clouds\": {on}")), "{text}");
+                assert_eq!(text.contains("\"clouds_above\": true"), on && above);
+                assert_eq!(text.contains("clouds_above"), on && above);
+                let read = SceneFile::from_text(&text).unwrap();
+                assert_eq!(BoxSettings::of_scene(&read).no_clouds, !on);
+            }
+        }
+    }
+
+    #[test]
+    fn an_older_file_from_above_opens_with_the_clouds_off() {
+        let (bounds, [_, high]) = below_and_above();
+        let mut old = SceneFile::for_box("w".to_string(), Dimension::Overworld, bounds);
+        old.camera = high;
+        assert!(old.render.clouds && !old.render.clouds_above);
+        assert!(BoxSettings::of_scene(&old).no_clouds);
     }
 
     #[test]
