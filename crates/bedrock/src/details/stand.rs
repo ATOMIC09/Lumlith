@@ -8,7 +8,7 @@ use serde_json::Value;
 use world::{BlockState, PropValue};
 
 use super::geometry::{Affine, Bone, Geometry, Library, cube_faces};
-use super::{Detail, Details, Sources, held, items};
+use super::{Detail, Details, Sources, held, items, shine};
 use crate::entities::{ArmorStand, Item};
 use crate::models::heads;
 use crate::packs::{RgbaImage, parse_game_json};
@@ -444,7 +444,8 @@ impl<'a, 's> Stands<'a, 's> {
         let has = |key: &str| (sources.has_image)(key);
         let name = item.name.strip_prefix("minecraft:").unwrap_or(&item.name);
         if name == "trident"
-            && let Some(parts) = held::trident_in_hand(right, &mut self.held, sources)
+            && let Some(parts) =
+                held::trident_in_hand(item, right, &mut self.held, sources, details)
         {
             return Some(parts);
         }
@@ -467,8 +468,9 @@ impl<'a, 's> Stands<'a, 's> {
                 return Some(parts);
             }
             items::ItemPicture::Flat(face) => {
-                let image = self.held.get(&face.image, sources)?;
-                items::slab(&face, image, size, Material::plain(Opacity::Cutout))
+                let (face, image) =
+                    items::flat_picture(item, *face, &mut self.held, sources, details)?;
+                items::slab(&face, &image, size, Material::plain(Opacity::Cutout))
             }
             items::ItemPicture::Shield => {
                 return held::shield_in_hand(item, right, &mut self.held, sources, details);
@@ -555,6 +557,17 @@ impl<'a, 's> Stands<'a, 's> {
                     }
                     None => count(details, format!("trim on a stand: {pattern} {material}")),
                 }
+            }
+            let shining = shine::shone(
+                item,
+                shine::Of::Armor,
+                &image,
+                &mut self.held,
+                self.sources,
+                details,
+            );
+            if let Some((shone, made)) = shining {
+                (key, image) = (shone, made);
             }
             for bone in &geometry.bones {
                 let at = worn(stand, pose, &geometry, bone);

@@ -12,6 +12,7 @@ use crate::build::own_model;
 use crate::hung::{number, value};
 use crate::items::{self, At, LEATHER, block_of, look};
 use crate::quad::{Affine, Quad, of_part, quad};
+use crate::shine;
 use crate::special;
 use crate::things::Item;
 
@@ -206,7 +207,10 @@ fn armor(files: &GameFiles, item: &Item, end: &str, small: bool, pose: &Pose) ->
         _ => (tables::BOOTS, false),
     };
     let dye = item.colour.unwrap_or(LEATHER);
-    let picture = armor_picture(files, item.id.strip_suffix(end)?, legs, dye)?;
+    let mut picture = armor_picture(files, item.id.strip_suffix(end)?, legs, dye)?;
+    if item.enchanted {
+        picture = shine::key(files, shine::Of::Armor, &picture);
+    }
     Some(
         cubes
             .iter()

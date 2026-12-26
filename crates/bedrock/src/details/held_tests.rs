@@ -95,7 +95,11 @@ fn a_shield_and_a_trident_lie_in_their_hands() {
         near(bounds(&parts.unwrap()), [x, [10.0, 22.0], [-11.0, 11.0]]);
     }
     for (right, x) in [(true, -6.07), (false, 6.07)] {
-        let parts = trident_in_hand(right, &mut images, &sources).unwrap();
+        let trident = Item {
+            name: "minecraft:trident".to_string(),
+            ..shield_item(None)
+        };
+        let parts = trident_in_hand(&trident, right, &mut images, &sources, &mut details).unwrap();
         let [across, _, along] = bounds(&parts);
         assert!(((across[0] + across[1]) / 2.0 - x).abs() < 1e-2);
         assert_eq!(along, [-15.0, 16.0]);

@@ -4,6 +4,7 @@
 //! The readers that fill these types live in the edition crates.
 
 pub mod atlas;
+pub mod glint;
 pub mod image;
 pub mod liquid;
 mod model;

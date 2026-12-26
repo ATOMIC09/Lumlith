@@ -7,7 +7,7 @@ use blocks::{Face, Family, Material, Model, ModelFace, Opacity, Part, Shape, til
 use world::BlockState;
 
 use super::geometry::Geometry;
-use super::{Detail, Details, GLOW_LEVEL, Sources, held, short_name};
+use super::{Detail, Details, GLOW_LEVEL, Sources, held, shine, short_name};
 use crate::entities::Item;
 use crate::models::{cardinal_front, face_offset, frame_front};
 use crate::packs::RgbaImage;
@@ -346,6 +346,26 @@ impl Images {
     }
 }
 
+/// The face and the picture of a flat item, with its shine when it is an item's own picture and
+/// not a block's.
+pub(super) fn flat_picture(
+    item: &Item,
+    mut face: ModelFace,
+    images: &mut Images,
+    sources: &Sources<'_>,
+    details: &mut Details,
+) -> Option<(ModelFace, RgbaImage)> {
+    let image = images.get(&face.image, sources)?.clone();
+    if face.image.starts_with("textures/items/")
+        && let Some((key, made)) =
+            shine::shone(item, shine::Of::Item(16), &image, images, sources, details)
+    {
+        face.image = key;
+        return Some((face, made));
+    }
+    Some((face, image))
+}
+
 /// The parts of an item, half their depth and, for a map, its id.
 type Local = (Vec<Part>, f32, Option<Option<i64>>);
 
@@ -365,8 +385,8 @@ fn local(
     }
     match item_picture(item, &has, sources.block_model)? {
         ItemPicture::Flat(face) => {
-            let image = images.get(&face.image, sources)?;
-            Some((slab(&face, image, flat, material), flat / 32.0, None))
+            let (face, image) = flat_picture(item, *face, images, sources, details)?;
+            Some((slab(&face, &image, flat, material), flat / 32.0, None))
         }
         ItemPicture::Solid(mut parts) => {
             for part in &mut parts {

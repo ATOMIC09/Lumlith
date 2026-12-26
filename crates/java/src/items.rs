@@ -16,6 +16,7 @@ use crate::carried::short;
 use crate::faces::{box_corners, place};
 use crate::models::{BlockModel, resolve};
 use crate::quad::{Affine, Quad, of_part, quad, rect};
+use crate::shine;
 use crate::special::{banner, held};
 use crate::things::Item;
 use crate::{GameFiles, special, tint_kinds};
@@ -429,6 +430,19 @@ pub(crate) fn look(files: &GameFiles, item: &Item, at: At) -> Option<Look> {
         };
         if quads.is_empty() {
             continue;
+        }
+        let mut quads = quads;
+        // Flat items and the shapes held shine; blocks and heads do not.
+        let sheet = !named.special && chain.model.elements.is_empty() && chain.flat;
+        if item.enchanted && (own || sheet) {
+            let units = match (own, id) {
+                (false, _) => 16,
+                (true, "trident") => 32,
+                (true, _) => 64,
+            };
+            for q in &mut quads {
+                q.face.image = shine::key(files, shine::Of::Item(units), &q.face.image);
+            }
         }
         match &mut look {
             Some(look) => look.quads.extend(quads),

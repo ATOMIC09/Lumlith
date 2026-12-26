@@ -40,6 +40,7 @@ mod reach;
 pub mod region;
 mod renamed;
 mod save;
+mod shine;
 mod shown;
 pub mod sky;
 pub mod special;

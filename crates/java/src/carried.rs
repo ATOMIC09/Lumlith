@@ -39,6 +39,16 @@ const OLD_PATTERNS: &str = "b:base bl:square_bottom_left br:square_bottom_right 
 /// The most patterns of one banner that are kept.
 const MAX_PATTERNS: usize = 64;
 
+/// The items that shine without an enchantment.
+const SHINING: [&str; 6] = [
+    "enchanted_book",
+    "enchanted_golden_apple",
+    "nether_star",
+    "experience_bottle",
+    "written_book",
+    "end_crystal",
+];
+
 /// The name without the namespace of the game.
 pub(crate) fn short(name: &str) -> &str {
     name.strip_prefix("minecraft:").unwrap_or(name)
@@ -71,7 +81,37 @@ pub(crate) fn item(tag: &Tag, version: i32) -> Option<Item> {
         colour,
         base,
         patterns,
+        enchanted: shines(tag, id),
     })
+}
+
+/// Whether an item compound shines: by what says so outright, else by what it is, else by its
+/// enchantments.
+fn shines(tag: &Tag, id: &str) -> bool {
+    let component = |name| tag.get("components").and_then(|c| c.get(name));
+    let outright = component("minecraft:enchantment_glint_override").and_then(Tag::as_int);
+    if let Some(shines) = outright {
+        return shines != 0;
+    }
+    // A map of names to levels, under `levels` in some versions; a list before 1.20.5.
+    let some = |list: &Tag| {
+        let list = list.get("levels").unwrap_or(list);
+        list.as_list().is_some_and(|l| !l.is_empty())
+            || list
+                .as_compound()
+                .is_some_and(|c| c.iter().any(|(name, _)| name != "show_in_tooltip"))
+    };
+    let old = |name| tag.get("tag").and_then(|t| t.get(name));
+    SHINING.contains(&id)
+        || [
+            component("minecraft:enchantments"),
+            component("minecraft:stored_enchantments"),
+            old("Enchantments"),
+            old("StoredEnchantments"),
+        ]
+        .into_iter()
+        .flatten()
+        .any(some)
 }
 
 /// The base colour and patterns of a shield item.
@@ -261,5 +301,61 @@ impl Kind {
             Kind::Pot => pot(tag, version),
             Kind::Shelf => shelf(tag, version),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn compound(fields: &[(&str, Tag)]) -> Tag {
+        Tag::Compound(
+            fields
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        )
+    }
+
+    fn read(id: &str, key: &str, value: Tag) -> bool {
+        let id = Tag::String(format!("minecraft:{id}"));
+        item(&compound(&[("id", id), (key, value)]), 4000)
+            .unwrap()
+            .enchanted
+    }
+
+    #[test]
+    fn every_stored_form_of_the_shine() {
+        let levels = compound(&[("minecraft:sharpness", Tag::Int(5))]);
+        let list = Tag::List(vec![compound(&[])]);
+        let components = |name: &str, value: Tag| compound(&[(name, value)]);
+        for stored in [
+            levels.clone(),
+            compound(&[
+                ("levels", levels.clone()),
+                ("show_in_tooltip", Tag::Byte(0)),
+            ]),
+        ] {
+            for name in ["minecraft:enchantments", "minecraft:stored_enchantments"] {
+                let value = components(name, stored.clone());
+                assert!(read("stick", "components", value));
+            }
+        }
+        for name in ["Enchantments", "StoredEnchantments"] {
+            assert!(read("stick", "tag", components(name, list.clone())));
+            assert!(!read("stick", "tag", components(name, Tag::List(vec![]))));
+        }
+        for empty in [
+            compound(&[]),
+            compound(&[("levels", compound(&[])), ("show_in_tooltip", Tag::Byte(0))]),
+        ] {
+            let value = components("minecraft:enchantments", empty);
+            assert!(!read("stick", "components", value));
+        }
+        assert!(!read("stick", "count", Tag::Int(1)));
+        assert!(read("nether_star", "count", Tag::Int(1)));
+        let outright = |v| components("minecraft:enchantment_glint_override", Tag::Byte(v));
+        assert!(read("stick", "components", outright(1)));
+        assert!(!read("nether_star", "components", outright(0)));
     }
 }

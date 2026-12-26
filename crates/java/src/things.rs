@@ -61,6 +61,8 @@ pub struct Item {
     pub base: Option<String>,
     /// A shield's pairs of pattern (without `minecraft:`) and dye, bottom first.
     pub patterns: Vec<(String, String)>,
+    /// Whether it shines as an enchanted item does.
+    pub enchanted: bool,
 }
 
 /// What a block itself carries.
@@ -182,6 +184,9 @@ fn item_value(item: &Item) -> Value {
     if !item.patterns.is_empty() {
         value["patterns"] = json!(item.patterns);
     }
+    if item.enchanted {
+        value["enchanted"] = json!(true);
+    }
     value
 }
 
@@ -197,6 +202,10 @@ fn item_of(value: &Value) -> Option<Item> {
         patterns: match value.get("patterns") {
             Some(patterns) => pairs_of(patterns)?,
             None => Vec::new(),
+        },
+        enchanted: match value.get("enchanted") {
+            Some(enchanted) => enchanted.as_bool()?,
+            None => false,
         },
     })
 }
@@ -335,8 +344,14 @@ mod tests {
         ] {
             assert_eq!(Data::from_text(&data.to_text()), Some(data));
         }
-        assert_eq!(Item::from_text(&item.to_text()), Some(item));
+        assert_eq!(Item::from_text(&item.to_text()), Some(item.clone()));
         assert_eq!(Item::from_text(&shield.to_text()), Some(shield));
+        let shining = Item {
+            enchanted: true,
+            ..item.clone()
+        };
+        assert_eq!(Item::from_text(&shining.to_text()), Some(shining));
+        assert!(!item.to_text().contains("enchanted"));
         // A text without a shield's parts is as it was before there were any.
         let plain = r#"{"colour":null,"id":"apple","map":null}"#;
         let read = Item::from_text(plain).unwrap();

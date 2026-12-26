@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::font::Font;
 use crate::model_cache::Parsed;
 use crate::renamed::{as_today, older_name};
+use crate::shine;
 use crate::special::{banner, old_pictures};
 use crate::text;
 use crate::versions::Version;
@@ -161,6 +162,9 @@ impl GameFiles {
         if let Some(name) = key.strip_prefix(old_pictures::CHEST) {
             return old_pictures::chest(self, name);
         }
+        if let Some(spec) = key.strip_prefix(shine::PREFIX) {
+            return shine::picture(self, spec);
+        }
         if let Some(spec) = key.strip_prefix(items::PREFIX) {
             return items::picture(self, spec);
         }
@@ -190,6 +194,9 @@ impl GameFiles {
         }
         if let Some(name) = key.strip_prefix(old_pictures::CHEST) {
             return old_pictures::has_chest(self, name);
+        }
+        if let Some(spec) = key.strip_prefix(shine::PREFIX) {
+            return self.has_texture(shine::inner(spec));
         }
         if let Some(spec) = key.strip_prefix(items::PREFIX) {
             return items::has_parts(self, spec);

@@ -10,6 +10,7 @@ mod heads;
 mod held;
 mod items;
 mod pot;
+mod shine;
 mod stand;
 
 pub use items::{ItemPicture, item_picture};
@@ -105,7 +106,12 @@ impl Details {
 }
 
 fn short_name(state: &BlockState) -> &str {
-    state.name.strip_prefix("minecraft:").unwrap_or(&state.name)
+    short_name_of(&state.name)
+}
+
+/// The name without the namespace of the game.
+fn short_name_of(name: &str) -> &str {
+    name.strip_prefix("minecraft:").unwrap_or(name)
 }
 
 /// The bed of `colour` in place of the red one of `model`; `None` for a red bed.

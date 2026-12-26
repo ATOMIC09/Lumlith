@@ -6,7 +6,7 @@ use blocks::{Material, ModelFace, Opacity, Part, Shape};
 use super::banner::{dye, lay, pattern_name};
 use super::geometry::{Affine, Geometry, Library, cube_faces};
 use super::items::{self, Images};
-use super::{Details, Sources};
+use super::{Details, Sources, shine};
 use crate::entities::Item;
 use crate::packs::{RgbaImage, parse_game_json};
 
@@ -67,7 +67,9 @@ fn shield_picture(
 ) -> Option<(String, RgbaImage)> {
     let mut image = images.get(SHIELD, sources)?.clone();
     let Some((base, patterns)) = &item.cloth else {
-        return Some((SHIELD.to_string(), image));
+        let of = shine::Of::Item(64);
+        let shining = shine::shone(item, of, &image, images, sources, details);
+        return Some(shining.unwrap_or_else(|| (SHIELD.to_string(), image)));
     };
     let region = (image.width, image.height);
     let layers = std::iter::once((Some("base"), *base))
@@ -78,7 +80,8 @@ fn shield_picture(
             lay(&mut image, mask, dye(colour), region);
         }
     }
-    Some((details.image_key(image.clone()), image))
+    let shining = shine::shone(item, shine::Of::Item(64), &image, images, sources, details);
+    Some(shining.unwrap_or_else(|| (details.image_key(image.clone()), image)))
 }
 
 /// The shield's shape with its points moved by `to`; `None` without its shape or picture.
@@ -133,12 +136,17 @@ pub(super) fn shield_upright(
 
 /// The trident held in the right or left hand, pointing forward.
 pub(super) fn trident_in_hand(
+    item: &Item,
     right: bool,
     images: &mut Images,
     sources: &Sources<'_>,
+    details: &mut Details,
 ) -> Option<Vec<Part>> {
     let shape = shape(TRIDENT_SHAPE, images, sources)?;
-    let image = images.get(TRIDENT, sources)?;
+    let image = images.get(TRIDENT, sources)?.clone();
+    let of = shine::Of::Item(32);
+    let (key, image) = shine::shone(item, of, &image, images, sources, details)
+        .unwrap_or_else(|| (TRIDENT.to_string(), image));
     // The pole's line, and the turn that sets the spikes' plane: 120 degrees to either side.
     let ([cx, cy], side) = if right {
         ([-6.07, 12.93], 1.0)
@@ -147,7 +155,7 @@ pub(super) fn trident_in_hand(
     };
     let h = side * 0.866_025_4;
     let material = Material::plain(Opacity::Cutout);
-    Some(quads(&shape, (TRIDENT, image), material, |[x, y, z]| {
+    Some(quads(&shape, (&key, &image), material, |[x, y, z]| {
         [cx - 0.5 * x + h * z, cy - h * x - 0.5 * z, 13.0 - y]
     }))
 }

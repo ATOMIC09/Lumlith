@@ -116,9 +116,15 @@ impl Out {
         }
     }
 
+    /// Whether a slot holds an item: 2 for one with an enchantment, so that the texts of the
+    /// others stay as they were.
+    fn slot(&mut self, item: Option<&Item>) {
+        self.num(item.map_or(0, |i| 1 + u8::from(i.enchanted)));
+    }
+
     /// An item slot with the image name of its map's picture, if it shows one.
     fn item(&mut self, item: Option<&Item>, map: Option<&str>) {
-        self.num(item.is_some());
+        self.slot(item);
         let Some(item) = item else { return };
         self.text(&item.name);
         self.num(map.is_some());
@@ -159,6 +165,17 @@ impl<'a> In<'a> {
         match self.num::<u8>()? {
             0 => Some(false),
             1 => Some(true),
+            _ => None,
+        }
+    }
+
+    /// What [`Out::slot`] wrote: whether the slot holds an item, and if so whether it has an
+    /// enchantment.
+    fn slot(&mut self) -> Option<Option<bool>> {
+        match self.num::<u8>()? {
+            0 => Some(None),
+            1 => Some(Some(false)),
+            2 => Some(Some(true)),
             _ => None,
         }
     }
@@ -204,9 +221,9 @@ impl<'a> In<'a> {
     /// An item slot; the outer `None` is unreadable, the inner one empty. The image name of a
     /// map's picture is added to `maps`, and the map gets its place there as its id.
     fn item(&mut self, maps: &mut Vec<String>) -> Option<Option<Item>> {
-        if !self.flag()? {
+        let Some(enchanted) = self.slot()? else {
             return Some(None);
-        }
+        };
         let name = self.text()?.to_string();
         let map_id = if self.flag()? {
             maps.push(self.text()?.to_string());
@@ -232,7 +249,7 @@ impl<'a> In<'a> {
             map_id,
             custom_colour: None,
             trim: None,
-            enchanted: false,
+            enchanted,
             cloth,
         }))
     }
@@ -496,7 +513,7 @@ pub(crate) fn stand_data(stand: &ArmorStand, map: &dyn Fn(i64) -> Option<String>
     out.num(stand.yaw.to_bits());
     out.num(stand.pose);
     for slot in &stand.armor {
-        out.num(slot.is_some());
+        out.slot(slot.as_ref());
         let Some(item) = slot else { continue };
         out.text(&item.name);
         out.num(item.custom_colour.is_some());
@@ -528,9 +545,9 @@ fn read_stand(value: &str) -> Option<(ArmorStand, [f32; 3], Vec<String>)> {
     let pose = data.num()?;
     let mut armor = [None, None, None, None];
     for slot in &mut armor {
-        if !data.flag()? {
+        let Some(enchanted) = data.slot()? else {
             continue;
-        }
+        };
         let name = data.text()?.to_string();
         let custom_colour = if data.flag()? {
             Some(data.num()?)
@@ -551,7 +568,7 @@ fn read_stand(value: &str) -> Option<(ArmorStand, [f32; 3], Vec<String>)> {
             map_id: None,
             custom_colour,
             trim,
-            enchanted: false,
+            enchanted,
             cloth: None,
         });
     }
@@ -861,6 +878,30 @@ mod tests {
             // A block of another kind takes nothing.
             assert_eq!(written(&kind, &state("stone")), None);
         }
+    }
+
+    #[test]
+    fn an_enchantment_is_kept_and_changes_no_other_text() {
+        let frame = |enchanted| BlockEntityKind::Frame {
+            glow: false,
+            item: Some(Item {
+                enchanted,
+                ..item("iron_sword", None, None)
+            }),
+            rotation: 0.0,
+        };
+        let plain = written(&frame(false), &state("frame")).unwrap();
+        let shining = written(&frame(true), &state("frame")).unwrap();
+        assert_eq!(read(&shining), Some((frame(true), vec![])));
+        assert_eq!(read(&plain), Some((frame(false), vec![])));
+        assert!(
+            plain.ends_with("1;20:minecraft:iron_sword0;0;0;"),
+            "{plain}"
+        );
+        assert!(
+            shining.ends_with("2;20:minecraft:iron_sword0;0;0;"),
+            "{shining}"
+        );
     }
 
     #[test]
