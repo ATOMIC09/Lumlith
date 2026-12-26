@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use bedrock::tints::BiomeTints;
 use map::{BiomeSource, TILE_PIXELS, TileKey};
 use world::{Dimension, RegionPos, WorldSource};
 
@@ -21,7 +20,7 @@ use crate::iso_loader::{LoadJob, Loader};
 use crate::iso_pick::IsoTops;
 use crate::iso_plane::{ISO_PITCH, IsoPlane};
 use crate::iso_scene::{IsoScene, Limits};
-use crate::{Error, OpenWorld, Packs, other};
+use crate::{Error, OpenWorld, Packs, Tints, other};
 
 /// The graphics memory used when nothing else is asked for.
 pub const ISO_BUDGET: u64 = 3 << 29;
@@ -229,7 +228,7 @@ pub struct IsoTiles {
 pub fn with_iso_tiles<R>(
     opened: &OpenWorld,
     packs: &Packs,
-    biome_tints: &BiomeTints,
+    biome_tints: &Tints,
     gpu: &gpu::Gpu,
     settings: &IsoSettings,
     work: impl FnOnce(&mut IsoTiles) -> R,
@@ -243,14 +242,15 @@ pub fn with_iso_tiles<R>(
 pub fn with_iso_tiles_unless<R>(
     opened: &OpenWorld,
     packs: &Packs,
-    biome_tints: &BiomeTints,
+    biome_tints: &Tints,
     gpu: &gpu::Gpu,
     settings: &IsoSettings,
     stop: &dyn Fn() -> bool,
     work: impl FnOnce(&mut IsoTiles) -> R,
 ) -> Result<Option<R>, Error> {
     let heights = iso::heights(settings.dim, settings.cut).map_err(Error::Other)?;
-    let source = &opened.view_source(packs.stack());
+    let view = opened.view_source(packs);
+    let source: &dyn WorldSource = &*view;
     let cache = match (&settings.cache_dir, source.stamp()) {
         (Some(dir), Some(stamp)) => Some(iso::IsoCache::new(dir, stamp, settings.cut, iso::MARGIN)),
         _ => None,
@@ -280,7 +280,7 @@ pub fn with_iso_tiles_unless<R>(
     let biomes = opened.biomes();
     let job = LoadJob {
         source,
-        stack: packs.stack(),
+        packs,
         biome_tints,
         biomes: biomes.as_ref().map(|b| b as &dyn BiomeSource),
         dim: settings.dim,

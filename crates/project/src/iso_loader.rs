@@ -14,16 +14,13 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::Scope;
 use std::time::Duration;
 
-use bedrock::packs::PackStack;
-use bedrock::scene_cells::{BedrockCells, BedrockRules};
-use bedrock::tints::BiomeTints;
 use blocks::Registry;
 use iso::{ALL_SIDES, DIRECTIONS, Direction, IsoCache, Region, ScanParams, Seen};
 use map::BiomeSource;
 use scene::CellModels;
 use world::{Dimension, RegionPos, WorldSource};
 
-use crate::{IsoLibrary, IsoPrepared};
+use crate::{IsoLibrary, IsoPrepared, Packs, Tints};
 
 /// The most regions read at once.
 const MAX_READERS: usize = 8;
@@ -34,8 +31,8 @@ const WAITING: usize = 4;
 #[derive(Clone, Copy)]
 pub(crate) struct LoadJob<'a> {
     pub source: &'a dyn WorldSource,
-    pub stack: &'a PackStack,
-    pub biome_tints: &'a BiomeTints,
+    pub packs: &'a Packs,
+    pub biome_tints: &'a Tints,
     pub biomes: Option<&'a dyn BiomeSource>,
     pub dim: Dimension,
     pub cut: Option<i32>,
@@ -168,7 +165,7 @@ fn load(
         return Ok(region);
     }
     let mut registry = Registry::new();
-    let mut cells = BedrockCells::new(job.stack, &mut registry);
+    let mut cells = job.packs.cells(&mut registry);
     let mut look = |layer0: &_, layer1: Option<&_>, ctx| {
         let model = cells.model(layer0, layer1, ctx).id;
         Seen {
@@ -188,7 +185,7 @@ fn load(
         .collect();
     let (region, _) = iso::scan_region_while(
         job.source,
-        &BedrockRules,
+        job.packs.rules(),
         &mut look,
         job.biomes,
         params,
@@ -272,7 +269,7 @@ fn packer(
     from: &Receiver<Result<Region, String>>,
     out: &SyncSender<Result<IsoPrepared, String>>,
 ) {
-    let mut library = match IsoLibrary::new(job.stack, job.biome_tints) {
+    let mut library = match IsoLibrary::new(job.packs, job.biome_tints) {
         Ok(library) => library,
         Err(e) => {
             let _ = out.send(Err(e));

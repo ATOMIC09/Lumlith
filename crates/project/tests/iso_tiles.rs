@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use bedrock::tints::BiomeTints;
 use map::{MapLevel, TILE_PIXELS, TileKey};
+use project::Tints;
 use project::{
     Folders, ISO_BUDGET, IsoSettings, IsoTile, IsoTiles, OpenWorld, Packs, with_iso_tiles,
 };
@@ -17,7 +17,7 @@ const STEP: Duration = Duration::from_millis(30);
 struct Setup {
     opened: OpenWorld,
     packs: Packs,
-    tints: BiomeTints,
+    tints: Tints,
 }
 
 impl Setup {

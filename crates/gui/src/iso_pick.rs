@@ -5,11 +5,12 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use eframe::egui;
-use project::{IsoBlocks, IsoHit, IsoPlane, IsoTops};
+use project::{IsoBlocks, IsoHit, IsoPlane, IsoTops, Packs};
 use world::Dimension;
 
 use crate::block_name::Ray;
 use crate::iso_worker::{IsoOf, REGION_FILES};
+use crate::map_worker::SharedPacks;
 use crate::opening::World;
 
 /// A question; only the newest of each kind is answered.
@@ -92,12 +93,12 @@ impl Held {
 }
 
 /// The words for what is seen at `uv`, through water, glass and ice too.
-fn name_at(blocks: &mut IsoBlocks, of: IsoOf, uv: [f64; 2]) -> Option<String> {
+fn name_at(blocks: &mut IsoBlocks, packs: &Packs, of: IsoOf, uv: [f64; 2]) -> Option<String> {
     let mut ray = Ray::default();
     blocks.along(IsoPlane::new(f64::from(of.yaw)), uv, |block, second| {
         ray.take(block, second)
     });
-    ray.text()
+    ray.text(packs)
 }
 
 #[derive(Default)]
@@ -119,8 +120,14 @@ pub struct Picker {
 }
 
 impl Picker {
-    /// Starts the thread for a world; `ctx` is woken for each answer.
-    pub fn start(world: Arc<World>, ctx: egui::Context, noted: Arc<IsoTops>) -> Picker {
+    /// Starts the thread for a world; `packs` name its blocks and `ctx` is woken for each
+    /// answer.
+    pub fn start(
+        world: Arc<World>,
+        packs: SharedPacks,
+        ctx: egui::Context,
+        noted: Arc<IsoTops>,
+    ) -> Picker {
         let shared = Arc::new(Shared::default());
         let held = Arc::clone(&shared);
         let (send, answers) = channel();
@@ -151,7 +158,11 @@ impl Picker {
                     Ask::Pointer(of, uv) => {
                         let seen = hit(of, uv);
                         let found = blocks.get(&world, dir.as_deref(), of.dim(), of.cut);
-                        let name = seen.and(found).and_then(|b| name_at(b, of, uv));
+                        // The packs are read by the time there is a picture to point at.
+                        let name = seen.and(found).and_then(|b| {
+                            let packs = &packs.wait().as_ref().ok()?.packs;
+                            name_at(b, packs, of, uv)
+                        });
                         Answer::Pointer(of, seen, name)
                     }
                     Ask::Middle(of, uv) => Answer::Middle(of, uv, hit(of, uv)),

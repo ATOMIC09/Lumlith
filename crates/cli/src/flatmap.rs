@@ -4,8 +4,7 @@ use std::fmt::Write;
 use std::path::Path;
 use std::time::Instant;
 
-use bedrock::tints::BiomeTints;
-use project::{Device, JobState, MapDrawing, MapJob, OpenWorld, Packs};
+use project::{Device, JobState, MapDrawing, MapJob, OpenWorld, Packs, Tints};
 use trace::Image;
 
 /// FNV-1a 64 over `bytes`, continuing from `h`.
@@ -117,7 +116,7 @@ pub(crate) fn check_options(job: &MapJob) -> Result<(), String> {
 pub fn run(
     opened: &OpenWorld,
     packs: &Packs,
-    biome_tints: &BiomeTints,
+    biome_tints: &Tints,
     job: &MapJob,
     compare: bool,
     out: &Path,

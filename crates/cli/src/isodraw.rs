@@ -4,11 +4,9 @@ use std::fmt::Write;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use bedrock::packs::PackStack;
-use bedrock::tints::BiomeTints;
 use iso::{Region, RegionBrick};
 use map::BiomeSource;
-use project::{IsoLibrary, IsoPlane, IsoPrepared, OpenWorld};
+use project::{IsoLibrary, IsoPlane, IsoPrepared, OpenWorld, Packs, Tints};
 use trace::{Camera, Image, PathSettings};
 use world::{Dimension, RegionPos};
 
@@ -141,16 +139,17 @@ fn milliseconds(mut seconds: Vec<f64>) -> String {
 /// Draws the picture of `request` and returns the report text.
 pub fn run(
     opened: &OpenWorld,
-    stack: &PackStack,
-    biome_tints: &BiomeTints,
+    packs: &Packs,
+    biome_tints: &Tints,
     request: &Request,
 ) -> Result<String, String> {
     let started = Instant::now();
     let (min_y, max_y) = iso::heights(request.dim, None)?;
     let biomes = opened.biomes();
+    let view = opened.view_source(packs);
     let job = Job {
-        source: &opened.view_source(stack),
-        stack,
+        source: &*view,
+        packs,
         biomes: biomes.as_ref().map(|b| b as &dyn BiomeSource),
         dim: request.dim,
         cut: None,
@@ -183,7 +182,7 @@ pub fn run(
     let regions: Vec<Region> = isoscan::gather(&job, cache.as_ref(), &at, |got| got.region)?;
     let loaded_seconds = started.elapsed().as_secs_f64();
 
-    let mut library = IsoLibrary::new(stack, biome_tints)?;
+    let mut library = IsoLibrary::new(packs, biome_tints)?;
     let mut prepare_times = Vec::new();
     let mut prepared: Vec<IsoPrepared> = Vec::new();
     for region in &regions {

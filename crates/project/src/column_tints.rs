@@ -3,14 +3,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bedrock::BedrockWorld;
-use bedrock::biome_names::biome_name;
-use bedrock::biomes::read_chunk_biomes;
-use bedrock::tints::BiomeTints;
 use blocks::surface::{ColumnTints, TINT_MARGIN, TintColours, blend_columns};
+use map::BiomeSource;
 use rayon::prelude::*;
 use scene::{BRICK, Brick, RenderBox, Scene, Unwatched, Watch};
 use world::{Chunk, ChunkPos, WorldError, WorldSource};
+
+use crate::Tints;
 
 /// Rows of columns blended between two cancel checks.
 const BLEND_ROWS: usize = 32;
@@ -20,14 +19,15 @@ const BLEND_ROWS: usize = 32;
 /// The biome of a column is the id at its highest non-air cell within the box's y range, also for
 /// the margin outside the box (read from the world). A column with no cell, no biome record or an
 /// unnamed id has no biome and takes the blend's rule for that. `scene` must be built from
-/// `world`.
+/// `world`, whose biomes are `biomes`.
 pub fn column_tints(
-    world: &BedrockWorld,
+    world: &dyn WorldSource,
+    biomes: &dyn BiomeSource,
     scene: &Scene,
-    biome_tints: &BiomeTints,
+    biome_tints: &Tints,
     default: &TintColours,
 ) -> Result<(ColumnTints, usize), String> {
-    let tints = column_tints_watched(world, scene, biome_tints, default, &Unwatched)?;
+    let tints = column_tints_watched(world, biomes, scene, biome_tints, default, &Unwatched)?;
     Ok(tints.expect("nothing cancels unwatched column tints"))
 }
 
@@ -37,9 +37,10 @@ type ChunkIds = Vec<(usize, i32, bool)>;
 
 /// [`column_tints`] that reports its progress to `watch`; `None` when the watch cancelled it.
 pub(crate) fn column_tints_watched(
-    world: &BedrockWorld,
+    world: &dyn WorldSource,
+    biomes: &dyn BiomeSource,
     scene: &Scene,
-    biome_tints: &BiomeTints,
+    biome_tints: &Tints,
     default: &TintColours,
     watch: &dyn Watch,
 ) -> Result<Option<(ColumnTints, usize)>, String> {
@@ -71,7 +72,7 @@ pub(crate) fn column_tints_watched(
             if watch.cancelled() {
                 return Ok(None);
             }
-            let ids = chunk_ids(world, scene, &wide, pos)?;
+            let ids = chunk_ids(world, biomes, scene, &wide, pos)?;
             step();
             Ok(Some(ids))
         })
@@ -92,13 +93,7 @@ pub(crate) fn column_tints_watched(
     let mut colours: HashMap<i32, Option<TintColours>> = HashMap::new();
     let grid: Vec<Option<TintColours>> = ids
         .into_iter()
-        .map(|id| {
-            id.and_then(|id| {
-                *colours.entry(id).or_insert_with(|| {
-                    biome_name(id).and_then(|name| biome_tints.colours(name).ok())
-                })
-            })
-        })
+        .map(|id| id.and_then(|id| *colours.entry(id).or_insert_with(|| biome_tints.of_id(id))))
         .collect();
 
     // Blended in strips of rows, so that a cancel does not wait for a large box.
@@ -135,7 +130,8 @@ pub(crate) fn column_tints_watched(
 
 /// The biome ids of the columns of chunk `pos` that lie in `wide`, those without one left out.
 fn chunk_ids(
-    world: &BedrockWorld,
+    world: &dyn WorldSource,
+    biomes: &dyn BiomeSource,
     scene: &Scene,
     wide: &RenderBox,
     pos: ChunkPos,
@@ -177,7 +173,7 @@ fn chunk_ids(
     if tops.is_empty() {
         return Ok(Vec::new());
     }
-    let Some(biomes) = read_chunk_biomes(world, bbox.dim, pos)? else {
+    let Some(biomes) = biomes.chunk_biomes(bbox.dim, pos)? else {
         return Ok(Vec::new());
     };
     let index = |x: i32, z: i32| (z - wide.min[2]) as usize * stride + (x - wide.min[0]) as usize;

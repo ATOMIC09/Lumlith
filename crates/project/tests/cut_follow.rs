@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use bedrock::tints::BiomeTints;
 use map::{MapLevel, TILE_PIXELS, TileKey};
+use project::Tints;
 use project::{
     Folders, MapShade, MapTiles, OpenWorld, Packs, Tile, TileSettings, scan_start, with_map_tiles,
 };
@@ -22,7 +22,7 @@ const RUN_LIMIT: usize = 1 << 30;
 struct Setup {
     opened: OpenWorld,
     packs: Packs,
-    tints: BiomeTints,
+    tints: Tints,
     gpu: gpu::Gpu,
 }
 

@@ -1,24 +1,12 @@
 //! The Nether's fog colour by biome: a coarse grid of the box, read smoothly around the camera.
 
-use bedrock::BedrockWorld;
-use bedrock::biomes::read_chunk_biomes;
-use bedrock::fogs::fog_colours;
-use bedrock::packs::PackStack;
+use map::BiomeSource;
 use rayon::prelude::*;
 use scene::{RenderBox, Watch};
 use trace::{PathSettings, Place, to_linear, to_srgb};
 use world::{ChunkPos, WorldError};
 
 use crate::{Lens, SceneFile};
-
-/// The Nether's biomes: the id, the identifier of the fog settings and the colour without them.
-const BIOMES: [(i32, &str, [u8; 3]); 5] = [
-    (8, "minecraft:fog_hell", [0x33, 0x08, 0x08]),
-    (178, "minecraft:fog_soulsand_valley", [0x1B, 0x47, 0x45]),
-    (179, "minecraft:fog_crimson_forest", [0x33, 0x03, 0x03]),
-    (180, "minecraft:fog_warped_forest", [0x1A, 0x05, 0x1A]),
-    (181, "minecraft:fog_basalt_deltas", [0x68, 0x5F, 0x70]),
-];
 
 /// The side of a cell of the grid in blocks.
 const CELL: usize = 4;
@@ -40,20 +28,16 @@ pub(crate) struct FogGrid {
 }
 
 impl FogGrid {
-    /// Reads the grid of `bbox`; `None` when `watch` cancelled it.
+    /// Reads the grid of `bbox`, with the fog colour per biome id in `fogs`; `None` when
+    /// `watch` cancelled it.
     pub(crate) fn load(
-        world: &BedrockWorld,
-        stack: &PackStack,
+        world: &dyn BiomeSource,
+        fogs: &[(i32, [u8; 3])],
         bbox: &RenderBox,
         watch: &dyn Watch,
     ) -> Result<Option<FogGrid>, WorldError> {
-        let identifiers = BIOMES.map(|b| b.1);
-        let read = fog_colours(stack, &identifiers);
-        let colours: Vec<(i32, [f32; 3])> = BIOMES
-            .iter()
-            .zip(read)
-            .map(|(&(id, _, fallback), c)| (id, c.unwrap_or(fallback).map(to_linear)))
-            .collect();
+        let colours: Vec<(i32, [f32; 3])> =
+            fogs.iter().map(|&(id, c)| (id, c.map(to_linear))).collect();
         let [width, _, depth] = bbox.size();
         let (columns, rows) = (width.div_ceil(CELL), depth.div_ceil(CELL));
         // The column a cell takes its biome from: its middle, or the box's last.
@@ -74,7 +58,7 @@ impl FogGrid {
                 if watch.cancelled() {
                     return Ok(None);
                 }
-                read_chunk_biomes(world, bbox.dim, pos)
+                world.chunk_biomes(bbox.dim, pos)
             })
             .collect();
         let biomes = biomes?;
@@ -149,6 +133,7 @@ pub(crate) fn path_settings(scene: &SceneFile, grid: Option<&FogGrid>) -> PathSe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edition::BIOMES;
 
     #[test]
     fn the_fog_glides_across_a_border() {

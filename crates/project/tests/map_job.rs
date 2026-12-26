@@ -3,11 +3,11 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use bedrock::tints::BiomeTints;
 use blocks::Registry;
+use project::Tints;
 use project::{
-    BedrockMap, Device, Error, Folders, JobState, MapDrawing, MapJob, MapShade, OpenWorld, Packs,
-    Stage, scan_start,
+    Device, Error, Folders, JobState, MapDrawing, MapJob, MapShade, OpenWorld, Packs, Stage,
+    WorldModels, scan_start,
 };
 use world::Dimension;
 
@@ -33,7 +33,7 @@ impl Drop for Temp {
 struct Setup {
     opened: OpenWorld,
     packs: Packs,
-    tints: BiomeTints,
+    tints: Tints,
 }
 
 impl Setup {
@@ -119,7 +119,7 @@ fn a_job_draws_what_the_map_crate_draws() {
         empty: job.empty,
     };
     let mut registry = Registry::new();
-    let mut models = BedrockMap::new(setup.packs.stack(), &mut registry, job.tint_colours, None);
+    let mut models = WorldModels::new(&setup.packs, &mut registry, job.tint_colours, None);
     let direct = map::draw_flat(setup.opened.source(), &request, &mut models, None).unwrap();
     assert_eq!(drawing.image.rgb, direct.rgb);
     assert_eq!(drawing.alpha, direct.alpha);

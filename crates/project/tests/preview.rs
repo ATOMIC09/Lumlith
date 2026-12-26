@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use bedrock::tints::BiomeTints;
+use project::Tints;
 use project::{
     Device, Folders, JobState, LoadedScene, Mode, OpenWorld, Outputs, Packs, PngDepth, Preview,
     RenderJob, SceneBox, SceneFile, Sun,
@@ -14,7 +14,7 @@ use world::Dimension;
 const SIZE: [u32; 2] = [320, 180];
 
 /// The packs, tints and device; `None` when the packs or a GPU are missing.
-fn setup() -> Option<(Folders, Packs, BiomeTints, gpu::Gpu)> {
+fn setup() -> Option<(Folders, Packs, Tints, gpu::Gpu)> {
     let Some(dir) = std::env::var_os("LUMLITH_PACKS") else {
         eprintln!("LUMLITH_PACKS is not set; skipping");
         return None;
@@ -106,13 +106,7 @@ fn assert_bytes(got: &[u8], want: &[u8], what: &str) {
 }
 
 /// The preview of `scene` against render jobs, through the changes of a view.
-fn check(
-    opened: &OpenWorld,
-    packs: &Packs,
-    tints: &BiomeTints,
-    device: &gpu::Gpu,
-    scene: &SceneFile,
-) {
+fn check(opened: &OpenWorld, packs: &Packs, tints: &Tints, device: &gpu::Gpu, scene: &SceneFile) {
     let state = JobState::default();
     let load = || {
         Preview::load(opened, packs, tints, scene, device, &state)

@@ -8,11 +8,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use bedrock::packs::PackStack;
-use bedrock::scene_cells::{BedrockCells, BedrockRules};
 use blocks::Registry;
 use iso::{Counts, DIRECTIONS, Direction, IsoCache, Region, ScanParams, ScanTimes, Seen};
 use map::{BiomeSource, REGION_BLOCKS};
+use project::Packs;
 use scene::CellModels;
 use world::{Dimension, RegionPos, WorldSource};
 
@@ -23,7 +22,7 @@ const MAX_JOBS: usize = 8;
 #[derive(Clone, Copy)]
 pub struct Job<'a> {
     pub source: &'a dyn WorldSource,
-    pub stack: &'a PackStack,
+    pub packs: &'a Packs,
     pub biomes: Option<&'a dyn BiomeSource>,
     pub dim: Dimension,
     pub cut: Option<i32>,
@@ -71,7 +70,7 @@ fn region(job: &Job<'_>, cache: Option<&IsoCache>, pos: RegionPos) -> Result<Got
         });
     }
     let mut registry = Registry::new();
-    let mut cells = BedrockCells::new(job.stack, &mut registry);
+    let mut cells = job.packs.cells(&mut registry);
     let mut look = |layer0: &_, layer1: Option<&_>, ctx| {
         let model = cells.model(layer0, layer1, ctx).id;
         Seen {
@@ -88,7 +87,7 @@ fn region(job: &Job<'_>, cache: Option<&IsoCache>, pos: RegionPos) -> Result<Got
     let directions = job.side.map_or(DIRECTIONS.to_vec(), |d| vec![d]);
     let (region, times) = iso::scan_region_while(
         job.source,
-        &BedrockRules,
+        job.packs.rules(),
         &mut look,
         job.biomes,
         params,

@@ -3,13 +3,12 @@
 
 use std::time::Instant;
 
-use bedrock::tints::BiomeTints;
 use trace::PathSettings;
 use world::Dimension;
 
 use crate::nether_fog::{self, FogGrid};
 use crate::queue_files::thumbnail;
-use crate::{Error, JobState, LoadedScene, OpenWorld, Packs, Picture, SceneBox, SceneFile};
+use crate::{Error, JobState, LoadedScene, OpenWorld, Packs, Picture, SceneBox, SceneFile, Tints};
 
 /// The least seconds of one round that measures the speed of path tracing.
 const ROUND_SECONDS: f64 = 0.05;
@@ -89,7 +88,7 @@ impl Preview {
     pub fn load(
         opened: &OpenWorld,
         packs: &Packs,
-        tints: &BiomeTints,
+        tints: &Tints,
         scene: &SceneFile,
         gpu: &gpu::Gpu,
         state: &JobState,

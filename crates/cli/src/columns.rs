@@ -3,11 +3,10 @@
 use std::fmt::Write;
 use std::time::Instant;
 
-use bedrock::packs::PackStack;
 use blocks::Registry;
 use blocks::surface::TintColours;
 use map::{BiomeSource, ClassTable, REGION_BLOCKS, RegionColumns, ScanStats};
-use project::BedrockMap;
+use project::{Packs, WorldModels};
 use world::{Dimension, RegionPos, WorldSource};
 
 /// What to scan.
@@ -34,7 +33,7 @@ fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
 /// Scans the regions of `request` and returns the report text.
 pub fn run(
     source: &dyn WorldSource,
-    stack: &PackStack,
+    packs: &Packs,
     tints: TintColours,
     biomes: Option<&dyn BiomeSource>,
     request: &Request,
@@ -48,7 +47,7 @@ pub fn run(
     let probes = &request.probes;
     let (stats, checksum, kept, table_counts) = map::with_threads(request.threads, || {
         let mut registry = Registry::new();
-        let mut models = BedrockMap::new(stack, &mut registry, tints, biomes);
+        let mut models = WorldModels::new(packs, &mut registry, tints, biomes);
         let mut table = ClassTable::new();
         let mut total = ScanStats::default();
         let mut checksum = 0xcbf2_9ce4_8422_2325u64;

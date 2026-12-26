@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use bedrock::tints::BiomeTints;
 use blocks::surface::TintColours;
 use map::{
     LoadedRegion, MapLevel, MapModels, PaletteEntry, RegionCache, RegionColumns, RegionStore,
@@ -17,7 +16,7 @@ use rayon::prelude::*;
 use world::{Dimension, RegionPos, WorldSource};
 
 use crate::map_job::{Setup, biome_colours, pack_region, shade_options, with_models};
-use crate::{Error, MapShade, OpenWorld, Packs, other, scan_start};
+use crate::{Error, MapShade, OpenWorld, Packs, Tints, other, scan_start};
 
 /// The tiles kept, over all levels; more only when more are wanted at once.
 pub const TILE_CACHE: usize = 256;
@@ -248,13 +247,14 @@ pub struct MapTiles<'a> {
 pub fn with_map_tiles<R: Send>(
     opened: &OpenWorld,
     packs: &Packs,
-    biome_tints: &BiomeTints,
+    biome_tints: &Tints,
     gpu: &gpu::Gpu,
     settings: &TileSettings,
     work: impl FnOnce(&mut MapTiles<'_>) -> R + Send,
 ) -> Result<R, Error> {
     let tinted = settings.column_tints && opened.biomes().is_some();
-    let source = &opened.view_source(packs.stack());
+    let view = opened.view_source(packs);
+    let source: &dyn WorldSource = &*view;
     // As the models set up their cache: none for a source without a stamp.
     let cache_files = settings.cache_dir.clone().zip(source.stamp());
     let setup = Setup {

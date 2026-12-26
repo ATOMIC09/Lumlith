@@ -9,10 +9,10 @@ use bedrock::biome_names::biome_name;
 use bedrock::biomes::read_chunk_biomes;
 use bedrock::packs::PackStack;
 use bedrock::scene_cells::BedrockCells;
-use bedrock::tints::BiomeTints;
 use blocks::Registry;
 use blocks::surface::{ColumnTints, TINT_MARGIN, TintColours, blend_columns};
 use project::{Folders, column_tints};
+use project::{Tints, WorldBiomes};
 use scene::{RenderBox, Scene, build};
 use world::{ChunkPos, Dimension, WorldSource};
 
@@ -27,7 +27,7 @@ fn plain(
     world: &BedrockWorld,
     bbox: RenderBox,
     stack: &PackStack,
-    biome_tints: &BiomeTints,
+    biome_tints: &Tints,
     default: &TintColours,
 ) -> (ColumnTints, usize) {
     let m = TINT_MARGIN as i32;
@@ -92,9 +92,22 @@ fn the_tints_equal_the_plain_way() {
     let data = PathBuf::from(data);
     let check = |world: &BedrockWorld, min: [i32; 3], max: [i32; 3]| {
         let bbox = RenderBox::new(Dimension::Overworld, min, max).unwrap();
-        let scene = scene_of(world, packs.stack(), bbox);
-        let new = column_tints(world, &scene, &biome_tints, &default).unwrap();
-        let old = plain(world, bbox, packs.stack(), &biome_tints, &default);
+        let scene = scene_of(world, packs.bedrock().unwrap(), bbox);
+        let new = column_tints(
+            world,
+            &WorldBiomes::Bedrock(world),
+            &scene,
+            &biome_tints,
+            &default,
+        )
+        .unwrap();
+        let old = plain(
+            world,
+            bbox,
+            packs.bedrock().unwrap(),
+            &biome_tints,
+            &default,
+        );
         assert_eq!(new.1, old.1, "biomes of {min:?} {max:?}");
         assert!(new.0 == old.0, "tints of {min:?} {max:?} differ");
         // Something to compare: not the default everywhere.

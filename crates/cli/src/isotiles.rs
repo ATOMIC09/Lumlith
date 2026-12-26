@@ -5,10 +5,9 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
-use bedrock::tints::BiomeTints;
 use map::{MapLevel, TILE_PIXELS, TileKey};
 use project::{
-    ISO_BUDGET, IsoLibrary, IsoPlane, IsoSettings, IsoTile, IsoTiles, OpenWorld, Packs,
+    ISO_BUDGET, IsoLibrary, IsoPlane, IsoSettings, IsoTile, IsoTiles, OpenWorld, Packs, Tints,
     iso_tile_seed, with_iso_tiles,
 };
 use trace::{Camera, Image, PathSettings};
@@ -206,9 +205,10 @@ fn view_of(
         // An area is framed by its highest block, which only the regions tell.
         Framing::Area(area) => {
             let biomes = opened.biomes();
+            let seen = opened.view_source(packs);
             let job = Job {
-                source: &opened.view_source(packs.stack()),
-                stack: packs.stack(),
+                source: &*seen,
+                packs,
                 biomes: biomes.as_ref().map(|b| b as &dyn map::BiomeSource),
                 dim: request.dim,
                 cut: None,
@@ -237,7 +237,7 @@ fn view_of(
 pub fn run(
     opened: &OpenWorld,
     packs: &Packs,
-    biome_tints: &BiomeTints,
+    biome_tints: &Tints,
     request: &Request,
     tiled: Tiled,
 ) -> Result<String, String> {
@@ -406,7 +406,7 @@ fn compare(
     text: &mut String,
     opened: &OpenWorld,
     packs: &Packs,
-    biome_tints: &BiomeTints,
+    biome_tints: &Tints,
     request: &Request,
     device: &gpu::Gpu,
     view: View,
@@ -416,9 +416,10 @@ fn compare(
     top: Option<i32>,
 ) -> Result<(), String> {
     let biomes = opened.biomes();
+    let seen = opened.view_source(packs);
     let job = Job {
-        source: &opened.view_source(packs.stack()),
-        stack: packs.stack(),
+        source: &*seen,
+        packs,
         biomes: biomes.as_ref().map(|b| b as &dyn map::BiomeSource),
         dim: request.dim,
         cut: top,
@@ -449,7 +450,7 @@ fn compare(
         })
         .collect();
     let regions = isoscan::gather(&job, cache.as_ref(), &at, |got| got.region)?;
-    let mut library = IsoLibrary::new(packs.stack(), biome_tints)?;
+    let mut library = IsoLibrary::new(packs, biome_tints)?;
     let prepared = regions
         .iter()
         .map(|r| library.prepare(r))

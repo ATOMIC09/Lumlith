@@ -3,16 +3,13 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use bedrock::atlas::{build_atlas, models_image_keys};
-use bedrock::biome_names::biome_name;
-use bedrock::packs::PackStack;
-use bedrock::scene_cells::BedrockCells;
-use bedrock::tints::BiomeTints;
-use blocks::atlas::Atlas;
+use blocks::atlas::{Atlas, models_image_keys};
 use blocks::surface::TintColours;
 use blocks::{ModelId, Registry};
 use iso::{Region, RegionBrick};
 use scene::{BRICK, CellModels};
+
+use crate::{Packs, Tints};
 
 /// One region made ready, with what it adds to the shared tables.
 pub struct IsoPrepared {
@@ -33,8 +30,8 @@ pub struct IsoPrepared {
 /// The `models` and `images` of every [`IsoPrepared`] must reach the scene in the order they were
 /// made, whether or not the region is added.
 pub struct IsoLibrary<'a> {
-    stack: &'a PackStack,
-    biome_tints: &'a BiomeTints,
+    packs: &'a Packs,
+    biome_tints: &'a Tints,
     /// The colours of the models, and of columns without a biome.
     default: TintColours,
     registry: Registry,
@@ -51,15 +48,12 @@ pub struct IsoLibrary<'a> {
 
 impl<'a> IsoLibrary<'a> {
     /// An empty library; the cover of hidden bricks is scene id 1.
-    pub fn new(
-        stack: &'a PackStack,
-        biome_tints: &'a BiomeTints,
-    ) -> Result<IsoLibrary<'a>, String> {
+    pub fn new(packs: &'a Packs, biome_tints: &'a Tints) -> Result<IsoLibrary<'a>, String> {
         let default = biome_tints.colours("plains")?;
         let mut registry = Registry::new();
         let cover = iso::cover_model(&mut registry);
         Ok(IsoLibrary {
-            stack,
+            packs,
             biome_tints,
             default,
             registry,
@@ -110,7 +104,7 @@ impl<'a> IsoLibrary<'a> {
 
     /// The scene id of every palette entry of `region` (0 is air); unknown models get new ids.
     fn ids_of(&mut self, region: &Region) -> Result<Vec<u16>, String> {
-        let mut cells = BedrockCells::new(self.stack, &mut self.registry);
+        let mut cells = self.packs.cells(&mut self.registry);
         let mut lut = vec![0u16];
         for e in region.palette() {
             let model = cells.model(&e.layer0, e.layer1.as_ref(), e.ctx).id;
@@ -138,7 +132,7 @@ impl<'a> IsoLibrary<'a> {
         }
         // An atlas of these models' images alone, to compile them against.
         let keys: BTreeSet<String> = models_image_keys(&self.registry, ids);
-        let atlas = build_atlas(self.stack, &keys).atlas;
+        let atlas = self.packs.atlas(&keys).atlas;
         let mut words = trace::model_words(&self.registry, ids, &atlas, &self.default);
         self.emits.extend((0..ids.len()).map(|i| words.emits(i)));
         let mut images = Vec::new();
@@ -170,10 +164,9 @@ impl<'a> IsoLibrary<'a> {
             std::slice::from_ref(region),
             region.bbox(),
             |id| {
-                *colours.entry(id).or_insert_with(|| {
-                    let name = biome_name(i32::from(id))?;
-                    biome_tints.colours(name).ok()
-                })
+                *colours
+                    .entry(id)
+                    .or_insert_with(|| biome_tints.of_id(i32::from(id)))
             },
             &self.default,
         )

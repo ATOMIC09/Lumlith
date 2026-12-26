@@ -18,13 +18,16 @@ use bedrock::tints;
 use blocks::{Context, Registry};
 use map::BiomeSource;
 use project::{
-    Axis, Device, Folders, GpuStats, JobState, Lens, LoadedScene, MapJob, MapShade, OpenWorld,
-    Outputs, Packs, RenderJob, RenderResult, SceneBox, SceneCamera, SceneFile, SceneImage,
-    SceneMode, SceneRender, Sun, dimension_name, folder_name, scan_start,
+    Axis, Cells, Device, Folders, GpuStats, JobState, Lens, LoadedScene, MapJob, MapShade,
+    OpenWorld, Outputs, Packs, RenderJob, RenderResult, SceneBox, SceneCamera, SceneFile,
+    SceneImage, SceneMode, SceneRender, Sun, dimension_name, folder_name, scan_start,
 };
 use scene::{CellModels, RenderBox, Scene};
 use trace::{Camera, Settings, Tracer};
 use world::{BlockState, Chunk, ChunkPos, Dimension, WorldSource};
+
+/// Said by a command that only reads Bedrock's data when it is given other game files.
+const ONLY_BEDROCK: &str = "only for Bedrock worlds";
 
 mod bench;
 mod columns;
@@ -1209,7 +1212,8 @@ fn write_file(path: &Path, text: &str) -> Result<(), String> {
 /// Builds the text printed by `lumlith tints` and writes the table of all biomes.
 fn tints_command(opts: &Options) -> Result<String, String> {
     let packs = folders(opts).open_packs().map_err(error_text)?;
-    let all = packs.load_tints().map_err(error_text)?;
+    let stack = packs.bedrock().ok_or(ONLY_BEDROCK)?;
+    let all = tints::BiomeTints::load(packs.dir(), stack).map_err(|e| e.to_string())?;
     let out_path = opts
         .out
         .clone()
@@ -1244,7 +1248,7 @@ fn blocks_command(spec: &str, opts: &Options) -> Result<String, String> {
         return Err("blocks needs a Bedrock world".to_string());
     };
     let packs = folders(opts).open_packs().map_err(error_text)?;
-    let stack = packs.stack();
+    let stack = packs.bedrock().ok_or(ONLY_BEDROCK)?;
     let dims = match opts.dim {
         Some(dim) => vec![dim],
         None => world.dimensions(),
@@ -1473,7 +1477,7 @@ fn models_command(spec: &str, opts: &Options) -> Result<String, String> {
         return Err("models needs a Bedrock world".to_string());
     };
     let packs = folders(opts).open_packs().map_err(error_text)?;
-    let stack = packs.stack();
+    let stack = packs.bedrock().ok_or(ONLY_BEDROCK)?;
     let dims = match opts.dim {
         Some(dim) => vec![dim],
         None => world.dimensions(),
@@ -2094,7 +2098,7 @@ fn icons_command(spec: &str, opts: &Options) -> Result<String, String> {
     let (dim, min, max) = opts.bbox.ok_or("icons needs --box")?;
     let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
     let packs = folders(opts).open_packs().map_err(error_text)?;
-    let stack = packs.stack();
+    let stack = packs.bedrock().ok_or(ONLY_BEDROCK)?;
     let biome = opts.biome.as_deref().unwrap_or("plains");
     let tint_colours = packs.load_tints().map_err(error_text)?.colours(biome)?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
@@ -2213,7 +2217,6 @@ checksum  {checksum:016x}
 /// Builds the text printed by `lumlith columns`.
 fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
     let packs = folders(opts).open_packs().map_err(error_text)?;
-    let stack = packs.stack();
     let tint_colours = packs.load_tints().map_err(error_text)?.colours("plains")?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
     let source = opened.source();
@@ -2229,7 +2232,7 @@ fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
         let biomes = opened.biomes();
         let biomes = biomes.as_ref().map(|b| b as &dyn BiomeSource);
         let kept = map::with_threads(opts.threads, || {
-            cutbench::run(source, opened.bedrock(), stack, &biome_tints, biomes, dim)
+            cutbench::run(source, opened.bedrock(), &packs, &biome_tints, biomes, dim)
         })??;
         let tiles = cuttiles::run(&opened, &packs, &biome_tints, dim, opts.threads)?;
         return Ok(kept + &tiles);
@@ -2244,7 +2247,7 @@ fn columns_command(spec: &str, opts: &Options) -> Result<String, String> {
     let biomes = opened.biomes();
     columns::run(
         source,
-        stack,
+        &packs,
         tint_colours,
         biomes.as_ref().map(|b| b as &dyn BiomeSource),
         &request,
@@ -2362,12 +2365,12 @@ fn map_command(spec: &str, opts: &Options) -> Result<String, String> {
 /// Builds the text printed by `lumlith map-check`.
 fn map_check_command(spec: &str, opts: &Options) -> Result<String, String> {
     let packs = folders(opts).open_packs().map_err(error_text)?;
-    let stack = packs.stack();
     let biome_tints = packs.load_tints().map_err(error_text)?;
     // Without --biome each column takes its tint from the world's own biomes.
     let tint_colours = biome_tints.colours(opts.biome.as_deref().unwrap_or("plains"))?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
-    let source = &opened.view_source(stack);
+    let view = opened.view_source(&packs);
+    let source: &dyn WorldSource = &*view;
     if opts.threads == Some(0) {
         return Err("--threads must be at least 1".to_string());
     }
@@ -2389,16 +2392,17 @@ fn map_check_command(spec: &str, opts: &Options) -> Result<String, String> {
         cache_dir: PathBuf::from("out/mapcache").join(folder_name(spec)),
     };
     let biomes = opened.biomes();
-    let column = match opened.bedrock() {
-        Some(world) if opts.biome.is_none() => Some(mapcheck::ColumnTintSource {
-            world,
+    let column = match &biomes {
+        Some(biomes) if opts.biome.is_none() => Some(mapcheck::ColumnTintSource {
+            world: opened.source(),
+            biomes,
             biome_tints: &biome_tints,
         }),
         _ => None,
     };
     mapcheck::run(
         source,
-        stack,
+        &packs,
         tint_colours,
         (biomes.as_ref().map(|b| b as &dyn BiomeSource), column),
         &request,
@@ -2427,6 +2431,7 @@ fn iso_scan_command(spec: &str, opts: &Options) -> Result<String, String> {
     let packs = folders(opts).open_packs().map_err(error_text)?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
     let biomes = opened.biomes();
+    let view = opened.view_source(&packs);
     let side = opts.side.map(iso_side).transpose()?;
     if side.is_some() && opts.cache_dir.is_some() {
         return Err(
@@ -2434,8 +2439,8 @@ fn iso_scan_command(spec: &str, opts: &Options) -> Result<String, String> {
         );
     }
     let job = isoscan::Job {
-        source: &opened.view_source(packs.stack()),
-        stack: packs.stack(),
+        source: &*view,
+        packs: &packs,
         biomes: biomes.as_ref().map(|b| b as &dyn BiomeSource),
         dim: opts.dim.unwrap_or(Dimension::Overworld),
         cut: opts.top,
@@ -2480,9 +2485,9 @@ fn iso_check_command(spec: &str, opts: &Options) -> Result<String, String> {
     let biome_tints = packs.load_tints().map_err(error_text)?;
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
     if opts.gpu_regions {
-        isoregions::run(&opened, packs.stack(), &biome_tints, &request)
+        isoregions::run(&opened, &packs, &biome_tints, &request)
     } else {
-        isocheck::run(&opened, packs.stack(), &biome_tints, &request)
+        isocheck::run(&opened, &packs, &biome_tints, &request)
     }
 }
 
@@ -2573,7 +2578,7 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
                     .to_string(),
             );
         }
-        isodraw::run(&opened, packs.stack(), &biome_tints, &request)
+        isodraw::run(&opened, &packs, &biome_tints, &request)
     }
 }
 
@@ -2582,12 +2587,11 @@ fn scene_command(spec: &str, opts: &Options) -> Result<String, String> {
     let (dim, min, max) = opts.bbox.ok_or("scene needs --box")?;
     let bbox = RenderBox::new(dim, min, max).map_err(|e| e.to_string())?;
     let packs = folders(opts).open_packs().map_err(error_text)?;
-    let stack = packs.stack();
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
     let source = opened.source();
 
     let mut registry = Registry::new();
-    let mut cells = BedrockCells::new(stack, &mut registry);
+    let mut cells = packs.cells(&mut registry);
     let (scene, stats) = scene::build(source, bbox, &mut cells).map_err(|e| e.to_string())?;
 
     let ms = |d: std::time::Duration| format!("{:.1}", d.as_secs_f64() * 1000.0);
@@ -2661,15 +2665,15 @@ fn words_text(
     packs: &Packs,
     opened: &OpenWorld,
 ) -> Result<String, String> {
-    let stack = packs.stack();
     let biome_tints = packs.load_tints().map_err(error_text)?;
     let tint_colours = biome_tints.colours("plains")?;
     let keys = atlas::model_image_keys(registry);
-    let packed_atlas = atlas::build_atlas(stack, &keys);
+    let packed_atlas = packs.atlas(&keys);
     let mut tracer = Tracer::new(scene, registry, &packed_atlas.atlas, &tint_colours);
     // As in a render, each column takes its tint from the world's own biomes.
-    if let Some(w) = opened.bedrock() {
-        let (grid, _) = project::column_tints(w, scene, &biome_tints, &tint_colours)?;
+    if let Some(biomes) = opened.biomes() {
+        let (grid, _) =
+            project::column_tints(opened.source(), &biomes, scene, &biome_tints, &tint_colours)?;
         tracer = tracer.with_column_tints(grid);
     }
     let started = Instant::now();
@@ -2767,7 +2771,7 @@ fn emitter_table(scene: &Scene, registry: &Registry) -> String {
 fn probe_text(
     source: &dyn WorldSource,
     scene: &Scene,
-    cells: &mut BedrockCells<'_>,
+    cells: &mut Cells<'_>,
     p: [i32; 3],
 ) -> Result<String, String> {
     let label = format!("probe {},{},{}", p[0], p[1], p[2]);
@@ -2849,7 +2853,7 @@ fn probe_text(
 /// Builds the text printed by `lumlith packs`.
 fn packs_command(opts: &Options) -> Result<String, String> {
     let packs = folders(opts).open_packs().map_err(error_text)?;
-    let stack = packs.stack();
+    let stack = packs.bedrock().ok_or(ONLY_BEDROCK)?;
 
     let prefix = "textures/blocks/";
     let (mut png, mut tga, mut nested, mut sets) = (0usize, 0usize, 0usize, 0usize);

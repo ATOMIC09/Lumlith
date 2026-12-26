@@ -4,11 +4,10 @@ use std::fmt::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use bedrock::tints::BiomeTints;
 use map::{Empty, MapLevel, TILE_PIXELS, TileKey};
 use project::{
-    MapJob, MapTiles, OpenWorld, Packs, TILE_CACHE, Tile, TileSettings, TileStats, with_map_tiles,
-    write_map_png,
+    MapJob, MapTiles, OpenWorld, Packs, TILE_CACHE, Tile, TileSettings, TileStats, Tints,
+    with_map_tiles, write_map_png,
 };
 use trace::Image;
 
@@ -129,7 +128,7 @@ fn draw(
 pub fn run(
     opened: &OpenWorld,
     packs: &Packs,
-    biome_tints: &BiomeTints,
+    biome_tints: &Tints,
     job: &MapJob,
     adapter: Option<&str>,
     out: &Path,

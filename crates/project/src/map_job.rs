@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bedrock::tints::BiomeTints;
 use blocks::Registry;
 use blocks::surface::TintColours;
 use map::{FlatMap, FlatRequest, MapLevel, MapModels, RegionCache, ScanStart};
@@ -11,7 +10,7 @@ use trace::{Image, Watch};
 use world::{Dimension, WorldSource};
 
 use crate::map_png::write_png_rgba;
-use crate::{BedrockMap, Device, Error, JobState, OpenWorld, Packs, Stage, other};
+use crate::{Device, Error, JobState, OpenWorld, Packs, Stage, Tints, WorldModels, other};
 
 /// The largest image drawn, in pixels.
 pub const MAX_PIXELS: u64 = 400_000_000;
@@ -192,7 +191,7 @@ pub(crate) struct Setup<'a> {
 pub(crate) fn with_models<R: Send>(
     opened: &OpenWorld,
     packs: &Packs,
-    biome_tints: &BiomeTints,
+    biome_tints: &Tints,
     setup: &Setup<'_>,
     work: impl FnOnce(&mut dyn MapModels, Option<RegionCache>) -> R + Send,
 ) -> Result<(R, (usize, usize)), Error> {
@@ -203,10 +202,9 @@ pub(crate) fn with_models<R: Send>(
     };
     let biomes = opened.biomes();
     let biomes = biomes.as_ref().map(|b| b as &dyn map::BiomeSource);
-    let stack = packs.stack();
     let (done, saved, icons) = map::with_threads(setup.threads, || {
         let mut registry = Registry::new();
-        let mut models = BedrockMap::new(stack, &mut registry, setup.tint_colours, biomes);
+        let mut models = WorldModels::new(packs, &mut registry, setup.tint_colours, biomes);
         if setup.column_tints {
             models = models.with_biome_tints(biome_tints);
         }
@@ -295,7 +293,7 @@ impl MapJob {
         &self,
         opened: &OpenWorld,
         packs: &Packs,
-        biome_tints: &BiomeTints,
+        biome_tints: &Tints,
         state: &JobState,
     ) -> Result<Option<MapDrawing>, Error> {
         self.check_scale()?;
@@ -303,7 +301,8 @@ impl MapJob {
             return Ok(None);
         }
         state.set_stage(Stage::Regions);
-        let source = &opened.view_source(packs.stack());
+        let view = opened.view_source(packs);
+        let source: &dyn WorldSource = &*view;
         let area = self.resolve_area(source)?;
         self.check_size(area)?;
         let request = FlatRequest {

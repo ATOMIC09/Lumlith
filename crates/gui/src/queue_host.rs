@@ -2,9 +2,8 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bedrock::tints::BiomeTints;
 use eframe::egui;
-use project::{Error, OpenWorld, Packs, QueueHost};
+use project::{Error, OpenWorld, Packs, QueueHost, Tints};
 
 use crate::card::Card;
 use crate::map_worker::SharedPacks;
@@ -30,7 +29,7 @@ impl QueueHost for Host {
         self.opener.open(&mut self.opener.lock(), world)
     }
 
-    fn packs(&self) -> Result<(Arc<Packs>, Arc<BiomeTints>), Error> {
+    fn packs(&self) -> Result<(Arc<Packs>, Arc<Tints>), Error> {
         let lock = self.packs.lock().unwrap_or_else(PoisonError::into_inner);
         let shared = SharedPacks::clone(&lock);
         drop(lock);

@@ -8,15 +8,13 @@ use std::time::{Duration, Instant};
 
 use bedrock::BedrockWorld;
 use bedrock::biomes::{BiomeSection, read_chunk_biomes};
-use bedrock::packs::PackStack;
-use bedrock::tints::BiomeTints;
 use blocks::Registry;
 use blocks::surface::TintColours;
 use map::{
     BiomeSource, ClassTable, CutRuns, CutStore, HeightGrid, Look, MapLevel, MapModels,
     REGION_BLOCKS, RegionColumns, ScanStart, TileKey,
 };
-use project::{BedrockMap, MapShade};
+use project::{MapShade, Packs, Tints, WorldModels};
 use rayon::prelude::*;
 use scene::CellModels;
 use world::{Dimension, RegionPos, WorldSource};
@@ -213,8 +211,8 @@ impl Chain<'_> {
 pub fn run(
     source: &dyn WorldSource,
     world: Option<&BedrockWorld>,
-    stack: &PackStack,
-    biome_tints: &BiomeTints,
+    packs: &Packs,
+    biome_tints: &Tints,
     biomes: Option<&dyn BiomeSource>,
     dim: Dimension,
 ) -> Result<String, String> {
@@ -234,7 +232,7 @@ pub fn run(
     let tints = biome_tints.colours("plains")?;
     let mut registry = Registry::new();
     let mut models =
-        BedrockMap::new(stack, &mut registry, tints, biomes).with_biome_tints(biome_tints);
+        WorldModels::new(packs, &mut registry, tints, biomes).with_biome_tints(biome_tints);
     let mut classes = ClassTable::with_split(true);
     let mut out = String::new();
 

@@ -5,14 +5,10 @@ use std::fmt::Write;
 use std::path::Path;
 use std::time::Instant;
 
-use bedrock::atlas;
-use bedrock::biome_names::biome_name;
-use bedrock::packs::PackStack;
-use bedrock::scene_cells::BedrockCells;
-use bedrock::tints::BiomeTints;
 use blocks::Registry;
+use blocks::atlas::model_image_keys;
 use iso::Region;
-use project::{IsoLibrary, IsoPrepared, OpenWorld};
+use project::{IsoLibrary, IsoPrepared, OpenWorld, Packs, Tints};
 use rayon::prelude::*;
 use scene::RenderBox;
 use trace::{Camera, PathSettings, Settings, Tracer};
@@ -129,8 +125,8 @@ fn neighbours(
 /// Checks the regions of `request` and returns the report text.
 pub fn run(
     opened: &OpenWorld,
-    stack: &PackStack,
-    biome_tints: &BiomeTints,
+    packs: &Packs,
+    biome_tints: &Tints,
     request: &Request,
 ) -> Result<String, String> {
     let started = Instant::now();
@@ -139,7 +135,7 @@ pub fn run(
         .as_deref()
         .ok_or("--gpu-regions needs --cache-dir")?;
     let [x0, z0, x1, z1] = request.area;
-    let (regions, _) = cached_regions(opened, stack, request, dir)?;
+    let (regions, _) = cached_regions(opened, packs, request, dir)?;
     if regions.is_empty() {
         return Err("no region has chunks here".to_string());
     }
@@ -157,11 +153,10 @@ pub fn run(
     let tints = biome_tints.colours("plains")?;
     let mut registry = Registry::new();
     let cover = iso::cover_model(&mut registry);
-    let mut cells = BedrockCells::new(stack, &mut registry);
+    let mut cells = packs.cells(&mut registry);
     let boxed = iso::scene_of(&regions, whole, &mut cells, cover)?;
-    let box_atlas = atlas::build_atlas(stack, &atlas::model_image_keys(&registry));
-    let colours =
-        |id: u16| biome_name(i32::from(id)).and_then(|name| biome_tints.colours(name).ok());
+    let box_atlas = packs.atlas(&model_image_keys(&registry));
+    let colours = |id: u16| biome_tints.of_id(i32::from(id));
     let columns = iso::column_tints(&regions, whole, colours, &tints);
     let tracer =
         Tracer::new(&boxed, &registry, &box_atlas.atlas, &tints).with_column_tints(columns);
@@ -170,9 +165,10 @@ pub fn run(
     let one = gpu::GpuScene::new(&device, &tracer.pack()?)?;
 
     // The regions one by one, and four neighbours to take their places for a while.
+    let view = opened.view_source(packs);
     let cache = isoscan::Job {
-        source: &opened.view_source(stack),
-        stack,
+        source: &*view,
+        packs,
         biomes: None,
         dim: request.dim,
         cut: request.top,
@@ -185,7 +181,7 @@ pub fn run(
         .into_iter()
         .filter_map(|pos| cache.load(request.dim, pos).map(|f| f.0))
         .collect();
-    let mut library = IsoLibrary::new(stack, biome_tints)?;
+    let mut library = IsoLibrary::new(packs, biome_tints)?;
     let first: Vec<IsoPrepared> = regions
         .iter()
         .map(|r| library.prepare(r))
@@ -208,12 +204,13 @@ pub fn run(
     }
 
     // What the CPU tracer sees of the area, with all its bricks.
-    let source: &dyn world::WorldSource = &opened.view_source(stack);
-    let world = opened.bedrock().ok_or("this check needs a Bedrock world")?;
+    let view = opened.view_source(packs);
+    let source: &dyn world::WorldSource = &*view;
+    let tinted = opened.biomes().ok_or("this check needs a Bedrock world")?;
     let area = RenderBox::new(request.dim, [x0, min[1], z0], [x1, max[1], z1])
         .map_err(|e| e.to_string())?;
     let mut full_registry = Registry::new();
-    let mut cells = BedrockCells::new(stack, &mut full_registry);
+    let mut cells = packs.cells(&mut full_registry);
     // All blocks of the regions and of the margin around them, to know whether something outside
     // the area is in front.
     let m = request.margin;
@@ -226,15 +223,17 @@ pub fn run(
     let (around_scene, _) = scene::build(source, wide, &mut cells).map_err(|e| e.to_string())?;
     let (full_scene, _) = scene::build(source, area, &mut cells).map_err(|e| e.to_string())?;
     let (every, _) = scene::build(source, whole, &mut cells).map_err(|e| e.to_string())?;
-    let full_atlas = atlas::build_atlas(stack, &atlas::model_image_keys(&full_registry));
-    let (from_world, _) = project::column_tints(world, &full_scene, biome_tints, &tints)?;
+    let full_atlas = packs.atlas(&model_image_keys(&full_registry));
+    let (from_world, _) =
+        project::column_tints(opened.source(), &tinted, &full_scene, biome_tints, &tints)?;
     let full = Tracer::new(&full_scene, &full_registry, &full_atlas.atlas, &tints)
         .with_column_tints(from_world);
     let around = Tracer::new(&around_scene, &full_registry, &full_atlas.atlas, &tints);
     // The GPU with all bricks of the same box as the regions, so from the same corner: it tells
     // what is the GPU's own difference from the CPU.
-    let every_atlas = atlas::build_atlas(stack, &atlas::model_image_keys(&full_registry));
-    let (every_tints, _) = project::column_tints(world, &every, biome_tints, &tints)?;
+    let every_atlas = packs.atlas(&model_image_keys(&full_registry));
+    let (every_tints, _) =
+        project::column_tints(opened.source(), &tinted, &every, biome_tints, &tints)?;
     let every = Tracer::new(&every, &full_registry, &every_atlas.atlas, &tints)
         .with_column_tints(every_tints);
     let all_bricks = gpu::GpuScene::new(&device, &every.pack()?)?;

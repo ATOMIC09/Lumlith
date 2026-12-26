@@ -10,11 +10,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use bedrock::tints::BiomeTints;
-
 pub use handover::Handover;
 
-use crate::{Error, JobState, OpenWorld, Packs, Picture, SceneFile, Stage};
+use crate::{Error, JobState, OpenWorld, Packs, Picture, SceneFile, Stage, Tints};
 use one::{panic_text, render, sentence};
 
 /// What the queue needs from the program around it; called on the queue's thread only.
@@ -23,7 +21,7 @@ pub trait QueueHost: Send + Sync + 'static {
     fn open_world(&self, world: &str) -> Result<Arc<OpenWorld>, Error>;
 
     /// The resource packs and their biome tints.
-    fn packs(&self) -> Result<(Arc<Packs>, Arc<BiomeTints>), Error>;
+    fn packs(&self) -> Result<(Arc<Packs>, Arc<Tints>), Error>;
 
     /// The rows changed.
     fn changed(&self);

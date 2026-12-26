@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use bedrock::tints::BiomeTints;
 use map::{MapLevel, TILE_PIXELS, TileKey};
+use project::Tints;
 use project::{
     Device, Folders, JobState, MapJob, MapShade, MapTiles, NO_TOP, OpenWorld, Packs, Step,
     TILE_CACHE, Tile, TileSettings, scan_start, with_map_tiles,
@@ -18,7 +18,7 @@ const ALL: Duration = Duration::MAX;
 struct Setup {
     opened: OpenWorld,
     packs: Packs,
-    tints: BiomeTints,
+    tints: Tints,
 }
 
 impl Setup {

@@ -8,10 +8,9 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use bedrock::tints::BiomeTints;
 use eframe::egui;
 use map::{MapLevel, TileKey};
-use project::{Packs, Places, Tile, TileSettings};
+use project::{Packs, Places, Tile, TileSettings, Tints};
 use world::{Dimension, RegionPos};
 
 use crate::block_name::Named;
@@ -60,7 +59,7 @@ pub struct MapPacks {
     /// The packs.
     pub packs: Arc<Packs>,
     /// Their biome colours.
-    pub tints: Arc<BiomeTints>,
+    pub tints: Arc<Tints>,
 }
 
 /// The packs, once they are read; or why they cannot be.
@@ -448,7 +447,7 @@ fn work(
                         }
                         if let Some(ask) = name {
                             let column = tiles.column(ask.at[0], ask.at[1]);
-                            let named = column.and_then(|c| Named::of_column(&c));
+                            let named = column.and_then(|c| Named::of_column(&packs.packs, &c));
                             if send.send(Message::Name { ask, named }).is_err() {
                                 return Ok((of, false));
                             }

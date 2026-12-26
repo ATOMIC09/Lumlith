@@ -7,16 +7,12 @@ use std::fmt::Write;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use bedrock::atlas;
-use bedrock::biome_names::biome_name;
-use bedrock::packs::PackStack;
-use bedrock::scene_cells::BedrockCells;
-use bedrock::tints::BiomeTints;
+use blocks::atlas::model_image_keys;
 use blocks::surface::ColumnTints;
 use blocks::{ModelId, Registry};
 use iso::Region;
 use map::BiomeSource;
-use project::OpenWorld;
+use project::{OpenWorld, Packs, Tints};
 use rayon::prelude::*;
 use scene::{BRICK, Brick, RenderBox, Scene};
 use trace::{Camera, Image, Settings, Tracer};
@@ -160,15 +156,16 @@ impl Painter<'_> {
 /// The regions that touch the area, loaded from the files; missing ones are scanned first.
 pub fn cached_regions(
     opened: &OpenWorld,
-    stack: &PackStack,
+    packs: &Packs,
     request: &Request,
     dir: &std::path::Path,
 ) -> Result<(Vec<Region>, usize), String> {
     let biomes = opened.biomes();
+    let view = opened.view_source(packs);
     let job = Job {
         side: None,
-        source: &opened.view_source(stack),
-        stack,
+        source: &*view,
+        packs,
         biomes: biomes.as_ref().map(|b| b as &dyn BiomeSource),
         dim: request.dim,
         cut: request.top,
@@ -194,14 +191,15 @@ pub fn cached_regions(
 /// The regions that touch the area, scanned for one side; such regions have no file.
 fn side_regions(
     opened: &OpenWorld,
-    stack: &PackStack,
+    packs: &Packs,
     request: &Request,
     yaw: f64,
 ) -> Result<(Vec<Region>, usize), String> {
     let biomes = opened.biomes();
+    let view = opened.view_source(packs);
     let job = Job {
-        source: &opened.view_source(stack),
-        stack,
+        source: &*view,
+        packs,
         biomes: biomes.as_ref().map(|b| b as &dyn BiomeSource),
         dim: request.dim,
         cut: request.top,
@@ -259,11 +257,12 @@ fn differing_columns(a: &ColumnTints, b: &ColumnTints) -> usize {
 /// Checks the area of `request` and returns the report text.
 pub fn run(
     opened: &OpenWorld,
-    stack: &PackStack,
-    biome_tints: &BiomeTints,
+    packs: &Packs,
+    biome_tints: &Tints,
     request: &Request,
 ) -> Result<String, String> {
-    let source: &dyn world::WorldSource = &opened.view_source(stack);
+    let view = opened.view_source(packs);
+    let source: &dyn world::WorldSource = &*view;
     // Without region files both pictures take the same tints, so the biome does not matter.
     let tints = biome_tints.colours("plains")?;
     let [x0, z0, x1, z1] = request.area;
@@ -290,8 +289,8 @@ pub fn run(
         ));
     }
     let cached = match (request.side, request.cache_dir.as_deref()) {
-        (Some(yaw), _) => Some(side_regions(opened, stack, request, yaw)?),
-        (None, Some(dir)) => Some(cached_regions(opened, stack, request, dir)?),
+        (Some(yaw), _) => Some(side_regions(opened, packs, request, yaw)?),
+        (None, Some(dir)) => Some(cached_regions(opened, packs, request, dir)?),
         (None, None) => None,
     };
     let around_area = match &cached {
@@ -299,7 +298,7 @@ pub fn run(
         None => [x0 - m, z0 - m, x1 + m, z1 + m],
     };
     let mut registry = Registry::new();
-    let mut cells = BedrockCells::new(stack, &mut registry);
+    let mut cells = packs.cells(&mut registry);
     let (around, _) =
         scene::build(source, boxed(around_area)?, &mut cells).map_err(|e| e.to_string())?;
     let (full, _) =
@@ -308,7 +307,7 @@ pub fn run(
     let cover = iso::cover_model(&mut registry);
     let (hidden, kept) = match &cached {
         Some((regions, _)) => {
-            let mut cells = BedrockCells::new(stack, &mut registry);
+            let mut cells = packs.cells(&mut registry);
             let hidden = iso::scene_of(regions, *full.bbox(), &mut cells, cover)?;
             let kept = uncovered(&hidden, cover);
             (hidden, kept)
@@ -322,14 +321,14 @@ pub fn run(
             (hidden, keep.count())
         }
     };
-    let atlas = atlas::build_atlas(stack, &atlas::model_image_keys(&registry));
+    let atlas = packs.atlas(&model_image_keys(&registry));
     // With region files the tints come from the world for one picture and from the files for
     // the other.
-    let columns = match (&cached, opened.bedrock()) {
-        (Some((regions, _)), Some(world)) => {
-            let (from_world, _) = project::column_tints(world, &full, biome_tints, &tints)?;
-            let colours =
-                |id: u16| biome_name(i32::from(id)).and_then(|name| biome_tints.colours(name).ok());
+    let columns = match (&cached, opened.biomes()) {
+        (Some((regions, _)), Some(biomes)) => {
+            let (from_world, _) =
+                project::column_tints(opened.source(), &biomes, &full, biome_tints, &tints)?;
+            let colours = |id: u16| biome_tints.of_id(i32::from(id));
             let from_files = iso::column_tints(regions, *full.bbox(), colours, &tints);
             Some([from_world, from_files])
         }

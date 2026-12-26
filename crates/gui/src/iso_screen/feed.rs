@@ -135,7 +135,7 @@ impl IsoScreen {
     pub(super) fn ask(&mut self, ask: Ask) {
         let picker = self.picker.get_or_insert_with(|| {
             let (world, tops) = (Arc::clone(&self.world), Arc::clone(&self.tops));
-            Picker::start(world, self.ctx.clone(), tops)
+            Picker::start(world, Arc::clone(&self.packs), self.ctx.clone(), tops)
         });
         self.waiting[ask.kind()] = true;
         picker.ask(ask);

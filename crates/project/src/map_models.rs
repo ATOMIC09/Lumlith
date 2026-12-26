@@ -1,46 +1,40 @@
-//! The Bedrock side of the map: cell models and the icons of the models.
+//! The cell models of the map and the icons of the models.
 
-use bedrock::BedrockWorld;
-use bedrock::atlas;
-use bedrock::biome_names::biome_name;
-use bedrock::biomes::{ChunkBiomes, read_chunk_biomes};
-use bedrock::packs::PackStack;
-use bedrock::scene_cells::BedrockCells;
-use bedrock::tints::BiomeTints;
+use blocks::atlas::models_image_keys;
 use blocks::surface::TintColours;
 use blocks::{Context, ModelId, Registry};
-use map::{BiomeGrid, BiomeSource, Cached, IconCache, IconKind, MapModels, icon_key};
+use map::{BiomeSource, Cached, IconCache, IconKind, MapModels, icon_key};
 use rayon::prelude::*;
 use scene::{CellModel, CellModels, CellRules};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use world::{BlockState, ChunkPos, Dimension, WorldError};
+use world::BlockState;
 
-use crate::OpenWorld;
+use crate::{Cells, Packs, Tints};
 
-/// Bedrock cell models that also make icons.
-pub struct BedrockMap<'a> {
-    cells: BedrockCells<'a>,
-    stack: &'a PackStack,
+/// Cell models that also make icons.
+pub struct WorldModels<'a> {
+    cells: Cells<'a>,
+    packs: &'a Packs,
     tints: TintColours,
     biomes: Option<&'a dyn BiomeSource>,
-    biome_tints: Option<&'a BiomeTints>,
+    biome_tints: Option<&'a Tints>,
     icon_cache: Option<IconCache>,
     image_hashes: HashMap<String, u64>,
 }
 
-impl<'a> BedrockMap<'a> {
-    /// Models built from `stack` into `registry`; icons use the colours `tints`; the columns
+impl<'a> WorldModels<'a> {
+    /// Models built from `packs` into `registry`; icons use the colours `tints`; the columns
     /// get their biome ids from `biomes`.
     pub fn new(
-        stack: &'a PackStack,
+        packs: &'a Packs,
         registry: &'a mut Registry,
         tints: TintColours,
         biomes: Option<&'a dyn BiomeSource>,
-    ) -> BedrockMap<'a> {
-        BedrockMap {
-            cells: BedrockCells::new(stack, registry),
-            stack,
+    ) -> WorldModels<'a> {
+        WorldModels {
+            cells: packs.cells(registry),
+            packs,
             tints,
             biomes,
             biome_tints: None,
@@ -50,13 +44,13 @@ impl<'a> BedrockMap<'a> {
     }
 
     /// Lets the map tint each column by its biome, with the colours of `biome_tints`.
-    pub fn with_biome_tints(mut self, biome_tints: &'a BiomeTints) -> BedrockMap<'a> {
+    pub fn with_biome_tints(mut self, biome_tints: &'a Tints) -> WorldModels<'a> {
         self.biome_tints = Some(biome_tints);
         self
     }
 
     /// Keeps the icons in the file `path`: icons found there are not made again.
-    pub fn with_icon_cache(mut self, path: PathBuf) -> BedrockMap<'a> {
+    pub fn with_icon_cache(mut self, path: PathBuf) -> WorldModels<'a> {
         self.icon_cache = Some(IconCache::open(path));
         self
     }
@@ -77,36 +71,7 @@ impl<'a> BedrockMap<'a> {
     }
 }
 
-/// The biomes of a Bedrock world.
-pub struct WorldBiomes<'a>(pub &'a BedrockWorld);
-
-impl OpenWorld {
-    /// The biomes of the world, if it has any.
-    pub fn biomes(&self) -> Option<WorldBiomes<'_>> {
-        self.bedrock().map(WorldBiomes)
-    }
-}
-
-/// The biome ids of one Bedrock chunk.
-struct Grid(ChunkBiomes);
-
-impl BiomeGrid for Grid {
-    fn id_at(&self, x: usize, y: i32, z: usize) -> Option<i32> {
-        self.0.id_at(x, y, z)
-    }
-}
-
-impl BiomeSource for WorldBiomes<'_> {
-    fn chunk_biomes(
-        &self,
-        dim: Dimension,
-        pos: ChunkPos,
-    ) -> Result<Option<Box<dyn BiomeGrid>>, WorldError> {
-        Ok(read_chunk_biomes(self.0, dim, pos)?.map(|b| Box::new(Grid(b)) as Box<dyn BiomeGrid>))
-    }
-}
-
-impl CellModels for BedrockMap<'_> {
+impl CellModels for WorldModels<'_> {
     fn rules(&self) -> &dyn CellRules {
         self.cells.rules()
     }
@@ -121,7 +86,7 @@ impl CellModels for BedrockMap<'_> {
     }
 }
 
-impl MapModels for BedrockMap<'_> {
+impl MapModels for WorldModels<'_> {
     fn registry(&self) -> &Registry {
         self.cells.registry()
     }
@@ -134,20 +99,20 @@ impl MapModels for BedrockMap<'_> {
         let registry = self.cells.registry();
         let Some(cache) = self.icon_cache.as_mut() else {
             // An atlas of only the images these models use.
-            let keys = atlas::models_image_keys(registry, models);
-            let packed = atlas::build_atlas(self.stack, &keys);
+            let keys = models_image_keys(registry, models);
+            let packed = self.packs.atlas(&keys);
             let tints = &self.tints;
             return models
                 .par_iter()
                 .map(|&m| trace::make_icon(registry, &packed.atlas, tints, m))
                 .collect();
         };
-        let (stack, hashes) = (self.stack, &mut self.image_hashes);
+        let (packs, hashes) = (self.packs, &mut self.image_hashes);
         let keys: Vec<u64> = models
             .iter()
             .map(|&m| {
                 icon_key(registry, m, &self.tints, IconKind::Plain, &mut |k| {
-                    image_hash(stack, hashes, k)
+                    image_hash(packs, hashes, k)
                 })
             })
             .collect();
@@ -160,7 +125,7 @@ impl MapModels for BedrockMap<'_> {
             .collect();
         if !missing.is_empty() {
             // An atlas of only the images the models to make use.
-            let packed = atlas::build_atlas(stack, &atlas::models_image_keys(registry, &missing));
+            let packed = packs.atlas(&models_image_keys(registry, &missing));
             // Made on all threads, then stored in the order of the models, so that the cache file
             // does not depend on the threads.
             let made: Vec<trace::Icon> = missing
@@ -184,23 +149,17 @@ impl MapModels for BedrockMap<'_> {
 
     fn split_icons(&mut self, models: &[ModelId]) -> Vec<Vec<trace::SplitIcon>> {
         let registry = self.cells.registry();
-        // The water coverages the biomes have (three in the game), smallest first.
-        let mut coverages: Vec<f32> = self
-            .biome_tints
-            .map(|b| b.iter().map(|t| t.transparency).collect())
-            .unwrap_or_default();
-        coverages.sort_by(f32::total_cmp);
-        coverages.dedup();
+        let coverages: Vec<f32> = self.biome_tints.map(Tints::coverages).unwrap_or_default();
         let Some(cache) = self.icon_cache.as_mut() else {
-            let keys = atlas::models_image_keys(registry, models);
-            let packed = atlas::build_atlas(self.stack, &keys);
+            let keys = models_image_keys(registry, models);
+            let packed = self.packs.atlas(&keys);
             let tints = &self.tints;
             return models
                 .par_iter()
                 .map(|&m| trace::make_split_icons(registry, &packed.atlas, tints, m, &coverages))
                 .collect();
         };
-        let (stack, hashes) = (self.stack, &mut self.image_hashes);
+        let (packs, hashes) = (self.packs, &mut self.image_hashes);
         let keys: Vec<u64> = models
             .iter()
             .map(|&m| {
@@ -209,7 +168,7 @@ impl MapModels for BedrockMap<'_> {
                     m,
                     &self.tints,
                     IconKind::Split(&coverages),
-                    &mut |k| image_hash(stack, hashes, k),
+                    &mut |k| image_hash(packs, hashes, k),
                 )
             })
             .collect();
@@ -222,7 +181,7 @@ impl MapModels for BedrockMap<'_> {
             .map(|(&m, _)| m)
             .collect();
         if !missing.is_empty() {
-            let packed = atlas::build_atlas(stack, &atlas::models_image_keys(registry, &missing));
+            let packed = packs.atlas(&models_image_keys(registry, &missing));
             let tints = &self.tints;
             let made: Vec<Vec<trace::SplitIcon>> = missing
                 .par_iter()
@@ -244,8 +203,7 @@ impl MapModels for BedrockMap<'_> {
     }
 
     fn biome_colours(&self, id: u16) -> Option<TintColours> {
-        let name = biome_name(i32::from(id))?;
-        self.biome_tints?.colours(name).ok()
+        self.biome_tints?.of_id(i32::from(id))
     }
 
     fn default_colours(&self) -> TintColours {
@@ -265,12 +223,12 @@ impl MapModels for BedrockMap<'_> {
 
 /// The hash of the pixels (and size) of the image `key` as the atlas would take it; a fixed value
 /// for an image that cannot be read. Kept per key.
-fn image_hash(stack: &PackStack, hashes: &mut HashMap<String, u64>, key: &str) -> u64 {
+fn image_hash(packs: &Packs, hashes: &mut HashMap<String, u64>, key: &str) -> u64 {
     if let Some(&h) = hashes.get(key) {
         return h;
     }
     let mut h = map::Hasher::new();
-    match atlas::load_texture(stack, key) {
+    match packs.texture(key) {
         Ok(img) => {
             h.bytes(&img.width.to_le_bytes());
             h.bytes(&img.height.to_le_bytes());

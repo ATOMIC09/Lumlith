@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use bedrock::tints::BiomeTints;
+use project::Tints;
 use project::{
     Device, Error, Folders, JobState, LoadedScene, OpenWorld, Outputs, Packs, QueueHost, RenderId,
     RenderJob, RenderOrder, RenderQueue, RenderRow, RenderState, SceneBox, SceneFile, SceneMode,
@@ -49,7 +49,7 @@ struct Changes {
 struct Host {
     folders: Folders,
     packs: Arc<Packs>,
-    tints: Arc<BiomeTints>,
+    tints: Arc<Tints>,
     changes: Arc<Changes>,
 }
 
@@ -59,7 +59,7 @@ impl QueueHost for Host {
         self.folders.open_world(world).map(Arc::new)
     }
 
-    fn packs(&self) -> Result<(Arc<Packs>, Arc<BiomeTints>), Error> {
+    fn packs(&self) -> Result<(Arc<Packs>, Arc<Tints>), Error> {
         Ok((Arc::clone(&self.packs), Arc::clone(&self.tints)))
     }
 
@@ -75,7 +75,7 @@ struct Setup {
     changes: Arc<Changes>,
     folders: Folders,
     packs: Arc<Packs>,
-    tints: Arc<BiomeTints>,
+    tints: Arc<Tints>,
     device: gpu::Gpu,
 }
 

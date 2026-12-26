@@ -1,14 +1,7 @@
 //! A render box of a world with everything a tracer needs, loaded once.
 
 use bedrock::atlas::{self, WorldAtlas};
-use bedrock::details::{self, DetailCounts, Details, Sources};
-use bedrock::entities::BlockBox;
-use bedrock::font::Font;
-use bedrock::maps;
-use bedrock::models;
-use bedrock::packs::{PackStack, read_latest};
-use bedrock::scene_cells::BedrockCells;
-use bedrock::tints::BiomeTints;
+use bedrock::details::{self, DetailCounts};
 use blocks::Registry;
 use blocks::surface::{ColumnTints, TintColours};
 use scene::{BuildStats, RenderBox, Scene, drop_aside};
@@ -16,10 +9,12 @@ use std::collections::BTreeMap;
 use trace::{PathSettings, Tracer, Watch};
 use world::Dimension;
 
+use crate::edition::world_details;
+
 use crate::nether_fog::{self, FogGrid};
 use crate::{
-    Error, JobState, Mode, OpenWorld, Packs, SceneFile, Stage, column_tints::column_tints_watched,
-    other,
+    Error, JobState, Mode, OpenWorld, Packs, SceneFile, Stage, Tints,
+    column_tints::column_tints_watched, other,
 };
 
 /// A scene with its models, atlas and tints.
@@ -37,9 +32,6 @@ pub struct LoadedScene {
     missing: BTreeMap<String, usize>,
 }
 
-/// How far (in blocks) past the box the foot of an armor stand may be for it to reach in.
-const STAND_REACH: i32 = 2;
-
 impl LoadedScene {
     /// Loads `bbox` of the world; `None` when `state` was cancelled.
     ///
@@ -48,69 +40,23 @@ impl LoadedScene {
     pub fn load(
         opened: &OpenWorld,
         packs: &Packs,
-        biome_tints: &BiomeTints,
+        biome_tints: &Tints,
         tint_colours: TintColours,
         world_tints: bool,
         bbox: RenderBox,
         state: &JobState,
     ) -> Result<Option<LoadedScene>, Error> {
-        let stack = packs.stack();
         if state.cancelled() {
             return Ok(None);
         }
         state.set_stage(Stage::World);
         let mut registry = Registry::new();
-        let mut cells = BedrockCells::new(stack, &mut registry);
+        let mut cells = packs.cells(&mut registry);
         let built = scene::build_watched(opened.source(), bbox, &mut cells, state);
         let Some((scene, stats)) = built.map_err(other)? else {
             return Ok(None);
         };
-        // What the block states do not say: bed colours, sign texts, banners, framed items, armor
-        // stands.
-        let found = match opened.bedrock() {
-            Some(world) => {
-                let area = BlockBox {
-                    min: bbox.min,
-                    max: bbox.max,
-                };
-                let entities = world.block_entities(bbox.dim, &area);
-                let mut font = Font::from_packs(packs.dir(), stack);
-                let mut sources = Sources {
-                    font: &mut font,
-                    has_image: &|key| stack.files.contains_key(key),
-                    image: &|key| atlas::load_texture(stack, key).ok(),
-                    map: &|id| maps::map_image_name(world, id),
-                    block_model: &|state| models::build_model(stack, state),
-                };
-                let mut found = details::block_details(
-                    &entities.values,
-                    |[x, y, z]| {
-                        // Asked for partners of chests too, which may lie outside the box.
-                        if !bbox.contains(x, y, z) {
-                            return None;
-                        }
-                        let id = scene.model_id(scene.cell(x, y, z))?;
-                        Some((registry.states(id), registry.get(id)))
-                    },
-                    &mut sources,
-                    || state.cancelled(),
-                );
-                let near = BlockBox {
-                    min: bbox.min.map(|v| v.saturating_sub(STAND_REACH)),
-                    max: bbox.max.map(|v| v.saturating_add(STAND_REACH)),
-                };
-                let stands = world.armor_stands(bbox.dim, &near);
-                details::armor_stands(
-                    &stands.values,
-                    &|path| read_latest(packs.dir(), stack, path),
-                    &sources,
-                    &mut found,
-                    || state.cancelled(),
-                );
-                found
-            }
-            None => Details::default(),
-        };
+        let found = world_details(opened, packs, bbox, &scene, &registry, state);
         if state.cancelled() {
             drop_aside(scene);
             return Ok(None);
@@ -122,16 +68,23 @@ impl LoadedScene {
         }
         state.set_stage(Stage::Textures);
         let keys = atlas::model_image_keys(&registry);
-        let atlas = atlas::build_atlas_with(stack, &keys, &found.images);
+        let atlas = packs.atlas_with(&keys, &found.images);
         if state.cancelled() {
             drop_aside(scene);
             return Ok(None);
         }
         state.set_stage(Stage::Tints);
-        let columns = match opened.bedrock() {
-            Some(world) if world_tints => {
-                let tints = column_tints_watched(world, &scene, biome_tints, &tint_colours, state)
-                    .map_err(Error::Other)?;
+        let columns = match opened.biomes() {
+            Some(biomes) if world_tints => {
+                let tints = column_tints_watched(
+                    opened.source(),
+                    &biomes,
+                    &scene,
+                    biome_tints,
+                    &tint_colours,
+                    state,
+                )
+                .map_err(Error::Other)?;
                 let Some(tints) = tints else {
                     drop_aside(scene);
                     return Ok(None);
@@ -144,10 +97,11 @@ impl LoadedScene {
             drop_aside((scene, columns));
             return Ok(None);
         }
-        let sky_pictures = sky_pictures(stack, bbox.dim);
-        let fog = match opened.bedrock() {
-            Some(world) if bbox.dim == Dimension::Nether => {
-                let grid = FogGrid::load(world, stack, &bbox, state).map_err(other)?;
+        let sky_pictures = packs.sky_pictures(bbox.dim);
+        let fog = match opened.biomes() {
+            Some(biomes) if bbox.dim == Dimension::Nether => {
+                let fogs = packs.nether_fogs();
+                let grid = FogGrid::load(&biomes, &fogs, &bbox, state).map_err(other)?;
                 let Some(grid) = grid else {
                     drop_aside((scene, columns));
                     return Ok(None);
@@ -251,50 +205,11 @@ impl LoadedScene {
     }
 }
 
-/// The game's pictures of the sun, the full moon and (in the overworld) the clouds, as the tracer
-/// takes them; in the End those of its sky's pattern and purple glow, and in the Nether none. A
-/// picture that is not there or not square is left out.
-fn sky_pictures(stack: &PackStack, dim: Dimension) -> Vec<u32> {
-    let square = |key: &str| {
-        let image = stack.image(&format!("textures/environment/{key}")).ok();
-        image.filter(|i| i.width == i.height)
-    };
-    match dim {
-        Dimension::Nether => return Vec::new(),
-        Dimension::End => {
-            let (pattern, glow) = (square("end_sky"), square("end_flash"));
-            return trace::sky_pictures(
-                pattern.as_ref().map(|i| (i.width, &i.pixels[..])),
-                glow.as_ref().map(|i| (i.width, &i.pixels[..])),
-                None,
-            );
-        }
-        Dimension::Overworld => {}
-    }
-    let clouds = square("clouds");
-    let sun = square("sun");
-    // Four phases across and two down; the first is the full moon.
-    let moon = stack.image("textures/environment/moon_phases").ok();
-    let full = moon.and_then(|i| {
-        let side = i.width / 4;
-        let rows = i.pixels.chunks_exact(i.width as usize * 4);
-        let full: Vec<u8> = rows
-            .take(side as usize)
-            .flat_map(|row| &row[..side as usize * 4])
-            .copied()
-            .collect();
-        (i.height == 2 * side).then_some((side, full))
-    });
-    trace::sky_pictures(
-        sun.as_ref().map(|i| (i.width, &i.pixels[..])),
-        full.as_ref().map(|(side, rgba)| (*side, &rgba[..])),
-        clouds.as_ref().map(|i| (i.width, &i.pixels[..])),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bedrock::details::{Details, Sources};
+    use bedrock::font::Font;
     use blocks::atlas::AtlasBuilder;
     use blocks::{Material, ModelFace, Opacity, Part};
     use trace::Camera;

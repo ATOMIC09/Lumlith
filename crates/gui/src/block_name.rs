@@ -1,9 +1,8 @@
 //! What is under the pointer: the words for a column, and the asking for them.
 
-use bedrock::shown_names;
 use eframe::egui;
 use map::PaletteEntry;
-use project::Column;
+use project::{Column, Packs};
 use world::{BlockState, PropValue};
 
 use crate::map_worker::{MapWorker, NameAsk};
@@ -52,7 +51,7 @@ fn blocks<'a>(
             .filter(|s| kind(&s.name) == "water" && kind(&block.name) != "water")
             .filter(|_| !above_water(block));
         // An air cell that only shows parts of a block beside it has no name.
-        let block = Some(block).filter(|b| b.name != bedrock::view_data::AIR);
+        let block = Some(block).filter(|b| !b.is_only_parts());
         water.into_iter().chain(block)
     })
 }
@@ -60,6 +59,7 @@ fn blocks<'a>(
 /// The words for a column whose cells are given top first, each with its two layers: the top
 /// block, and what is seen under it where it can be seen through. `None` for an empty column.
 pub fn column_text<'a>(
+    packs: &Packs,
     cells: impl IntoIterator<Item = (&'a BlockState, Option<&'a BlockState>)>,
 ) -> Option<String> {
     let mut blocks = blocks(cells);
@@ -67,16 +67,16 @@ pub fn column_text<'a>(
     let under = see_through(&top.name)
         .then(|| blocks.find(|b| kind(&b.name) != kind(&top.name)))
         .flatten();
-    let top = shown_names::block(top);
+    let top = packs.block_name(top);
     Some(match under {
-        Some(under) => format!("{top} over {}", shown_names::block(under)),
+        Some(under) => format!("{top} over {}", packs.block_name(under)),
         None => top,
     })
 }
 
 /// [`column_text`] of the cells of a map column.
-pub fn of_cells(cells: &[PaletteEntry]) -> Option<String> {
-    column_text(cells.iter().map(|c| (&c.layer0, c.layer1.as_ref())))
+pub fn of_cells(packs: &Packs, cells: &[PaletteEntry]) -> Option<String> {
+    column_text(packs, cells.iter().map(|c| (&c.layer0, c.layer1.as_ref())))
 }
 
 /// What the status bar says of a column.
@@ -90,10 +90,10 @@ pub struct Named {
 
 impl Named {
     /// Block and biome of a map column; `None` for an empty one.
-    pub fn of_column(column: &Column) -> Option<Named> {
+    pub fn of_column(packs: &Packs, column: &Column) -> Option<Named> {
         Some(Named {
-            block: of_cells(&column.cells)?,
-            biome: column.biome.and_then(|id| shown_names::biome(id.into())),
+            block: of_cells(packs, &column.cells)?,
+            biome: column.biome.and_then(|id| packs.biome_name(id.into())),
         })
     }
 
@@ -126,8 +126,8 @@ impl Ray {
     }
 
     /// [`column_text`] of the cells taken.
-    pub fn text(&self) -> Option<String> {
-        column_text(self.cells())
+    pub fn text(&self, packs: &Packs) -> Option<String> {
+        column_text(packs, self.cells())
     }
 
     fn cells(&self) -> impl Iterator<Item = (&BlockState, Option<&BlockState>)> {
@@ -220,9 +220,30 @@ impl Names {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use project::Folders;
     use world::Dimension;
 
     use super::*;
+
+    /// Packs of a folder that holds no game file: names need none.
+    fn packs() -> Packs {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "lumlith-names-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(dir.join("vanilla")).unwrap();
+        let folders = Folders {
+            packs_dir: Some(dir.clone()),
+            ..Folders::default()
+        };
+        let packs = folders.open_packs().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        packs
+    }
 
     fn state(name: &str) -> BlockState {
         BlockState::new(format!("minecraft:{name}"), vec![])
@@ -233,7 +254,7 @@ mod tests {
             .iter()
             .map(|&(a, b)| (state(a), b.map(state)))
             .collect();
-        column_text(states.iter().map(|(a, b)| (a, b.as_ref())))
+        column_text(&packs(), states.iter().map(|(a, b)| (a, b.as_ref())))
     }
 
     fn said(cells: &[(&str, Option<&str>)]) -> String {
@@ -276,7 +297,7 @@ mod tests {
             )],
         );
         let water = state("water");
-        let text = column_text([(&slab, Some(&water))]);
+        let text = column_text(&packs(), [(&slab, Some(&water))]);
         assert_eq!(text.as_deref(), Some("Oak slab"));
     }
 
@@ -303,7 +324,7 @@ mod tests {
             biome,
         };
         let texts = |cells: &[&str], biome| {
-            Named::of_column(&column(cells, biome)).map(|n| n.texts().collect::<Vec<_>>())
+            Named::of_column(&packs(), &column(cells, biome)).map(|n| n.texts().collect::<Vec<_>>())
         };
         let grass = ["grass"];
         let both = ["Grass block, Plains", "Grass block"].map(String::from);
@@ -340,23 +361,23 @@ mod tests {
             assert!(ray.take(&state("water"), None));
         }
         assert!(!ray.take(&state("sand"), None));
-        assert_eq!(ray.text().as_deref(), Some("Water over Sand"));
+        assert_eq!(ray.text(&packs()).as_deref(), Some("Water over Sand"));
         let mut ray = Ray::default();
         assert!(!ray.take(&state("stone"), None));
-        assert_eq!(ray.text().as_deref(), Some("Stone"));
+        assert_eq!(ray.text(&packs()).as_deref(), Some("Stone"));
         let mut ray = Ray::default();
         assert!(!ray.take(&state("seagrass"), Some(&state("water"))));
-        assert_eq!(ray.text().as_deref(), Some("Water over Seagrass"));
+        assert_eq!(ray.text(&packs()).as_deref(), Some("Water over Seagrass"));
         // Nothing under the water.
         let mut ray = Ray::default();
         assert!(ray.take(&state("water"), None));
-        assert_eq!(ray.text().as_deref(), Some("Water"));
-        assert_eq!(Ray::default().text(), None);
+        assert_eq!(ray.text(&packs()).as_deref(), Some("Water"));
+        assert_eq!(Ray::default().text(&packs()), None);
         // An air cell with another block's parts is passed by.
         let mut ray = Ray::default();
-        assert!(ray.take(&BlockState::new(bedrock::view_data::AIR, vec![]), None));
+        assert!(ray.take(&BlockState::new(world::AIR, vec![]), None));
         assert!(!ray.take(&state("stone"), None));
-        assert_eq!(ray.text().as_deref(), Some("Stone"));
+        assert_eq!(ray.text(&packs()).as_deref(), Some("Stone"));
     }
 
     #[test]

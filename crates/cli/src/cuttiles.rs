@@ -4,10 +4,10 @@
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
-use bedrock::tints::BiomeTints;
 use map::{Empty, MapLevel, TileKey};
 use project::{
-    Error, MapShade, MapTiles, OpenWorld, Packs, Tile, TileSettings, scan_start, with_map_tiles,
+    Error, MapShade, MapTiles, OpenWorld, Packs, Tile, TileSettings, Tints, scan_start,
+    with_map_tiles,
 };
 use world::Dimension;
 
@@ -147,7 +147,7 @@ fn drag(tiles: &mut MapTiles<'_>, keys: &[TileKey]) -> Result<Dragged, Error> {
 pub fn run(
     opened: &OpenWorld,
     packs: &Packs,
-    biome_tints: &BiomeTints,
+    biome_tints: &Tints,
     dim: Dimension,
     threads: Option<usize>,
 ) -> Result<String, String> {

@@ -4,16 +4,15 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use bedrock::BedrockWorld;
-use bedrock::chest_halves::{ChunkEntities, ViewSource};
 pub use bedrock::discover::{WorldEntry, open_in_game};
 use bedrock::discover::{default_worlds_dirs, is_inside, list_worlds};
 use bedrock::packs::{PackStack, default_packs_dir};
 use bedrock::snapshot::{Marks, default_snapshot_dir, marks, snapshot_held};
 pub use bedrock::snapshot::{delete_held_before_exit, finish_removals};
-use bedrock::tints::BiomeTints;
 use world::{Dimension, SyntheticWorld, WorldError, WorldSource};
 
 mod column_tints;
+mod edition;
 mod game_folder;
 mod iso_far;
 mod iso_loader;
@@ -42,6 +41,7 @@ mod scene_path;
 mod settings;
 
 pub use column_tints::column_tints;
+pub use edition::{Cells, Packs, Tints, WorldBiomes};
 pub use iso_pick::{IsoBlocks, IsoHit, IsoTops};
 pub use iso_plane::{ISO_PITCH, IsoPlane};
 pub use iso_regions::{IsoLibrary, IsoPrepared};
@@ -56,7 +56,7 @@ pub use map_job::{
     MAX_PIXELS, MapDrawing, MapGpuStats, MapJob, MapShade, scan_start, write_map_png,
     write_map_png_watched,
 };
-pub use map_models::{BedrockMap, WorldBiomes};
+pub use map_models::WorldModels;
 pub use map_tiles::{
     Column, MapTiles, NO_TOP, Step, TILE_CACHE, Tile, TileSettings, TileStats, with_map_tiles,
 };
@@ -245,7 +245,7 @@ impl Folders {
         )
         .ok_or(Error::NoPacksFolder)?;
         let stack = PackStack::open(&dir).map_err(other)?;
-        Ok(Packs { dir, stack })
+        Ok(Packs::from_bedrock(dir, stack))
     }
 }
 
@@ -293,13 +293,6 @@ impl OpenWorld {
         }
     }
 
-    /// The world as the map and the isometric view read it: chests of a pair say which half they
-    /// are, and armor stands are built from `stack` (see [`ViewSource`]).
-    pub fn view_source<'a>(&'a self, stack: &'a PackStack) -> ViewSource<'a> {
-        let entities = self.bedrock().map(|w| w as &dyn ChunkEntities);
-        ViewSource::new(self.source(), entities).with_stands(stack)
-    }
-
     /// The Bedrock world, if it is one.
     pub fn bedrock(&self) -> Option<&BedrockWorld> {
         match &self.kind {
@@ -319,29 +312,6 @@ impl OpenWorld {
     /// True when the world is read from a snapshot copy.
     pub fn from_snapshot(&self) -> bool {
         matches!(self.kind, Kind::Bedrock(_, true))
-    }
-}
-
-/// The game's opened resource packs and the folder they came from.
-pub struct Packs {
-    dir: PathBuf,
-    stack: PackStack,
-}
-
-impl Packs {
-    /// The resource packs folder.
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
-    /// The opened pack stack.
-    pub fn stack(&self) -> &PackStack {
-        &self.stack
-    }
-
-    /// Loads the biome tints.
-    pub fn load_tints(&self) -> Result<BiomeTints, Error> {
-        BiomeTints::load(&self.dir, &self.stack).map_err(other)
     }
 }
 
