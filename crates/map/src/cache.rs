@@ -9,6 +9,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use blocks::Context;
 use flate2::Compression;
@@ -219,7 +220,8 @@ pub fn open(
     Ok(data)
 }
 
-/// Writes `bytes` to `path` through a `.tmp` file, making the folder if needed.
+/// Writes `bytes` to `path` through a `.tmp` file of this write alone, making the folder if
+/// needed.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_watched(path, bytes, |_| {})
 }
@@ -232,8 +234,12 @@ enum Done {
 }
 
 fn write_watched(path: &Path, bytes: &[u8], mut done: impl FnMut(Done)) -> std::io::Result<()> {
+    // A name shared with another writer of the same file would let one rename or truncate what
+    // the other has just written.
+    static WRITES: AtomicU64 = AtomicU64::new(0);
     let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    tmp.push(format!(".{}.{n}.tmp", std::process::id()));
     let tmp = Path::new(&tmp);
     let mut once = || {
         if let Some(parent) = path.parent() {
@@ -244,11 +250,16 @@ fn write_watched(path: &Path, bytes: &[u8], mut done: impl FnMut(Done)) -> std::
         done(Done::File);
         std::fs::rename(tmp, path)
     };
-    match once() {
+    let written = match once() {
         // Another window may have emptied the cache in between: once more.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => once(),
         written => written,
+    };
+    if written.is_err() {
+        // Best effort; the first failure is the one to tell.
+        let _ = std::fs::remove_file(tmp);
     }
+    written
 }
 
 /// The bytes of the cache file of `r` for a world with `stamp`, scanned with `start`.
@@ -536,6 +547,39 @@ mod tests {
     #[test]
     fn a_file_removed_before_the_rename_is_written_again() {
         emptied("before-rename", Done::File, 1).unwrap();
+    }
+
+    #[test]
+    fn two_writers_and_a_reader_do_not_disturb_each_other() {
+        let name = format!("lumlith-map-write-race-{}", std::process::id());
+        let root = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&root);
+        let path = root.join("r.0.0.map");
+        let versions = [vec![1u8; 100_000], vec![2u8; 70_000]];
+        write_atomic(&path, &versions[0]).unwrap();
+        let writing = std::sync::atomic::AtomicUsize::new(versions.len());
+        std::thread::scope(|scope| {
+            for bytes in &versions {
+                let (path, writing) = (&path, &writing);
+                scope.spawn(move || {
+                    let written: std::io::Result<()> =
+                        (0..200).try_for_each(|_| write_atomic(path, bytes));
+                    // Counted before a failure is told, so that the reader ends.
+                    writing.fetch_sub(1, Ordering::SeqCst);
+                    written.unwrap();
+                });
+            }
+            while writing.load(Ordering::SeqCst) > 0 {
+                let read = std::fs::read(&path).unwrap();
+                assert!(versions.contains(&read), "{} bytes", read.len());
+            }
+        });
+        let left: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["r.0.0.map"]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

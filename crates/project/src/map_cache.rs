@@ -58,16 +58,22 @@ fn is_cut_folder(name: &str) -> bool {
         .is_some_and(|(dim, y)| matches!(dim, "overworld" | "nether" | "end") && is_number(y))
 }
 
-/// True for the name of a region's cache file or its unfinished copy.
+/// True for the name of a region's cache file or its unfinished copy:
+/// `r.<x>.<z>.map` or `.iso`, then nothing, `.tmp` or `.<process>.<write>.tmp`.
 fn is_region_file(name: &str) -> bool {
-    name.strip_prefix("r.")
-        .and_then(|rest| {
-            [".map", ".map.tmp", ".iso", ".iso.tmp"]
-                .iter()
-                .find_map(|end| rest.strip_suffix(end))
-        })
-        .and_then(|rest| rest.split_once('.'))
-        .is_some_and(|(x, z)| is_number(x) && is_number(z))
+    let parts: Vec<&str> = name.split('.').collect();
+    let ["r", x, z, "map" | "iso", ref unfinished @ ..] = parts[..] else {
+        return false;
+    };
+    is_number(x)
+        && is_number(z)
+        && match unfinished {
+            [] | ["tmp"] => true,
+            [process, write, "tmp"] => {
+                process.parse::<u32>().is_ok() && write.parse::<u64>().is_ok()
+            }
+            _ => false,
+        }
 }
 
 /// Keeps the `keep` last modified height-cut caches in `dir` and removes the others.
@@ -328,6 +334,36 @@ mod tests {
             got.as_deref().and_then(Path::parent),
             default_cache_root().map(|p| p.join("maps")).as_deref()
         );
+    }
+
+    #[test]
+    fn a_region_file_is_known_by_its_old_and_new_names() {
+        let own = [
+            "r.0.0.map",
+            "r.-1.2.iso",
+            "r.0.0.map.tmp",
+            "r.0.0.iso.tmp",
+            "r.0.0.map.4711.0.tmp",
+            "r.-3.-4.iso.4711.12.tmp",
+        ];
+        for name in own {
+            assert!(is_region_file(name), "{name}");
+        }
+        let foreign = [
+            "r.0.0.png",
+            "r.0.map",
+            "r.0.0.map.bak",
+            "r.a.0.map",
+            "r.0.0.map.4711.tmp",
+            "r.0.0.map.x.0.tmp",
+            "r.0.0.map.4711.x.tmp",
+            "r.0.0.map.4711.0.bak",
+            "r.0.0.map.1.2.3.tmp",
+            "s.0.0.map",
+        ];
+        for name in foreign {
+            assert!(!is_region_file(name), "{name}");
+        }
     }
 
     #[test]
