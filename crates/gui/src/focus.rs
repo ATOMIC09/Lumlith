@@ -152,7 +152,7 @@ fn place(region: Region, rect: Rect) -> (Region, i32, i32) {
 }
 
 /// Where Tab goes from the `at`th of `count` controls, `back` with Shift.
-fn next(count: usize, at: Option<usize>, back: bool) -> Option<usize> {
+pub fn next(count: usize, at: Option<usize>, back: bool) -> Option<usize> {
     if count == 0 {
         return None;
     }

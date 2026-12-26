@@ -11,7 +11,7 @@ use eframe::egui::{
 };
 
 use crate::choose::{self, Choose, Which};
-use crate::layout::{Wall, layout};
+use crate::layout::{Wall, layout, listed};
 use crate::opening::Tile;
 use crate::pictures::Pictures;
 use crate::scan::Item;
@@ -39,6 +39,8 @@ pub struct WallView {
     revealed: Option<Tile>,
     /// The worlds were looked for in the game's own folders.
     game_folders: bool,
+    /// The wall of a file's worlds, which has no drop tile.
+    listed: bool,
 }
 
 impl WallView {
@@ -49,6 +51,19 @@ impl WallView {
             game_folders,
             ..WallView::default()
         }
+    }
+
+    /// The wall of the worlds of a file.
+    pub fn listed() -> WallView {
+        WallView {
+            listed: true,
+            ..WallView::default()
+        }
+    }
+
+    fn layout(&self, worlds: usize, screen: Rect) -> Wall {
+        let arrange = if self.listed { listed } else { layout };
+        arrange(worlds, screen.width(), screen.height())
     }
 
     /// Moves the focus by the arrows and the page by the wheel; returns the world to open.
@@ -62,7 +77,7 @@ impl WallView {
         busy: bool,
         covered: bool,
     ) -> Option<usize> {
-        let wall = layout(items.len(), screen.width(), screen.height());
+        let wall = self.layout(items.len(), screen);
         let tiles = &wall.tiles[..items.len()];
         let (presses, wheel, click) = ctx.input(|i| {
             let presses: Vec<Key> = i
@@ -136,7 +151,7 @@ impl WallView {
     pub fn set_focus(&mut self, focus: Option<usize>, screen: Rect, worlds: usize) {
         self.focus = focus;
         if let Some(focus) = focus.filter(|&f| f < worlds) {
-            let wall = layout(worlds, screen.width(), screen.height());
+            let wall = self.layout(worlds, screen);
             self.show_tile(wall.tiles[focus], screen.height());
             self.clamp(&wall, screen.height());
         }
@@ -182,7 +197,7 @@ impl WallView {
         drawn: &mut Vec<String>,
     ) -> bool {
         let screen = ui.max_rect();
-        let wall = layout(items.len(), screen.width(), screen.height());
+        let wall = self.layout(items.len(), screen);
         let ctx = ui.ctx().clone();
 
         let marked = match mark {
@@ -193,7 +208,8 @@ impl WallView {
                     Tile::World(path) => items.iter().position(|i| i.world.path == *path),
                     Tile::Drop => None,
                 };
-                Some((tile, index.unwrap_or(items.len())))
+                let drop = (!self.listed).then_some(items.len());
+                index.or(drop).map(|index| (tile, index))
             }
         };
         if let Some((tile, index)) = marked
@@ -287,7 +303,14 @@ impl WallView {
             }
         }
 
-        let drop = pixels::rect(ppp, wall.tiles[items.len()].translate(offset));
+        let drop = (!self.listed).then(|| wall.tiles[items.len()].translate(offset));
+        // A list has none and is never empty.
+        let Some(drop) = drop.map(|drop| pixels::rect(ppp, drop)) else {
+            if opening {
+                ctx.request_repaint();
+            }
+            return changing;
+        };
         if items.is_empty() && marked.is_none() {
             let painter = painter.clone();
             frame(&painter, drop);
@@ -331,9 +354,9 @@ fn twin_names(items: &[Item]) -> HashSet<&str> {
 }
 
 /// What the drop tile asks for.
-const DROP: &str = "Drop a world folder or scene file here";
+const DROP: &str = "Drop a world, .mcworld, .zip or scene file here";
 /// The same where the tile also has the button for the worlds' folder.
-const OR_DROP: &str = "or drop a world folder or scene file here";
+const OR_DROP: &str = "or drop a world, .mcworld, .zip or scene file here";
 
 /// What the wall without any world says, with where they were looked for.
 fn none_text(game_folders: bool) -> &'static str {

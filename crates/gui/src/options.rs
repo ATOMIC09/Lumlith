@@ -11,7 +11,8 @@ use crate::self_update::After;
 pub const USAGE: &str = "\
 usage: lumlith-app [<world>] [--worlds-dir <dir>] [--snapshot-dir <dir>] [--packs-dir <dir>] [--java-dir <dir>] [--cache-dir <dir>] [--scenes-dir <dir>] [--settings <file>] [--adapter <text>] [--script <file>]
 
-  <world>               a world to open at once: a world folder or its name
+  <world>               a world to open at once: a world folder or its name, a .mcworld or .zip
+                        file, or a world in one
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder)
   --packs-dir <dir>     the game's resource packs folder (default: the game's own folder)

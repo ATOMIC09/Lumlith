@@ -3,12 +3,14 @@
 mod asking;
 mod carry;
 mod drive;
+mod file_screen;
 mod updating;
 mod wall_screen;
 
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -25,6 +27,7 @@ use crate::card::Card;
 use crate::changed::Changed;
 use crate::choose::{self, Change, Choose};
 use crate::close_ask::{CloseAsk, Lost, only_answers};
+use crate::file_list::{FileList, Listed, is_world_file};
 use crate::focus::Keys;
 use crate::iso_worker::IsoWorker;
 use crate::light::{self, Light};
@@ -129,6 +132,10 @@ pub struct App {
     /// The name in the first screen's bar and its panel.
     about: About,
     screen: Screen<Arc<World>>,
+    /// The worlds of a file, while their list or a world from it is on screen.
+    file: Option<FileList>,
+    /// A file whose worlds are being read.
+    listing: Option<Receiver<Listed>>,
     /// The map of the opened world.
     map: Option<MapScreen>,
     /// Workers of closed maps that may still be saving.
@@ -269,6 +276,8 @@ impl App {
             wall: WallView::new(cfg!(windows) && lasting.places.folders.worlds_dir.is_none()),
             about,
             screen: Screen::Wall,
+            file: None,
+            listing: None,
             map: None,
             leaving: Vec::new(),
             leaving_previews: Vec::new(),
@@ -318,15 +327,21 @@ impl App {
         }
         app.want_pictures(&cc.egui_ctx);
         if let Some(world) = begin.world {
-            app.open(&cc.egui_ctx, Tile::Drop, world);
+            if is_world_file(Path::new(&world)) {
+                app.list_file(&cc.egui_ctx, Path::new(&world));
+            } else {
+                app.open(&cc.egui_ctx, Tile::Drop, world);
+            }
         }
         Ok(app)
     }
 
     fn want_pictures(&mut self, ctx: &egui::Context) {
+        let listed = self.file.iter().flat_map(|list| &list.items);
         let wanted: Vec<_> = self
             .items
             .iter()
+            .chain(listed)
             .filter_map(|i| Some((i.world.picture.as_deref()?, i.picture_date)))
             .collect();
         self.pictures.want(&wanted, &self.render, &self.gpu, ctx);
@@ -341,9 +356,9 @@ impl App {
         opening::start(Arc::clone(&self.opener), spec, job, ctx.clone());
     }
 
-    /// Starts opening a scene, or a folder for one that waits, on the drop tile.
-    fn open_scene(&mut self, ctx: &egui::Context, source: Source) {
-        let Some(job) = self.begin(Tile::Drop) else {
+    /// Starts opening a scene, or a world for one that waits.
+    fn open_scene(&mut self, ctx: &egui::Context, tile: Tile, source: Source) {
+        let Some(job) = self.begin(tile) else {
             return;
         };
         let opener = Arc::clone(&self.opener);
@@ -480,14 +495,19 @@ impl App {
             if matches!(self.screen, Screen::Opened { .. }) {
                 self.go_back();
             }
-            self.open_scene(ctx, Source::File(file));
+            self.leave_list(ctx);
+            self.open_scene(ctx, Tile::Drop, Source::File(file));
         }
+        self.take_listing(ctx);
         self.screen.poll();
         if matches!(self.screen, Screen::Failed { .. }) {
             self.scenes.keep_missing();
         }
         if matches!(self.screen, Screen::Opened { .. }) {
             self.about.close();
+            if let Some(list) = &mut self.file {
+                list.agreed = false;
+            }
         }
         if let Some((name, world)) = self.changed.poll() {
             self.replace(name, world);
@@ -566,23 +586,27 @@ impl App {
             if escape && !taken && !self.map.as_mut().is_some_and(MapScreen::escape) {
                 self.go_back();
             }
-            // A world folder or a scene file opens as on the first page; anything else is
+            // A world, a file of worlds or a scene file opens as on the first page; anything else is
             // left alone, so that a slip does not end the work.
             if let [one] = dropped.as_slice()
-                && (project::is_world(one) || is_scene_file(one))
+                && (project::is_world(one) || is_scene_file(one) || is_world_file(one))
             {
                 self.want(&ctx, Then::Drop(one.clone()));
             }
             return;
         }
-        self.wall_input(ui, &dropped);
+        if self.file.is_some() {
+            self.file_input(ui, &dropped, escape);
+        } else {
+            self.wall_input(ui, &dropped);
+        }
     }
 
-    /// Opens what was dropped on the window, or the folder dropped for a waiting scene.
-    fn open_dropped(&mut self, ctx: &egui::Context, path: &Path) {
+    /// Opens a world or scene file at `path`, or the world dropped for a waiting scene.
+    fn open_path(&mut self, ctx: &egui::Context, path: &Path) {
         match self.scenes.dropped(path) {
             Source::Plain(spec) => self.open(ctx, Tile::Drop, spec),
-            source => self.open_scene(ctx, source),
+            source => self.open_scene(ctx, Tile::Drop, source),
         }
     }
 
@@ -682,7 +706,11 @@ impl App {
             self.held(ui);
             return changing || self.changed.busy();
         }
-        self.draw_wall(ui)
+        if self.file.is_some() {
+            self.draw_file(ui)
+        } else {
+            self.draw_wall(ui)
+        }
     }
 
     /// Says over the window what dropping what is held over it would do.

@@ -13,7 +13,7 @@ pub struct Facts {
     pub saved_by: Option<String>,
     /// The data version of a Java world.
     pub data_version: Option<i32>,
-    /// The world's own folder, never the snapshot copy.
+    /// The world's own folder, never the snapshot copy; for a world of a file its text.
     pub folder: Option<PathBuf>,
     /// The bytes of all files in the folder.
     pub size: Option<u64>,
@@ -50,11 +50,12 @@ impl OpenWorld {
             ),
         };
         Facts {
+            size: folder.as_deref().and_then(size_of),
+            // The unpacked copy is neither named nor measured.
+            folder: folder.or_else(|| self.in_file.clone()),
             edition: self.edition(),
             saved_by,
             data_version,
-            size: folder.as_deref().and_then(size_of),
-            folder,
             mods,
             name: self.name(),
         }

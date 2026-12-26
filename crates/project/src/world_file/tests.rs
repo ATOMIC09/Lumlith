@@ -467,6 +467,54 @@ fn damaged_archives_leave_nothing() {
 }
 
 #[test]
+fn an_inner_file_that_cannot_be_read_hides_no_other_world() {
+    let tmp = Temp::new("passed");
+    let junk = || made("junk.mcworld", b"no archive");
+    let secret = || {
+        let mut secret = made("secret.mcworld", &zip(&java("", "s")));
+        secret.flags = 1;
+        secret
+    };
+    let locked = || {
+        let mut entries = java("", "l");
+        entries[0].flags = 1;
+        made("locked.mcworld", &zip(&entries))
+    };
+    let mut entries = java("w/", "Good");
+    entries.extend([junk(), secret(), locked()]);
+    let file = tmp.file("mixed.zip", &zip(&entries));
+    let list = tmp.folders().worlds_in_file(Path::new(&file)).unwrap();
+    let [only] = list.worlds() else {
+        panic!("{list:?}");
+    };
+    assert_eq!(only.name.as_deref(), Some("Good"));
+    let text = only.path.to_str().unwrap().to_string();
+    drop(list);
+    let world = tmp.folders().open_world(&text).unwrap();
+    let facts = world.facts();
+    assert_eq!(facts.folder.as_deref(), Some(Path::new(&text)));
+    assert_eq!(facts.size, None);
+    drop(world);
+    // The file alone means its only world, the broken files aside.
+    let mut entries = java("w/", "Good");
+    entries.extend([junk(), secret()]);
+    let one = tmp.file("one.zip", &zip(&entries));
+    assert!(tmp.folders().open_world(&one).is_ok());
+    for (bad, says) in [
+        (junk(), "damaged or not a zip file"),
+        (secret(), "is protected by a password"),
+        (locked(), "is protected by a password"),
+    ] {
+        let file = tmp.file("bad.zip", &zip(&[bad]));
+        let error = tmp.folders().worlds_in_file(Path::new(&file)).unwrap_err();
+        assert!(error.to_string().contains(says), "{error}");
+    }
+    assert_eq!(file_of(&text), Some(PathBuf::from(&file)));
+    assert_eq!(file_of("synthetic:demo"), None);
+    assert_eq!(tmp.left(), Vec::<String>::new());
+}
+
+#[test]
 fn a_folder_named_like_an_archive_stays_a_folder() {
     let tmp = Temp::new("folder");
     let dir = tmp.0.join("w.zip");

@@ -9,6 +9,7 @@ use eframe::egui::{
     pos2, vec2,
 };
 
+use crate::file_list::is_world_file;
 use crate::focus::{self, Region};
 use crate::fonts::{SEMIBOLD, regular, semibold};
 use crate::opening::ONE_AT_A_TIME;
@@ -18,7 +19,7 @@ use crate::wall::dashed;
 use crate::{pixels, text, theme};
 
 /// Said of what is held over the window and cannot be opened.
-const NOT_OPENED: &str = "This is not a world folder or scene file";
+const NOT_OPENED: &str = "This is not a world or scene file";
 
 /// What the top bar of an opened world leaves and tells.
 pub struct WorldScreen {
@@ -234,7 +235,7 @@ pub fn one_line(
 /// What dropping the held folders would do.
 fn held_text(held: &[PathBuf]) -> String {
     match held {
-        [one] if project::is_world(one) || is_scene_file(one) => {
+        [one] if project::is_world(one) || is_scene_file(one) || is_world_file(one) => {
             let name = one.file_name().unwrap_or(one.as_os_str());
             format!("Open {}", name.to_string_lossy())
         }
@@ -278,6 +279,9 @@ mod tests {
         assert_eq!(held_text(std::slice::from_ref(&scene)), NOT_OPENED);
         std::fs::write(&scene, b"x").unwrap();
         assert_eq!(held_text(&[scene]), "Open view.json");
+        let zip = dir.join("backups.ZIP");
+        std::fs::write(&zip, b"x").unwrap();
+        assert_eq!(held_text(&[zip]), "Open backups.ZIP");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

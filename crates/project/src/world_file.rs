@@ -134,6 +134,12 @@ fn is_in(inner: &str, entry: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
+/// The `.mcworld` or `.zip` file that the text `spec` names, or names a world in; `None` for
+/// any other text. The file is not looked into.
+pub fn file_of(spec: &str) -> Option<PathBuf> {
+    split(spec).map(|(file, _)| file)
+}
+
 /// The name of the world folder of an archive text, for file names.
 pub(crate) fn folder_name(spec: &str) -> Option<String> {
     let (file, inner) = split(spec)?;
@@ -165,6 +171,8 @@ struct Place {
 struct Contents {
     archives: Vec<Archive>,
     worlds: Vec<Place>,
+    /// Why the first inner `.mcworld` that was passed over could not be read.
+    passed: Option<Error>,
 }
 
 /// Reads the index of `file` and of those inner `.mcworld` files that `inner` may mean, which
@@ -187,14 +195,25 @@ fn look(file: &Path, inner: &str, folder: &Path) -> Result<Contents, Error> {
         })
         .collect();
     let mut inners = Vec::new();
+    let mut passed = None;
     for at in mcworlds {
         let name = outer.entries[at].name.clone();
         if !inner.is_empty() && !is_in(inner, &name) {
             continue;
         }
         let to = folder.join(format!("inner-{}.mcworld", inners.len() + 1));
-        unpack::entry(&outer, at, &to)?;
-        let archive = Archive::open_as(&to, outer.shown.clone())?;
+        let opened = unpack::entry(&outer, at, &to)
+            .and_then(|()| Archive::open_as(&to, outer.shown.clone()));
+        let archive = match opened {
+            Ok(archive) => archive,
+            // The one that was asked for is told of; others do not hide the rest.
+            Err(e) if !inner.is_empty() => return Err(e),
+            Err(e) => {
+                let _ = std::fs::remove_file(&to);
+                passed.get_or_insert(e);
+                continue;
+            }
+        };
         for found in worlds::find(&archive) {
             let rel = match found.folder() {
                 "" => name.clone(),
@@ -210,7 +229,11 @@ fn look(file: &Path, inner: &str, folder: &Path) -> Result<Contents, Error> {
     }
     let mut archives = vec![outer];
     archives.extend(inners);
-    Ok(Contents { archives, worlds })
+    Ok(Contents {
+        archives,
+        worlds,
+        passed,
+    })
 }
 
 /// The one world of `worlds` that `inner` means.
@@ -273,14 +296,24 @@ impl Folders {
         let held = self.new_folder()?;
         let contents = look(file, "", held.dir())?;
         let shown = file.to_string_lossy().into_owned();
-        if contents.worlds.is_empty() {
-            return Err(Error::Other(format!("{shown} holds no Minecraft world")));
-        }
+        let mut passed = contents.passed;
+        // `None` for a world of an inner file that could not be read.
         let mut changed = Vec::new();
         for (i, world) in contents.worlds.iter().enumerate() {
             let archive = &contents.archives[world.archive];
             let dir = held.dir().join(i.to_string());
-            changed.push(unpack::small_files(archive, &world.found, &dir)?);
+            match unpack::small_files(archive, &world.found, &dir) {
+                Ok(time) => changed.push(Some(time)),
+                Err(e) if world.archive > 0 => {
+                    passed.get_or_insert(e);
+                    changed.push(None);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        if changed.iter().all(Option::is_none) {
+            let none = || Error::Other(format!("{shown} holds no Minecraft world"));
+            return Err(passed.unwrap_or_else(none));
         }
         // The inner files can be big and are not needed any more.
         let inners = contents.archives.len() - 1;
@@ -294,6 +327,11 @@ impl Folders {
         read.extend(bedrock.into_iter().map(WorldEntry::from));
         let java = java::discover::list_worlds(held.dir()).map_err(other)?;
         read.extend(java.into_iter().map(WorldEntry::from));
+        // What a world passed over has left goes with the folder.
+        read.retain(|entry| {
+            let i = entry.folder.parse::<usize>().ok();
+            !i.is_some_and(|i| changed.get(i) == Some(&None))
+        });
         for entry in &mut read {
             let Some(i) = entry.folder.parse::<usize>().ok() else {
                 continue;
@@ -303,7 +341,7 @@ impl Folders {
             };
             entry.folder = name_of(file, &world.rel);
             entry.path = PathBuf::from(text_of(&shown, &world.rel));
-            entry.changed = changed[i];
+            entry.changed = changed[i].flatten();
         }
         sort_newest_first(&mut read);
         Ok(FileWorlds {
@@ -320,7 +358,12 @@ impl Folders {
         inner: &str,
     ) -> Result<Unpacked, Error> {
         let held = self.new_folder()?;
-        let contents = look(file, inner, held.dir())?;
+        let mut contents = look(file, inner, held.dir())?;
+        if contents.worlds.is_empty()
+            && let Some(e) = contents.passed.take()
+        {
+            return Err(e);
+        }
         let world = choose(&contents.worlds, spec, inner)?;
         let edition = world.found.edition;
         unpack::world(&contents.archives[world.archive], &world.found, held.dir())?;

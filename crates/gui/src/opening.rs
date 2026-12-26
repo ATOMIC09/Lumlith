@@ -9,6 +9,7 @@ use eframe::egui;
 use project::{Error, OpenWorld, Places};
 use world::SyntheticWorld;
 
+use crate::file_list::without_path;
 use crate::map_worker::SharedPacks;
 use crate::world_packs::{self, NO_JAVA};
 
@@ -22,10 +23,10 @@ pub const DAMAGED: &str = "This world cannot be opened. Some of its files are mi
 /// What to do about a copy another program holds.
 pub const IN_USE: &str =
     "The copy of this world is in use by another program. Close it, then click again.";
-/// What a folder without a world is called.
-pub const NOT_A_WORLD: &str = "This is not a world folder";
-/// What to do about several dropped folders.
-pub const ONE_AT_A_TIME: &str = "Drop one world folder or scene file at a time";
+/// What something without a world is called.
+pub const NOT_A_WORLD: &str = "This is not a world";
+/// What to do about several dropped things.
+pub const ONE_AT_A_TIME: &str = "Drop one world or file at a time";
 /// Said when the worker ends without an answer.
 const NO_ANSWER: &str = "The world could not be opened.";
 
@@ -71,7 +72,9 @@ impl Opener {
 
     /// Whether `spec` stands for a world that is there.
     pub fn has(&self, spec: &str) -> bool {
-        SyntheticWorld::from_spec(spec).is_some() || self.places.world_dir(spec).is_some()
+        SyntheticWorld::from_spec(spec).is_some()
+            || self.places.world_dir(spec).is_some()
+            || project::file_of(spec).is_some()
     }
 
     /// The folders it opens from.
@@ -256,10 +259,15 @@ pub fn open(opener: &Opener, held: &mut Held, spec: &str) -> Answer<Arc<World>> 
     if dir.as_deref().is_some_and(project::open_in_game) {
         return Err(OPEN_IN_GAME.to_string());
     }
-    let world = opener.open(held, spec).map_err(|e| message(&e))?;
+    // The path of a file of worlds would fill the tile.
+    let told = |e: &Error| match project::file_of(spec) {
+        Some(file) => without_path(&message(e), &file),
+        None => message(e),
+    };
+    let world = opener.open(held, spec).map_err(|e| told(&e))?;
     let key = world_key(dir.as_deref(), spec);
     let name = world.name().unwrap_or_else(|| project::folder_name(spec));
-    let own = world_packs::own(places, &world).map_err(|e| message(&e))?;
+    let own = world_packs::own(places, &world).map_err(|e| told(&e))?;
     let cache = places.map_cache(spec);
     let world = World {
         open: world,
@@ -276,7 +284,7 @@ pub fn open(opener: &Opener, held: &mut Held, spec: &str) -> Answer<Arc<World>> 
 fn scene_name(spec: &str, is_world: impl Fn(&Path) -> bool) -> String {
     let path = Path::new(spec);
     if SyntheticWorld::from_spec(spec).is_none()
-        && is_world(path)
+        && (is_world(path) || project::file_of(spec).is_some())
         && let Ok(full) = std::path::absolute(path)
     {
         return full.to_string_lossy().into_owned();

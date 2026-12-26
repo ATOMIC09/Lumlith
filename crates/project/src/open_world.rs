@@ -19,6 +19,8 @@ pub struct OpenWorld {
     pub(crate) origin: Option<(PathBuf, Marks)>,
     /// The folder of a world unpacked from a file; after `kind`, so it goes once that is closed.
     pub(crate) unpacked: Option<(PathBuf, Held)>,
+    /// The text that names a world of a file, in full.
+    pub(crate) in_file: Option<PathBuf>,
 }
 
 /// What a few files of a world say of the state it is in.

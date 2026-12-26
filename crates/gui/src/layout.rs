@@ -24,21 +24,31 @@ pub struct Wall {
 
 /// Lays out `worlds` worlds and the drop tile in a window of this size.
 pub fn layout(worlds: usize, width: f32, height: f32) -> Wall {
+    arrange(worlds, true, width, height)
+}
+
+/// Lays out `worlds` worlds alone, as the list of a file has them.
+pub fn listed(worlds: usize, width: f32, height: f32) -> Wall {
+    arrange(worlds, false, width, height)
+}
+
+fn arrange(worlds: usize, drop: bool, width: f32, height: f32) -> Wall {
     if worlds == 0 {
         return Wall {
             tiles: vec![Rect::from_min_max(pos2(0.0, 0.0), pos2(width, height))],
             height,
         };
     }
-    let fitting = fitting(worlds, width, height);
+    let fitting = fitting(worlds, drop, width, height);
+    // Two worlds alone are both kept in view, however wide the lower one is.
     if let Some((crop, wall)) = &fitting
-        && *crop <= 1.5_f32.ln()
+        && (*crop <= 1.5_f32.ln() || (!drop && worlds == 2))
     {
         return wall.clone();
     }
     // Too many worlds: the wall scrolls. A wall that would not even reach the
     // bottom has not too many, and the best cropped one is kept instead.
-    let scrolling = scrolling(worlds, width);
+    let scrolling = scrolling(worlds, drop, width);
     match fitting {
         Some((_, wall)) if scrolling.height < height => wall,
         _ => scrolling,
@@ -46,9 +56,9 @@ pub fn layout(worlds: usize, width: f32, height: f32) -> Wall {
 }
 
 /// The layout with everything in view whose worst tile is cropped least, and that crop.
-fn fitting(worlds: usize, width: f32, height: f32) -> Option<(f32, Wall)> {
+fn fitting(worlds: usize, drop: bool, width: f32, height: f32) -> Option<(f32, Wall)> {
     // The items after the newest world: the other worlds and the drop tile.
-    let items = worlds;
+    let items = worlds - 1 + usize::from(drop);
     let mut best: Option<(f32, Wall)> = None;
     for beside in [4, 2, 0] {
         if beside > items {
@@ -58,7 +68,7 @@ fn fitting(worlds: usize, width: f32, height: f32) -> Option<(f32, Wall)> {
         let fewest = usize::from(rest > 0);
         for rows in fewest..=rest {
             let sizes = spread(rest, rows);
-            let Some(wall) = exact(beside, &sizes, width, height) else {
+            let Some(wall) = exact(beside, &sizes, drop, width, height) else {
                 continue;
             };
             let Some(crop) = worst_crop(&wall, worlds) else {
@@ -135,10 +145,10 @@ fn row(count: usize, width: f32, top: f32, bottom: f32) -> impl Iterator<Item = 
 }
 
 /// The layout whose rows fill `height` exactly.
-fn exact(beside: usize, sizes: &[usize], width: f32, height: f32) -> Option<Wall> {
+fn exact(beside: usize, sizes: &[usize], drop: bool, width: f32, height: f32) -> Option<Wall> {
     let rows = 2 + sizes.len();
     // A last row of one item holds the drop tile alone.
-    let drop_alone = sizes.last() == Some(&1);
+    let drop_alone = drop && sizes.last() == Some(&1);
     let full = rows - usize::from(drop_alone);
     let taken = if drop_alone { DROP_ROW + GAP } else { 0.0 };
     let each = (height - taken + GAP) / full as f32 - GAP;
@@ -162,8 +172,8 @@ fn exact(beside: usize, sizes: &[usize], width: f32, height: f32) -> Option<Wall
 }
 
 /// The layout for more worlds than fit: rows at 16:9 that scroll like a page.
-fn scrolling(worlds: usize, width: f32) -> Wall {
-    let items = worlds;
+fn scrolling(worlds: usize, drop: bool, width: f32) -> Wall {
+    let items = worlds - 1 + usize::from(drop);
     let wanted = if width < 900.0 { 2 } else { 4 };
     let beside = [wanted, 2, 0]
         .into_iter()
@@ -185,9 +195,12 @@ fn scrolling(worlds: usize, width: f32) -> Wall {
     let mut tiles = top_block(beside, width, ys);
     let mut bottom = ys[1].1;
     for (i, &count) in sizes.iter().enumerate() {
-        let drop_alone = count == 1 && i + 1 == sizes.len();
+        let drop_alone = drop && count == 1 && i + 1 == sizes.len();
         let tall = if drop_alone {
             DROP_ROW
+        } else if count == 1 {
+            // A world alone in its row is not to be larger than the newest.
+            each
         } else {
             let wide = (width + GAP) / count as f32 - GAP;
             (wide / ASPECT).round()
@@ -284,7 +297,7 @@ mod tests {
 
     #[test]
     fn a_row_of_the_drop_tile_alone_is_low() {
-        let wall = exact(0, &[1, 1], 800.0, 500.0).unwrap();
+        let wall = exact(0, &[1, 1], true, 800.0, 500.0).unwrap();
         assert_eq!(wall.tiles.last().unwrap().height(), DROP_ROW);
     }
 
@@ -294,6 +307,22 @@ mod tests {
         assert_eq!(wall.tiles.len(), 1);
         assert_eq!(wall.tiles[0].width(), 800.0);
         assert_eq!(wall.tiles[0].height(), 500.0);
+    }
+
+    #[test]
+    fn a_list_has_a_tile_for_each_world_and_no_more() {
+        for (w, h) in SIZES {
+            for n in 2..=30 {
+                let wall = listed(n, w, h);
+                assert_eq!(wall.tiles.len(), n, "{n} {w}x{h}");
+                assert!(wall.height >= h, "{n} {w}x{h}");
+                for tile in &wall.tiles[1..] {
+                    assert!(wall.tiles[0].area() > tile.area(), "{n} {w}x{h}");
+                }
+            }
+            // Both of two are in view.
+            assert_eq!(listed(2, w, h).height, h, "{w}x{h}");
+        }
     }
 
     #[test]

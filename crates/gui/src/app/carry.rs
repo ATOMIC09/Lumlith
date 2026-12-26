@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,7 @@ use eframe::egui::{
 use project::{Handover, Places};
 
 use super::{App, Begin, Outcome};
+use crate::file_list::{FileList, Listed};
 use crate::fonts::regular;
 use crate::light::{self, Light};
 use crate::map_screen::Kept;
@@ -67,6 +69,8 @@ pub struct Old {
     /// The world left last.
     left: Option<PathBuf>,
     screen: Screen<Arc<World>>,
+    file: Option<FileList>,
+    listing: Option<Receiver<Listed>>,
     wall: WallView,
     tab: Option<Tab>,
     queue: Handover,
@@ -134,6 +138,8 @@ impl App {
         self.kept = old.kept;
         self.left = old.left;
         self.screen = old.screen;
+        self.file = old.file;
+        self.listing = old.listing;
         self.wall = old.wall;
         (self.times.names, self.times.printed) = old.times;
         if old.flown {
@@ -219,6 +225,8 @@ impl App {
             kept: std::mem::take(&mut self.kept),
             left: self.left.take(),
             screen: std::mem::replace(&mut self.screen, Screen::Wall),
+            file: self.file.take(),
+            listing: self.listing.take(),
             wall: std::mem::take(&mut self.wall),
             tab,
             queue,

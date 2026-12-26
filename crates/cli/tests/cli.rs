@@ -28,7 +28,8 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
        lumlith gpu-info [--adapter <text>]
        lumlith gpu-test [--adapter <text>] [--size <W>x<H>] [--out <file>]
   <world>  synthetic:demo, a Bedrock or Java world folder, or the name of a folder in a worlds folder
-           or in the Java game's saves folder
+           or in the Java game's saves folder, or a .mcworld or .zip file or a world in one
+           (backups.zip/New World)
   --count               info: also count the chunks that hold blocks, the blocks, their kinds and the biomes
                         (on all cores, or --threads)
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)

@@ -6,6 +6,7 @@ use std::path::Path;
 use eframe::egui;
 
 use super::App;
+use crate::file_list::is_world_file;
 use crate::map_screen::{Kept, MapScreen};
 use crate::opening::{self, Screen, Tile};
 use crate::save::Saved;
@@ -50,11 +51,14 @@ impl App {
         }
         let loses = match &then {
             Then::Drop(path) => {
-                let world = project::is_world(path);
+                let world = project::is_world(path) || is_world_file(path);
                 let same = world && self.same_world(path);
                 drop_loses(is_scene_file(path), world, same, self.scenes.waiting())
             }
-            Then::World(path) => !self.same_world(path),
+            // A file's list has been asked about when the file was dropped.
+            Then::World(path) => {
+                !self.file.as_ref().is_some_and(|list| list.agreed) && !self.same_world(path)
+            }
             _ => true,
         };
         let unsaved = loses && self.scene_at_stake();
@@ -77,11 +81,18 @@ impl App {
                 if matches!(self.screen, Screen::Opened { .. }) {
                     self.go_back();
                 }
+                self.leave_list(ctx);
                 self.open_dropped(ctx, &path);
             }
             Then::World(path) => {
-                let spec = path.to_string_lossy().into_owned();
-                self.open(ctx, Tile::World(path), spec);
+                // A world chosen from the list of a file dropped for a waiting scene.
+                if self.file.is_some() && self.scenes.waiting() {
+                    let source = self.scenes.dropped(&path);
+                    self.open_scene(ctx, Tile::World(path), source);
+                } else {
+                    let spec = path.to_string_lossy().into_owned();
+                    self.open(ctx, Tile::World(path), spec);
+                }
             }
             Then::Update(version) => self.start_update(ctx, version),
             Then::Close => self.close.close(ctx),

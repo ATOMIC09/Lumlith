@@ -92,7 +92,7 @@ pub use settings::{
 };
 /// The height of the clouds; a camera above it sees none.
 pub use trace::CLOUD_BASE;
-pub use world_file::FileWorlds;
+pub use world_file::{FileWorlds, file_of};
 pub use worlds::WorldEntry;
 
 /// The longest the end of the program waits for [`delete_held_before_exit`] to delete the
@@ -260,6 +260,7 @@ impl Folders {
                 kind: Kind::Synthetic(world),
                 origin: None,
                 unpacked: None,
+                in_file: None,
             });
         }
         let Some((dir, edition)) = find_world(spec, dirs, saves) else {
@@ -275,6 +276,7 @@ impl Folders {
                 kind: open_java_folder(&dir)?,
                 origin,
                 unpacked: None,
+                in_file: None,
             });
         }
         let copied = dirs.iter().any(|d| is_inside(&dir, d));
@@ -293,6 +295,7 @@ impl Folders {
             kind: Kind::Bedrock(Box::new(world.map_err(world_error)?), copied),
             origin,
             unpacked: None,
+            in_file: None,
         })
     }
 
@@ -310,6 +313,7 @@ impl Folders {
             kind,
             origin: None,
             unpacked: Some((unpacked.dir, unpacked.held)),
+            in_file: Some(std::path::absolute(spec).unwrap_or_else(|_| PathBuf::from(spec))),
         })
     }
 
