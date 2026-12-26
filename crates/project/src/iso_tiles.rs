@@ -253,7 +253,7 @@ pub fn with_iso_tiles_unless<R>(
     let heights = iso::heights(settings.dim, settings.cut).map_err(Error::Other)?;
     let view = opened.view_source(packs);
     let source: &dyn WorldSource = &*view;
-    let cache = match (&settings.cache_dir, source.stamp()) {
+    let cache = match (&settings.cache_dir, packs.cache_stamp(source)) {
         (Some(dir), Some(stamp)) => Some(iso::IsoCache::new(dir, stamp, settings.cut, iso::MARGIN)),
         _ => None,
     };

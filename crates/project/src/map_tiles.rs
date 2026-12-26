@@ -256,7 +256,7 @@ pub fn with_map_tiles<R: Send>(
     let view = opened.view_source(packs);
     let source: &dyn WorldSource = &*view;
     // As the models set up their cache: none for a source without a stamp.
-    let cache_files = settings.cache_dir.clone().zip(source.stamp());
+    let cache_files = settings.cache_dir.clone().zip(packs.cache_stamp(source));
     let setup = Setup {
         start: settings.start,
         column_tints: settings.column_tints,

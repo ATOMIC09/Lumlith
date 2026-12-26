@@ -8,7 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use iso::{IsoCache, Region, RegionBrick};
 use world::{BlockState, Dimension, RegionPos};
 
-use crate::{IsoPlane, OpenWorld};
+use crate::{IsoPlane, OpenWorld, Packs};
 
 /// The regions kept in memory.
 const HELD: usize = 8;
@@ -120,11 +120,12 @@ impl IsoBlocks {
     /// apart from others, or a cut below the dimension.
     pub fn new(
         opened: &OpenWorld,
+        packs: &Packs,
         dir: &Path,
         dim: Dimension,
         cut: Option<i32>,
     ) -> Option<IsoBlocks> {
-        let stamp = opened.source().stamp()?;
+        let stamp = packs.cache_stamp(opened.source())?;
         Some(IsoBlocks {
             cache: IsoCache::new(dir, stamp, cut, iso::MARGIN),
             dim,

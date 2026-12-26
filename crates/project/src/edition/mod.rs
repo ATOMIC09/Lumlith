@@ -26,6 +26,9 @@ use crate::{Error, JobState, Kind, OpenWorld, other};
 
 mod bedrock;
 mod java;
+mod stamp;
+#[cfg(test)]
+mod stamp_tests;
 
 #[cfg(test)]
 pub(crate) use self::bedrock::BIOMES;
@@ -52,6 +55,8 @@ impl Edition {
 pub struct Packs {
     dir: PathBuf,
     files: Files,
+    /// The game's part of [`Packs::cache_stamp`].
+    stamp: Vec<u8>,
 }
 
 /// The files, by edition.
@@ -63,16 +68,20 @@ enum Files {
 impl Packs {
     /// The opened Bedrock resource packs of the folder `dir`.
     pub(crate) fn from_bedrock(dir: PathBuf, stack: PackStack) -> Packs {
+        let stamp = stamp::bedrock(&dir, &stack);
         Packs {
             dir,
+            stamp,
             files: Files::Bedrock(Box::new(stack)),
         }
     }
 
     /// The opened files of the Java game in the jar `jar`.
     pub(crate) fn from_java(jar: PathBuf, files: JavaFiles) -> Packs {
+        let stamp = stamp::java(&jar, files.game.version());
         Packs {
             dir: jar,
+            stamp,
             files: Files::Java(Box::new(files)),
         }
     }

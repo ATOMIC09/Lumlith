@@ -97,18 +97,36 @@ impl Packs {
 
 /// The game's version, from the `appxmanifest.xml` two folders above the resource packs.
 fn bedrock_version(packs: &Path) -> Option<String> {
+    version_in(&manifest_text(packs)?)
+}
+
+/// The whole version number the manifest gives the game, build and all.
+pub(crate) fn manifest_version(packs: &Path) -> Option<String> {
+    identity_version(&manifest_text(packs)?).map(str::to_string)
+}
+
+/// The `appxmanifest.xml` of the game whose resource packs are in `packs`.
+fn manifest_text(packs: &Path) -> Option<String> {
     let game = packs.parent()?.parent()?;
     let manifest = std::fs::read_dir(game).ok()?.flatten().find(|entry| {
         let name = entry.file_name();
         name.to_str()
             .is_some_and(|n| n.eq_ignore_ascii_case("appxmanifest.xml"))
     })?;
-    version_in(&std::fs::read_to_string(manifest.path()).ok()?)
+    std::fs::read_to_string(manifest.path()).ok()
 }
 
 /// The version of the `Identity` element: `1.26.7101.0` is 1.26.71, the third number being
 /// 100 times the last of the version, plus the build.
 fn version_in(manifest: &str) -> Option<String> {
+    let value = identity_version(manifest)?;
+    let mut numbers = value.split('.').map(|n| n.parse::<u32>().ok());
+    let (major, minor, third) = (numbers.next()??, numbers.next()??, numbers.next()??);
+    Some(format!("{major}.{minor}.{}", third / 100))
+}
+
+/// The `Version` attribute of the `Identity` element, as written.
+fn identity_version(manifest: &str) -> Option<&str> {
     let element = &manifest[manifest.find("<Identity")?..];
     let element = &element[..element.find('>')?];
     let (at, _) = element
@@ -117,10 +135,7 @@ fn version_in(manifest: &str) -> Option<String> {
     let mut value = element[at + "Version=".len()..].chars();
     let quote = value.next()?;
     let value = value.as_str();
-    let value = &value[..value.find(quote)?];
-    let mut numbers = value.split('.').map(|n| n.parse::<u32>().ok());
-    let (major, minor, third) = (numbers.next()??, numbers.next()??, numbers.next()??);
-    Some(format!("{major}.{minor}.{}", third / 100))
+    Some(&value[..value.find(quote)?])
 }
 
 #[cfg(test)]

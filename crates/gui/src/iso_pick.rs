@@ -73,6 +73,7 @@ impl Held {
     fn get(
         &mut self,
         world: &World,
+        packs: &SharedPacks,
         dir: Option<&Path>,
         dim: Dimension,
         cut: Option<i32>,
@@ -83,7 +84,11 @@ impl Held {
                 if self.0.len() == 2 {
                     self.0.remove(0);
                 }
-                let new = dir.and_then(|d| IsoBlocks::new(&world.open, d, dim, cut));
+                let new = dir.and_then(|d| {
+                    // The files say which game they were made with.
+                    let packs = &packs.wait().as_ref().ok()?.packs;
+                    IsoBlocks::new(&world.open, packs, d, dim, cut)
+                });
                 self.0.push(((dim, cut), new));
                 self.0.len() - 1
             }
@@ -151,13 +156,13 @@ impl Picker {
                     }
                 };
                 let mut hit = |of: IsoOf, uv| {
-                    let found = blocks.get(&world, dir.as_deref(), of.dim(), of.cut);
+                    let found = blocks.get(&world, &packs, dir.as_deref(), of.dim(), of.cut);
                     found.and_then(|b| b.hit(IsoPlane::new(f64::from(of.yaw)), uv))
                 };
                 let answer = match ask {
                     Ask::Pointer(of, uv) => {
                         let seen = hit(of, uv);
-                        let found = blocks.get(&world, dir.as_deref(), of.dim(), of.cut);
+                        let found = blocks.get(&world, &packs, dir.as_deref(), of.dim(), of.cut);
                         // The packs are read by the time there is a picture to point at.
                         let name = seen.and(found).and_then(|b| {
                             let packs = &packs.wait().as_ref().ok()?.packs;
@@ -174,7 +179,8 @@ impl Picker {
                         let mut top = |cut| {
                             let (mut tops, others) = noted.split(of.dim(), cut, &columns);
                             if !others.is_empty() {
-                                let found = blocks.get(&world, dir.as_deref(), of.dim(), cut);
+                                let found =
+                                    blocks.get(&world, &packs, dir.as_deref(), of.dim(), cut);
                                 tops.extend(found.into_iter().flat_map(|b| b.tops(others.clone())));
                             }
                             tops

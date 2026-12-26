@@ -42,8 +42,8 @@ impl Job<'_> {
     /// The cache in `dir`, which needs a world that can say when it changes.
     pub fn cache(&self, dir: &std::path::Path) -> Result<IsoCache, String> {
         let stamp = self
-            .source
-            .stamp()
+            .packs
+            .cache_stamp(self.source)
             .ok_or("this world has no stamp, so it cannot be cached")?;
         Ok(IsoCache::new(dir, stamp, self.cut, self.margin))
     }

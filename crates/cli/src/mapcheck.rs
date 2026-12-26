@@ -117,8 +117,8 @@ pub fn run(
     // With a top, the box ends one above it (max exclusive), so that both sides see the same cells.
     let y_range = (bounds.min_y, request.top.map_or(bounds.max_y, |y| y + 1));
     let start = request.top.map_or(map::ScanStart::Top, map::ScanStart::Cut);
-    let cache = source
-        .stamp()
+    let cache = packs
+        .cache_stamp(source)
         .map(|stamp| RegionCache::new(request.cache_dir.clone(), stamp, start));
     let areas: Vec<[i32; 4]> = match request.area {
         Some(a) => {

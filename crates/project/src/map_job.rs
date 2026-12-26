@@ -197,8 +197,7 @@ pub(crate) fn with_models<R: Send>(
     setup: &Setup<'_>,
     work: impl FnOnce(&mut dyn MapModels, Option<RegionCache>) -> R + Send,
 ) -> Result<(R, (usize, usize)), Error> {
-    // A source without a stamp cannot say when its data changed: no cache.
-    let cache = match (setup.cache_dir, opened.source().stamp()) {
+    let cache = match (setup.cache_dir, packs.cache_stamp(opened.source())) {
         (Some(dir), Some(stamp)) => Some(RegionCache::new(dir, stamp, setup.start)),
         _ => None,
     };
