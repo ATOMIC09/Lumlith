@@ -29,6 +29,7 @@ It opens worlds of both Bedrock Edition and Java Edition.
 - Bedrock Edition and Java Edition (1.13 and newer) in one list
 - Reads worlds directly, without converting them
 - Overworld, Nether and End
+- Version, size, chunks, blocks and biomes of a world, and which of its blocks the installed game does not have
 
 **Views**
 
