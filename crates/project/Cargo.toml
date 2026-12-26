@@ -19,7 +19,8 @@ scene = { path = "../scene" }
 trace = { path = "../trace" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# Not the zlib-rs feature: Cargo would switch flate2 to it for the whole program, and PNG and map files change.
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
