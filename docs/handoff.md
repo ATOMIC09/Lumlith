@@ -569,9 +569,10 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 | U4b self-update in the window | `5f38740` | all states beside the drawings, also at 800 x 500 and scale 1.5; keyboard and clicks by script |
 | U5 "What's new" | `e26efaa`, `22e94ea` | beside the drawings, also at 800 x 500 and scale 1.5; the notes of 1.0.0; asked for only when opened |
 
-## 1.2.0, Java worlds (2026-12-26): built, waits for the full test and the release
+## 1.2.0, Java worlds (2026-12-26): built and tested, the release is next
 
-- On `main`, not pushed: the steps J1 to J9 of `plan.md` (decisions 339 to 346) and the version commit. The crate `java` reads worlds of 1.13 and newer and the files of the newest installed Java Edition (1.20 or newer); `project::edition` is the one place that knows both editions; the window lists both and has a "Java folder".
+- On `main`: the steps J1 to J9 of `plan.md` (decisions 339 to 348) and the version commit. The crate `java` reads worlds of 1.13 and newer and the files of the newest installed Java Edition (1.20 or newer); `project::edition` is the one place that knows both editions; the window lists both and has a "Java folder".
 - Checked: the 17 Bedrock pictures of the comparison are the same to the byte; 16 views of the Java test place match the game's screenshots; every manifest is right.
-- Left: a faster first map of a Java world (under way), the full test, tag, the one push the user allowed, the draft.
+- The full test is done on `c8d7dda` (the only one for this version, 311): 1,594 tests in 70 programs, none failed, none passed over, 10 marked `ignore`; format, clippy, dependencies and the licence list are clean, all 17 world manifests right before and after; 9 minutes, as programs that use the card now run two at a time.
+- The tag `v1.2.0` is on the commit of this line; the one push the user allowed for 1.2.0 (341) is used for it. Next: check the draft, then the user tries it and publishes.
 
