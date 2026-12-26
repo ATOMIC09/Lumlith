@@ -80,6 +80,8 @@ Textures and models are loaded from the installed game: Bedrock Edition's for Be
 
 ![The isometric view with path tracing on](docs/images/window-isometric.jpg)
 
+<sub>The screenshots of the window are from v1.1.0.</sub>
+
 **Save** at the top keeps the box, the camera and everything else under **Scene** in a file, whose name then stands beside the world. A click on that name leads to **Save as** and **Open scene**.
 
 A click on the world's name at the top shows the information about it. **Copy** takes it as text for a problem report, without your name or the world's name.
@@ -128,5 +130,3 @@ This builds `lumlith-app` (window) and `lumlith` (command line) in `target/relea
 [AGPL-3.0](LICENSE). Libraries inside the programs: [THIRD-PARTY-LICENCES.txt](THIRD-PARTY-LICENCES.txt)
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
-
-<sub>The screenshots of the window are from version 1.1.0.</sub>
