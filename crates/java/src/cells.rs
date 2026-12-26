@@ -13,10 +13,12 @@ use crate::GameFiles;
 use crate::blockstates::definition;
 use crate::build::{self, is_full_cube};
 use crate::liquid;
+use crate::shown;
 use crate::things::{DATA, SHOWS};
 
-/// The state without what a sign or an entity adds to it, which changes no shape yet.
-fn bare(state: &BlockState) -> Cow<'_, BlockState> {
+/// The block alone: the state without what a sign or an entity adds to it, which the rules do
+/// not look at.
+fn block_alone(state: &BlockState) -> Cow<'_, BlockState> {
     let added = |k: &str| k == DATA || k == SHOWS;
     if !state.properties.iter().any(|(k, _)| added(k)) {
         return Cow::Borrowed(state);
@@ -26,14 +28,12 @@ fn bare(state: &BlockState) -> Cow<'_, BlockState> {
     Cow::Owned(state)
 }
 
-/// The model of one layer's state with this context.
+/// The model of one layer's state with this context: the block, or water or lava, with all
+/// that shows in the cell. An air cell has only what shows.
 fn layer_model(files: &GameFiles, state: &BlockState, context: u32) -> (Family, Model) {
-    // An air cell that only shows parts of something beside it.
-    if state.name == AIR {
-        return (Family::Air, Model::air());
-    }
-    let state = bare(state);
-    liquid::model(&state, context).unwrap_or_else(|| build::model(files, &state, context))
+    shown::joined(files, state, || {
+        liquid::model(state, context).unwrap_or_else(|| build::own_model(files, state, context))
+    })
 }
 
 /// The rules of Java cells: a state with several looks takes one by the cell's place.
@@ -53,12 +53,21 @@ impl<'a> JavaRules<'a> {
     }
 
     fn is_cube(&self, state: &BlockState) -> bool {
-        if let Some(&known) = self.cubes.read().expect("no panic holds it").get(state) {
+        // By the block alone: one answer for all the signs and frames it may carry.
+        let state = block_alone(state);
+        let cubes = self.cubes.read().expect("no panic holds it");
+        if let Some(&known) = cubes.get(state.as_ref()) {
             return known;
         }
-        let cube = is_full_cube(&layer_model(self.files, state, 0).1);
+        drop(cubes);
+        // An air cell that only shows parts of something beside it is no cube.
+        let cube = state.name != AIR && {
+            let model =
+                liquid::model(&state, 0).unwrap_or_else(|| build::own_model(self.files, &state, 0));
+            is_full_cube(&model.1)
+        };
         let mut cubes = self.cubes.write().expect("no panic holds it");
-        cubes.insert(state.clone(), cube);
+        cubes.insert(state.into_owned(), cube);
         cube
     }
 
@@ -110,7 +119,7 @@ impl JavaRules<'_> {
         state: &BlockState,
         lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
     ) -> u32 {
-        let state = bare(state);
+        let state = block_alone(state);
         definition(self.files, &state).map_or(0, |d| {
             if d.count(&state) < 2 || self.is_buried(&state, lookup) {
                 0
@@ -126,7 +135,7 @@ impl CellRules for JavaRules<'_> {
         if state.name == AIR {
             return false;
         }
-        liquid::kind(state).is_some() || build::choices(self.files, &bare(state)) > 1
+        liquid::kind(state).is_some() || build::choices(self.files, &block_alone(state)) > 1
     }
 
     fn context<'a>(

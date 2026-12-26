@@ -15,9 +15,9 @@ pub(crate) struct JavaFiles {
 }
 
 impl JavaFiles {
-    /// Opens a jar of the game.
-    pub(crate) fn open(jar: &Path) -> Result<JavaFiles, Error> {
-        let game = GameFiles::open(jar).map_err(other)?;
+    /// Opens a jar of the game, to picture the maps of the folder `maps` of a world.
+    pub(crate) fn open(jar: &Path, maps: Option<PathBuf>) -> Result<JavaFiles, Error> {
+        let game = GameFiles::open(jar).map_err(other)?.with_maps(maps);
         let names = Names::load(&game);
         Ok(JavaFiles { game, names })
     }

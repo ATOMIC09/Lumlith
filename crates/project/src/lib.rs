@@ -258,10 +258,16 @@ impl Folders {
     pub fn packs_for(&self, world: &OpenWorld) -> Result<Packs, Error> {
         match world.edition() {
             Some(Edition::Bedrock) => self.open_packs(),
-            Some(Edition::Java) => self.open_java(),
+            Some(Edition::Java) => {
+                let maps = match &world.kind {
+                    Kind::Java(world) => world.maps_folder(),
+                    _ => None,
+                };
+                self.open_java(maps)
+            }
             // Only a missing Bedrock game is passed over; damaged or wrongly named packs are not.
             None => match self.open_packs() {
-                Err(Error::NoPacksFolder) => self.open_java().map_err(|e| match e {
+                Err(Error::NoPacksFolder) => self.open_java(None).map_err(|e| match e {
                     Error::NoJavaGame => Error::NoPacksFolder,
                     other => other,
                 }),
@@ -271,9 +277,9 @@ impl Folders {
     }
 
     /// Opens the files of the Java game.
-    fn open_java(&self) -> Result<Packs, Error> {
+    fn open_java(&self, maps: Option<PathBuf>) -> Result<Packs, Error> {
         let jar = edition::java_jar(self.java_dir.as_deref()).ok_or(Error::NoJavaGame)?;
-        let files = edition::JavaFiles::open(&jar)?;
+        let files = edition::JavaFiles::open(&jar, maps)?;
         Ok(Packs::from_java(jar, files))
     }
 

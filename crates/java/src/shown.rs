@@ -100,7 +100,12 @@ fn block(files: &GameFiles, thing: &Shown) -> Vec<Part> {
                 }
                 Shape::Liquid { .. } => return None,
             };
-            in_cell(&ends).then_some(part)
+            // A side on the edge of the cell is left to the block's own cell.
+            let flat_on_edge = (0..3).any(|k| {
+                ends.iter()
+                    .all(|p| p[k] == ends[0][k] && (p[k] == 0.0 || p[k] == 16.0))
+            });
+            (in_cell(&ends) && !flat_on_edge).then_some(part)
         })
         .collect()
 }

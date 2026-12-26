@@ -152,3 +152,47 @@ fn water_and_lava_take_their_shape_from_level_and_neighbours() {
     let both = cells.model(&water, Some(&water), Context::NONE);
     assert_eq!(cells.registry().get(both.id).parts.len(), 1);
 }
+
+#[test]
+fn what_shows_is_drawn_and_the_rules_look_at_the_block_alone() {
+    let face = json!({"texture": "#t"});
+    let cube = json!({"textures": {"t": "block/t"}, "elements": [{"from": [0, 0, 0],
+        "to": [16, 16, 16], "faces": {"up": face, "down": face, "north": face,
+        "south": face, "east": face, "west": face}}]});
+    let states = [
+        ("stone", json!({"variants": {"": {"model": "cube"}}})),
+        (
+            "item_frame",
+            json!({"variants": {"map=false": {"model": "cube"}}}),
+        ),
+    ];
+    let pictures = [("block/t", [255; 4])];
+    let (_dir, files) = game("shows", &states, &[("cube", cube)], &pictures);
+    let mut registry = Registry::new();
+    let mut cells = JavaCells::new(&files, &mut registry);
+    let shows = |at: &str| {
+        let text = format!(
+            r#"[{{"at":[0,0,0],"name":"lumlith:item_frame","properties":[["facing","{at}"]]}}]"#
+        );
+        state("stone", &[("lumlith:shows", &text)])
+    };
+    let parts = |cells: &JavaCells, id| cells.registry().get(id).parts.len();
+
+    let mut air = shows("south");
+    air.name = world::AIR.into();
+    let air = cells.model(&air, None, Context::NONE);
+    assert!(parts(&cells, air.id) > 0);
+
+    let water = state("water", &[("level", "0")]);
+    let mut wet = shows("south");
+    wet.name = "minecraft:water".into();
+    wet.properties.extend(water.properties.clone());
+    let wet = cells.model(&wet, None, Context::NONE);
+    let plain = cells.model(&water, None, Context::NONE);
+    assert!(parts(&cells, wet.id) > parts(&cells, plain.id));
+
+    let (north, south) = (shows("north"), shows("south"));
+    let rules = JavaRules::new(&files);
+    assert!(rules.is_cube(&north) && rules.is_cube(&south));
+    assert_eq!(rules.cubes.read().unwrap().len(), 1);
+}

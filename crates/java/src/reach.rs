@@ -67,6 +67,7 @@ fn may_reach(name: &str) -> bool {
             | "dragon_head"
             | "dragon_wall_head"
             | "piston_head"
+            | "decorated_pot"
     ) || (name.ends_with("_sign")
         && !name.ends_with("wall_sign")
         && !name.ends_with("hanging_sign"))
