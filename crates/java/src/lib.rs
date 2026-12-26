@@ -36,6 +36,7 @@ mod save;
 mod shown;
 pub mod sky;
 pub mod special;
+mod stand;
 mod state;
 #[cfg(test)]
 mod testing;

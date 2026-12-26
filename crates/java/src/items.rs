@@ -88,6 +88,8 @@ pub(crate) struct Look {
     pub(crate) quads: Vec<Quad>,
     /// Where an item frame or a shelf puts it.
     pub(crate) fixed: Display,
+    /// Where the right hand holds it.
+    pub(crate) hand: Display,
 }
 
 /// One model an item file names.
@@ -161,6 +163,7 @@ struct Chain {
     /// It comes from the model that draws pictures as sheets.
     flat: bool,
     fixed: Display,
+    hand: Display,
 }
 
 fn chain(files: &GameFiles, name: &str) -> Option<Chain> {
@@ -192,6 +195,7 @@ fn chain(files: &GameFiles, name: &str) -> Option<Chain> {
         model,
         flat: flat.get(),
         fixed: display("fixed"),
+        hand: display("thirdperson_righthand"),
     })
 }
 
@@ -343,6 +347,7 @@ pub(crate) fn look(files: &GameFiles, id: &str, colour: Option<u32>) -> Option<L
                 look = Some(Look {
                     quads,
                     fixed: chain.fixed,
+                    hand: chain.hand,
                 });
             }
         }

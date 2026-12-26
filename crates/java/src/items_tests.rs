@@ -165,6 +165,7 @@ fn the_fixed_place_of_a_flat_item_and_of_a_block() {
     for axis in 0..3 {
         assert_eq!(span(&placed, axis), (-4.0, 4.0));
     }
+    assert_eq!(apple.hand.translation, [0.0, 3.0, 1.0]);
 }
 
 /// The items of a game: those with an item file, else those with a name and a model.

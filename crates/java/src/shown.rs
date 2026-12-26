@@ -7,8 +7,9 @@ use crate::GameFiles;
 use crate::build::own_model;
 use crate::hung;
 use crate::quad::{Affine, Quad, in_cell, parts};
+use crate::stand;
 use crate::state::property;
-use crate::things::{DATA, Data, ITEM_FRAME, PAINTING, SHOWS, Shown, shown_from_text};
+use crate::things::{ARMOR_STAND, DATA, Data, ITEM_FRAME, PAINTING, SHOWS, Shown, shown_from_text};
 
 /// The model of a cell: the block's own (`own`, not asked for air) with the parts of all that
 /// shows in the cell. What cannot be built is left out.
@@ -40,6 +41,7 @@ pub(crate) fn joined(
         let quads = match thing.name.as_str() {
             ITEM_FRAME => hung::frame(files, &thing.properties),
             PAINTING => hung::painting(files, &thing.properties),
+            ARMOR_STAND => stand::stand(files, &thing.properties),
             name if name.starts_with("lumlith:") => Vec::new(),
             _ => {
                 model.parts.extend(block(files, &thing));
