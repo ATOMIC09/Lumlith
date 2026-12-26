@@ -15,6 +15,9 @@ use world::{Dimension, SyntheticWorld, WorldError};
 
 mod column_tints;
 mod edition;
+mod facts;
+mod facts_count;
+mod facts_report;
 mod game_folder;
 mod iso_far;
 mod iso_loader;
@@ -46,6 +49,8 @@ mod worlds;
 
 pub use column_tints::column_tints;
 pub use edition::{Cells, Edition, Packs, Tints, WorldBiomes};
+pub use facts::{Facts, Textures};
+pub use facts_count::Counts;
 pub use iso_pick::{IsoBlocks, IsoHit, IsoTops};
 pub use iso_plane::{ISO_PITCH, IsoPlane};
 pub use iso_regions::{IsoLibrary, IsoPrepared};

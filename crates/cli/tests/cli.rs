@@ -5,7 +5,7 @@ use std::process::{Command, Output};
 
 const USAGE: &str = "\
 usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
-       lumlith info <world> [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith info <world> [--count [--threads <n>]] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -29,6 +29,8 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
        lumlith gpu-test [--adapter <text>] [--size <W>x<H>] [--out <file>]
   <world>  synthetic:demo, a Bedrock or Java world folder, or the name of a folder in a worlds folder
            or in the Java game's saves folder
+  --count               info: also count the chunks that hold blocks, the blocks, their kinds and the biomes
+                        (on all cores, or --threads)
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder); Java worlds are read in place
   --java-dir <dir>      the Java game's folder or one of its jars (default: .minecraft); a Java world is drawn with
@@ -452,7 +454,9 @@ fn copy_world(from: &Path, to: &Path) {
 
 /// The lines of `info` output that describe chunks.
 fn chunk_lines(text: &str) -> Vec<&str> {
+    // The report after the empty line names the folder, which differs.
     text.lines()
+        .take_while(|l| !l.is_empty())
         .filter(|l| {
             !l.starts_with("world ") && !l.starts_with("name ") && !l.starts_with("source ")
         })

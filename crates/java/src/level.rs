@@ -19,6 +19,24 @@ pub(crate) struct Level {
     /// A snapshot of the game saved the world.
     pub snapshot: bool,
     pub spawn: Option<[i32; 2]>,
+    /// The mod loaders that have run the world.
+    pub mods: Vec<&'static str>,
+}
+
+/// The mod loaders among the brands in `Data.ServerBrands`.
+fn mods_of(data: &Tag) -> Vec<&'static str> {
+    let brands = data.get("ServerBrands").and_then(Tag::as_list);
+    let brands = brands.unwrap_or_default();
+    [
+        ("fabric", "Fabric"),
+        ("forge", "Forge"),
+        ("neoforge", "NeoForge"),
+        ("quilt", "Quilt"),
+    ]
+    .into_iter()
+    .filter(|(brand, _)| brands.iter().any(|b| b.as_str() == Some(brand)))
+    .map(|(_, name)| name)
+    .collect()
 }
 
 /// Removes the colour codes, `§` and the character after it.
@@ -84,6 +102,30 @@ impl Level {
                 .and_then(Tag::as_int)
                 == Some(1),
             spawn: spawn_of(data),
+            mods: mods_of(data),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_mod_loaders_are_mods() {
+        let data = |brands: &[&str]| {
+            let list = brands.iter().map(|b| Tag::String((*b).to_owned()));
+            Tag::Compound(vec![("ServerBrands".to_owned(), Tag::List(list.collect()))])
+        };
+        assert_eq!(
+            mods_of(&data(&["vanilla", "quilt", "fabric", "paper"])),
+            ["Fabric", "Quilt"]
+        );
+        assert_eq!(
+            mods_of(&data(&["forge", "neoforge"])),
+            ["Forge", "NeoForge"]
+        );
+        assert!(mods_of(&data(&["vanilla"])).is_empty());
+        assert!(mods_of(&Tag::Compound(Vec::new())).is_empty());
     }
 }

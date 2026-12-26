@@ -4,13 +4,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rayon::prelude::*;
-use world::{Bounds, Chunk, ChunkPos, Dimension, WorldError, WorldSource};
+use world::{Bounds, Chunk, ChunkPos, Dimension, Section, WorldError, WorldSource};
 
 use crate::around::Around;
 use crate::attach;
 use crate::biomes::ChunkBiomes;
 use crate::cache::{Cache, Key};
-use crate::chunk::convert;
+use crate::chunk::{convert, stored_parts};
 use crate::entities::Thing;
 use crate::level::Level;
 use crate::nbt::{Tag, read_root};
@@ -190,6 +190,25 @@ impl JavaWorld {
     /// Whether a snapshot of the game saved the world.
     pub fn saved_by_snapshot(&self) -> bool {
         self.level.snapshot
+    }
+
+    /// The mod loaders that have run the world.
+    pub fn mods(&self) -> &[&'static str] {
+        &self.level.mods
+    }
+
+    /// The blocks and biomes of a finished chunk as stored, without what the map and the views
+    /// add to show entities; for counting. Keeps nothing.
+    pub fn stored_chunk(
+        &self,
+        dim: Dimension,
+        pos: ChunkPos,
+    ) -> Result<Option<(Vec<Section>, ChunkBiomes)>, WorldError> {
+        let path = self.file(dim, REGION, pos);
+        let read = self
+            .files
+            .read_with(&path, pos, |bytes| Ok(stored_parts(&read_root(&bytes)?.1)))?;
+        Ok(read.and_then(|(_, parts)| parts))
     }
 
     /// x and z of the spawn point, if it is in the overworld.

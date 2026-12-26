@@ -56,11 +56,10 @@ pub(crate) struct Converted {
     pub entities: Vec<Thing>,
 }
 
-/// Converts a finished chunk, without what shows in its cells; `None` for any other.
+/// The sections and biomes of a finished chunk as stored; `None` for any other.
 ///
-/// A damaged section is left out. `Chunk.biomes` holds, for every column, the biomes of the
-/// lowest stored cells; nobody draws from it, the full set is the [`ChunkBiomes`].
-pub(crate) fn convert(root: &Tag, dim: Dimension, pos: ChunkPos) -> Option<Converted> {
+/// A damaged section is left out.
+pub(crate) fn stored_parts(root: &Tag) -> Option<(Vec<Section>, ChunkBiomes)> {
     let version = root.get("DataVersion").and_then(Tag::as_int).unwrap_or(0);
     let level = finished(root)?;
     let list = level
@@ -74,11 +73,21 @@ pub(crate) fn convert(root: &Tag, dim: Dimension, pos: ChunkPos) -> Option<Conve
         .collect();
     sections.sort_by_key(|s| s.y);
     sections.dedup_by_key(|s| s.y);
-
     let biomes = match level.get("Biomes").and_then(Tag::as_int_array) {
         Some(numbers) => numbered_biomes(numbers),
         None => section_biomes(list),
     };
+    Some((sections, biomes))
+}
+
+/// Converts a finished chunk, without what shows in its cells; `None` for any other.
+///
+/// A damaged section is left out. `Chunk.biomes` holds, for every column, the biomes of the
+/// lowest stored cells; nobody draws from it, the full set is the [`ChunkBiomes`].
+pub(crate) fn convert(root: &Tag, dim: Dimension, pos: ChunkPos) -> Option<Converted> {
+    let version = root.get("DataVersion").and_then(Tag::as_int).unwrap_or(0);
+    let level = finished(root)?;
+    let (sections, biomes) = stored_parts(root)?;
     let chunk = Chunk {
         pos,
         dimension: dim,

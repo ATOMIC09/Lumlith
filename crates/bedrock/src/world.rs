@@ -74,6 +74,7 @@ struct DimData {
 /// An opened Bedrock world folder.
 pub struct BedrockWorld {
     level_name: Option<String>,
+    version_name: Option<String>,
     db: Arc<Db>,
     db_stats: DbStats,
     dims: [DimData; 3],
@@ -211,6 +212,7 @@ impl BedrockWorld {
         Ok(BedrockWorld {
             maps: maps::Records::open(Arc::clone(&db), maps),
             spawn: spawn_of(&level.root),
+            version_name: level.last_opened_version(),
             level_name: level.level_name,
             db,
             db_stats,
@@ -224,6 +226,11 @@ impl BedrockWorld {
     /// The level name from `level.dat`, if any.
     pub fn level_name(&self) -> Option<&str> {
         self.level_name.as_deref()
+    }
+
+    /// The game version that opened the world last, from `level.dat`, if it says.
+    pub fn version_name(&self) -> Option<&str> {
+        self.version_name.as_deref()
     }
 
     /// x and z of the spawn point from `level.dat`, if both are there.

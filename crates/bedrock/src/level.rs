@@ -52,6 +52,18 @@ impl LevelDat {
         })
     }
 
+    /// The first three numbers of the game version that opened the world last, such as
+    /// `1.26.63`; `None` when the file does not say.
+    pub fn last_opened_version(&self) -> Option<String> {
+        let Some(Tag::List(list)) = self.root.get("lastOpenedWithVersion") else {
+            return None;
+        };
+        match list.as_slice() {
+            [Tag::Int(a), Tag::Int(b), Tag::Int(c), ..] => Some(format!("{a}.{b}.{c}")),
+            _ => None,
+        }
+    }
+
     /// Reads and parses a `level.dat` file (opened read-only).
     pub fn read(path: &Path) -> Result<LevelDat, WorldError> {
         let bytes = std::fs::read(path)?;
@@ -108,6 +120,21 @@ mod tests {
         let mut nbt = sample_nbt();
         nbt.push(0);
         assert!(LevelDat::parse(&file(10, 0, &nbt)).is_err());
+    }
+
+    #[test]
+    fn last_opened_version_takes_three_numbers() {
+        let level = |list: Vec<Tag>| LevelDat {
+            storage_version: 10,
+            level_name: None,
+            root: Tag::Compound(vec![("lastOpenedWithVersion".to_owned(), Tag::List(list))]),
+        };
+        let numbers = [1, 26, 63, 1, 0].map(Tag::Int).to_vec();
+        assert_eq!(
+            level(numbers).last_opened_version().as_deref(),
+            Some("1.26.63")
+        );
+        assert_eq!(level(vec![Tag::Int(1)]).last_opened_version(), None);
     }
 
     #[test]
