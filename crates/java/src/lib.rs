@@ -2,6 +2,7 @@
 
 mod around;
 mod attach;
+mod biome_table;
 pub mod biomes;
 mod blockstates;
 pub mod build;

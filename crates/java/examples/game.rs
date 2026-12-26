@@ -43,7 +43,7 @@ fn run(path: PathBuf) -> Result<usize, String> {
             );
         }
         newest(&path)
-            .ok_or("no release from 1.20 on is installed")?
+            .ok_or("no release from 1.14 on is installed")?
             .jar
     };
 

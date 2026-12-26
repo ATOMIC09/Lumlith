@@ -32,7 +32,7 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
   --worlds-dir <dir>    the worlds folder (default: the game's own folders)
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder); Java worlds are read in place
   --java-dir <dir>      the Java game's folder or one of its jars (default: .minecraft); a Java world is drawn with
-                        the newest installed release of 1.20 or newer
+                        the newest installed release of 1.14 or newer
                         entities: counts block entities and armor stands by kind; with --box (max exclusive) or
                         --kind it also prints one line per value
   --kind <k>            entities: this kind only, by its stored id (such as Sign or Bed) or ArmorStand

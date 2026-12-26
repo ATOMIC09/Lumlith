@@ -188,6 +188,10 @@ fn old_item_names_and_sherds_of_both_forms() {
     assert_eq!(item_name("stone_slab", 1631), "smooth_stone_slab");
     assert_eq!(item_name("minecraft:stone_slab", 1976), "stone_slab");
     assert_eq!(item_name("minecraft:apple", NOW), "apple");
+    for kind in ["archer", "arms_up", "prize", "skull"] {
+        let old = format!("minecraft:pottery_shard_{kind}");
+        assert_eq!(item_name(&old, 3337), format!("{kind}_pottery_sherd"));
+    }
 
     let data = |sherds: Value| {
         let entity = tag(&json!({ "sherds": sherds }));
@@ -236,19 +240,13 @@ fn pairs(path: &Path) -> Vec<(String, String)> {
 #[test]
 #[ignore = "needs the state lists of the games"]
 fn every_state_of_every_version_reads_as_today() {
-    const VERSIONS: [(&str, i32); 9] = [
-        ("1.13", 1519),
-        ("1.13.2", 1631),
-        ("1.14.4", 1976),
-        ("1.16.5", 2586),
-        ("1.20.1", 3465),
-        ("1.20.4", 3700),
-        ("1.21.4", 4189),
-        ("1.21.5", 4325),
-        ("1.21.9", 4554),
-    ];
     let folder =
         PathBuf::from(std::env::var_os("LUMLITH_JAVA_STATES").expect("LUMLITH_JAVA_STATES is set"));
+    // A line for every version: its name and its data version.
+    let versions: Vec<(String, i32)> = pairs(&folder.join("fix/versions.tsv"))
+        .into_iter()
+        .map(|(name, number)| (name, number.parse().expect("a number")))
+        .collect();
     let report = |version: &str| {
         let path = folder.join(format!("run-{version}/gen/reports/blocks.json"));
         json_of(&path).as_object().unwrap().clone()
@@ -279,7 +277,8 @@ fn every_state_of_every_version_reads_as_today() {
     }
     println!("defaults: {} blocks compared", now.len());
 
-    for (version, data) in VERSIONS {
+    for (version, data) in &versions {
+        let data = *data;
         let changed = pairs(&folder.join(format!("fix/blocks-{version}.tsv")));
         // The form changed, so every state of the version is a line.
         for (old, new) in &changed {
@@ -315,6 +314,7 @@ fn every_state_of_every_version_reads_as_today() {
             renamed.len()
         );
     }
+    println!("versions: {}", versions.len());
     println!("differences: {}", wrong.len());
     for line in wrong.iter().take(40) {
         println!("  {line}");

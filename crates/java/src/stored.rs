@@ -44,6 +44,10 @@ pub(crate) fn item_name(name: &str, version: i32) -> &str {
         "dandelion_yellow" => "yellow_dye",
         "rose_red" => "red_dye",
         "scute" => "turtle_scute",
+        "pottery_shard_archer" => "archer_pottery_sherd",
+        "pottery_shard_arms_up" => "arms_up_pottery_sherd",
+        "pottery_shard_prize" => "prize_pottery_sherd",
+        "pottery_shard_skull" => "skull_pottery_sherd",
         "zombie_pigman_spawn_egg" => "zombified_piglin_spawn_egg",
         // The other renames are those of the blocks of the same names.
         "grass" => "short_grass",

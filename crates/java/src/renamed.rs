@@ -1,15 +1,27 @@
-//! Blocks and items that an older game knows by another name. The world reader gives each its
-//! newest name; an older game's files do not have that one.
+//! Blocks and items that an older game knows by another name or with other values. The world
+//! reader gives each its newest form; an older game's files do not have that one.
+
+use serde_json::Value;
 
 /// The newest name and the older one, without the namespace.
-const OLDER: [(&str, &str); 3] = [
+const OLDER: [(&str, &str); 9] = [
     ("iron_chain", "chain"),
     ("short_grass", "grass"),
     ("turtle_scute", "scute"),
+    ("dirt_path", "grass_path"),
+    ("zombified_piglin_spawn_egg", "zombie_pigman_spawn_egg"),
+    ("archer_pottery_sherd", "pottery_shard_archer"),
+    ("arms_up_pottery_sherd", "pottery_shard_arms_up"),
+    ("prize_pottery_sherd", "pottery_shard_prize"),
+    ("skull_pottery_sherd", "pottery_shard_skull"),
 ];
 
 /// The name an older game has for a block or item of this newest name.
 pub(crate) fn older_name(name: &str) -> Option<&'static str> {
+    // Before 1.17 the full cauldron was the empty one with a level, so this goes one way only.
+    if name == "water_cauldron" {
+        return Some("cauldron");
+    }
     OLDER.iter().find(|n| n.0 == name).map(|n| n.1)
 }
 
@@ -18,14 +30,72 @@ pub fn newest_name(name: &str) -> &str {
     OLDER.iter().find(|n| n.1 == name).map_or(name, |n| n.0)
 }
 
+/// The values of a jigsaw's `facing` before 1.16 and of its `orientation` since.
+const JIGSAW: [(&str, &str); 6] = [
+    ("down", "down_south"),
+    ("up", "up_north"),
+    ("north", "north_up"),
+    ("south", "south_up"),
+    ("west", "west_up"),
+    ("east", "east_up"),
+];
+
+/// Rewrites an older game's block state file of the block `name` to ask for today's values.
+pub(crate) fn as_today(name: &str, file: &mut Value) {
+    if name.ends_with("_wall")
+        && let Some(parts) = file.get_mut("multipart").and_then(Value::as_array_mut)
+    {
+        // Before 1.16 a side of a wall was there or not; since it is low, tall or none.
+        for part in parts {
+            for side in ["north", "east", "south", "west"] {
+                if let Some(value) = part.get_mut("when").and_then(|w| w.get_mut(side))
+                    && value == "true"
+                {
+                    *value = "low|tall".into();
+                }
+            }
+        }
+    }
+    let Some(variants) = file.get_mut("variants").and_then(Value::as_object_mut) else {
+        return;
+    };
+    // Before 1.16 the files of skeletons' skulls name soul sand, a whole cube, for the pieces
+    // that fly off when they break; the skull itself has no boxes in the files.
+    if name.ends_with("skull") {
+        for variant in variants.values_mut() {
+            if let Some(model) = variant.get_mut("model")
+                && model
+                    .as_str()
+                    .is_some_and(|m| m.ends_with("block/soul_sand"))
+            {
+                *model = "block/skull".into();
+            }
+        }
+    }
+    // Before 1.17 the empty cauldron had the level 0, today it has none. A key that asks for
+    // nothing must come after the other levels, as "~" does.
+    if name == "cauldron"
+        && let Some(empty) = variants.remove("level=0")
+    {
+        variants.insert("~".to_string(), empty);
+    }
+    if name == "jigsaw" {
+        for (facing, orientation) in JIGSAW {
+            if let Some(model) = variants.remove(&format!("facing={facing}")) {
+                variants.insert(format!("orientation={orientation}"), model);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use world::BlockState;
+    use world::{BlockState, PropValue};
 
     use super::*;
     use crate::testing::{Entry, TempDir, archive, rgba_png, version_json};
-    use crate::{GameFiles, Names, build, items};
+    use crate::{GameFiles, Names, blockstates, build, items};
 
     /// A game of our own with these JSON files (name under `assets/minecraft/`, content) and one
     /// white picture for everything.
@@ -87,6 +157,58 @@ mod tests {
         let name = |id: &str| names.block(&BlockState::new(id, vec![]));
         assert_eq!(name("minecraft:iron_chain"), "Chain");
         assert_eq!(name("minecraft:short_grass"), "Grass");
+    }
+
+    /// The models a state is drawn with.
+    fn drawn(files: &GameFiles, name: &str, properties: &[(&str, &str)]) -> Vec<String> {
+        let properties = properties
+            .iter()
+            .map(|&(k, v)| (k.to_string(), PropValue::Str(v.to_string())))
+            .collect();
+        let state = BlockState::new(format!("minecraft:{name}"), properties);
+        let definition = blockstates::definition(files, &state).expect("a file");
+        let picked = definition.picked(&state, 0);
+        picked.iter().map(|c| c.model.clone()).collect()
+    }
+
+    #[test]
+    fn the_files_of_older_games_take_todays_values() {
+        let dir = TempDir::new("older-values");
+        let wall = json!({"multipart": [
+            {"when": {"up": "true"}, "apply": {"model": "post"}},
+            {"when": {"north": "true"}, "apply": {"model": "north"}},
+            {"when": {"east": "true"}, "apply": {"model": "east"}}]});
+        let cauldron = json!({"variants": {"level=0": {"model": "empty"},
+            "level=1": {"model": "one"}, "level=3": {"model": "full"}}});
+        let jigsaw = json!({"variants": {"facing=up": {"model": "up"},
+            "facing=east": {"model": "east"}}});
+        let files = game(
+            &dir,
+            &[
+                ("blockstates/cobblestone_wall", wall),
+                ("blockstates/cauldron", cauldron),
+                ("blockstates/jigsaw", jigsaw),
+                ("blockstates/grass_path", state_file("path")),
+                ("blockstates/skeleton_skull", state_file("block/soul_sand")),
+                ("blockstates/soul_sand", state_file("block/soul_sand")),
+            ],
+        );
+        let sides = [("up", "true"), ("north", "low"), ("east", "tall")];
+        assert_eq!(
+            drawn(&files, "cobblestone_wall", &sides),
+            ["post", "north", "east"]
+        );
+        let none = [("up", "false"), ("north", "none"), ("east", "none")];
+        assert!(drawn(&files, "cobblestone_wall", &none).is_empty());
+        assert_eq!(drawn(&files, "cauldron", &[]), ["empty"]);
+        assert_eq!(drawn(&files, "water_cauldron", &[("level", "3")]), ["full"]);
+        assert_eq!(drawn(&files, "water_cauldron", &[("level", "1")]), ["one"]);
+        let turned = [("orientation", "east_up")];
+        assert_eq!(drawn(&files, "jigsaw", &turned), ["east"]);
+        assert_eq!(drawn(&files, "dirt_path", &[]), ["path"]);
+        assert_eq!(drawn(&files, "skeleton_skull", &[]), ["block/skull"]);
+        assert_eq!(drawn(&files, "soul_sand", &[]), ["block/soul_sand"]);
+        assert_eq!(newest_name("cauldron"), "cauldron");
     }
 
     #[test]

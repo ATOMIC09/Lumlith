@@ -3,18 +3,10 @@
 use blocks::image::RgbaImage;
 use serde_json::Value;
 
+use crate::biome_table::NETHER_FOGS;
 use crate::biomes::id_of;
 use crate::files::GameFiles;
 use crate::tints::{BIOME_DIR, colour};
-
-/// The biomes of the Nether, with the fog the game gives them.
-const NETHER: [(&str, [u8; 3]); 5] = [
-    ("nether_wastes", [0x33, 0x08, 0x08]),
-    ("soul_sand_valley", [0x1B, 0x47, 0x45]),
-    ("crimson_forest", [0x33, 0x03, 0x03]),
-    ("warped_forest", [0x1A, 0x05, 0x1A]),
-    ("basalt_deltas", [0x68, 0x5F, 0x70]),
-];
 
 /// A square picture of the sky, `None` if the game has none of this name.
 fn square(game: &GameFiles, name: &str) -> Option<RgbaImage> {
@@ -69,7 +61,7 @@ pub fn end_flash(game: &GameFiles) -> Option<RgbaImage> {
 }
 
 /// The fog colour of a biome file, in the older or the newer place.
-fn fog(json: &Value) -> Option<[u8; 3]> {
+pub(crate) fn fog(json: &Value) -> Option<[u8; 3]> {
     if let Some(old) = json["effects"].get("fog_color") {
         return colour(old);
     }
@@ -84,7 +76,7 @@ fn fog(json: &Value) -> Option<[u8; 3]> {
 
 /// The ids and fog colours of the biomes of the Nether.
 pub fn nether_fogs(game: &GameFiles) -> Vec<(i32, [u8; 3])> {
-    NETHER
+    NETHER_FOGS
         .iter()
         .map(|&(name, usual)| {
             let json = game.json(&format!("{BIOME_DIR}{name}.json")).ok();
@@ -190,7 +182,13 @@ mod tests {
         let colours: Vec<[u8; 3]> = fogs.iter().map(|f| f.1).collect();
         assert_eq!(
             colours,
-            [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12], NETHER[4].1]
+            [
+                [1, 2, 3],
+                [4, 5, 6],
+                [7, 8, 9],
+                [10, 11, 12],
+                NETHER_FOGS[4].1
+            ]
         );
         assert_eq!(fogs[0].0, i32::from(id_of("nether_wastes")));
     }

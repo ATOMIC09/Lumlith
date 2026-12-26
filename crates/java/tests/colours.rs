@@ -20,7 +20,7 @@ fn colours_of_the_newest_release() {
     let Some(folder) = game_folder() else {
         return;
     };
-    let version = newest(&folder).expect("no release from 1.20 on is installed");
+    let version = newest(&folder).expect("no release from 1.14 on is installed");
     let game = GameFiles::open(&version.jar).unwrap();
     let tints = BiomeTints::load(&game).unwrap();
     let of = |name: &str| tints.colours(name).unwrap();

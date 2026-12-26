@@ -8,6 +8,7 @@ mod containers;
 mod golem;
 mod heads;
 mod kinds;
+pub(crate) mod old_pictures;
 mod older;
 mod place;
 mod portals;

@@ -28,7 +28,7 @@ fn run(path: PathBuf) -> Result<(), String> {
         path
     } else {
         newest(&path)
-            .ok_or("no release from 1.20 on is installed")?
+            .ok_or("no release from 1.14 on is installed")?
             .jar
     };
     let game = GameFiles::open(&jar).map_err(|e| e.to_string())?;

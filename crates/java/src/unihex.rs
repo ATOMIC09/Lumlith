@@ -1,9 +1,11 @@
-//! The wide font of dot rows in hexadecimal, and the launcher's assets it lies among.
+//! The wide fonts: dot rows in hexadecimal among the launcher's assets, and before 1.20 pages
+//! of pictures in the jar.
 
 use std::collections::HashMap;
 use std::fs;
 use std::sync::OnceLock;
 
+use blocks::image::RgbaImage;
 use serde_json::Value;
 
 use crate::GameFiles;
@@ -140,6 +142,72 @@ impl Unihex {
             .iter()
             .flat_map(|&r| (left..right).map(move |x| x < wide && r >> (wide - 1 - x) & 1 != 0))
             .collect();
+        Some(Glyph {
+            columns,
+            rows: ROWS,
+            dots,
+            dot: 0.5,
+            top: 0.0,
+            advance: columns as f32 / 2.0 + 1.0,
+            fine: true,
+        })
+    }
+}
+
+/// The characters across and down one page.
+const ACROSS: u32 = 16;
+
+/// One `legacy_unicode` provider: the columns each character uses, and a picture for every 256
+/// of them, read when one of its characters is first asked for.
+pub(crate) struct Pages {
+    /// For every character the first column in the high half and the last one in the low half.
+    sizes: Vec<u8>,
+    /// The key of a page, with `%s` for its number.
+    template: String,
+    pages: Vec<OnceLock<Option<RgbaImage>>>,
+}
+
+impl Pages {
+    pub(crate) fn new(files: &GameFiles, provider: &Value) -> Option<Pages> {
+        let name = |key| {
+            let value = provider.get(key)?.as_str()?;
+            Some(value.strip_prefix("minecraft:").unwrap_or(value))
+        };
+        let sizes = files
+            .bytes(&format!("assets/minecraft/{}", name("sizes")?))
+            .ok()?;
+        Some(Pages {
+            sizes,
+            template: name("template")?.strip_suffix(".png")?.to_string(),
+            pages: (0..256).map(|_| OnceLock::new()).collect(),
+        })
+    }
+
+    pub(crate) fn glyph(&self, files: &GameFiles, c: char) -> Option<Glyph> {
+        let code = u16::try_from(u32::from(c)).ok()?;
+        let size = u32::from(*self.sizes.get(usize::from(code))?);
+        let (left, right) = (size >> 4, (size & 15) + 1);
+        if size == 0 || right <= left {
+            return None;
+        }
+        let page = self.pages[usize::from(code >> 8)]
+            .get_or_init(|| {
+                let number = format!("{:02x}", code >> 8);
+                let image = files.image(&self.template.replace("%s", &number)).ok()?;
+                let side = ACROSS * ROWS;
+                (image.width == side && image.height == side).then_some(image)
+            })
+            .as_ref()?;
+        let code = u32::from(code);
+        let (column, row) = (code % ACROSS, (code / ACROSS) % ACROSS);
+        let dots = (0..ROWS)
+            .flat_map(|y| (left..right).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let at = (row * ROWS + y) * page.width + column * ROWS + x;
+                page.pixels[at as usize * 4 + 3] > 0
+            })
+            .collect();
+        let columns = right - left;
         Some(Glyph {
             columns,
             rows: ROWS,

@@ -12,7 +12,7 @@ fn every_entry_of_the_newest_release_reads() {
         eprintln!("LUMLITH_JAVA is not set: skipped");
         return;
     };
-    let version = newest(&game).expect("no release from 1.20 on is installed");
+    let version = newest(&game).expect("no release from 1.14 on is installed");
     let files = GameFiles::open(&version.jar).unwrap();
     assert_eq!(files.version(), &version);
     assert!(files.has_texture("block/stone"));
@@ -40,7 +40,7 @@ fn a_text_in_thai_takes_the_wide_font_of_the_installed_game() {
         eprintln!("LUMLITH_JAVA is not set: skipped");
         return;
     };
-    let version = newest(&game).expect("no release from 1.20 on is installed");
+    let version = newest(&game).expect("no release from 1.14 on is installed");
     let files = GameFiles::open(&version.jar).unwrap();
     let mut side = Side::default();
     let mut width = |text: &str| {

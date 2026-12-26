@@ -307,3 +307,83 @@ fn a_banner_key_says_colour_and_patterns() {
     let key = super::banner::key("red", &patterns, &|k| !k.ends_with("gone"));
     assert_eq!(key, "lumlith:banner/red/cross:black");
 }
+
+#[test]
+fn older_games_pictures_of_a_head_and_of_sherds() {
+    let pictures = |state: &BlockState, there: &[&str]| -> Vec<String> {
+        let has = |key: &str| there.contains(&key);
+        let pieces = pieces(state, &has).expect("a shape");
+        pieces.into_iter().map(|p| p.image).collect()
+    };
+    let head = state("player_head", &[]);
+    let old = pictures(&head, &["entity/steve"]);
+    assert_eq!(old, ["entity/steve"]);
+    let new = pictures(&head, &["entity/player/wide/steve", "entity/steve"]);
+    assert_eq!(new, ["entity/player/wide/steve"]);
+
+    let sherds = crate::things::Data::Pot {
+        sherds: [Some("skull_pottery_sherd".to_owned()), None, None, None],
+    };
+    let data = sherds.to_text();
+    let pot = state("decorated_pot", &[(crate::things::DATA, data.as_str())]);
+    let old = "entity/decorated_pot/pottery_pattern_skull";
+    assert_eq!(pictures(&pot, &[old])[1], old);
+    let new = "entity/decorated_pot/skull_pottery_pattern";
+    assert_eq!(pictures(&pot, &[])[1], new);
+}
+
+#[test]
+fn chests_and_banners_from_pictures_before_1_15() {
+    let dir = TempDir::new("before-1-15");
+    // Every pixel says where it is, in a single chest's picture and in a large one's.
+    let numbered = |width: u32| {
+        let pixels: Vec<[u8; 4]> = (0..width * 64)
+            .map(|i| [(i % width) as u8, (i / width) as u8, 0, 255])
+            .collect();
+        rgba_png(width, 64, &pixels)
+    };
+    // Black where the mask does not show, white where it does.
+    let mask = rgba_png(2, 1, &[[0, 0, 0, 255], [255; 4]]);
+    let t = "assets/minecraft/textures/entity";
+    let jar = dir.path().join("game.jar");
+    let entries = [
+        Entry::stored("version.json", &version_json("1.14", 1952, true)),
+        Entry::stored(&format!("{t}/chest/normal.png"), &numbered(64)),
+        Entry::stored(&format!("{t}/chest/normal_double.png"), &numbered(128)),
+        Entry::stored(
+            &format!("{t}/banner_base.png"),
+            &rgba_png(2, 1, &[[200, 200, 200, 255]; 2]),
+        ),
+        Entry::stored(
+            &format!("{t}/banner/base.png"),
+            &rgba_png(2, 1, &[[255; 4]; 2]),
+        ),
+        Entry::stored(&format!("{t}/banner/cross.png"), &mask),
+    ];
+    std::fs::write(&jar, archive(&entries)).unwrap();
+    let files = GameFiles::open(&jar).unwrap();
+
+    let chest = state("chest", &[("facing", "north"), ("type", "left")]);
+    let has = |key: &str| files.has_texture(key);
+    let key = pieces(&chest, &has).expect("a shape").remove(0).image;
+    assert_eq!(key, "lumlith:chest/normal_left");
+    assert!(files.has_texture(&key));
+    let at = |key: &str, x: usize, y: usize| {
+        let image = files.texture(key).unwrap();
+        let start = (y * image.width as usize + x) * 4;
+        [image.pixels[start], image.pixels[start + 1]]
+    };
+    // The top of the lid of a single chest is the old bottom, upside down.
+    assert_eq!(at("lumlith:chest/normal", 14, 0), [28, 13]);
+    // Its front, at (14, 14), is the old back, turned half around.
+    assert_eq!(at("lumlith:chest/normal", 14, 14), [55, 18]);
+    // The halves take the two parts of the large one.
+    assert_eq!(at("lumlith:chest/normal_left", 14, 0), [59, 13]);
+    assert_eq!(at("lumlith:chest/normal_right", 14, 0), [44, 13]);
+
+    let banner = files.texture("lumlith:banner/white/cross:black").unwrap();
+    let cloth = [0xF9, 0xFF, 0xFE].map(|c| (200 * c / 255) as u8);
+    assert_eq!(banner.pixels[..3], cloth);
+    let black = [0x1Du32, 0x1D, 0x21].map(|c| (200 * c / 255) as u8);
+    assert_eq!(banner.pixels[4..7], black);
+}

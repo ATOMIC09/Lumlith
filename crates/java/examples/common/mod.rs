@@ -14,7 +14,7 @@ pub fn open(path: &Path) -> Result<GameFiles, String> {
         path.to_path_buf()
     } else {
         newest(path)
-            .ok_or("no release from 1.20 on is installed")?
+            .ok_or("no release from 1.14 on is installed")?
             .jar
     };
     GameFiles::open(&jar).map_err(|e| e.to_string())

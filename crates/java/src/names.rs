@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 use world::BlockState;
 
+use crate::biome_table;
 use crate::biomes::id_of;
 use crate::files::GameFiles;
 use crate::renamed::older_name;
@@ -30,13 +31,16 @@ impl Names {
         let mut blocks = HashMap::new();
         let mut biomes = HashMap::new();
         let mut identifiers = HashMap::new();
-        // Biomes that have a file but no entry are named by their id.
-        for path in game.names(BIOME_DIR) {
-            let file = path.strip_prefix(BIOME_DIR);
-            if let Some(name) = file.and_then(|f| f.strip_suffix(".json")) {
-                biomes.insert(i32::from(id_of(name)), words(name));
-                identifiers.insert(i32::from(id_of(name)), name.to_string());
-            }
+        // Biomes of the table or with a file, but no entry, are named by their id.
+        let files = game.names(BIOME_DIR).filter_map(|path| {
+            let file = path.strip_prefix(BIOME_DIR)?;
+            file.strip_suffix(".json")
+        });
+        let mut all: Vec<&str> = biome_table::names().collect();
+        all.extend(files);
+        for name in all {
+            biomes.insert(i32::from(id_of(name)), words(name));
+            identifiers.insert(i32::from(id_of(name)), name.to_string());
         }
         for (key, value) in lang.iter().filter_map(Value::as_object).flatten() {
             let Some(text) = value.as_str() else {
@@ -169,6 +173,10 @@ mod tests {
         );
         assert_eq!(biome("new_place").as_deref(), Some("New place"));
         assert_eq!(biome("nowhere"), None);
+        // Without a file, as in a game before 1.19.4.
+        assert_eq!(biome("lush_caves").as_deref(), Some("Lush caves"));
+        let caves = i32::from(id_of("lush_caves"));
+        assert_eq!(names.biome_identifier(caves), Some("lush_caves"));
         let id = i32::from(id_of("new_place"));
         assert_eq!(names.biome_identifier(id), Some("new_place"));
     }

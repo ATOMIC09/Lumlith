@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use crate::font::Font;
 use crate::model_cache::Parsed;
-use crate::renamed::older_name;
-use crate::special::banner;
+use crate::renamed::{as_today, older_name};
+use crate::special::{banner, old_pictures};
 use crate::text;
 use crate::versions::Version;
 use crate::zip::{Archive, Error};
@@ -77,10 +77,21 @@ impl GameFiles {
         self.archive.packed_len()
     }
 
-    /// The JSON file of this full entry name.
+    /// The bytes of the file of this full entry name.
+    pub(crate) fn bytes(&self, path: &str) -> Result<Vec<u8>, Error> {
+        self.archive.read(path)
+    }
+
+    /// The JSON file of this full entry name; a block state file of an older game asks for
+    /// today's values.
     pub fn json(&self, path: &str) -> Result<Value, Error> {
-        serde_json::from_slice(&self.archive.read(path)?)
-            .map_err(|e| Error::Bad(format!("{path}: {e}")))
+        let mut value: Value = serde_json::from_slice(&self.bytes(path)?)
+            .map_err(|e| Error::Bad(format!("{path}: {e}")))?;
+        let block = path.strip_prefix(BLOCKSTATES);
+        if let Some(name) = block.and_then(|n| n.strip_suffix(".json")) {
+            as_today(name, &mut value);
+        }
+        Ok(value)
     }
 
     /// The full entry names that start with `prefix`.
@@ -130,6 +141,9 @@ impl GameFiles {
         if let Some(spec) = key.strip_prefix(banner::PREFIX) {
             return banner::picture(self, spec);
         }
+        if let Some(name) = key.strip_prefix(old_pictures::CHEST) {
+            return old_pictures::chest(self, name);
+        }
         if let Some(spec) = key.strip_prefix(items::PREFIX) {
             return items::picture(self, spec);
         }
@@ -153,6 +167,9 @@ impl GameFiles {
         }
         if let Some(spec) = key.strip_prefix(banner::PREFIX) {
             return banner::has_parts(self, spec);
+        }
+        if let Some(name) = key.strip_prefix(old_pictures::CHEST) {
+            return old_pictures::has_chest(self, name);
         }
         if let Some(spec) = key.strip_prefix(items::PREFIX) {
             return items::has_parts(self, spec);

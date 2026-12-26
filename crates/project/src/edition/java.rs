@@ -24,7 +24,7 @@ impl JavaFiles {
 }
 
 /// The jar to read for `chosen`, a jar or a game folder; without it, for the game's own folders:
-/// the newest installed release from 1.20 on.
+/// the newest installed release from 1.14 on.
 pub(crate) fn jar(chosen: Option<&Path>) -> Option<PathBuf> {
     match chosen {
         Some(path) if path.is_file() => Some(path.to_path_buf()),

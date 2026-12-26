@@ -18,7 +18,13 @@ fn every_finished_chunk_is_read() {
         ("java-world", 35_077, 35_196),
         ("java-part", 5_024, 7_168),
         ("java-test", 990, 2_860),
+        ("java-2641", 990, 2_860),
+        ("java-new", 3_698, 6_962),
     ] {
+        if !data.join(name).is_dir() {
+            eprintln!("{name} is not there; skipping");
+            continue;
+        }
         let world = JavaWorld::open(&data.join(name)).unwrap();
         let mut found = (0, 0);
         for dim in world.dimensions() {

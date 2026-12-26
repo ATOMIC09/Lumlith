@@ -250,3 +250,40 @@ fn a_key_makes_its_picture() {
     assert!(!says(&Side::default()));
     assert!(!says(&one(run("  "))));
 }
+
+/// A font as before 1.19: no space is named, and the wide letters are pages of pictures.
+#[test]
+fn the_pages_of_pictures_and_the_space_of_an_older_game() {
+    let dir = TempDir::new("font-pages");
+    let default = br#"{"providers":[
+        {"type":"bitmap","file":"minecraft:font/small.png","ascent":7,"chars":["A "]},
+        {"type":"legacy_unicode","sizes":"minecraft:font/glyph_sizes.bin",
+         "template":"minecraft:font/unicode_page_%s.png"}]}"#;
+    // U+0E01 uses the columns 2 to 5; U+0E02 has no columns and U+0F00 no page.
+    let mut sizes = vec![0u8; 0x1_0000];
+    (sizes[0x0E01], sizes[0x0F00]) = (0x25, 0x25);
+    // Its cell is the second of the first row; one dot at its column 3 and row 4.
+    let mut page = vec![CLEAR; 256 * 256];
+    page[4 * 256 + 16 + 3] = INK;
+    let entries = [
+        Entry::stored("version.json", &version_json("t", 2000, true)),
+        Entry::stored("assets/minecraft/font/default.json", default),
+        Entry::stored("assets/minecraft/font/glyph_sizes.bin", &sizes),
+        Entry::stored("assets/minecraft/textures/font/small.png", &small_picture()),
+        Entry::deflated(
+            "assets/minecraft/textures/font/unicode_page_0e.png",
+            &rgba_png(256, 256, &page),
+        ),
+    ];
+    let jar = dir.path().join("game.jar");
+    std::fs::write(&jar, archive(&entries)).unwrap();
+    let files = GameFiles::open(&jar).unwrap();
+    let glyph = |c| files.font().glyph(&files, c);
+    let wide = glyph('\u{e01}');
+    assert_eq!((wide.columns, wide.rows, wide.advance), (4, 16, 3.0));
+    assert!(wide.fine && wide.at(0.5, 2.0) && !wide.at(0.0, 2.0));
+    assert_eq!(glyph(' ').advance, 4.0);
+    let unknown = glyph('?');
+    assert_eq!(glyph('\u{e02}'), unknown);
+    assert_eq!(glyph('\u{f00}'), unknown);
+}

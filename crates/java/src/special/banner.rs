@@ -4,6 +4,7 @@
 
 use blocks::image::RgbaImage;
 
+use super::old_pictures;
 use crate::GameFiles;
 
 /// The start of the keys of made banner pictures.
@@ -104,12 +105,18 @@ pub(crate) fn picture(files: &GameFiles, spec: &str) -> Result<RgbaImage, String
         newer
     };
     let mut picture = files.texture(&base)?;
+    let old = old_pictures::before_1_15(files);
+    let cloth = picture.clone();
     for (mask, colour) in layers {
         let mask = files.texture(&mask)?;
         if (mask.width, mask.height) != (picture.width, picture.height) {
             return Err(format!("{spec}: the pictures differ in size"));
         }
-        lay(&mut picture, &mask, colour);
+        if old {
+            old_pictures::lay(&mut picture, &cloth, &mask, colour);
+        } else {
+            lay(&mut picture, &mask, colour);
+        }
     }
     Ok(picture)
 }

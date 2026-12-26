@@ -6,6 +6,7 @@ use blocks::image::RgbaImage;
 use blocks::surface::TintColours;
 use serde_json::Value;
 
+use crate::biome_table::{self, Biome, Rule};
 use crate::biomes::id_of;
 use crate::files::GameFiles;
 
@@ -74,40 +75,60 @@ struct Maps {
     dry_foliage: Option<Map>,
 }
 
-/// The colours a biome file leads to, or `None` if it lacks a value or one is damaged.
-fn biome_colours(json: &Value, maps: &Maps) -> Option<TintColours> {
-    let temperature = json["temperature"].as_f64()? as f32;
-    let downfall = json["downfall"].as_f64()? as f32;
+/// The values of a biome file, or `None` if it lacks one or one is damaged.
+pub(crate) fn file_biome(json: &Value) -> Option<Biome> {
     let effects = json.get("effects")?;
     // A missing colour is `Some(None)`, a damaged one `None`.
     let own = |name: &str| match effects.get(name) {
         Some(value) => colour(value).map(Some),
         None => Some(None),
     };
-    let grass = own("grass_color")?.unwrap_or_else(|| maps.grass.at(temperature, downfall));
-    let grass = match effects.get("grass_color_modifier").and_then(Value::as_str) {
-        Some("dark_forest") => std::array::from_fn(|i| {
+    Some(Biome {
+        temperature: json["temperature"].as_f64()? as f32,
+        downfall: json["downfall"].as_f64()? as f32,
+        grass: own("grass_color")?,
+        foliage: own("foliage_color")?,
+        dry_foliage: own("dry_foliage_color")?,
+        water: own("water_color")??,
+        rule: match effects.get("grass_color_modifier").and_then(Value::as_str) {
+            Some("dark_forest") => Rule::DarkForest,
+            Some("swamp") => Rule::Swamp,
+            _ => Rule::Plain,
+        },
+    })
+}
+
+/// The colours a biome's values lead to on the game's colour maps.
+fn biome_colours(biome: &Biome, maps: &Maps) -> TintColours {
+    let (temperature, downfall) = (biome.temperature, biome.downfall);
+    let grass = biome
+        .grass
+        .unwrap_or_else(|| maps.grass.at(temperature, downfall));
+    let grass = match biome.rule {
+        Rule::DarkForest => std::array::from_fn(|i| {
             ((u16::from(grass[i] & 0xFE) + u16::from(DARK_FOREST[i])) / 2) as u8
         }),
-        Some("swamp") => SWAMP_GRASS,
-        _ => grass,
+        Rule::Swamp => SWAMP_GRASS,
+        Rule::Plain => grass,
     };
-    let foliage = own("foliage_color")?.unwrap_or_else(|| maps.foliage.at(temperature, downfall));
-    let dry_foliage = own("dry_foliage_color")?.unwrap_or_else(|| {
+    let foliage = biome
+        .foliage
+        .unwrap_or_else(|| maps.foliage.at(temperature, downfall));
+    let dry_foliage = biome.dry_foliage.unwrap_or_else(|| {
         maps.dry_foliage
             .as_ref()
             .map_or(foliage, |map| map.at(temperature, downfall))
     });
-    Some(TintColours {
+    TintColours {
         grass,
         foliage,
         birch: BIRCH,
         evergreen: EVERGREEN,
         dry_foliage,
-        water: own("water_color")??,
+        water: biome.water,
         // The water picture of the game is see-through by itself.
         water_coverage: 1.0,
-    })
+    }
 }
 
 /// The tint colours of every biome, by name and by id.
@@ -118,7 +139,8 @@ pub struct BiomeTints {
 }
 
 impl BiomeTints {
-    /// Reads the colour maps and biome files; a biome file that cannot be read is left out.
+    /// Reads the colour maps and biome files; a biome without a file that can be read has the
+    /// values of the table, if it is one of those.
     pub fn load(game: &GameFiles) -> Result<BiomeTints, String> {
         let dry = "assets/minecraft/textures/colormap/dry_foliage.png";
         let maps = Maps {
@@ -129,17 +151,17 @@ impl BiomeTints {
                 None => None,
             },
         };
-        let by_name: BTreeMap<String, TintColours> = game
-            .names(BIOME_DIR)
-            .filter_map(|path| {
-                let name = path.strip_prefix(BIOME_DIR)?.strip_suffix(".json")?;
-                let colours = biome_colours(&game.json(path).ok()?, &maps)?;
-                Some((name.to_string(), colours))
+        let mut by_name: BTreeMap<String, TintColours> = biome_table::names()
+            .filter_map(|name| {
+                let biome = biome_table::biome(name)?;
+                Some((name.to_string(), biome_colours(&biome, &maps)))
             })
             .collect();
-        if by_name.is_empty() {
-            return Err("the game has no biome files that can be read".to_string());
-        }
+        by_name.extend(game.names(BIOME_DIR).filter_map(|path| {
+            let name = path.strip_prefix(BIOME_DIR)?.strip_suffix(".json")?;
+            let biome = file_biome(&game.json(path).ok()?)?;
+            Some((name.to_string(), biome_colours(&biome, &maps)))
+        }));
         let by_id = by_name
             .iter()
             .map(|(name, &colours)| (i32::from(id_of(name)), colours))
@@ -254,7 +276,11 @@ mod tests {
         let dir = TempDir::new("tints");
         let tints = BiomeTints::load(&game(&dir, true)).unwrap();
         let names: Vec<&str> = tints.iter().map(|(n, _)| n).collect();
-        assert_eq!(names, ["dark", "marsh", "numbers", "texts"]);
+        // The files of this game, among the biomes of the table.
+        let made = ["dark", "marsh", "numbers", "texts"];
+        assert_eq!(names.len(), biome_table::names().count() + made.len());
+        assert!(made.iter().all(|n| names.contains(n)));
+        assert!(!names.contains(&"broken") && !names.contains(&"dry"));
 
         let numbers = tints.colours("minecraft:numbers").unwrap();
         assert_eq!(numbers.water, [0x10, 0x20, 0x30]);
@@ -282,6 +308,19 @@ mod tests {
         // (0x80 + 0x28) / 2, (0xFE + 0x34) / 2 and (0x00 + 0x0A) / 2.
         assert_eq!(dark, [84, 153, 5]);
         assert_eq!(tints.colours("marsh").unwrap().grass, SWAMP_GRASS);
+    }
+
+    #[test]
+    fn a_biome_without_a_file_has_the_values_of_the_table() {
+        let dir = TempDir::new("table");
+        let tints = BiomeTints::load(&game(&dir, true)).unwrap();
+        // t = 0.8 and d = 0.32 as in `numbers`; the water is named by the table.
+        let plains = tints.colours("minecraft:plains").unwrap();
+        assert_eq!(plains.grass, [50, 173, 1]);
+        assert_eq!(plains.water, [0x3F, 0x76, 0xE4]);
+        assert_eq!(tints.of_id(i32::from(id_of("plains"))), Some(plains));
+        assert_eq!(tints.colours("swamp").unwrap().grass, SWAMP_GRASS);
+        assert_eq!(tints.colours("badlands").unwrap().grass, [0x90, 0x81, 0x4D]);
     }
 
     #[test]

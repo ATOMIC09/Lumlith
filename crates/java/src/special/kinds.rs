@@ -4,6 +4,7 @@ use world::BlockState;
 
 use super::banner;
 use super::book;
+use super::old_pictures;
 use super::place::{Map, angle, clockwise, facing, rotation};
 use crate::state::{is_true, property, short_name};
 use crate::things::Data;
@@ -52,19 +53,19 @@ fn data(state: &BlockState) -> Option<Data> {
 pub(super) fn pieces(state: &BlockState, has: &dyn Fn(&str) -> bool) -> Option<Vec<Piece>> {
     let name = short_name(state);
     match name {
-        "chest" => Some(chest(state, "normal")),
-        "trapped_chest" => Some(chest(state, "trapped")),
-        "ender_chest" => Some(chest(state, "ender")),
+        "chest" => Some(chest(state, "normal", has)),
+        "trapped_chest" => Some(chest(state, "trapped", has)),
+        "ender_chest" => Some(chest(state, "ender", has)),
         "shulker_box" => Some(shulker(state, "shulker")),
-        "decorated_pot" => Some(pot(state)),
+        "decorated_pot" => Some(pot(state, has)),
         "conduit" => Some(vec![piece(
             "conduit#shell",
             "entity/conduit/base",
             Map::shift([8.0; 3]),
         )]),
-        _ => copper_chest(state, name)
+        _ => copper_chest(state, name, has)
             .or_else(|| coloured_shulker(state, name))
-            .or_else(|| head(state, name))
+            .or_else(|| head(state, name, has))
             .or_else(|| golem(state, name, has))
             .or_else(|| banners(state, name, has))
             .or_else(|| bed(state, name))
@@ -105,7 +106,7 @@ pub(super) fn additions(state: &BlockState, has: &dyn Fn(&str) -> bool) -> Optio
     }
 }
 
-fn chest(state: &BlockState, picture: &str) -> Vec<Piece> {
+fn chest(state: &BlockState, picture: &str, has: &dyn Fn(&str) -> bool) -> Vec<Piece> {
     let turn = clockwise(angle(&facing(state, "north")));
     // Only chests that can pair have a type.
     let (layer, end) = match property(state, "type").as_deref() {
@@ -113,10 +114,12 @@ fn chest(state: &BlockState, picture: &str) -> Vec<Piece> {
         Some("right") if picture != "ender" => ("double_chest_right", "_right"),
         _ => ("chest", ""),
     };
-    vec![piece(layer, format!("entity/chest/{picture}{end}"), turn)]
+    let name = format!("{picture}{end}");
+    let image = old_pictures::chest_key(&name, has);
+    vec![piece(layer, image, turn)]
 }
 
-fn copper_chest(state: &BlockState, name: &str) -> Option<Vec<Piece>> {
+fn copper_chest(state: &BlockState, name: &str, has: &dyn Fn(&str) -> bool) -> Option<Vec<Piece>> {
     let name = name.strip_prefix("waxed_").unwrap_or(name);
     let picture = match name {
         "copper_chest" => "copper",
@@ -125,7 +128,7 @@ fn copper_chest(state: &BlockState, name: &str) -> Option<Vec<Piece>> {
         "oxidized_copper_chest" => "copper_oxidized",
         _ => return None,
     };
-    Some(chest(state, picture))
+    Some(chest(state, picture, has))
 }
 
 /// The turn that points the top of a shulker box where it faces.
@@ -159,7 +162,7 @@ fn coloured_shulker(state: &BlockState, name: &str) -> Option<Vec<Piece>> {
     Some(shulker(state, &format!("shulker_{colour}")))
 }
 
-fn head(state: &BlockState, name: &str) -> Option<Vec<Piece>> {
+fn head(state: &BlockState, name: &str, has: &dyn Fn(&str) -> bool) -> Option<Vec<Piece>> {
     let (kind, wall) = ["_wall_skull", "_wall_head", "_skull", "_head"]
         .iter()
         .find_map(|end| Some((name.strip_suffix(end)?, end.starts_with("_wall"))))?;
@@ -185,7 +188,12 @@ fn head(state: &BlockState, name: &str) -> Option<Vec<Piece>> {
     } else {
         stand.then(clockwise(rotation(state)))
     };
-    let mut head = piece(layer, format!("entity/{picture}"), map);
+    // Games before 1.19.3 have one Steve, not one for each width of arms.
+    let picture = match kind {
+        "player" => first(has, [format!("entity/{picture}"), "entity/steve".into()]),
+        _ => format!("entity/{picture}"),
+    };
+    let mut head = piece(layer, picture, map);
     if kind == "dragon" {
         // The table holds the boxes at rest; the game turns the jaw when it draws the head.
         head.pose = Box::new(|part| match part {
@@ -226,7 +234,7 @@ fn golem(state: &BlockState, name: &str, has: &dyn Fn(&str) -> bool) -> Option<V
     Some(vec![piece(layer, picture, map)])
 }
 
-fn pot(state: &BlockState) -> Vec<Piece> {
+fn pot(state: &BlockState, has: &dyn Fn(&str) -> bool) -> Vec<Piece> {
     let turn = clockwise(angle(&facing(state, "north")) + 180.0);
     let sherds = match data(state) {
         Some(Data::Pot { sherds }) => sherds,
@@ -245,14 +253,17 @@ fn pot(state: &BlockState) -> Vec<Piece> {
             .as_deref()
             .and_then(|s| s.strip_suffix("_pottery_sherd"))
         {
-            Some(kind) => format!("{kind}_pottery_pattern"),
-            None => "decorated_pot_side".to_string(),
+            // 1.19.4 has the words the other way round.
+            Some(kind) => first(
+                has,
+                [
+                    format!("entity/decorated_pot/{kind}_pottery_pattern"),
+                    format!("entity/decorated_pot/pottery_pattern_{kind}"),
+                ],
+            ),
+            None => "entity/decorated_pot/decorated_pot_side".to_string(),
         };
-        let mut side = piece(
-            "decorated_pot_sides",
-            format!("entity/decorated_pot/{picture}"),
-            turn,
-        );
+        let mut side = piece("decorated_pot_sides", picture, turn);
         side.takes = takes;
         pieces.push(side);
     }

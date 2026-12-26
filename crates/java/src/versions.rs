@@ -7,8 +7,9 @@ use serde_json::Value;
 
 use crate::zip::{Archive, Error};
 
-/// The data version of release 1.20, the oldest that `newest` takes.
-const OLDEST_DATA_VERSION: u32 = 3463;
+/// The data version of release 1.14, the oldest that `newest` takes: the first whose jar says
+/// its own version, and whose block states and models have today's form.
+const OLDEST_DATA_VERSION: u32 = 1952;
 
 /// One installed version, as the `version.json` inside its jar describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +36,8 @@ impl Version {
         let stable = json["stable"].as_bool();
         match (id, data_version, stable) {
             (Some(id), Some(data_version), Some(stable)) => Ok(Version {
-                id: id.to_string(),
+                // The jar of 1.14 says a long number of its own after the name.
+                id: id.split(" / ").next().unwrap_or(id).to_string(),
                 data_version,
                 stable,
                 jar: jar.to_path_buf(),
@@ -79,7 +81,7 @@ pub fn installed(game: &Path) -> Vec<Version> {
     found
 }
 
-/// The newest installed release from 1.20 on.
+/// The newest installed release from 1.14 on.
 pub fn newest(game: &Path) -> Option<Version> {
     installed(game)
         .into_iter()
@@ -96,8 +98,10 @@ mod tests {
         let dir = TempDir::new("choose");
         let game = dir.path();
         assert_eq!(newest(game), None);
-        install(game, "1.19.4", "1.19.4", 3337, true);
+        install(game, "1.13.2", "1.13.2", 1631, true);
         assert_eq!(newest(game), None);
+        install(game, "1.14", "1.14 / 0a1b2c", 1952, true);
+        assert_eq!(newest(game).unwrap().id, "1.14");
         install(game, "1.20.4", "1.20.4", 3700, true);
         // Copies sort before and after the folder of the same version.
         install(game, "0-copy", "1.20.4", 3700, true);
@@ -113,7 +117,7 @@ mod tests {
         fs::create_dir_all(versions.join("empty")).unwrap();
 
         let ids: Vec<u32> = installed(game).iter().map(|v| v.data_version).collect();
-        assert_eq!(ids, [3800, 3700, 3700, 3700, 3337]);
+        assert_eq!(ids, [3800, 3700, 3700, 3700, 1952, 1631]);
         let chosen = newest(game).unwrap();
         assert_eq!((chosen.id.as_str(), chosen.stable), ("1.20.4", true));
         assert_eq!(chosen.jar, versions.join("1.20.4").join("1.20.4.jar"));

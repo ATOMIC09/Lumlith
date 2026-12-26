@@ -9,7 +9,7 @@ use blocks::image::RgbaImage;
 use serde_json::Value;
 
 use crate::GameFiles;
-use crate::unihex::Unihex;
+use crate::unihex::{Pages, Unihex};
 
 /// The deepest chain of references between font files.
 const MAX_DEPTH: usize = 8;
@@ -152,6 +152,8 @@ enum Provider {
     Space(HashMap<char, f32>),
     Bitmap(Box<Bitmap>),
     Unihex(Unihex),
+    /// Games before 1.20.
+    Pages(Pages),
     /// A font file the jar leaves empty; the launcher's assets hold it.
     Launcher(String, OnceLock<Vec<Provider>>),
 }
@@ -164,6 +166,12 @@ impl Font {
         let mut providers = Vec::new();
         if let Ok(value) = files.json("assets/minecraft/font/default.json") {
             read(files, &value, 0, &mut providers);
+        }
+        // Games before 1.19 name no space: the empty cell of their picture is not its width.
+        let said = |p: &Provider| matches!(p, Provider::Space(_) | Provider::Launcher(..));
+        if !providers.iter().any(said) {
+            let advances = HashMap::from([(' ', SPACE)]);
+            providers.insert(0, Provider::Space(advances));
         }
         Font(providers)
     }
@@ -186,6 +194,7 @@ fn find(files: &GameFiles, providers: &[Provider], c: char) -> Option<Glyph> {
         Provider::Space(advances) => advances.get(&c).map(|&a| Glyph::empty(a)),
         Provider::Bitmap(bitmap) => bitmap.glyph(c),
         Provider::Unihex(unihex) => unihex.glyph(files, c),
+        Provider::Pages(pages) => pages.glyph(files, c),
         Provider::Launcher(path, read_once) => {
             let inner = read_once.get_or_init(|| {
                 let mut providers = Vec::new();
@@ -272,6 +281,7 @@ fn read(files: &GameFiles, value: &Value, depth: usize, out: &mut Vec<Provider>)
                 }
             }
             Some("unihex") => out.extend(Unihex::new(provider).map(Provider::Unihex)),
+            Some("legacy_unicode") => out.extend(Pages::new(files, provider).map(Provider::Pages)),
             _ => {}
         }
     }

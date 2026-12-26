@@ -125,7 +125,7 @@ impl fmt::Display for Error {
         match self {
             Error::NoWorldsFolder => f.write_str("no game worlds folder found"),
             Error::NoPacksFolder => f.write_str("no game resource packs folder found"),
-            Error::NoJavaGame => f.write_str("no installed Java Edition of 1.20 or newer found"),
+            Error::NoJavaGame => f.write_str("no installed Java Edition of 1.14 or newer found"),
             Error::NoSnapshotFolder => f.write_str("no snapshot folder available"),
             Error::NotAWorld(spec) => {
                 write!(
