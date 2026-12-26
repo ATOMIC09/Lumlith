@@ -84,13 +84,13 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Accent line on the picture under the pointer or with keyboard focus | Shows what a click or Enter opens |
 | "Java · Open in Minecraft" in the accent colour in place of the date | Only on a world the game has open: it must not be read then |
 | Drop tile, always the last: "Drop a world folder or scene file here" | Opens a world outside the game's folder, or a scene |
-| Without any world: "No worlds found in Minecraft's folders.", the button "Choose worlds folder", "or drop a world folder or scene file here" | Says where was looked and offers the way on; the folder is remembered, its worlds stand beside the game's own |
+| Without any world: "No worlds found in Minecraft's folders.", the button "Choose worlds folder", "or drop a world folder or scene file here" | Says where was looked and offers the way on; the folder is remembered, its worlds stand beside the game's own. A folder of Java Edition without Bedrock worlds is remembered as the Java folder |
 | Error text, on the picture or the drop tile it belongs to | Says what to do next |
 | "Open scene" | Opens a saved scene file: its world in 3D, with its box, camera and all that stands under "Scene". When the world is not found, the drop tile asks for its folder and keeps the scene until it is there; a scene with a setting the window has no control for is not opened, and the setting is named |
 | Icon, "Lumlith" and arrow | Opens the panel below |
 | Label "New version" after the name, only when there is one | Nothing is fetched or installed by itself, so it has to say that there is something. It never opens a window or a message for it |
 | "Updated to version 1.0.2" or "The update did not work", beside "Open scene", for 8 seconds after an update | The window has just opened by itself; says why, and how it went |
-| Label "Game not found" at the same place, before "New version", and the row "Game folder" of the menu, "Not found, choose", both in red; only while it is so | Without the game nothing can be drawn, so it has to be seen before a world is opened |
+| Label "Game not found" at the same place, before "New version", and the row "Bedrock game" or "Java folder" of the menu, "Not found, choose", both in red; only while it is so | Without its game a world cannot be drawn, so it has to be seen before one is opened. An edition is missed only when its game is not found and the wall has a world of it, so that someone with one edition sees nothing red; with no game at all it is Bedrock |
 
 **Panel under the name.** Closes with a click beside it or Escape.
 
@@ -103,7 +103,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Earlier versions", in "What's new" | Opens GitHub, for those who skipped a version. A text too long for the window ends with "…", and the row then says "All changes and earlier versions" |
 | Source code, Licence, Library licences | The licence asks for them; each opens in the browser. Left out in a build that does not know its address |
 | Switch "Look for updates at start", on at the start | The only time the program goes online; whoever does not want that turns it off here |
-| "Game folder" and "Worlds folder": "Automatic", or the chosen folder with an "x" back to it, the whole path as a hint | To choose another one, or to see and undo a choice |
+| "Bedrock game", "Bedrock worlds" and "Java folder": "Automatic", or the chosen folder with an "x" back to it, the whole path as a hint | To choose another one, or to see and undo a choice. The Java folder holds that game and its worlds, so one is enough |
 | Map cache: folder button, "Free up 243 MB", then "Empty" | The program never deletes it by itself, so its size is shown where it can be freed. The hint tells the cost: "Each map is drawn again when you next open its world" |
 
 **Top bar of an opened world,** the same on every tab. The tabs stand in the middle while there is room, then move right; then the scene's name is shortened with "...", to about 80 points, and after it the world's. A shortened name is whole as its hint.

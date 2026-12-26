@@ -133,24 +133,21 @@ impl Saving {
         self.store();
     }
 
-    /// The folder the user chose for the game or the worlds.
+    /// The folder the user chose.
     pub fn chosen(&self, which: Which) -> Option<&Path> {
         match which {
             Which::Game => self.kept.folders.game.as_deref(),
             Which::Worlds => self.kept.folders.worlds.as_deref(),
+            Which::Java => self.kept.folders.java.as_deref(),
         }
     }
 
-    /// The folder the user chose for the Java game.
-    pub fn java_folder(&self) -> Option<&Path> {
-        self.kept.folders.java.as_deref()
-    }
-
-    /// Keeps the folder chosen for the game or the worlds; `None` for automatic.
+    /// Keeps the chosen folder; `None` for automatic.
     pub fn set_chosen(&mut self, which: Which, folder: Option<PathBuf>) {
         match which {
             Which::Game => self.kept.folders.game = folder,
             Which::Worlds => self.kept.folders.worlds = folder,
+            Which::Java => self.kept.folders.java = folder,
         }
         self.store();
     }

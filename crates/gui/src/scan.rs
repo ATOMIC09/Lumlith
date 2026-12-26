@@ -1,4 +1,5 @@
-//! Reading the list of worlds, and which of them the game has open, off the window's thread.
+//! Reading the list of worlds, which of them the game has open, and whether there is a Java
+//! game, off the window's thread.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -48,6 +49,8 @@ enum Ask {
     List,
     /// Only what the game has open, of these world folders.
     InGame(Vec<PathBuf>),
+    /// Whether there is a Java game.
+    Java,
 }
 
 /// What was read.
@@ -56,6 +59,8 @@ pub enum Found {
     List(Vec<Item>),
     /// Whether the game has each folder open.
     InGame(Vec<(PathBuf, bool)>),
+    /// Whether an installed Java Edition that can be read is there.
+    Java(bool),
 }
 
 /// One worker that answers in the order it is asked.
@@ -91,6 +96,7 @@ impl Scanner {
                             })
                             .collect(),
                     ),
+                    Ask::Java => Found::Java(places.java_game_found()),
                 };
                 if send.send(answer).is_err() {
                     return;
@@ -105,9 +111,15 @@ impl Scanner {
         }
     }
 
-    /// Asks for the list to be read again.
+    /// Asks for the list to be read again, and the Java game to be looked for.
     pub fn read_list(&mut self) {
         self.send(Ask::List);
+        self.find_java();
+    }
+
+    /// Asks whether there is a Java game.
+    pub fn find_java(&mut self) {
+        self.send(Ask::Java);
     }
 
     /// Asks which of these worlds the game has open.

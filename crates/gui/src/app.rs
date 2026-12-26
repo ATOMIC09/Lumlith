@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Event, FontDefinitions, Key, ViewportCommand};
 use eframe::egui_wgpu::RenderState;
-use project::Places;
+use project::{Edition, Places};
 
 use carry::Old;
 pub use carry::{Carried, Geometry, Slot};
@@ -22,7 +22,7 @@ use crate::about::{About, Notes};
 use crate::areas::Areas;
 use crate::card::Card;
 use crate::changed::Changed;
-use crate::choose::{Change, Choose};
+use crate::choose::{self, Change, Choose};
 use crate::close_ask::{CloseAsk, Lost, only_answers};
 use crate::focus::Keys;
 use crate::iso_worker::IsoWorker;
@@ -120,6 +120,8 @@ pub struct App {
     /// How the worlds closed in this run were left.
     kept: HashMap<PathBuf, Kept>,
     items: Vec<Item>,
+    /// Whether there is a Java game; `None` until it has been looked for.
+    java_found: Option<bool>,
     pictures: Pictures,
     scanner: Scanner,
     wall: WallView,
@@ -214,6 +216,7 @@ impl App {
         }
         let mut scanner = Scanner::new(begin.places.clone(), cc.egui_ctx.clone());
         scanner.check(&begin.items);
+        scanner.find_java();
         // In the background: nothing here waits for the answer.
         let mut newer = begin.newer;
         let scripted = begin.scripted && !self_update::SCRIPTS_COUNT;
@@ -258,6 +261,7 @@ impl App {
             update_box: UpdateBox::default(),
             kept: HashMap::new(),
             items: begin.items,
+            java_found: None,
             pictures: Pictures::default(),
             scanner,
             // Only Windows has folders of the game to look in.
@@ -424,6 +428,17 @@ impl App {
         }
     }
 
+    /// Has the first screen say which game it misses.
+    fn tell_missing(&mut self) {
+        let has = |edition| self.items.iter().any(|i| i.world.edition == edition);
+        (self.choose.game_missing, self.choose.java_missing) = choose::missing(
+            self.packs.get().map(Result::is_ok),
+            self.java_found,
+            has(Edition::Bedrock),
+            has(Edition::Java),
+        );
+    }
+
     /// Reads the packs anew; an open world shows its map with them.
     fn read_packs(&mut self, ctx: &egui::Context) {
         self.packs = load_packs(self.lasting.places.clone(), ctx.clone());
@@ -447,6 +462,7 @@ impl App {
                     self.want_pictures(ctx);
                 }
                 Found::List(_) => {}
+                Found::Java(found) => self.java_found = Some(found),
                 Found::InGame(states) => {
                     for (path, open) in states {
                         if let Some(item) = self.items.iter_mut().find(|i| i.world.path == path) {
@@ -973,7 +989,7 @@ impl eframe::App for App {
         self.saving.map.poll(&ctx);
         self.chosen(&ctx);
         self.take_over(&ctx);
-        self.choose.game_missing = matches!(self.packs.get(), Some(Err(_)));
+        self.tell_missing();
         let world = match &self.screen {
             Screen::Opened { world, .. } => Some(&world.open),
             _ => None,

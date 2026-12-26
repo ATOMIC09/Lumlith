@@ -3,6 +3,7 @@ use std::path::Path;
 use eframe::egui::{Event, Modifiers, PointerButton, RawInput};
 use project::{Edition, Places, WorldEntry};
 
+use super::folders::CHOOSE_GAME;
 use super::*;
 use crate::ask_path::AskPath;
 use crate::layout::layout;
@@ -268,8 +269,9 @@ fn tab_goes_from_the_name_to_the_worlds_and_through_the_open_panel() {
         id("Licence"),
         id("Library licences"),
         Id::unique(("switch", UPDATES)),
-        id("Game folder"),
-        id("Worlds folder"),
+        id("Bedrock game"),
+        id("Bedrock worlds"),
+        id("Java folder"),
         id("folder"),
         name_id(),
     ];
@@ -296,9 +298,9 @@ fn free_up_deletes_and_says_empty() {
     let mut window = Window::new(Some(dir.clone()));
     window.opened();
     assert!(window.says("Free up 3 MB"));
-    // The keyboard: the name, "Open scene", "What's new", four links, the switch, the two
+    // The keyboard: the name, "Open scene", "What's new", four links, the switch, the three
     // folders, the cache's folder and the button.
-    for _ in 0..12 {
+    for _ in 0..13 {
         window.press(Key::Tab);
     }
     assert_eq!(window.focused(), Some(id("free")));
@@ -360,6 +362,23 @@ fn a_game_that_is_not_found_takes_the_label_and_fills_its_row() {
     window.choose.game_missing = false;
     window.frame(Vec::new());
     assert!(window.says(NEW_VERSION) && !window.says(NO_GAME) && !window.says(CHOOSE_GAME));
+}
+
+#[test]
+fn a_java_game_that_is_not_found_is_said_in_its_own_row() {
+    let mut window = Window::new(None);
+    window.choose.java_missing = true;
+    window.frame(Vec::new());
+    assert!(window.says(NO_GAME));
+    window.opened();
+    let rows = |w: &Window| w.drawn.iter().filter(|t| *t == CHOOSE_GAME).count();
+    assert_eq!(rows(&window), 1);
+    // The Bedrock rows stay as they are.
+    let automatic = window.drawn.iter().filter(|t| *t == "Automatic").count();
+    assert_eq!(automatic, 2);
+    window.choose.game_missing = true;
+    window.frame(Vec::new());
+    assert_eq!(rows(&window), 2);
 }
 
 #[test]

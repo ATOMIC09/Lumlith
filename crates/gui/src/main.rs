@@ -188,7 +188,7 @@ fn run(options: &options::Options, start: Instant) -> Result<(), String> {
     let places = project::Places::from(options.folders.clone());
     places.choose_game(saving.chosen(Which::Game).map(Path::to_path_buf));
     places.choose_worlds(saving.chosen(Which::Worlds).map(Path::to_path_buf));
-    places.choose_java(saving.java_folder().map(Path::to_path_buf));
+    places.choose_java(saving.chosen(Which::Java).map(Path::to_path_buf));
     let items = scan::list(&places).map_err(|e| format!("cannot list the worlds: {e}"))?;
 
     let begin = app::Begin {

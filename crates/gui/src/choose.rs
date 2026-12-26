@@ -1,4 +1,4 @@
-//! The game's and the worlds' folders as chosen in the window: the system's folder window, what
+//! The games' and the worlds' folders as chosen in the window: the system's folder window, what
 //! is wrong with a folder, and the sentence with its button on a screen that lacks one.
 
 use std::path::{Path, PathBuf};
@@ -16,22 +16,27 @@ use crate::{pixels, text, theme};
 pub const NO_TEXTURES: &str = "No Minecraft textures in this folder.";
 /// Said of a chosen worlds folder without a world.
 pub const NO_WORLDS: &str = "No worlds in this folder.";
+/// Said of a chosen Java folder without Java Edition.
+pub const NO_JAVA_FOLDER: &str = "No Java Edition in this folder.";
 
-/// One of the two folders.
+/// One of the folders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
-    /// The game's, for the textures.
+    /// The Bedrock game's, for the textures.
     Game,
-    /// One of further worlds.
+    /// One of further Bedrock worlds.
     Worlds,
+    /// The Java game's, with its worlds.
+    Java,
 }
 
 impl Which {
     /// The text of the button that asks for it, and the button's id.
     pub fn button(self) -> (&'static str, egui::Id) {
         let words = match self {
-            Which::Game => "Choose game folder",
+            Which::Game => "Choose Bedrock game folder",
             Which::Worlds => "Choose worlds folder",
+            Which::Java => "Choose Java folder",
         };
         (words, egui::Id::unique(words))
     }
@@ -41,6 +46,7 @@ impl Which {
         match self {
             Which::Game => NO_TEXTURES,
             Which::Worlds => NO_WORLDS,
+            Which::Java => NO_JAVA_FOLDER,
         }
     }
 }
@@ -59,13 +65,13 @@ pub enum From {
 pub enum Change {
     /// The packs are to be read anew.
     Game,
-    /// The worlds are to be listed anew.
+    /// The worlds are to be listed anew, and the Java game looked for.
     Worlds,
     /// The folder chosen for the worlds is a world: it is to be opened.
     World(PathBuf),
 }
 
-/// The choosing of the two folders.
+/// The choosing of the folders.
 pub struct Choose {
     places: Places,
     ask: AskPath,
@@ -76,8 +82,27 @@ pub struct Choose {
     refused: Option<(Which, From)>,
     /// Back to automatic was asked for.
     back: Option<Which>,
-    /// The packs could not be read.
+    /// Bedrock Edition counts as missing: see [`missing`].
     pub game_missing: bool,
+    /// Java Edition counts as missing.
+    pub java_missing: bool,
+}
+
+/// Whether Bedrock and Java Edition count as missing, in this order. `bedrock` and `java` tell
+/// whether the game is found, `None` while that is looked for; `has_bedrock` and `has_java`
+/// whether the wall has a world of the edition. An edition without worlds is not missed, except
+/// Bedrock when there is no game at all.
+pub fn missing(
+    bedrock: Option<bool>,
+    java: Option<bool>,
+    has_bedrock: bool,
+    has_java: bool,
+) -> (bool, bool) {
+    let none_at_all = java == Some(false);
+    (
+        bedrock == Some(false) && (has_bedrock || none_at_all),
+        java == Some(false) && has_java,
+    )
 }
 
 impl Choose {
@@ -91,6 +116,7 @@ impl Choose {
             refused: None,
             back: None,
             game_missing: false,
+            java_missing: false,
         }
     }
 
@@ -99,6 +125,7 @@ impl Choose {
         match which {
             Which::Game => self.places.game(),
             Which::Worlds => self.places.worlds(),
+            Which::Java => self.places.java(),
         }
     }
 
@@ -160,15 +187,23 @@ impl Choose {
         if of.0 == Which::Worlds && project::is_world(folder) {
             return Some(Change::World(folder.to_path_buf()));
         }
-        let fits = match of.0 {
-            Which::Game => project::game_packs(folder).is_some(),
-            Which::Worlds => project::has_worlds(folder),
+        // On the empty wall, a folder of Java Edition may be picked in place of one of worlds.
+        if of == (Which::Worlds, From::Screen)
+            && !project::has_worlds(folder)
+            && let Some(java) = project::java_folder(folder)
+        {
+            return Some(self.set(Which::Java, Some(java), saving));
+        }
+        let kept = match of.0 {
+            Which::Game => project::game_packs(folder).map(|_| folder.to_path_buf()),
+            Which::Worlds => project::has_worlds(folder).then(|| folder.to_path_buf()),
+            Which::Java => project::java_folder(folder),
         };
-        if !fits {
+        let Some(kept) = kept else {
             self.refused = Some(of);
             return None;
-        }
-        Some(self.set(of.0, Some(folder.to_path_buf()), saving))
+        };
+        Some(self.set(of.0, Some(kept), saving))
     }
 
     fn set(&mut self, which: Which, folder: Option<PathBuf>, saving: &mut Saving) -> Change {
@@ -180,6 +215,10 @@ impl Choose {
             }
             Which::Worlds => {
                 self.places.choose_worlds(folder);
+                Change::Worlds
+            }
+            Which::Java => {
+                self.places.choose_java(folder);
                 Change::Worlds
             }
         }
@@ -314,5 +353,70 @@ mod tests {
         assert!(places.game().is_none());
         assert_eq!(project::Settings::load(&file).folders.game, None);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_java_folder_is_chosen_or_refused() {
+        let name = format!("lumlith-gui-choose-java-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        let game = dir.join("home").join(".minecraft");
+        let world = game.join("saves").join("w");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("level.dat"), b"x").unwrap();
+        std::fs::create_dir_all(world.join("region")).unwrap();
+        std::fs::create_dir_all(dir.join("empty")).unwrap();
+        let file = dir.join("settings.json");
+        let mut saving = Saving::new(None, None, Some(file.clone()), true);
+        let places = Places::default();
+        let mut choose = Choose::new(places.clone(), saving.ask_beside());
+
+        let of = (Which::Java, From::Menu);
+        assert_eq!(choose.take(of, &dir.join("empty"), &mut saving), None);
+        assert_eq!(
+            choose.refused(Which::Java, From::Menu),
+            Some(NO_JAVA_FOLDER)
+        );
+        assert!(places.java().is_none());
+
+        // The folder around the game's will do: the game's own is kept.
+        let change = choose.take(of, &dir.join("home"), &mut saving);
+        assert_eq!(change, Some(Change::Worlds));
+        assert_eq!(places.java(), Some(game.clone()));
+        assert_eq!(
+            project::Settings::load(&file).folders.java,
+            Some(game.clone())
+        );
+        choose.back(Which::Java);
+        assert_eq!(choose.poll(&mut saving), Some(Change::Worlds));
+        assert!(places.java().is_none());
+
+        // The panel's row for worlds refuses it; the empty wall's button keeps it for Java.
+        let menu = (Which::Worlds, From::Menu);
+        assert_eq!(choose.take(menu, &game, &mut saving), None);
+        assert!(places.java().is_none() && places.worlds().is_none());
+        let screen = (Which::Worlds, From::Screen);
+        let change = choose.take(screen, &game, &mut saving);
+        assert_eq!(change, Some(Change::Worlds));
+        assert_eq!(places.java(), Some(game));
+        assert!(places.worlds().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_edition_is_missed_when_it_has_a_world_or_nothing_is_found() {
+        let (yes, no) = (Some(true), Some(false));
+        // Java alone, with and without Java worlds: nothing is missed.
+        assert_eq!(missing(no, yes, false, true), (false, false));
+        assert_eq!(missing(no, yes, false, false), (false, false));
+        assert_eq!(missing(no, yes, true, true), (true, false));
+        assert_eq!(missing(yes, no, true, false), (false, false));
+        assert_eq!(missing(yes, no, true, true), (false, true));
+        // Neither: Bedrock, and Java too if it has a world.
+        assert_eq!(missing(no, no, false, false), (true, false));
+        assert_eq!(missing(no, no, false, true), (true, true));
+        // Nothing is said of what is still looked for.
+        assert_eq!(missing(None, None, true, true), (false, false));
+        assert_eq!(missing(no, None, false, true), (false, false));
     }
 }

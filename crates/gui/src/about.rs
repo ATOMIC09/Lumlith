@@ -1,9 +1,9 @@
 //! The top bar of the first screen: the program's name and the panel under it with the version,
-//! the source, the licences, the look for updates, the two folders and the map cache, and "Open
-//! scene" at the
-//! right end. Also the keys and clicks of that screen, which the panel and the wall share.
+//! the source, the licences, the look for updates, the folders and the map cache, and "Open
+//! scene" at the right end. Also the keys and clicks of that screen, which the panel and the wall share.
 
 mod fetch;
+mod folders;
 mod notes;
 mod page;
 mod release;
@@ -14,13 +14,12 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui::epaint::PathShape;
-use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
     self, Align, Color32, ColorImage, CursorIcon, Galley, Id, Key, Painter, Pos2, Rect, Sense,
-    Shape, Stroke, StrokeKind, TextFormat, TextureHandle, TextureOptions, pos2, vec2,
+    Shape, Stroke, StrokeKind, TextureHandle, TextureOptions, pos2, vec2,
 };
 
-use crate::choose::{Choose, From, Which};
+use crate::choose::{Choose, Which};
 use crate::focus::{self, Keys, Region};
 use crate::fonts::{regular, semibold};
 use crate::help::{REPORT_WORDS, report_address};
@@ -46,10 +45,6 @@ const FOLDER_HINT: &str = "Open folder";
 const NEW_VERSION: &str = "New version";
 /// The label there while no game is found, which matters more.
 const NO_GAME: &str = "Game not found";
-/// The value of the game folder's row then.
-const CHOOSE_GAME: &str = "Not found, choose";
-/// What that row says of a chosen folder that will not do; shorter than [`crate::choose::NO_TEXTURES`].
-const NO_TEXTURES_THERE: &str = "No Minecraft textures there";
 /// What the switch for the look at start says.
 const UPDATES: &str = "Look for updates at start";
 
@@ -440,8 +435,8 @@ impl About {
 
     /// Draws the name and "Open scene" in `bar` and, while it is open, the panel over what is
     /// under the bar; notes the texts in `drawn`. `saving` keeps the panel's switch and `newer`
-    /// is what is known of the newest release. `choose` has the two folders. True when "Open scene" was pressed, which it
-    /// cannot be while a world opens (`busy`).
+    /// is what is known of the newest release. `choose` has the folders. True when "Open scene"
+    /// was pressed, which it cannot be while a world opens (`busy`).
     #[allow(clippy::too_many_arguments)]
     pub fn ui(
         &mut self,
@@ -456,7 +451,7 @@ impl About {
         self.poll();
         let state = newer.state();
         let newer_known = matches!(state, State::Newer(_));
-        let label = if choose.game_missing {
+        let label = if choose.game_missing || choose.java_missing {
             Some(NO_GAME)
         } else {
             newer_known.then_some(NEW_VERSION)
@@ -592,7 +587,7 @@ impl About {
         let fixed = 2.0 + 2.0 * PADDING + 68.0 + failed_height + 17.0;
         let whats_new = self.source.map_or(0, |_| 1);
         // The newer release, "What's new", links, switch, folders and cache.
-        let rows = (release.map_or(0, |_| 1) + whats_new + links + switches + 3) as f32;
+        let rows = (release.map_or(0, |_| 1) + whats_new + links + switches + 4) as f32;
         // Where the window is too low the rows stand closer.
         let room = ctx.content_rect().bottom() - min.y - 6.0;
         let row_height = ((room - fixed) / rows).floor().min(ROW);
@@ -685,10 +680,10 @@ impl About {
             }
         }
         let mut hint = None;
-        for which in [Which::Game, Which::Worlds] {
+        for which in [Which::Game, Which::Worlds, Which::Java] {
             let row = Rect::from_min_max(pos2(left, top), pos2(right, top + row_height));
             top += row_height;
-            hint = folder_row(ui, row, which, choose, drawn).or(hint);
+            hint = folders::row(ui, row, which, choose, drawn).or(hint);
         }
         let row = Rect::from_min_max(pos2(left, top), pos2(right, top + row_height));
         self.cache_row(ui, row, drawn);
@@ -799,116 +794,6 @@ fn folder_sign(painter: &Painter, corner: Pos2, colour: Color32) {
         (1.0, 12.0),
     ];
     strokes(painter, corner, &outline, 1.4, colour, true);
-}
-
-/// The row of one of the two folders: a click asks for another, the cross goes back to the
-/// automatic one. Returns the hint to show, with what it belongs to.
-fn folder_row(
-    ui: &mut egui::Ui,
-    row: Rect,
-    which: Which,
-    choose: &mut Choose,
-    drawn: &mut Vec<String>,
-) -> Option<(Rect, String)> {
-    let ctx = ui.ctx().clone();
-    let painter = ui.painter().clone();
-    let y = row.center().y;
-    let label = match which {
-        Which::Game => "Game folder",
-        Which::Worlds => "Worlds folder",
-    };
-    let missing = which == Which::Game && choose.game_missing;
-    // A game that is not found stands out in red.
-    if missing {
-        painter.rect_filled(row, 3.0, theme::MISSING);
-    }
-    let under = if missing {
-        theme::MISSING_UNDER
-    } else {
-        theme::BUTTON
-    };
-    let response = control(ui, row, label, under);
-    let chosen = choose.chosen(which).filter(|_| !missing);
-    let refused = choose.refused(which, From::Menu);
-    let at = pos2(row.left() + INSET, y);
-    let (font, colour) = if missing {
-        (semibold(14.0), theme::ON_MISSING)
-    } else {
-        (regular(14.0), theme::TEXT)
-    };
-    text::line(&painter, at, Align::Min, label, font, colour);
-    drawn.push(label.to_string());
-    let mut end = row.right() - INSET;
-    let mut hint = None;
-    if chosen.is_some() && refused.is_none() {
-        let cross = Rect::from_center_size(pos2(end - 6.0, y), vec2(24.0, 24.0));
-        let what = match which {
-            Which::Game => "game folder back",
-            Which::Worlds => "worlds folder back",
-        };
-        let response = control(ui, cross, what, theme::CHOSEN);
-        let colour = if response.hovered() {
-            theme::TEXT
-        } else {
-            theme::QUIET
-        };
-        let corner = cross.center() - vec2(4.5, 4.5);
-        for line in [[(0.0, 0.0), (9.0, 9.0)], [(9.0, 0.0), (0.0, 9.0)]] {
-            strokes(&painter, corner, &line, 1.4, colour, false);
-        }
-        if tip_wanted(&ctx, &response) {
-            hint = Some((cross, BACK_HINT.to_string()));
-        }
-        if response.clicked() {
-            choose.back(which);
-            ctx.request_repaint();
-        }
-        end = cross.left() - 4.0;
-    }
-    // The room after the label.
-    let from = row.left() + INSET + 92.0;
-    if let Some(says) = refused.filter(|_| !missing) {
-        let mut job = LayoutJob::simple(says.to_string(), regular(13.0), theme::TEXT, end - from);
-        job.halign = Align::Max;
-        let galley = painter.layout_job(job);
-        text::galley(&painter, pos2(end, y), Align::Max, galley, theme::TEXT);
-        drawn.push(says.to_string());
-    } else {
-        let value = match &chosen {
-            None if missing && refused.is_some() => NO_TEXTURES_THERE.to_string(),
-            None if missing => CHOOSE_GAME.to_string(),
-            // A drive's root has no name.
-            Some(path) => path
-                .file_name()
-                .unwrap_or(path.as_os_str())
-                .to_string_lossy()
-                .into_owned(),
-            None => "Automatic".to_string(),
-        };
-        let (font, colour) = if missing {
-            (semibold(14.0), theme::ON_MISSING)
-        } else {
-            (regular(14.0), theme::QUIET)
-        };
-        let format = TextFormat::simple(font, colour);
-        let mut job = LayoutJob::single_section(value.clone(), format);
-        job.wrap = TextWrapping::truncate_at_width(end - from - 25.0);
-        let galley = painter.layout_job(job);
-        let at = text::galley(&painter, pos2(end, y), Align::Max, galley, colour);
-        folder_sign(&painter, pos2(at.left() - 25.0, y - 7.0), colour);
-        drawn.push(value);
-    }
-    if response.clicked() {
-        choose.want(which, From::Menu);
-        ctx.request_repaint();
-    }
-    if hint.is_none()
-        && tip_wanted(&ctx, &response)
-        && let Some(path) = &chosen
-    {
-        hint = Some((row, path.display().to_string()));
-    }
-    hint
 }
 
 /// The arrow of a row that leads out of the window, at its right end; returns its corner.
