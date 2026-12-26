@@ -2,43 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use blocks::atlas::{Atlas, AtlasBuilder};
-use blocks::{ModelId, Registry};
+use blocks::atlas::pack_images;
+pub use blocks::atlas::{PAD, WorldAtlas, level0_image, model_image_keys, models_image_keys};
 
 use crate::packs::{PackStack, RgbaImage};
-
-/// The border, in pixels, around every image of the atlas.
-pub const PAD: u32 = 4;
-
-/// An atlas and the keys that could not be added to it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorldAtlas {
-    /// The atlas of the textures that were read.
-    pub atlas: Atlas,
-    /// The keys that could not be read or decoded, sorted.
-    pub missing: Vec<String>,
-}
-
-/// Every distinct non-empty face image key used by the models in `registry`, sorted.
-pub fn model_image_keys(registry: &Registry) -> BTreeSet<String> {
-    let all: Vec<ModelId> = (0..registry.len()).map(|i| ModelId(i as u32)).collect();
-    models_image_keys(registry, &all)
-}
-
-/// Every distinct non-empty face image key used by `models`, sorted.
-pub fn models_image_keys(registry: &Registry, models: &[ModelId]) -> BTreeSet<String> {
-    let mut keys = BTreeSet::new();
-    for &id in models {
-        for part in &registry.get(id).parts {
-            for face in part.model_faces() {
-                if !face.image.is_empty() {
-                    keys.insert(face.image.clone());
-                }
-            }
-        }
-    }
-    keys
-}
 
 /// The first frame of an animated texture: the first entry of `frames` of the flipbook whose
 /// `flipbook_texture` is `key`, else 0.
@@ -84,74 +51,8 @@ pub fn build_atlas_with(
     keys: &BTreeSet<String>,
     generated: &BTreeMap<String, RgbaImage>,
 ) -> WorldAtlas {
-    let mut builder = AtlasBuilder::new();
-    let mut missing = Vec::new();
-    for key in keys {
-        let image = match generated.get(key) {
-            Some(img) => Ok(img.clone()),
-            None => load_texture(stack, key),
-        };
-        match image {
-            Ok(img) => {
-                if builder.add(key, img.width, img.height, img.pixels).is_err() {
-                    missing.push(key.clone());
-                }
-            }
-            Err(_) => missing.push(key.clone()),
-        }
-    }
-    WorldAtlas {
-        atlas: builder.build(PAD),
-        missing,
-    }
-}
-
-/// The atlas as an image: level 0.
-pub fn level0_image(atlas: &Atlas) -> RgbaImage {
-    RgbaImage {
-        width: atlas.width,
-        height: atlas.height,
-        pixels: atlas.levels[0].clone(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use blocks::{Family, Material, Model, ModelFace, Opacity};
-    use world::BlockState;
-
-    #[test]
-    fn keys_are_distinct_and_non_empty() {
-        let mut registry = Registry::new();
-        let faces = |a: &str, b: &str| [a, a, a, b, b, ""].map(ModelFace::new);
-        let state = |n: &str| BlockState::new(format!("minecraft:{n}"), vec![]);
-        registry.model(&state("a"), |_| {
-            (
-                Family::Cube,
-                Model::cube(
-                    faces("textures/blocks/x", "textures/blocks/y"),
-                    Material::plain(Opacity::Opaque),
-                ),
-            )
-        });
-        registry.model(&state("b"), |_| {
-            (
-                Family::Cube,
-                Model::cube(
-                    faces("textures/blocks/y", "textures/blocks/z"),
-                    Material::plain(Opacity::Opaque),
-                ),
-            )
-        });
-        let keys: Vec<String> = model_image_keys(&registry).into_iter().collect();
-        assert_eq!(
-            keys,
-            [
-                "textures/blocks/x",
-                "textures/blocks/y",
-                "textures/blocks/z"
-            ]
-        );
-    }
+    pack_images(keys, &mut |key| match generated.get(key) {
+        Some(img) => Ok(img.clone()),
+        None => load_texture(stack, key),
+    })
 }

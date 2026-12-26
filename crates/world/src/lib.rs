@@ -7,7 +7,7 @@ mod pos;
 mod source;
 mod synthetic;
 
-pub use block::{BlockState, PropValue};
+pub use block::{AIR, BlockState, PropValue};
 pub use chunk::{Biomes, Bounds, Chunk, Section, SectionLayer};
 pub use error::WorldError;
 pub use pos::{ChunkPos, Dimension, RegionPos};

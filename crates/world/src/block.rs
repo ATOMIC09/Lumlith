@@ -6,6 +6,10 @@ pub enum PropValue {
     Str(String),
 }
 
+/// The name of an air cell that only shows parts of a block beside it. It holds no block: views
+/// give it no name and its neighbours take it for air.
+pub const AIR: &str = "lumlith:air";
+
 /// A block name with its properties, sorted by key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BlockState {
@@ -26,6 +30,11 @@ impl BlockState {
     /// True for `minecraft:air`.
     pub fn is_air(&self) -> bool {
         self.name == "minecraft:air"
+    }
+
+    /// True for a cell of [`AIR`], which only shows parts of a block beside it.
+    pub fn is_only_parts(&self) -> bool {
+        self.name == AIR
     }
 }
 

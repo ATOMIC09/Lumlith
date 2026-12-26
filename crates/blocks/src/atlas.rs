@@ -4,7 +4,10 @@
 //! (shelf packing, a power-of-two size), and every image keeps a border of repeated edge texels so
 //! that filtering and mip levels do not bleed a neighbour into it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::image::RgbaImage;
+use crate::{ModelId, Registry};
 
 /// The id of one texture in an [`Atlas`]; ids follow the sorted order of the keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -315,9 +318,77 @@ pub fn downsample(src: &[u8], w: u32, h: u32) -> Vec<u8> {
     out
 }
 
+/// The border, in pixels, around every image of the atlas.
+pub const PAD: u32 = 4;
+
+/// An atlas and the keys that could not be added to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldAtlas {
+    /// The atlas of the textures that were read.
+    pub atlas: Atlas,
+    /// The keys that could not be read or decoded, sorted.
+    pub missing: Vec<String>,
+}
+
+/// Every distinct non-empty face image key used by the models in `registry`, sorted.
+pub fn model_image_keys(registry: &Registry) -> BTreeSet<String> {
+    let all: Vec<ModelId> = (0..registry.len()).map(|i| ModelId(i as u32)).collect();
+    models_image_keys(registry, &all)
+}
+
+/// Every distinct non-empty face image key used by `models`, sorted.
+pub fn models_image_keys(registry: &Registry, models: &[ModelId]) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for &id in models {
+        for part in &registry.get(id).parts {
+            for face in part.model_faces() {
+                if !face.image.is_empty() {
+                    keys.insert(face.image.clone());
+                }
+            }
+        }
+    }
+    keys
+}
+
+/// Packs the images `load` gives for `keys` into an atlas with [`PAD`] pixels of border; keys it
+/// cannot give are listed in `missing`.
+pub fn pack_images(
+    keys: &BTreeSet<String>,
+    load: &mut dyn FnMut(&str) -> Result<RgbaImage, String>,
+) -> WorldAtlas {
+    let mut builder = AtlasBuilder::new();
+    let mut missing = Vec::new();
+    for key in keys {
+        match load(key) {
+            Ok(img) => {
+                if builder.add(key, img.width, img.height, img.pixels).is_err() {
+                    missing.push(key.clone());
+                }
+            }
+            Err(_) => missing.push(key.clone()),
+        }
+    }
+    WorldAtlas {
+        atlas: builder.build(PAD),
+        missing,
+    }
+}
+
+/// The atlas as an image: level 0.
+pub fn level0_image(atlas: &Atlas) -> RgbaImage {
+    RgbaImage {
+        width: atlas.width,
+        height: atlas.height,
+        pixels: atlas.levels[0].clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Family, Material, Model, ModelFace, Opacity};
+    use world::BlockState;
 
     fn solid(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
         rgba.iter()
@@ -494,5 +565,39 @@ mod tests {
         assert!(b.add("a", 1, 1, vec![0; 4]).is_err());
         let empty = AtlasBuilder::new().build(4);
         assert_eq!((empty.width, empty.height, empty.level_count()), (1, 1, 1));
+    }
+
+    #[test]
+    fn keys_are_distinct_and_non_empty() {
+        let mut registry = Registry::new();
+        let faces = |a: &str, b: &str| [a, a, a, b, b, ""].map(ModelFace::new);
+        let state = |n: &str| BlockState::new(format!("minecraft:{n}"), vec![]);
+        registry.model(&state("a"), |_| {
+            (
+                Family::Cube,
+                Model::cube(
+                    faces("textures/blocks/x", "textures/blocks/y"),
+                    Material::plain(Opacity::Opaque),
+                ),
+            )
+        });
+        registry.model(&state("b"), |_| {
+            (
+                Family::Cube,
+                Model::cube(
+                    faces("textures/blocks/y", "textures/blocks/z"),
+                    Material::plain(Opacity::Opaque),
+                ),
+            )
+        });
+        let keys: Vec<String> = model_image_keys(&registry).into_iter().collect();
+        assert_eq!(
+            keys,
+            [
+                "textures/blocks/x",
+                "textures/blocks/y",
+                "textures/blocks/z"
+            ]
+        );
     }
 }

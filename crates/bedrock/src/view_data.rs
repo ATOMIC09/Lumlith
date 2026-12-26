@@ -22,9 +22,8 @@ use crate::packs::{PackStack, RgbaImage, read_latest};
 pub const DATA: &str = "lumlith:data";
 /// The property with the blocks and armor stands whose parts reach into this cell.
 pub const REACH: &str = "lumlith:reach";
-/// The name of an air cell that shows such parts. It holds no block: views give it no name and
-/// its neighbours take it for air.
-pub const AIR: &str = "lumlith:air";
+/// The name of an air cell that shows such parts.
+pub use world::AIR;
 
 /// The parts of a stand, each with the cell it lies in, counted from the stand's cell.
 type StandParts = Arc<Vec<([i32; 3], Part)>>;
