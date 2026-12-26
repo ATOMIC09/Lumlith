@@ -5,7 +5,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use project::Settings;
+use project::{Settings, WorldsTab};
 
 use crate::ask_path::{AskPath, Reply, SaveAs};
 use crate::choose::Which;
@@ -130,6 +130,17 @@ impl Saving {
     /// Turns the look for a newer version on or off.
     pub fn set_updates(&mut self, on: bool) {
         self.kept.check_for_updates = on;
+        self.store();
+    }
+
+    /// The tab of the first screen as it was last chosen.
+    pub fn worlds_tab(&self) -> WorldsTab {
+        self.kept.window.worlds
+    }
+
+    /// Remembers the tab of the first screen.
+    pub fn set_worlds_tab(&mut self, tab: WorldsTab) {
+        self.kept.window.worlds = tab;
         self.store();
     }
 
@@ -329,6 +340,18 @@ impl Saving {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_tab_is_remembered_for_the_next_start() {
+        let name = format!("lumlith-gui-tab-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let file = dir.join("settings.json");
+        let new = || Saving::new(None, None, Some(file.clone()), true);
+        assert_eq!(new().worlds_tab(), WorldsTab::All);
+        new().set_worlds_tab(WorldsTab::Bedrock);
+        assert_eq!(new().worlds_tab(), WorldsTab::Bedrock);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     use super::*;
 
     #[test]

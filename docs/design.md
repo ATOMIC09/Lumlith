@@ -78,7 +78,8 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Part | Reason |
 | --- | --- |
 | World's own picture | Tells the worlds apart, also those with the same name |
-| Newest world largest | It is the one most likely to be opened |
+| Newest world largest; worlds too old to be opened come after all others, each group by date | It is the one most likely to be opened, so it has to be one that opens |
+| Tabs "All", "Java" and "Bedrock" in the middle of the bar, only with worlds of both editions; the choice is remembered | Shows the worlds of one edition alone, for someone who has many of both. "All", because the world used last is then the first, whichever edition it is |
 | Name, on the picture | Finds the world |
 | Edition and date of the last change, on the picture ("Java · 16 Jun 2025"; without a date the edition alone) | One name can be in both editions; the date is the order of the wall and tells old copies from new ones |
 | For Java, the version that saved the world last, after the edition ("Java 1.14.4 · 16 Jun 2025"; not known, the edition alone) | Java worlds of many versions are kept side by side |

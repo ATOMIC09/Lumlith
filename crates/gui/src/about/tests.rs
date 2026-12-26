@@ -409,8 +409,8 @@ fn sizes_as_text() {
 
 #[test]
 fn tab_steps() {
-    use Stop::{Name, Scene, Tile};
-    let step = |at, back| tab_stop(at, 3, false, back);
+    use Stop::{Name, Scene, Tab, Tile};
+    let step = |at, back| tab_stop(at, 0, 3, false, back);
     assert_eq!(step(None, false), Name);
     assert_eq!(step(None, true), Tile(2));
     assert_eq!(step(Some(Name), false), Scene);
@@ -420,12 +420,37 @@ fn tab_steps() {
     assert_eq!(step(Some(Tile(2)), false), Name);
     assert_eq!(step(Some(Tile(0)), true), Scene);
     assert_eq!(step(Some(Tile(1)), false), Tile(2));
-    assert_eq!(tab_stop(Some(Scene), 0, false, false), Name);
-    assert_eq!(tab_stop(Some(Name), 0, false, true), Scene);
+    assert_eq!(tab_stop(Some(Scene), 0, 0, false, false), Name);
+    assert_eq!(tab_stop(Some(Name), 0, 0, false, true), Scene);
     for at in [None, Some(Name), Some(Tile(1))] {
-        assert_eq!(tab_stop(at, 3, true, false), Name);
-        assert_eq!(tab_stop(at, 3, true, true), Name);
+        assert_eq!(tab_stop(at, 0, 3, true, false), Name);
+        assert_eq!(tab_stop(at, 0, 3, true, true), Name);
     }
+    // The tabs come between the name and "Open scene", also while a world opens.
+    assert_eq!(tab_stop(Some(Name), 3, 3, false, false), Tab(0));
+    assert_eq!(tab_stop(Some(Tab(2)), 3, 3, false, false), Scene);
+    assert_eq!(tab_stop(Some(Scene), 3, 3, false, true), Tab(2));
+    assert_eq!(tab_stop(Some(Tab(2)), 3, 3, true, false), Name);
+    assert_eq!(tab_stop(Some(Name), 3, 3, true, false), Tab(0));
+}
+
+#[test]
+fn a_tab_is_chosen_by_pointer_and_by_the_arrows() {
+    use project::WorldsTab;
+    let mut window = Window::new(None);
+    assert!(!window.says("Java"));
+    window.about.tab = Some(WorldsTab::All);
+    window.frame(Vec::new());
+    assert!(window.says("All") && window.says("Java") && window.says("Bedrock"));
+    // Name, then the first tab.
+    window.press(Key::Tab);
+    window.press(Key::Tab);
+    assert_eq!(window.focused(), Some(tab_id("All")));
+    assert_eq!(window.about.take_tab(), None);
+    window.press(Key::ArrowRight);
+    assert_eq!(window.about.take_tab(), Some(WorldsTab::Java));
+    assert_eq!(window.focused(), Some(tab_id("Java")));
+    assert_eq!(window.wall.focus(), None, "the arrow is the tab's");
 }
 
 #[test]

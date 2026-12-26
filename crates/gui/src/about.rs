@@ -25,11 +25,13 @@ use crate::fonts::{regular, semibold};
 use crate::help::{REPORT_WORDS, report_address};
 use crate::newer::{CURRENT as VERSION, Newer, State};
 use crate::open_file::{open_address, open_file};
+use crate::opened::tab_id;
 use crate::saving::Saving;
 use crate::scan::Item;
 use crate::self_update::{After, Failure};
-use crate::wall::WallView;
+use crate::wall::{WallView, tabs};
 use crate::{icon, pixels, switch, text, theme};
+use project::WorldsTab;
 
 pub use fetch::{Given, Notes};
 
@@ -45,6 +47,8 @@ const FOLDER_HINT: &str = "Open folder";
 const NEW_VERSION: &str = "New version";
 /// The label there while no game is found, which matters more.
 const NO_GAME: &str = "Game not found";
+/// The button at the right end of the bar.
+const OPEN_SCENE: &str = "Open scene";
 /// What the switch for the look at start says.
 const UPDATES: &str = "Look for updates at start";
 
@@ -119,6 +123,10 @@ pub struct About {
     wants_update: bool,
     /// "What's new" has the place of the panel's content.
     page: bool,
+    /// The chosen tab of the wall; `None` while it has no tabs.
+    pub tab: Option<WorldsTab>,
+    /// A tab chosen in the bar and not taken yet.
+    picked: Option<WorldsTab>,
     /// The changes of releases, which live as long as the program.
     pub notes: Notes,
     /// Gets the keyboard when it is next drawn: it is not on screen yet.
@@ -155,19 +163,22 @@ fn scene_id() -> Id {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stop {
     Name,
+    /// One of the wall's tabs.
+    Tab(usize),
     Scene,
     Tile(usize),
 }
 
-/// Where Tab goes from `at` among the name, "Open scene" and the `count` world tiles. While a
-/// world opens only the name can be chosen.
-fn tab_stop(at: Option<Stop>, count: usize, busy: bool, back: bool) -> Stop {
-    let buttons = if busy { 1 } else { 2 };
-    let all = buttons + if busy { 0 } else { count };
+/// Where Tab goes from `at` among the name, the `tabs` tabs, "Open scene" and the `count` world
+/// tiles. While a world opens only the name and the tabs can be chosen.
+fn tab_stop(at: Option<Stop>, tabs: usize, count: usize, busy: bool, back: bool) -> Stop {
+    let bar = 1 + tabs;
+    let all = if busy { bar } else { bar + 1 + count };
     let at = at.map(|at| match at {
         Stop::Name => 0,
-        Stop::Scene => 1,
-        Stop::Tile(tile) => 2 + tile,
+        Stop::Tab(tab) => 1 + tab,
+        Stop::Scene => bar,
+        Stop::Tile(tile) => bar + 1 + tile,
     });
     let next = match at.filter(|&at| at < all) {
         Some(at) if back => (at + all - 1) % all,
@@ -176,10 +187,14 @@ fn tab_stop(at: Option<Stop>, count: usize, busy: bool, back: bool) -> Stop {
         None if back => all - 1,
         None => 0,
     };
-    match next {
-        0 => Stop::Name,
-        1 => Stop::Scene,
-        tile => Stop::Tile(tile - buttons),
+    if next == 0 {
+        Stop::Name
+    } else if next < bar {
+        Stop::Tab(next - 1)
+    } else if next == bar {
+        Stop::Scene
+    } else {
+        Stop::Tile(next - bar - 1)
     }
 }
 
@@ -202,6 +217,8 @@ impl About {
             failed: None,
             wants_update: false,
             page: false,
+            tab: None,
+            picked: None,
             notes: Notes::default(),
             focus_next: None,
         }
@@ -236,6 +253,11 @@ impl About {
     /// Whether the button for an update was pressed since this was last asked.
     pub fn take_update(&mut self) -> bool {
         std::mem::take(&mut self.wants_update)
+    }
+
+    /// The tab chosen since this was last asked.
+    pub fn take_tab(&mut self) -> Option<WorldsTab> {
+        self.picked.take()
     }
 
     /// Gives the keyboard to the name.
@@ -309,18 +331,24 @@ impl About {
             };
         }
         for back in keys.take_tabs() {
+            let words = self.tab.map_or(&[][..], |_| &tabs::TABS);
+            let on_tab = words
+                .iter()
+                .position(|&(_, word)| ctx.memory(|m| m.has_focus(tab_id(word))));
             // Without a world the wall has the button for their folder where the tiles would be.
             let button = Which::Worlds.button().1;
             let at = if ctx.memory(|m| m.has_focus(button)) {
                 Some(Stop::Tile(0))
             } else if ctx.memory(|m| m.has_focus(name_id())) {
                 Some(Stop::Name)
+            } else if let Some(tab) = on_tab {
+                Some(Stop::Tab(tab))
             } else if ctx.memory(|m| m.has_focus(scene_id())) {
                 Some(Stop::Scene)
             } else {
                 wall.focus().map(Stop::Tile)
             };
-            let next = tab_stop(at, items.len().max(1), busy, back);
+            let next = tab_stop(at, words.len(), items.len().max(1), busy, back);
             let tile = match next {
                 Stop::Tile(tile) => Some(tile),
                 _ => None,
@@ -328,11 +356,15 @@ impl About {
             wall.set_focus(tile, room, items.len());
             ctx.memory_mut(|m| match next {
                 Stop::Name => m.request_focus(name_id()),
+                Stop::Tab(tab) => m.request_focus(tab_id(words[tab].1)),
                 Stop::Scene => m.request_focus(scene_id()),
                 Stop::Tile(_) if items.is_empty() => m.request_focus(button),
                 Stop::Tile(_) => {
                     m.surrender_focus(name_id());
                     m.surrender_focus(scene_id());
+                    words
+                        .iter()
+                        .for_each(|&(_, word)| m.surrender_focus(tab_id(word)));
                 }
             });
             ctx.request_repaint();
@@ -457,9 +489,18 @@ impl About {
             newer_known.then_some(NEW_VERSION)
         };
         self.name_button(ui, bar, label, drawn);
+        // The tabs come before "Open scene" in the order of the texts, as on the screen. Its
+        // place is needed for theirs.
+        let before = scene_rect(ui.painter(), bar).left();
+        let mut taken = self.name.right();
+        if let Some(tab) = self.tab {
+            let (picked, end) = tabs::ui(ui, bar, (taken, before), tab, drawn);
+            self.picked = picked.or(self.picked);
+            taken = end;
+        }
         let (pressed, scene) = scene_button(ui, bar, busy, drawn);
         if let Some(after) = self.notice {
-            self.say_after(ui.painter(), after, scene, drawn);
+            self.say_after(ui.painter(), after, (taken, scene), drawn);
         }
         if pressed {
             self.close();
@@ -481,15 +522,21 @@ impl About {
     }
 
     /// How the update went, left of "Open scene" at `scene`; left out where it would touch
-    /// the name's button.
-    fn say_after(&self, painter: &Painter, after: After, scene: Rect, drawn: &mut Vec<String>) {
+    /// the name's button or the tabs, which end at `taken`.
+    fn say_after(
+        &self,
+        painter: &Painter,
+        after: After,
+        (taken, scene): (f32, Rect),
+        drawn: &mut Vec<String>,
+    ) {
         let says = match after {
             After::Updated => format!("Updated to version {VERSION}"),
             After::Failed => UPDATE_FAILED.to_string(),
         };
         let galley = painter.layout_no_wrap(says.clone(), regular(14.0), theme::TEXT);
         let end = scene.left() - 16.0;
-        if end - galley.size().x >= self.name.right() + 16.0 {
+        if end - galley.size().x >= taken + 16.0 {
             let at = pos2(end, scene.center().y);
             text::galley(painter, at, Align::Max, galley, theme::TEXT);
             drawn.push(says);
@@ -806,15 +853,20 @@ pub(crate) fn outward(painter: &Painter, row: Rect, colour: Color32) -> Pos2 {
     arrow
 }
 
+/// Where "Open scene" stands in `bar`.
+fn scene_rect(painter: &Painter, bar: Rect) -> Rect {
+    let galley = painter.layout_no_wrap(OPEN_SCENE.to_string(), regular(14.0), theme::TEXT);
+    let size = vec2(galley.size().x.ceil() + 24.0, 32.0);
+    let at = pos2(bar.right() - 16.0 - size.x, bar.center().y - size.y / 2.0);
+    Rect::from_min_size(at.round(), size)
+}
+
 /// "Open scene" at the right end of the bar, faded and dead while a world opens; true when
 /// pressed, and where it is.
 fn scene_button(ui: &mut egui::Ui, bar: Rect, busy: bool, drawn: &mut Vec<String>) -> (bool, Rect) {
-    let words = "Open scene";
+    let words = OPEN_SCENE;
     let painter = ui.painter();
-    let galley = painter.layout_no_wrap(words.to_string(), regular(14.0), theme::TEXT);
-    let size = vec2(galley.size().x.ceil() + 24.0, 32.0);
-    let at = pos2(bar.right() - 16.0 - size.x, bar.center().y - size.y / 2.0);
-    let rect = Rect::from_min_size(at.round(), size);
+    let rect = scene_rect(painter, bar);
     let shown = if busy { theme::FADED } else { 1.0 };
     painter.rect_filled(rect, 3.0, theme::BUTTON.gamma_multiply(shown));
     let colour = theme::TEXT.gamma_multiply(shown);

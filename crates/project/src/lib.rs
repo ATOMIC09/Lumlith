@@ -81,7 +81,8 @@ pub use scene_file::{
 };
 pub use scene_path::{file_stem, numbered_name, scenes_dir};
 pub use settings::{
-    IsoSwitches, MapSwitches, RenderSwitches, SavedFolders, Settings, settings_path,
+    IsoSwitches, MapSwitches, RenderSwitches, SavedFolders, Settings, WindowChoices, WorldsTab,
+    settings_path,
 };
 /// The height of the clouds; a camera above it sees none.
 pub use trace::CLOUD_BASE;
@@ -328,11 +329,14 @@ fn saves_of(mut games: Vec<PathBuf>) -> Vec<PathBuf> {
     games.iter().map(|g| g.join("saves")).collect()
 }
 
-/// Sorts by date, newest first and none last; ties by name, then folder.
+/// Sorts the worlds too old to be opened after all others, each group by date, newest first
+/// and none last; ties by name, then folder.
 fn sort_newest_first(worlds: &mut [WorldEntry]) {
     // `None` is below every date, so the reversed order puts it last.
     worlds.sort_by(|a, b| {
-        (b.changed.cmp(&a.changed)).then_with(|| (&a.name, &a.folder).cmp(&(&b.name, &b.folder)))
+        (a.too_old().cmp(&b.too_old()))
+            .then_with(|| b.changed.cmp(&a.changed))
+            .then_with(|| (&a.name, &a.folder).cmp(&(&b.name, &b.folder)))
     });
 }
 
@@ -650,6 +654,18 @@ mod tests {
         sort_newest_first(&mut worlds);
         let order: Vec<&str> = worlds.iter().map(|w| w.folder.as_str()).collect();
         assert_eq!(order, ["f", "e", "c", "d", "b", "a"]);
+        // Too old to be opened: after all others, those by date too.
+        for world in &mut worlds {
+            if matches!(world.folder.as_str(), "f" | "c") {
+                world.saved_by = Some(SavedBy {
+                    data_version: 1343,
+                    name: None,
+                });
+            }
+        }
+        sort_newest_first(&mut worlds);
+        let order: Vec<&str> = worlds.iter().map(|w| w.folder.as_str()).collect();
+        assert_eq!(order, ["e", "d", "b", "a", "f", "c"]);
     }
 
     #[test]

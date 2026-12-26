@@ -1,5 +1,6 @@
 //! The wall of worlds: drawing, pointer, keyboard focus and scrolling.
 
+pub mod tabs;
 mod tile;
 
 use std::time::SystemTime;
@@ -14,7 +15,7 @@ use crate::layout::{Wall, layout};
 use crate::opening::Tile;
 use crate::pictures::Pictures;
 use crate::scan::Item;
-use crate::{pixels, text, theme};
+use crate::{focus, pixels, text, theme};
 
 /// What is going on with one tile.
 #[derive(Clone, Copy)]
@@ -25,6 +26,8 @@ pub enum Mark<'a> {
     Opening(&'a Tile),
     /// This tile shows why its world did not open.
     Failed(&'a Tile, &'a str),
+    /// A world is opening from a tile that another tab shows.
+    Elsewhere,
 }
 
 /// What the wall keeps between frames.
@@ -92,6 +95,8 @@ impl WallView {
             (wheel, click.filter(|&at| screen.contains(at)))
         };
         self.scroll -= wheel;
+        // A focused tab takes the arrows across for itself.
+        let on_tab = ctx.memory(|m| m.focused()).is_some_and(tabs::is_tab);
         let mut open = None;
         for key in presses {
             if busy {
@@ -104,7 +109,7 @@ impl WallView {
                 }
                 continue;
             }
-            if covered {
+            if covered || (on_tab && focus::ACROSS.contains(&key)) {
                 continue;
             }
             let Some(next) = next_focus(tiles, self.focus, key) else {
@@ -152,6 +157,13 @@ impl WallView {
             .and_then(|o| new.iter().position(|n| n.world.path == o.world.path));
     }
 
+    /// Goes to another tab: from its top, with the focus on its world if that is there.
+    pub fn switch(&mut self, old: &[Item], new: &[Item]) {
+        self.relist(old, new);
+        self.scroll = 0.0;
+        self.revealed = None;
+    }
+
     fn show_tile(&mut self, tile: Rect, height: f32) {
         self.scroll = self.scroll.min(tile.min.y).max(tile.max.y - height);
     }
@@ -181,7 +193,7 @@ impl WallView {
         let ctx = ui.ctx().clone();
 
         let marked = match mark {
-            Mark::Free => None,
+            Mark::Free | Mark::Elsewhere => None,
             Mark::Opening(tile) | Mark::Failed(tile, _) => {
                 // A world that left the list has only the drop tile left.
                 let index = match tile {
@@ -209,7 +221,7 @@ impl WallView {
         let now = ctx.input(|i| i.time);
         let mut changing =
             ctx.input(|i| i.is_scrolling() || i.smooth_scroll_delta() != egui::Vec2::ZERO);
-        let opening = matches!(mark, Mark::Opening(_));
+        let opening = matches!(mark, Mark::Opening(_) | Mark::Elsewhere);
         let fade = ctx.animate_bool_with_time(Id::unique("fade"), opening, theme::HOVER_SECONDS);
         changing |= fade != f32::from(u8::from(opening));
         // The chosen tile is not faded, also while the others fade back in.

@@ -96,19 +96,31 @@ const TABS: [(Tab, &str); 3] = [
 ];
 
 /// The room of each word: that of the semibold one, so that nothing moves with the choice.
-fn tab_widths(painter: &egui::Painter) -> [f32; 3] {
-    TABS.map(|(_, word)| {
+fn word_widths<T>(painter: &egui::Painter, words: &[(T, &str)]) -> Vec<f32> {
+    let width = |&(_, word): &(T, &str)| {
         let galley = painter.layout_no_wrap(word.to_string(), semibold(14.0), theme::TEXT);
         galley.size().x.ceil()
-    })
+    };
+    words.iter().map(width).collect()
 }
 
-/// How wide the tabs are together.
+/// How wide the tabs of `words` are together.
+pub fn words_width<T>(painter: &egui::Painter, words: &[(T, &str)]) -> f32 {
+    let gaps = BETWEEN * words.len().saturating_sub(1) as f32;
+    word_widths(painter, words).iter().sum::<f32>() + gaps
+}
+
+/// How wide the tabs of an opened world are together.
 pub fn tabs_width(painter: &egui::Painter) -> f32 {
-    tab_widths(painter).iter().sum::<f32>() + BETWEEN * (TABS.len() - 1) as f32
+    words_width(painter, &TABS)
 }
 
-/// The tabs in the top bar, from `left` on; returns the one clicked.
+/// The id of the tab that says `word`.
+pub fn tab_id(word: &str) -> egui::Id {
+    egui::Id::unique(word)
+}
+
+/// The tabs of an opened world in the top bar, from `left` on; returns the one clicked.
 pub fn tabs(
     ui: &mut egui::Ui,
     bar: Rect,
@@ -116,15 +128,27 @@ pub fn tabs(
     chosen: Tab,
     drawn: &mut Vec<String>,
 ) -> Option<Tab> {
-    let words = TABS;
-    let widths = tab_widths(ui.painter());
+    word_tabs(ui, bar, left, &TABS, chosen, drawn)
+}
+
+/// Tabs of `words` in the top bar, from `left` on; returns the one chosen by a click or an
+/// arrow.
+pub fn word_tabs<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    bar: Rect,
+    left: f32,
+    words: &[(T, &str)],
+    chosen: T,
+    drawn: &mut Vec<String>,
+) -> Option<T> {
+    let widths = word_widths(ui.painter(), words);
     let top = bar.center().y - 16.0;
     let mut left = left;
     let mut clicked = None;
     for (i, (&(tab, word), &width)) in words.iter().zip(&widths).enumerate() {
         let slot = Rect::from_min_size(pos2(left, top), vec2(width, 32.0));
         left = slot.right() + BETWEEN;
-        let id = |i: usize| egui::Id::unique(words[i].1);
+        let id = |i: usize| tab_id(words[i].1);
         let response = ui.interact(slot, id(i), Sense::click());
         // The words have no shape of their own, so the line keeps off their letters.
         let around = slot.expand2(vec2(6.0, 0.0));

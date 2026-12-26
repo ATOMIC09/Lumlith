@@ -26,6 +26,28 @@ pub struct Settings {
     pub path_tracing: bool,
     /// How 3D renders.
     pub render: RenderSwitches,
+    /// The window's own choices.
+    pub window: WindowChoices,
+}
+
+/// What was chosen in the window itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct WindowChoices {
+    /// The tab of the first screen.
+    pub worlds: WorldsTab,
+}
+
+/// Which worlds the first screen shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WorldsTab {
+    /// Those of both editions.
+    #[default]
+    All,
+    /// Java Edition's alone.
+    Java,
+    /// Bedrock Edition's alone.
+    Bedrock,
 }
 
 /// The remembered folders; `None` for the automatic or usual one.
@@ -83,6 +105,7 @@ impl Default for Settings {
             isometric: IsoSwitches { shading: true },
             path_tracing: false,
             render: RenderSwitches { remove_noise: true },
+            window: WindowChoices::default(),
         }
     }
 }
@@ -134,6 +157,13 @@ impl Settings {
             path_tracing: flag("/path_tracing", usual.path_tracing),
             render: RenderSwitches {
                 remove_noise: flag("/render/remove_noise", usual.render.remove_noise),
+            },
+            window: WindowChoices {
+                worlds: match value.pointer("/window/worlds").and_then(Value::as_str) {
+                    Some("java") => WorldsTab::Java,
+                    Some("bedrock") => WorldsTab::Bedrock,
+                    _ => WorldsTab::All,
+                },
             },
         }
     }
@@ -239,6 +269,9 @@ mod tests {
             render: RenderSwitches {
                 remove_noise: false,
             },
+            window: WindowChoices {
+                worlds: WorldsTab::Java,
+            },
         };
         // The second write replaces the first.
         for settings in [other, Settings::default()] {
@@ -276,6 +309,9 @@ mod tests {
   "path_tracing": false,
   "render": {
     "remove_noise": true
+  },
+  "window": {
+    "worlds": "all"
   }
 }"#;
         assert_eq!(fs::read_to_string(&file).unwrap(), expected);
@@ -332,6 +368,7 @@ mod tests {
             render: RenderSwitches {
                 remove_noise: false,
             },
+            window: WindowChoices::default(),
         };
         assert_eq!(kept, want);
         kept.save(&file).unwrap();
@@ -381,6 +418,26 @@ mod tests {
             fs::write(&file, format!(r#"{{"version": 1, "map": {map}}}"#)).unwrap();
             let kept = Settings::load(&file);
             assert_eq!(kept.map.chunk_grid, on, "{map}");
+            kept.save(&file).unwrap();
+            assert_eq!(Settings::load(&file), kept);
+        }
+    }
+
+    #[test]
+    fn the_tab_of_the_first_screen_is_kept() {
+        let temp = Temp::new("tab");
+        let file = temp.0.join("settings.json");
+        for (window, tab) in [
+            (r#"{}"#, WorldsTab::All),
+            (r#"{"worlds": "java"}"#, WorldsTab::Java),
+            (r#"{"worlds": "bedrock"}"#, WorldsTab::Bedrock),
+            (r#"{"worlds": "education"}"#, WorldsTab::All),
+            (r#"{"worlds": 2}"#, WorldsTab::All),
+        ] {
+            let text = format!(r#"{{"version": 1, "window": {window}}}"#);
+            fs::write(&file, text).unwrap();
+            let kept = Settings::load(&file);
+            assert_eq!(kept.window.worlds, tab, "{window}");
             kept.save(&file).unwrap();
             assert_eq!(Settings::load(&file), kept);
         }

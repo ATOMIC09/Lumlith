@@ -4,6 +4,7 @@ mod asking;
 mod carry;
 mod drive;
 mod updating;
+mod wall_screen;
 
 use std::collections::HashMap;
 use std::io::Write as _;
@@ -31,8 +32,8 @@ use crate::look_hold;
 use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
 use crate::newer::{self, Newer};
-use crate::opened::{bar_rooms, held_folders, top_bar, world_name, world_screen};
-use crate::opening::{self, ONE_AT_A_TIME, Opener, Screen, Tile, World};
+use crate::opened::{held_folders, world_name, world_screen};
+use crate::opening::{self, Opener, Screen, Tile, World};
 use crate::pictures::Pictures;
 use crate::preview_worker::PreviewWorker;
 use crate::queue_host::Host;
@@ -47,7 +48,7 @@ use crate::self_update::{self, SelfUpdate};
 use crate::switch;
 use crate::theme;
 use crate::update_box::UpdateBox;
-use crate::wall::{Mark, WallView};
+use crate::wall::WallView;
 
 /// How a script run ended.
 pub type Outcome = Arc<Mutex<Option<Result<(), String>>>>;
@@ -457,7 +458,7 @@ impl App {
         while let Some(found) = self.scanner.take() {
             match found {
                 Found::List(items) if items != self.items => {
-                    self.wall.relist(&self.items, &items);
+                    self.relist(&items);
                     self.items = items;
                     self.want_pictures(ctx);
                 }
@@ -575,44 +576,7 @@ impl App {
             }
             return;
         }
-        let room = bar_rooms(ui.max_rect(), ctx.pixels_per_point()).2;
-        let busy = self.screen.is_opening();
-        let asked = self.about.input(
-            &ctx,
-            &mut self.wall,
-            &mut self.keys,
-            &self.items,
-            room,
-            busy,
-            self.had_focus,
-        );
-        if asked.escape {
-            self.screen.back();
-        }
-        if asked.click {
-            self.screen.dismiss();
-        }
-        let busy = self.screen.is_opening();
-        if let Some(index) = asked.open
-            && !busy
-        {
-            let path = self.items[index].world.path.clone();
-            self.want(&ctx, Then::World(path));
-        }
-        if !dropped.is_empty() {
-            self.about.close();
-        }
-        match dropped.as_slice() {
-            [] => {}
-            _ if busy => {}
-            [one] => self.want(&ctx, Then::Drop(one.clone())),
-            _ => {
-                self.screen = Screen::Failed {
-                    tile: Tile::Drop,
-                    message: ONE_AT_A_TIME.to_string(),
-                };
-            }
-        }
+        self.wall_input(ui, &dropped);
     }
 
     /// Opens what was dropped on the window, or the folder dropped for a waiting scene.
@@ -709,52 +673,7 @@ impl App {
             self.held(ui);
             return changing || self.changed.busy();
         }
-        let mark = match &self.screen {
-            Screen::Opening { tile, .. } => Mark::Opening(tile),
-            Screen::Failed { tile, message } => Mark::Failed(tile, message),
-            Screen::Wall | Screen::Opened { .. } => Mark::Free,
-        };
-        let (bar, below) = top_bar(ui);
-        // The wall has the room below the bar, and nothing of it shows above.
-        let mut room = ui.new_child(egui::UiBuilder::new().max_rect(below));
-        room.set_clip_rect(below.intersect(ui.clip_rect()));
-        // Under the question or the box no tile lights up.
-        let covered = if self.update_blocks() || self.ask.asking() {
-            Some(ui.max_rect())
-        } else {
-            self.about.covers()
-        };
-        let changing = self.wall.draw(
-            &mut room,
-            &self.items,
-            &self.pictures,
-            mark,
-            covered,
-            &mut self.choose,
-            &mut self.drawn,
-        );
-        let busy = self.screen.is_opening();
-        let (saving, newer) = (&mut self.saving, &mut self.newer);
-        let choose = &mut self.choose;
-        self.about.can_update = self.update.can(newer);
-        self.about.notice = self.update.notice(Instant::now()).map(|(after, left)| {
-            ui.ctx().request_repaint_after(left);
-            after
-        });
-        if self
-            .about
-            .ui(ui, bar, busy, saving, newer, choose, &mut self.drawn)
-        {
-            self.want(ui.ctx(), Then::ChooseScene);
-        }
-        if self.about.take_update() {
-            self.want_update(ui.ctx());
-        }
-        if !self.about.is_open() {
-            self.choose.forget_menu();
-        }
-        self.held(ui);
-        changing || self.about.busy()
+        self.draw_wall(ui)
     }
 
     /// Says over the window what dropping what is held over it would do.
