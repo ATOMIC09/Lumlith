@@ -10,7 +10,7 @@ use crate::clear::{Holes, holes};
 use crate::faces::{Placed, normal_of, place, region, turned};
 use crate::models::model as block_model;
 use crate::state::short_name;
-use crate::{light, special, tint_kinds};
+use crate::{light, shown, special, tint_kinds};
 
 /// Blocks that show nothing although the files give them no boxes.
 const UNSEEN: [&str; 7] = [
@@ -49,6 +49,11 @@ pub fn choices(files: &GameFiles, state: &BlockState) -> u32 {
 /// The model of a state with the choice of this number (taken modulo how many there are; 0 is
 /// the first).
 pub fn model(files: &GameFiles, state: &BlockState, choice: u32) -> (Family, Model) {
+    shown::joined(files, state, || own_model(files, state, choice))
+}
+
+/// The model of the state's own block, without what else shows in its cell.
+pub(crate) fn own_model(files: &GameFiles, state: &BlockState, choice: u32) -> (Family, Model) {
     let name = short_name(state);
     if UNSEEN.contains(&name) {
         return (Family::Air, Model::air());

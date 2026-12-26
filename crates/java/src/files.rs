@@ -1,23 +1,24 @@
 //! The files of one installed version of the game, read by name.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use blocks::image::RgbaImage;
 use serde_json::Value;
 
 use crate::font::Font;
 use crate::model_cache::Parsed;
-use crate::pictures;
 use crate::special::banner;
 use crate::text;
 use crate::versions::Version;
 use crate::zip::{Archive, Error};
+use crate::{hung, items, maps, pictures};
 
 /// The starts of the entry names that are kept; the rest of a jar is mostly the game's program.
-const WANTED: [&str; 10] = [
+const WANTED: [&str; 11] = [
     "version.json",
     "assets/minecraft/blockstates/",
     "assets/minecraft/models/",
+    "assets/minecraft/items/",
     "assets/minecraft/textures/",
     "assets/minecraft/lang/en_us.json",
     "assets/minecraft/font/",
@@ -33,6 +34,8 @@ pub struct GameFiles {
     version: Version,
     /// The block states, models and pictures read so far.
     pub(crate) parsed: Parsed,
+    /// Where the world's map files lie.
+    maps: Option<PathBuf>,
 }
 
 impl GameFiles {
@@ -45,7 +48,19 @@ impl GameFiles {
             archive,
             version,
             parsed,
+            maps: None,
         })
+    }
+
+    /// The same files, picturing the maps of this folder of a world.
+    pub fn with_maps(mut self, folder: Option<PathBuf>) -> GameFiles {
+        self.maps = folder;
+        self
+    }
+
+    /// The folder of the map files.
+    pub(crate) fn maps(&self) -> Option<&Path> {
+        self.maps.as_deref()
     }
 
     /// The version the jar says it is.
@@ -91,6 +106,15 @@ impl GameFiles {
         if let Some(spec) = key.strip_prefix(banner::PREFIX) {
             return banner::picture(self, spec);
         }
+        if let Some(spec) = key.strip_prefix(items::PREFIX) {
+            return items::picture(self, spec);
+        }
+        if let Some(spec) = key.strip_prefix(maps::PREFIX) {
+            return maps::picture(self, spec);
+        }
+        if let Some(path) = key.strip_prefix(hung::SQUARE) {
+            return hung::squared(self, path);
+        }
         match key.split_once('+') {
             Some((under, over)) => pictures::layered(self.frame(under)?, self.frame(over)?)
                 .map_err(|e| format!("{key}: {e}")),
@@ -105,6 +129,15 @@ impl GameFiles {
         }
         if let Some(spec) = key.strip_prefix(banner::PREFIX) {
             return banner::has_parts(self, spec);
+        }
+        if let Some(spec) = key.strip_prefix(items::PREFIX) {
+            return items::has_parts(self, spec);
+        }
+        if key.starts_with(maps::PREFIX) {
+            return maps::has_parts(self);
+        }
+        if let Some(path) = key.strip_prefix(hung::SQUARE) {
+            return self.has_texture(path);
         }
         key.split('+')
             .all(|k| picture_path(k).is_ok_and(|path| self.archive.contains(&path)))

@@ -75,6 +75,8 @@ pub struct JavaWorld {
     level: Level,
     /// The chunks the region tables listed at opening, sorted.
     chunks: [Vec<ChunkPos>; 3],
+    /// The folder of the map files.
+    maps: PathBuf,
     stamp: u64,
     /// `None` is kept for unfinished chunks.
     biomes: Cache<Option<ChunkBiomes>>,
@@ -98,6 +100,13 @@ impl JavaWorld {
     pub fn open(folder: &Path) -> Result<JavaWorld, WorldError> {
         let level = Level::read(&folder.join("level.dat"))?;
         let folders = dimension_folders(folder);
+        let data = folder.join("data");
+        // The old layout has the world itself as the overworld.
+        let maps = if folders[0] == folder {
+            data
+        } else {
+            data.join("minecraft").join("maps")
+        };
         // In the order of dimension, kind and region, which the stamp relies on.
         let mut files = Vec::new();
         for (dim, dir) in folders.iter().enumerate() {
@@ -144,6 +153,7 @@ impl JavaWorld {
             folders,
             level,
             chunks,
+            maps,
             stamp,
             biomes: Cache::new(BIOMES_KEPT),
             waiting: Cache::new(CHUNKS_KEPT),
@@ -156,6 +166,11 @@ impl JavaWorld {
     /// The world's name without colour codes, if it has one.
     pub fn name(&self) -> Option<&str> {
         self.level.name.as_deref()
+    }
+
+    /// The folder of the world's map files, when there is one.
+    pub fn maps_folder(&self) -> Option<PathBuf> {
+        self.maps.is_dir().then(|| self.maps.clone())
     }
 
     /// The game version that saved the world, as text.
