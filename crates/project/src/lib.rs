@@ -45,6 +45,7 @@ mod render;
 mod scene_file;
 mod scene_path;
 mod settings;
+mod smoke;
 mod world_file;
 mod worlds;
 

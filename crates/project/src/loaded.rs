@@ -12,6 +12,7 @@ use world::Dimension;
 use crate::edition::world_details;
 
 use crate::nether_fog::{self, FogGrid};
+use crate::smoke;
 use crate::{
     Error, JobState, Mode, OpenWorld, Packs, SceneFile, Stage, Tints,
     column_tints::column_tints_watched, other,
@@ -56,7 +57,7 @@ impl LoadedScene {
         let Some((scene, stats)) = built.map_err(other)? else {
             return Ok(None);
         };
-        let found = world_details(opened, packs, bbox, &scene, &registry, state);
+        let mut found = world_details(opened, packs, bbox, &scene, &registry, state);
         if state.cancelled() {
             drop_aside(scene);
             return Ok(None);
@@ -66,6 +67,14 @@ impl LoadedScene {
             drop_aside(scene);
             return Ok(None);
         }
+        let scene = smoke::add(
+            scene,
+            &mut registry,
+            packs.bedrock().is_none(),
+            || smoke::frames(packs),
+            &mut found.images,
+        )
+        .map_err(other)?;
         state.set_stage(Stage::Textures);
         let keys = atlas::model_image_keys(&registry);
         let atlas = packs.atlas_with(&keys, &found.images);

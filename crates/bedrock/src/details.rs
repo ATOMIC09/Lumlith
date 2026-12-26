@@ -417,6 +417,16 @@ pub fn apply(
     registry: &mut Registry,
     details: &[Detail],
 ) -> Result<(Scene, DetailCounts), SceneError> {
+    apply_where(scene, registry, details, |_| true)
+}
+
+/// Like [`apply`], leaving as they are the cells whose model `takes` refuses.
+pub fn apply_where(
+    scene: Scene,
+    registry: &mut Registry,
+    details: &[Detail],
+    takes: impl Fn(&Model) -> bool,
+) -> Result<(Scene, DetailCounts), SceneError> {
     // By y, z, x, so that the models get the same ids every time.
     let mut cells: BTreeMap<[i32; 3], Change> = BTreeMap::new();
     let bbox = *scene.bbox();
@@ -446,6 +456,9 @@ pub fn apply(
     let mut drawn: BTreeSet<usize> = BTreeSet::new();
     for ([y, z, x], change) in cells {
         let old = scene.model_id(scene.cell(x, y, z));
+        if old.is_some_and(|id| !takes(registry.get(id))) {
+            continue;
+        }
         let (family, states, mut model) = match old {
             Some(id) => (
                 registry.family(id),
