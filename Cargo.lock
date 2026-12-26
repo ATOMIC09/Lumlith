@@ -1166,6 +1166,7 @@ dependencies = [
  "project",
  "rfd",
  "serde_json",
+ "unicode-general-category",
  "update",
  "ureq",
  "windows-sys 0.61.2",

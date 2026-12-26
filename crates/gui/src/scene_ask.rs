@@ -13,6 +13,7 @@ use crate::fonts::regular;
 use crate::newer::Version;
 use crate::save::{self, Saved};
 use crate::saving::{Kind, Saving};
+use crate::text::shown;
 use crate::theme;
 
 /// The buttons.
@@ -205,18 +206,20 @@ impl SceneAsk {
         let shown = modal("scene ask").show(ctx, |ui| {
             let room = (ui.ctx().content_rect().width() - 80.0).min(MOST_WIDE);
             let wide = |words: &str| {
-                let galley =
-                    ui.painter()
-                        .layout_no_wrap(words.to_string(), regular(14.0), Color32::WHITE);
+                let galley = ui.painter().layout_no_wrap(
+                    shown(words).into_owned(),
+                    regular(14.0),
+                    Color32::WHITE,
+                );
                 galley.size().x.ceil()
             };
             let says = says(name, room, wide);
             let widths = [SAVE, DONT_SAVE, CANCEL].map(|word| wide(word) + 28.0);
             let width = wide(&says).max(LEAST_WIDE);
             let (area, _) = ui.allocate_exact_size(vec2(width, 76.0), Sense::hover());
-            let galley = ui
-                .painter()
-                .layout_no_wrap(says.clone(), regular(14.0), theme::TEXT);
+            let galley =
+                ui.painter()
+                    .layout_no_wrap(shown(&says).into_owned(), regular(14.0), theme::TEXT);
             ui.painter().galley(area.min.round(), galley, theme::TEXT);
             // From the right.
             let mut right = area.right();

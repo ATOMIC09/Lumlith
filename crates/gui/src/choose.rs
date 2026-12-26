@@ -249,7 +249,8 @@ pub fn prompt(
     let middle = area.center();
     let width = (area.width() - 32.0).max(0.0);
     let put = |y: f32, says: &str, size: f32, colour| {
-        let mut job = egui::text::LayoutJob::simple(says.to_string(), regular(size), colour, width);
+        let says = text::shown(says).into_owned();
+        let mut job = egui::text::LayoutJob::simple(says, regular(size), colour, width);
         job.halign = Align::Center;
         let galley: std::sync::Arc<Galley> = painter.layout_job(job);
         // Further lines go down from where one line would stand.

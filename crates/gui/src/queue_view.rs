@@ -13,6 +13,7 @@ use project::{Picture, RenderId, RenderRow, RenderState};
 use crate::about;
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
+use crate::text::shown;
 use crate::{pixels, text, theme};
 
 /// The field of a row's picture.
@@ -83,7 +84,8 @@ fn galley(
     width: f32,
     rows: usize,
 ) -> Arc<egui::Galley> {
-    let mut job = LayoutJob::single_section(text.to_string(), TextFormat::simple(font, colour));
+    let format = TextFormat::simple(font, colour);
+    let mut job = LayoutJob::single_section(shown(text).into_owned(), format);
     job.wrap = TextWrapping {
         max_width: width,
         max_rows: rows,

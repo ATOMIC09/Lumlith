@@ -50,7 +50,7 @@ impl Areas {
 pub fn message(ui: &egui::Ui, area: Rect, text: &str, colour: egui::Color32) -> f32 {
     let painter = ui.painter();
     let galley = painter.layout(
-        text.to_string(),
+        crate::text::shown(text).into_owned(),
         egui::FontId::proportional(14.0),
         colour,
         (area.width() - 64.0).max(0.0),

@@ -13,6 +13,7 @@ use crate::focus::{self, Region};
 use crate::fonts::{SEMIBOLD, regular, semibold};
 use crate::opening::ONE_AT_A_TIME;
 use crate::scene_open::is_scene_file;
+use crate::text::shown;
 use crate::wall::dashed;
 use crate::{pixels, text, theme};
 
@@ -222,8 +223,10 @@ pub fn one_line(
     width: f32,
 ) -> std::sync::Arc<egui::Galley> {
     let font = FontId::new(size, FontFamily::Name(SEMIBOLD.into()));
-    let mut job =
-        LayoutJob::single_section(text.to_string(), TextFormat::simple(font, theme::TEXT));
+    let mut job = LayoutJob::single_section(
+        shown(text).into_owned(),
+        TextFormat::simple(font, theme::TEXT),
+    );
     job.wrap = TextWrapping::truncate_at_width(width.max(0.0));
     painter.layout_job(job)
 }

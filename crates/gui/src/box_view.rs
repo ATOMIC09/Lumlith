@@ -264,7 +264,8 @@ pub fn screenshot_button(
     if let Some((note, colour)) = ends.note {
         // A long reason stops short of what is left of it, and is whole as its hint.
         let room = (end - least).max(0.0);
-        let mut job = LayoutJob::simple_singleline(note.to_string(), regular(14.0), colour);
+        let says = text::shown(note).into_owned();
+        let mut job = LayoutJob::simple_singleline(says, regular(14.0), colour);
         job.wrap = TextWrapping::truncate_at_width(room);
         let painter = ui.painter();
         let galley = painter.layout_job(job);
@@ -273,7 +274,7 @@ pub fn screenshot_button(
         drawn.push(note.to_string());
         if elided {
             ui.interact(shown, egui::Id::unique("bar note"), Sense::hover())
-                .on_hover_text(note);
+                .on_hover_text(text::shown(note));
         }
     }
     if let Some((anchor, says)) = hint {

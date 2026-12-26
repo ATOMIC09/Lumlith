@@ -25,6 +25,8 @@ project = { path = "../project" }
 # The system's window for choosing a folder; on Linux through the portal, without GTK.
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"] }
 serde_json = "1"
+# Tells which characters are marks, for names drawn with a mark that stands alone.
+unicode-general-category = "1.1.0"
 # Asks for the newest release, over the system's own TLS.
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default"] }
 update = { path = "../update" }

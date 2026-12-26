@@ -13,6 +13,7 @@ use crate::bar_panel::{self, Panel, SIDE};
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::map_worker::SharedPacks;
+use crate::text::shown;
 use crate::{text, theme};
 
 mod job;
@@ -289,13 +290,14 @@ fn value_galley(painter: &Painter, value: &Value, room: f32) -> (Arc<Galley>, St
         Value::Quiet(words) => (words.clone(), theme::QUIET),
         Value::Folder(words) => {
             let fits = |words: &str| {
-                let galley = painter.layout_no_wrap(words.to_string(), font.clone(), theme::TEXT);
+                let words = shown(words).into_owned();
+                let galley = painter.layout_no_wrap(words, font.clone(), theme::TEXT);
                 galley.size().x <= room
             };
             (cut_in_front(words, fits), theme::TEXT)
         }
     };
-    let mut job = LayoutJob::simple_singleline(words.clone(), font, colour);
+    let mut job = LayoutJob::simple_singleline(shown(&words).into_owned(), font, colour);
     job.wrap = TextWrapping::truncate_at_width(room.max(0.0));
     (painter.layout_job(job), words)
 }

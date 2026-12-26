@@ -7,6 +7,7 @@ use eframe::egui::{self, Align, CursorIcon, Rect, Sense, Shape, Stroke, StrokeKi
 use crate::focus::{self, Region};
 use crate::fonts::regular;
 use crate::opened::one_line;
+use crate::text::shown;
 use crate::{pixels, text, theme};
 
 /// What stands left of the field.
@@ -67,7 +68,8 @@ pub fn ui(
         text::galley(painter, pos2(x, middle), Align::Min, galley, theme::TEXT);
         drawn.push(name);
         let full = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
-        return response.on_hover_text(full.display().to_string()).clicked();
+        let full = full.display().to_string();
+        return response.on_hover_text(shown(&full)).clicked();
     }
     response.clicked()
 }

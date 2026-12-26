@@ -326,7 +326,8 @@ fn control(
 
 /// The scene's name in one line, cut at `width`.
 fn name_galley(painter: &egui::Painter, name: &str, width: f32) -> Arc<Galley> {
-    let mut job = LayoutJob::simple_singleline(name.to_string(), regular(NAMES), theme::TEXT);
+    let name = text::shown(name).into_owned();
+    let mut job = LayoutJob::simple_singleline(name, regular(NAMES), theme::TEXT);
     job.wrap = TextWrapping::truncate_at_width(width.max(0.0));
     painter.layout_job(job)
 }

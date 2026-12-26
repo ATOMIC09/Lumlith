@@ -14,6 +14,7 @@ use project::{Edition, WorldEntry};
 use crate::dates::local_date_text;
 use crate::fonts::SEMIBOLD;
 use crate::pictures::Shown;
+use crate::text::shown;
 use crate::{pixels, theme};
 
 /// Points between a tile's top and the small picture on it.
@@ -119,7 +120,8 @@ pub(super) fn wrapped(
     align: eframe::egui::Align,
 ) -> Arc<Galley> {
     let font = FontId::proportional(15.0);
-    let mut job = LayoutJob::simple(text.to_string(), font.clone(), colour, width.max(0.0));
+    let text = shown(text).into_owned();
+    let mut job = LayoutJob::simple(text, font.clone(), colour, width.max(0.0));
     let line = painter.ctx().fonts_mut(|f| f.row_height(&font));
     job.wrap.max_rows = ((height / line) as usize).max(1);
     job.halign = align;
@@ -136,7 +138,7 @@ fn line(
     width: f32,
 ) -> Arc<Galley> {
     let format = TextFormat::simple(FontId::new(size, family), colour);
-    let mut job = LayoutJob::single_section(text.to_string(), format);
+    let mut job = LayoutJob::single_section(shown(text).into_owned(), format);
     job.wrap = TextWrapping::truncate_at_width(width);
     painter.layout_job(job)
 }

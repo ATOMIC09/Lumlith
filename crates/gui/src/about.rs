@@ -915,7 +915,8 @@ pub(crate) fn tip_plate(painter: &Painter, anchor: Rect, says: &str) -> (Rect, A
     let ppp = painter.ctx().pixels_per_point();
     // A long path goes over several lines.
     let room = painter.ctx().content_rect().width() - 28.0;
-    let galley = painter.layout(says.to_string(), regular(13.0), theme::TEXT, room);
+    let says = text::shown(says).into_owned();
+    let galley = painter.layout(says, regular(13.0), theme::TEXT, room);
     let size = galley.size() + vec2(20.0, 12.0);
     let left = (anchor.right() - size.x).max(painter.ctx().content_rect().left() + 4.0);
     let below = anchor.bottom() + 8.0;

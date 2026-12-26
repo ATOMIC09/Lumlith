@@ -108,7 +108,7 @@ pub(super) fn row(
             (regular(14.0), theme::QUIET)
         };
         let format = TextFormat::simple(font, colour);
-        let mut job = LayoutJob::single_section(value.clone(), format);
+        let mut job = LayoutJob::single_section(text::shown(&value).into_owned(), format);
         job.wrap = TextWrapping::truncate_at_width(end - from - 25.0);
         let galley = painter.layout_job(job);
         let at = text::galley(&painter, pos2(end, y), Align::Max, galley, colour);

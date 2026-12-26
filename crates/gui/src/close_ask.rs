@@ -176,9 +176,11 @@ pub fn question(
     drawn: &mut Vec<String>,
 ) -> (bool, bool, bool) {
     let shown = modal("close ask").show(ctx, |ui| {
-        let galley = ui
-            .painter()
-            .layout_no_wrap(says.to_string(), regular(14.0), theme::TEXT);
+        let galley = ui.painter().layout_no_wrap(
+            crate::text::shown(says).into_owned(),
+            regular(14.0),
+            theme::TEXT,
+        );
         let width = galley.size().x.ceil().max(260.0);
         let (room, _) = ui.allocate_exact_size(vec2(width, 72.0), Sense::hover());
         ui.painter().galley(room.min.round(), galley, theme::TEXT);
