@@ -1,4 +1,4 @@
-//! The date text on a tile.
+//! The date and time texts on a tile.
 
 use std::time::SystemTime;
 
@@ -11,6 +11,20 @@ pub fn local_date_text(time: SystemTime, now: SystemTime) -> String {
         (Ok(time), Ok(now)) => date_text(time, now, &TimeZone::system()),
         _ => String::new(),
     }
+}
+
+/// The date and the time of `time`, 24 hours, in the machine's time zone, as seen at `now`.
+pub fn local_time_text(time: SystemTime, now: SystemTime) -> String {
+    match (Timestamp::try_from(time), Timestamp::try_from(now)) {
+        (Ok(time), Ok(now)) => time_text(time, now, &TimeZone::system()),
+        _ => String::new(),
+    }
+}
+
+/// [`date_text`] with the time behind it: `Yesterday, 21:40`.
+pub fn time_text(time: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
+    let clock = zone.to_datetime(time).strftime("%H:%M");
+    format!("{}, {clock}", date_text(time, now, zone))
 }
 
 /// `Today`, `Yesterday`, `16 Nov` in the year of `now`, else `5 Dec 2025`, as days in `zone`.
@@ -57,6 +71,17 @@ mod tests {
         let text = |time| date_text(time, now, &TimeZone::UTC);
         assert_eq!(text(at(2025, 12, 31, 22)), "Yesterday");
         assert_eq!(text(at(2025, 12, 30, 22)), "30 Dec 2025");
+    }
+
+    #[test]
+    fn the_time_stands_behind_the_date_in_the_zone() {
+        let zone = TimeZone::fixed(Offset::constant(7));
+        let now = at(2026, 3, 10, 18);
+        assert_eq!(
+            time_text(at(2026, 3, 10, 2), now, &zone),
+            "Yesterday, 09:00"
+        );
+        assert_eq!(time_text(at(2026, 3, 1, 14), now, &zone), "1 Mar, 21:00");
     }
 
     #[test]

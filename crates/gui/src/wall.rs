@@ -3,6 +3,7 @@
 pub mod tabs;
 mod tile;
 
+use std::collections::HashSet;
 use std::time::SystemTime;
 
 use eframe::egui::{
@@ -220,6 +221,7 @@ impl WallView {
         let shade = theme::BACKGROUND.gamma_multiply(fade * (1.0 - theme::FADED));
         let chosen = marked.map(|(_, index)| index);
         let today = SystemTime::now();
+        let twins = twin_names(items);
 
         for (index, item) in items.iter().enumerate() {
             // On pixels, so that picture, shade and line share their edges.
@@ -263,7 +265,8 @@ impl WallView {
             } else {
                 painter.add(tile::gradient(rect, egui::lerp(0.78..=0.62, light)));
                 let here = opening && chosen == Some(index);
-                let under = tile::under_line(&item.world, here, item.in_game, today);
+                let twin = twins.contains(tile::shown_name(&item.world));
+                let under = tile::under_line(&item.world, here, item.in_game, twin, today);
                 tile::texts(painter, rect, &item.world, index == 0, under, drawn);
             }
             if light > 0.0 {
@@ -315,6 +318,16 @@ impl WallView {
         }
         changing
     }
+}
+
+/// The names that more than one world of the list has.
+fn twin_names(items: &[Item]) -> HashSet<&str> {
+    let mut seen = HashSet::new();
+    items
+        .iter()
+        .map(|item| tile::shown_name(&item.world))
+        .filter(|&name| !seen.insert(name))
+        .collect()
 }
 
 /// What the drop tile asks for.
@@ -428,6 +441,31 @@ mod tests {
     fn the_empty_wall_says_where_worlds_were_looked_for() {
         assert_eq!(none_text(true), "No worlds found in Minecraft's folders.");
         assert_eq!(none_text(false), "No worlds found.");
+    }
+
+    #[test]
+    fn names_shown_twice_are_found_trimmed_or_from_the_folder() {
+        let item = |folder: &str, name: Option<&str>| Item {
+            world: project::WorldEntry {
+                folder: folder.to_string(),
+                name: name.map(str::to_string),
+                path: folder.into(),
+                changed: None,
+                picture: None,
+                edition: project::Edition::Java,
+                saved_by: None,
+            },
+            in_game: false,
+            picture_date: None,
+        };
+        let items = [
+            item("a", Some("Town")),
+            item("b", Some("Town ")),
+            item("Farm", None),
+            item("d", Some("Farm")),
+            item("e", Some("Cave")),
+        ];
+        assert_eq!(twin_names(&items), HashSet::from(["Town", "Farm"]));
     }
 
     #[test]

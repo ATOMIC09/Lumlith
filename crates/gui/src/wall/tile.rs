@@ -11,7 +11,7 @@ use eframe::egui::{
 };
 use project::{Edition, WorldEntry};
 
-use crate::dates::local_date_text;
+use crate::dates::{local_date_text, local_time_text};
 use crate::fonts::SEMIBOLD;
 use crate::pictures::Shown;
 use crate::text::shown;
@@ -143,13 +143,29 @@ fn line(
     painter.layout_job(job)
 }
 
+/// The name a tile shows, as compared with the names of the other tiles.
+pub(super) fn shown_name(world: &WorldEntry) -> &str {
+    world.name.as_deref().unwrap_or(&world.folder).trim()
+}
+
+/// The folder's name, if it tells worlds apart: Bedrock's own folders have random codes.
+fn telling_folder(world: &WorldEntry) -> Option<&str> {
+    let mcworld = || {
+        let end = world.path.extension();
+        end.is_some_and(|e| e.eq_ignore_ascii_case("mcworld"))
+    };
+    (world.edition == Edition::Java || mcworld()).then_some(world.folder.as_str())
+}
+
 /// The line under a world's name: its edition and, for Java, the version that saved it; then
 /// that the version is too old, what the game does with the world or when it was last
-/// changed.
+/// changed. A `twin`, one of several worlds of the same name, tells the time of the change too
+/// and its folder.
 pub(super) fn under_line(
     world: &WorldEntry,
     opening: bool,
     in_game: bool,
+    twin: bool,
     now: SystemTime,
 ) -> (String, Color32) {
     if opening {
@@ -167,10 +183,18 @@ pub(super) fn under_line(
     if in_game {
         return (format!("{edition} · Open in Minecraft"), theme::ACCENT);
     }
-    let text = match world.changed {
-        Some(changed) => format!("{edition} · {}", local_date_text(changed, now)),
-        None => edition,
-    };
+    let mut text = edition;
+    if let Some(changed) = world.changed {
+        let when = if twin {
+            local_time_text(changed, now)
+        } else {
+            local_date_text(changed, now)
+        };
+        text = format!("{text} · {when}");
+    }
+    if twin && let Some(folder) = telling_folder(world) {
+        text = format!("{text} · {folder}");
+    }
     (text, theme::QUIET)
 }
 
@@ -263,7 +287,7 @@ mod tests {
             saved_by: None,
         };
         let says = |world: &WorldEntry, opening, in_game| {
-            let (text, colour) = under_line(world, opening, in_game, now);
+            let (text, colour) = under_line(world, opening, in_game, false, now);
             (text, colour == theme::ACCENT)
         };
         let plain = |text: &str| (text.to_string(), false);
@@ -302,5 +326,38 @@ mod tests {
         world.changed = None;
         world.edition = Edition::Bedrock;
         assert_eq!(says(&world, false, false), plain("Bedrock"));
+    }
+
+    #[test]
+    fn a_world_of_a_name_shown_twice_tells_the_time_and_its_folder() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let mut world = WorldEntry {
+            folder: "New World (1)".to_string(),
+            name: Some(" New World ".to_string()),
+            path: PathBuf::from("saves/New World (1)"),
+            changed: Some(now),
+            picture: None,
+            edition: Edition::Java,
+            saved_by: None,
+        };
+        assert_eq!(shown_name(&world), "New World");
+        let says = |world: &WorldEntry, in_game| under_line(world, false, in_game, true, now).0;
+        let when = local_time_text(now, now);
+        assert!(when.starts_with("Today, "), "{when}");
+        assert_eq!(
+            says(&world, false),
+            format!("Java · {when} · New World (1)")
+        );
+        assert_eq!(says(&world, true), "Java · Open in Minecraft");
+
+        world.edition = Edition::Bedrock;
+        assert_eq!(says(&world, false), format!("Bedrock · {when}"));
+        world.path = PathBuf::from("backups/New World (1).McWorld");
+        assert_eq!(
+            says(&world, false),
+            format!("Bedrock · {when} · New World (1)")
+        );
+        world.changed = None;
+        assert_eq!(says(&world, false), "Bedrock · New World (1)");
     }
 }
