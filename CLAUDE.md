@@ -59,7 +59,7 @@ When a session starts, read [docs/handoff.md](docs/handoff.md) first (state and 
 - If `cargo` is not found: Bash `export PATH="$USERPROFILE/.cargo/bin:$PATH"`, PowerShell `$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"`.
 - Where the trial repository and the test data are on this machine: `CLAUDE.local.md`, which git ignores (decision 240).
 - Trial repository, for reference only: start with its `docs/lessons.md`. Its reference screenshots are in `ref_screenshot\`.
-- Test data (`LUMLITH_DATA`): `big-town`, `big-town2`, `test-world`, `4-chunks`, `test-blocks` to `test-blocks5`, `test-string`, `test-hooks`.
+- Test data (`LUMLITH_DATA`): `big-town`, `big-town2`, `test-world`, `4-chunks`, `test-blocks` to `test-blocks5`, `test-string`, `test-hooks`. Java: `java-1144`, `java-1165`, `java-world`, `java-part`, `java-test`, and `java-shots` (screenshots).
   - Each copy has a SHA-256 manifest beside it.
   - Check it from that folder after every task that reads a world: `sha256sum -c --quiet <name>.sha256`.
 - Game packs: `C:\XboxGames\Minecraft for Windows\Content\data\resource_packs\`.
