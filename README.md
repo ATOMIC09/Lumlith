@@ -29,6 +29,7 @@ It opens worlds of both Bedrock Edition and Java Edition.
 - Bedrock Edition and Java Edition in one list, with a tab for each
 - Java worlds from version 1.13 to the newest, each with its version
 - Reads worlds directly, without converting them
+- Opens `.mcworld` files and worlds in `.zip` files
 - Overworld, Nether and End
 - World information: version, size, chunks, blocks and biomes
 - A list of the blocks that the installed game does not have
@@ -66,7 +67,7 @@ Textures and models are loaded from the installed game: Bedrock Edition's for Be
 
 ## Usage
 
-1. Close the world in Minecraft, then open it from the list at the start. Other world folders can be dropped into the window.
+1. Close the world in Minecraft, then open it from the list at the start. Other world folders, `.mcworld` and `.zip` files can be dropped into the window.
 2. On **Map**, press **Draw box for 3D** and drag over the part you want to render.
 
    ![The map with a box drawn around a part of the town](docs/images/window-map.jpg)

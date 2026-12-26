@@ -86,14 +86,22 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Java 1.12.2 · Too old, needs 1.13" in place of the date, picture and name dimmed; a click and Enter do nothing, and the pointer brings no accent line | A world older than 1.13 cannot be read and would open as an empty map. Dropped on the window, it says what to do |
 | Accent line on the picture under the pointer or with keyboard focus | Shows what a click or Enter opens |
 | "Java 1.14.4 · Open in Minecraft" in the accent colour in place of the date | Only on a world the game has open: it must not be read then |
-| Drop tile, always the last: "Drop a world folder or scene file here" | Opens a world outside the game's folder, or a scene |
-| Without any world: "No worlds found in Minecraft's folders.", the button "Choose worlds folder", "or drop a world folder or scene file here" | Says where was looked and offers the way on; the folder is remembered, its worlds stand beside the game's own. A folder of Java Edition without Bedrock worlds is remembered as the Java folder |
+| When a name stands more than once on the wall, the time beside the date on each of these tiles and, for Java, the folder ("Java 1.16.5 · Yesterday, 21:40 · New World (1)"). Bedrock's folders have random names, so they are left out. On a narrow tile the folder is shortened at its front | Copies of one world often have the same name and picture; only time and folder tell them apart |
+| Drop tile, always the last: "Drop a world, .mcworld, .zip or scene file here" | Opens a world outside the game's folder, the worlds in a file, or a scene |
+| Without any world: "No worlds found in Minecraft's folders.", the button "Choose worlds folder", "or drop a world, .mcworld, .zip or scene file here" | Says where was looked and offers the way on; the folder is remembered, its worlds stand beside the game's own. A folder of Java Edition without Bedrock worlds is remembered as the Java folder |
 | Error text, on the picture or the drop tile it belongs to | Says what to do next |
 | "Open scene" | Opens a saved scene file: its world in 3D, with its box, camera and all that stands under "Scene". When the world is not found, the drop tile asks for its folder and keeps the scene until it is there; a scene with a setting the window has no control for is not opened, and the setting is named |
 | Icon, "Lumlith" and arrow | Opens the panel below |
 | Label "New version" after the name, only when there is one | Nothing is fetched or installed by itself, so it has to say that there is something. It never opens a window or a message for it |
 | "Updated to version 1.0.2" or "The update did not work", beside "Open scene", for 8 seconds after an update | The window has just opened by itself; says why, and how it went |
 | Label "Game not found" at the same place, before "New version", and the row "Bedrock game" or "Java folder" of the menu, "Not found, choose", both in red; only while it is so | Without its game a world cannot be drawn, so it has to be seen before one is opened. An edition is missed only when its game is not found and the wall has a world of it, so that someone with one edition sees nothing red; with no game at all it is Bedrock |
+
+**The worlds in a file.** A `.mcworld` or `.zip` file with one world opens at once. With several, the wall shows them, with the same tiles; both editions together.
+
+| Part | Reason |
+| --- | --- |
+| Back arrow and the file's name, nothing else in the bar | The way back to the own worlds, and whose worlds these are. A world opened from here goes back to this list |
+| No drop tile, no tabs, no "Open scene" | The list is there to choose one world. Dropping still works |
 
 **Panel under the name.** Closes with a click beside it or Escape.
 
@@ -178,7 +186,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | X, Y and Z of the camera, in whole blocks, at the left of the status bar | Says where one stands, as the map does under the pointer |
 | Heading "Scene" | Says what the scene's file keeps: all that stands below it down to the line, and the box |
 | Time of day strip and clock, in the overworld | Sets the sun; the colours show where night starts. The scene keeps the time in the other dimensions, which have no sun |
-| "Clouds", in the overworld: "Off", or their height, Y 64 to 512, with a mark at 192 and the hint "In the game: Y 192"; at 192 in a new scene, never changes by itself | A big box is seen from far above and a tall building reaches over them: there the clouds are in the way, or wanted at another height. One row like "Fog", so the column gets no higher |
+| "Clouds", in the overworld: "Off", or their height, Y 64 to 1,024, with a mark at 192 and the hint "In the game: Y 192"; at 192 in a new scene, never changes by itself | A big box is seen from far above and a tall building reaches over them: there the clouds are in the way, or wanted at another height. One row like "Fog", so the column gets no higher |
 | "Purple glow", in the End, in the place of "Clouds"; on in a new scene | Whether the End's sky glows |
 | "Brightness" | Makes a dark place readable, or a bright one softer |
 | "Field of view", 30 to 110 degrees | How much of the scene the picture takes in; a wide angle for rooms, a narrow one for far buildings |
