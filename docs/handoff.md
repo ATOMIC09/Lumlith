@@ -586,4 +586,5 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 - Not as the plan said: maps in hands and on shelves show their picture only in Bedrock; the Java game shows the small map item there (365).
 - The full test is done on the state of the tag (only documents changed after it): 1,710 tests in 73 programs, none failed, 15 marked `ignore`; the one that failed at first expected the old help text and was corrected. Format, clippy, dependencies and licences are clean, all 19 world manifests right, no private words in the commits since 1.2.0. Compared with 1.2.0, 10 of 17 Bedrock pictures and three of four Java maps are the same to the byte; in the others only smoke, the shine and a shield are new.
 - One crash is not explained (370).
-- Next: the user tries the draft of 1.2.1 that GitHub built, and publishes it. State in detail: `out/prompts/v121-state.md` (private).
+- The tag `v1.2.1` is on GitHub, but its run stopped before the draft (371); there is no release of it. Corrected on `main`, not pushed. The release files built here from that state open worlds of both editions, also out of a `.zip`.
+- Next, with the user's word: the tag goes to the last commit of `main`, both are pushed once more, GitHub builds the draft, it is checked, and the user publishes it. State in detail: `out/prompts/v121-state.md` (private).
