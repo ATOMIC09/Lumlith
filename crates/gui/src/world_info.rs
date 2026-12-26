@@ -22,6 +22,7 @@ mod rows;
 mod tests;
 
 use job::{Count, Later};
+pub use rows::commas;
 use rows::{Counted, Known, Row, Value, rows};
 
 /// The panel's width and its room above and below.

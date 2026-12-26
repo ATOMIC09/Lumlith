@@ -56,7 +56,7 @@ pub enum Row {
 }
 
 /// A whole number with commas between the thousands.
-fn commas(n: u64) -> String {
+pub fn commas(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, digit) in digits.chars().enumerate() {

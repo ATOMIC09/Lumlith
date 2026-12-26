@@ -7,6 +7,7 @@ use world::Dimension;
 use crate::about::{tip, tip_wanted};
 use crate::focus::{self, Region};
 use crate::fonts::regular;
+use crate::world_info::commas;
 use crate::{pixels, text, theme};
 
 /// Width of the slider.
@@ -17,6 +18,8 @@ const KNOB: f32 = 6.0;
 const TICK: f32 = 5.0;
 /// How near the pointer takes the marked value: one place may be too narrow to hit.
 const SNAP: f32 = 4.0;
+/// The same for a value without a mark; less, so that it takes less from the places around.
+const CATCH: f32 = 3.0;
 
 /// A slider with its label and value.
 pub struct Slider {
@@ -28,6 +31,8 @@ pub struct Slider {
     rest: f32,
     /// A value of note: marked by a second tick, easy to hit with the pointer, told by a hint.
     mark: Option<(f32, fn() -> String)>,
+    /// A second value the pointer is taken to when near, where places are very narrow.
+    catch: Option<f32>,
     /// Least steps in one unit.
     per_unit: f32,
     /// The least steps an arrow moves, and with Shift.
@@ -44,6 +49,7 @@ pub const BRIGHTNESS: Slider = Slider {
     most: 3.0,
     rest: 0.0,
     mark: None,
+    catch: None,
     per_unit: 4.0,
     steps: [1, 4],
     // Nothing to say at 0.
@@ -58,6 +64,7 @@ pub const FIELD_OF_VIEW: Slider = Slider {
     most: 110.0,
     rest: 50.0,
     mark: None,
+    catch: None,
     per_unit: 1.0,
     steps: [1, 10],
     written: |value| Some(format!("{}\u{b0}", value.round())),
@@ -72,6 +79,7 @@ pub const CLOUDS: Slider = Slider {
     most: CLOUDS_PLACES,
     rest: CLOUDS_USUAL,
     mark: Some((CLOUDS_USUAL, clouds_hint)),
+    catch: Some(CLOUDS_128),
     per_unit: 1.0,
     // Eight places are 64 blocks.
     steps: [1, 8],
@@ -81,8 +89,10 @@ pub const CLOUDS: Slider = Slider {
 /// The least height on the slider of the clouds, and the blocks between two places.
 const CLOUDS_LOWEST: f64 = 64.0;
 const CLOUDS_STEP: f64 = 8.0;
-/// Its last place, at height 512.
-const CLOUDS_PLACES: f32 = 57.0;
+/// Its last place, at height 1,024.
+const CLOUDS_PLACES: f32 = 121.0;
+/// The place of height 128, a round height that is often wanted.
+const CLOUDS_128: f32 = 9.0;
 /// The place of the game's own height, 192.
 const CLOUDS_USUAL: f32 = 17.0;
 
@@ -99,7 +109,7 @@ pub fn cloud_place(height: f64) -> f32 {
 
 /// What is written beside the slider of the clouds.
 fn clouds_text(place: f32) -> String {
-    cloud_height(place).map_or_else(|| "Off".to_string(), |y| format!("Y {y}"))
+    cloud_height(place).map_or_else(|| "Off".to_string(), |y| format!("Y {}", commas(y as u64)))
 }
 
 /// The hint of the mark of the clouds.
@@ -116,6 +126,7 @@ pub const FOG: Slider = Slider {
     most: FOG_PLACES,
     rest: 0.0,
     mark: None,
+    catch: None,
     per_unit: 1.0,
     // Ten places halve or double the distance.
     steps: [1, 10],
@@ -191,12 +202,14 @@ impl Slider {
         self.count(value.clamp(self.least, self.most)) as f32 / self.per_unit
     }
 
-    /// The value the pointer at `x` picks: the marked one when near its tick.
+    /// The value the pointer at `x` picks: the marked or caught one when near it.
     fn pointed(&self, x: f32, left: f32, right: f32) -> f32 {
-        match self.mark {
-            Some((mark, _)) if (x - self.place(mark, left, right)).abs() <= SNAP => mark,
-            _ => self.value_at(x, left, right),
-        }
+        let near = |value: f32, by: f32| (x - self.place(value, left, right)).abs() <= by;
+        let marked = self.mark.map(|(mark, _)| mark);
+        marked
+            .filter(|&mark| near(mark, SNAP))
+            .or(self.catch.filter(|&value| near(value, CATCH)))
+            .unwrap_or_else(|| self.value_at(x, left, right))
     }
 
     /// Where the knob of `value` lies between `left` and `right`.
@@ -400,17 +413,20 @@ mod tests {
     }
 
     #[test]
-    fn the_clouds_go_from_off_over_64_to_512_in_steps_of_8() {
+    fn the_clouds_go_from_off_over_64_to_1024_in_steps_of_8() {
         assert_eq!(cloud_height(0.0), None);
         assert_eq!(
             [1.0, 2.0, CLOUDS_USUAL, CLOUDS_PLACES].map(cloud_height),
-            [Some(64.0), Some(72.0), Some(CLOUD_BASE), Some(512.0)]
+            [Some(64.0), Some(72.0), Some(CLOUD_BASE), Some(1024.0)]
         );
-        for place in 1..=57u8 {
+        for place in 1..=121u8 {
             let place = f32::from(place);
             assert_eq!(cloud_place(cloud_height(place).unwrap()), place);
         }
-        assert_eq!([-64.0, 195.0, 2048.0].map(cloud_place), [1.0, 17.0, 57.0]);
+        assert_eq!([-64.0, 195.0, 2048.0].map(cloud_place), [1.0, 17.0, 121.0]);
+        assert_eq!(cloud_place(1024.0), CLOUDS_PLACES);
+        assert_eq!(cloud_height(CLOUDS_128), Some(128.0));
+        assert_eq!(clouds_text(CLOUDS_PLACES), "Y 1,024");
         assert_eq!(clouds_text(0.0), "Off");
         assert_eq!(clouds_text(CLOUDS_USUAL), "Y 192");
         assert_eq!(clouds_hint(), "In the game: Y 192");
@@ -420,6 +436,10 @@ mod tests {
         let tick = CLOUDS.place(CLOUDS_USUAL, 100.0, 208.0);
         assert_eq!(CLOUDS.pointed(tick + SNAP, 100.0, 208.0), CLOUDS_USUAL);
         assert_eq!(CLOUDS.pointed(100.0, 100.0, 208.0), 0.0);
+        let at = CLOUDS.place(CLOUDS_128, 100.0, 208.0);
+        for x in [at - 2.0, at, at + 2.0] {
+            assert_eq!(CLOUDS.pointed(x.round(), 100.0, 208.0), CLOUDS_128);
+        }
     }
 
     #[test]
