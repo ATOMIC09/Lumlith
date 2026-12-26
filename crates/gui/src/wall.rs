@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use eframe::egui::{
     self, Align, Color32, CursorIcon, Id, Key, Painter, Rect, Shape, Stroke, StrokeKind, pos2, vec2,
 };
+use project::JavaVersion;
 
 use crate::choose::{self, Choose, Which};
 use crate::layout::{Wall, layout};
@@ -35,6 +36,8 @@ pub struct WallView {
     revealed: Option<Tile>,
     /// The worlds were looked for in the game's own folders.
     game_folders: bool,
+    /// The installed Java Edition, once it has been looked for and found.
+    java_game: Option<JavaVersion>,
 }
 
 impl WallView {
@@ -45,6 +48,11 @@ impl WallView {
             game_folders,
             ..WallView::default()
         }
+    }
+
+    /// Tells which Java Edition is installed, to say which worlds are newer.
+    pub fn set_java_game(&mut self, game: Option<JavaVersion>) {
+        self.java_game = game;
     }
 
     /// Moves the focus by the arrows and the page by the wheel; returns the world to open.
@@ -118,7 +126,7 @@ impl WallView {
                 .position(|t| t.translate(offset).contains(at))
                 .or(open);
         }
-        open
+        open.filter(|&i| !items[i].world.too_old())
     }
 
     /// The focused world's tile.
@@ -215,7 +223,10 @@ impl WallView {
             if !rect.intersects(screen) {
                 continue;
             }
-            let hovered = !opening && pointer.is_some_and(|p| rect.contains(p));
+            // A world too old to be read reacts to nothing but the keyboard focus, which has
+            // to be seen wherever the arrows take it.
+            let too_old = item.world.too_old();
+            let hovered = !opening && !too_old && pointer.is_some_and(|p| rect.contains(p));
             if hovered {
                 ctx.set_cursor_icon(CursorIcon::PointingHand);
             }
@@ -234,6 +245,10 @@ impl WallView {
                 }
                 tile::picture(painter, rect, picture, alpha);
             }
+            if too_old {
+                let dim = theme::BACKGROUND.gamma_multiply(1.0 - theme::TOO_OLD);
+                painter.rect_filled(rect, theme::CORNER, dim);
+            }
             let failed = match mark {
                 Mark::Failed(_, message) if chosen == Some(index) => Some(message),
                 _ => None,
@@ -244,7 +259,8 @@ impl WallView {
             } else {
                 painter.add(tile::gradient(rect, egui::lerp(0.78..=0.62, light)));
                 let here = opening && chosen == Some(index);
-                let under = tile::under_line(&item.world, here, item.in_game, today);
+                let game = self.java_game.as_ref();
+                let under = tile::under_line(&item.world, here, item.in_game, game, today);
                 tile::texts(painter, rect, &item.world, index == 0, under, drawn);
             }
             if light > 0.0 {

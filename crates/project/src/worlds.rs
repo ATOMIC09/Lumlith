@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::{Edition, Error, other};
+use crate::{Edition, Error, SavedBy, other};
 
 /// One world found in a worlds folder or a saves folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +20,16 @@ pub struct WorldEntry {
     pub picture: Option<PathBuf>,
     /// The edition the world belongs to.
     pub edition: Edition,
+    /// The version that saved a Java world last; `None` for Bedrock, and if `level.dat`
+    /// cannot be read.
+    pub saved_by: Option<SavedBy>,
+}
+
+impl WorldEntry {
+    /// True for a world of a version too old to be read.
+    pub fn too_old(&self) -> bool {
+        self.saved_by.as_ref().is_some_and(SavedBy::too_old)
+    }
 }
 
 impl From<bedrock::discover::WorldEntry> for WorldEntry {
@@ -31,6 +41,7 @@ impl From<bedrock::discover::WorldEntry> for WorldEntry {
             changed: w.changed,
             picture: w.picture,
             edition: Edition::Bedrock,
+            saved_by: None,
         }
     }
 }
@@ -44,6 +55,7 @@ impl From<java::discover::Entry> for WorldEntry {
             changed: w.changed,
             picture: w.picture,
             edition: Edition::Java,
+            saved_by: w.saved_by,
         }
     }
 }

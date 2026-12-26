@@ -9,7 +9,7 @@ use eframe::egui::{
     Color32, FontFamily, FontId, Galley, Mesh, Painter, Pos2, Rect, Shape, TextFormat, TextureId,
     pos2, vec2,
 };
-use project::{Edition, WorldEntry};
+use project::{Edition, JavaVersion, WorldEntry};
 
 use crate::dates::local_date_text;
 use crate::fonts::SEMIBOLD;
@@ -141,27 +141,40 @@ fn line(
     painter.layout_job(job)
 }
 
-/// The line under a world's name: its edition, then what the game does with it or when it was
-/// last changed.
+/// The line under a world's name: its edition and, for Java, the version that saved it; then
+/// what is wrong with that version, what the game does with the world or when it was last
+/// changed. `game` is the installed Java Edition.
 pub(super) fn under_line(
     world: &WorldEntry,
     opening: bool,
     in_game: bool,
+    game: Option<&JavaVersion>,
     now: SystemTime,
 ) -> (String, Color32) {
     if opening {
         return ("Opening".to_string(), theme::QUIET);
     }
-    let edition = match world.edition {
-        Edition::Bedrock => "Bedrock",
-        Edition::Java => "Java",
+    let saved = world.saved_by.as_ref();
+    let edition = match (world.edition, saved.and_then(|s| s.name.as_ref())) {
+        (Edition::Bedrock, _) => "Bedrock".to_string(),
+        (Edition::Java, None) => "Java".to_string(),
+        (Edition::Java, Some(version)) => format!("Java {version}"),
     };
+    if world.too_old() {
+        return (format!("{edition} · Too old, needs 1.13"), theme::QUIET);
+    }
     if in_game {
         return (format!("{edition} · Open in Minecraft"), theme::ACCENT);
     }
+    if let (Some(saved), Some(game)) = (saved, game)
+        && i64::from(saved.data_version) > i64::from(game.data_version)
+    {
+        let says = format!("{edition} · Newer than your game ({})", game.id);
+        return (says, theme::ACCENT);
+    }
     let text = match world.changed {
         Some(changed) => format!("{edition} · {}", local_date_text(changed, now)),
-        None => edition.to_string(),
+        None => edition,
     };
     (text, theme::QUIET)
 }
@@ -184,6 +197,11 @@ pub(super) fn texts(
         let at: Pos2 = pos2(left, bottom.round());
         painter.galley(at, galley, theme::TEXT);
     };
+    let name_colour = if world.too_old() {
+        theme::TEXT.gamma_multiply(theme::TOO_OLD)
+    } else {
+        theme::TEXT
+    };
     let family = FontFamily::Proportional;
     put(line(painter, &under, date_size, family, colour, width));
     drawn.push(under);
@@ -193,7 +211,7 @@ pub(super) fn texts(
         name,
         name_size,
         FontFamily::Name(SEMIBOLD.into()),
-        theme::TEXT,
+        name_colour,
         width,
     ));
     drawn.push(name.to_string());
@@ -203,6 +221,8 @@ pub(super) fn texts(
 mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
+
+    use project::SavedBy;
 
     use super::*;
 
@@ -245,9 +265,16 @@ mod tests {
             changed: Some(now),
             picture: None,
             edition: Edition::Java,
+            saved_by: None,
+        };
+        let game = JavaVersion {
+            id: "1.20.4".to_string(),
+            data_version: 3700,
+            stable: true,
+            jar: PathBuf::from("1.20.4.jar"),
         };
         let says = |world: &WorldEntry, opening, in_game| {
-            let (text, colour) = under_line(world, opening, in_game, now);
+            let (text, colour) = under_line(world, opening, in_game, Some(&game), now);
             (text, colour == theme::ACCENT)
         };
         let plain = |text: &str| (text.to_string(), false);
@@ -255,6 +282,37 @@ mod tests {
         let open = ("Java · Open in Minecraft".to_string(), true);
         assert_eq!(says(&world, false, true), open);
         assert_eq!(says(&world, true, false), plain("Opening"));
+
+        let saved = |data_version, name: &str| {
+            Some(SavedBy {
+                data_version,
+                name: Some(name.to_string()).filter(|n| !n.is_empty()),
+            })
+        };
+        world.saved_by = saved(1976, "1.14.4");
+        assert_eq!(says(&world, false, false), plain("Java 1.14.4 · Today"));
+        let open = ("Java 1.14.4 · Open in Minecraft".to_string(), true);
+        assert_eq!(says(&world, false, true), open);
+
+        world.saved_by = saved(4790, "26.4.1");
+        let newer = "Java 26.4.1 · Newer than your game (1.20.4)".to_string();
+        assert_eq!(says(&world, false, false), (newer, true));
+        let open = ("Java 26.4.1 · Open in Minecraft".to_string(), true);
+        assert_eq!(says(&world, false, true), open);
+        // Without a game nothing is newer.
+        let (text, _) = under_line(&world, false, false, None, now);
+        assert_eq!(text, "Java 26.4.1 · Today");
+
+        // Too old also goes before open in Minecraft.
+        world.saved_by = saved(1343, "1.12.2");
+        let old = plain("Java 1.12.2 · Too old, needs 1.13");
+        assert_eq!(says(&world, false, true), old);
+        world.saved_by = saved(0, "");
+        assert_eq!(
+            says(&world, false, false),
+            plain("Java · Too old, needs 1.13")
+        );
+        world.saved_by = None;
         world.changed = None;
         world.edition = Edition::Bedrock;
         assert_eq!(says(&world, false, false), plain("Bedrock"));

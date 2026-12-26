@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::SystemTime;
 
 use eframe::egui;
-use project::{Error, Places, WorldEntry};
+use project::{Error, JavaVersion, Places, WorldEntry};
 
 /// A world of the wall.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,8 +59,8 @@ pub enum Found {
     List(Vec<Item>),
     /// Whether the game has each folder open.
     InGame(Vec<(PathBuf, bool)>),
-    /// Whether an installed Java Edition that can be read is there.
-    Java(bool),
+    /// Whether an installed Java Edition that can be read is there, and its version.
+    Java(bool, Option<JavaVersion>),
 }
 
 /// One worker that answers in the order it is asked.
@@ -96,7 +96,10 @@ impl Scanner {
                             })
                             .collect(),
                     ),
-                    Ask::Java => Found::Java(places.java_game_found()),
+                    Ask::Java => {
+                        let (found, version) = places.java_game();
+                        Found::Java(found, version)
+                    }
                 };
                 if send.send(answer).is_err() {
                     return;

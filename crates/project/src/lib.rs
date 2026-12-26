@@ -9,6 +9,8 @@ use bedrock::packs::{PackStack, default_packs_dir};
 use bedrock::snapshot::{default_snapshot_dir, snapshot_held};
 pub use bedrock::snapshot::{delete_held_before_exit, finish_removals};
 use java::JavaWorld;
+pub use java::discover::SavedBy;
+pub use java::versions::Version as JavaVersion;
 use world::{Dimension, SyntheticWorld, WorldError};
 
 mod column_tints;
@@ -98,6 +100,8 @@ pub enum Error {
     NoSnapshotFolder,
     /// The text names no world folder.
     NotAWorld(String),
+    /// A Java world older than 1.13, with the version that saved it if that is known.
+    TooOld(Option<String>),
     /// A map image would have more pixels than a map job draws.
     ImageTooLarge {
         /// The pixels of the image asked for.
@@ -126,6 +130,17 @@ impl fmt::Display for Error {
                 write!(
                     f,
                     "'{spec}' is not a world folder (no level.dat with db/ or region/)"
+                )
+            }
+            Error::TooOld(version) => {
+                let by = match version {
+                    Some(name) => format!("by {name}"),
+                    None => "by a version before 1.13".to_string(),
+                };
+                write!(
+                    f,
+                    "This world was last saved {by}. Lumlith reads worlds from 1.13 on. \
+                     Open a copy of it in a newer Minecraft first."
                 )
             }
             Error::ImageTooLarge { pixels, limit } => write!(
@@ -224,6 +239,13 @@ impl Folders {
         let origin = Marks::of(&dir, edition).map(|marks| (dir.clone(), marks));
         if edition == Edition::Java {
             let world = JavaWorld::open(&dir).map_err(world_error)?;
+            let saved = SavedBy {
+                data_version: world.data_version(),
+                name: world.version_name().map(str::to_string),
+            };
+            if saved.too_old() {
+                return Err(Error::TooOld(saved.name));
+            }
             return Ok(OpenWorld {
                 kind: Kind::Java(Box::new(world)),
                 origin,
@@ -427,6 +449,70 @@ mod tests {
         assert!(!matches!(error, Error::NotAWorld(_)), "{error:?}");
     }
 
+    /// `data` as a gzip file of one stored block.
+    fn gzip(data: &[u8]) -> Vec<u8> {
+        let mut crc = !0u32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(crc & 1));
+            }
+        }
+        let length = data.len() as u16;
+        let mut out = vec![0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 0xFF, 1];
+        out.extend(length.to_le_bytes());
+        out.extend((!length).to_le_bytes());
+        out.extend(data);
+        out.extend((!crc).to_le_bytes());
+        out.extend(u32::from(length).to_le_bytes());
+        out
+    }
+
+    /// An NBT tag of `kind` with its name; the value follows.
+    fn tag(kind: u8, name: &str) -> Vec<u8> {
+        let mut out = vec![kind];
+        out.extend((name.len() as u16).to_be_bytes());
+        out.extend(name.as_bytes());
+        out
+    }
+
+    /// A Java world with an empty region folder and these versions in its `level.dat`.
+    fn java_world(dir: &Path, data_version: Option<i32>, name: Option<&str>) {
+        let mut level = [tag(10, ""), tag(10, "Data")].concat();
+        if let Some(version) = data_version {
+            level.extend([tag(3, "DataVersion"), version.to_be_bytes().to_vec()].concat());
+        }
+        if let Some(name) = name {
+            level.extend([tag(10, "Version"), tag(8, "Name")].concat());
+            level.extend((name.len() as u16).to_be_bytes());
+            level.extend(name.as_bytes());
+            level.push(0);
+        }
+        level.extend([0, 0]);
+        std::fs::create_dir_all(dir.join("region")).unwrap();
+        std::fs::write(dir.join("level.dat"), gzip(&level)).unwrap();
+    }
+
+    #[test]
+    fn a_java_world_older_than_1_13_does_not_open() {
+        let tmp = Temp::new("too-old");
+        let open = |folder: &str, version, name| {
+            let dir = tmp.0.join(folder);
+            java_world(&dir, version, name);
+            Folders::default().open_world(dir.to_str().unwrap())
+        };
+        let refused = open("a", Some(1343), Some("1.12.2")).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "This world was last saved by 1.12.2. Lumlith reads worlds from 1.13 on. \
+             Open a copy of it in a newer Minecraft first."
+        );
+        let refused = open("b", None, None).unwrap_err();
+        assert_eq!(refused, Error::TooOld(None));
+        assert!(refused.to_string().contains("by a version before 1.13."));
+        assert!(open("c", Some(1519), Some("1.13")).is_ok());
+    }
+
     #[test]
     fn an_empty_db_is_damage() {
         let tmp = Temp::new("emptydb");
@@ -551,6 +637,7 @@ mod tests {
             changed: day.map(|d| SystemTime::UNIX_EPOCH + Duration::from_secs(d * 86_400)),
             picture: None,
             edition: Edition::Bedrock,
+            saved_by: None,
         };
         let mut worlds = [
             entry("a", "Alpha", None),
@@ -573,6 +660,7 @@ mod tests {
             Error::NoJavaGame,
             Error::NoSnapshotFolder,
             Error::NotAWorld("x".to_string()),
+            Error::TooOld(None),
             Error::ImageTooLarge {
                 pixels: 2,
                 limit: 1,

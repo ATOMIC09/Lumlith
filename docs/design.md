@@ -81,8 +81,11 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Newest world largest | It is the one most likely to be opened |
 | Name, on the picture | Finds the world |
 | Edition and date of the last change, on the picture ("Java · 16 Jun 2025"; without a date the edition alone) | One name can be in both editions; the date is the order of the wall and tells old copies from new ones |
+| For Java, the version that saved the world last, after the edition ("Java 1.14.4 · 16 Jun 2025"; not known, the edition alone) | Java worlds of many versions are kept side by side |
+| "Java 26.4.1 · Newer than your game (1.20.4)" in the accent colour in place of the date | Blocks the installed game does not have show pink: says why before the world is opened |
+| "Java 1.12.2 · Too old, needs 1.13" in place of the date, picture and name dimmed; a click and Enter do nothing, and the pointer brings no accent line | A world older than 1.13 cannot be read and would open as an empty map. Dropped on the window, it says what to do |
 | Accent line on the picture under the pointer or with keyboard focus | Shows what a click or Enter opens |
-| "Java · Open in Minecraft" in the accent colour in place of the date | Only on a world the game has open: it must not be read then |
+| "Java 1.14.4 · Open in Minecraft" in the accent colour in place of the date | Only on a world the game has open: it must not be read then |
 | Drop tile, always the last: "Drop a world folder or scene file here" | Opens a world outside the game's folder, or a scene |
 | Without any world: "No worlds found in Minecraft's folders.", the button "Choose worlds folder", "or drop a world folder or scene file here" | Says where was looked and offers the way on; the folder is remembered, its worlds stand beside the game's own. A folder of Java Edition without Bedrock worlds is remembered as the Java folder |
 | Error text, on the picture or the drop tile it belongs to | Says what to do next |

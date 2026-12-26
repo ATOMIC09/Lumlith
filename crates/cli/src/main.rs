@@ -1004,6 +1004,7 @@ fn error_text(e: project::Error) -> String {
         project::Error::NoJavaGame => "--java-dir",
         project::Error::NoSnapshotFolder => "--snapshot-dir",
         project::Error::NotAWorld(_)
+        | project::Error::TooOld(_)
         | project::Error::ImageTooLarge { .. }
         | project::Error::Changed(_)
         | project::Error::Damaged(_)
@@ -1019,10 +1020,12 @@ fn worlds(opts: &Options) -> Result<String, String> {
     let count = found.len();
     let mut out = String::new();
     for w in found {
+        let version = w.saved_by.and_then(|s| s.name);
         out.push_str(&format!(
-            "{}  {}  {}\n",
+            "{}  {}{}  {}\n",
             w.folder,
             w.edition.name(),
+            version.map(|v| format!(" {v}")).unwrap_or_default(),
             w.name.as_deref().unwrap_or("(no name)")
         ));
     }

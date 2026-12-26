@@ -51,6 +51,12 @@ impl Version {
     }
 }
 
+/// What `jar` says of its version, if that can be read.
+pub fn of_jar(jar: &Path) -> Option<Version> {
+    let archive = Archive::open(jar, |n| n == "version.json").ok()?;
+    Version::of(&archive, jar).ok()
+}
+
 /// The versions under `game/versions`, newest first; jars that cannot be read are left out.
 pub fn installed(game: &Path) -> Vec<Version> {
     let Ok(folders) = fs::read_dir(game.join("versions")) else {
@@ -62,8 +68,7 @@ pub fn installed(game: &Path) -> Vec<Version> {
             let mut name = folder.file_name();
             name.push(".jar");
             let jar = folder.path().join(name);
-            let archive = Archive::open(&jar, |n| n == "version.json").ok()?;
-            Version::of(&archive, &jar).ok()
+            of_jar(&jar)
         })
         .collect();
     found.sort_by(|a, b| {
@@ -112,5 +117,7 @@ mod tests {
         let chosen = newest(game).unwrap();
         assert_eq!((chosen.id.as_str(), chosen.stable), ("1.20.4", true));
         assert_eq!(chosen.jar, versions.join("1.20.4").join("1.20.4.jar"));
+        assert_eq!(of_jar(&chosen.jar), Some(chosen));
+        assert_eq!(of_jar(&versions.join("broken/broken.jar")), None);
     }
 }

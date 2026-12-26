@@ -72,6 +72,8 @@ pub const HOVER_SECONDS: f32 = 0.1;
 pub const FADE_SECONDS: f32 = 0.15;
 /// How far the other tiles stay visible while a world opens.
 pub const FADED: f32 = 0.35;
+/// How far the picture and name of a world too old to be read stay visible.
+pub const TOO_OLD: f32 = 0.4;
 /// Height of the bar on the tile of an opening world.
 pub const PROGRESS_HEIGHT: f32 = 3.0;
 /// Darkness over a tile that holds an error.

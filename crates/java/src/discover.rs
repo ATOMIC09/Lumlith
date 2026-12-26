@@ -9,6 +9,26 @@ use world::WorldError;
 use crate::level::Level;
 use crate::save::dimension_folders;
 
+/// The data version of release 1.13, the oldest whose worlds are read.
+const FIRST_DATA_VERSION: i32 = 1519;
+
+/// The version of the game that saved a world last, as its `level.dat` says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedBy {
+    /// The number of the version of the game's data; 0 when `level.dat` gives none, which only
+    /// old versions do.
+    pub data_version: i32,
+    /// The name of the version, such as `1.14.4`, if `level.dat` gives it.
+    pub name: Option<String>,
+}
+
+impl SavedBy {
+    /// True when the version is older than 1.13.
+    pub fn too_old(&self) -> bool {
+        self.data_version < FIRST_DATA_VERSION
+    }
+}
+
 /// One world found in a saves folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -22,6 +42,8 @@ pub struct Entry {
     pub changed: Option<SystemTime>,
     /// The world's picture, `icon.png`, if there is one.
     pub picture: Option<PathBuf>,
+    /// The version that saved it last, if `level.dat` can be read.
+    pub saved_by: Option<SavedBy>,
 }
 
 /// The game's folders that exist on this machine.
@@ -77,9 +99,15 @@ pub fn list_worlds(saves: &Path) -> Result<Vec<Entry>, WorldError> {
         .filter_map(|path| {
             let folder = path.file_name()?.to_string_lossy().into_owned();
             let level = path.join("level.dat");
+            let read = Level::read(&level).ok();
+            let saved_by = read.as_ref().map(|l| SavedBy {
+                data_version: l.data_version,
+                name: l.version_name.clone(),
+            });
             Some(Entry {
                 folder,
-                name: Level::read(&level).ok().and_then(|l| l.name),
+                name: read.and_then(|l| l.name),
+                saved_by,
                 changed: level.metadata().and_then(|m| m.modified()).ok(),
                 picture: Some(path.join("icon.png")).filter(|p| p.is_file()),
                 path,
@@ -107,5 +135,21 @@ pub fn open_in_game(folder: &Path) -> bool {
     {
         let _ = folder;
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_than_1_13_is_too_old() {
+        let saved = |data_version| SavedBy {
+            data_version,
+            name: None,
+        };
+        // No `DataVersion`, 1.12.2 and 1.13.
+        assert!(saved(0).too_old() && saved(1343).too_old());
+        assert!(!saved(1519).too_old());
     }
 }

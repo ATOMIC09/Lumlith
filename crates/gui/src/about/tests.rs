@@ -39,6 +39,7 @@ fn item(name: &str) -> Item {
             changed: None,
             picture: None,
             edition: Edition::Bedrock,
+            saved_by: None,
         },
         picture_date: None,
         in_game: false,

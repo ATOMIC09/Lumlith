@@ -299,6 +299,8 @@ pub fn key_of(places: &Places, spec: &str) -> PathBuf {
 fn message(error: &Error) -> String {
     match error {
         Error::NotAWorld(_) => NOT_A_WORLD.to_string(),
+        // The text is whole as it is.
+        Error::TooOld(_) => error.to_string(),
         Error::Changed(_) => CHANGED.to_string(),
         Error::Damaged(_) => DAMAGED.to_string(),
         Error::InUse(_) => IN_USE.to_string(),
@@ -475,6 +477,8 @@ mod tests {
         assert_eq!(message(&Error::InUse("x".into())), IN_USE);
         assert_eq!(message(&Error::NotAWorld("x".into())), NOT_A_WORLD);
         assert_eq!(message(&Error::NoJavaGame), NO_JAVA);
+        let old = Error::TooOld(None);
+        assert_eq!(message(&old), old.to_string());
         assert_eq!(
             message(&Error::Other("boom".into())),
             "This world cannot be opened. boom"

@@ -462,7 +462,10 @@ impl App {
                     self.want_pictures(ctx);
                 }
                 Found::List(_) => {}
-                Found::Java(found) => self.java_found = Some(found),
+                Found::Java(found, version) => {
+                    self.java_found = Some(found);
+                    self.wall.set_java_game(version);
+                }
                 Found::InGame(states) => {
                     for (path, open) in states {
                         if let Some(item) = self.items.iter_mut().find(|i| i.world.path == path) {
