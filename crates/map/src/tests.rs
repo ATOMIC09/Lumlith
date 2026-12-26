@@ -102,6 +102,7 @@ impl CellRules for NoContext {
 
     fn context<'a>(
         &self,
+        _: [i32; 3],
         _: &BlockState,
         _: Option<&BlockState>,
         _: &dyn Fn(i32, i32, i32) -> scene::Cell<'a>,
@@ -1559,4 +1560,123 @@ fn a_thinned_column_is_the_one_near_the_middle_of_its_square() {
     // Another level drops them.
     small.set_thin(2);
     assert!(wanted.iter().all(|&r| !small.thin_ready(r)));
+}
+
+/// The position of a cell as a number, for negative places too.
+fn place_code([x, y, z]: [i32; 3]) -> u32 {
+    (x + 512) as u32 | ((y + 512) as u32) << 10 | ((z + 512) as u32) << 20
+}
+
+/// Lone blocks in the chunk (-1, -1), below y 0, each in a column of its own.
+const SPOTS: [[i32; 3]; 4] = [[-1, -1, -1], [-16, -16, -16], [-5, -3, -9], [-3, -12, -12]];
+
+/// The world of [`SPOTS`].
+struct Lone;
+
+impl WorldSource for Lone {
+    fn dimensions(&self) -> Vec<Dimension> {
+        vec![Dimension::Overworld]
+    }
+
+    fn chunks(&self, _: Dimension) -> Result<Vec<ChunkPos>, WorldError> {
+        Ok(vec![ChunkPos { x: -1, z: -1 }])
+    }
+
+    fn read_chunk(&self, _: Dimension, pos: ChunkPos) -> Result<Option<Chunk>, WorldError> {
+        if pos != (ChunkPos { x: -1, z: -1 }) {
+            return Ok(None);
+        }
+        let mut indices = vec![0u16; 4096];
+        for [x, y, z] in SPOTS {
+            indices[(((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize] = 1;
+        }
+        let palette = ["minecraft:air", "minecraft:stone"]
+            .map(|n| BlockState::new(n, vec![]))
+            .to_vec();
+        Ok(Some(Chunk {
+            pos,
+            dimension: Dimension::Overworld,
+            sections: vec![Section {
+                y: -1,
+                layers: vec![SectionLayer { palette, indices }],
+            }],
+            biomes: Biomes {
+                palette: vec!["minecraft:plains".into()],
+                columns: vec![0; 256],
+            },
+        }))
+    }
+
+    fn bounds(&self, _: Dimension) -> Result<Option<Bounds>, WorldError> {
+        Ok(None)
+    }
+}
+
+/// Writes the position of the cell into its context.
+struct Placed;
+
+impl CellRules for Placed {
+    fn needs_context(&self, _: &BlockState) -> bool {
+        true
+    }
+
+    fn context<'a>(
+        &self,
+        pos: [i32; 3],
+        _: &BlockState,
+        _: Option<&BlockState>,
+        _: &dyn Fn(i32, i32, i32) -> scene::Cell<'a>,
+    ) -> Context {
+        Context {
+            layer0: place_code(pos),
+            layer1: 0,
+        }
+    }
+}
+
+/// The test models under [`Placed`].
+struct PlacedModels(TestModels);
+
+impl CellModels for PlacedModels {
+    fn rules(&self) -> &dyn CellRules {
+        &Placed
+    }
+
+    fn model(&mut self, l0: &BlockState, l1: Option<&BlockState>, ctx: Context) -> CellModel {
+        self.0.model(l0, l1, ctx)
+    }
+}
+
+impl MapModels for PlacedModels {
+    fn registry(&self) -> &Registry {
+        self.0.registry()
+    }
+
+    fn icons(&mut self, models: &[ModelId]) -> Vec<trace::Icon> {
+        self.0.icons(models)
+    }
+}
+
+#[test]
+fn the_rules_are_told_the_position_of_the_cell() {
+    let mut models = PlacedModels(TestModels::new());
+    let mut table = ClassTable::new();
+    let r = scan_region(
+        &Lone,
+        Dimension::Overworld,
+        crate::ScanStart::Top,
+        -1,
+        -1,
+        &mut models,
+        &mut table,
+    )
+    .unwrap();
+    for [x, y, z] in SPOTS {
+        let side = REGION_BLOCKS as i32;
+        let layers = r.column((x + side) as usize, (z + side) as usize);
+        assert_eq!(layers.len(), 1, "({x}, {y}, {z})");
+        assert_eq!(layers[0].y, y);
+        let ctx = r.palette[layers[0].palette as usize].ctx;
+        assert_eq!(ctx.layer0, place_code([x, y, z]), "({x}, {y}, {z})");
+    }
 }

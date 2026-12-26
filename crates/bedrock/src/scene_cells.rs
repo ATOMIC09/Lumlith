@@ -20,6 +20,7 @@ impl CellRules for BedrockRules {
 
     fn context<'a>(
         &self,
+        _: [i32; 3],
         layer0: &BlockState,
         layer1: Option<&BlockState>,
         lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,

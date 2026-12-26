@@ -5,8 +5,8 @@ use blocks::{Context, Face, Family, Material, Model, ModelFace, Opacity, Registr
 use map::{BiomeGrid, BiomeSource, NO_BIOME, open, seal};
 use scene::{Cell, CellModel, CellModels, CellRules, RenderBox, Scene};
 use world::{
-    BlockState, Bounds, Chunk, ChunkPos, Dimension, RegionPos, SyntheticWorld, WorldError,
-    WorldSource,
+    BlockState, Bounds, Chunk, ChunkPos, Dimension, RegionPos, Section, SectionLayer,
+    SyntheticWorld, WorldError, WorldSource,
 };
 
 use crate::*;
@@ -24,6 +24,7 @@ impl CellRules for Rules {
 
     fn context<'a>(
         &self,
+        _: [i32; 3],
         _: &BlockState,
         _: Option<&BlockState>,
         lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
@@ -395,4 +396,105 @@ fn a_region_of_one_side_keeps_part_of_the_whole_and_has_no_file() {
         }
         assert!(seen > 0);
     }
+}
+
+/// The position of a cell as a number, for negative places too.
+fn place_code([x, y, z]: [i32; 3]) -> u32 {
+    (x + 512) as u32 | ((y + 512) as u32) << 10 | ((z + 512) as u32) << 20
+}
+
+/// Lone blocks in the chunk (-1, -1), below y 0, each in a column of its own.
+const SPOTS: [[i32; 3]; 4] = [[-1, -1, -1], [-16, -16, -16], [-5, -3, -9], [-3, -12, -12]];
+
+/// The world of [`SPOTS`].
+struct Lone;
+
+impl WorldSource for Lone {
+    fn dimensions(&self) -> Vec<Dimension> {
+        vec![Dimension::Overworld]
+    }
+
+    fn chunks(&self, _: Dimension) -> Result<Vec<ChunkPos>, WorldError> {
+        Ok(vec![ChunkPos { x: -1, z: -1 }])
+    }
+
+    fn read_chunk(&self, _: Dimension, pos: ChunkPos) -> Result<Option<Chunk>, WorldError> {
+        if pos != (ChunkPos { x: -1, z: -1 }) {
+            return Ok(None);
+        }
+        let mut indices = vec![0u16; 4096];
+        for [x, y, z] in SPOTS {
+            indices[(((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize] = 1;
+        }
+        let palette = ["minecraft:air", "minecraft:stone"]
+            .map(|n| BlockState::new(n, vec![]))
+            .to_vec();
+        Ok(Some(Chunk {
+            pos,
+            dimension: Dimension::Overworld,
+            sections: vec![Section {
+                y: -1,
+                layers: vec![SectionLayer { palette, indices }],
+            }],
+            biomes: world::Biomes {
+                palette: vec!["minecraft:plains".into()],
+                columns: vec![0; 256],
+            },
+        }))
+    }
+
+    fn bounds(&self, _: Dimension) -> Result<Option<Bounds>, WorldError> {
+        Ok(None)
+    }
+}
+
+/// Writes the position of the cell into its context.
+struct Placed;
+
+impl CellRules for Placed {
+    fn needs_context(&self, _: &BlockState) -> bool {
+        true
+    }
+
+    fn context<'a>(
+        &self,
+        pos: [i32; 3],
+        _: &BlockState,
+        _: Option<&BlockState>,
+        _: &dyn Fn(i32, i32, i32) -> Cell<'a>,
+    ) -> Context {
+        Context {
+            layer0: place_code(pos),
+            layer1: 0,
+        }
+    }
+}
+
+#[test]
+fn the_rules_are_told_the_position_of_the_cell() {
+    let mut cells = Cells::new();
+    let mut look = |l0: &BlockState, l1: Option<&BlockState>, ctx| {
+        let model = cells.model(l0, l1, ctx).id;
+        Seen {
+            model,
+            occluding: is_occluding(cells.registry.get(model)),
+        }
+    };
+    let params = ScanParams {
+        dim: Dimension::Overworld,
+        region: RegionPos { x: -1, z: -1 },
+        cut: Some(CUT),
+        margin: MARGIN,
+    };
+    let (region, _) = scan_region(&Lone, &Placed, &mut look, None, params).unwrap();
+    let mut got: Vec<u32> = region
+        .palette()
+        .iter()
+        .filter(|e| e.layer0.name == "minecraft:stone")
+        .map(|e| e.ctx.layer0)
+        .collect();
+    got.sort_unstable();
+    let mut want = SPOTS.map(place_code).to_vec();
+    want.sort_unstable();
+    assert_eq!(got, want);
 }

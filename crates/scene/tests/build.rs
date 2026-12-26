@@ -137,6 +137,7 @@ impl CellRules for Rules {
 
     fn context<'a>(
         &self,
+        _: [i32; 3],
         layer0: &BlockState,
         _layer1: Option<&BlockState>,
         lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
@@ -464,5 +465,108 @@ fn a_cancel_at_any_question_gives_none() {
         assert!(built.is_none(), "cancel after {after} of {questions}");
         let reports = watch.reports.into_inner().unwrap();
         assert!(reports.iter().all(|&(done, total)| done <= total));
+    }
+}
+
+/// The position of a cell as a number, for negative places too.
+fn place_code([x, y, z]: [i32; 3]) -> u32 {
+    (x + 512) as u32 | ((y + 512) as u32) << 10 | ((z + 512) as u32) << 20
+}
+
+/// Lone blocks in the chunk (-1, -1), below y 0, each in a column of its own.
+const SPOTS: [[i32; 3]; 4] = [[-1, -1, -1], [-16, -16, -16], [-5, -3, -9], [-3, -12, -12]];
+
+/// The world of [`SPOTS`].
+struct Lone;
+
+impl WorldSource for Lone {
+    fn dimensions(&self) -> Vec<Dimension> {
+        vec![Dimension::Overworld]
+    }
+
+    fn chunks(&self, _: Dimension) -> Result<Vec<ChunkPos>, WorldError> {
+        Ok(vec![ChunkPos { x: -1, z: -1 }])
+    }
+
+    fn read_chunk(&self, _: Dimension, pos: ChunkPos) -> Result<Option<Chunk>, WorldError> {
+        if pos != (ChunkPos { x: -1, z: -1 }) {
+            return Ok(None);
+        }
+        let mut indices = vec![0u16; 4096];
+        for [x, y, z] in SPOTS {
+            indices[(((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize] = 1;
+        }
+        let palette = ["minecraft:air", "minecraft:stone"]
+            .map(|n| BlockState::new(n, vec![]))
+            .to_vec();
+        Ok(Some(Chunk {
+            pos,
+            dimension: Dimension::Overworld,
+            sections: vec![Section {
+                y: -1,
+                layers: vec![SectionLayer { palette, indices }],
+            }],
+            biomes: Biomes {
+                palette: vec!["minecraft:plains".into()],
+                columns: vec![0; 256],
+            },
+        }))
+    }
+
+    fn bounds(&self, _: Dimension) -> Result<Option<Bounds>, WorldError> {
+        Ok(None)
+    }
+}
+
+/// Writes the position of the cell into its context.
+struct Placed;
+
+impl CellRules for Placed {
+    fn needs_context(&self, _: &BlockState) -> bool {
+        true
+    }
+
+    fn context<'a>(
+        &self,
+        pos: [i32; 3],
+        _: &BlockState,
+        _: Option<&BlockState>,
+        _: &dyn Fn(i32, i32, i32) -> Cell<'a>,
+    ) -> Context {
+        Context {
+            layer0: place_code(pos),
+            layer1: 0,
+        }
+    }
+}
+
+/// Remembers the context of every model it hands out.
+#[derive(Default)]
+struct PlacedModels(Vec<Context>);
+
+impl CellModels for PlacedModels {
+    fn rules(&self) -> &dyn CellRules {
+        &Placed
+    }
+
+    fn model(&mut self, _: &BlockState, _: Option<&BlockState>, ctx: Context) -> CellModel {
+        let id = ModelId(self.0.len() as u32);
+        self.0.push(ctx);
+        CellModel {
+            id,
+            fallback: false,
+        }
+    }
+}
+
+#[test]
+fn the_rules_are_told_the_position_of_the_cell() {
+    let bbox = RenderBox::new(Dimension::Overworld, [-16, -16, -16], [0, 0, 0]).unwrap();
+    let mut models = PlacedModels::default();
+    let (scene, _) = build(&Lone, bbox, &mut models).unwrap();
+    for [x, y, z] in SPOTS {
+        let model = scene.model_id(scene.cell(x, y, z)).expect("a model");
+        let ctx = models.0[model.0 as usize];
+        assert_eq!(ctx.layer0, place_code([x, y, z]), "({x}, {y}, {z})");
     }
 }

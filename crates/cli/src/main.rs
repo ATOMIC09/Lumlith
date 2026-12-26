@@ -2824,7 +2824,7 @@ fn probe_text(
     let rules = cells.rules();
     let mut ctx = Context::NONE;
     if rules.needs_context(l0) || l1.is_some_and(|s| rules.needs_context(s)) {
-        ctx = rules.context(l0, l1, &lookup);
+        ctx = rules.context(p, l0, l1, &lookup);
         if l1.is_none() {
             ctx.layer1 = 0;
         }

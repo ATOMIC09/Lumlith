@@ -65,13 +65,15 @@ pub trait CellRules: Sync {
     /// True when the model of a cell with this layer state depends on its neighbours.
     fn needs_context(&self, state: &BlockState) -> bool;
 
-    /// The context of a cell. `layer1` is `None` when layer 1 is air; when layer 0 of the world
+    /// The context of a cell. `pos` is the block position of the cell in the world; an edition
+    /// may turn a block by its place. `layer1` is `None` when layer 1 is air; when layer 0 of the world
     /// cell is air and layer 1 is not, the cell is passed with layer 1 as `layer0`.
     ///
     /// `lookup(dx, dy, dz)` gives the cell at that offset (x east, y up, z south) with its two
     /// layers as the world stores them, `None` for air. Offsets reach one block at most.
     fn context<'a>(
         &self,
+        pos: [i32; 3],
         layer0: &BlockState,
         layer1: Option<&BlockState>,
         lookup: &dyn Fn(i32, i32, i32) -> Cell<'a>,
@@ -247,7 +249,8 @@ impl Cells<'_> {
             [store.state(a0), store.state(a1)]
         };
         let layer0 = &store.states()[l0 as usize];
-        self.rules.context(layer0, store.state(l1), &lookup)
+        self.rules
+            .context([x, y, z], layer0, store.state(l1), &lookup)
     }
 
     /// The bricks of a column, their cells numbered by the column's own list of keys, so that

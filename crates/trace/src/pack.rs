@@ -1027,6 +1027,7 @@ mod tests {
         }
         fn context<'a>(
             &self,
+            _: [i32; 3],
             _: &BlockState,
             _: Option<&BlockState>,
             _: &dyn Fn(i32, i32, i32) -> Cell<'a>,

@@ -447,9 +447,12 @@ impl<'a> View<'a> {
                 let [b0, b1] = self.store.ids(x + dx, y + dy, z + dz);
                 [self.state(b0), self.state(b1)]
             };
-            let ctx = self
-                .rules
-                .context(&self.states[l0 as usize], self.state(l1), &lookup);
+            let ctx = self.rules.context(
+                [x, y, z],
+                &self.states[l0 as usize],
+                self.state(l1),
+                &lookup,
+            );
             c0 = ctx.layer0;
             c1 = if l1 == 0 { 0 } else { ctx.layer1 };
         }
