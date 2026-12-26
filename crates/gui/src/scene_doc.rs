@@ -198,7 +198,7 @@ mod tests {
             ("clouds", under(|s| s.no_clouds = true)),
             ("brightness", under(|s| s.exposure = 0.5)),
             ("field of view", under(|s| s.fov = Some(70.0))),
-            ("fog", under(|s| s.fog = Some(500.0))),
+            ("fog", under(|s| s.fog = 500.0)),
             ("resolution", under(|s| s.size = Some([1280, 720]))),
             ("samples", under(|s| s.samples = Some(64))),
             ("box moved", moved),

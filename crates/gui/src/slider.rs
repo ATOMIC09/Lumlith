@@ -73,6 +73,8 @@ const FOG_FARTHEST: f32 = 2048.0;
 const FOG_NEAREST: f32 = 64.0;
 /// The last place of the fog slider: five halvings of ten places each after place 1.
 const FOG_PLACES: f32 = 51.0;
+/// The distance of the Nether's fog in the game.
+const NETHER_FOG: f32 = 96.0;
 
 /// The distance of the full fog in blocks at `place` of [`FOG`]; 0 for no fog. Even steps are
 /// even factors.
@@ -82,10 +84,9 @@ pub fn fog_blocks(place: f32) -> f32 {
     }
     let share = (place.min(FOG_PLACES) - 1.0) / (FOG_PLACES - 1.0);
     let blocks = (FOG_FARTHEST * (FOG_NEAREST / FOG_FARTHEST).powf(share)).round();
-    // The Nether's usual fog lies between two even steps; the place beside it stands for it.
-    let nether = project::usual_fog(world::Dimension::Nether);
-    if (blocks - nether).abs() <= 1.0 {
-        nether
+    // The Nether's distance lies between two even steps; the place beside it stands for it.
+    if (blocks - NETHER_FOG).abs() <= 1.0 {
+        NETHER_FOG
     } else {
         blocks
     }
@@ -300,7 +301,8 @@ mod tests {
             let place = f32::from(place);
             assert_eq!(fog_place(fog_blocks(place)), place);
         }
-        // The Nether's usual fog is one of the places.
+        // The Nether's distance in the game is one of the places, exactly.
+        assert_eq!(fog_blocks(fog_place(96.0)), 96.0);
         assert_eq!(fog_text(fog_place(96.0)), "96 blocks");
         assert_eq!(fog_place(5000.0), 1.0);
         assert_eq!(fog_place(10.0), 51.0);

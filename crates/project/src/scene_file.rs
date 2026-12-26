@@ -278,14 +278,6 @@ fn whole<S: Serializer>(n: &Option<f64>, to: S) -> Result<S::Ok, S::Error> {
     }
 }
 
-/// The fog a new scene of `dimension` starts with, as the distance in blocks; 0: no fog.
-pub fn usual_fog(dimension: Dimension) -> f32 {
-    match dimension {
-        Dimension::Nether => 96.0,
-        Dimension::Overworld | Dimension::End => 0.0,
-    }
-}
-
 /// Writes the fog as [`whole`] does, with the shortest digits of an `f32`.
 fn whole_fog<S: Serializer>(n: &f32, to: S) -> Result<S::Ok, S::Error> {
     if is_whole(f64::from(*n)) {
@@ -476,7 +468,7 @@ impl SceneFile {
                 exposure: 0.0,
                 tone: USUAL_TONE,
                 aimed_rays: USUAL_AIMED_RAYS,
-                fog: usual_fog(dimension),
+                fog: 0.0,
                 clouds: true,
                 clouds_above: false,
             },
@@ -994,18 +986,14 @@ mod tests {
     }
 
     #[test]
-    fn a_new_scene_has_the_fog_of_its_dimension() {
+    fn a_new_scene_has_no_fog() {
         let bounds = SceneBox {
             min: [0, 0, 0],
             max: [16, 16, 16],
         };
-        for (dimension, fog) in [
-            (Dimension::Overworld, 0.0),
-            (Dimension::Nether, 96.0),
-            (Dimension::End, 0.0),
-        ] {
+        for dimension in [Dimension::Overworld, Dimension::Nether, Dimension::End] {
             let scene = SceneFile::for_box("w".to_string(), dimension, bounds);
-            assert_eq!(scene.render.fog, fog, "{dimension:?}");
+            assert_eq!(scene.render.fog, 0.0, "{dimension:?}");
         }
     }
 

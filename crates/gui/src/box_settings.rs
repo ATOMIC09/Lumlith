@@ -1,6 +1,6 @@
 //! What belongs to a render box besides its area.
 
-use project::{Axis, Lens, SceneBox, SceneCamera, SceneFile, Sun, usual_fog};
+use project::{Axis, Lens, SceneBox, SceneCamera, SceneFile, Sun};
 use world::Dimension;
 
 /// The settings of the box of one dimension.
@@ -18,9 +18,8 @@ pub struct BoxSettings {
     pub exposure: f32,
     /// The vertical field of view in degrees, once the user has set it.
     pub fov: Option<f64>,
-    /// The distance of the full fog in blocks, 0 for no fog; `None` while it is the usual one
-    /// of the dimension, so that a box in another dimension takes that one's.
-    pub fog: Option<f32>,
+    /// The distance of the full fog in blocks, 0 for no fog.
+    pub fog: f32,
     /// The user has turned "Clouds" off, at every height, or in the End "Purple glow".
     pub no_clouds: bool,
 }
@@ -28,11 +27,6 @@ pub struct BoxSettings {
 /// Whether the time of day changes anything in `dim`: only the overworld has a sun.
 pub fn has_time(dim: Dimension) -> bool {
     dim == Dimension::Overworld
-}
-
-/// `blocks` of fog as [`BoxSettings::fog`] holds it in `dim`.
-fn own_fog(blocks: f32, dim: Dimension) -> Option<f32> {
-    Some(blocks).filter(|&blocks| blocks != usual_fog(dim))
 }
 
 impl BoxSettings {
@@ -57,28 +51,25 @@ impl BoxSettings {
             samples: Some(scene.render.samples),
             exposure: scene.render.exposure,
             fov,
-            fog: own_fog(scene.render.fog, scene.dimension),
+            fog: scene.render.fog,
             // What the file draws: an older one may hold `clouds` and show none from above.
             no_clouds: !scene.clouds_shown(),
         }
     }
 
     /// What a new box in `to` takes from the scene before it, in `from`: all but where the
-    /// camera was.
+    /// camera was and the fog.
     pub fn for_new_box(self, from: Dimension, to: Dimension) -> BoxSettings {
         // In the End the switch for the clouds is another one, the purple glow, so it does not
         // go there or back: it starts on.
         let other_switch = (from == Dimension::End) != (to == Dimension::End);
         BoxSettings {
             camera: None,
+            // Off, so that the new box is seen: it is looked at from outside.
+            fog: 0.0,
             no_clouds: self.no_clouds && !other_switch,
             ..self
         }
-    }
-
-    /// Sets the distance of the full fog for a box in `dim`.
-    pub fn set_fog(&mut self, blocks: f32, dim: Dimension) {
-        self.fog = own_fog(blocks, dim);
     }
 
     /// Sets the field of view; `camera`, the one on screen, keeps its eye and direction.
@@ -115,7 +106,7 @@ impl BoxSettings {
             scene.render.samples = samples;
         }
         scene.render.exposure = self.exposure;
-        scene.render.fog = self.fog.unwrap_or(usual_fog(dimension));
+        scene.render.fog = self.fog;
         scene.render.clouds = !self.no_clouds;
         // Asked for above them too, so that the height changes nothing.
         scene.render.clouds_above = !self.no_clouds && dimension == Dimension::Overworld;
@@ -168,7 +159,9 @@ mod tests {
         let dim = Dimension::Overworld;
         let next = BoxSettings::of_scene(&old).for_new_box(dim, dim);
         let new = next.scene("w", Dimension::Overworld, bounds);
-        assert_eq!((new.image, new.render), (old.image, old.render));
+        let mut kept = old.render;
+        kept.fog = 0.0;
+        assert_eq!((new.image, new.render), (old.image, kept));
         assert_eq!(new.camera.lens, old.camera.lens);
         assert_ne!(new.camera.eye, old.camera.eye, "the new box is in sight");
     }
@@ -196,7 +189,7 @@ mod tests {
         let mut settings = BoxSettings::default();
         let scene = |s: &BoxSettings| s.scene("w", Dimension::Overworld, bounds);
         assert_eq!(scene(&settings).render.fog, 0.0);
-        settings.fog = Some(500.0);
+        settings.fog = 500.0;
         let saved = scene(&settings).to_text().unwrap();
         assert_eq!(SceneFile::from_text(&saved).unwrap().render.fog, 500.0);
     }
@@ -223,36 +216,45 @@ mod tests {
     }
 
     #[test]
-    fn untouched_fog_is_that_of_the_dimension() {
+    fn a_new_box_starts_without_fog() {
         use Dimension::{End, Nether, Overworld};
         let bounds = SceneBox {
             min: [0, 0, 0],
             max: [16, 16, 16],
         };
         let fog = |s: BoxSettings, dim| s.scene("w", dim, bounds).render.fog;
-        let new = BoxSettings::default();
-        assert_eq!(fog(new, Nether), 96.0);
-        assert_eq!((fog(new, Overworld), fog(new, End)), (0.0, 0.0));
-        assert_eq!(fog(new.for_new_box(Overworld, Nether), Nether), 96.0);
-        assert_eq!(fog(new.for_new_box(Nether, End), End), 0.0);
-        // A fog of the user's own goes along.
-        let mut own = new;
-        own.set_fog(500.0, Overworld);
-        assert_eq!(fog(own.for_new_box(Overworld, Nether), Nether), 500.0);
-        // So does "Off" where that is not the usual one.
-        let mut off = new;
-        off.set_fog(0.0, Nether);
-        assert_eq!(fog(off, Nether), 0.0);
-        assert_eq!(fog(off.for_new_box(Nether, Overworld), Overworld), 0.0);
-        // Set back to the usual one, it is as untouched.
-        off.set_fog(96.0, Nether);
-        assert_eq!(fog(off.for_new_box(Nether, Overworld), Overworld), 0.0);
-        // The same for a scene from a file.
-        for (dim, other, there) in [(Nether, Overworld, 0.0), (Overworld, Nether, 96.0)] {
-            let usual = SceneFile::for_box("w".to_string(), dim, bounds);
-            let taken = BoxSettings::of_scene(&usual).for_new_box(dim, other);
-            assert_eq!(fog(taken, other), there);
+        let set = BoxSettings {
+            fog: 500.0,
+            ..BoxSettings::default()
+        };
+        for from in [Overworld, Nether, End] {
+            for to in [Overworld, Nether, End] {
+                for before in [BoxSettings::default(), set] {
+                    assert_eq!(fog(before.for_new_box(from, to), to), 0.0);
+                }
+            }
         }
+    }
+
+    #[test]
+    fn a_fog_of_96_stays_from_a_file_and_in_a_resized_box() {
+        let dim = Dimension::Nether;
+        let bounds = SceneBox {
+            min: [0, 0, 0],
+            max: [16, 16, 16],
+        };
+        let mut saved = SceneFile::for_box("w".to_string(), dim, bounds);
+        saved.render.fog = 96.0;
+        let read = SceneFile::from_text(&saved.to_text().unwrap()).unwrap();
+        let mut settings = BoxSettings::of_scene(&read);
+        assert_eq!(settings.scene("w", dim, bounds).render.fog, 96.0);
+        // The handles move the box and give up the camera only.
+        settings.camera = None;
+        let larger = SceneBox {
+            min: [-16, 0, 0],
+            max: [32, 16, 16],
+        };
+        assert_eq!(settings.scene("w", dim, larger).render.fog, 96.0);
     }
 
     #[test]

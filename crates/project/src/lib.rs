@@ -68,7 +68,7 @@ pub use queue::{Handover, QueueHost, RenderId, RenderOrder, RenderQueue, RenderR
 pub use render::{Device, GpuStats, Mode, Outputs, Pace, PngDepth, RenderJob, RenderResult};
 pub use scene_file::{
     Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneImage, SceneMode, SceneRender, Sun,
-    light_in, place_of, usual_fog,
+    light_in, place_of,
 };
 pub use scene_path::{file_stem, numbered_name, scenes_dir};
 pub use settings::{

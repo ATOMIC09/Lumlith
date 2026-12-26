@@ -390,7 +390,7 @@ impl PreviewScreen {
         let place = fog_place(scene.render.fog);
         let new = FOG.ui(ui, row, place, drawn);
         if new != place {
-            settings.set_fog(fog_blocks(new), of.0);
+            settings.fog = fog_blocks(new);
             self.dragged_at = now;
         }
         let bottom = self.fields.ui(
