@@ -15,7 +15,7 @@ use crate::entities::Thing;
 use crate::level::Level;
 use crate::nbt::{Tag, read_root};
 use crate::reach;
-use crate::region::{self, Table};
+use crate::region::{self, Files, Table};
 
 /// From this data version on (1.18) the overworld reaches from -64 to 320.
 const TALL_FROM: i32 = 2844;
@@ -30,6 +30,8 @@ const CHUNKS_KEPT: usize = 64;
 /// data waits for its own turn.
 const EDGES_KEPT: usize = 65536;
 const DATA_KEPT: usize = 2048;
+/// Region and entity files kept open: more than are read at once on any computer.
+const FILES_OPEN: usize = 64;
 
 /// The folder of each dimension, in the order of `DIMENSIONS`: the layout of 26.1 on when its
 /// overworld is there, else the old one.
@@ -73,6 +75,7 @@ type Loaded = (region::Entry, Option<Bare>, Option<ChunkBiomes>);
 pub struct JavaWorld {
     folders: [PathBuf; 3],
     level: Level,
+    files: Files,
     /// The chunks the region tables listed at opening, sorted.
     chunks: [Vec<ChunkPos>; 3],
     /// The folder of the map files.
@@ -152,6 +155,7 @@ impl JavaWorld {
         Ok(JavaWorld {
             folders,
             level,
+            files: Files::new(FILES_OPEN),
             chunks,
             maps,
             stamp,
@@ -194,7 +198,9 @@ impl JavaWorld {
 
     fn nbt(&self, dim: Dimension, kind: &str, pos: ChunkPos) -> Result<Option<Tag>, WorldError> {
         let path = self.file(dim, kind, pos);
-        let read = region::read_with(&path, pos, |bytes| Ok(read_root(&bytes)?.1))?;
+        let read = self
+            .files
+            .read_with(&path, pos, |bytes| Ok(read_root(&bytes)?.1))?;
         Ok(read.map(|(_, tag)| tag))
     }
 
@@ -238,7 +244,7 @@ impl JavaWorld {
         let parse = |bytes: &[u8]| Ok(convert(&read_root(bytes)?.1, dim, pos));
         let read = match self.data.take(key, now) {
             Some(bytes) => Some((now, parse(&bytes)?)),
-            None => region::read_with(path, pos, |bytes| parse(&bytes))?,
+            None => self.files.read_with(path, pos, |bytes| parse(&bytes))?,
         };
         Ok(read.map(|(entry, converted)| {
             let (bare, biomes) = converted
@@ -269,7 +275,7 @@ impl JavaWorld {
         }
         let path = self.file(dim, REGION, pos);
         // A chunk that cannot be read now is passed over and tried again next time.
-        let (entry, bytes) = region::read_with(&path, pos, Ok).ok()??;
+        let (entry, bytes) = self.files.read_with(&path, pos, Ok).ok()??;
         let found = if reach::mentions(&bytes) {
             let converted = convert(&read_root(&bytes).ok()?.1, dim, pos);
             converted.map_or_else(Vec::new, |c| across(&c.spill, pos))
@@ -315,7 +321,9 @@ impl JavaWorld {
         }
         spill.retain(|t| reach::takes(&chunk.sections, pos, t));
         reaching.append(&mut spill);
-        let near = self.around.near(slot(dim), dim, chunk.pos, entities);
+        let near = self
+            .around
+            .near(&self.files, slot(dim), dim, chunk.pos, entities);
         let things = near.iter().flat_map(|part| part.iter()).chain(&reaching);
         attach::shown(&mut chunk.sections, chunk.pos, self.heights(dim), things);
         chunk
@@ -329,7 +337,7 @@ impl JavaWorld {
     ) -> Result<Option<ChunkBiomes>, WorldError> {
         let key = (dim, pos);
         let path = self.file(dim, REGION, pos);
-        let Some(now) = region::entry(&path, pos)? else {
+        let Some(now) = self.files.entry(&path, pos)? else {
             return Ok(None);
         };
         if let Some(biomes) = self.biomes.get(key, now) {
@@ -358,7 +366,7 @@ impl WorldSource for JavaWorld {
     fn read_chunk(&self, dim: Dimension, pos: ChunkPos) -> Result<Option<Chunk>, WorldError> {
         let key = (dim, pos);
         let path = self.file(dim, REGION, pos);
-        let Some(now) = region::entry(&path, pos)? else {
+        let Some(now) = self.files.entry(&path, pos)? else {
             return Ok(None);
         };
         let bare = match self.waiting.take(key, now) {

@@ -8,7 +8,7 @@ use world::{ChunkPos, Dimension};
 use crate::cache::{Cache, Key};
 use crate::entities::{Thing, things};
 use crate::nbt::{Tag, read_root};
-use crate::region;
+use crate::region::{self, Files};
 
 /// From this data version on (1.17) entities lie in files of their own.
 const ENTITY_FILES_FROM: i32 = 2681;
@@ -60,7 +60,7 @@ impl Around {
     }
 
     /// The things of a chunk from its entity file, else from its data in an old world.
-    fn of(&self, slot: usize, key: Key) -> Option<Arc<Vec<Thing>>> {
+    fn of(&self, files: &Files, slot: usize, key: Key) -> Option<Arc<Vec<Thing>>> {
         let pos = key.1;
         let filed = self.filed[slot].binary_search(&pos).is_ok();
         if !filed && (!self.in_chunks || self.chunks[slot].binary_search(&pos).is_err()) {
@@ -73,7 +73,9 @@ impl Around {
         let folder = if filed { entity_folder } else { region_folder };
         let path = region::file_of(folder, pos.region());
         // A chunk that cannot be read now is passed over and tried again next time.
-        let read = region::read_with(&path, pos, |bytes| Ok(read_root(&bytes)?.1)).ok()?;
+        let read = files
+            .read_with(&path, pos, |bytes| Ok(read_root(&bytes)?.1))
+            .ok()?;
         let found = Arc::new(match &read {
             Some((_, root)) if filed => in_data(root),
             // Chunks the game does not show have no entities to show.
@@ -88,6 +90,7 @@ impl Around {
     /// when no entity file lists it.
     pub(crate) fn near(
         &self,
+        files: &Files,
         slot: usize,
         dim: Dimension,
         pos: ChunkPos,
@@ -104,7 +107,7 @@ impl Around {
                 let part = if (dx, dz) == (0, 0) && own.is_some() {
                     own.take().map(Arc::new)
                 } else {
-                    self.of(slot, (dim, beside))
+                    self.of(files, slot, (dim, beside))
                 };
                 found.extend(part.filter(|p| !p.is_empty()));
             }

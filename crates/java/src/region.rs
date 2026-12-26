@@ -1,9 +1,14 @@
 //! Region files: 32 x 32 chunks, two tables of 4096 bytes and the packed chunks. Files are
-//! opened for reading only and closed again at once.
+//! opened for reading only.
+//!
+//! Opening, sizing and closing a file costs far more than reading from it, on Windows most of
+//! all, so a world keeps the files it read last open in a [`Files`]. The public functions keep
+//! nothing and close again at once.
 
 use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use flate2::read::{GzDecoder, ZlibDecoder};
@@ -104,45 +109,137 @@ fn slot(pos: ChunkPos) -> u64 {
     (pos.z.rem_euclid(32) * 32 + pos.x.rem_euclid(32)) as u64
 }
 
+/// Open region files, the one used longest ago first. A file is taken out for each read, so no
+/// two threads share a handle, and at most `most` are kept. They close when this is dropped.
+///
+/// The game writes into a region file in place, so a kept file shows what was written since.
+pub(crate) struct Files {
+    idle: Mutex<Vec<(PathBuf, File)>>,
+    most: usize,
+}
+
+impl Files {
+    pub(crate) fn new(most: usize) -> Files {
+        Files {
+            idle: Mutex::new(Vec::new()),
+            most,
+        }
+    }
+
+    /// Runs `read` on the file at `path`; `None` when the file is shorter than its tables.
+    fn with<T>(
+        &self,
+        path: &Path,
+        read: impl FnOnce(&mut File) -> Result<T, WorldError>,
+    ) -> Result<Option<T>, WorldError> {
+        // Nothing panics while the list is held.
+        let idle = || self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = {
+            let mut idle = idle();
+            // As text, which is quicker to compare than part by part.
+            let at = idle
+                .iter()
+                .rposition(|(p, _)| p.as_os_str() == path.as_os_str());
+            at.map(|at| idle.remove(at))
+        };
+        let (path, mut file) = match kept {
+            Some(kept) => kept,
+            None => {
+                let file = File::open(path)?;
+                // Asked once: a file does not get shorter than its tables again.
+                if file.metadata()?.len() < TABLES as u64 {
+                    return Ok(None);
+                }
+                (path.to_path_buf(), file)
+            }
+        };
+        let value = read(&mut file)?;
+        let mut idle = idle();
+        idle.push((path, file));
+        if idle.len() > self.most {
+            idle.remove(0);
+        }
+        Ok(Some(value))
+    }
+
+    /// [`entry`] through the kept files.
+    pub(crate) fn entry(&self, path: &Path, pos: ChunkPos) -> Result<Option<Entry>, WorldError> {
+        let read = self.with(path, |file| {
+            let mut number = |at: u64| -> std::io::Result<u32> {
+                let mut b = [0u8; 4];
+                file.seek(SeekFrom::Start(at))?;
+                file.read_exact(&mut b)?;
+                Ok(u32::from_be_bytes(b))
+            };
+            let location = number(slot(pos) * 4)?;
+            if location == 0 {
+                return Ok(None);
+            }
+            let timestamp = number(4096 + slot(pos) * 4)?;
+            Ok(Some(Entry {
+                location,
+                timestamp,
+            }))
+        });
+        match read {
+            Err(WorldError::Io(e)) if e.kind() == ErrorKind::NotFound => Ok(None),
+            read => Ok(read?.flatten()),
+        }
+    }
+
+    /// The unpacked bytes of the chunk at `location`.
+    fn unpacked(&self, path: &Path, pos: ChunkPos, location: u32) -> Result<Vec<u8>, WorldError> {
+        let stored = self.with(path, |file| stored(file, path, pos, location))?;
+        let (compression, data) = stored.ok_or_else(|| damaged("file is too short"))?;
+        unpack(compression, data)
+    }
+
+    /// [`read_with`] through the kept files.
+    pub(crate) fn read_with<T>(
+        &self,
+        path: &Path,
+        pos: ChunkPos,
+        parse: impl Fn(Vec<u8>) -> Result<T, WorldError>,
+    ) -> Result<Option<(Entry, T)>, WorldError> {
+        let mut attempt = 0;
+        loop {
+            let Some(before) = self.entry(path, pos)? else {
+                return Ok(None);
+            };
+            let result = self.unpacked(path, pos, before.location).and_then(&parse);
+            let unmoved = self
+                .entry(path, pos)?
+                .is_some_and(|e| e.location == before.location);
+            if (result.is_ok() && unmoved) || attempt == RETRIES {
+                return result.map(|value| Some((before, value)));
+            }
+            attempt += 1;
+            std::thread::sleep(PAUSE);
+        }
+    }
+}
+
 /// The table entry of a chunk, read from the file; `None` when the file or the chunk is not
 /// there.
 pub fn entry(path: &Path, pos: ChunkPos) -> Result<Option<Entry>, WorldError> {
-    let mut file = match File::open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    if file.metadata()?.len() < TABLES as u64 {
-        return Ok(None);
-    }
-    let mut number = |at: u64| -> std::io::Result<u32> {
-        let mut b = [0u8; 4];
-        file.seek(SeekFrom::Start(at))?;
-        file.read_exact(&mut b)?;
-        Ok(u32::from_be_bytes(b))
-    };
-    let location = number(slot(pos) * 4)?;
-    if location == 0 {
-        return Ok(None);
-    }
-    let timestamp = number(4096 + slot(pos) * 4)?;
-    Ok(Some(Entry {
-        location,
-        timestamp,
-    }))
+    Files::new(0).entry(path, pos)
 }
 
 fn damaged(what: &str) -> WorldError {
     WorldError::Corrupt(format!("region file: {what}"))
 }
 
-/// The unpacked bytes of the chunk at `location`.
-fn unpacked(path: &Path, pos: ChunkPos, location: u32) -> Result<Vec<u8>, WorldError> {
+/// The chunk at `location` as stored: how it is packed, and its bytes.
+fn stored(
+    file: &mut File,
+    path: &Path,
+    pos: ChunkPos,
+    location: u32,
+) -> Result<(u8, Vec<u8>), WorldError> {
     let (offset, sectors) = (u64::from(location >> 8), u64::from(location & 0xFF));
     if offset < 2 || sectors == 0 {
         return Err(damaged("bad chunk location"));
     }
-    let mut file = File::open(path)?;
     let mut head = [0u8; 5];
     file.seek(SeekFrom::Start(offset * SECTOR))?;
     file.read_exact(&mut head)?;
@@ -164,7 +261,7 @@ fn unpacked(path: &Path, pos: ChunkPos, location: u32) -> Result<Vec<u8>, WorldE
         file.read_exact(&mut data)?;
         data
     };
-    unpack(compression & 0x7F, data)
+    Ok((compression & 0x7F, data))
 }
 
 fn unpack(compression: u8, data: Vec<u8>) -> Result<Vec<u8>, WorldError> {
@@ -199,22 +296,42 @@ pub fn read_with<T>(
     pos: ChunkPos,
     parse: impl Fn(Vec<u8>) -> Result<T, WorldError>,
 ) -> Result<Option<(Entry, T)>, WorldError> {
-    let mut attempt = 0;
-    loop {
-        let Some(before) = entry(path, pos)? else {
-            return Ok(None);
-        };
-        let result = unpacked(path, pos, before.location).and_then(&parse);
-        let unmoved = entry(path, pos)?.is_some_and(|e| e.location == before.location);
-        if (result.is_ok() && unmoved) || attempt == RETRIES {
-            return result.map(|value| Some((before, value)));
-        }
-        attempt += 1;
-        std::thread::sleep(PAUSE);
-    }
+    Files::new(0).read_with(path, pos, parse)
 }
 
 /// The unpacked bytes of one chunk; `None` when there is none.
 pub fn read_chunk(path: &Path, pos: ChunkPos) -> Result<Option<Vec<u8>>, WorldError> {
     Ok(read_with(path, pos, Ok)?.map(|(_, bytes)| bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TempDir;
+
+    #[test]
+    fn kept_files_show_later_writes_and_stay_few() {
+        let dir = TempDir::new("kept-files");
+        let pos = ChunkPos { x: 0, z: 0 };
+        let write = |name: &str, location: u32| {
+            let mut bytes = vec![0; TABLES];
+            bytes[..4].copy_from_slice(&location.to_be_bytes());
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let files = Files::new(1);
+        let location = |path: &Path| files.entry(path, pos).unwrap().map(|e| e.location);
+        let first = write("r.0.0.mca", 0x201);
+        assert_eq!(location(&first), Some(0x201));
+        write("r.0.0.mca", 0x301);
+        assert_eq!(location(&first), Some(0x301));
+        assert_eq!(location(&write("r.1.0.mca", 0x401)), Some(0x401));
+        assert_eq!(files.idle.lock().unwrap().len(), 1);
+        let short = dir.path().join("r.2.0.mca");
+        std::fs::write(&short, [1; 100]).unwrap();
+        assert_eq!(location(&short), None);
+        assert_eq!(location(&dir.path().join("r.3.0.mca")), None);
+        assert_eq!(files.idle.lock().unwrap().len(), 1);
+    }
 }
