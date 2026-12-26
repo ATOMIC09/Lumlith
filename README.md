@@ -128,3 +128,5 @@ This builds `lumlith-app` (window) and `lumlith` (command line) in `target/relea
 [AGPL-3.0](LICENSE). Libraries inside the programs: [THIRD-PARTY-LICENCES.txt](THIRD-PARTY-LICENCES.txt)
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
+
+<sub>The screenshots of the window are from version 1.1.0.</sub>
