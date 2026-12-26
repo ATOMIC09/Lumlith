@@ -92,8 +92,8 @@ pub(crate) struct Look {
     pub(crate) fixed: Display,
     /// Where the right hand holds it.
     pub(crate) hand: Display,
-    /// Where the left hand holds it, when that is read from the model and not mirrored from
-    /// the right one.
+    /// Where the model says the left hand holds it; without it the right place is taken. The
+    /// stand mirrors whichever it is.
     pub(crate) left: Option<Display>,
     /// Where a shelf puts it, when that is not as in a frame.
     pub(crate) shelf: Option<Display>,
@@ -396,9 +396,7 @@ pub(crate) fn look(files: &GameFiles, item: &Item, at: At) -> Option<Look> {
     );
     match files.json(&format!("assets/minecraft/items/{known}.json")) {
         Ok(file) => {
-            // Only the trident is looked up by its place; others show as they did.
-            let context = at.context().filter(|_| id == "trident");
-            walk(file.get("model")?, 0, context, &mut named);
+            walk(file.get("model")?, 0, at.context(), &mut named);
         }
         Err(_) => named.push(Named {
             // Before item files the game's program chose the model of a trident in a hand.
@@ -439,7 +437,7 @@ pub(crate) fn look(files: &GameFiles, item: &Item, at: At) -> Option<Look> {
                     quads,
                     fixed: chain.fixed,
                     hand: chain.hand,
-                    left: chain.left.filter(|_| own),
+                    left: chain.left,
                     shelf: chain.shelf.filter(|_| own),
                 });
             }

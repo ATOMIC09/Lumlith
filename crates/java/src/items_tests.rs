@@ -155,6 +155,55 @@ fn dyes_and_leather() {
     assert!(!files.has_texture("lumlith:item/item/none"));
 }
 
+#[test]
+fn a_left_place_and_a_case_by_place_are_read_for_every_item() {
+    let dir = TempDir::new("item-places");
+    let jar = dir.path().join("game.jar");
+    let file = |path: &str, json: Value| {
+        let name = format!("assets/minecraft/{path}.json");
+        Entry::stored(&name, json.to_string().as_bytes())
+    };
+    let named = |m: &str| json!({"type": "model", "model": m});
+    let flat = |picture: &str, left: Value| {
+        json!({"parent": "item/generated", "textures": {"layer0": picture},
+            "display": {"thirdperson_lefthand": left}})
+    };
+    let pixel = |name: &str| {
+        let path = format!("assets/minecraft/textures/item/{name}.png");
+        Entry::stored(&path, &rgba_png(1, 1, &[WHITE]))
+    };
+    let tree = json!({"type": "select", "property": "minecraft:display_context",
+        "cases": [{"when": ["fixed", "on_shelf"], "model": named("item/flat")}],
+        "fallback": named("item/long")});
+    let entries = [
+        Entry::stored("version.json", &version_json("9.9", 9999, true)),
+        file(
+            "models/item/generated",
+            json!({"parent": "builtin/generated"}),
+        ),
+        file("models/item/flat", flat("item/flat", json!({}))),
+        file(
+            "models/item/long",
+            flat("item/long", json!({"rotation": [0, 90, -55]})),
+        ),
+        file("items/spear", json!({ "model": tree })),
+        pixel("flat"),
+        pixel("long"),
+    ];
+    std::fs::write(&jar, archive(&entries)).unwrap();
+    let files = GameFiles::open(&jar).unwrap();
+    let spear = Item {
+        id: "spear".to_owned(),
+        ..Item::default()
+    };
+    for (at, picture) in [(At::Hand, "long"), (At::Frame, "flat"), (At::Shelf, "flat")] {
+        let look = super::look(&files, &spear, at).unwrap();
+        assert!(images(&look)[0].ends_with(picture), "{at:?}");
+    }
+    let held = super::look(&files, &spear, At::Hand).unwrap();
+    assert_eq!(held.left.unwrap().rotation, [0.0, 90.0, -55.0]);
+}
+
 /// The least and most of the corners along an axis.
 pub(crate) fn span(quads: &[Quad], axis: usize) -> (f32, f32) {
     let all = quads.iter().flat_map(|q| q.corners.map(|c| c[axis]));
