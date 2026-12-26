@@ -11,10 +11,6 @@ pub(crate) const SHIFT: u32 = 24;
 /// The bits of the context below the move.
 pub(crate) const LOOK: u32 = (1 << SHIFT) - 1;
 
-/// True: a plant that fills its cell moves its full range, and what passes the edge of the cell
-/// is cut off. False: it moves only so far that at most 1/16 of what is seen of it is cut.
-const CUT_AT_CELL: bool = true;
-
 /// How far a plant moves, in 1/16 block.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Range {
@@ -24,21 +20,21 @@ pub(crate) struct Range {
     pub(crate) down: f32,
 }
 
-/// The plants that move: how far to the side and down, how far to the side without cutting more
-/// than 1/16 of the width of their pictures, and their names.
-type Row = (f32, f32, f32, &'static [&'static str]);
+/// The plants that move: how far to every side and how far down, in 1/16 block, and their names.
+type Row = (f32, f32, &'static [&'static str]);
 
-/// The third number is the room between the pictures and the edge of the cell plus 1/16 of
-/// their width, measured on the pictures; a whole range where that is more.
-const PLANTS: [Row; 9] = [
-    (4.0, 3.2, 1.7, &["short_grass", "fern"]),
-    (4.0, 3.2, 3.2, &["short_dry_grass"]),
-    (4.0, 3.2, 2.4, &["tall_dry_grass"]),
-    (4.0, 1.6, 1.8, &["small_dripleaf"]),
+/// Up to 4 to the side where the pictures of a plant are narrow. A plant whose pictures fill
+/// its cell moves less: what passes the edge of the cell is cut off, and at most 1/16 of its
+/// width may be. Its number is the room between its pictures and the edge plus that 1/16,
+/// measured on the pictures.
+const PLANTS: [Row; 8] = [
+    (1.7, 3.2, &["short_grass", "fern"]),
+    (3.2, 3.2, &["short_dry_grass"]),
+    (2.4, 3.2, &["tall_dry_grass"]),
+    (1.8, 1.6, &["small_dripleaf"]),
     (
         4.0,
         0.0,
-        4.0,
         &[
             "dandelion",
             "golden_dandelion",
@@ -61,9 +57,8 @@ const PLANTS: [Row; 9] = [
         ],
     ),
     (
-        4.0,
-        0.0,
         1.7,
+        0.0,
         &[
             "torchflower",
             "lilac",
@@ -73,12 +68,13 @@ const PLANTS: [Row; 9] = [
             "bamboo",
             "crimson_roots",
             "hanging_roots",
+            "pointed_dripstone",
+            "sulfur_spike",
         ],
     ),
     (
-        4.0,
-        0.0,
         2.4,
+        0.0,
         &[
             "blue_orchid",
             "peony",
@@ -87,17 +83,13 @@ const PLANTS: [Row; 9] = [
             "pitcher_plant",
         ],
     ),
-    (4.0, 0.0, 1.0, &["tall_seagrass"]),
-    (2.0, 0.0, 1.7, &["pointed_dripstone", "sulfur_spike"]),
+    (1.0, 0.0, &["tall_seagrass"]),
 ];
 
 /// How far the block of this name (without the namespace) moves; `None` when it stays.
 pub(crate) fn range(name: &str) -> Option<Range> {
-    let &(side, down, kept, _) = PLANTS.iter().find(|row| row.3.contains(&name))?;
-    Some(Range {
-        side: if CUT_AT_CELL { side } else { side.min(kept) },
-        down,
-    })
+    let &(side, down, _) = PLANTS.iter().find(|row| row.2.contains(&name))?;
+    Some(Range { side, down })
 }
 
 /// How many different moves a plant has.

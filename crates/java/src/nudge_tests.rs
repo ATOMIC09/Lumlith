@@ -13,7 +13,7 @@ fn air<'a>(_: i32, _: i32, _: i32) -> Cell<'a> {
 }
 
 fn names() -> impl Iterator<Item = &'static str> {
-    PLANTS.iter().flat_map(|row| row.3.iter().copied())
+    PLANTS.iter().flat_map(|row| row.2.iter().copied())
 }
 
 /// A game with these blocks: a flat cross for each, but a whole cube for `stone`.
