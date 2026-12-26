@@ -36,7 +36,7 @@ pub use place::{END_LIGHT, NETHER_LIGHT, Place};
 pub use reach::ReachStats;
 pub use render::{
     Image, Render, RenderStats, SKY, Settings, render, render_watched, write_exr, write_png,
-    write_png16,
+    write_png_watched, write_png16,
 };
 pub use scene::{Unwatched, Watch};
 pub use sky::{

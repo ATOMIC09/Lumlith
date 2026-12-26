@@ -9,6 +9,7 @@ publish.workspace = true
 blocks = { path = "../blocks" }
 exr = { version = "1.74.3", default-features = false }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+png = "0.18.1"
 rayon = "1.12.0"
 scene = { path = "../scene" }
 

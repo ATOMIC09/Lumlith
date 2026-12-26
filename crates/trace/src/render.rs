@@ -1,6 +1,6 @@
 //! Rendering an image: one ray per sample, albedo colour, averaged per pixel.
 
-use std::io::Cursor;
+use std::io::{BufWriter, Cursor, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -488,9 +488,141 @@ pub fn write_png(path: &Path, image: &Image) -> Result<(), String> {
     })
 }
 
+/// The bytes of image data in one chunk of [`write_png_watched`].
+const CHUNK: usize = 1 << 20;
+/// The rows [`write_png_watched`] writes between two reports.
+const ROWS: usize = 16;
+
+/// Writes `image` as an RGB8 PNG row by row into the file, for a picture too large to be encoded
+/// in memory first: `watch` is told the rows done of all rows and asked between them whether to
+/// stop. `false` when it was stopped; then, as after an error, no part is left and an older file
+/// stays. The pixels are those [`write_png`] writes, the bytes of the file are not.
+pub fn write_png_watched(path: &Path, image: &Image, watch: &dyn Watch) -> Result<bool, String> {
+    let (width, height) = (image.width as usize, image.height as usize);
+    if width == 0 || height == 0 || image.rgb.len() != width * height * 3 {
+        return Err("the pixels do not match the size".to_string());
+    }
+    let mut stopped = false;
+    let written = write_whole(path, |part| {
+        let failed = |e: png::EncodingError| e.to_string();
+        let file = std::fs::File::create(part).map_err(|e| e.to_string())?;
+        let mut encoder = png::Encoder::new(BufWriter::new(file), image.width, image.height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Balanced);
+        encoder.set_filter(png::Filter::Adaptive);
+        let mut writer = encoder.write_header().map_err(failed)?;
+        let mut stream = writer.stream_writer_with_size(CHUNK).map_err(failed)?;
+        watch.progress(0, height as u64);
+        for (n, rows) in image.rgb.chunks(width * 3 * ROWS).enumerate() {
+            if watch.cancelled() {
+                break;
+            }
+            stream.write_all(rows).map_err(|e| e.to_string())?;
+            watch.progress((n * ROWS + rows.len() / (width * 3)) as u64, height as u64);
+        }
+        // Asked once more: nothing may take the place of an older file after a stop.
+        stopped = watch.cancelled();
+        if stopped {
+            return Err(String::new());
+        }
+        stream.finish().map_err(failed)?;
+        writer.finish().map_err(failed)
+    });
+    if stopped {
+        return Ok(false);
+    }
+    written.map(|()| true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture with noise, so that no two rows are alike.
+    fn noisy(width: u32, height: u32) -> Image {
+        let rgb = (0..width * height * 3)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+            .collect();
+        Image { width, height, rgb }
+    }
+
+    /// Keeps the rows told and stops once `after` of them are done.
+    struct Rows {
+        told: std::sync::Mutex<Vec<(u64, u64)>>,
+        after: u64,
+    }
+
+    impl Watch for Rows {
+        fn progress(&self, done: u64, total: u64) {
+            self.told.lock().unwrap().push((done, total));
+        }
+
+        fn cancelled(&self) -> bool {
+            self.told
+                .lock()
+                .unwrap()
+                .last()
+                .is_some_and(|t| t.0 >= self.after)
+        }
+    }
+
+    fn rows(after: u64) -> Rows {
+        Rows {
+            told: Default::default(),
+            after,
+        }
+    }
+
+    fn temp(tag: &str) -> std::path::PathBuf {
+        let name = format!("lumlith-trace-png-{tag}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn a_watched_png_has_the_pixels_of_the_other() {
+        let dir = temp("same");
+        for (width, height) in [(1, 1), (3, 2), (7, 16), (300, 129), (1000, 700)] {
+            let image = noisy(width, height);
+            let (a, b) = (dir.join("a.png"), dir.join("b.png"));
+            write_png(&a, &image).unwrap();
+            let watch = rows(u64::MAX);
+            assert!(write_png_watched(&b, &image, &watch).unwrap());
+            let read = |path| image::open(path).unwrap().into_rgb8();
+            assert_eq!(read(&b).dimensions(), (width, height));
+            assert_eq!(read(&b).into_raw(), read(&a).into_raw());
+            let told = watch.told.into_inner().unwrap();
+            assert_eq!(told[0], (0, u64::from(height)));
+            assert!(told.windows(2).all(|w| w[0].0 < w[1].0));
+            assert_eq!(
+                told.last(),
+                Some(&(u64::from(height), u64::from(height))),
+                "{width} x {height}"
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_png_leaves_nothing_and_keeps_an_older_file() {
+        let dir = temp("stop");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.png");
+        let image = noisy(300, 100);
+        // Before the first row, in the middle and after the last.
+        for after in [0, 48, 100] {
+            let watch = rows(after);
+            assert!(!write_png_watched(&path, &image, &watch).unwrap());
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "{after}");
+        }
+        std::fs::write(&path, b"older").unwrap();
+        assert!(!write_png_watched(&path, &image, &rows(48)).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"older");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn fnv_known_values() {
