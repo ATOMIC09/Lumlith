@@ -1,0 +1,11 @@
+[package]
+name = "java"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flate2 = "1.1.11"
+rayon = "1.12.0"
+world = { path = "../world" }
