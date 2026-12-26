@@ -21,6 +21,8 @@ use crate::{pixels, theme};
 const SMALL_TOP: f32 = 8.0;
 /// The grey the blurred picture behind a small one is multiplied by.
 const BACKDROP: u8 = 110;
+/// The fewest letters left of a folder's name shortened at its front.
+const LEAST_OF_FOLDER: usize = 6;
 
 /// The picture of a world over its tile: a large one fills it; a small one stands sharp in the
 /// middle, over a blurred copy of itself. `alpha` is how far it has faded in.
@@ -198,6 +200,20 @@ pub(super) fn under_line(
     (text, theme::QUIET)
 }
 
+/// The line under a name with the folder's name at its end shortened at its front until it
+/// `fits`: folders of one name mostly differ at their ends. `None` when the line does not end in
+/// `folder` or less than [`LEAST_OF_FOLDER`] letters of it would be left.
+fn shortened(line: &str, folder: &str, fits: impl Fn(&str) -> bool) -> Option<String> {
+    let head = line.strip_suffix(folder)?.strip_suffix(" · ")?;
+    let letters = folder.chars().count();
+    folder
+        .char_indices()
+        .skip(1)
+        .take(letters.saturating_sub(LEAST_OF_FOLDER))
+        .map(|(at, _)| format!("{head} · …{}", &folder[at..]))
+        .find(|text| fits(text))
+}
+
 /// The name, and the line under it, at the foot of a tile.
 pub(super) fn texts(
     painter: &Painter,
@@ -222,6 +238,15 @@ pub(super) fn texts(
         theme::TEXT
     };
     let family = FontFamily::Proportional;
+    let fits = |text: &str| {
+        let font = FontId::new(date_size, FontFamily::Proportional);
+        let galley = painter.layout_no_wrap(shown(text).into_owned(), font, colour);
+        galley.size().x <= width
+    };
+    let under = match telling_folder(world) {
+        Some(folder) if !fits(&under) => shortened(&under, folder, fits).unwrap_or(under),
+        _ => under,
+    };
     put(line(painter, &under, date_size, family, colour, width));
     drawn.push(under);
     let name = world.name.as_deref().unwrap_or(&world.folder);
@@ -326,6 +351,18 @@ mod tests {
         world.changed = None;
         world.edition = Edition::Bedrock;
         assert_eq!(says(&world, false, false), plain("Bedrock"));
+    }
+
+    #[test]
+    fn a_long_folder_name_is_cut_at_its_front() {
+        let line = "Java 1.16.5 · 12 Nov · New World (1)";
+        let cut =
+            |most: usize| shortened(line, "New World (1)", |text| text.chars().count() <= most);
+        assert_eq!(cut(32).as_deref(), Some("Java 1.16.5 · 12 Nov · …orld (1)"));
+        assert_eq!(cut(31).as_deref(), Some("Java 1.16.5 · 12 Nov · …rld (1)"));
+        // Too little of the folder would be left.
+        assert_eq!(cut(29), None);
+        assert_eq!(shortened("Java · Open in Minecraft", "w", |_| true), None);
     }
 
     #[test]
