@@ -46,6 +46,14 @@ Then the user reads the results, tries the installer, edits the notes and publis
 
 **Signing of the programs** (275, 302) is asked for when Lumlith is better known (325). Then the order is: sign the programs, pack and sign the `.msi`, scan, update signature last.
 
+## When Minecraft has a new version
+
+Both editions change the form of their worlds now and then, and a new form can open as an empty map without any error (349). So for every new release of the game, and again before a release of Lumlith:
+
+- make a small new world with the newest game and draw it: map, isometric view and 3D;
+- open an old world with the newest game, on a copy, and draw that too: its chunks are then written in the new form;
+- `lumlith map` must say `missing_blocks  0` for both.
+
 ## Readme after publishing
 
 Nothing to change: the download lines in `README.md` lead to `../../releases/latest/download/<name>`, and the names are the same in every release (317). The badges follow by themselves, the number of downloads up to half an hour late. A published version is never replaced once others may have it: a new one comes.
