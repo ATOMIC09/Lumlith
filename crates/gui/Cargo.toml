@@ -15,7 +15,7 @@ try-update = []
 
 [dependencies]
 bedrock = { path = "../bedrock" }
-eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "wayland", "x11", "system_fonts"] }
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "wayland", "x11", "system_fonts", "clipboard"] }
 fontique = { version = "0.13.0", default-features = false, features = ["system", "fontconfig-dlopen"] }
 gpu = { path = "../gpu" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }

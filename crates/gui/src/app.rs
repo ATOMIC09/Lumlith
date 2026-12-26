@@ -976,3 +976,14 @@ impl eframe::App for App {
         theme::BACKGROUND.to_normalized_gamma_f32()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Without the feature "Copy" silently reaches nothing outside of a script.
+    #[test]
+    fn the_window_is_built_with_the_clipboard() {
+        let manifest = include_str!("../Cargo.toml");
+        let eframe = manifest.lines().find(|l| l.starts_with("eframe = "));
+        assert!(eframe.is_some_and(|l| l.contains("\"clipboard\"")));
+    }
+}
