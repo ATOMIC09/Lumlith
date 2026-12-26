@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use java::GameFiles;
+use java::things::{Run, Side};
 use java::versions::newest;
 
 #[test]
@@ -31,4 +32,26 @@ fn every_entry_of_the_newest_release_reads() {
             files.texture(key).unwrap();
         }
     }
+}
+
+#[test]
+fn a_text_in_thai_takes_the_wide_font_of_the_installed_game() {
+    let Some(game) = std::env::var_os("LUMLITH_JAVA").map(PathBuf::from) else {
+        eprintln!("LUMLITH_JAVA is not set: skipped");
+        return;
+    };
+    let version = newest(&game).expect("no release from 1.20 on is installed");
+    let files = GameFiles::open(&version.jar).unwrap();
+    let mut side = Side::default();
+    let mut width = |text: &str| {
+        side.lines[0] = vec![Run {
+            text: text.to_owned(),
+            ..Run::default()
+        }];
+        let key = format!("lumlith:text/sign/{}", side.to_text());
+        files.texture(&key).unwrap().width
+    };
+    assert_eq!(width("abc"), 98);
+    // Two pixels for one of the font: the letters came from the wide one.
+    assert_eq!(width("\u{e01}\u{e02}"), 196);
 }

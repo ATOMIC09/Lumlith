@@ -12,6 +12,7 @@ mod older;
 mod place;
 mod portals;
 mod standing;
+mod text;
 mod unwrap;
 
 #[cfg(test)]
@@ -76,8 +77,9 @@ pub fn faces(name: &str) -> Option<Vec<LayerFace>> {
 pub(crate) fn model(files: &GameFiles, state: &BlockState) -> Option<(Family, Model)> {
     let has = |key: &str| files.has_texture(key);
     let light = light::level(state);
-    let parts = portals::parts(files, short_name(state), light)
+    let mut parts = portals::parts(files, short_name(state), light)
         .or_else(|| assemble::parts(files, &kinds::pieces(state, &has)?, light))?;
+    parts.extend(text::parts(state));
     let model = Model {
         parts,
         fallback: false,
@@ -85,11 +87,12 @@ pub(crate) fn model(files: &GameFiles, state: &BlockState) -> Option<(Family, Mo
     Some((Family::Special, model))
 }
 
-/// Adds what the files' boxes of a block leave out: the bell and the books.
+/// Adds what the files' boxes of a block leave out: the bell, the books and signs' texts.
 pub(crate) fn add(files: &GameFiles, state: &BlockState, model: &mut Model) {
     if model.fallback {
         return;
     }
+    model.parts.extend(text::parts(state));
     let has = |key: &str| files.has_texture(key);
     if let Some(pieces) = kinds::additions(state, &has)
         && let Some(parts) = assemble::parts(files, &pieces, light::level(state))

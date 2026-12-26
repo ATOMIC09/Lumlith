@@ -13,6 +13,7 @@ pub mod discover;
 mod entities;
 mod faces;
 mod files;
+mod font;
 mod level;
 pub mod light;
 mod liquid;
@@ -31,9 +32,11 @@ pub mod special;
 mod state;
 #[cfg(test)]
 mod testing;
+mod text;
 pub mod things;
 pub mod tint_kinds;
 mod tints;
+mod unihex;
 pub mod versions;
 pub mod zip;
 

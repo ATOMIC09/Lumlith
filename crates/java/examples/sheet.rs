@@ -1,6 +1,7 @@
 //! Draws block models with their names on one picture, in the plains' colours:
 //! `cargo run --release -p java --example sheet -- <game folder> <out.png>
-//! [--names a,b,c | --states <file of lines `name key=value ...`>]`.
+//! [--names a,b,c | --states <file of lines `name key=value ...`>] [--size <pixels>]`.
+//! A line may end in ` data=<text of the block's data>`.
 
 mod common;
 
@@ -9,13 +10,14 @@ use std::process::ExitCode;
 
 use blocks::image::RgbaImage;
 use blocks::sheet::{Texture, View, draw_model};
+use java::things::DATA;
 use java::{GameFiles, build};
 use world::{BlockState, PropValue};
 
-/// The side of one drawing and of its place with the name under it.
+/// The side of one drawing when none is given.
 const DRAWING: u32 = 128;
-const PLACE: (u32, u32) = (132, 160);
-const COLUMNS: u32 = 14;
+/// The widest sheet, in pixels.
+const WIDEST: u32 = 1848;
 const BACKGROUND: [u8; 4] = [120, 124, 128, 255];
 /// The most states of one named block that are drawn.
 const MOST: usize = 200;
@@ -24,9 +26,18 @@ const MOST: usize = 200;
 const DEFAULT: &str = include_str!("sheet_states.txt");
 
 fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    let mut drawing = DRAWING;
+    if let Some(at) = args.iter().position(|a| a == "--size")
+        && let Some(size) = args.get(at + 1).and_then(|v| v.parse().ok())
+    {
+        drawing = size;
+        args.drain(at..at + 2);
+    }
     let (Some(game), Some(out)) = (args.first(), args.get(1)) else {
-        eprintln!("usage: sheet <game folder> <out.png> [--names a,b,c | --states <file>]");
+        eprintln!(
+            "usage: sheet <game folder> <out.png> [--names a,b,c | --states <file>] [--size n]"
+        );
         return ExitCode::FAILURE;
     };
     let wanted = match (args.get(2).map(String::as_str), args.get(3)) {
@@ -40,11 +51,13 @@ fn main() -> ExitCode {
         },
         (None, _) => Wanted::Lines(DEFAULT.to_string()),
         _ => {
-            eprintln!("usage: sheet <game folder> <out.png> [--names a,b,c | --states <file>]");
+            eprintln!(
+                "usage: sheet <game folder> <out.png> [--names a,b,c | --states <file>] [--size n]"
+            );
             return ExitCode::FAILURE;
         }
     };
-    match run(PathBuf::from(game), PathBuf::from(out), wanted) {
+    match run(PathBuf::from(game), PathBuf::from(out), wanted, drawing) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
@@ -59,7 +72,10 @@ enum Wanted<'a> {
     Lines(String),
 }
 
-fn run(game: PathBuf, out: PathBuf, wanted: Wanted<'_>) -> Result<(), String> {
+fn run(game: PathBuf, out: PathBuf, wanted: Wanted<'_>, drawing: u32) -> Result<(), String> {
+    // A drawing's place has the name under it.
+    let place = (drawing + 4, drawing + 32);
+    let columns = (WIDEST / place.0).max(1);
     let files = common::open(&game)?;
     let states: Vec<BlockState> = match wanted {
         Wanted::Names(names) => names
@@ -72,8 +88,8 @@ fn run(game: PathBuf, out: PathBuf, wanted: Wanted<'_>) -> Result<(), String> {
             .collect(),
     };
     let font = files.image("font/ascii")?;
-    let rows = (states.len() as u32).div_ceil(COLUMNS).max(1);
-    let (width, height) = (COLUMNS * PLACE.0, rows * PLACE.1);
+    let rows = (states.len() as u32).div_ceil(columns).max(1);
+    let (width, height) = (columns * place.0, rows * place.1);
     let mut picture = RgbaImage {
         width,
         height,
@@ -83,20 +99,20 @@ fn run(game: PathBuf, out: PathBuf, wanted: Wanted<'_>) -> Result<(), String> {
     for (i, state) in states.iter().enumerate() {
         let (_, model) = build::model(&files, state, 0);
         fallbacks += usize::from(model.fallback);
-        let drawn = draw_model(&model, View::SouthEast, DRAWING, &|key| {
+        let drawn = draw_model(&model, View::SouthEast, drawing, &|key| {
             texture(&files, key)
         });
-        let left = i as u32 % COLUMNS * PLACE.0;
-        let top = i as u32 / COLUMNS * PLACE.1;
+        let left = i as u32 % columns * place.0;
+        let top = i as u32 / columns * place.1;
         for (at, p) in drawn.as_chunks::<4>().0.iter().enumerate() {
-            let (x, y) = (at as u32 % DRAWING, at as u32 / DRAWING);
+            let (x, y) = (at as u32 % drawing, at as u32 / drawing);
             blend(&mut picture, left + x + 2, top + y, *p);
         }
         for (line, text) in label(state).iter().enumerate() {
             write(
                 &mut picture,
                 &font,
-                (left + 2, top + DRAWING + 2 + line as u32 * 9),
+                (left + 2, top + drawing + 2 + line as u32 * 9),
                 text,
             );
         }
@@ -113,6 +129,10 @@ fn run(game: PathBuf, out: PathBuf, wanted: Wanted<'_>) -> Result<(), String> {
 /// The state of a line: of the block's states with the named values, the one with the most of
 /// the other properties off.
 fn line_state(files: &GameFiles, line: &str) -> Option<BlockState> {
+    let (line, data) = match line.split_once(" data=") {
+        Some((line, data)) => (line, Some(data)),
+        None => (line, None),
+    };
     let mut words = line.split_whitespace();
     let name = words.next()?;
     let wanted: Vec<(String, PropValue)> = words
@@ -135,6 +155,11 @@ fn line_state(files: &GameFiles, line: &str) -> Option<BlockState> {
         .properties
         .retain(|p| wanted.iter().all(|w| w.0 != p.0));
     state.properties.extend(wanted);
+    if let Some(data) = data {
+        state
+            .properties
+            .push((DATA.to_string(), PropValue::Str(data.to_string())));
+    }
     Some(BlockState::new(state.name, state.properties))
 }
 
@@ -166,6 +191,7 @@ fn label(state: &BlockState) -> Vec<String> {
     let properties: Vec<String> = state
         .properties
         .iter()
+        .filter(|(k, _)| k != DATA)
         .filter_map(|(k, v)| match v {
             PropValue::Str(v) if v != "false" && v != "none" => Some(format!("{k}={v}")),
             _ => None,

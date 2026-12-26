@@ -5,9 +5,11 @@ use std::path::Path;
 use blocks::image::RgbaImage;
 use serde_json::Value;
 
+use crate::font::Font;
 use crate::model_cache::Parsed;
 use crate::pictures;
 use crate::special::banner;
+use crate::text;
 use crate::versions::Version;
 use crate::zip::{Archive, Error};
 
@@ -74,10 +76,18 @@ impl GameFiles {
         pictures::decode(&bytes).map_err(|e| format!("{path}: {e}"))
     }
 
-    /// The first frame of a picture, or a made banner; `<a>+<b>` lays the picture `b` over `a` as one image
+    /// The default font, read when a text is first drawn.
+    pub(crate) fn font(&self) -> &Font {
+        self.parsed.font.get_or_init(|| Font::new(self))
+    }
+
+    /// The first frame of a picture, or a made banner or text of a sign; `<a>+<b>` lays the picture `b` over `a` as one image
     /// whose alpha marks where `b` shows.
     pub fn texture(&self, key: &str) -> Result<RgbaImage, String> {
-        // A banner's cloth is made and not read.
+        // Texts and a banner's cloth are made and not read. A text may hold any character.
+        if let Some(spec) = key.strip_prefix(text::PREFIX) {
+            return text::picture(self, spec);
+        }
         if let Some(spec) = key.strip_prefix(banner::PREFIX) {
             return banner::picture(self, spec);
         }
@@ -90,6 +100,9 @@ impl GameFiles {
 
     /// True when the picture of the key is there (for `<a>+<b>`, both).
     pub fn has_texture(&self, key: &str) -> bool {
+        if key.starts_with(text::PREFIX) {
+            return true;
+        }
         if let Some(spec) = key.strip_prefix(banner::PREFIX) {
             return banner::has_parts(self, spec);
         }

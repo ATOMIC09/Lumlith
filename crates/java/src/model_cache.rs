@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 use blocks::Opacity;
 
 use crate::blockstates::Definition;
+use crate::font::Font;
 use crate::models::BlockModel;
 
 /// A value per name, each made once.
@@ -35,4 +36,5 @@ pub(crate) struct Parsed {
     pub(crate) definitions: Kept<Option<Arc<Definition>>>,
     pub(crate) models: Kept<Option<Arc<BlockModel>>>,
     pub(crate) opacities: Kept<Opacity>,
+    pub(crate) font: OnceLock<Font>,
 }

@@ -147,6 +147,18 @@ fn side_of(value: &Value) -> Option<Side> {
     })
 }
 
+impl Side {
+    /// The side as text.
+    pub fn to_text(&self) -> String {
+        side_value(self).to_string()
+    }
+
+    /// The side a text of [`Side::to_text`] stands for.
+    pub fn from_text(text: &str) -> Option<Side> {
+        side_of(&serde_json::from_str(text).ok()?)
+    }
+}
+
 fn item_value(item: &Item) -> Value {
     json!({ "id": item.id, "map": item.map, "colour": item.colour })
 }
