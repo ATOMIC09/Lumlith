@@ -42,6 +42,7 @@ It opens Bedrock Edition worlds. Support for Java Edition worlds is planned.
 - Sun and moon, clouds with shadows, and fog
 - The light and sky of the Nether and the End
 - Scenes can be saved and opened again
+- The whole map, or the part in view, saved as one picture
 
 Textures and models are loaded from the installed game. None are included here.
 
