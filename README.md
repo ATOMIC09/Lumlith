@@ -12,7 +12,7 @@
 
 Lumlith shows Minecraft worlds as a map, as an isometric view and as path-traced 3D images. It has a window and a command line, and is written in Rust.
 
-It opens Bedrock Edition worlds. Support for Java Edition worlds is planned.
+It opens worlds of both Bedrock Edition and Java Edition.
 
 ![House on a hill at sunrise](docs/images/sunrise.jpg)
 
@@ -26,6 +26,7 @@ It opens Bedrock Edition worlds. Support for Java Edition worlds is planned.
 
 **Worlds**
 
+- Bedrock Edition and Java Edition (1.13 and newer) in one list
 - Reads worlds directly, without converting them
 - Overworld, Nether and End
 
@@ -44,7 +45,7 @@ It opens Bedrock Edition worlds. Support for Java Edition worlds is planned.
 - Scenes can be saved and opened again
 - The whole map, or the part in view, saved as one picture
 
-Textures and models are loaded from the installed game. None are included here.
+Textures and models are loaded from the installed game: Bedrock Edition's for Bedrock worlds, Java Edition's for Java worlds. None are included here.
 
 | Map | Isometric |
 | --- | --- |
@@ -58,7 +59,7 @@ Textures and models are loaded from the installed game. None are included here.
 
 - Windows 10 or 11, 64 bit
 - A graphics card with Vulkan
-- Minecraft for Windows (Bedrock Edition), installed
+- Minecraft, installed. For Bedrock worlds: Minecraft for Windows. For Java worlds: Java Edition 1.20 or newer, started at least once
 
 ## Usage
 

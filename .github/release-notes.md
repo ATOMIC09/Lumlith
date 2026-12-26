@@ -13,7 +13,7 @@
 
 - Windows 10 or 11 (64 bit)
 - A graphics card with Vulkan
-- Minecraft for Windows, installed
+- Minecraft, installed. For Bedrock worlds: Minecraft for Windows. For Java worlds: Java Edition 1.20 or newer, started at least once
 
 ## Licence
 
