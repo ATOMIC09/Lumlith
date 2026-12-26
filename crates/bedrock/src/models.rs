@@ -62,8 +62,8 @@ pub(crate) use vessels::cauldron_light;
 
 use std::collections::{BTreeMap, HashMap};
 
+use blocks::liquid;
 use blocks::sheet::{Texture, View, draw_model};
-use blocks::surface::liquid_flow;
 use blocks::{
     Context, Face, Family, Material, Medium, Model, ModelFace, ModelId, Opacity, Part, Registry,
     Rgb, Shape, TextureVariant, Tint, crop, cross, model_of, tilted_box,
@@ -775,18 +775,6 @@ fn shaped_model(
             // A bubble column is drawn as still water: its own textures are bubble animations.
             let bubbles = name == "bubble_column";
             let name = if bubbles { "water" } else { name };
-            let depth = liquid_depth(state);
-            // A liquid under the same liquid fills its cell.
-            let height = if ctx == LIQUID_FULL {
-                16.0
-            } else {
-                liquid_height(depth)
-            };
-            let mut culls = own_culls;
-            // A surface below the top of the cell is never hidden by the block above.
-            if height < 16.0 {
-                culls[Face::Up.index()] = None;
-            }
             let lava = name.contains("lava");
             let (material, tint) = if lava {
                 (
@@ -812,40 +800,11 @@ fn shaped_model(
                 )
             };
             let entry = resolve(name).ok()?;
-            let mut model = low_box(name, &entry, height, culls, material, 0, Some(tint))?;
-            // A liquid cell with a context of corners: the same faces on a sloped column.
-            if ctx != 0 && ctx != LIQUID_FULL {
-                let part = model.parts.pop()?;
-                let Shape::Box { faces, .. } = part.shape else {
-                    return None;
-                };
-                let faces = faces.map(|f| {
-                    f.map(|mut f| {
-                        f.uv = [0.0, 0.0, 16.0, 16.0];
-                        f.cull = None;
-                        f
-                    })
-                });
-                let heights = liquid_corner_heights(ctx);
-                let flow = liquid_flow(&heights);
-                let mut faces = faces;
-                // A sloped top shows the flowing image, turned downhill.
-                if flow.is_some() {
-                    let side = faces[Face::North.index()].as_ref().map(|f| f.image.clone());
-                    if let (Some(up), Some(image)) = (faces[Face::Up.index()].as_mut(), side) {
-                        up.image = image;
-                    }
-                }
-                model.parts.push(Part {
-                    shape: Shape::Liquid {
-                        heights,
-                        flow,
-                        faces,
-                    },
-                    material: part.material,
-                });
-            }
-            Some(model)
+            let faces = box_pictures(name, &entry, 0, Some(tint))?;
+            Some(Model {
+                parts: vec![liquid::part(ctx, liquid_depth(state), faces, material)],
+                fallback: false,
+            })
         }
         Family::SnowLayer => {
             let layers = int_property(state, "height", 0).clamp(0, 7);
@@ -880,14 +839,29 @@ fn shaped_model(
     }
 }
 
-/// The height in 1/16 block of a liquid with this `liquid_depth` (0 to 15): a falling liquid (8 to
-/// 15) fills the cell; otherwise a source (0) is highest and depth 7 is lowest.
-fn liquid_height(depth: i32) -> f32 {
-    if depth >= 8 {
-        16.0
-    } else {
-        16.0 * (8 - depth) as f32 / 9.0
+/// The picture of each face of `entry`, with the whole image and no culling. `up_variant` and
+/// `tint` are as for [`low_box`].
+fn box_pictures(
+    name: &str,
+    entry: &ResolvedBlock,
+    up_variant: usize,
+    tint: Option<Tint>,
+) -> Option<[ModelFace; 6]> {
+    let mut faces = Vec::with_capacity(6);
+    for face in Face::ALL {
+        let texture = entry.textures.face(face);
+        let index = if face == Face::Up { up_variant } else { 0 };
+        let variant = texture
+            .variants
+            .get(index)
+            .or_else(|| texture.variants.first())?;
+        let mut f = ModelFace::new(variant.image.clone());
+        f.overlay = variant.overlay;
+        f.tint = tint.unwrap_or_else(|| cube_tint(name, face, variant));
+        f.isotropic = texture.isotropic;
+        faces.push(f);
     }
+    faces.try_into().ok()
 }
 
 /// One box from the floor of the cell up to `height`, with the textures of `entry`.
@@ -904,37 +878,24 @@ fn low_box(
     up_variant: usize,
     tint: Option<Tint>,
 ) -> Option<Model> {
-    let mut faces = Vec::with_capacity(6);
+    let mut faces = box_pictures(name, entry, up_variant, tint)?;
     for face in Face::ALL {
-        let texture = entry.textures.face(face);
-        let index = if face == Face::Up { up_variant } else { 0 };
-        let variant = texture
-            .variants
-            .get(index)
-            .or_else(|| texture.variants.first())?;
-        let mut f = ModelFace::new(variant.image.clone());
-        f.overlay = variant.overlay;
-        f.tint = tint.unwrap_or_else(|| cube_tint(name, face, variant));
-        f.isotropic = texture.isotropic;
+        let f = &mut faces[face.index()];
         f.cull = culls[face.index()];
         if !matches!(face, Face::Up | Face::Down) {
             f.uv = [0.0, 16.0 - height, 16.0, 16.0];
         }
-        faces.push(Some(f));
     }
     Some(Model {
         parts: vec![Part::boxed(
             [0.0; 3],
             [16.0, height, 16.0],
-            faces.try_into().ok()?,
+            faces.map(Some),
             material,
         )],
         fallback: false,
     })
 }
-
-/// The context of a liquid that fills its cell because the same liquid is in the cell above.
-const LIQUID_FULL: u32 = 1;
 
 /// The level of a state of the liquid `kind`: 8 minus its depth for a depth below 8, 9 for a
 /// falling liquid and 8 for a bubble column; `None` for any other state. Its height is
@@ -943,10 +904,7 @@ fn liquid_level(state: &BlockState, kind: LiquidKind) -> Option<u32> {
     if liquid_kind(&state.name) != Some(kind) {
         return None;
     }
-    Some(match liquid_depth(state) {
-        d @ 0..=7 => 8 - d as u32,
-        _ => 9,
-    })
+    Some(liquid::level(liquid_depth(state)))
 }
 
 /// The level of the liquid `kind` in a cell (layer 0 first), if it holds any.
@@ -954,12 +912,8 @@ fn cell_liquid_level(cell: Cell<'_>, kind: LiquidKind) -> Option<u32> {
     cell.iter().flatten().find_map(|s| liquid_level(s, kind))
 }
 
-/// The context of a state of the liquid `kind` that is not under water: one byte per top corner (north-west,
-/// north-east, south-east, south-west from the low byte up), 0 when the surface is flat at the
-/// cell's own height. Each byte is `(count - 1) << 6 | sum` of the levels of the `count` cells of this
-/// liquid around the corner, or 9 when one of them has it above (the corner is at 16). An empty
-/// cell (air in both layers) counts as the liquid at level 0; solid cells, the other liquid and
-/// other cells are ignored.
+/// The context ([`liquid::context`]) of a state of the liquid `kind`. A cell counts as empty when
+/// it is air in both layers; the liquid above a cell may be in either layer.
 fn liquid_corner_context<'a>(
     state: &BlockState,
     kind: LiquidKind,
@@ -974,60 +928,17 @@ fn liquid_corner_context<'a>(
             .flatten()
             .any(|s| liquid_kind(&s.name) == Some(kind))
     };
-    if has_liquid_above(0, 0) {
-        return if own < 9 { LIQUID_FULL } else { 0 };
-    }
-    // The level of the liquid in each of the 3 x 3 columns around the cell, and whether it has
-    // the liquid above it (looked up only where there is some), indexed [dz + 1][dx + 1].
-    let mut levels = [[None::<(u32, bool)>; 3]; 3];
-    levels[1][1] = Some((own, false));
-    for dz in -1..=1i32 {
-        for dx in -1..=1i32 {
-            if (dx, dz) != (0, 0)
-                && let Some(level) = cell_liquid_level(lookup(dx, 0, dz), kind)
-            {
-                levels[(dz + 1) as usize][(dx + 1) as usize] =
-                    Some((level, has_liquid_above(dx, dz)));
-            } else if (dx, dz) != (0, 0)
-                && lookup(dx, 0, dz)
-                    .iter()
-                    .flatten()
-                    .all(|s| short_name(&s.name) == "air")
-            {
-                levels[(dz + 1) as usize][(dx + 1) as usize] = Some((0, false));
+    liquid::context(own, has_liquid_above(0, 0), |dx, dz| {
+        let cell = lookup(dx, 0, dz);
+        if let Some(level) = cell_liquid_level(cell, kind) {
+            liquid::Around::Liquid {
+                level,
+                above: has_liquid_above(dx, dz),
             }
-        }
-    }
-    let (mut context, mut flat) = (0u32, true);
-    for (i, (sx, sz)) in [(-1, -1), (1, -1), (1, 1), (-1, 1)].into_iter().enumerate() {
-        let around = [(0, 0), (sx, 0), (0, sz), (sx, sz)]
-            .map(|(dx, dz)| levels[(dz + 1) as usize][(dx + 1) as usize]);
-        let (mut sum, mut count, mut raised) = (0u32, 0u32, false);
-        for &(level, above) in around.iter().flatten() {
-            sum += level;
-            count += 1;
-            raised |= above;
-        }
-        let (byte, num, den) = if raised {
-            (9, 9, 1)
+        } else if cell.iter().flatten().all(|s| short_name(&s.name) == "air") {
+            liquid::Around::Empty
         } else {
-            (((count - 1) << 6) | sum, sum, count)
-        };
-        flat &= num == own * den;
-        context |= byte << (8 * i);
-    }
-    if flat { 0 } else { context }
-}
-
-/// The corner heights (1/16 block) of a context made by [`liquid_corner_context`].
-fn liquid_corner_heights(context: u32) -> [f32; 4] {
-    std::array::from_fn(|i| {
-        let byte = (context >> (8 * i)) & 0xff;
-        let (count, sum) = ((byte >> 6) + 1, byte & 0x3f);
-        if sum == 9 && count == 1 {
-            16.0
-        } else {
-            16.0 * sum as f32 / (9 * count) as f32
+            liquid::Around::Other
         }
     })
 }
@@ -5054,24 +4965,6 @@ mod tests {
     }
 
     #[test]
-    fn liquid_faces_cull_and_uv() {
-        let low = build(&depth(3), entry(IMAGES));
-        let p = part(&low);
-        assert_eq!(face_of(p, Face::Up).cull, None);
-        for face in [Face::Down, Face::North, Face::South, Face::East, Face::West] {
-            assert_eq!(face_of(p, face).cull, Some(face), "{face:?}");
-        }
-        assert_eq!(face_of(p, Face::Up).uv, [0.0, 0.0, 16.0, 16.0]);
-        assert_eq!(face_of(p, Face::Down).uv, [0.0, 0.0, 16.0, 16.0]);
-        let h = max_of(p)[1];
-        assert_eq!(face_of(p, Face::North).uv, [0.0, 16.0 - h, 16.0, 16.0]);
-
-        let full = build(&depth(8), entry(IMAGES));
-        assert_eq!(face_of(part(&full), Face::Up).cull, Some(Face::Up));
-        assert_eq!(face_of(part(&full), Face::East).uv, [0.0, 0.0, 16.0, 16.0]);
-    }
-
-    #[test]
     fn water_and_lava_materials() {
         for name in ["water", "flowing_water"] {
             let b = build(&st(name, vec![]), entry(IMAGES));
@@ -7032,158 +6925,35 @@ mod tests {
         water_ctx_filled(state, cells, "stone")
     }
 
-    fn corner_byte(context: u32, corner: usize) -> u32 {
-        (context >> (8 * corner)) & 0xff
-    }
-
     #[test]
-    fn water_corners_take_the_mean_of_the_water_around_them() {
+    fn the_cells_around_a_liquid_shape_its_corners() {
         let source = water_depth("water", 0);
-        let stone = st("stone", vec![]);
-        // A source with depth 4 water to the east and stone to the north.
-        let ctx = water_ctx(
-            &source,
-            &[
-                ((1, 0, 0), water_depth("flowing_water", 4)),
-                ((0, 0, -1), stone),
-            ],
-        );
-        // The west corners see only the source (level 8); the east corners the source and a
-        // level 4: sum 12 of 2 cells.
-        assert_eq!(corner_byte(ctx, 0), 8);
-        assert_eq!(corner_byte(ctx, 1), (1 << 6) | 12);
-        assert_eq!(corner_byte(ctx, 2), (1 << 6) | 12);
-        assert_eq!(corner_byte(ctx, 3), 8);
-        let heights = liquid_corner_heights(ctx);
-        assert!(near(heights[0], 128.0 / 9.0) && near(heights[3], 128.0 / 9.0));
-        assert!(near(heights[1], 96.0 / 9.0) && near(heights[2], 96.0 / 9.0));
-        // The model is the sloped column with the faces and the material of the flat water.
-        let resolve = |_: &str| Ok(entry(IMAGES));
-        let flat = build_in(&resolve, &source, 0);
-        let sloped = build_in(&resolve, &source, ctx);
-        assert_eq!(sloped.model.parts.len(), 1);
-        let Shape::Liquid {
-            heights: h, faces, ..
-        } = &sloped.model.parts[0].shape
-        else {
-            panic!("expected a liquid");
-        };
-        assert_eq!(*h, heights);
-        assert_eq!(sloped.model.parts[0].material, part(&flat).material);
-        let flat_faces = box_of(part(&flat)).2;
-        for face in Face::ALL {
-            let f = faces[face.index()].as_ref().unwrap();
-            let g = flat_faces[face.index()].as_ref().unwrap();
-            // The top of a sloped column shows the flowing image of the sides.
-            let image = if face == Face::Up {
-                &flat_faces[Face::North.index()].as_ref().unwrap().image
-            } else {
-                &g.image
-            };
-            assert_eq!((&f.image, f.tint), (image, g.tint));
-            assert_eq!(f.uv, [0.0, 0.0, 16.0, 16.0]);
-        }
-    }
-
-    #[test]
-    fn a_corner_under_falling_water_is_at_the_top() {
-        let source = water_depth("water", 0);
-        let falling = water_depth("flowing_water", 8);
-        let water = st("water", vec![]);
-        // Falling water to the east with water above it: both east corners are 16.
-        let ctx = water_ctx(&source, &[((1, 0, 0), falling), ((1, 1, 0), water)]);
-        assert_eq!(corner_byte(ctx, 0), 8);
-        assert_eq!(corner_byte(ctx, 1), 9);
-        assert_eq!(corner_byte(ctx, 2), 9);
-        assert_eq!(corner_byte(ctx, 3), 8);
-        let heights = liquid_corner_heights(ctx);
-        assert_eq!(heights[1], 16.0);
-        assert_eq!(heights[2], 16.0);
-        assert!(near(heights[0], 128.0 / 9.0));
-    }
-
-    #[test]
-    fn solid_cells_are_ignored_and_flat_water_has_no_context() {
-        let source = water_depth("water", 0);
-        // Stone all around: flat.
+        let corner_bytes = |ctx: u32| ctx.to_le_bytes();
+        // Stone is ignored, and so is air when something else fills the other layer.
         assert_eq!(water_ctx(&source, &[]), 0);
-        // Equal neighbours keep it flat too, and the model is the old box.
-        let level = [((1, 0, 0), water_depth("flowing_water", 0))];
-        assert_eq!(water_ctx(&source, &level), 0);
-        let resolve = |_: &str| Ok(entry(IMAGES));
-        let b = build_in(&resolve, &source, 0);
-        assert!(near(max_of(part(&b))[1], 128.0 / 9.0));
-        // A depth 4 neighbour makes the east corners lower; the slope is not flat.
-        let lower = [((1, 0, 0), water_depth("flowing_water", 4))];
-        assert_ne!(water_ctx(&source, &lower), 0);
-        // Air around the source lowers the corners: not flat.
         assert_ne!(water_ctx_filled(&source, &[], "air"), 0);
-        // Water above the cell itself stays the full-height context.
+        // A depth 4 neighbour to the east: the east corners have sum 8 + 4 of 2 cells.
+        let lower = [((1, 0, 0), water_depth("flowing_water", 4))];
+        let ctx = water_ctx(&source, &lower);
+        assert_eq!(corner_bytes(ctx), [8, (1 << 6) | 12, (1 << 6) | 12, 8]);
+        // Falling water to the east with water above it: both east corners are at the top.
+        let falling = [
+            ((1, 0, 0), water_depth("flowing_water", 8)),
+            ((1, 1, 0), st("water", vec![])),
+        ];
+        assert_eq!(corner_bytes(water_ctx(&source, &falling)), [8, 9, 9, 8]);
+        // Water above the cell itself is the full-height context.
         assert_eq!(
             water_ctx(&source, &[((0, 1, 0), st("water", vec![]))]),
-            LIQUID_FULL
+            liquid::FILLS_CELL
         );
     }
 
     #[test]
-    fn empty_cells_count_as_level_zero() {
-        // A source in the middle, depth 2 (level 6) to the east, falling water with water above
-        // it to the north, air to the west; the empty diagonals are air too.
-        let source = water_depth("water", 0);
-        let cells = [
-            ((1, 0, 0), water_depth("flowing_water", 2)),
-            ((0, 0, -1), water_depth("flowing_water", 8)),
-            ((0, 1, -1), st("water", vec![])),
-            ((-1, 0, 0), st("air", vec![])),
-        ];
-        let ctx = water_ctx_filled(&source, &cells, "air");
-        let got = liquid_corner_heights(ctx);
-        // Corners are NW, NE, SE, SW; heights are 16 * sum / (9 * count). Water above the north
-        // cell raises both north corners. SE: 8 + 6 + 0 + 0 over 4; SW: 8 + 0 + 0 + 0 over 4.
-        let want = [16.0, 16.0, 16.0 * 14.0 / 36.0, 16.0 * 8.0 / 36.0];
-        assert!(
-            got.iter().zip(want).all(|(&g, w)| near(g, w)),
-            "{got:?} want {want:?}"
-        );
-        // Stone to the west is ignored instead: SW sees only the source.
-        let mut stone = cells.to_vec();
-        stone[3].1 = st("stone", vec![]);
-        let got = liquid_corner_heights(water_ctx(&source, &stone));
-        let want = [16.0, 16.0, 16.0 * 14.0 / 18.0, 16.0 * 8.0 / 9.0];
-        assert!(
-            got.iter().zip(want).all(|(&g, w)| near(g, w)),
-            "{got:?} want {want:?}"
-        );
-    }
-
-    #[test]
-    fn a_lava_stream_slopes_and_its_corners_meet() {
-        let stream = [0, 2, 4, 6].map(|d| water_depth("flowing_lava", d));
-        // The stream runs east between stone walls, with stone at both ends.
-        let heights: Vec<[f32; 4]> = (0..4)
-            .map(|i| {
-                let mut cells = Vec::new();
-                if i > 0 {
-                    cells.push(((-1, 0, 0), stream[i - 1].clone()));
-                }
-                if i < 3 {
-                    cells.push(((1, 0, 0), stream[i + 1].clone()));
-                }
-                liquid_corner_heights(water_ctx(&stream[i], &cells))
-            })
-            .collect();
-        for pair in heights.windows(2) {
-            // North-east meets north-west, south-east meets south-west.
-            assert!(near(pair[0][1], pair[1][0]) && near(pair[0][2], pair[1][3]));
-        }
-        for h in &heights {
-            assert!(h[0] > h[1] || h[0] == h[3] && h[0] >= h[1], "{h:?}");
-        }
-        assert!(heights[0][0] > heights[3][1], "{heights:?}");
-        // The model is a sloped column of lava, and it gives light.
-        let resolve = |_: &str| Ok(entry(IMAGES));
-        let ctx = water_ctx(&stream[1], &[((1, 0, 0), stream[2].clone())]);
-        let b = build_in(&resolve, &stream[1], ctx);
+    fn a_sloped_lava_model_gives_light() {
+        let lava = water_depth("flowing_lava", 2);
+        let ctx = water_ctx(&lava, &[((1, 0, 0), water_depth("flowing_lava", 4))]);
+        let b = build_in(&|_| Ok(entry(IMAGES)), &lava, ctx);
         assert!(matches!(b.model.parts[0].shape, Shape::Liquid { .. }));
         assert_eq!(b.model.parts[0].material.medium, Medium::Lava);
         assert_eq!(b.model.parts[0].material.emission, 15.0);
@@ -7201,27 +6971,9 @@ mod tests {
         );
         assert_eq!(
             water_ctx(&lava, &[((0, 1, 0), water_depth("lava", 2))]),
-            LIQUID_FULL
+            liquid::FILLS_CELL
         );
         assert_eq!(water_ctx(&lava, &[((0, 1, 0), water.clone())]), 0);
-    }
-
-    #[test]
-    fn corner_bytes_round_trip_to_heights() {
-        // (count - 1) << 6 | sum is exact in ninths.
-        for count in 1..=4u32 {
-            for sum in count..=9 * count {
-                if sum > 36 || (count == 1 && sum == 9) {
-                    continue;
-                }
-                let byte = ((count - 1) << 6) | sum;
-                let heights =
-                    liquid_corner_heights(byte | (byte << 8) | (byte << 16) | (byte << 24));
-                let want = 16.0 * sum as f32 / (9 * count) as f32;
-                assert!(heights.iter().all(|&h| near(h, want)), "{count} {sum}");
-            }
-        }
-        assert_eq!(liquid_corner_heights(0x0909_0909), [16.0; 4]);
     }
 
     #[test]

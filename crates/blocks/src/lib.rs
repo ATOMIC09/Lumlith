@@ -5,6 +5,7 @@
 
 pub mod atlas;
 pub mod image;
+pub mod liquid;
 mod model;
 pub mod sheet;
 pub mod surface;
