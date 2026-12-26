@@ -5,6 +5,7 @@ use std::path::Path;
 use blocks::image::RgbaImage;
 use serde_json::Value;
 
+use crate::model_cache::Parsed;
 use crate::pictures;
 use crate::versions::Version;
 use crate::zip::{Archive, Error};
@@ -27,6 +28,8 @@ const WANTED: [&str; 10] = [
 pub struct GameFiles {
     archive: Archive,
     version: Version,
+    /// The block states, models and pictures read so far.
+    pub(crate) parsed: Parsed,
 }
 
 impl GameFiles {
@@ -34,7 +37,12 @@ impl GameFiles {
     pub fn open(jar: &Path) -> Result<GameFiles, Error> {
         let archive = Archive::open(jar, |name| WANTED.iter().any(|w| name.starts_with(w)))?;
         let version = Version::of(&archive, jar)?;
-        Ok(GameFiles { archive, version })
+        let parsed = Parsed::default();
+        Ok(GameFiles {
+            archive,
+            version,
+            parsed,
+        })
     }
 
     /// The version the jar says it is.

@@ -1,0 +1,195 @@
+stone
+grass_block snowy=false
+grass_block snowy=true
+dirt
+oak_leaves
+birch_leaves
+spruce_leaves
+glass
+tinted_glass
+white_stained_glass
+ice
+slime_block
+honey_block
+crafting_table
+oak_log axis=x
+oak_log axis=y
+oak_log axis=z
+oak_stairs facing=north half=bottom shape=straight
+oak_stairs facing=east half=bottom shape=straight
+oak_stairs facing=south half=bottom shape=straight
+oak_stairs facing=west half=bottom shape=straight
+oak_stairs facing=east half=bottom shape=inner_left
+oak_stairs facing=east half=bottom shape=inner_right
+oak_stairs facing=east half=bottom shape=outer_left
+oak_stairs facing=east half=bottom shape=outer_right
+oak_stairs facing=east half=top shape=straight
+oak_stairs facing=north half=top shape=outer_left
+oak_slab type=bottom
+oak_slab type=top
+oak_slab type=double
+oak_fence
+oak_fence north=true
+oak_fence east=true west=true
+oak_fence north=true south=true east=true west=true
+oak_fence_gate facing=south open=false in_wall=false
+oak_fence_gate facing=south open=true in_wall=false
+cobblestone_wall up=true north=none south=none east=none west=none
+cobblestone_wall up=true north=low south=low east=none west=none
+cobblestone_wall up=false north=none south=none east=tall west=low
+cobblestone_wall up=true north=tall south=tall east=tall west=tall
+oak_door facing=east half=lower hinge=left open=false
+oak_door facing=east half=lower hinge=left open=true
+oak_door facing=east half=upper hinge=left open=false
+oak_door facing=east half=upper hinge=left open=true
+oak_trapdoor facing=south half=bottom open=false
+oak_trapdoor facing=south half=top open=false
+oak_trapdoor facing=north half=bottom open=true
+oak_trapdoor facing=west half=top open=true
+torch
+wall_torch facing=east
+wall_torch facing=south
+soul_torch
+redstone_torch lit=true
+redstone_wall_torch facing=west lit=false
+copper_torch
+rail shape=north_south
+rail shape=east_west
+rail shape=ascending_east
+rail shape=ascending_north
+rail shape=south_east
+powered_rail powered=true shape=north_south
+detector_rail powered=false shape=ascending_south
+lever face=floor facing=north powered=false
+stone_button face=floor facing=north powered=false
+lever face=wall facing=south powered=false
+stone_button face=wall facing=south powered=false
+lever face=wall facing=east powered=false
+stone_button face=wall facing=east powered=false
+lever face=ceiling facing=north powered=false
+stone_button face=ceiling facing=north powered=false
+stone_pressure_plate powered=false
+wheat age=0
+wheat age=7
+carrots age=3
+potatoes age=7
+beetroots age=3
+nether_wart age=2
+melon_stem age=3
+pumpkin_stem age=7
+attached_melon_stem facing=west
+torchflower_crop age=1
+sweet_berry_bush age=3
+cocoa age=2 facing=south
+dandelion
+poppy
+blue_orchid
+allium
+azure_bluet
+oxeye_daisy
+cornflower
+lily_of_the_valley
+wither_rose
+short_grass
+fern
+dead_bush
+oak_sapling
+brown_mushroom
+red_mushroom
+sugar_cane
+bamboo age=0 leaves=large stage=0
+cactus
+lily_pad
+seagrass
+kelp
+sunflower half=lower
+sunflower half=upper
+rose_bush half=lower
+rose_bush half=upper
+peony half=upper
+lilac half=upper
+tall_grass half=lower
+tall_grass half=upper
+large_fern half=upper
+potted_poppy
+potted_fern
+pink_petals facing=north flower_amount=4
+wildflowers facing=north flower_amount=2
+leaf_litter facing=north segment_amount=3
+glass_pane
+glass_pane north=true south=true
+glass_pane east=true south=true
+red_stained_glass_pane north=true south=true east=true west=true
+iron_bars north=true east=true
+anvil facing=north
+anvil facing=east
+lectern facing=south has_book=false
+lectern facing=south has_book=true
+campfire facing=south lit=true signal_fire=false
+soul_campfire facing=east lit=false signal_fire=false
+hopper facing=down
+hopper facing=east
+hopper facing=north
+observer facing=north powered=false
+observer facing=up powered=false
+observer facing=down powered=false
+observer facing=east powered=false
+observer facing=south powered=false
+piston facing=up extended=false
+piston facing=south extended=false
+piston facing=east extended=false
+piston facing=down extended=false
+piston facing=up extended=true
+sticky_piston facing=south extended=false
+piston_head facing=up type=normal short=false
+piston_head facing=east type=sticky short=false
+cauldron
+water_cauldron level=2
+lava_cauldron
+oak_sign rotation=0
+oak_wall_sign facing=south
+red_bed part=head facing=east
+red_bed part=foot facing=east
+sculk
+sculk_catalyst bloom=false
+sculk_sensor sculk_sensor_phase=inactive
+sculk_shrieker can_summon=false shrieking=false
+sculk_vein down=true north=true
+vine north=true
+vine south=true
+vine east=true
+vine west=true
+vine up=true
+glow_lichen down=true
+ladder facing=south
+chiseled_bookshelf facing=south slot_0_occupied=true slot_1_occupied=false slot_2_occupied=true slot_3_occupied=false slot_4_occupied=true slot_5_occupied=false
+furnace facing=south lit=true
+redstone_wire north=side south=side east=up west=none power=15
+repeater delay=2 facing=north locked=false powered=true
+comparator facing=west mode=compare powered=false
+snow layers=1
+snow layers=4
+red_carpet
+cake bites=2
+candle candles=3 lit=true
+sea_pickle pickles=3
+turtle_egg eggs=4 hatch=0
+iron_chain axis=y
+lantern hanging=false
+lantern hanging=true
+end_rod facing=up
+brewing_stand has_bottle_0=true has_bottle_1=false has_bottle_2=false
+enchanting_table
+end_portal_frame eye=true facing=north
+daylight_detector inverted=false power=0
+stonecutter facing=south
+grindstone face=floor facing=south
+bell attachment=floor facing=south
+scaffolding bottom=false
+pointed_dripstone thickness=tip vertical_direction=up
+amethyst_cluster facing=up
+amethyst_cluster facing=west
+big_dripleaf facing=south tilt=none
+fire age=0
+cobweb
+mangrove_roots
