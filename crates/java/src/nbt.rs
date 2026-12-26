@@ -150,6 +150,17 @@ fn modified_utf8(bytes: &[u8]) -> String {
     String::from_utf16_lossy(&units)
 }
 
+/// An element of a list as it was meant. A list of mixed kinds is stored as compounds, and
+/// what is none of them is wrapped in one under the empty name.
+fn unwrapped(element: Tag) -> Tag {
+    match element {
+        Tag::Compound(mut entries) if entries.len() == 1 && entries[0].0.is_empty() => {
+            entries.remove(0).1
+        }
+        other => other,
+    }
+}
+
 /// A bounds-checked cursor over the input.
 struct Reader<'a> {
     buf: &'a [u8],
@@ -238,7 +249,7 @@ impl<'a> Reader<'a> {
                 }
                 let mut items = Vec::with_capacity(n.min(1024));
                 for _ in 0..n {
-                    items.push(self.payload(element, depth + 1)?);
+                    items.push(unwrapped(self.payload(element, depth + 1)?));
                 }
                 Tag::List(items)
             }

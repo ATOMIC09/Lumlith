@@ -103,10 +103,17 @@ fn water_renames_and_equal_states() {
             Some("minecraft:iron_chain"),
         ]
     );
+    // The sides that are not stored have the fence's defaults.
     let fence = chunk.block(0, 2, 0, 0).unwrap();
+    let sides = [
+        ("east", "true"),
+        ("north", "false"),
+        ("south", "false"),
+        ("west", "false"),
+    ];
     assert_eq!(
         fence.properties,
-        [("east".to_owned(), PropValue::Str("true".to_owned()))]
+        sides.map(|(k, v)| (k.to_owned(), PropValue::Str(v.to_owned())))
     );
     let wet: Vec<bool> = (0..8).map(|x| chunk.block(1, x, 0, 0).is_some()).collect();
     assert_eq!(wet, [false, false, true, false, true, false, false, false]);

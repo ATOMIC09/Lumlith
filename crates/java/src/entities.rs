@@ -76,7 +76,7 @@ fn within(place: [f64; 3], cell: [i32; 3]) -> [(&'static str, String); 3] {
     [("x", at(0)), ("y", at(1)), ("z", at(2))]
 }
 
-fn frame(tag: &Tag, glow: bool) -> Option<Thing> {
+fn frame(tag: &Tag, glow: bool, version: i32) -> Option<Thing> {
     let hung = |key| tag.get(key).and_then(Tag::as_int);
     let stored = tag
         .get("block_pos")
@@ -103,7 +103,7 @@ fn frame(tag: &Tag, glow: bool) -> Option<Thing> {
         ("invisible", flag(tag, "Invisible").to_string()),
         ("rotation", rotation.rem_euclid(8).to_string()),
     ];
-    if let Some(item) = tag.get("Item").and_then(item) {
+    if let Some(item) = tag.get("Item").and_then(|t| item(t, version)) {
         list.push(("item", item.to_text()));
     }
     Some(Thing {
@@ -182,7 +182,7 @@ fn pose(tag: &Tag) -> String {
 }
 
 /// What the stand wears and holds, in the forms before and from 1.21.5.
-fn equipment(tag: &Tag) -> Vec<(&'static str, String)> {
+fn equipment(tag: &Tag, version: i32) -> Vec<(&'static str, String)> {
     let new = |key| tag.get("equipment")?.get(key);
     let old = |list, at: usize| tag.get(list)?.as_list()?.get(at);
     [
@@ -194,11 +194,11 @@ fn equipment(tag: &Tag) -> Vec<(&'static str, String)> {
         ("off", new("offhand").or_else(|| old("HandItems", 1))),
     ]
     .into_iter()
-    .filter_map(|(key, stored)| Some((key, item(stored?)?.to_text())))
+    .filter_map(|(key, stored)| Some((key, item(stored?, version)?.to_text())))
     .collect()
 }
 
-fn armor_stand(tag: &Tag) -> Option<Thing> {
+fn armor_stand(tag: &Tag, version: i32) -> Option<Thing> {
     let foot = near(triple(tag.get("Pos")?)?)?;
     let yaw = tag
         .get("Rotation")
@@ -222,7 +222,7 @@ fn armor_stand(tag: &Tag) -> Option<Thing> {
         ("yaw", ((yaw.round() as i64).rem_euclid(360)).to_string()),
     ];
     list.extend(within(foot, cell));
-    list.extend(equipment(tag));
+    list.extend(equipment(tag, version));
     Some(Thing {
         own: cell,
         name: ARMOR_STAND.to_owned(),
@@ -232,14 +232,14 @@ fn armor_stand(tag: &Tag) -> Option<Thing> {
     })
 }
 
-/// The drawn things of a list of entities, in the list's order.
-pub(crate) fn things(list: &[Tag]) -> Vec<Thing> {
+/// The drawn things of a list of entities of this data version, in the list's order.
+pub(crate) fn things(list: &[Tag], version: i32) -> Vec<Thing> {
     list.iter()
         .filter_map(|tag| match short(tag.get("id")?.as_str()?) {
-            "item_frame" => frame(tag, false),
-            "glow_item_frame" => frame(tag, true),
+            "item_frame" => frame(tag, false, version),
+            "glow_item_frame" => frame(tag, true, version),
             "painting" => painting(tag),
-            "armor_stand" => armor_stand(tag),
+            "armor_stand" => armor_stand(tag, version),
             _ => None,
         })
         .take(MAX_THINGS)

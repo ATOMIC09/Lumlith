@@ -112,6 +112,30 @@ enum Form {
     /// Layers of 4 x 4 cells of 4 blocks a side, index `(z << 2) | x`; `bottom` is the height
     /// of the lowest layer in cells.
     Cells { bottom: i32 },
+    /// The sections of `ChunkBiomes::sections`; `cells` is empty.
+    Sections,
+}
+
+/// The biomes of one section: indices into the names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SectionBiomes {
+    One(u16),
+    /// 64 cells of 4 blocks a side, index `(y << 4) | (z << 2) | x`, or one for every block,
+    /// index `(y << 8) | (z << 4) | x`.
+    Many(Box<[u16]>),
+}
+
+impl SectionBiomes {
+    /// The index at a block of the section.
+    fn at(&self, x: usize, y: usize, z: usize) -> u16 {
+        match self {
+            SectionBiomes::One(index) => *index,
+            SectionBiomes::Many(cells) if cells.len() == 64 => {
+                cells[(y / 4) << 4 | (z / 4) << 2 | (x / 4)]
+            }
+            SectionBiomes::Many(cells) => cells[y << 8 | z << 4 | x],
+        }
+    }
 }
 
 /// The biomes of one chunk.
@@ -121,6 +145,8 @@ pub struct ChunkBiomes {
     form: Form,
     /// Indices into `names`, or `NONE`.
     cells: Vec<u16>,
+    /// The stored sections by their height, lowest first.
+    sections: Vec<(i32, SectionBiomes)>,
 }
 
 impl ChunkBiomes {
@@ -129,6 +155,7 @@ impl ChunkBiomes {
             names: Vec::new(),
             form: Form::Columns,
             cells: Vec::new(),
+            sections: Vec::new(),
         }
     }
 
@@ -138,6 +165,7 @@ impl ChunkBiomes {
             names,
             form: Form::Columns,
             cells,
+            sections: Vec::new(),
         }
     }
 
@@ -147,6 +175,22 @@ impl ChunkBiomes {
             names,
             form: Form::Cells { bottom },
             cells,
+            sections: Vec::new(),
+        }
+    }
+
+    /// The sections from 1.18 on; `sections` must not be empty.
+    pub(crate) fn sections(
+        names: Vec<String>,
+        mut sections: Vec<(i32, SectionBiomes)>,
+    ) -> ChunkBiomes {
+        sections.sort_by_key(|(y, _)| *y);
+        sections.dedup_by_key(|(y, _)| *y);
+        ChunkBiomes {
+            names,
+            form: Form::Sections,
+            cells: Vec::new(),
+            sections,
         }
     }
 
@@ -158,6 +202,7 @@ impl ChunkBiomes {
     fn name_at(&self, x: usize, y: i32, z: usize) -> Option<&str> {
         let (x, z) = (x & 15, z & 15);
         let at = match self.form {
+            Form::Sections => return self.names.get(self.index_at(x, y, z)).map(String::as_str),
             Form::Columns => (z << 4) | x,
             Form::Cells { bottom } => {
                 let layers = (self.cells.len() / 16) as i32;
@@ -167,6 +212,30 @@ impl ChunkBiomes {
         };
         let index = usize::from(*self.cells.get(at)?);
         self.names.get(index).map(String::as_str)
+    }
+
+    /// The index of the name at a block, from the stored sections.
+    fn index_at(&self, x: usize, y: i32, z: usize) -> usize {
+        let target = y.div_euclid(16);
+        let sections = &self.sections;
+        // A section that is not stored takes the nearest stored blocks, the lower when two are
+        // as near.
+        let at = match sections.binary_search_by_key(&target, |(y, _)| *y) {
+            Ok(at) => at,
+            Err(0) => 0,
+            Err(above) if above == sections.len() => above - 1,
+            Err(above) if target - sections[above - 1].0 <= sections[above].0 - target => above - 1,
+            Err(above) => above,
+        };
+        let Some((stored, biomes)) = sections.get(at) else {
+            return usize::from(NONE);
+        };
+        let local = match stored.cmp(&target) {
+            std::cmp::Ordering::Less => 15,
+            std::cmp::Ordering::Equal => y.rem_euclid(16) as usize,
+            std::cmp::Ordering::Greater => 0,
+        };
+        usize::from(biomes.at(x, local, z))
     }
 
     /// The id of the biome at local column (x, z) and world height y; outside the stored range

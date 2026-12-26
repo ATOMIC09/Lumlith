@@ -28,12 +28,15 @@ pub(crate) struct Around {
 }
 
 /// The things among the entities a chunk's own data holds.
-pub(crate) fn in_data(level: &Tag) -> Vec<Thing> {
+pub(crate) fn in_data(level: &Tag, version: i32) -> Vec<Thing> {
     level
         .get("Entities")
         .and_then(Tag::as_list)
-        .map(things)
-        .unwrap_or_default()
+        .map_or_else(Vec::new, |list| things(list, version))
+}
+
+fn version_of(root: &Tag) -> i32 {
+    root.get("DataVersion").and_then(Tag::as_int).unwrap_or(0)
 }
 
 impl Around {
@@ -77,9 +80,10 @@ impl Around {
             .read_with(&path, pos, |bytes| Ok(read_root(&bytes)?.1))
             .ok()?;
         let found = Arc::new(match &read {
-            Some((_, root)) if filed => in_data(root),
+            Some((_, root)) if filed => in_data(root, version_of(root)),
             // Chunks the game does not show have no entities to show.
-            Some((_, root)) => crate::chunk::finished(root).map_or_else(Vec::new, in_data),
+            Some((_, root)) => crate::chunk::finished(root)
+                .map_or_else(Vec::new, |level| in_data(level, version_of(root))),
             None => Vec::new(),
         });
         self.kept.keep(key, found.clone());

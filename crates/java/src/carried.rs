@@ -2,6 +2,7 @@
 
 use crate::message;
 use crate::nbt::Tag;
+use crate::stored::item_name;
 use crate::things::{Data, Item, Side};
 
 /// The dyes in the order of their numbers.
@@ -43,9 +44,9 @@ pub(crate) fn short(name: &str) -> &str {
     name.strip_prefix("minecraft:").unwrap_or(name)
 }
 
-/// An item; `None` for an empty slot.
-pub(crate) fn item(tag: &Tag) -> Option<Item> {
-    let id = short(tag.get("id")?.as_str()?);
+/// An item of this data version; `None` for an empty slot.
+pub(crate) fn item(tag: &Tag, version: i32) -> Option<Item> {
+    let id = item_name(tag.get("id")?.as_str()?, version);
     let count = tag.get("count").or_else(|| tag.get("Count"));
     if id.is_empty() || id == "air" || count.and_then(Tag::as_int).is_some_and(|c| c <= 0) {
         return None;
@@ -156,28 +157,31 @@ fn banner(tag: &Tag) -> Option<Data> {
     (!patterns.is_empty()).then_some(Data::Banner { patterns })
 }
 
-fn pot(tag: &Tag) -> Option<Data> {
-    let list = tag.get("sherds")?.as_list()?;
-    let mut sherds: [Option<String>; 4] = Default::default();
-    for (slot, stored) in sherds.iter_mut().zip(list) {
-        *slot = stored
-            .as_str()
-            .map(short)
+fn pot(tag: &Tag, version: i32) -> Option<Data> {
+    // Back, left, right and front: a list of names up to 26.2, then a compound of items.
+    let stored = tag.get("sherds")?;
+    let names: [Option<&Tag>; 4] = match stored.as_list() {
+        Some(list) => std::array::from_fn(|i| list.get(i)),
+        None => ["back", "left", "right", "front"].map(|side| stored.get(side)?.get("id")),
+    };
+    let sherds = names.map(|name| {
+        name.and_then(Tag::as_str)
+            .map(|n| item_name(n, version))
             .filter(|n| !matches!(*n, "brick" | "" | "air"))
-            .map(str::to_owned);
-    }
+            .map(str::to_owned)
+    });
     sherds
         .iter()
         .any(Option::is_some)
         .then_some(Data::Pot { sherds })
 }
 
-fn shelf(tag: &Tag) -> Option<Data> {
+fn shelf(tag: &Tag, version: i32) -> Option<Data> {
     let mut items: [Option<Item>; 3] = Default::default();
     for stored in tag.get("Items")?.as_list()? {
         let slot = stored.get("Slot").and_then(Tag::as_int);
         if let Some(slot) = slot.and_then(|s| items.get_mut(usize::try_from(s).ok()?)) {
-            *slot = item(stored);
+            *slot = item(stored, version);
         }
     }
     let bottom = tag.get("align_items_to_bottom").and_then(Tag::as_int);
@@ -224,8 +228,8 @@ impl Kind {
         match self {
             Kind::Sign => sign(tag, version),
             Kind::Banner => banner(tag),
-            Kind::Pot => pot(tag),
-            Kind::Shelf => shelf(tag),
+            Kind::Pot => pot(tag, version),
+            Kind::Shelf => shelf(tag, version),
         }
     }
 }

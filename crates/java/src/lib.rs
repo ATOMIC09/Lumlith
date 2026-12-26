@@ -11,6 +11,7 @@ mod cell_table;
 mod cells;
 mod chunk;
 mod clear;
+mod defaults;
 pub mod discover;
 mod entities;
 mod faces;
@@ -39,6 +40,7 @@ pub mod sky;
 pub mod special;
 mod stand;
 mod state;
+mod stored;
 #[cfg(test)]
 mod testing;
 mod text;

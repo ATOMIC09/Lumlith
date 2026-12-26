@@ -6,35 +6,42 @@ use world::{BlockState, Chunk, ChunkPos, Dimension, PropValue, Section, SectionL
 
 use crate::around::in_data;
 use crate::attach::block_entities;
-use crate::biomes::{ChunkBiomes, name_of_number};
+use crate::biomes::{ChunkBiomes, SectionBiomes, name_of_number};
 use crate::entities::Thing;
 use crate::nbt::Tag;
 use crate::packed::{bits_for, long_count, unpack};
 use crate::reach;
+use crate::stored;
 
 /// From this data version on (1.16) a packed value never crosses a long.
 const UNSPLIT_FROM: i32 = 2529;
 
-/// Blocks that always stand in water.
-const ALWAYS_WET: [&str; 5] = [
-    "minecraft:seagrass",
-    "minecraft:tall_seagrass",
-    "minecraft:kelp",
-    "minecraft:kelp_plant",
-    "minecraft:bubble_column",
-];
-
 /// A section or a part of it that does not follow the format.
 struct Damaged;
 
-/// The part of a finished chunk that holds its data; `None` for any other, which the game does
-/// not show.
+/// The part of a chunk that holds its data, when the game shows it; `None` for any other.
 pub(crate) fn finished(root: &Tag) -> Option<&Tag> {
     // Up to 1.17 everything lies in `Level`.
     let level = root.get("Level").unwrap_or(root);
-    let status = level.get("Status").and_then(Tag::as_str)?;
-    let status = status.strip_prefix("minecraft:").unwrap_or(status);
-    matches!(status, "full" | "fullchunk" | "postprocessed").then_some(level)
+    let full = |status: &Tag| {
+        status.as_str().is_some_and(|status| {
+            let status = status.strip_prefix("minecraft:").unwrap_or(status);
+            matches!(status, "full" | "fullchunk" | "postprocessed")
+        })
+    };
+    // A chunk that an upgrade converted and the game has not finished again holds all its
+    // blocks when it is to become a full one, whatever its status says until then.
+    let upgrading = level
+        .get("retrogen")
+        .or_else(|| level.get("below_zero_retrogen"));
+    let shown = match upgrading {
+        Some(upgrading) => upgrading.get("target_status").is_some_and(full),
+        None => level
+            .get("status")
+            .or_else(|| level.get("Status"))
+            .is_some_and(full),
+    };
+    shown.then_some(level)
 }
 
 /// A converted chunk.
@@ -83,7 +90,7 @@ pub(crate) fn convert(root: &Tag, dim: Dimension, pos: ChunkPos) -> Option<Conve
         biomes,
         reaching: Vec::new(),
         spill: Vec::new(),
-        entities: in_data(level),
+        entities: in_data(level, version),
     };
     converted.reaching = block_entities(&mut converted.chunk.sections, level, pos, version);
     // After the data, which the shown blocks carry with them.
@@ -93,31 +100,6 @@ pub(crate) fn convert(root: &Tag, dim: Dimension, pos: ChunkPos) -> Option<Conve
 
 fn section_y(section: &Tag) -> Option<i8> {
     i8::try_from(section.get("Y")?.as_int()?).ok()
-}
-
-/// A palette entry as a state of today, and whether water stands in its cell.
-fn state(entry: &Tag) -> Result<(BlockState, bool), Damaged> {
-    let name = entry.get("Name").and_then(Tag::as_str).ok_or(Damaged)?;
-    let name = match name {
-        "minecraft:grass" => "minecraft:short_grass",
-        "minecraft:grass_path" => "minecraft:dirt_path",
-        "minecraft:chain" => "minecraft:iron_chain",
-        "minecraft:cave_air" | "minecraft:void_air" => "minecraft:air",
-        other => other,
-    };
-    let mut wet = ALWAYS_WET.contains(&name);
-    let mut properties = Vec::new();
-    if let Some(stored) = entry.get("Properties") {
-        for (key, value) in stored.as_compound().ok_or(Damaged)? {
-            let value = value.as_str().ok_or(Damaged)?;
-            if key == "waterlogged" {
-                wet |= value == "true";
-            } else {
-                properties.push((key.clone(), PropValue::Str(value.to_owned())));
-            }
-        }
-    }
-    Ok((BlockState::new(name, properties), wet))
 }
 
 /// The 4096 palette indices of a section; empty when `data` is missing.
@@ -163,7 +145,7 @@ fn section(tag: &Tag, version: i32) -> Result<Option<Section>, Damaged> {
     let mut to_new = Vec::with_capacity(palette.len());
     let mut wet = Vec::with_capacity(palette.len());
     for entry in palette {
-        let (state, is_wet) = state(entry)?;
+        let (state, is_wet) = stored::state(entry, version).ok_or(Damaged)?;
         let at = *seen.entry(state).or_insert_with_key(|s| {
             states.push(s.clone());
             (states.len() - 1) as u16
@@ -248,11 +230,13 @@ fn numbered_biomes(numbers: &[i32]) -> ChunkBiomes {
     }
 }
 
-/// The 64 cells of one section from 1.18 on.
-fn cells_of(tag: &Tag, names: &mut Vec<String>) -> Option<Vec<u16>> {
-    let biomes = tag.get("biomes")?;
+/// The biomes of one section from 1.18 on: 64 cells, or from 26.3 on one for every block.
+///
+/// A chunk an upgrade converted has both, and then the 64 cells of `noise_biomes` are right.
+fn biomes_of(tag: &Tag, names: &mut Vec<String>) -> Option<SectionBiomes> {
+    let biomes = tag.get("noise_biomes").or_else(|| tag.get("biomes"))?;
     let palette = biomes.get("palette")?.as_list()?;
-    if palette.is_empty() || palette.len() > 64 {
+    if palette.is_empty() || palette.len() > 4096 {
         return None;
     }
     let palette: Vec<u16> = palette
@@ -262,45 +246,30 @@ fn cells_of(tag: &Tag, names: &mut Vec<String>) -> Option<Vec<u16>> {
     let bits = bits_for(palette.len() - 1);
     let data = biomes.get("data").and_then(Tag::as_long_array);
     let Some(longs) = data.filter(|_| bits > 0) else {
-        return Some(vec![palette[0]; 64]);
+        return Some(SectionBiomes::One(palette[0]));
     };
-    if longs.len() != long_count(64, bits, false) {
-        return None;
-    }
-    unpack(longs, bits, 64, false)
+    // The number of longs tells the two forms apart.
+    let count = [64, 4096]
+        .into_iter()
+        .find(|&count| longs.len() == long_count(count, bits, false))?;
+    let cells: Box<[u16]> = unpack(longs, bits, count, false)
         .into_iter()
         .map(|i| palette.get(usize::from(i)).copied())
-        .collect()
+        .collect::<Option<_>>()?;
+    Some(match cells.iter().all(|c| *c == cells[0]) {
+        true => SectionBiomes::One(cells[0]),
+        false => SectionBiomes::Many(cells),
+    })
 }
 
 fn section_biomes(sections: &[Tag]) -> ChunkBiomes {
     let mut names = Vec::new();
-    let mut stored: Vec<(i8, Vec<u16>)> = sections
+    let stored: Vec<(i32, SectionBiomes)> = sections
         .iter()
-        .filter_map(|s| Some((section_y(s)?, cells_of(s, &mut names)?)))
+        .filter_map(|s| Some((i32::from(section_y(s)?), biomes_of(s, &mut names)?)))
         .collect();
-    stored.sort_by_key(|(y, _)| *y);
-    let (Some(low), Some(high)) = (stored.first(), stored.last()) else {
+    if stored.is_empty() {
         return ChunkBiomes::none();
-    };
-    let (low, high) = (i32::from(low.0), i32::from(high.0));
-    let mut cells = Vec::new();
-    for y in low..=high {
-        // A section missing in between takes the nearest stored cells.
-        let (at, found) = stored
-            .iter()
-            .map(|(at, found)| (i32::from(*at), found))
-            .min_by_key(|(at, _)| (at - y).abs())
-            .expect("not empty");
-        for layer in 0..4 {
-            let from = match at.cmp(&y) {
-                std::cmp::Ordering::Less => 3,
-                std::cmp::Ordering::Equal => layer,
-                std::cmp::Ordering::Greater => 0,
-            };
-            // Stored index `(y << 4) | (z << 2) | x`.
-            cells.extend_from_slice(&found[from * 16..from * 16 + 16]);
-        }
     }
-    ChunkBiomes::cells(names, low * 4, cells)
+    ChunkBiomes::sections(names, stored)
 }
