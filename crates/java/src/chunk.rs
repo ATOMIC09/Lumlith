@@ -10,6 +10,7 @@ use crate::biomes::{ChunkBiomes, name_of_number};
 use crate::entities::Thing;
 use crate::nbt::Tag;
 use crate::packed::{bits_for, long_count, unpack};
+use crate::reach;
 
 /// From this data version on (1.16) a packed value never crosses a long.
 const UNSPLIT_FROM: i32 = 2529;
@@ -42,6 +43,8 @@ pub(crate) struct Converted {
     pub biomes: ChunkBiomes,
     /// Banners, which show in a cell above or below their own.
     pub reaching: Vec<Thing>,
+    /// Blocks that reach out of their cells, some into the chunks beside.
+    pub spill: Vec<Thing>,
     /// The things among the entities the chunk's data holds.
     pub entities: Vec<Thing>,
 }
@@ -79,9 +82,12 @@ pub(crate) fn convert(root: &Tag, dim: Dimension, pos: ChunkPos) -> Option<Conve
         chunk,
         biomes,
         reaching: Vec::new(),
+        spill: Vec::new(),
         entities: in_data(level),
     };
     converted.reaching = block_entities(&mut converted.chunk.sections, level, pos, version);
+    // After the data, which the shown blocks carry with them.
+    converted.spill = reach::things(&converted.chunk.sections, pos);
     Some(converted)
 }
 

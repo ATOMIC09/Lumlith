@@ -1,6 +1,7 @@
 //! A Java Edition world folder, read only.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rayon::prelude::*;
 use world::{Bounds, Chunk, ChunkPos, Dimension, WorldError, WorldSource};
@@ -13,6 +14,7 @@ use crate::chunk::convert;
 use crate::entities::Thing;
 use crate::level::Level;
 use crate::nbt::{Tag, read_root};
+use crate::reach;
 use crate::region::{self, Table};
 
 /// From this data version on (1.18) the overworld reaches from -64 to 320.
@@ -24,6 +26,10 @@ const ENTITIES: &str = "entities";
 /// Chunks whose biomes are kept, and chunks read for their biomes that wait for their blocks.
 const BIOMES_KEPT: usize = 4096;
 const CHUNKS_KEPT: usize = 64;
+/// Chunks whose blocks that reach across a side are kept, and chunks looked at for them whose
+/// data waits for its own turn.
+const EDGES_KEPT: usize = 65536;
+const DATA_KEPT: usize = 2048;
 
 /// The folder of each dimension, in the order of `DIMENSIONS`: the layout of 26.1 on when its
 /// overworld is there, else the old one.
@@ -44,12 +50,19 @@ fn slot(dim: Dimension) -> usize {
     }
 }
 
+/// Those of `spill` whose cell lies outside the chunk at `pos`.
+fn across(spill: &[Thing], pos: ChunkPos) -> Vec<Thing> {
+    let outside = spill.iter().filter(|t| reach::leaves(t, pos));
+    outside.cloned().collect()
+}
+
 /// A converted chunk that still lacks what shows in its cells, and the things its own data
 /// gives for that.
 #[derive(Clone)]
 struct Bare {
     chunk: Chunk,
     reaching: Vec<Thing>,
+    spill: Vec<Thing>,
     entities: Vec<Thing>,
 }
 
@@ -68,6 +81,10 @@ pub struct JavaWorld {
     /// Chunks that were converted for their biomes and not asked for yet.
     waiting: Cache<Option<Bare>>,
     around: Around,
+    /// Per chunk, its blocks that reach across a side.
+    edges: Cache<Arc<Vec<Thing>>>,
+    /// Unpacked chunks that were looked at from beside and not converted yet.
+    data: Cache<Arc<Vec<u8>>>,
 }
 
 fn fnv(hash: u64, bytes: &[u8]) -> u64 {
@@ -131,6 +148,8 @@ impl JavaWorld {
             biomes: Cache::new(BIOMES_KEPT),
             waiting: Cache::new(CHUNKS_KEPT),
             around,
+            edges: Cache::new(EDGES_KEPT),
+            data: Cache::new(DATA_KEPT),
         })
     }
 
@@ -193,12 +212,19 @@ impl JavaWorld {
         }))
     }
 
-    /// Reads and converts a chunk, and keeps its biomes.
-    fn load(&self, path: &Path, key: Key) -> Result<Option<Loaded>, WorldError> {
+    /// Reads and converts a chunk, and keeps its biomes. `now` is its table entry.
+    fn load(
+        &self,
+        path: &Path,
+        key: Key,
+        now: region::Entry,
+    ) -> Result<Option<Loaded>, WorldError> {
         let (dim, pos) = key;
-        let read = region::read_with(path, pos, |bytes| {
-            Ok(convert(&read_root(&bytes)?.1, dim, pos))
-        })?;
+        let parse = |bytes: &[u8]| Ok(convert(&read_root(bytes)?.1, dim, pos));
+        let read = match self.data.take(key, now) {
+            Some(bytes) => Some((now, parse(&bytes)?)),
+            None => region::read_with(path, pos, |bytes| parse(&bytes))?,
+        };
         Ok(read.map(|(entry, converted)| {
             let (bare, biomes) = converted
                 .map(|c| {
@@ -206,14 +232,40 @@ impl JavaWorld {
                     let bare = Bare {
                         chunk: c.chunk,
                         reaching: c.reaching,
+                        spill: c.spill,
                         entities: c.entities,
                     };
                     (bare, c.biomes)
                 })
                 .unzip();
+            let spill = bare.as_ref().map_or(&[][..], |b| &b.spill);
+            self.edges.keep(key, Arc::new(across(spill, pos)));
             self.biomes.put(key, entry, biomes.clone());
             (entry, bare, biomes)
         }))
+    }
+
+    /// The blocks of a chunk that reach across one of its sides, for the chunks beside it.
+    fn edge_of(&self, key: Key) -> Option<Arc<Vec<Thing>>> {
+        let (dim, pos) = key;
+        self.chunks[slot(dim)].binary_search(&pos).ok()?;
+        if let Some(found) = self.edges.kept(key) {
+            return Some(found);
+        }
+        let path = self.file(dim, REGION, pos);
+        // A chunk that cannot be read now is passed over and tried again next time.
+        let (entry, bytes) = region::read_with(&path, pos, Ok).ok()??;
+        let found = if reach::mentions(&bytes) {
+            let converted = convert(&read_root(&bytes).ok()?.1, dim, pos);
+            converted.map_or_else(Vec::new, |c| across(&c.spill, pos))
+        } else {
+            Vec::new()
+        };
+        let found = Arc::new(found);
+        self.edges.keep(key, found.clone());
+        // Its own turn need not unpack it again.
+        self.data.put(key, entry, Arc::new(bytes));
+        Some(found)
     }
 
     /// The heights between which the game can hold blocks: from, and to without it.
@@ -228,9 +280,26 @@ impl JavaWorld {
     fn complete(&self, dim: Dimension, bare: Bare) -> Chunk {
         let Bare {
             mut chunk,
-            reaching,
+            mut reaching,
+            mut spill,
             entities,
         } = bare;
+        let pos = chunk.pos;
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let beside = ChunkPos {
+                    x: pos.x.saturating_add(dx),
+                    z: pos.z.saturating_add(dz),
+                };
+                if (dx, dz) != (0, 0)
+                    && let Some(found) = self.edge_of((dim, beside))
+                {
+                    spill.extend(found.iter().cloned());
+                }
+            }
+        }
+        spill.retain(|t| reach::takes(&chunk.sections, pos, t));
+        reaching.append(&mut spill);
         let near = self.around.near(slot(dim), dim, chunk.pos, entities);
         let things = near.iter().flat_map(|part| part.iter()).chain(&reaching);
         attach::shown(&mut chunk.sections, chunk.pos, self.heights(dim), things);
@@ -251,7 +320,7 @@ impl JavaWorld {
         if let Some(biomes) = self.biomes.get(key, now) {
             return Ok(biomes);
         }
-        let Some((entry, bare, biomes)) = self.load(&path, key)? else {
+        let Some((entry, bare, biomes)) = self.load(&path, key, now)? else {
             return Ok(None);
         };
         self.waiting.put(key, entry, bare);
@@ -279,7 +348,7 @@ impl WorldSource for JavaWorld {
         };
         let bare = match self.waiting.take(key, now) {
             Some(bare) => bare,
-            None => self.load(&path, key)?.and_then(|(_, bare, _)| bare),
+            None => self.load(&path, key, now)?.and_then(|(_, bare, _)| bare),
         };
         Ok(bare.map(|bare| self.complete(dim, bare)))
     }

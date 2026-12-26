@@ -72,6 +72,15 @@ pub fn faces(name: &str) -> Option<Vec<LayerFace>> {
     )
 }
 
+/// The corners, in 1/16 block, of all sides of a state's shape; nothing for one that is not ours.
+pub(crate) fn sides(state: &BlockState) -> Vec<[[f32; 3]; 4]> {
+    let pieces = kinds::pieces(state, &|_| false).unwrap_or_default();
+    assemble::placed(&pieces)
+        .iter()
+        .map(|p| p.corners)
+        .collect()
+}
+
 /// The model of a state whose shape the files do not hold; `None` when it is not one of ours or
 /// the game lacks a picture it needs.
 pub(crate) fn model(files: &GameFiles, state: &BlockState) -> Option<(Family, Model)> {

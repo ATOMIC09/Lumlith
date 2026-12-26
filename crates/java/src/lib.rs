@@ -25,6 +25,7 @@ mod names;
 pub mod nbt;
 mod packed;
 mod pictures;
+mod reach;
 pub mod region;
 mod save;
 pub mod sky;
