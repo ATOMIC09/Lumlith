@@ -38,19 +38,23 @@ It opens worlds of both Bedrock Edition and Java Edition.
 
 - Map with block textures, terrain shading, water depth and a chunk grid
 - Isometric view from four directions
-- 3D view with a path-traced preview
+- 3D view that shows the look of the render
 - "Hide above" to cut away roofs and terrain at any height
 - Find blocks, biomes and signs, and save places with a name
 
 **Images**
 
+- Looks to choose from: Preview, Fancy as in the game, and Path tracing
 - Path tracing on the GPU, with a noise filter
+- Blur in front of and behind the build, sunbeams, light through stained glass
+- 360° pictures
+- Several views of one build, rendered in one go
 - A render shows itself while it runs and can be finished early
 - Saves PNG, 16-bit PNG and EXR; Ctrl+C copies the picture
 - Sun and moon, clouds with shadows at any height, and fog
 - The light and sky of the Nether and the End
 - Scenes can be saved and opened again
-- The whole map, or the part in view, saved as one picture
+- The whole map or isometric view, or the part in view, saved as one picture
 
 Textures and models are loaded from the installed game: Bedrock Edition's for Bedrock worlds, Java Edition's for Java worlds. None are included here.
 
@@ -80,7 +84,7 @@ Textures and models are loaded from the installed game: Bedrock Edition's for Be
 
    ![The 3D view with a finished render below the button](docs/images/window-3d.jpg)
 
-**Isometric** shows the world at an angle. Turn it with `Q` and `E` or the arrows at the right, and switch on **Path tracing** for the light of a finished render.
+**Isometric** shows the world at an angle. Turn it with `Q` and `E` or the arrows at the right, and choose a **Look** at the right: **Path tracing** gives the light of a finished render.
 
 ![The isometric view with path tracing on](docs/images/window-isometric.jpg)
 

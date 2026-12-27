@@ -178,10 +178,11 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Sky colour where no land is | Belongs to the time of day |
 | Time of day strip and clock, and the sun dial; only in the overworld | Sets sun, shadows and lamps; the Nether and the End have no sun |
 | "Shading" | Off shows the plain colours with a fixed shade per side |
-| "Look" without a heading: "Preview", "Path tracing"; "Preview" at the first start, remembered apart from 3D; dimmed while "Shading" is off | How the picture is lit. "Path tracing" costs time and power, so only on request. The view is the look itself, so there is no "Show in 3D view" |
+| "Look" without a heading: the looks of 3D; "Preview" at the first start, remembered apart from 3D; dimmed while "Shading" is off | How the picture is lit. "Path tracing" costs time and power, so only on request. The view is the look itself, so there is no "Show in 3D view" |
 | The sample picture above it, as in 3D, but the pond seen from above; there while the height scale keeps 180 points beside it | Says what a look does before the whole view is made anew |
 | Turn left, the direction one looks to ("North-west"), turn right | Shows what stands behind; the word says how the picture lies against the map. The picture spins the way the arrow points. The view swings round in 0.3 s, so that the eye can follow where each thing went |
 | Height scale with "Hide above" | Opens roofs; its value is the map's |
+| Arrow beside "Screenshot": "In view", "Whole map", with sizes, pixels and "About 4 min" | As on the map, in the look, side, time and cut of the view: an area that 3D cannot show, in one picture. The time decides between the sizes |
 | "This part is too dense for this zoom. Zoom in." | Says why a part stays empty |
 
 **3D.** The picture keeps the output's shape, as large as it fits; the controls of the render sit in the side column, in two tabs; a line, the button "Render" and the queue stand under both. In a low window the rows stand closer.
@@ -194,16 +195,20 @@ Everything but drawing and moving the box on the map works without a pointer.
 | X, Y and Z of the camera, in whole blocks, at the left of the status bar | Says where one stands, as the map does under the pointer |
 | Tabs "Scene" and "Render"; "Scene" at the start of the program, then the one used last | One column would no longer fit. "Scene" is how the picture looks, "Render" what file comes out |
 | **Scene:** the sample picture, a pond at dusk with torches, 280 x 140, in the look that is chosen or under the pointer | Water, lamps and mirrors show what a look does; the same place each time, so that only the look changes. A render by Lumlith that comes with the program. Where the column is too low it stands beside the row while the pointer rests on a word |
-| "Look" without a heading: "Preview", "Path tracing"; the second in a new scene | How the scene is lit, in the view, in the render and in the file. "Preview" is the quick light: real shadows of the sun, no noise, done in one go |
+| "Look" without a heading: "Preview", "Fancy", "Path tracing"; the last in a new scene | How the scene is lit, in the view, in the render and in the file. "Preview" is the quick light: real shadows of the sun, no noise, done in one go. "Fancy" is the light of the game: no shadows of the sun, lamps by their levels |
 | "Show in 3D view"; remembered; dimmed with "Preview" | Whether the view shows the look itself, or the light of "Preview" while one flies and builds: the graphics card rests then. With "Preview" both are the same |
 | Time of day strip and clock, in the overworld | Sets the sun; the colours show where night starts. The scene keeps the time in the other dimensions, which have no sun |
 | "Clouds", in the overworld: "Off", or their height, Y 64 to 1,024, with a mark at 192 and the hint "In the game: Y 192"; at 192 in a new scene, never changes by itself | A big box is seen from far above and a tall building reaches over them: there the clouds are in the way, or wanted at another height. One row like "Fog", so the column gets no higher |
 | "Purple glow", in the End, in the place of "Clouds"; on in a new scene | Whether the End's sky glows |
-| "Brightness" | Makes a dark place readable, or a bright one softer |
+| "Brightness"; with "Fancy" 0 to 100 %, the setting of the game | Makes a dark place readable, or a bright one softer |
 | "Fog": "Off", or the distance where nothing but fog is left, 2048 to 64 blocks | Lets the cut edge of a box melt into the sky, and gives depth. Starts "Off" in every new box. In the Nether a mark and the hint "In the game: 96 blocks" give the game's own distance, to find and set it |
 | "Field of view", 30 to 110 degrees | How much of the scene the picture takes in; a wide angle for rooms, a narrow one for far buildings |
-| **Render:** "Resolution", "Samples" | The output of this scene. "Samples" is dimmed with "Preview", which has none |
-| "Remove noise"; on at the first start, remembered; dimmed with "Preview" | Takes the grain out of renders and of the view; off for those who clean pictures elsewhere or want the finest texture of light |
+| "Blur": "Off", 1 to 100 %; "Off" in a new scene | Sets the build apart from what is before and behind it. Sharp is what stands in the middle of the picture, until "Sharp here" in the menu chose a point |
+| "Sunbeams": "Off", 1 to 100 %; "Off" in a new scene; in the overworld; dimmed without path tracing | Light one can see in the air, through windows and between towers |
+| "Views": a row per kept place with its name; "+" with the hint "Save this view"; a click goes there, a click on the name changes it; "Render all 3" | Several pictures of one build, and again after the build has changed. The time of day belongs to the scene, not to a view |
+| **Render:** "Picture": "Normal", "360" | "360" is all around the camera in one picture, for viewers that let one look about |
+| "Resolution", "Samples" | The output of this scene. "Samples" is dimmed with "Preview" and "Fancy", which have none |
+| "Remove noise"; on at the first start, remembered; dimmed with "Preview" and "Fancy" | Takes the grain out of renders and of the view; off for those who clean pictures elsewhere or want the finest texture of light |
 | "Save to" and the folder's name, the whole path as a hint | Chooses where renders go; remembered. Screenshots and scenes have folders of their own, so that one of them does not send the next render elsewhere |
 | "File": "PNG", "PNG 16-bit", "EXR", each with a hint; remembered | For those who go on working on the picture: more steps between colours, or the whole light. The same for every scene; a screenshot stays a PNG |
 | **Under both:** "About 8 s to render"; in a low window in the button, "Render, about 8 s" | The user lowers resolution or samples when it is too long |
@@ -214,7 +219,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Progress bar with samples, on the running row only | Shows whether to wait |
 | Open and "Show in folder"; cancel; up and down | The actions of a done, a running or a waiting render |
 | "Samples 64 of 1024", or "Paused while a render runs", with path tracing on; left out first in a narrow window | Says how settled the preview is and why it stopped |
-| Menu on right click: "Turn around this block", "Copy coordinates"; "Turning around 12 64 -3" while that is on | To look at one building from all sides |
+| Menu on right click: "Turn around this block", "Sharp here", "Copy coordinates"; "Turning around 12 64 -3" while that is on | To look at one building from all sides |
 | Show whole box, once the camera was moved | The way back when lost |
 
 **Installer.** Windows draws its pages, always light; a page only where there is something to decide or to wait for. At the left a render by the user, so that one sees at once what the program makes.
