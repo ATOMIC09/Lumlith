@@ -15,11 +15,13 @@ mod draw;
 mod job;
 mod marks;
 mod rows;
+mod walk;
 
 use job::Job;
 pub use marks::GROUND;
 use marks::{Dot, Marks};
 use rows::Pick;
+use walk::Walk;
 
 use crate::opening::World;
 use crate::pins::{Kind, Pin};
@@ -62,9 +64,10 @@ pub struct Env<'a> {
 /// A hit that was chosen.
 enum Chosen {
     Block {
-        spots: Job<Spots>,
-        /// Which of the nearest places is shown.
-        at: usize,
+        /// The id that is sought.
+        id: String,
+        spots: Job<Arc<Spots>>,
+        walk: Walk,
         moved: bool,
     },
     Biome {
@@ -82,6 +85,9 @@ enum Chosen {
 enum Press {
     Up,
     Down,
+    /// Up and Down with Shift.
+    BlockUp,
+    BlockDown,
     Enter,
 }
 
@@ -222,6 +228,8 @@ impl Finder {
                 }
                 Key::ArrowUp | Key::ArrowDown | Key::Enter if self.focused => {
                     self.presses.push(match key {
+                        Key::ArrowUp if modifiers.shift => Press::BlockUp,
+                        Key::ArrowDown if modifiers.shift => Press::BlockDown,
                         Key::ArrowUp => Press::Up,
                         Key::ArrowDown => Press::Down,
                         _ => Press::Enter,
@@ -242,8 +250,11 @@ impl Finder {
         for biome in self.biomes.values_mut() {
             busy |= biome.spots.poll(ctx);
         }
-        if let Some(Chosen::Block { spots, .. }) = &mut self.chosen {
+        if let Some(Chosen::Block { spots, walk, .. }) = &mut self.chosen {
             busy |= spots.poll(ctx);
+            if let Some(blocks) = &mut walk.blocks {
+                busy |= blocks.poll(ctx);
+            }
         }
         busy
     }
@@ -304,12 +315,15 @@ impl Finder {
                 self.text.clone_from(&held.name);
                 let (world, dim, near) = (Arc::clone(env.world), env.dim, env.near);
                 let id = held.ids.first().cloned().unwrap_or_default();
+                let what = id.clone();
                 let spots = Job::start(ctx, move |state| {
-                    world.open.spots(dim, Sought::Block(&id), near, state)
+                    let spots = world.open.spots(dim, Sought::Block(&what), near, state);
+                    spots.map(|s| s.map(Arc::new))
                 });
                 Chosen::Block {
+                    id,
                     spots,
-                    at: 0,
+                    walk: Walk::default(),
                     moved: false,
                 }
             }
@@ -360,10 +374,14 @@ impl Finder {
     /// Moves to the nearest place once it is found.
     fn arrive(&mut self, dim: Dimension, asks: &mut Vec<Ask>) {
         let (spots, moved) = match &mut self.chosen {
-            Some(Chosen::Block { spots, moved, .. }) => (spots.get(), moved),
+            Some(Chosen::Block { spots, moved, .. }) => {
+                let spots = spots.get().map(|r| r.as_deref());
+                (spots, moved)
+            }
             Some(Chosen::Biome { id, moved }) => {
                 let biome = self.biomes.get(&(dim, id.clone()));
-                (biome.and_then(|b| b.spots.get()), moved)
+                let spots = biome.and_then(|b| b.spots.get());
+                (spots.map(Result::as_ref), moved)
             }
             _ => return,
         };
@@ -372,18 +390,6 @@ impl Finder {
         {
             *moved = true;
             if let Some(&[x, y, z]) = spots.nearest.first() {
-                asks.push(Ask::GoTo(x, Some(y), z));
-            }
-        }
-    }
-
-    /// Goes to the next or the previous place of the chosen block.
-    fn walk(&mut self, on: bool, asks: &mut Vec<Ask>) {
-        if let Some(Chosen::Block { spots, at, .. }) = &mut self.chosen
-            && let Some(Ok(spots)) = spots.get()
-        {
-            *at = rows::step(*at, spots.nearest.len(), on);
-            if let Some(&[x, y, z]) = spots.nearest.get(*at) {
                 asks.push(Ask::GoTo(x, Some(y), z));
             }
         }
@@ -407,14 +413,16 @@ impl Finder {
     fn marks(&self, dim: Dimension) -> Marks<'_> {
         let mut marks = Marks::default();
         match &self.chosen {
-            Some(Chosen::Block { spots, at, .. }) => {
+            Some(Chosen::Block { spots, walk, .. }) => {
                 if let Some(Ok(spots)) = spots.get() {
+                    // Too many for points: the chunks, and over them the group looked at.
                     if spots.total > MOST_SPOTS as u64 {
                         marks.chunks = &spots.chunks;
+                        marks.points = walk.held();
                     } else {
                         marks.points = &spots.nearest;
                     }
-                    marks.ring = spots.nearest.get(*at).copied();
+                    marks.ring = walk.block(spots);
                 }
             }
             Some(Chosen::Biome { id, .. }) => {

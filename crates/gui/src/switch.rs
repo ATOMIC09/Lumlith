@@ -1,7 +1,6 @@
 //! A switch: a row with a label on the left and, at its right end, a track whose knob lies to
 //! the right when on. And the settings that have one: shading, path tracing, remove noise, the
-//! scene file, the End's purple glow, the chunk grid and
-//! the places.
+//! scene file, the End's purple glow, the chunk grid and the places.
 
 use eframe::egui::{self, Align, CursorIcon, Rect, Sense, pos2, vec2};
 use project::RenderFile;

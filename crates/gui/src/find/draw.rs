@@ -76,7 +76,7 @@ impl Finder {
         asks: &mut Vec<Ask>,
         drawn: &mut Vec<String>,
     ) -> bool {
-        let busy = self.poll(ctx);
+        let mut busy = self.poll(ctx);
         if self.wanted {
             self.wanted = false;
             ctx.memory_mut(|m| m.request_focus(field_id()));
@@ -86,6 +86,7 @@ impl Finder {
         for press in std::mem::take(&mut self.presses) {
             self.press(ctx, env, press, asks);
         }
+        busy |= self.follow(ctx, env);
         let width = (env.area.width() - 2.0 * INSET).clamp(NARROWEST, WIDTH);
         let min = (env.area.min + vec2(INSET, INSET)).round();
         let field = Rect::from_min_size(min, vec2(width, HIGH));
@@ -307,11 +308,15 @@ impl Finder {
         }
     }
 
-    /// The row Enter and the arrows act on, or the places of a chosen block.
+    /// The row Enter and the arrows act on, or the groups and blocks of a chosen block.
     fn press(&mut self, ctx: &egui::Context, env: &Env<'_>, press: Press, asks: &mut Vec<Ask>) {
         if self.chosen.is_some() {
-            if press != Press::Enter {
-                self.walk(press == Press::Down, asks);
+            match press {
+                Press::Up | Press::Down => self.walk_groups(press == Press::Down, asks),
+                Press::BlockUp | Press::BlockDown => {
+                    self.walk_blocks(press == Press::BlockDown, asks);
+                }
+                Press::Enter => {}
             }
             return;
         }
@@ -327,7 +332,10 @@ impl Finder {
                 self.choose(ctx, env, row.pick, asks);
             }
             Press::Enter => {}
-            _ => self.row = rows::step(self.row, all.len(), press == Press::Down),
+            _ => {
+                let down = matches!(press, Press::Down | Press::BlockDown);
+                self.row = rows::step(self.row, all.len(), down);
+            }
         }
     }
 

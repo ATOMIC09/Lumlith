@@ -5,10 +5,10 @@ use std::sync::Arc;
 use eframe::egui::{
     self, Align, CursorIcon, Galley, Painter, Pos2, Rect, Sense, Stroke, pos2, vec2,
 };
-use project::MOST_SPOTS;
 use world::{ChunkPos, Section};
 
 use super::draw::{BUTTON, SIDE, Under};
+use super::walk::Counts;
 use super::{Ask, Chosen, Env, Finder, is_air};
 use crate::box_view::text_button;
 use crate::focus::{self, Region};
@@ -24,8 +24,8 @@ const HIDE: &str = "Hide blocks above it";
 /// What is said of a chosen hit, from the top.
 #[derive(Default)]
 pub(super) struct Card {
-    /// "1 of 37", with the buttons back and on.
-    count: Option<String>,
+    /// The blocks, the group and the block in it, the last two with buttons back and on.
+    counts: Option<Counts>,
     /// A sign's text or the chunks of a biome.
     pub(super) words: Option<String>,
     /// X, Y and Z, those that are known.
@@ -36,11 +36,14 @@ pub(super) struct Card {
 
 impl Card {
     pub(super) fn height(&self, words: f32) -> f32 {
-        let count = self.count.as_ref().map_or(0.0, |_| BUTTON + 4.0);
+        let counts = self
+            .counts
+            .as_ref()
+            .map_or(0.0, |c| LINE + c.rows.len() as f32 * (BUTTON + 4.0));
         let words = self.words.as_ref().map_or(0.0, |_| words + 4.0);
         let place = if self.place.is_empty() { 0.0 } else { LINE };
         let hide = self.hide.map_or(0.0, |_| BUTTON + 8.0);
-        16.0 + count + words + place + hide
+        16.0 + counts + words + place + hide
     }
 }
 
@@ -68,13 +71,13 @@ impl Finder {
         let mut card = Card::default();
         let mut hide_at = None;
         match &self.chosen {
-            Some(Chosen::Block { spots, at, .. }) => match spots.get() {
+            Some(Chosen::Block { spots, walk, .. }) => match spots.get() {
                 Some(Ok(spots)) => {
-                    let Some(&place) = spots.nearest.get(*at) else {
+                    let (Some(counts), Some(place)) = (walk.counts(spots), walk.block(spots))
+                    else {
                         return Under::Words("Nothing found".to_string());
                     };
-                    let number = commas(*at as u64 + 1);
-                    card.count = Some(format!("{number} of {}", commas(spots.total)));
+                    card.counts = Some(counts);
                     card.place = xyz(place);
                     hide_at = Some(place);
                 }
@@ -138,32 +141,36 @@ impl Finder {
     ) {
         let (left, right) = (rect.left() + SIDE, rect.right() - SIDE);
         let mut top = rect.top() + 8.0;
-        if let Some(count) = card.count {
-            let at = pos2(left, top + BUTTON / 2.0);
-            text::line(
-                ui.painter(),
-                at,
-                Align::Min,
-                &count,
-                regular(14.0),
-                theme::TEXT,
-            );
-            drawn.push(count);
-            let many = match &self.chosen {
-                Some(Chosen::Block { spots, .. }) => spots
-                    .get()
-                    .and_then(|s| s.as_ref().ok())
-                    .is_some_and(|s| s.total.min(MOST_SPOTS as u64) > 1),
-                _ => false,
+        if let Some(counts) = card.counts {
+            let mut say = |ui: &egui::Ui, y: f32, words: String| {
+                let at = pos2(left, y);
+                text::line(
+                    ui.painter(),
+                    at,
+                    Align::Min,
+                    &words,
+                    regular(14.0),
+                    theme::TEXT,
+                );
+                drawn.push(words);
             };
-            for (on, x) in [(false, right - 2.0 * BUTTON - 6.0), (true, right - BUTTON)] {
-                let shape = Rect::from_min_size(pos2(x, top), vec2(BUTTON, BUTTON));
-                if arrow(ui, shape, on, many) {
-                    self.walk(on, asks);
-                    ui.ctx().request_repaint();
+            say(ui, top + LINE / 2.0, counts.total);
+            top += LINE;
+            for (row, (words, usable)) in counts.rows.into_iter().enumerate() {
+                say(ui, top + BUTTON / 2.0, words);
+                for (on, x) in [(false, right - 2.0 * BUTTON - 6.0), (true, right - BUTTON)] {
+                    let shape = Rect::from_min_size(pos2(x, top), vec2(BUTTON, BUTTON));
+                    if arrow(ui, shape, (row, on), usable) {
+                        if row == 0 {
+                            self.walk_groups(on, asks);
+                        } else {
+                            self.walk_blocks(on, asks);
+                        }
+                        ui.ctx().request_repaint();
+                    }
                 }
+                top += BUTTON + 4.0;
             }
-            top += BUTTON + 4.0;
         }
         if let Some(words) = card.words {
             let galley = wrapped(ui.painter(), &words, rect.width() - 2.0 * SIDE);
@@ -219,9 +226,9 @@ pub(super) fn wrapped(painter: &Painter, words: &str, width: f32) -> Arc<Galley>
     painter.layout(shown, regular(14.0), theme::TEXT, width)
 }
 
-/// The button back or on; true when it is clicked and `usable`.
-fn arrow(ui: &mut egui::Ui, rect: Rect, on: bool, usable: bool) -> bool {
-    let id = egui::Id::unique(("find arrow", on));
+/// The button back or on of a row; true when it is clicked and `usable`.
+fn arrow(ui: &mut egui::Ui, rect: Rect, (row, on): (usize, bool), usable: bool) -> bool {
+    let id = egui::Id::unique(("find arrow", row, on));
     let sense = if usable {
         Sense::click()
     } else {
@@ -273,14 +280,18 @@ mod tests {
     #[test]
     fn a_card_is_as_high_as_what_it_holds() {
         let mut card = Card {
-            count: Some("1 of 37".to_string()),
+            counts: Some(Counts {
+                total: "103 blocks".to_string(),
+                rows: [("Group 1 of 3", true), ("Block 1 of 91", true)]
+                    .map(|(words, usable)| (words.to_string(), usable)),
+            }),
             place: vec![("X", 1)],
             hide: Some(75),
             ..Card::default()
         };
-        assert_eq!(card.height(0.0), 120.0);
+        assert_eq!(card.height(0.0), 184.0);
         card.hide = None;
-        assert_eq!(card.height(0.0), 80.0);
+        assert_eq!(card.height(0.0), 144.0);
     }
 
     #[test]
