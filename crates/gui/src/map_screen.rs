@@ -510,7 +510,8 @@ impl MapScreen {
         self.act(&ctx);
         self.pins_news(&ctx);
         self.scripted = renders.scripted();
-        if copy_picture::wanted(&ctx) {
+        // The name of a place being typed keeps the copy, with only a caret too.
+        if !self.pins.typing() && copy_picture::wanted(&ctx) {
             if renders.large_open() {
                 if renders.copy_large(&ctx) {
                     self.say(&ctx, copy_picture::COPIED, copy_picture::SAYS_COPIED);

@@ -3,6 +3,7 @@
 
 use std::io::Write as _;
 
+use eframe::egui::text_edit::TextEditState;
 use eframe::egui::text_selection::LabelSelectionState;
 use eframe::egui::{self, ColorImage, Event};
 
@@ -14,7 +15,15 @@ pub const SAYS_COPIED: f64 = 2.0;
 /// Whether this frame asks for the picture: a copy that no text has a use for.
 pub fn wanted(ctx: &egui::Context) -> bool {
     let asked = ctx.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy)));
-    asked && !ctx.text_edit_focused() && !ctx.plugin::<LabelSelectionState>().lock().has_selection()
+    asked && !field_selection(ctx) && !ctx.plugin::<LabelSelectionState>().lock().has_selection()
+}
+
+/// Whether the field with the keyboard has text selected; a caret alone has nothing to copy.
+fn field_selection(ctx: &egui::Context) -> bool {
+    let focused = ctx.memory(|m| m.focused());
+    let state = focused.and_then(|id| TextEditState::load(ctx, id));
+    let range = state.and_then(|state| state.cursor.char_range());
+    range.is_some_and(|range| !range.is_empty())
 }
 
 /// FNV-1a of the red, green and blue bytes, row by row.
@@ -54,9 +63,11 @@ mod tests {
         assert_eq!(checksum(&solid), 0xd94d_1218_6c0f_2fb7);
     }
 
-    /// A frame with a copy and a text field, which has the keyboard or not: whether the picture
-    /// is asked for, and the text that goes to the clipboard.
-    fn copy_beside_a_field(ctx: &egui::Context, focused: bool) -> (bool, Option<String>) {
+    /// A frame with a copy and a text field, which has the keyboard or not and all of its text
+    /// selected or only a caret: whether the picture is asked for, and the text that goes to the
+    /// clipboard.
+    fn copy_beside_a_field(focused: bool, select: bool) -> (bool, Option<String>) {
+        let ctx = egui::Context::default();
         let id = egui::Id::unique("a field");
         let mut text = "Old mill".to_string();
         let mut frame = |events| {
@@ -84,22 +95,28 @@ mod tests {
             (asked, copied)
         };
         frame(Vec::new());
-        frame(vec![Event::Key {
-            key: egui::Key::A,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::COMMAND,
-        }]);
+        if select {
+            frame(vec![Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }]);
+        }
         frame(vec![Event::Copy])
     }
 
     #[test]
-    fn a_field_in_use_copies_its_text_and_not_the_picture() {
-        let ctx = egui::Context::default();
-        let in_use = copy_beside_a_field(&ctx, true);
-        assert_eq!(in_use, (false, Some("Old mill".to_string())));
-        assert_eq!(copy_beside_a_field(&ctx, false), (true, None));
+    fn selected_text_of_a_field_is_copied_and_not_the_picture() {
+        let selected = copy_beside_a_field(true, true);
+        assert_eq!(selected, (false, Some("Old mill".to_string())));
+    }
+
+    #[test]
+    fn a_field_with_only_a_caret_leaves_the_copy_to_the_picture() {
+        assert_eq!(copy_beside_a_field(true, false), (true, None));
+        assert_eq!(copy_beside_a_field(false, false), (true, None));
     }
 
     #[test]
