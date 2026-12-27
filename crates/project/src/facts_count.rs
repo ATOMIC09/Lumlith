@@ -6,7 +6,7 @@ use bedrock::BedrockWorld;
 use bedrock::biomes::{BiomeSection, ChunkBiomes, read_chunk_biomes};
 use rayon::prelude::*;
 use trace::Watch;
-use world::{AIR, ChunkPos, Dimension, Section};
+use world::{AIR, ChunkPos, Dimension, Section, SectionLayer};
 
 use crate::{Error, JobState, Kind, OpenWorld, Stage, other};
 
@@ -41,11 +41,28 @@ struct Tally {
 
 const DIMENSIONS: [Dimension; 3] = [Dimension::Overworld, Dimension::Nether, Dimension::End];
 
-fn is_block(name: &str) -> bool {
+pub(crate) fn is_block(name: &str) -> bool {
     !matches!(
         name,
         "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air" | AIR
     )
+}
+
+/// The cells of a layer for each entry of its palette.
+pub(crate) fn cells_of(layer: &SectionLayer) -> Vec<u64> {
+    let mut cells = vec![0u64; layer.palette.len()];
+    if layer.indices.is_empty() {
+        if let Some(first) = cells.first_mut() {
+            *first = 4096;
+        }
+    } else {
+        for &i in &layer.indices {
+            if let Some(n) = cells.get_mut(usize::from(i)) {
+                *n += 1;
+            }
+        }
+    }
+    cells
 }
 
 impl Tally {
@@ -53,19 +70,7 @@ impl Tally {
     fn add_blocks(&mut self, sections: &[Section]) -> bool {
         let before = self.blocks;
         for layer in sections.iter().filter_map(|s| s.layers.first()) {
-            // Cells for each palette entry.
-            let mut cells = vec![0u64; layer.palette.len()];
-            if layer.indices.is_empty() {
-                if let Some(first) = cells.first_mut() {
-                    *first = 4096;
-                }
-            } else {
-                for &i in &layer.indices {
-                    if let Some(n) = cells.get_mut(usize::from(i)) {
-                        *n += 1;
-                    }
-                }
-            }
+            let cells = cells_of(layer);
             for (state, n) in layer.palette.iter().zip(cells) {
                 if n > 0 && is_block(&state.name) {
                     self.blocks += n;
@@ -121,7 +126,7 @@ impl Tally {
 
 /// The place of a chunk's records in the database's order, so that chunks read one after
 /// another share its blocks.
-fn key_order(pos: ChunkPos) -> (u32, u32) {
+pub(crate) fn key_order(pos: ChunkPos) -> (u32, u32) {
     ((pos.x as u32).swap_bytes(), (pos.z as u32).swap_bytes())
 }
 

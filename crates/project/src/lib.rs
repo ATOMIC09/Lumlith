@@ -18,6 +18,7 @@ mod edition;
 mod facts;
 mod facts_count;
 mod facts_report;
+mod find;
 mod game_folder;
 mod iso_far;
 mod iso_loader;
@@ -53,6 +54,10 @@ pub use column_tints::column_tints;
 pub use edition::{Cells, Edition, Packs, Tints, WorldBiomes};
 pub use facts::{Facts, Textures};
 pub use facts_count::Counts;
+pub use find::{
+    BiomeHeld, BlockHeld, Group, HIT_LIMIT, Hits, Holdings, MOST_SPOTS, SignHeld, Sought, Spots,
+    TypedPlace, parse_place,
+};
 pub use iso_pick::{IsoBlocks, IsoHit, IsoTops};
 pub use iso_plane::{ISO_PITCH, IsoPlane};
 pub use iso_regions::{IsoLibrary, IsoPrepared};

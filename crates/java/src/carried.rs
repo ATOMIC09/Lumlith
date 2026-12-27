@@ -180,6 +180,38 @@ fn sign(tag: &Tag, version: i32) -> Option<Data> {
     (!blank(&front) || !blank(&back)).then_some(Data::Sign { front, back })
 }
 
+/// The text of every sign of a chunk that has some, front and back in one line, with its
+/// position. `level` is the part of the chunk that holds its data.
+pub(crate) fn sign_texts(level: &Tag, version: i32) -> Vec<([i32; 3], String)> {
+    let list = level
+        .get("block_entities")
+        .or_else(|| level.get("TileEntities"))
+        .and_then(Tag::as_list)
+        .unwrap_or_default();
+    let read = |tag: &Tag| {
+        let id = tag.get("id").and_then(Tag::as_str)?;
+        if Kind::of_id(id) != Some(Kind::Sign) {
+            return None;
+        }
+        let number = |key| tag.get(key).and_then(Tag::as_int);
+        let pos = [number("x")?, number("y")?, number("z")?];
+        let Data::Sign { front, back } = sign(tag, version)? else {
+            return None;
+        };
+        let lines = front.lines.iter().chain(&back.lines);
+        let words: Vec<String> = lines
+            .flat_map(|runs| {
+                let line: String = runs.iter().map(|r| r.text.as_str()).collect();
+                line.split_whitespace()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        (!words.is_empty()).then(|| (pos, words.join(" ")))
+    };
+    list.iter().filter_map(read).collect()
+}
+
 fn old_pattern(code: &str) -> Option<&'static str> {
     OLD_PATTERNS
         .split_whitespace()
@@ -357,5 +389,29 @@ mod tests {
         let outright = |v| components("minecraft:enchantment_glint_override", Tag::Byte(v));
         assert!(read("stick", "components", outright(1)));
         assert!(!read("nether_star", "components", outright(0)));
+    }
+
+    #[test]
+    fn signs_are_listed_in_one_line_and_blank_ones_left_out() {
+        let text = |v: &str| Tag::String(v.to_owned());
+        let sign = |x: i32, lines: [&str; 2]| {
+            compound(&[
+                ("id", text("minecraft:sign")),
+                ("x", Tag::Int(x)),
+                ("y", Tag::Int(64)),
+                ("z", Tag::Int(-3)),
+                ("Text1", text(lines[0])),
+                ("Text3", text(lines[1])),
+            ])
+        };
+        let list = vec![
+            sign(1, [r#""Old  Town""#, r#"{"text":"Hall"}"#]),
+            sign(2, [r#""""#, r#""  ""#]),
+        ];
+        let level = compound(&[("TileEntities", Tag::List(list))]);
+        assert_eq!(
+            sign_texts(&level, 2000),
+            [([1, 64, -3], "Old Town Hall".to_owned())]
+        );
     }
 }

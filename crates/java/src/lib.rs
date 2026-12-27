@@ -63,5 +63,5 @@ pub use files::GameFiles;
 pub use names::Names;
 pub use nbt::Tag;
 pub use renamed::newest_name;
-pub use save::JavaWorld;
+pub use save::{JavaWorld, SignedChunk};
 pub use tints::BiomeTints;

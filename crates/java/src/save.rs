@@ -10,7 +10,8 @@ use crate::around::Around;
 use crate::attach;
 use crate::biomes::ChunkBiomes;
 use crate::cache::{Cache, Key};
-use crate::chunk::{convert, stored_parts};
+use crate::carried::sign_texts;
+use crate::chunk::{convert, finished, stored_parts};
 use crate::entities::Thing;
 use crate::level::Level;
 use crate::nbt::{Tag, read_root};
@@ -70,6 +71,16 @@ struct Bare {
 
 /// A chunk as read: its table entry, and the chunk and biomes if it is finished.
 type Loaded = (region::Entry, Option<Bare>, Option<ChunkBiomes>);
+
+/// A chunk as stored, with what its signs say.
+pub struct SignedChunk {
+    /// The blocks.
+    pub sections: Vec<Section>,
+    /// The biomes.
+    pub biomes: ChunkBiomes,
+    /// Each sign's position and its text, front and back in one line.
+    pub signs: Vec<([i32; 3], String)>,
+}
 
 /// An opened Java Edition world.
 pub struct JavaWorld {
@@ -208,6 +219,25 @@ impl JavaWorld {
         let read = self
             .files
             .read_with(&path, pos, |bytes| Ok(stored_parts(&read_root(&bytes)?.1)))?;
+        Ok(read.and_then(|(_, parts)| parts))
+    }
+
+    /// [`JavaWorld::stored_chunk`] with the text and position of each sign; for searching.
+    pub fn stored_chunk_signed(
+        &self,
+        dim: Dimension,
+        pos: ChunkPos,
+    ) -> Result<Option<SignedChunk>, WorldError> {
+        let path = self.file(dim, REGION, pos);
+        let read = self.files.read_with(&path, pos, |bytes| {
+            let root = read_root(&bytes)?.1;
+            let version = root.get("DataVersion").and_then(Tag::as_int).unwrap_or(0);
+            Ok(stored_parts(&root).map(|(sections, biomes)| SignedChunk {
+                sections,
+                biomes,
+                signs: finished(&root).map_or_else(Vec::new, |l| sign_texts(l, version)),
+            }))
+        })?;
         Ok(read.and_then(|(_, parts)| parts))
     }
 
