@@ -447,7 +447,7 @@ impl PreviewScreen {
             {
                 let (rate, samples) = match settings.look {
                     Look::Preview | Look::Fancy => (self.quick_rate, quick_rays(&scene)),
-                    Look::PathTracing => (self.rate, scene.render.samples),
+                    Look::PathTracing | Look::Vibrant => (self.rate, scene.render.samples),
                 };
                 let size = [scene.image.width, scene.image.height];
                 rate.map(|rate| estimate(rate, size, samples))
@@ -455,7 +455,7 @@ impl PreviewScreen {
             rows.hint,
             drawn,
         );
-        let path = settings.look == Look::PathTracing && switch::path_tracing(&ctx);
+        let path = settings.look.traced() && switch::path_tracing(&ctx);
         let time_held = rows.time_held;
 
         let (picture, size) = placed(area, ppp, [scene.image.width, scene.image.height]);

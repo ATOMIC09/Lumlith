@@ -17,16 +17,20 @@ pub enum Look {
     /// Path traced light.
     #[default]
     PathTracing,
+    /// Path traced light with another sky, light, water and mood.
+    Vibrant,
 }
 
 /// The looks of the 3D view and their words, from the left.
-pub const BOX_LOOKS: [(Look, &str); 3] = [
+pub const BOX_LOOKS: [(Look, &str); 4] = [
     (Look::Preview, "Preview"),
     (Look::Fancy, "Fancy"),
     (Look::PathTracing, "Path tracing"),
+    (Look::Vibrant, "Vibrant"),
 ];
 
-/// The looks of the isometric view.
+/// The looks of the isometric view. "Vibrant" is not drawn there: its word would come last here,
+/// with an [`IsoLook`] of its own.
 pub const ISO_LOOKS: [(Look, &str); 3] = [
     (Look::Preview, "Preview"),
     (Look::Fancy, "Fancy"),
@@ -34,13 +38,20 @@ pub const ISO_LOOKS: [(Look, &str); 3] = [
 ];
 
 impl Look {
+    /// Whether the look is path traced: it takes samples, their noise can be removed, and it
+    /// draws sunbeams.
+    pub fn traced(self) -> bool {
+        matches!(self, Look::PathTracing | Look::Vibrant)
+    }
+
     /// The look of a scene file's mode; albedo, which the window does not open, has the usual
     /// one.
     pub fn of(mode: SceneMode) -> Look {
         match mode {
             SceneMode::Preview => Look::Preview,
             SceneMode::Fancy => Look::Fancy,
-            SceneMode::Path | SceneMode::Albedo | SceneMode::Vibrant => Look::PathTracing,
+            SceneMode::Path | SceneMode::Albedo => Look::PathTracing,
+            SceneMode::Vibrant => Look::Vibrant,
         }
     }
 
@@ -50,6 +61,7 @@ impl Look {
             Look::Preview => SceneMode::Preview,
             Look::Fancy => SceneMode::Fancy,
             Look::PathTracing => SceneMode::Path,
+            Look::Vibrant => SceneMode::Vibrant,
         }
     }
 
@@ -67,7 +79,8 @@ impl Look {
         match self {
             Look::Preview => IsoLook::Preview,
             Look::Fancy => IsoLook::Fancy,
-            Look::PathTracing => IsoLook::Path,
+            // The isometric view has no such look.
+            Look::PathTracing | Look::Vibrant => IsoLook::Path,
         }
     }
 }
@@ -210,6 +223,31 @@ mod tests {
         let told = frame(vec![button(false)]);
         assert_eq!(told.clicked, Some(Look::Preview));
         assert_eq!(frame(Vec::new()).hovered, Some(Look::Preview));
+    }
+
+    #[test]
+    fn every_word_has_room_in_the_column_at_each_display_scale() {
+        for scale in [1.0, 1.25, 1.5, 2.0, 3.0] {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::fonts::system_fonts().unwrap());
+            ctx.set_pixels_per_point(scale);
+            let mut output = ctx.run_ui(RawInput::default(), |root| {
+                let words: f32 = BOX_LOOKS
+                    .iter()
+                    .map(|&(_, word)| {
+                        let galley = root.painter().layout_no_wrap(
+                            word.to_string(),
+                            semibold(14.0),
+                            theme::TEXT,
+                        );
+                        galley.size().x
+                    })
+                    .sum();
+                // The row of 280 points less its frame, with a little room around each word.
+                assert!(words + 4.0 * 6.0 <= 274.0, "{words} at {scale}");
+            });
+            output.textures_delta.clear();
+        }
     }
 
     #[test]

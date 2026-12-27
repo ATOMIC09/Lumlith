@@ -85,8 +85,8 @@ pub fn running(state: &RenderState) -> bool {
     )
 }
 
-/// "1024 samples", or "612 of 1024 samples" for a render that has fewer than were asked for;
-/// the word of its `look` for one with none to count.
+/// "1024 samples", or "612 of 1024 samples" for a render that has fewer than were asked for,
+/// after the word of its `look` if that is Vibrant; the word alone for one with none to count.
 pub fn samples_text(has: u32, asked: u32, look: SceneMode) -> String {
     if asked == 0 {
         match look {
@@ -94,10 +94,16 @@ pub fn samples_text(has: u32, asked: u32, look: SceneMode) -> String {
             _ => "Preview",
         }
         .to_string()
-    } else if has < asked {
-        format!("{has} of {asked} samples")
     } else {
-        format!("{asked} samples")
+        let word = match look {
+            SceneMode::Vibrant => "Vibrant, ",
+            _ => "",
+        };
+        if has < asked {
+            format!("{word}{has} of {asked} samples")
+        } else {
+            format!("{word}{asked} samples")
+        }
     }
 }
 
@@ -436,6 +442,8 @@ mod tests {
         assert_eq!(samples_text(1024, 1024, path), "1024 samples");
         assert_eq!(samples_text(0, 0, SceneMode::Preview), "Preview");
         assert_eq!(samples_text(0, 0, SceneMode::Fancy), "Fancy");
+        let vibrant = samples_text(612, 1024, SceneMode::Vibrant);
+        assert_eq!(vibrant, "Vibrant, 612 of 1024 samples");
     }
 
     #[test]

@@ -204,7 +204,7 @@ fn scene_rows(
     let below = pos2(left, looks.bottom() + space.look_gap);
     let mut row = Rect::from_min_size(below, size);
     // With the quick light the view is the finished picture as it is.
-    let mut part = switch::dimmed(ui, row, settings.look == Look::PathTracing);
+    let mut part = switch::dimmed(ui, row, settings.look.traced());
     switch::path_row(&mut part, row, drawn);
     row = row.translate(vec2(0.0, high));
     // Without a time of day the rows close up.
@@ -239,7 +239,7 @@ fn scene_rows(
     // Fancy names the brightness as the game does.
     let brightness = match settings.look {
         Look::Fancy => &GAME_BRIGHTNESS,
-        Look::Preview | Look::PathTracing => &BRIGHTNESS,
+        Look::Preview | Look::PathTracing | Look::Vibrant => &BRIGHTNESS,
     };
     settings.exposure = brightness.ui(ui, row, settings.exposure, drawn);
     row = row.translate(vec2(0.0, high));
@@ -276,8 +276,8 @@ fn scene_rows(
     if has_time(dim) {
         row = row.translate(vec2(0.0, high));
         let percent = settings.sunbeams * 100.0;
-        // Only path tracing draws them.
-        let mut part = switch::dimmed(ui, row, settings.look == Look::PathTracing);
+        // Only the path traced looks draw them.
+        let mut part = switch::dimmed(ui, row, settings.look.traced());
         let new = SUNBEAMS.ui(&mut part, row, percent, drawn);
         if new != percent {
             settings.sunbeams = new / 100.0;
@@ -302,7 +302,7 @@ fn render_rows(
     } = *view;
     let left = side.left() + theme::SIDE_PADDING;
     let width = side.width() - 2.0 * theme::SIDE_PADDING;
-    let traced = settings.look == Look::PathTracing;
+    let traced = settings.look.traced();
     let picture = Rect::from_min_max(
         pos2(left + LABEL, top),
         pos2(left + width, top + space.field),

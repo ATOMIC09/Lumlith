@@ -171,6 +171,7 @@ fn tab_goes_through_the_tabs_first_and_enter_and_space_choose() {
     assert_eq!(window.press(Key::Tab), Some(look(0)));
     assert_eq!(window.press(Key::Tab), Some(look(1)));
     assert_eq!(window.press(Key::Tab), Some(look(2)));
+    assert_eq!(window.press(Key::Tab), Some(look(3)));
     let path = egui::Id::unique(("switch", switch::SHOW_IN_VIEW));
     assert_eq!(window.press(Key::Tab), Some(path));
 
@@ -231,8 +232,9 @@ fn with_the_quick_light_the_switch_of_the_view_rests_and_keeps_its_value() {
     assert_eq!(window.settings.look, Look::Preview);
     window.click(switch_at);
     assert!(switch::path_tracing(&window.ctx));
-    window.click(pos2(SIDE.right() - 60.0, top + space.look / 2.0));
-    assert_eq!(window.settings.look, Look::PathTracing);
+    // "Vibrant", the last word, is path traced too.
+    window.click(pos2(SIDE.right() - 30.0, top + space.look / 2.0));
+    assert_eq!(window.settings.look, Look::Vibrant);
     window.click(switch_at);
     assert!(!switch::path_tracing(&window.ctx));
 }
