@@ -34,7 +34,7 @@ pub(super) struct Glimpses<'a> {
     host: &'a dyn QueueHost,
     state: &'a JobState,
     size: [u32; 2],
-    /// `None` for albedo, which has no passes.
+    /// `None` for albedo and preview, which have no passes.
     path: Option<PathSettings>,
     /// The kind of the last picture, when it was made and how long to wait after it.
     last: Option<(bool, Instant, Duration)>,
@@ -53,7 +53,7 @@ impl<'a> Glimpses<'a> {
             state,
             size: [job.camera.width, job.camera.height],
             path: match job.mode {
-                Mode::Albedo => None,
+                Mode::Albedo | Mode::Preview(_) => None,
                 Mode::Path(path) => Some(path),
             },
             last: None,

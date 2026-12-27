@@ -144,6 +144,22 @@ fn an_open_device_renders_the_same_bytes_job_after_job() {
 }
 
 #[test]
+fn a_preview_on_the_cpu_is_refused() {
+    let Some(loaded) = load(&JobState::default()) else {
+        return;
+    };
+    let dir = Temp::new("preview-cpu");
+    let mut job = job(&dir, Device::Cpu, (64, 48), 1);
+    let Mode::Path(path) = job.mode else {
+        unreachable!()
+    };
+    job.mode = Mode::Preview(path);
+    let error = job.run(&loaded.unwrap(), &JobState::default()).unwrap_err();
+    assert!(error.to_string().contains("only on the GPU"), "{error}");
+    assert!(dir.is_empty());
+}
+
+#[test]
 fn a_cancelled_state_loads_nothing() {
     let state = JobState::default();
     state.cancel();

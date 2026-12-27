@@ -15,6 +15,9 @@ pub enum Mode {
     Albedo,
     /// Path traced light.
     Path(PathSettings),
+    /// The quick light: [`gpu::QUICK_RAYS`] rays per pixel without noise, on a GPU only.
+    /// Samples, seed, aimed rays and noise removal do not count.
+    Preview(PathSettings),
 }
 
 /// What renders.
@@ -107,7 +110,7 @@ pub struct RenderJob {
     pub camera: Camera,
     /// Samples, seed and threads.
     pub settings: Settings,
-    /// Albedo or path.
+    /// Albedo, path or preview.
     pub mode: Mode,
     /// CPU or GPU.
     pub device: Device,
@@ -154,7 +157,7 @@ pub struct RenderResult {
     pub cleaned: Option<(Vec<f32>, gpu::CleanTimes)>,
     /// FNV-1a 64 over the 8-bit values.
     pub checksum: u64,
-    /// Samples per pixel.
+    /// Samples per pixel; 0 for a preview.
     pub samples: u32,
     /// Cells of the scene that give light.
     pub emitter_cells: u64,
@@ -202,13 +205,15 @@ impl RenderJob {
         }
         state.set_stage(Stage::Rendering);
         let mut tracer = loaded.tracer();
-        if !self.aimed {
+        // The quick light's lamps come from the lists of the aimed rays.
+        if !self.aimed && !matches!(self.mode, Mode::Preview(_)) {
             tracer.set_aimed_rays(false);
         }
         let result = if self.device.is_gpu() {
             match self.mode {
                 Mode::Albedo => self.gpu_albedo(&tracer, state)?,
                 Mode::Path(path) => self.gpu_path(&tracer, &path, state, pass_end)?,
+                Mode::Preview(path) => self.gpu_preview(&tracer, &path, state)?,
             }
         } else {
             self.cpu(&tracer, state)?
@@ -226,6 +231,11 @@ impl RenderJob {
 
     /// Refuses what the device cannot do.
     fn check_device(&self) -> Result<(), Error> {
+        if !self.device.is_gpu() && matches!(self.mode, Mode::Preview(_)) {
+            return Err(Error::Other(
+                "quick light is drawn only on the GPU: the CPU cannot, add --gpu".to_string(),
+            ));
+        }
         if !self.device.is_gpu() || self.mode != Mode::Albedo {
             return Ok(());
         }
@@ -248,6 +258,7 @@ impl RenderJob {
             Mode::Path(path) => {
                 trace::render_path_watched(tracer, &self.camera, &self.settings, path, state)
             }
+            Mode::Preview(_) => unreachable!("check_device refuses a preview on the CPU"),
         }
         .map_err(Error::Other)?;
         Ok(drawn.map(|r| RenderResult {
@@ -399,6 +410,58 @@ impl RenderJob {
                 longest_ms: longest.map(|s| s * 1000.0),
             }),
             cleaned,
+            image: finished.image,
+            rgb16: Some(finished.rgb16),
+            linear: Some(finished.linear),
+        }))
+    }
+
+    fn gpu_preview(
+        &self,
+        tracer: &Tracer<'_>,
+        path: &PathSettings,
+        state: &JobState,
+    ) -> Result<Option<RenderResult>, Error> {
+        let start = Instant::now();
+        let words = tracer.pack().map_err(Error::Other)?;
+        let pack_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let device = self.device.gpu()?;
+        let name = device.adapter.get_info().name;
+        let start = Instant::now();
+        let on_gpu = gpu::GpuScene::new(&device, &words).map_err(Error::Other)?;
+        let upload_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let params = gpu::CameraParams::new(&self.camera, on_gpu.box_min());
+        let start = Instant::now();
+        let rays = gpu::QUICK_RAYS;
+        let drawn = gpu::render_quick_linear(&on_gpu, &params, path, rays, state);
+        let Some(sums) = drawn.map_err(Error::Other)? else {
+            return Ok(None);
+        };
+        let render_time = start.elapsed();
+        let (width, height) = (self.camera.width, self.camera.height);
+        let finished =
+            trace::finish_path(width, height, &sums, rays, path).map_err(Error::Other)?;
+        let pixels = f64::from(width) * f64::from(height);
+        Ok(Some(RenderResult {
+            checksum: fnv1a(&finished.image.rgb),
+            cleaned: None,
+            samples: 0,
+            emitter_cells: tracer.emitter_cells(),
+            magenta_pixels: None,
+            clipped_pixels: finished.clipped,
+            see_through_pixels: 0,
+            see_through: None,
+            render_time,
+            samples_per_second: pixels * f64::from(rays) / render_time.as_secs_f64().max(1e-9),
+            gpu: Some(GpuStats {
+                adapter: name,
+                pack_ms,
+                upload_ms,
+                pipeline_ms: on_gpu.pipeline_ms,
+                render_ms: render_time.as_secs_f64() * 1000.0,
+                batches: 1,
+                longest_ms: None,
+            }),
             image: finished.image,
             rgb16: Some(finished.rgb16),
             linear: Some(finished.linear),

@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 pub use handover::Handover;
 pub use so_far::Watching;
 
-use crate::{Error, JobState, OpenWorld, Packs, Picture, RenderFile, SceneFile, Stage, Tints};
+use crate::{
+    Error, JobState, OpenWorld, Packs, Picture, RenderFile, SceneFile, SceneMode, Stage, Tints,
+};
 use one::{panic_text, render, sentence};
 
 /// What the queue needs from the program around it; called on the queue's thread only.
@@ -217,7 +219,11 @@ impl RenderQueue {
             id,
             name: order.name.clone(),
             size: [order.scene.image.width, order.scene.image.height],
-            samples: order.scene.render.samples,
+            // A preview has no samples to count.
+            samples: match order.scene.render.mode {
+                SceneMode::Preview => 0,
+                SceneMode::Albedo | SceneMode::Path => order.scene.render.samples,
+            },
             picture: order.picture.clone(),
             state: RenderState::Waiting,
         };

@@ -159,6 +159,7 @@ impl LoadedScene {
     pub fn mode(&self, scene: &SceneFile) -> Mode {
         match scene.mode() {
             Mode::Path(_) => Mode::Path(self.path_settings(scene)),
+            Mode::Preview(_) => Mode::Preview(self.path_settings(scene)),
             Mode::Albedo => Mode::Albedo,
         }
     }

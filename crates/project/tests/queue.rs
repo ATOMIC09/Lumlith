@@ -681,3 +681,60 @@ fn the_order_decides_the_kind_of_file() {
     let rows = setup.queue.rows();
     assert!(failure(&rows, flat).contains("choose PNG"));
 }
+
+#[test]
+fn a_preview_is_the_quick_picture_and_has_no_samples() {
+    let _guard = gpu::test_lock();
+    let Some(setup) = setup() else {
+        return;
+    };
+    let dir = Temp::new("preview");
+    let jobs = Temp::new("preview-jobs");
+    let mut view = scene(64);
+    view.render.mode = SceneMode::Preview;
+    let add = |stem: &str, file| setup.queue.add(order(&dir.0, stem, view.clone(), file));
+    let plain = add("plain", RenderFile::Png);
+    let deep = add("deep", RenderFile::Png16);
+    let light = add("light", RenderFile::Exr);
+    // Asked to finish now, it still ends with the whole picture.
+    setup.queue.finish(plain);
+    setup.finish();
+    let read = |id| std::fs::read(setup.done(id).0).unwrap();
+    assert_eq!(read(plain), job_png(&setup, &view, &jobs));
+    assert_eq!(read(light), job_file(&setup, &view, &jobs, false, true));
+    let mut sixteen = view.clone();
+    sixteen.image.bits = 16;
+    assert_eq!(read(deep), job_png(&setup, &sixteen, &jobs));
+    let rows = setup.queue.rows();
+    for id in [plain, deep, light] {
+        assert_eq!(setup.done(id).1, 0);
+        assert_eq!(row(&rows, id).samples, 0);
+    }
+    // The picture is the one of the quick light itself.
+    let opened = setup.folders.open_world(&view.world).unwrap();
+    let colours = setup.tints.colours("plains").unwrap();
+    let loaded = LoadedScene::load(
+        &opened,
+        &setup.packs,
+        &setup.tints,
+        colours,
+        true,
+        view.render_box().unwrap(),
+        &JobState::default(),
+    )
+    .unwrap()
+    .unwrap();
+    let words = loaded.tracer().pack().unwrap();
+    let on_gpu = gpu::GpuScene::new(&setup.device, &words).unwrap();
+    let camera = gpu::CameraParams::new(&view.camera(), on_gpu.box_min());
+    let path = loaded.path_settings(&view);
+    let rgb = gpu::render_quick_rays(&on_gpu, &camera, &path, gpu::QUICK_RAYS).unwrap();
+    let expected = jobs.0.join("quick.png");
+    let image = trace::Image {
+        width: 320,
+        height: 180,
+        rgb,
+    };
+    trace::write_png(&expected, &image).unwrap();
+    assert_eq!(read(plain), std::fs::read(expected).unwrap());
+}

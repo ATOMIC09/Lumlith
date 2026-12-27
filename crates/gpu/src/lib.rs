@@ -34,8 +34,8 @@ pub use path::{
 };
 pub use pick::{PickPass, Picked};
 pub use quick::{
-    HIDDEN_GREY, QUICK_RAYS, flat_light, render_flat_rays, render_quick, render_quick_rays,
-    render_quick_stepped,
+    HIDDEN_GREY, QUICK_RAYS, flat_light, render_flat_rays, render_quick, render_quick_linear,
+    render_quick_rays, render_quick_stepped,
 };
 pub use region_atlas::Image;
 pub use region_data::PreparedRegion;

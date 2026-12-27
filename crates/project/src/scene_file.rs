@@ -11,15 +11,17 @@ use world::Dimension;
 
 use crate::{Error, Mode, PngDepth};
 
-/// The version of the scene files written and read here.
+/// The version of a scene file that uses nothing newer.
 const VERSION: u32 = 1;
+/// The newest version written and read here.
+const NEWEST_VERSION: u32 = 2;
 /// What the file calls itself.
 const FORMAT: &str = "lumlith-scene";
 
 /// A saved view: the world, the box, the camera, the image and how it is rendered.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneFile {
-    /// The version of the file form; 1.
+    /// The version of the file form as read; a file is written with the one its contents need.
     pub version: u32,
     /// The world, as the user named it.
     pub world: String,
@@ -100,7 +102,7 @@ pub struct SceneImage {
 /// The settings of the renderer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneRender {
-    /// Albedo or path.
+    /// The look: albedo, path or preview.
     pub mode: SceneMode,
     /// Samples per pixel.
     pub samples: u32,
@@ -134,6 +136,8 @@ pub enum SceneMode {
     Albedo,
     /// Path traced light.
     Path,
+    /// The quick light: without noise, done in one go.
+    Preview,
 }
 
 /// The sun's place, by game time or by angles.
@@ -319,7 +323,7 @@ impl Form {
         };
         Form {
             format: FORMAT.to_string(),
-            version: scene.version,
+            version: scene.needed_version(),
             world: scene.world.clone(),
             dimension: scene.dimension,
             bounds: scene.bounds,
@@ -490,6 +494,14 @@ impl SceneFile {
         scene
     }
 
+    /// The oldest version of the file form that can say all this scene uses.
+    fn needed_version(&self) -> u32 {
+        match self.render.mode {
+            SceneMode::Albedo | SceneMode::Path => VERSION,
+            SceneMode::Preview => 2,
+        }
+    }
+
     /// Whether the eye is above the clouds' under side, where they show only when asked for.
     fn above_clouds(&self) -> bool {
         self.camera.eye[1] > self.render.cloud_height
@@ -565,8 +577,8 @@ impl SceneFile {
     /// Refuses values that cannot be.
     pub fn validate(&self) -> Result<(), Error> {
         let fail = |text: String| Err(Error::Other(text));
-        if self.version != VERSION {
-            return fail(format!("version must be {VERSION}"));
+        if !(VERSION..=NEWEST_VERSION).contains(&self.version) {
+            return fail(format!("version must be {VERSION} or {NEWEST_VERSION}"));
         }
         if let Err(e) = self.render_box() {
             return fail(format!("box: {e}"));
@@ -639,7 +651,7 @@ impl SceneFile {
         }
     }
 
-    /// The path tracer's settings, used in path mode.
+    /// The settings of the light, used in path and preview mode.
     pub fn path_settings(&self) -> PathSettings {
         let sun = match self.render.sun {
             Sun::Time(ticks) => trace::sun_at_time(ticks),
@@ -668,6 +680,7 @@ impl SceneFile {
         match self.render.mode {
             SceneMode::Albedo => Mode::Albedo,
             SceneMode::Path => Mode::Path(self.path_settings()),
+            SceneMode::Preview => Mode::Preview(self.path_settings()),
         }
     }
 
@@ -757,13 +770,17 @@ fn parse(bytes: &[u8]) -> Result<SceneFile, String> {
         return Err("missing field `version`".to_string());
     };
     match version.as_u64() {
-        Some(v) if v == u64::from(VERSION) => {}
-        Some(v) if v > u64::from(VERSION) => {
+        Some(v) if (u64::from(VERSION)..=u64::from(NEWEST_VERSION)).contains(&v) => {}
+        Some(v) if v > u64::from(NEWEST_VERSION) => {
             return Err(format!(
-                "scene file version {v} is newer than version {VERSION}, the newest this program reads"
+                "scene file version {v} is newer than version {NEWEST_VERSION}, the newest this program reads"
             ));
         }
-        _ => return Err(format!("version must be {VERSION}, not {version}")),
+        _ => {
+            return Err(format!(
+                "version must be {VERSION} or {NEWEST_VERSION}, not {version}"
+            ));
+        }
     }
     // Read again from the bytes, not from `value`, so that errors have a line and a column.
     let form: Form = serde_json::from_slice(bytes).map_err(|e| describe(bytes, &e))?;
@@ -1159,6 +1176,23 @@ mod tests {
     }
 
     #[test]
+    fn only_the_look_preview_needs_version_2() {
+        let mut scene = sample();
+        assert_eq!(scene.to_text().unwrap(), SAMPLE_TEXT);
+        scene.render.mode = SceneMode::Preview;
+        let text = scene.to_text().unwrap();
+        assert!(text.contains("\"version\": 2,"), "{text}");
+        assert!(text.contains("\"mode\": \"preview\""), "{text}");
+        let mut read = SceneFile::from_text(&text).unwrap();
+        assert_eq!(read.version, 2);
+        assert!(matches!(read.mode(), Mode::Preview(_)));
+        assert_eq!(read.to_text().unwrap(), text);
+        // Back to the path look, it is the old file again.
+        read.render.mode = SceneMode::Path;
+        assert_eq!(read.to_text().unwrap(), SAMPLE_TEXT);
+    }
+
+    #[test]
     fn save_then_load_gives_an_equal_value() {
         let tmp = Temp::new("round");
         let mut awkward = sample();
@@ -1247,13 +1281,13 @@ mod tests {
     #[test]
     fn newer_or_odd_version() {
         let tmp = Temp::new("newer");
-        let text = edited("\"version\": 1", "\"version\": 2, \"new\": 0");
+        let text = edited("\"version\": 1", "\"version\": 3, \"new\": 0");
         assert_eq!(
             load_error(&tmp, &text),
-            "scene file version 2 is newer than version 1, the newest this program reads"
+            "scene file version 3 is newer than version 2, the newest this program reads"
         );
         let text = edited("\"version\": 1", "\"version\": \"1\"");
-        assert_eq!(load_error(&tmp, &text), "version must be 1, not \"1\"");
+        assert_eq!(load_error(&tmp, &text), "version must be 1 or 2, not \"1\"");
         let text = edited("  \"version\": 1,\n", "");
         assert_eq!(load_error(&tmp, &text), "missing field `version`");
     }

@@ -7,12 +7,14 @@
 
 use std::ops::Range;
 use std::sync::OnceLock;
+use std::time::Instant;
 
 use wgpu::util::DeviceExt;
 
 use crate::camera::CameraParams;
 use crate::path::{LightParams, SkyAt, light_params};
 use crate::scene::{Traceable, private};
+use crate::session::WINDOW_TARGET_SECONDS;
 
 /// The rays per pixel of a quick picture at rest.
 pub const QUICK_RAYS: u32 = 16;
@@ -36,6 +38,9 @@ fn hidden_linear(path: &trace::PathSettings) -> f32 {
     let at = usize::from(HIDDEN_GREY);
     (steps[at - 1] + steps[at]) / 2.0 / path.exposure.exp2()
 }
+
+/// The image rows of the first dispatch of a watched picture, before one is timed.
+const FIRST_BAND: u32 = 64;
 
 /// The most rays per pixel; more than [`QUICK_RAYS`] are for reference pictures.
 const MOST_RAYS: u32 = 256;
@@ -256,6 +261,19 @@ pub fn render_quick_stepped(
     render_stepped(scene, camera, path, rays, step, false)
 }
 
+/// The linear light of [`render_quick_rays`], `width * height * 3` sums over the rays, drawn in
+/// dispatches of about [`WINDOW_TARGET_SECONDS`] that are each waited for, so that a window on the
+/// card draws between them; `None` when `watch` cancels.
+pub fn render_quick_linear(
+    scene: &impl Traceable,
+    camera: &CameraParams,
+    path: &trace::PathSettings,
+    rays: u32,
+    watch: &dyn trace::Watch,
+) -> Result<Option<Vec<f32>>, String> {
+    draw_sums(scene, camera, path, rays, 1, false, Some(watch))
+}
+
 fn render_stepped(
     scene: &impl Traceable,
     camera: &CameraParams,
@@ -264,6 +282,25 @@ fn render_stepped(
     step: u32,
     flat: bool,
 ) -> Result<Vec<u8>, String> {
+    let linear = draw_sums(scene, camera, path, rays, step, flat, None)?
+        .ok_or("the picture was cancelled")?;
+    let [width, height] = camera.size;
+    Ok(trace::finish_path(width, height, &linear, rays, path)?
+        .image
+        .rgb)
+}
+
+/// The sums of `rays` sub-pictures, `step` of them in a dispatch. With `watch` a dispatch draws a
+/// band of rows, is waited for and reported, and the draw can be cancelled before the next.
+fn draw_sums(
+    scene: &impl Traceable,
+    camera: &CameraParams,
+    path: &trace::PathSettings,
+    rays: u32,
+    step: u32,
+    flat: bool,
+    watch: Option<&dyn trace::Watch>,
+) -> Result<Option<Vec<f32>>, String> {
     let [width, height] = camera.size;
     if width == 0 || height == 0 {
         return Err("the size must not be zero".to_string());
@@ -287,25 +324,53 @@ fn render_stepped(
     });
     let group = quick.bind_group(&bound, pipeline, &cam);
     let step = step.clamp(1, PER_DISPATCH);
-    for k in (0..rays).step_by(step as usize) {
-        let part = Part {
-            subs: k..(k + step).min(rays),
-            of: rays,
-            rows: 0..height,
-        };
-        quick.write_light(bound.queue, path, bound.aims, &part, flat, bound.sky_at)?;
-        let mut encoder = device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
-        }
-        if k + step >= rays {
-            encoder.copy_buffer_to_buffer(&quick.linear, 0, &readback, 0, size);
-        }
-        bound.queue.submit([encoder.finish()]);
+    let mut band = match watch {
+        Some(_) => FIRST_BAND.min(height),
+        None => height,
+    };
+    let pixels = u64::from(width) * u64::from(height);
+    let total = pixels * u64::from(rays);
+    if let Some(watch) = watch {
+        watch.progress(0, total);
     }
+    for k in (0..rays).step_by(step as usize) {
+        let mut row = 0;
+        while row < height {
+            if watch.is_some_and(|w| w.cancelled()) {
+                return Ok(None);
+            }
+            let part = Part {
+                subs: k..(k + step).min(rays),
+                of: rays,
+                rows: row..row.saturating_add(band).min(height),
+            };
+            let rows = part.rows.end - part.rows.start;
+            quick.write_light(bound.queue, path, bound.aims, &part, flat, bound.sky_at)?;
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_compute_pass(&Default::default());
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &group, &[]);
+                pass.dispatch_workgroups(width.div_ceil(8), rows.div_ceil(8), 1);
+            }
+            let started = Instant::now();
+            bound.queue.submit([encoder.finish()]);
+            row = part.rows.end;
+            if let Some(watch) = watch {
+                crate::wait::wait(device, bound.queue)?;
+                let per_row = started.elapsed().as_secs_f64() / f64::from(rows);
+                // Bands start at multiples of 8, as the dispatches do.
+                let fits = (WINDOW_TARGET_SECONDS / per_row.max(1e-9)) as u32;
+                band = fits.clamp(1, height).next_multiple_of(8);
+                let done = u64::from(k) * pixels
+                    + u64::from(row) * u64::from(width) * u64::from(part.subs.end - k);
+                watch.progress(done, total);
+            }
+        }
+    }
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_buffer_to_buffer(&quick.linear, 0, &readback, 0, size);
+    bound.queue.submit([encoder.finish()]);
 
     let (tx, rx) = std::sync::mpsc::channel();
     readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
@@ -319,9 +384,7 @@ fn render_stepped(
     let linear: Vec<f32> = bytemuck::cast_slice(&view).to_vec();
     drop(view);
     readback.unmap();
-    Ok(trace::finish_path(width, height, &linear, rays, path)?
-        .image
-        .rgb)
+    Ok(Some(linear))
 }
 
 #[cfg(test)]
