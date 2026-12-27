@@ -21,7 +21,7 @@ use crate::fonts::{regular, semibold};
 use crate::row_button::{Face, button};
 pub(crate) use crate::row_button::{Icon, draw_icon};
 use crate::text::shown;
-use crate::{text, theme};
+use crate::{pixels, text, theme};
 
 /// The field of a row's picture.
 const PICTURE: egui::Vec2 = vec2(112.0, 63.0);
@@ -181,9 +181,13 @@ impl QueueView {
             if large == Some(row.id) {
                 let size = if compact { line::PICTURE } else { PICTURE };
                 let field = Rect::from_min_size(pos2(list.left(), top).round(), size);
-                let line = Stroke::new(2.0, theme::ACCENT);
+                // Inside the picture's edge, since the list cuts what lies left of it or over
+                // the first row; square, as the picture's corners are.
+                let ppp = ui.ctx().pixels_per_point();
+                let field = pixels::rect(ppp, field);
+                let line = Stroke::new(pixels::width(ppp, 2.0), theme::ACCENT);
                 ui.painter()
-                    .rect_stroke(field, 2.0, line, egui::StrokeKind::Outside);
+                    .rect_stroke(field, 0.0, line, egui::StrokeKind::Inside);
             }
             // A row out of view is brought into view when its button gets the focus.
             if std::mem::take(&mut self.reveal) {
