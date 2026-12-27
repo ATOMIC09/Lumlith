@@ -373,7 +373,8 @@ pub fn build_model_in(stack: &PackStack, state: &BlockState, ctx: u32) -> (Famil
     if view_data::marked(state) {
         return view_data::model(stack, state, ctx);
     }
-    let built = build_from(stack, state, ctx);
+    let mut built = build_from(stack, state, ctx);
+    crate::plant_moves::apply(&mut built.model, state, ctx >> blocks::nudge::SHIFT);
     (built.family, built.model)
 }
 

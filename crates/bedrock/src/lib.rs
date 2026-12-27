@@ -21,6 +21,7 @@ pub mod models;
 pub mod nbt;
 pub mod neighbours;
 pub mod packs;
+mod plant_moves;
 mod player;
 pub mod scene_cells;
 pub mod shown_names;

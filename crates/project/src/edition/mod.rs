@@ -127,7 +127,7 @@ impl Packs {
     /// block in a scene stays in the middle.
     pub fn map_cells<'a>(&'a self, registry: &'a mut Registry) -> Cells<'a> {
         match &self.files {
-            Files::Bedrock(_) => self.cells(registry),
+            Files::Bedrock(stack) => Cells::Bedrock(BedrockCells::centred(stack, registry)),
             Files::Java(java) => Cells::Java(Box::new(JavaCells::centred(&java.game, registry))),
         }
     }

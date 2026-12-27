@@ -3,17 +3,13 @@ use scene::{Cell, CellModels, CellRules};
 use serde_json::{Value, json};
 use world::{BlockState, PropValue};
 
-use super::*;
 use crate::build::tests::{game, state};
 use crate::things::{SHOWS, Shown, shown_to_text};
 use crate::{GameFiles, JavaCells, JavaRules};
+use blocks::nudge::MOVES;
 
 fn air<'a>(_: i32, _: i32, _: i32) -> Cell<'a> {
     [None, None]
-}
-
-fn names() -> impl Iterator<Item = &'static str> {
-    PLANTS.iter().flat_map(|row| row.2.iter().copied())
 }
 
 /// A game with these blocks: a flat cross for each, but a whole cube for `stone`.
@@ -73,25 +69,6 @@ fn both_halves_of_a_tall_plant_move_the_same() {
         let lower = corners(&mut cells, &half("lower"), [x, 4, 7]);
         let upper = corners(&mut cells, &half("upper"), [x, 5, 7]);
         assert_eq!(lower, upper);
-    }
-}
-
-#[test]
-fn every_move_stays_in_its_range() {
-    for name in names() {
-        let range = range(name).unwrap();
-        assert!(range.side > 0.0 && range.side <= 4.0 && range.down <= 3.2);
-        for number in 1..=MOVES {
-            let [x, y, z] = offset(range, number);
-            assert!(x.abs() <= range.side && z.abs() <= range.side, "{name}");
-            assert!((-range.down..=0.0).contains(&y), "{name}");
-        }
-    }
-    // The steps along z and down are each taken once.
-    for steps in [Z, Y] {
-        let mut sorted = steps;
-        sorted.sort_unstable();
-        assert!(sorted.iter().enumerate().all(|(i, &s)| usize::from(s) == i));
     }
 }
 

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use blocks::nudge::{self, place_hash};
 use blocks::{Context, Family, Model, Registry};
 use scene::{Cell, CellModel, CellModels, CellRules};
 use world::{AIR, BlockState};
@@ -15,7 +16,6 @@ use crate::blockstates::{Looks, definition};
 use crate::build::{self, is_full_cube};
 use crate::cell_table::{self, Known};
 use crate::liquid;
-use crate::nudge;
 use crate::shown;
 use crate::state::short_name;
 use crate::things::{DATA, SHOWS};
@@ -156,27 +156,13 @@ impl<'a> JavaRules<'a> {
     }
 }
 
-/// A well mixed number for a place.
-fn place_hash([x, y, z]: [i32; 3]) -> u64 {
-    let mix = |v: u64| {
-        let v = v.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let v = (v ^ (v >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        let v = (v ^ (v >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        v ^ (v >> 31)
-    };
-    let flat = u64::from(x as u32) | (u64::from(z as u32) << 32);
-    mix(mix(flat) ^ u64::from(y as u32))
-}
-
 impl JavaRules<'_> {
     /// The number of the move at this place, above [`nudge::SHIFT`]; 0 for a block that stays.
     fn moved(&self, [x, _, z]: [i32; 3], known: &Known, state: &BlockState) -> u32 {
         if !self.moves(known, state) {
             return 0;
         }
-        // The high bits, as the looks use the low ones of the same kind of number.
-        let number = (place_hash([x, 0, z]) >> 32) as u32 % nudge::MOVES + 1;
-        number << nudge::SHIFT
+        nudge::number(x, z) << nudge::SHIFT
     }
 
     /// Which of its looks the state takes at this place.

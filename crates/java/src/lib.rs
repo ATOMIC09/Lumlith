@@ -30,7 +30,8 @@ mod model_cache;
 mod models;
 mod names;
 pub mod nbt;
-mod nudge;
+#[cfg(test)]
+mod nudge_tests;
 #[cfg(test)]
 mod older_tests;
 mod packed;

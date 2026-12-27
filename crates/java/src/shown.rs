@@ -1,12 +1,11 @@
 //! Joins what shows in a cell beside its block to the block's model.
 
-use blocks::{Family, Model, Part, Shape};
+use blocks::{Family, Model, Part, Shape, nudge};
 use world::{BlockState, PropValue};
 
 use crate::GameFiles;
 use crate::build::own_model;
 use crate::hung;
-use crate::nudge;
 use crate::quad::{Affine, Quad, in_cell, parts};
 use crate::stand;
 use crate::state::property;

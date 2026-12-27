@@ -1,7 +1,9 @@
 //! The model of a block state, made from the game's files.
 
 use blocks::surface::TintColours;
-use blocks::{Face, Family, Material, Medium, Model, ModelFace, Opacity, Part, Rgb, Shape, Tint};
+use blocks::{
+    Face, Family, Material, Medium, Model, ModelFace, Opacity, Part, Rgb, Shape, Tint, nudge,
+};
 use world::BlockState;
 
 use crate::GameFiles;
@@ -9,7 +11,6 @@ use crate::blockstates::definition;
 use crate::clear::{Holes, holes};
 use crate::faces::{Placed, normal_of, place, region, turned};
 use crate::models::model as block_model;
-use crate::nudge;
 use crate::state::short_name;
 use crate::{light, shown, special, tint_kinds};
 
