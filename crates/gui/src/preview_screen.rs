@@ -7,11 +7,11 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use eframe::egui::{self, Color32, Event, Key, Pos2, Rect, Sense, TextureId, pos2, vec2};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
-use project::{JobState, Lens, SceneBox, SceneCamera, Sun};
+use project::{JobState, SceneBox, SceneCamera, Sun};
 use world::Dimension;
 
 use crate::areas::{Areas, message};
-use crate::box_settings::{BoxSettings, has_time};
+use crate::box_settings::BoxSettings;
 use crate::fly;
 use crate::look_hold;
 use crate::map_screen::wheel_levels;
@@ -20,21 +20,13 @@ use crate::opening::World;
 use crate::output_fields::OutputFields;
 use crate::preview_column::{self, Aside};
 use crate::preview_parts::{Plate, flown, status};
+use crate::preview_tabs::{self, View};
 use crate::preview_worker::{Message, PreviewWorker, Want};
 use crate::save_picture::Take;
-use crate::slider::{
-    BRIGHTNESS, CLOUDS, FIELD_OF_VIEW, cloud_height, cloud_place, fog_blocks, fog_in, fog_place,
-};
 use crate::switch;
-use crate::time_strip;
 use crate::view_keys;
 use crate::{pixels, theme};
 
-/// Height of the clock's line.
-const CLOCK: f32 = 22.0;
-/// Under the heading's row where the clock stands in it, and between the two words.
-const BELOW_HEAD: f32 = 6.0;
-const BESIDE: f32 = 12.0;
 /// The most samples the preview itself goes to.
 const MOST_SAMPLES: u32 = 1024;
 /// Seconds after a drag movement in which the camera or the time still counts as moving.
@@ -349,7 +341,7 @@ impl PreviewScreen {
         bar: Rect,
         of: BoxOf,
         settings: &mut BoxSettings,
-        aside: Aside<'_>,
+        mut aside: Aside<'_>,
         drawn: &mut Vec<String>,
     ) -> bool {
         let ctx = ui.ctx().clone();
@@ -376,127 +368,39 @@ impl PreviewScreen {
 
         // A low window has the rows closer.
         let space = preview_column::spacing(areas.side.height());
-        let left = areas.side.left() + theme::SIDE_PADDING;
-        let width = areas.side.width() - 2.0 * theme::SIDE_PADDING;
-
-        // What is under "Scene" goes into the scene file.
-        let head = Rect::from_min_size(
-            pos2(left, areas.side.top() + space.top),
-            vec2(width, space.head),
-        );
-        let y = head.center().y;
-        let named = preview_column::heading(ui, left, y, "Scene", drawn);
-        // Without a time of day the rows close up under the heading.
-        let mut time_bottom = head.bottom();
-        let mut time_held = false;
-        if has_time(of.0) {
-            let (clock, strip_top) = match space.clock_gap {
-                Some(gap) => {
-                    let middle = head.bottom() + gap + CLOCK / 2.0;
-                    (
-                        pos2(left, middle),
-                        middle + CLOCK / 2.0 + time_strip::BELOW_CLOCK,
-                    )
-                }
-                None => (pos2(left + named + BESIDE, y), head.bottom() + BELOW_HEAD),
-            };
-            // Before the picture is asked for, so that it has the time under the pointer.
-            let top = strip_top.round();
-            let strip = time_strip::placed(ui, areas.side, clock, top, &scene, drawn);
-            if let Some(ticks) = strip.picked {
-                settings.time = Some(ticks);
-                scene.render.sun = Sun::Time(ticks);
-            }
-            (time_bottom, time_held) = (strip.bottom, strip.held);
-        }
-
-        let high = space.row;
-        let mut row = Rect::from_min_size(
-            pos2(left, (time_bottom + space.above).round()),
-            vec2(width, high),
-        );
-        if of.0 == Dimension::Overworld {
-            let place = if settings.no_clouds {
-                0.0
-            } else {
-                cloud_place(scene.render.cloud_height)
-            };
-            let new = CLOUDS.ui(ui, row, place, drawn);
-            if new != place {
-                settings.no_clouds = new < 1.0;
-                settings.cloud_height = cloud_height(new);
-                self.dragged_at = now;
-            }
-            row = row.translate(vec2(0.0, high));
-        } else if switch::sky_row(ui, row, of.0, &mut settings.no_clouds, drawn) {
-            row = row.translate(vec2(0.0, high));
-        }
-        settings.exposure = BRIGHTNESS.ui(ui, row, settings.exposure, drawn);
-        row = row.translate(vec2(0.0, high));
-        let fov = match scene.camera.lens {
-            Lens::Perspective { fov, .. } => fov as f32,
-            // The window makes no such scene.
-            Lens::Orthographic { .. } => 50.0,
+        let view = View {
+            side: areas.side,
+            space,
+            dim: of.0,
+            scene: &scene,
+            folder: aside.saving.folder(),
         };
-        let new = FIELD_OF_VIEW.ui(ui, row, fov, drawn);
-        if new != fov {
-            settings.set_fov(f64::from(new), scene.camera);
-            // Like a moving camera: quick light until the slider rests.
+        let rows = preview_tabs::ui(ui, &view, settings, &mut self.fields, drawn);
+        if rows.moved {
             self.dragged_at = now;
         }
-        row = row.translate(vec2(0.0, high));
-        let place = fog_place(scene.render.fog);
-        let new = fog_in(of.0).ui(ui, row, place, drawn);
-        if new != place {
-            settings.fog = fog_blocks(new);
-            self.dragged_at = now;
+        if rows.folder_wanted {
+            aside.saving.want_folder();
         }
-        let bottom = self.fields.ui(
-            ui,
-            [left, row.bottom() + space.field_gap],
-            [space.field, space.field_gap],
-            settings,
-            [scene.image.width, scene.image.height],
-            scene.render.samples,
-            drawn,
-        );
-        // Just typed numbers count at once.
+        // Before the picture is asked for, so that it has what was just set.
         scene = settings.scene(&self.world.named, of.0, of.1);
-
-        // The line between the scene and the settings.
-        let thick = pixels::width(ppp, 1.0);
-        let line = Rect::from_min_size(
-            pos2(
-                areas.side.left(),
-                pixels::edge(ppp, bottom + space.over_line),
-            ),
-            vec2(areas.side.width(), thick),
-        );
-        ui.painter().rect_filled(line, 0.0, theme::LINE);
-        preview_column::heading(ui, left, line.top() + space.heading, "Settings", drawn);
-        let column = preview_column::upper(
+        let column = preview_column::below(
             ui,
             areas.side,
-            line.top() + space.under_line,
+            rows.bottom,
             space,
-            aside.saving,
             [scene.image.width, scene.image.height],
             scene.render.samples,
             self.rate,
+            rows.hint,
             drawn,
         );
-        let path = column.path;
+        let path = switch::path_tracing(&ctx);
+        let time_held = rows.time_held;
 
         let (picture, size) = placed(area, ppp, [scene.image.width, scene.image.height]);
         if size.contains(&0) {
-            preview_column::lower(
-                ui,
-                areas.side,
-                column.list_top,
-                space,
-                &mut { aside },
-                drawn,
-            );
+            preview_column::lower(ui, areas.side, column.list_top, space, &mut aside, drawn);
             return false;
         }
         self.rect = [
@@ -590,7 +494,6 @@ impl PreviewScreen {
         }
 
         let over = (aside.scene, of.0, of.1);
-        let mut aside = aside;
         preview_column::lower(ui, areas.side, column.list_top, space, &mut aside, drawn);
 
         self.large_over = false;

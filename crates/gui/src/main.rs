@@ -60,6 +60,7 @@ mod pixels;
 mod preview_column;
 mod preview_parts;
 mod preview_screen;
+mod preview_tabs;
 mod preview_worker;
 mod queue_host;
 mod queue_view;

@@ -15,8 +15,11 @@ const HIGH: f32 = 28.0;
 const OVER_BAR: f32 = 2.0;
 
 /// Height of a row, `busy` with its bar.
+/// Height of the running row.
+pub(crate) const RUNNING: f32 = HIGH + OVER_BAR + BAR;
+
 fn height(busy: bool) -> f32 {
-    if busy { HIGH + OVER_BAR + BAR } else { HIGH }
+    if busy { RUNNING } else { HIGH }
 }
 
 impl QueueView {

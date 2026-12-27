@@ -1,5 +1,5 @@
-//! The preview's side column around its rows of the scene: the two headings, the settings, what
-//! a render needs and the queue.
+//! The 3D view's side column below its tabs' rows: what a render takes, the button that adds one
+//! and the queue. Also how close all of the column stands.
 
 use std::sync::Arc;
 
@@ -9,39 +9,33 @@ use project::{OpenWorld, RenderFile, RenderId, RenderQueue, SceneFile};
 use crate::about;
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
-use crate::output_fields::{LABEL, estimate};
+use crate::output_fields::estimate;
 use crate::renders::Renders;
 use crate::saving::Saving;
-use crate::{file_row, folder_field, switch, text, theme};
+use crate::{pixels, switch, text, theme};
 
 /// Said when there is no folder for the renders.
 const NO_FOLDER: &str = "No documents folder was found.";
 
 /// How close the column's parts stand, for the room it has.
 pub struct Spacing {
-    /// From the column's top to the row of the "Scene" heading.
+    /// Height of the tabs.
+    pub tabs: f32,
+    /// From the tabs to the first row.
     pub top: f32,
-    /// Height of that row.
-    pub head: f32,
-    /// From that row to the clock; `None` where the clock stands in the row.
-    pub clock_gap: Option<f32>,
-    /// From the time strip to the first row.
+    /// From the row above to the clock.
+    pub clock_gap: f32,
+    /// From the time strip to the row below it.
     pub above: f32,
     /// Height of a switch's or slider's row.
     pub row: f32,
     /// Height of the number fields and the folder field.
     pub field: f32,
-    /// Over the number fields and between their two rows.
+    /// Between the rows of the "Render" tab.
     pub field_gap: f32,
-    /// From the number fields to the line.
-    pub over_line: f32,
-    /// From the line to the settings' rows.
-    pub under_line: f32,
-    /// From the line to the middle of the "Settings" heading.
-    pub heading: f32,
-    /// Over the folder field.
-    over_folder: f32,
-    /// From the folder field to the estimate.
+    /// From the last row to the line.
+    over_line: f32,
+    /// From the line to the estimate or, without it, to the button.
     over_estimate: f32,
     /// From the estimate's top to the button.
     estimate: f32,
@@ -55,51 +49,32 @@ pub struct Spacing {
 
 /// Where all has its full room.
 const ROOMY: Spacing = Spacing {
+    tabs: 44.0,
     top: 12.0,
-    head: 32.0,
-    clock_gap: Some(10.0),
+    clock_gap: 8.0,
     above: 8.0,
     row: switch::HEIGHT,
     field: 34.0,
-    field_gap: 8.0,
+    field_gap: 12.0,
     over_line: 12.0,
-    under_line: 40.0,
-    heading: 26.0,
-    over_folder: 4.0,
-    over_estimate: 16.0,
+    over_estimate: 15.0,
     estimate: 29.0,
     button: 36.0,
     under_button: 20.0,
     compact: false,
 };
-/// A low window has the rows closer.
-const LOW: Spacing = Spacing {
-    top: 10.0,
-    clock_gap: Some(4.0),
-    row: 30.0,
-    field_gap: 4.0,
-    over_line: 10.0,
-    under_line: 36.0,
-    heading: 22.0,
-    over_estimate: 10.0,
-    estimate: 28.0,
-    ..ROOMY
-};
-/// The lowest window: the clock stands beside "Scene", and fields and buttons are lower.
+/// A low window has the rows closer, and lower tabs, fields and button.
 const TIGHT: Spacing = Spacing {
+    tabs: 36.0,
     top: 8.0,
-    head: 28.0,
-    clock_gap: None,
+    clock_gap: 2.0,
     above: 4.0,
-    row: 24.0,
+    row: 26.0,
     field: 28.0,
-    field_gap: 3.0,
-    over_line: 6.0,
-    under_line: 24.0,
-    heading: 13.0,
-    over_folder: 3.0,
-    over_estimate: 4.0,
-    estimate: 21.0,
+    field_gap: 4.0,
+    over_line: 8.0,
+    over_estimate: 8.0,
+    estimate: 0.0,
     button: 32.0,
     under_button: 8.0,
     compact: true,
@@ -107,23 +82,8 @@ const TIGHT: Spacing = Spacing {
 
 /// The spacing for a column `height` high.
 pub fn spacing(height: f32) -> &'static Spacing {
-    // Each of the first two holds all, with the clouds' row, and a row of the queue in that
-    // height.
-    match height {
-        h if h >= 680.0 => &ROOMY,
-        h if h >= 640.0 => &LOW,
-        _ => &TIGHT,
-    }
-}
-
-/// A heading of the column, its left end at `left` and its middle at `y`; returns its width.
-pub fn heading(ui: &egui::Ui, left: f32, y: f32, words: &str, drawn: &mut Vec<String>) -> f32 {
-    let painter = ui.painter();
-    let galley = painter.layout_no_wrap(words.to_string(), semibold(15.0), theme::TEXT);
-    let width = galley.size().x;
-    text::galley(painter, pos2(left, y), Align::Min, galley, theme::TEXT);
-    drawn.push(words.to_string());
-    width
+    // The first holds either tab's rows and the running row of the queue from that height on.
+    if height >= 620.0 { &ROOMY } else { &TIGHT }
 }
 
 /// What the preview needs besides its own world to add renders.
@@ -142,69 +102,56 @@ pub struct Aside<'a> {
     pub scene: u64,
 }
 
-/// What the column's upper part leaves and tells.
-pub struct Upper {
-    /// "Path traced preview" is on.
-    pub path: bool,
+/// What the button leaves and tells.
+pub struct Below {
     /// "Render" was clicked.
     pub add: bool,
     /// Where the queue's list begins.
     pub list_top: f32,
 }
 
-/// The settings' rows from `top` down, how long a render of `size` with `samples` takes at
-/// `rate`, and the button.
+/// The line under the tab's rows, which end at `bottom`; how long a render of `size` with
+/// `samples` takes at `rate`; the button; and over it `hint`.
 #[allow(clippy::too_many_arguments)]
-pub fn upper(
+pub fn below(
     ui: &mut egui::Ui,
     side: Rect,
-    top: f32,
+    bottom: f32,
     space: &Spacing,
-    saving: &mut Saving,
     size: [u32; 2],
     samples: u32,
     rate: Option<f64>,
+    hint: Option<(Rect, &'static str)>,
     drawn: &mut Vec<String>,
-) -> Upper {
+) -> Below {
     let left = side.left() + theme::SIDE_PADDING;
     let width = side.width() - 2.0 * theme::SIDE_PADDING;
-    let mut row = Rect::from_min_size(pos2(left, top), vec2(width, space.row));
-    let path = switch::path_row(ui, row, switch::PATH_PREVIEW, drawn);
-    row = row.translate(vec2(0.0, space.row));
-    switch::clean_row(ui, row, drawn);
-    let field = Rect::from_min_max(
-        pos2(left + LABEL, row.bottom() + space.over_folder),
-        pos2(left + width, row.bottom() + space.over_folder + space.field),
+    let ppp = ui.ctx().pixels_per_point();
+    let line = Rect::from_min_size(
+        pos2(side.left(), pixels::edge(ppp, bottom + space.over_line)),
+        vec2(side.width(), pixels::width(ppp, 1.0)),
     );
-    if folder_field::ui(ui, left, field, saving.folder(), drawn) {
-        saving.want_folder();
-    }
-    let field = field.translate(vec2(0.0, space.field + space.field_gap));
-    let hint = file_row::ui(ui, left, field, drawn);
-    let top = field.bottom() + space.over_estimate;
+    ui.painter().rect_filled(line, 0.0, theme::LINE);
+    let top = line.bottom() + space.over_estimate;
 
     // The line keeps its room while there is nothing to say; the lowest window has no line.
     let mut words = "Render".to_string();
-    let mut under = 0.0;
     if space.compact {
         if let Some(rate) = rate {
             words = short_estimate(&estimate(rate, size, samples));
         }
-    } else {
-        if let Some(rate) = rate {
-            let text = estimate(rate, size, samples);
-            ui.painter().text(
-                pos2(left, top),
-                Align2::LEFT_TOP,
-                &text,
-                regular(14.0),
-                theme::QUIET,
-            );
-            drawn.push(text);
-        }
-        under = space.estimate;
+    } else if let Some(rate) = rate {
+        let text = estimate(rate, size, samples);
+        ui.painter().text(
+            pos2(left, top),
+            Align2::LEFT_TOP,
+            &text,
+            regular(14.0),
+            theme::QUIET,
+        );
+        drawn.push(text);
     }
-    let min = pos2(left, top + under).round();
+    let min = pos2(left, top + space.estimate).round();
     let button = Rect::from_min_size(min, vec2(width, space.button));
     let response = ui.interact(button, egui::Id::unique("render"), Sense::click());
     focus::stop(ui.ctx(), Region::Side, response.id, button);
@@ -227,8 +174,7 @@ pub fn upper(
         about::tip(&ui.ctx().layer_painter(ui.layer_id()), anchor, says);
         drawn.push(says.to_string());
     }
-    Upper {
-        path,
+    Below {
         add: response.clicked(),
         list_top: button.bottom() + space.under_button,
     }

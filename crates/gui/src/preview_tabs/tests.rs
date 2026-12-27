@@ -1,0 +1,206 @@
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput};
+use project::SceneBox;
+
+use super::*;
+use crate::focus::Keys;
+use crate::preview_column::{self, spacing};
+use crate::queue_view::RUNNING_LINE;
+
+/// The column in the smallest window, 800 x 500.
+const SIDE: Rect = Rect::from_min_max(pos2(480.0, 48.0), pos2(800.0, 500.0));
+/// Where the two tabs are clicked.
+const SCENE_TAB: Pos2 = pos2(560.0, 66.0);
+const RENDER_TAB: Pos2 = pos2(720.0, 66.0);
+
+/// The column of a box, fed one frame at a time.
+struct Window {
+    ctx: egui::Context,
+    keys: Keys,
+    dim: Dimension,
+    settings: BoxSettings,
+    fields: OutputFields,
+    drawn: Vec<String>,
+    /// Where the queue's list begins.
+    list_top: f32,
+}
+
+impl Window {
+    fn new(dim: Dimension) -> Window {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts::system_fonts().unwrap());
+        let mut window = Window {
+            ctx,
+            keys: Keys::default(),
+            dim,
+            settings: BoxSettings::default(),
+            fields: OutputFields::default(),
+            drawn: Vec::new(),
+            list_top: 0.0,
+        };
+        window.frame(Vec::new());
+        window
+    }
+
+    /// The focused control after a frame with these events.
+    fn frame(&mut self, events: Vec<Event>) -> Option<egui::Id> {
+        let mut raw = RawInput {
+            events,
+            ..RawInput::default()
+        };
+        self.keys.take(&self.ctx, &mut raw, true);
+        let ctx = self.ctx.clone();
+        let mut output = ctx.run_ui(raw, |root| {
+            let bounds = SceneBox {
+                min: [0, 0, 0],
+                max: [64, 64, 64],
+            };
+            let scene = self.settings.scene("w", self.dim, bounds);
+            let view = View {
+                side: SIDE,
+                space: spacing(SIDE.height()),
+                dim: self.dim,
+                scene: &scene,
+                folder: Some(Path::new("renders")),
+            };
+            self.drawn.clear();
+            let drawn = &mut self.drawn;
+            let rows = ui(root, &view, &mut self.settings, &mut self.fields, drawn);
+            // A rate, so that the button says the estimate.
+            let below = preview_column::below(
+                root,
+                SIDE,
+                rows.bottom,
+                view.space,
+                [1920, 1080],
+                1024,
+                Some(1e7),
+                rows.hint,
+                drawn,
+            );
+            self.list_top = below.list_top;
+            self.keys.finish(root.ctx(), false);
+        });
+        // Nothing is painted, so the font textures are not wanted.
+        output.textures_delta.clear();
+        self.ctx.memory(|m| m.focused())
+    }
+
+    fn press(&mut self, key: Key) -> Option<egui::Id> {
+        let event = |pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![event(true)]);
+        self.frame(vec![event(false)])
+    }
+
+    fn click(&mut self, at: Pos2) {
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(at), button(true)]);
+        self.frame(vec![button(false)]);
+        self.frame(Vec::new());
+    }
+
+    fn says(&self, word: &str) -> bool {
+        self.drawn.iter().any(|d| d == word)
+    }
+}
+
+#[test]
+fn each_tab_has_its_parts_and_only_those() {
+    let scene = [
+        "Path traced preview",
+        "Clouds",
+        "Brightness",
+        "Fog",
+        "Field of view",
+    ];
+    let render = ["Resolution", "Samples", "Remove noise", "Save to", "File"];
+    let mut window = Window::new(Dimension::Overworld);
+    let at = |w: &Window, word: &str| w.drawn.iter().position(|d| d == word);
+    let order: Vec<_> = scene.iter().map(|w| at(&window, w).unwrap()).collect();
+    assert!(order.is_sorted(), "{:?}", window.drawn);
+    assert!(render.iter().all(|w| !window.says(w)));
+    assert!(!window.says("Settings"));
+
+    window.click(RENDER_TAB);
+    assert!(render.iter().all(|w| window.says(w)), "{:?}", window.drawn);
+    assert!(scene.iter().all(|w| !window.says(w)));
+    window.click(SCENE_TAB);
+    assert!(scene.iter().all(|w| window.says(w)));
+}
+
+#[test]
+fn all_fits_the_smallest_window_with_a_running_render() {
+    let dims = [Dimension::Overworld, Dimension::Nether, Dimension::End];
+    for dim in dims {
+        let mut window = Window::new(dim);
+        for tab in [SCENE_TAB, RENDER_TAB] {
+            window.click(tab);
+            let end = window.list_top + RUNNING_LINE;
+            // With room for the row "Blur" and the row of the looks, which are to come.
+            let room = if tab == SCENE_TAB { 26.0 + 40.0 } else { 0.0 };
+            assert!(end + room <= SIDE.bottom(), "{dim:?} {end}");
+            assert!(window.drawn.iter().any(|d| d.starts_with("Render, about")));
+        }
+    }
+}
+
+#[test]
+fn tab_goes_through_the_tabs_first_and_enter_and_space_choose() {
+    let mut window = Window::new(Dimension::Overworld);
+    assert_eq!(window.press(Key::Tab), Some(tab_id("Scene")));
+    assert_eq!(window.press(Key::Tab), Some(tab_id("Render")));
+    let path = egui::Id::unique(("switch", switch::PATH_PREVIEW));
+    assert_eq!(window.press(Key::Tab), Some(path));
+
+    let mut window = Window::new(Dimension::Overworld);
+    window.press(Key::Tab);
+    window.press(Key::Tab);
+    window.press(Key::Enter);
+    assert_eq!(chosen(&window.ctx), SideTab::Render);
+    window.press(Key::ArrowLeft);
+    assert_eq!(chosen(&window.ctx), SideTab::Scene);
+    window.press(Key::ArrowRight);
+    assert_eq!(chosen(&window.ctx), SideTab::Render);
+    let mut window = Window::new(Dimension::Overworld);
+    window.press(Key::Tab);
+    window.press(Key::Tab);
+    window.press(Key::Space);
+    assert_eq!(chosen(&window.ctx), SideTab::Render);
+}
+
+#[test]
+fn the_tab_is_kept_while_the_program_runs() {
+    let mut window = Window::new(Dimension::Overworld);
+    assert_eq!(chosen(&window.ctx), SideTab::Scene);
+    window.click(RENDER_TAB);
+    // Another world has a column of its own, in the same window.
+    window.settings = BoxSettings::default();
+    window.fields = OutputFields::default();
+    window.frame(Vec::new());
+    assert!(window.says("Resolution"));
+}
+
+#[test]
+fn a_typed_number_is_taken_when_the_tab_changes() {
+    let mut window = Window::new(Dimension::Overworld);
+    window.click(RENDER_TAB);
+    // The width's field.
+    let space = spacing(SIDE.height());
+    let top = SIDE.top() + space.tabs + space.top;
+    window.click(pos2(SIDE.left() + 136.0, top + space.field / 2.0));
+    assert!(window.fields.editing());
+    window.frame(vec![Event::Text("800".to_string())]);
+    window.click(SCENE_TAB);
+    assert!(!window.fields.editing());
+    assert_eq!(window.settings.size.map(|s| s[0]), Some(800));
+}

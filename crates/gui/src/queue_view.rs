@@ -3,6 +3,9 @@
 mod line;
 mod parts;
 
+#[cfg(test)]
+pub(crate) use line::RUNNING as RUNNING_LINE;
+
 use parts::{Hint, faces, title};
 
 use std::collections::HashMap;
