@@ -17,6 +17,11 @@ pub(crate) fn grade(c: [f32; 3]) -> [f32; 3] {
     })
 }
 
+/// The mood on the bytes of a pixel, as the view shader puts it on a picture.
+pub fn vibrant_bytes(rgb: [u8; 3]) -> [u8; 3] {
+    grade(rgb.map(|v| f32::from(v) / 255.0)).map(|v| (v * 255.0).round() as u8)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -28,6 +33,13 @@ mod tests {
         assert!(grade([1.0; 3]).iter().all(|c| (c - 1.0).abs() < 1e-6));
         let dark = grade([0.03; 3])[0];
         assert!(dark > 0.0 && dark < 0.03);
+    }
+
+    #[test]
+    fn the_bytes_take_the_same_mood() {
+        assert_eq!(vibrant_bytes([0; 3]), [0; 3]);
+        assert!(vibrant_bytes([60; 3])[0] < 60);
+        assert!(vibrant_bytes([200; 3])[0] > 200);
     }
 
     /// Both depths of the picture take the mood; the light itself does not.

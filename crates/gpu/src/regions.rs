@@ -37,6 +37,7 @@ use std::time::{Duration, Instant};
 
 use crate::Gpu;
 use crate::albedo::{PathPipelines, build_pipeline, stains};
+use crate::path::SkyAt;
 use crate::region_atlas::{Image, ImageAtlas};
 use crate::region_data::{BLOCK_HEAD, BRICK_WORDS, PreparedRegion, REGION_BRICKS};
 use crate::region_lamps::{Lamp, border_block, neighbours, reaches};
@@ -570,8 +571,8 @@ impl RegionScene {
     }
 
     /// Builds the pipeline of path sessions now, so that the first session does not wait for it.
-    pub fn prepare_path(&self) -> Result<(), String> {
-        private::Sealed::path_pipeline(self, false, false).map(|_| ())
+    pub fn prepare_path(&self, vibrant: bool) -> Result<(), String> {
+        private::Sealed::path_pipeline(self, false, vibrant).map(|_| ())
     }
 
     /// The block at the table's corner, at the dimension's lowest block: the origin of a camera's
@@ -677,8 +678,12 @@ impl private::Sealed for RegionScene {
             words: &self.words.buffer,
             pages: &self.pool.pages,
             atlas: &self.atlas.view,
-            // A region scene is drawn with parallel rays, which show the plain sky.
-            sky_at: Default::default(),
+            // A region scene is drawn with parallel rays, which show the plain sky; the corner
+            // puts the ripples of water at their place in the world.
+            sky_at: SkyAt {
+                word: 0,
+                box_min: self.corner(),
+            },
             aims: self.aimed && self.shown_lamps(),
             view: &self.view_pipelines,
             clean: &self.clean_pipelines,

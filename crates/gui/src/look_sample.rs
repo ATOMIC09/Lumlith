@@ -42,10 +42,8 @@ fn file(view: View, look: Look) -> &'static [u8] {
         (View::Isometric, Look::Preview) => include_bytes!("../assets/looks/iso-preview.jpg"),
         (View::Isometric, Look::Fancy) => include_bytes!("../assets/looks/iso-fancy.jpg"),
         (View::Box, Look::Vibrant) => include_bytes!("../assets/looks/3d-vibrant.jpg"),
-        // The isometric view has no look Vibrant.
-        (View::Isometric, Look::PathTracing | Look::Vibrant) => {
-            include_bytes!("../assets/looks/iso-path.jpg")
-        }
+        (View::Isometric, Look::PathTracing) => include_bytes!("../assets/looks/iso-path.jpg"),
+        (View::Isometric, Look::Vibrant) => include_bytes!("../assets/looks/iso-vibrant.jpg"),
     }
 }
 

@@ -10,7 +10,8 @@ use std::time::Duration;
 use eframe::egui;
 use map::TileKey;
 use project::{
-    ISO_BUDGET, IsoPace, IsoSettings, IsoTile, IsoTiles, IsoTops, IsoView, SceneBox, SceneFile, Sun,
+    ISO_BUDGET, IsoPace, IsoSettings, IsoTile, IsoTiles, IsoTops, IsoView, SceneBox, SceneFile,
+    SceneMode, Sun,
 };
 use world::Dimension;
 
@@ -59,6 +60,8 @@ pub struct IsoOf {
     pub flat: bool,
     /// The game's own light, which the sun's turn changes nothing in.
     pub fancy: bool,
+    /// The look Vibrant, path traced.
+    pub vibrant: bool,
 }
 
 /// The time of day, in game ticks, that flat light stands for: noon.
@@ -80,12 +83,21 @@ impl IsoOf {
             turn: 0,
             flat: false,
             fancy: false,
+            vibrant: false,
         }
     }
 
     /// The same looked at from `yaw`.
     pub fn seen_from(self, yaw: u16) -> IsoOf {
         IsoOf { yaw, ..self }
+    }
+
+    /// The same in the look Vibrant.
+    pub fn vibrant(self) -> IsoOf {
+        IsoOf {
+            vibrant: true,
+            ..self
+        }
     }
 
     /// The same in the game's own light, without samples or a turned sun.
@@ -123,6 +135,7 @@ impl IsoOf {
             turn: 0,
             flat: true,
             fancy: false,
+            vibrant: false,
             ..self
         }
     }
@@ -132,11 +145,17 @@ impl IsoOf {
         if self.flat {
             project::iso_sky(&gpu::flat_light())
         } else {
-            project::iso_sky(&project::light_in(
-                scene_at(self.ticks()).path_settings(),
-                self.dim(),
-            ))
+            project::iso_sky(&project::light_in(self.scene().path_settings(), self.dim()))
         }
+    }
+
+    /// The scene whose light is that of the time and the look.
+    fn scene(&self) -> SceneFile {
+        let mut scene = scene_at(self.ticks());
+        if self.vibrant {
+            scene.render.mode = SceneMode::Vibrant;
+        }
+        scene
     }
 
     /// The dimension.
@@ -166,7 +185,7 @@ pub fn settings_of(
         dim: of.dim(),
         cut: of.cut,
         yaw: f64::from(of.yaw),
-        light: project::light_in(scene_at(of.ticks()).path_settings(), of.dim()),
+        light: project::light_in(of.scene().path_settings(), of.dim()),
         sun_turn: of.turn,
         flat: of.flat,
         fancy: of.fancy,
@@ -569,11 +588,8 @@ fn serve(
         if now.yaw != of.yaw {
             tiles.set_side(f64::from(now.yaw));
         }
-        if now.ticks() != of.ticks() {
-            tiles.set_light(project::light_in(
-                scene_at(now.ticks()).path_settings(),
-                now.dim(),
-            ));
+        if now.ticks() != of.ticks() || now.vibrant != of.vibrant {
+            tiles.set_light(project::light_in(now.scene().path_settings(), now.dim()));
         }
         if now.samples != of.samples {
             tiles.set_samples(now.samples);

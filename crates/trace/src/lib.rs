@@ -53,6 +53,6 @@ pub use sky::{
     SkyLight, sky_k, sky_light, sky_luminance, sky_pictures, sky_radiance, sun_at_angles,
     sun_at_time, sun_light,
 };
-pub use vibrant::{VIBRANT_CONTRAST, VIBRANT_SATURATION};
+pub use vibrant::{VIBRANT_CONTRAST, VIBRANT_SATURATION, vibrant_bytes};
 pub use walk::{Hit, Spot, Tracer};
 pub use water::{WATER_DEEP, WATER_LOSS, water_level};

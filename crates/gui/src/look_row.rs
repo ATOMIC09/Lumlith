@@ -29,13 +29,8 @@ pub const BOX_LOOKS: [(Look, &str); 4] = [
     (Look::Vibrant, "Vibrant"),
 ];
 
-/// The looks of the isometric view. "Vibrant" is not drawn there: its word would come last here,
-/// with an [`IsoLook`] of its own.
-pub const ISO_LOOKS: [(Look, &str); 3] = [
-    (Look::Preview, "Preview"),
-    (Look::Fancy, "Fancy"),
-    (Look::PathTracing, "Path tracing"),
-];
+/// The looks of the isometric view.
+pub const ISO_LOOKS: [(Look, &str); 4] = BOX_LOOKS;
 
 impl Look {
     /// Whether the look is path traced: it takes samples, their noise can be removed, and it
@@ -71,6 +66,7 @@ impl Look {
             IsoLook::Preview => Look::Preview,
             IsoLook::Fancy => Look::Fancy,
             IsoLook::Path => Look::PathTracing,
+            IsoLook::Vibrant => Look::Vibrant,
         }
     }
 
@@ -79,8 +75,8 @@ impl Look {
         match self {
             Look::Preview => IsoLook::Preview,
             Look::Fancy => IsoLook::Fancy,
-            // The isometric view has no such look.
-            Look::PathTracing | Look::Vibrant => IsoLook::Path,
+            Look::PathTracing => IsoLook::Path,
+            Look::Vibrant => IsoLook::Vibrant,
         }
     }
 }

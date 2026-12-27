@@ -139,6 +139,11 @@ impl IsoScene {
             self.limits.words = budget / 10;
             SHARED_LEVEL_WORDS
         } else {
+            // The tables move as they grow and can cut the word buffer up, so it gets more room
+            // above the regions, taken from the bricks.
+            let more = SHARED_LEVEL_WORDS - SHARED_WORDS;
+            self.word_room += more;
+            self.limits.bricks = self.limits.bricks.saturating_sub(more);
             self.limits.words -= self.limits.words * 3 / 8;
             return;
         };

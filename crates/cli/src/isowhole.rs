@@ -36,6 +36,7 @@ pub fn run(
             light: PathSettings {
                 sun: trace::sun_at_time(request.time),
                 place: project::place_of(request.dim),
+                vibrant: tiled.vibrant,
                 ..PathSettings::default()
             },
             sun_turn: request.sun_turn,

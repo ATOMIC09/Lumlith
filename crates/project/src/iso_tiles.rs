@@ -310,7 +310,8 @@ pub fn with_iso_tiles_unless<R>(
     if stop() {
         return Ok(None);
     }
-    scene.scene.prepare_path().map_err(Error::Other)?;
+    let vibrant = settings.light.vibrant;
+    scene.scene.prepare_path(vibrant).map_err(Error::Other)?;
     // That of the game's own light too, when it is the look from the start.
     if settings.fancy {
         scene.scene.fancy_painter().map_err(Error::Other)?;
@@ -383,9 +384,19 @@ pub fn iso_sky(light: &trace::PathSettings) -> [u8; 3] {
         .place
         .plain_sky()
         .unwrap_or_else(|| trace::sky_radiance(-ISO_PITCH.to_radians().sin()).map(|c| c * day));
+    // The mood of Vibrant goes over the bytes, as on the tiles.
+    let plain = trace::PathSettings {
+        vibrant: false,
+        ..*light
+    };
     // The settings were checked when the tiles drew with them; black for a broken one.
-    trace::finish_path(1, 1, &seen, 1, light)
-        .map_or([0; 3], |out| std::array::from_fn(|k| out.image.rgb[k]))
+    let sky = trace::finish_path(1, 1, &seen, 1, &plain)
+        .map_or([0; 3], |out| std::array::from_fn(|k| out.image.rgb[k]));
+    if light.vibrant {
+        trace::vibrant_bytes(sky)
+    } else {
+        sky
+    }
 }
 
 /// The direction towards the sun, turned by `degrees` around the upright axis, clockwise seen
@@ -435,6 +446,10 @@ impl IsoTiles {
 
     /// Changes the light, such as the time of day; the tiles are dropped, the regions stay.
     pub fn set_light(&mut self, light: trace::PathSettings) {
+        // Another look takes another time per tile.
+        if self.given.vibrant != light.vibrant {
+            self.forget_pace();
+        }
         self.given = light;
         self.drop_tiles();
     }

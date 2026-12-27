@@ -54,7 +54,7 @@ impl IsoScreen {
             return true;
         }
         // Without samples a tile is done with its quick picture.
-        let samples = if look_row::iso_look(&ctx) == Look::PathTracing {
+        let samples = if look_row::iso_look(&ctx).traced() {
             self.samples
         } else {
             0
@@ -63,6 +63,9 @@ impl IsoScreen {
             IsoOf::new(ground.dim, ground.cut, self.yaw, self.ticks, samples).turned(self.sun_turn);
         if look_row::iso_look(&ctx) == Look::Fancy {
             of = of.fancy();
+        }
+        if look_row::iso_look(&ctx) == Look::Vibrant {
+            of = of.vibrant();
         }
         if !switch::shading(&ctx) {
             of = of.flat();
@@ -91,7 +94,8 @@ impl IsoScreen {
             Some(old) if old != of && old.same_plane(&of) && old.cut == of.cut => {
                 // Tiles of another look or shading stay: they come back when the switch is
                 // turned again.
-                if old.samples == of.samples && old.flat == of.flat && old.fancy == of.fancy {
+                let same_look = old.samples == of.samples && old.vibrant == of.vibrant;
+                if same_look && old.flat == of.flat && old.fancy == of.fancy {
                     self.fresh.clear();
                     self.shelf.rename(old, of);
                     let moved: Vec<_> =

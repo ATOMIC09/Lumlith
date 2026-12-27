@@ -521,7 +521,7 @@ impl ViewImage {
         let group = self.ray_group(&quick, &bound, pipeline, camera, path, &part, lit)?;
         self.write_steps(path.tone);
         let factor = trace::sample_scale(path.exposure.exp2(), 1);
-        self.write_params(self.size[1], 0, [factor; 2], [0.0; 2]);
+        self.write_params(self.size[1], 0, [factor; 2], mood(path));
         let mut encoder = self.device.create_command_encoder(&Default::default());
         dispatch(&mut encoder, pipeline, &group, self.size);
         self.finish_rays(&mut encoder, &quick.linear, self.size[1], lit);
@@ -646,7 +646,7 @@ impl ViewImage {
         if shown {
             self.write_steps(path.tone);
             let factor = trace::sample_scale(path.exposure.exp2(), at.done);
-            self.write_params(height, 0, [factor; 2], [0.0; 2]);
+            self.write_params(height, 0, [factor; 2], mood(path));
             self.finish_rays(&mut encoder, &quick.linear, height, lit);
         }
         self.quick = Some(quick);

@@ -102,6 +102,8 @@ pub enum IsoLook {
     Fancy,
     /// Path traced light.
     Path,
+    /// Path traced light in the look Vibrant.
+    Vibrant,
 }
 
 /// The switches of a render.
@@ -193,6 +195,7 @@ impl Settings {
                     Some("preview") => IsoLook::Preview,
                     Some("fancy") => IsoLook::Fancy,
                     Some("path") => IsoLook::Path,
+                    Some("vibrant") => IsoLook::Vibrant,
                     // Before 1.3.0 one switch told it for this view and 3D.
                     _ if path_tracing => IsoLook::Path,
                     _ => IsoLook::Preview,
@@ -484,6 +487,8 @@ mod tests {
         assert_eq!(look(said), IsoLook::Preview);
         assert_eq!(look(r#", "isometric": {"look": "fancy"}"#), IsoLook::Fancy);
         assert_eq!(look(r#", "isometric": {"look": "path"}"#), IsoLook::Path);
+        let vibrant = r#", "isometric": {"look": "vibrant"}"#;
+        assert_eq!(look(vibrant), IsoLook::Vibrant);
     }
 
     #[test]

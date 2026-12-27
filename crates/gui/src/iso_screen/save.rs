@@ -36,7 +36,7 @@ pub struct Offer {
 /// What the makers have measured, the time per tile for each look apart.
 #[derive(Default)]
 pub struct Paces {
-    tiles: [Option<f64>; 4],
+    tiles: [Option<f64>; 5],
     regions: IsoPace,
 }
 
@@ -62,6 +62,7 @@ fn look(of: IsoOf) -> usize {
     match of {
         _ if of.flat => 0,
         _ if of.fancy => 1,
+        _ if of.vibrant && of.samples > 0 => 4,
         _ if of.samples > 0 => 2,
         _ => 3,
     }

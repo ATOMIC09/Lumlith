@@ -38,6 +38,8 @@ pub struct Tiled {
     pub no_clean: bool,
     /// Draw in the game's own light.
     pub fancy: bool,
+    /// Path traced samples in the look Vibrant.
+    pub vibrant: bool,
 }
 
 /// The image on the plane: its left and top edge in pixels, and its size.
@@ -258,6 +260,7 @@ pub fn run(
         light: PathSettings {
             sun: trace::sun_at_time(request.time),
             place: project::place_of(request.dim),
+            vibrant: tiled.vibrant,
             ..PathSettings::default()
         },
         sun_turn: request.sun_turn,
@@ -364,7 +367,7 @@ pub fn run(
             level,
             &done,
             sky,
-            tiled.top,
+            tiled,
         )?;
     }
     writeln!(text, "written {}", request.out.display()).unwrap();
@@ -416,8 +419,9 @@ fn compare(
     level: MapLevel,
     done: &Tiles,
     sky: [u8; 3],
-    top: Option<i32>,
+    tiled: Tiled,
 ) -> Result<(), String> {
+    let top = tiled.top;
     let biomes = opened.biomes();
     let seen = opened.view_source(packs);
     let job = Job {
@@ -475,6 +479,7 @@ fn compare(
     let path = PathSettings {
         sun: project::turn_sun(trace::sun_at_time(request.time), request.sun_turn),
         place: project::place_of(request.dim),
+        vibrant: tiled.vibrant,
         ..PathSettings::default()
     };
     let draw = |scene: &gpu::RegionScene, key: TileKey, top: i32| -> Result<Vec<u8>, String> {

@@ -84,7 +84,8 @@ fn path_image(@builtin(global_invocation_id) gid: vec3<u32>) {
     );
     var shown = bytes / 255.0;
     if view.contrast != 0.0 {
-        shown = grade(shown);
+        // Rounded here as the CPU rounds: the card's own rounding may go either way near a half.
+        shown = floor(grade(shown) * 255.0 + 0.5) / 255.0;
     }
     textureStore(image, gid.xy, vec4<f32>(shown, 1.0));
 }

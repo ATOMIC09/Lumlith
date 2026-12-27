@@ -584,7 +584,8 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
             let ior = pf(hit.pword, 5u);
             // The look Vibrant tilts the top of water by its ripples.
             if VIBRANT && ior > 0.0 && n.y > 0.7 && words[hit.pword + 2u] == 1u {
-                let dist = before + travelled + hit.t;
+                // Parallel rays have no distance, and their start differs from tile to tile.
+                let dist = select(before + travelled + hit.t, 0.0, cam.ortho != 0u);
                 n = vib_ripple(base + d * (travelled + hit.t), dist);
             }
             let b0 = base;
@@ -828,7 +829,8 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
             }
             sum += throughput * wet_light;
             throughput *= wet_through;
-            if VIBRANT && light.plain.w == 0.0 && cam.ortho == 0u && (bounce == 0u || specular) {
+            // Behind the land parallel rays keep the flat sky; water mirrors the look's sky there too.
+            if VIBRANT && light.plain.w == 0.0 && (specular || bounce == 0u && cam.ortho == 0u) {
                 sum += throughput * vib_seen(origin, md, specular, specular && water_mirror);
             } else if bounce == 0u || specular {
                 let s = met_sky(origin, md);
@@ -868,7 +870,8 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         }
         sum += throughput * wet_light;
         throughput *= wet_through;
-        if VIBRANT && first && light.plain.w == 0.0 {
+        // No haze for parallel rays: they have no distance.
+        if VIBRANT && first && light.plain.w == 0.0 && cam.ortho == 0u {
             var distance = way + found.way;
             if g_wet_count > 0u {
                 distance = way + g_wet_way;
