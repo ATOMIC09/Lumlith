@@ -79,6 +79,16 @@ impl LevelStore {
         })
     }
 
+    /// Makes sure that `more` flags can be added; false when the buffer has no room.
+    pub fn reserve_flags(&mut self, more: usize) -> Result<bool, String> {
+        let fits = self.flags.reserve(&mut self.words, more)?;
+        if fits || !self.held.is_empty() {
+            return Ok(fits);
+        }
+        let flags = std::slice::from_mut(&mut self.flags);
+        SharedTable::pack(&mut self.words, flags, &[more])
+    }
+
     pub fn add_flags(&mut self, flags: &[u32]) -> Result<(), String> {
         self.flags.append(&mut self.words, flags)
     }

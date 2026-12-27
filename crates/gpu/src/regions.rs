@@ -250,6 +250,10 @@ impl RegionScene {
         if have + words.models.len() / 2 >= usize::from(u16::MAX) {
             return Err("more than 65535 models in one scene".to_string());
         }
+        // Before anything is changed, so that no table is left with half of the models.
+        if !self.reserve(words, 0)? {
+            return Err(self.words.full());
+        }
         for image in images {
             self.atlas.add(&self.device, &self.queue, image)?;
         }
@@ -283,6 +287,32 @@ impl RegionScene {
         }
         self.commit();
         Ok(())
+    }
+
+    /// Makes sure that the tables all regions share have room for `models` and for the flags of
+    /// `flags` of them. False when the word buffers have none: removing regions makes some, and
+    /// without any region left the tables alone are too large.
+    pub fn reserve(&mut self, models: &trace::ModelWords, flags: usize) -> Result<bool, String> {
+        let more = [
+            models.models.len(),
+            models.parts.len(),
+            models.faces.len(),
+            models.emit.len(),
+            models.emit_faces.len(),
+        ];
+        let mut fits = true;
+        for (table, &more) in self.tables.iter_mut().zip(&more) {
+            fits = fits && table.reserve(&mut self.words, more)?;
+        }
+        if !fits && self.held.is_empty() {
+            fits = SharedTable::pack(&mut self.words, &mut self.tables, &more)?;
+        }
+        if let Some(levels) = &mut self.levels {
+            fits = fits && levels.reserve_flags(flags)?;
+        }
+        // Tables may have moved.
+        self.commit();
+        Ok(fits)
     }
 
     /// Appends what the models of the last [`RegionScene::add_models`] do to light, one word per

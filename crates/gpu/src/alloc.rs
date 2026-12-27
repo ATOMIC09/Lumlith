@@ -27,6 +27,12 @@ impl FreeList {
         self.free.iter().map(|f| f.1).sum()
     }
 
+    /// The free places at the end of the list.
+    pub fn free_at_end(&self) -> u32 {
+        let last = self.free.last().filter(|f| f.0 + f.1 == self.capacity);
+        last.map_or(0, |f| f.1)
+    }
+
     /// One stretch of `len` places, from the first free stretch that holds it.
     pub fn alloc(&mut self, len: u32) -> Option<u32> {
         let i = self.free.iter().position(|f| f.1 >= len)?;

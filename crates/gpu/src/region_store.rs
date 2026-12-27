@@ -68,20 +68,28 @@ impl Words {
         )
     }
 
-    /// A block of `len` words; the buffer is made larger when it has no room, and its content
-    /// copied on the GPU.
+    /// A block of `len` words, as [`Words::try_alloc`] gives it; no room is an error.
     pub fn alloc(&mut self, len: u32) -> Result<u32, String> {
+        self.try_alloc(len)?.ok_or_else(|| self.full())
+    }
+
+    /// The error for a buffer that has no room.
+    pub fn full(&self) -> String {
+        let mib = self.limit >> 18;
+        format!("the tables do not fit: more than {mib} MiB of words")
+    }
+
+    /// A block of `len` words; the buffer is made larger when it has no room, and its content
+    /// copied on the GPU. `None` when it may not grow far enough.
+    pub fn try_alloc(&mut self, len: u32) -> Result<Option<u32>, String> {
         if let Some(at) = self.list.alloc(len) {
-            return Ok(at);
+            return Ok(Some(at));
         }
         let old = self.list.capacity();
-        // Room for `len` behind what there is, whatever holes are before it.
-        let need = old.saturating_add(len);
+        // The free words at the end and the new ones behind them make one stretch.
+        let need = (old - self.list.free_at_end()).saturating_add(len);
         if need > self.limit {
-            return Err(format!(
-                "the tables do not fit: more than {} MiB of words",
-                self.limit >> 18
-            ));
+            return Ok(None);
         }
         let new = old.saturating_mul(2).max(need).min(self.limit);
         let buffer = guarded(&self.device, || storage(&self.device, "region words", new))?;
@@ -95,9 +103,7 @@ impl Words {
         self.buffer = buffer;
         self.list.grow(new);
         self.grown += 1;
-        self.list
-            .alloc(len)
-            .ok_or_else(|| "the word buffer has no room".to_string())
+        Ok(self.list.alloc(len))
     }
 
     pub fn free(&mut self, at: u32, len: u32) {
@@ -130,22 +136,81 @@ impl SharedTable {
         })
     }
 
+    /// The words the table has when `more` are appended.
+    fn need(&self, more: usize) -> Result<u32, String> {
+        u32::try_from(self.data.len() + more).map_err(|_| "the tables are too long".into())
+    }
+
+    /// Makes sure that `more` words can be appended; false when the buffer has no room.
+    pub fn reserve(&mut self, words: &mut Words, more: usize) -> Result<bool, String> {
+        let need = self.need(more)?;
+        if need <= self.cap {
+            return Ok(true);
+        }
+        let cap = need.max(self.cap.saturating_mul(2));
+        let Some(at) = words.try_alloc(cap)? else {
+            return Ok(false);
+        };
+        words.free(self.at, self.cap);
+        (self.at, self.cap) = (at, cap);
+        self.moved += 1;
+        words.write(self.at, &self.data);
+        Ok(true)
+    }
+
     pub fn append(&mut self, words: &mut Words, more: &[u32]) -> Result<(), String> {
         let old = self.data.len();
-        let need = u32::try_from(old + more.len()).map_err(|_| "the tables are too long")?;
-        if need > self.cap {
-            let cap = need.max(self.cap.saturating_mul(2));
-            let at = words.alloc(cap)?;
-            words.free(self.at, self.cap);
-            (self.at, self.cap) = (at, cap);
-            self.moved += 1;
-            self.data.extend_from_slice(more);
-            words.write(self.at, &self.data);
-        } else {
-            self.data.extend_from_slice(more);
-            words.write(self.at + old as u32, more);
+        if !self.reserve(words, more.len())? {
+            return Err(words.full());
         }
+        self.data.extend_from_slice(more);
+        words.write(self.at + old as u32, more);
         Ok(())
+    }
+
+    /// Lays `tables` anew in one block, with room for `more` words each, so that the holes their
+    /// moves left are gone. Only for a buffer with no regions. False, with their sizes kept, when
+    /// they are too large together.
+    pub fn pack(
+        words: &mut Words,
+        tables: &mut [SharedTable],
+        more: &[usize],
+    ) -> Result<bool, String> {
+        let (mut wide, mut exact) = (Vec::new(), Vec::new());
+        for (t, &more) in tables.iter().zip(more) {
+            let need = t.need(more)?;
+            let grows = need > t.cap;
+            wide.push(if grows {
+                need.max(t.cap.saturating_mul(2))
+            } else {
+                t.cap
+            });
+            exact.push(need.max(t.cap));
+        }
+        let old: Vec<u32> = tables.iter().map(|t| t.cap).collect();
+        for t in tables.iter() {
+            words.free(t.at, t.cap);
+        }
+        let sum = |caps: &[u32]| caps.iter().fold(0u32, |s, &c| s.saturating_add(c));
+        let (mut caps, mut fits) = (&wide, true);
+        let mut at = words.try_alloc(sum(caps))?;
+        if at.is_none() {
+            caps = &exact;
+            at = words.try_alloc(sum(caps))?;
+        }
+        if at.is_none() {
+            // The old sizes fit, as they did with holes between them.
+            (caps, fits) = (&old, false);
+            at = words.try_alloc(sum(caps))?;
+        }
+        let mut at = at.ok_or_else(|| words.full())?;
+        for (t, &cap) in tables.iter_mut().zip(caps) {
+            (t.at, t.cap) = (at, cap);
+            t.moved += 1;
+            words.write(at, &t.data);
+            at += cap;
+        }
+        Ok(fits)
     }
 }
 

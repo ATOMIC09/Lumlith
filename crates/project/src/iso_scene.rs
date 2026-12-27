@@ -221,6 +221,15 @@ impl IsoScene {
         rank: &dyn Fn(RegionPos) -> Rank,
     ) -> Result<bool, String> {
         self.scene.limit_words(self.word_room);
+        // The shared tables get their room first, from the least urgent regions if need be. It
+        // ends: each pass removes a region, and with none left adding the models tells why.
+        while !self.scene.reserve(&prepared.models, prepared.flags.len())? {
+            let held = self.held.keys().map(|&p| (rank(p), p.x, p.z));
+            let Some((_, x, z)) = held.max() else {
+                break;
+            };
+            self.remove(RegionPos { x, z });
+        }
         // Models come in the order they were made, so they are added in any case.
         if !prepared.images.is_empty() || !prepared.models.models.is_empty() {
             self.scene.add_models(&prepared.models, &prepared.images)?;
@@ -348,3 +357,6 @@ impl IsoScene {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
