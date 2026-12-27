@@ -40,6 +40,8 @@ pub enum Action {
     Remove(usize),
     /// Puts the block's coordinates on the clipboard.
     Copy([i32; 3]),
+    /// Puts the sharp plane of the blur through this point.
+    SharpHere([f64; 3]),
     /// Turns the 3D camera around the block from now on.
     TurnAround([i32; 3]),
     /// Ends the turning around a block.

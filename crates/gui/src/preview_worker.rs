@@ -553,7 +553,8 @@ impl Drawer {
         let began = Instant::now();
         let step = preview.refine().map_err(|e| e.to_string())?;
         self.refine_seconds += began.elapsed().as_secs_f64();
-        self.refined = step.rays >= gpu::QUICK_RAYS;
+        let rays = preview.quick_rays();
+        self.refined = step.rays >= rays;
         if !step.shown {
             return Ok(None);
         }
@@ -562,7 +563,7 @@ impl Drawer {
             .preview
             .as_ref()
             .filter(|_| self.refined)
-            .and_then(|p| rays_per_second(p.image().size(), gpu::QUICK_RAYS, self.refine_seconds));
+            .and_then(|p| rays_per_second(p.image().size(), rays, self.refine_seconds));
         let quick_rate = rate.map(|rate| fastest(&mut self.fastest, view_of(order), rate));
         let done = self.settled(order);
         Ok(self.picture(order, done, (None, quick_rate)))

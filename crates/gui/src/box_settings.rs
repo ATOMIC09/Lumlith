@@ -1,12 +1,12 @@
 //! What belongs to a render box besides its area.
 
-use project::{Axis, Lens, SceneBox, SceneCamera, SceneFile, Sun};
+use project::{Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneView, Sun};
 use world::Dimension;
 
 use crate::look_row::Look;
 
 /// The settings of the box of one dimension.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct BoxSettings {
     /// The camera once the user has moved it.
     pub camera: Option<SceneCamera>,
@@ -28,7 +28,20 @@ pub struct BoxSettings {
     pub no_clouds: bool,
     /// The height of the clouds, once the user or a file has set it; else the game's.
     pub cloud_height: Option<f64>,
+    /// The blur of the lens, 0 (none) to 1.
+    pub blur: f64,
+    /// The point the sharp plane of the blur goes through, once "Sharp here" has chosen one.
+    pub sharp_at: Option<[f64; 3]>,
+    /// The picture is the 360 degree one.
+    pub panorama: bool,
+    /// The width of the 360 degree picture, once set; `size` keeps the flat picture's.
+    pub round_width: Option<u32>,
+    /// The views saved with the scene.
+    pub views: Vec<SceneView>,
 }
+
+/// The width of a 360 degree picture until another is set.
+const ROUND_WIDTH: u32 = 4096;
 
 /// Whether the time of day changes anything in `dim`: only the overworld has a sun.
 pub fn has_time(dim: Dimension) -> bool {
@@ -50,10 +63,11 @@ impl BoxSettings {
             Sun::Time(ticks) => Some(ticks),
             Sun::Angles { .. } => None,
         };
+        let panorama = scene.camera.lens == Lens::Panorama;
         BoxSettings {
             camera: Some(scene.camera),
             time,
-            size: Some([scene.image.width, scene.image.height]),
+            size: (!panorama).then_some([scene.image.width, scene.image.height]),
             samples: Some(scene.render.samples),
             look: Look::of(scene.render.mode),
             exposure: scene.render.exposure,
@@ -62,12 +76,18 @@ impl BoxSettings {
             // What the file draws: an older one may hold `clouds` and show none from above.
             no_clouds: !scene.clouds_shown(),
             cloud_height: Some(scene.render.cloud_height),
+            blur: scene.camera.blur,
+            sharp_at: scene.camera.sharp_at,
+            panorama,
+            round_width: panorama.then_some(scene.image.width),
+            views: scene.views.clone(),
         }
     }
 
     /// What a new box in `to` takes from the scene before it, in `from`: all but where the
-    /// camera was, the fog and the height of the clouds.
-    pub fn for_new_box(self, from: Dimension, to: Dimension) -> BoxSettings {
+    /// camera was, the fog, the height of the clouds, the blur with its sharp point and the
+    /// saved views.
+    pub fn for_new_box(&self, from: Dimension, to: Dimension) -> BoxSettings {
         // In the End the switch for the clouds is another one, the purple glow, so it does not
         // go there or back: it starts on.
         let other_switch = (from == Dimension::End) != (to == Dimension::End);
@@ -78,8 +98,17 @@ impl BoxSettings {
             no_clouds: self.no_clouds && !other_switch,
             // A new scene has them at the game's height.
             cloud_height: None,
-            ..self
+            blur: 0.0,
+            sharp_at: None,
+            views: Vec::new(),
+            ..self.clone()
         }
+    }
+
+    /// The size of the 360 degree picture.
+    pub fn round_size(&self) -> [u32; 2] {
+        let width = self.round_width.unwrap_or(ROUND_WIDTH);
+        [width, width / 2]
     }
 
     /// Sets the field of view; `camera`, the one on screen, keeps its eye and direction.
@@ -108,10 +137,21 @@ impl BoxSettings {
         if self.size.is_some() || lens.is_some() {
             scene.frame_box();
         }
+        let usual = scene.camera.lens;
         if let Some(camera) = self.camera {
             scene.camera = camera;
-            scene.camera.lens = lens.unwrap_or(camera.lens);
+            // A camera flown in the 360 picture does not say what the flat one's lens is.
+            let kept = Some(camera.lens).filter(|&kept| kept != Lens::Panorama);
+            scene.camera.lens = lens.or(kept).unwrap_or(usual);
         }
+        if self.panorama {
+            // After the framing, which is that of the flat picture.
+            scene.camera.lens = Lens::Panorama;
+            [scene.image.width, scene.image.height] = self.round_size();
+        }
+        scene.camera.blur = self.blur;
+        scene.camera.sharp_at = self.sharp_at;
+        scene.views.clone_from(&self.views);
         if let Some(samples) = self.samples {
             scene.render.samples = samples;
         }
@@ -285,7 +325,7 @@ mod tests {
         };
         for from in [Overworld, Nether, End] {
             for to in [Overworld, Nether, End] {
-                for before in [BoxSettings::default(), set] {
+                for before in [BoxSettings::default(), set.clone()] {
                     assert_eq!(fog(before.for_new_box(from, to), to), 0.0);
                 }
             }
@@ -439,5 +479,43 @@ mod tests {
         };
         settings.camera = Some(own);
         assert_eq!(scene(&settings).camera.lens, own.lens);
+    }
+
+    #[test]
+    fn blur_the_360_picture_and_views_come_back_from_a_file() {
+        let bounds = SceneBox {
+            min: [0, 0, 0],
+            max: [16, 16, 16],
+        };
+        let dim = Dimension::Overworld;
+        let mut saved = SceneFile::for_box("w".to_string(), dim, bounds);
+        saved.camera.lens = Lens::Panorama;
+        saved.camera.blur = 0.405;
+        saved.camera.sharp_at = Some([1.0, 2.0, 3.0]);
+        (saved.image.width, saved.image.height) = (1002, 501);
+        saved.views.push(SceneView {
+            name: "Gate".to_string(),
+            position: [4.0, 5.0, 6.0],
+            yaw: 90.0,
+            pitch: 10.0,
+            field_of_view: 70.0,
+            sharp_at: None,
+        });
+        let text = saved.to_text().unwrap();
+        let read = SceneFile::from_text(&text).unwrap();
+        let settings = BoxSettings::of_scene(&read);
+        let again = settings.scene("w", dim, bounds).to_text().unwrap();
+        assert_eq!(again, text, "nothing is lost");
+        // Back to "Normal", the camera of the file has a flat lens again.
+        let mut flat = settings.clone();
+        flat.panorama = false;
+        let flat = flat.scene("w", dim, bounds);
+        assert!(matches!(flat.camera.lens, Lens::Perspective { .. }));
+        assert_eq!([flat.image.width, flat.image.height], [1920, 1080]);
+        assert_eq!(flat.camera.sharp_at, saved.camera.sharp_at);
+        // A new box starts without blur, its point and the views.
+        let new = settings.for_new_box(dim, dim).scene("w", dim, bounds);
+        assert_eq!((new.camera.blur, new.camera.sharp_at), (0.0, None));
+        assert!(new.views.is_empty());
     }
 }

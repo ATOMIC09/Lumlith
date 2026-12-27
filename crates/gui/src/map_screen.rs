@@ -573,8 +573,8 @@ impl MapScreen {
             if let Some(camera) = self.preview.take_rendered() {
                 self.doc.render_started(camera);
             }
-            if let Some((at, block)) = self.preview.take_click() {
-                self.picture_menu(at, block);
+            if let Some((at, block, point)) = self.preview.take_click() {
+                self.picture_menu(at, block, point);
             }
             // After the preview, so that the scene has this frame's camera.
             self.save_ui(ui, bar, saving, drawn);

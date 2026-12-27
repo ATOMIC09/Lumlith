@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use eframe::egui::{self, Color32, Event, Key, Pos2, Rect, Sense, TextureId, pos2, vec2};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
-use project::{JobState, SceneBox, SceneCamera, Sun};
+use project::{JobState, Lens, SceneBox, SceneCamera, SceneFile, Sun};
 use world::Dimension;
 
 use crate::areas::{Areas, message};
@@ -38,6 +38,9 @@ const SPEED_SHOWN: f64 = 1.5;
 const STOPPED: &str = "The 3D view stopped.";
 /// Said while the box loads.
 const LOADING: &str = "Loading the box";
+
+/// The eye and unit direction of a ray.
+type Ray = ([f64; 3], [f64; 3]);
 
 /// The box a preview was asked for.
 type BoxOf = (Dimension, SceneBox);
@@ -111,10 +114,10 @@ pub struct PreviewScreen {
     around: Option<[i32; 3]>,
     /// The picks asked so far.
     picks: u64,
-    /// The pick not yet answered and where the right click was.
-    asked: Option<(u64, Pos2)>,
-    /// A right click with its block, for the menu.
-    clicked: Option<(Pos2, [i32; 3])>,
+    /// The pick not yet answered, where the right click was and its ray.
+    asked: Option<(u64, Pos2, Ray)>,
+    /// A right click with its block and the point clicked, for the menu.
+    clicked: Option<(Pos2, [i32; 3], [f64; 3])>,
 }
 
 impl PreviewScreen {
@@ -207,8 +210,8 @@ impl PreviewScreen {
         self.around
     }
 
-    /// The place and block of a right click answered since the last call.
-    pub fn take_click(&mut self) -> Option<(Pos2, [i32; 3])> {
+    /// The place, block and point of a right click answered since the last call.
+    pub fn take_click(&mut self) -> Option<(Pos2, [i32; 3], [f64; 3])> {
         self.clicked.take()
     }
 
@@ -312,8 +315,11 @@ impl PreviewScreen {
                     self.finished = Some(serial);
                 }
                 Ok(Message::Picked { job, id, picked }) if Arc::ptr_eq(&job, &self.job) => {
-                    if let Some((_, at)) = self.asked.take_if(|asked| asked.0 == id) {
-                        self.clicked = picked.map(|p| (at, p.block));
+                    if let Some((_, at, (eye, dir))) = self.asked.take_if(|asked| asked.0 == id) {
+                        self.clicked = picked.map(|p| {
+                            let far = f64::from(p.distance);
+                            (at, p.block, [0, 1, 2].map(|k| eye[k] + dir[k] * far))
+                        });
                     }
                 }
                 Ok(Message::Failed { job, error }) if Arc::ptr_eq(&job, &self.job) => {
@@ -398,7 +404,7 @@ impl PreviewScreen {
             space,
             {
                 let (rate, samples) = match settings.look {
-                    Look::Preview => (self.quick_rate, gpu::QUICK_RAYS),
+                    Look::Preview => (self.quick_rate, quick_rays(&scene)),
                     Look::PathTracing => (self.rate, scene.render.samples),
                 };
                 let size = [scene.image.width, scene.image.height];
@@ -483,8 +489,13 @@ impl PreviewScreen {
             }
             ctx.request_repaint();
         }
+        let mut wanted = scene;
+        // A moving picture has one ray and no blur: the sharp plane need not be looked for.
+        if moving || dragging {
+            wanted.camera.blur = 0.0;
+        }
         let want = Want {
-            scene,
+            scene: wanted,
             size,
             path,
             // Without path tracing every picture is the quick light: nothing to draw anew when
@@ -575,10 +586,14 @@ impl PreviewScreen {
         if let Some((worker, _)) = &self.worker
             && inside
             && current
+            && let Some(sent) = &self.sent
         {
             self.picks += 1;
             worker.pick(self.picks, [x as u32, y as u32]);
-            self.asked = Some((self.picks, at));
+            let mut camera = sent.scene.camera();
+            (camera.width, camera.height) = (width, height);
+            let ray = camera.ray(f64::from(x.floor()) + 0.5, f64::from(y.floor()) + 0.5);
+            self.asked = Some((self.picks, at, (camera.eye, ray)));
         }
     }
 
@@ -612,10 +627,12 @@ impl PreviewScreen {
         });
         if (response.dragged() || response.drag_stopped()) && !response.drag_started() && decided {
             let by = look_hold::movement(&ctx);
+            // The 360 picture is level: a drag up or down would turn nothing that is seen.
+            let round = camera.lens == Lens::Panorama;
             if by != egui::Vec2::ZERO {
                 match self.around {
                     Some(block) => fly::turn_around(camera, fly::middle(block), [by.x, by.y]),
-                    None => fly::look(camera, [by.x, by.y]),
+                    None => fly::look(camera, [by.x, if round { 0.0 } else { by.y }]),
                 }
                 self.dragged_at = now;
             }
@@ -673,7 +690,14 @@ impl PreviewScreen {
             let step = fly::travel(
                 &self.held,
                 [shift, ctrl],
-                [camera.yaw, camera.pitch],
+                [
+                    camera.yaw,
+                    if camera.lens == Lens::Panorama {
+                        0.0
+                    } else {
+                        camera.pitch
+                    },
+                ],
                 self.speed,
                 seconds,
             );
@@ -723,6 +747,14 @@ impl PreviewScreen {
     }
 }
 
+/// The rays per pixel of the quick light of `scene` at rest.
+fn quick_rays(scene: &SceneFile) -> u32 {
+    let mut camera = scene.camera();
+    // Where the sharp plane lies changes nothing of the number.
+    camera.sharp = 1.0;
+    gpu::quick_rays(&gpu::CameraParams::new(&camera, [0; 3]))
+}
+
 /// The first whole physical pixel of `area`, and how many it has.
 fn pixel_room(area: Rect, ppp: f32) -> ([f32; 2], [u32; 2]) {
     let corner = [(area.left() * ppp).ceil(), (area.top() * ppp).ceil()];
@@ -760,6 +792,16 @@ fn fit(room: [u32; 2], shape: [u32; 2]) -> [u32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_estimate_counts_more_rays_with_blur() {
+        let mut scene = crate::iso_worker::scene_at(9000.0);
+        assert_eq!(quick_rays(&scene), 16);
+        scene.camera.blur = 0.4;
+        assert_eq!(quick_rays(&scene), 256);
+        scene.camera.lens = Lens::Panorama;
+        assert_eq!(quick_rays(&scene), 16);
+    }
 
     #[test]
     fn the_picture_keeps_its_shape() {

@@ -1,4 +1,4 @@
-//! The sliders of the preview's side column: clouds, brightness, field of view and fog.
+//! The sliders of the preview's side column: clouds, brightness, field of view, fog and blur.
 
 use eframe::egui::{self, Align, CursorIcon, LayerId, Order, Rect, Sense, pos2, vec2};
 use project::CLOUD_BASE;
@@ -69,6 +69,28 @@ pub const FIELD_OF_VIEW: Slider = Slider {
     steps: [1, 10],
     written: |value| Some(format!("{}\u{b0}", value.round())),
 };
+
+/// The blur of the lens in percent; 0 is off.
+pub const BLUR: Slider = Slider {
+    id: "blur",
+    label: "Blur",
+    least: 0.0,
+    most: 100.0,
+    rest: 0.0,
+    mark: None,
+    catch: None,
+    per_unit: 1.0,
+    steps: [1, 10],
+    written: |value| Some(blur_text(value)),
+};
+
+/// What is written beside the slider of the blur.
+fn blur_text(value: f32) -> String {
+    match value.round() as u32 {
+        0 => "Off".to_string(),
+        percent => format!("{percent}%"),
+    }
+}
 
 /// The height of the clouds: 0 is off, then from [`CLOUDS_LOWEST`] in even steps of
 /// [`CLOUDS_STEP`] blocks, see [`cloud_height`].
@@ -232,12 +254,15 @@ impl Slider {
         let slider = Rect::from_min_max(pos2(row.right() - WIDTH, row.top()), row.max);
         let id = egui::Id::unique(self.id);
         let response = ui.interact(slider, id, Sense::click_and_drag());
-        focus::stop(ui.ctx(), Region::Side, id, slider);
+        // A dimmed one is not in the order of Tab, has no pointing hand and keeps its value.
+        if ui.is_enabled() {
+            focus::stop(ui.ctx(), Region::Side, id, slider);
+        }
         let before = value;
         value = self.keyed(value, focus::arrows(ui, id, focus::ACROSS));
         // The knob stays inside the slider at both ends.
         let (left, right) = (slider.left() + KNOB, slider.right() - KNOB);
-        if response.hovered() {
+        if response.hovered() && ui.is_enabled() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
         if response.double_clicked() {
@@ -440,6 +465,18 @@ mod tests {
         for x in [at - 2.0, at, at + 2.0] {
             assert_eq!(CLOUDS.pointed(x.round(), 100.0, 208.0), CLOUDS_128);
         }
+    }
+
+    #[test]
+    fn blur_goes_from_off_to_100_percent() {
+        assert_eq!(BLUR.value_at(0.0, 0.0, 100.0), 0.0);
+        assert_eq!(BLUR.value_at(40.0, 0.0, 100.0), 40.0);
+        assert_eq!(BLUR.value_at(900.0, 0.0, 100.0), 100.0);
+        assert_eq!(
+            (blur_text(0.0), blur_text(1.0)),
+            ("Off".into(), "1%".into())
+        );
+        assert_eq!(BLUR.keyed(0.0, (1, true)), 10.0);
     }
 
     #[test]

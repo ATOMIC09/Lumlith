@@ -56,6 +56,7 @@ mod opening;
 mod options;
 mod output_fields;
 mod picture_layer;
+mod picture_row;
 mod pictures;
 mod pins;
 mod pixels;

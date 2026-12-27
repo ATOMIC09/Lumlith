@@ -36,6 +36,26 @@ struct Edit {
     fresh: bool,
 }
 
+/// The width of a 360 degree picture for a side typed: twice the height, which is even.
+fn round_width(which: Which, typed: u64) -> u32 {
+    let height = if which == Which::Width {
+        typed / 2
+    } else {
+        typed
+    };
+    let most = (MOST_PIXELS / 2).isqrt().min(SIDES.1 / 2);
+    (height.clamp(SIDES.0, most) as u32 & !1) * 2
+}
+
+/// The size on screen after a change of the settings, `size` being the one before.
+fn size_now(settings: &BoxSettings, size: [u32; 2]) -> [u32; 2] {
+    if settings.panorama {
+        settings.round_size()
+    } else {
+        settings.size.unwrap_or(size)
+    }
+}
+
 /// The state of the three fields.
 #[derive(Default)]
 pub struct OutputFields {
@@ -49,6 +69,10 @@ fn take(settings: &mut BoxSettings, which: Which, text: &str, size: [u32; 2]) {
     }
     // Only a number too long for the type fails here.
     let typed = text.parse::<u64>().unwrap_or(u64::MAX);
+    if settings.panorama && which != Which::Samples {
+        settings.round_width = Some(round_width(which, typed));
+        return;
+    }
     // A side that makes too many pixels is lowered to what the other allows.
     let side = |other: u32| {
         let most = MOST_PIXELS / u64::from(other.max(1));
@@ -185,7 +209,7 @@ impl OutputFields {
                             self.edit = None;
                         } else {
                             self.finish(settings);
-                            size = settings.size.unwrap_or(size);
+                            size = size_now(settings, size);
                         }
                         ui.ctx().request_repaint();
                     }
@@ -201,9 +225,15 @@ impl OutputFields {
                     };
                     let step = focus::arrows(ui, id, focus::UPWARD);
                     if step.0 != 0 {
-                        let typed = arrowed(value as i32, step).to_string();
+                        // By as much as keeps both sides of the 360 picture even.
+                        let by = match which {
+                            Which::Width if settings.panorama => 4,
+                            Which::Height if settings.panorama => 2,
+                            _ => 1,
+                        };
+                        let typed = arrowed(value as i32, (step.0 * by, step.1)).to_string();
                         take(settings, which, &typed, size);
-                        size = settings.size.unwrap_or(size);
+                        size = size_now(settings, size);
                         value = match which {
                             Which::Width => size[0],
                             Which::Height => size[1],
@@ -213,7 +243,7 @@ impl OutputFields {
                     }
                     if number_field::shown(ui, id, rect, value.to_string(), drawn) {
                         self.finish(settings);
-                        size = settings.size.unwrap_or(size);
+                        size = size_now(settings, size);
                         self.edit = Some(Edit {
                             which,
                             text: value.to_string(),
@@ -276,6 +306,26 @@ mod tests {
             typed(Which::Width, "8192", [1920, 8192]).0,
             Some([1365, 8192])
         );
+    }
+
+    #[test]
+    fn in_the_360_picture_one_side_sets_the_other() {
+        let mut settings = BoxSettings {
+            panorama: true,
+            size: Some([800, 600]),
+            ..BoxSettings::default()
+        };
+        assert_eq!(settings.round_size(), [4096, 2048]);
+        let mut typed = |which, text| {
+            take(&mut settings, which, text, [4096, 2048]);
+            assert_eq!(settings.size, Some([800, 600]), "the flat size stays");
+            settings.round_size()
+        };
+        assert_eq!(typed(Which::Width, "2000"), [2000, 1000]);
+        assert_eq!(typed(Which::Width, "2003"), [2000, 1000]);
+        assert_eq!(typed(Which::Height, "501"), [1000, 500]);
+        assert_eq!(typed(Which::Width, "1"), [32, 16]);
+        assert_eq!(typed(Which::Width, "99999"), [4728, 2364]);
     }
 
     #[test]

@@ -123,8 +123,16 @@ fn each_tab_has_its_parts_and_only_those() {
         "Brightness",
         "Fog",
         "Field of view",
+        "Blur",
     ];
-    let render = ["Resolution", "Samples", "Remove noise", "Save to", "File"];
+    let render = [
+        "Picture",
+        "Resolution",
+        "Samples",
+        "Remove noise",
+        "Save to",
+        "File",
+    ];
     let mut window = Window::new(Dimension::Overworld);
     let at = |w: &Window, word: &str| w.drawn.iter().position(|d| d == word);
     let order: Vec<_> = scene.iter().map(|w| at(&window, w).unwrap()).collect();
@@ -147,9 +155,7 @@ fn all_fits_the_smallest_window_with_a_running_render() {
         for tab in [SCENE_TAB, RENDER_TAB] {
             window.click(tab);
             let end = window.list_top + RUNNING_LINE;
-            // With room for the row "Blur", which is to come.
-            let room = if tab == SCENE_TAB { 26.0 } else { 0.0 };
-            assert!(end + room <= SIDE.bottom(), "{dim:?} {end}");
+            assert!(end <= SIDE.bottom(), "{dim:?} {end}");
             assert!(window.drawn.iter().any(|d| d.starts_with("Render, about")));
         }
     }
@@ -200,7 +206,7 @@ fn a_typed_number_is_taken_when_the_tab_changes() {
     window.click(RENDER_TAB);
     // The width's field.
     let space = spacing(SIDE.height());
-    let top = SIDE.top() + space.tabs + space.top;
+    let top = SIDE.top() + space.tabs + space.top + space.field + space.field_gap;
     window.click(pos2(SIDE.left() + 136.0, top + space.field / 2.0));
     assert!(window.fields.editing());
     window.frame(vec![Event::Text("800".to_string())]);
@@ -236,7 +242,7 @@ fn with_the_quick_light_samples_and_noise_removal_rest() {
     window.click(RENDER_TAB);
     assert!(window.says("Samples") && window.says("1024"));
     let space = spacing(SIDE.height());
-    let top = SIDE.top() + space.tabs + space.top;
+    let top = SIDE.top() + space.tabs + space.top + space.field + space.field_gap;
     let second = top + space.field + space.field_gap;
     window.click(pos2(SIDE.left() + 136.0, second + space.field / 2.0));
     assert!(!window.fields.editing());
@@ -300,7 +306,7 @@ fn the_picture_stands_above_the_row_where_the_column_is_high_enough() {
         let (rect, look) = rows.sample.unwrap();
         assert_eq!((rect.top(), look), (48.0 + 56.0, Look::PathTracing));
         let spare = 48.0 + high - list_top - RUNNING;
-        assert!(spare >= 32.0, "{spare}");
+        assert!(spare >= 0.0, "{spare}");
     }
     assert!(column(747.0, None).0.sample.is_none());
 }
@@ -352,4 +358,23 @@ fn all_fits_the_lowest_window_with_the_full_spacing() {
     });
     output.textures_delta.clear();
     assert!(list_top + RUNNING_LINE <= side.bottom(), "{list_top}");
+}
+
+#[test]
+fn with_the_360_picture_the_field_of_view_and_the_blur_keep_their_values() {
+    let mut window = Window::new(Dimension::Overworld);
+    window.settings.fov = Some(70.0);
+    window.settings.blur = 0.4;
+    window.settings.size = Some([800, 600]);
+    window.click(RENDER_TAB);
+    let space = spacing(SIDE.height());
+    let row = SIDE.top() + space.tabs + space.top + space.field / 2.0;
+    // "360" is the right part of the row.
+    window.click(pos2(SIDE.right() - 40.0, row));
+    assert!(window.settings.panorama && window.says("4096") && window.says("2048"));
+    window.click(SCENE_TAB);
+    assert!(window.says("70\u{b0}") && window.says("40%"));
+    window.click(RENDER_TAB);
+    window.click(pos2(SIDE.left() + 120.0, row));
+    assert!(!window.settings.panorama && window.says("800") && window.says("600"));
 }

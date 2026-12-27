@@ -106,8 +106,9 @@ pub(super) fn block_entries(
     entries
 }
 
-/// The entries for a block of the 3D picture; `turning` while the camera turns around one.
-fn picture_entries(block: [i32; 3], turning: bool) -> Vec<Entry> {
+/// The entries for a block of the 3D picture; `turning` while the camera turns around one;
+/// `sharp` is the point clicked, while the blur is on.
+fn picture_entries(block: [i32; 3], turning: bool, sharp: Option<[f64; 3]>) -> Vec<Entry> {
     let (label, action) = if turning {
         ("Look around freely", Action::LookFree)
     } else {
@@ -118,7 +119,12 @@ fn picture_entries(block: [i32; 3], turning: bool) -> Vec<Entry> {
         note: None,
         action,
     };
-    vec![turn, copy(block)]
+    let sharp = sharp.map(|point| Entry {
+        label: "Sharp here".into(),
+        note: None,
+        action: Action::SharpHere(point),
+    });
+    sharp.into_iter().chain([turn, copy(block)]).collect()
 }
 
 impl MapScreen {
@@ -227,6 +233,9 @@ impl MapScreen {
             Action::Rename(n) => self.pins.name_again(n),
             Action::Remove(n) => self.pins.remove(n),
             Action::Copy(block) => self.copy = Some(coordinates(block)),
+            Action::SharpHere(point) => {
+                self.settings.entry(self.of.dim).or_default().sharp_at = Some(point);
+            }
             Action::TurnAround(block) => self.preview.turn_around(Some(block)),
             Action::LookFree => self.preview.turn_around(None),
             Action::SaveAs => self.save_as_wanted = true,
@@ -259,9 +268,13 @@ impl MapScreen {
     }
 
     /// Opens the menu for a block of the 3D picture.
-    pub(super) fn picture_menu(&mut self, at: Pos2, block: [i32; 3]) {
+    pub(super) fn picture_menu(&mut self, at: Pos2, block: [i32; 3], point: [f64; 3]) {
         let turning = self.preview.turning().is_some();
-        self.menu.open(at, picture_entries(block, turning));
+        let settings = self.settings.get(&self.of.dim);
+        // The 360 picture has no blur.
+        let blurred = settings.is_some_and(|s| s.blur > 0.0 && !s.panorama);
+        let sharp = blurred.then_some(point);
+        self.menu.open(at, picture_entries(block, turning, sharp));
     }
 
     /// Opens the menu for the top block of the map's column under the pointer, if it has one.
@@ -500,8 +513,14 @@ mod tests {
         let lowest = block_entries([0, -64, 0], None, range, None);
         assert!(!labels(&lowest).contains(&"Hide this block and above"));
         assert_eq!(
-            labels(&picture_entries([0; 3], true)),
+            labels(&picture_entries([0; 3], true, None)),
             ["Look around freely", "Copy coordinates"]
         );
+        let blurred = picture_entries([0; 3], false, Some([1.5, 2.0, 3.0]));
+        assert_eq!(
+            labels(&blurred),
+            ["Sharp here", "Turn around this block", "Copy coordinates"]
+        );
+        assert_eq!(blurred[0].action, Action::SharpHere([1.5, 2.0, 3.0]));
     }
 }

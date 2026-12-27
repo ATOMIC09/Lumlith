@@ -15,9 +15,10 @@ use crate::look_sample::{self, View as Pictured};
 use crate::output_fields::{LABEL, OutputFields};
 use crate::preview_column::{self, Spacing};
 use crate::slider::{
-    BRIGHTNESS, CLOUDS, FIELD_OF_VIEW, cloud_height, cloud_place, fog_blocks, fog_in, fog_place,
+    BLUR, BRIGHTNESS, CLOUDS, FIELD_OF_VIEW, cloud_height, cloud_place, fog_blocks, fog_in,
+    fog_place,
 };
-use crate::{file_row, folder_field, pixels, switch, text, theme, time_strip};
+use crate::{file_row, folder_field, picture_row, pixels, switch, text, theme, time_strip};
 
 /// Height of the clock's line.
 const CLOCK: f32 = 22.0;
@@ -246,13 +247,24 @@ fn scene_rows(
     row = row.translate(vec2(0.0, high));
     let fov = match scene.camera.lens {
         Lens::Perspective { fov, .. } => fov as f32,
-        // The window makes no such scene.
-        Lens::Orthographic { .. } | Lens::Panorama => 50.0,
+        // The 360 picture has none; the flat one's is kept. The window makes no parallel rays.
+        Lens::Orthographic { .. } | Lens::Panorama => settings.fov.unwrap_or(50.0) as f32,
     };
-    let new = FIELD_OF_VIEW.ui(ui, row, fov, drawn);
+    // Neither counts in the 360 picture.
+    let flat = !settings.panorama;
+    let mut part = switch::dimmed(ui, row, flat);
+    let new = FIELD_OF_VIEW.ui(&mut part, row, fov, drawn);
     if new != fov {
         settings.set_fov(f64::from(new), scene.camera);
         // Like a moving camera: quick light until the slider rests.
+        rows.moved = true;
+    }
+    row = row.translate(vec2(0.0, high));
+    let percent = (settings.blur * 100.0) as f32;
+    let mut part = switch::dimmed(ui, row, flat);
+    let new = BLUR.ui(&mut part, row, percent, drawn);
+    if new != percent {
+        settings.blur = f64::from(new) / 100.0;
         rows.moved = true;
     }
     rows.bottom = row.bottom();
@@ -274,12 +286,28 @@ fn render_rows(
     let left = side.left() + theme::SIDE_PADDING;
     let width = side.width() - 2.0 * theme::SIDE_PADDING;
     let traced = settings.look == Look::PathTracing;
+    let picture = Rect::from_min_max(
+        pos2(left + LABEL, top),
+        pos2(left + width, top + space.field),
+    );
+    if let Some(panorama) = picture_row::ui(ui, left, picture, settings.panorama, drawn) {
+        // As a click elsewhere does: what was typed is of the picture until now.
+        fields.finish(settings);
+        settings.panorama = panorama;
+        ui.ctx().request_repaint();
+    }
+    let size = match scene.camera.lens {
+        _ if settings.panorama => settings.round_size(),
+        // The scene still has the shape from before a change in this frame.
+        Lens::Panorama => settings.size.unwrap_or([1920, 1080]),
+        _ => [scene.image.width, scene.image.height],
+    };
     let bottom = fields.ui(
         ui,
-        [left, top],
+        [left, top + space.field + space.field_gap],
         [space.field, space.field_gap],
         settings,
-        [scene.image.width, scene.image.height],
+        size,
         scene.render.samples,
         !traced,
         drawn,

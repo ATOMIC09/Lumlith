@@ -146,7 +146,7 @@ impl MapScreen {
     /// The scene that would be saved now.
     pub(super) fn scene(&self) -> Option<SceneFile> {
         let bounds = self.finished_box()?;
-        let settings = self.settings.get(&self.of.dim).copied().unwrap_or_default();
+        let settings = self.settings.get(&self.of.dim).cloned().unwrap_or_default();
         Some(settings.scene(&self.world.named, self.of.dim, bounds))
     }
 

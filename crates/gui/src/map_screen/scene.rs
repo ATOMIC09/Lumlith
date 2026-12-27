@@ -29,7 +29,7 @@ fn scene_of(
     dim: Dimension,
 ) -> Option<SceneFile> {
     let bounds = boxes.standing(dim)?.scene_box();
-    let settings = settings.get(&dim).copied().unwrap_or_default();
+    let settings = settings.get(&dim).cloned().unwrap_or_default();
     Some(settings.scene(world, dim, bounds))
 }
 
@@ -156,7 +156,7 @@ impl MapScreen {
     /// settings of the scene before it.
     fn new_box(&mut self, dim: Dimension) {
         let before = self.doc.dimension().unwrap_or(dim);
-        let settings = self.settings.get(&before).copied().unwrap_or_default();
+        let settings = self.settings.get(&before).cloned().unwrap_or_default();
         self.settings.insert(dim, settings.for_new_box(before, dim));
         self.boxes.keep_only(dim);
     }
