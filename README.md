@@ -44,7 +44,7 @@ It opens worlds of both Bedrock Edition and Java Edition.
 
 **Images**
 
-- Looks to choose from: Preview, Fancy as in the game, and Path tracing
+- Looks to choose from: Preview, Fancy as in the game, Path tracing, and Vibrant with coloured skies, clear water and haze
 - Path tracing on the GPU, with a noise filter
 - Blur in front of and behind the build, sunbeams, light through stained glass
 - 360° pictures
