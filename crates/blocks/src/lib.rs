@@ -6,6 +6,7 @@
 pub mod atlas;
 pub mod glint;
 pub mod image;
+pub mod light;
 pub mod liquid;
 mod model;
 pub mod nudge;
