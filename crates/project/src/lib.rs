@@ -100,8 +100,8 @@ pub use scene_file::{
 };
 pub use scene_path::{file_stem, numbered_name, render_stem, scenes_dir};
 pub use settings::{
-    IsoSwitches, MapSwitches, RenderSwitches, SavedFolders, Settings, WindowChoices, WorldsTab,
-    settings_path,
+    IsoLook, IsoSwitches, MapSwitches, RenderSwitches, SavedFolders, Settings, WindowChoices,
+    WorldsTab, settings_path,
 };
 /// The height of the clouds; a camera above it sees none.
 pub use trace::CLOUD_BASE;

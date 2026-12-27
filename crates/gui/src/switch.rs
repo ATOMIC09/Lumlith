@@ -8,6 +8,7 @@ use world::Dimension;
 
 use crate::focus::{self, Region};
 use crate::fonts::regular;
+use crate::look_row::{self, Look};
 use crate::{pixels, text, theme};
 
 /// Height of a switch's row.
@@ -16,8 +17,6 @@ pub const HEIGHT: f32 = 32.0;
 const TRACK: egui::Vec2 = vec2(36.0, 20.0);
 /// Room between the track's edge and the knob.
 const INSET: f32 = 3.0;
-/// What the path tracing switch says in the isometric view, where there is no other picture.
-pub const PATH_TRACING: &str = "Path tracing";
 /// What the switch of 3D says: whether its view shows the path traced picture too.
 pub const SHOW_IN_VIEW: &str = "Show in 3D view";
 /// What the remove noise switch says.
@@ -140,34 +139,11 @@ pub fn path_row(ui: &mut egui::Ui, row: Rect, drawn: &mut Vec<String>) -> bool {
     on
 }
 
-/// Where it is kept, for this run of the program, whether the isometric view is path traced.
-fn iso_path_id() -> egui::Id {
-    egui::Id::unique("isometric path tracing")
-}
-
-/// Whether the isometric view is path traced; off until the user asks for it.
-pub fn iso_path_tracing(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp(iso_path_id())).unwrap_or(false)
-}
-
-/// Turns path tracing of the isometric view on or off, in every world.
-pub fn set_iso_path_tracing(ctx: &egui::Context, on: bool) {
-    ctx.data_mut(|d| d.insert_temp(iso_path_id(), on));
-}
-
-/// The path tracing switch of the isometric view in `row`; returns whether it is on.
-pub fn iso_path_row(ui: &mut egui::Ui, row: Rect, drawn: &mut Vec<String>) -> bool {
-    let mut on = iso_path_tracing(ui.ctx());
-    if self::ui(ui, row, PATH_TRACING, &mut on, Region::Side, drawn) {
-        set_iso_path_tracing(ui.ctx(), on);
-    }
-    on
-}
-
-/// Starts both screens from the remembered switch, which they once shared.
+/// Starts both screens from one switch, as scripts and files before 1.3.0 have it.
 pub fn recall_path_tracing(ctx: &egui::Context, on: bool) {
     set_path_tracing(ctx, on);
-    set_iso_path_tracing(ctx, on);
+    let look = if on { Look::PathTracing } else { Look::Preview };
+    look_row::set_iso_look(ctx, look);
 }
 
 /// Where it is kept, for this run of the program, whether the noise is taken out.
@@ -445,23 +421,15 @@ mod tests {
     #[test]
     fn path_tracing_is_off_at_first() {
         let ctx = egui::Context::default();
-        assert!(!path_tracing(&ctx) && !iso_path_tracing(&ctx));
+        assert!(!path_tracing(&ctx));
+        assert_eq!(look_row::iso_look(&ctx), Look::Preview);
         set_path_tracing(&ctx, true);
-        assert!(path_tracing(&ctx) && !iso_path_tracing(&ctx));
-    }
-
-    #[test]
-    fn an_old_settings_file_starts_both_screens_as_they_were() {
-        let name = format!("lumlith-gui-switch-{}.json", std::process::id());
-        let path = std::env::temp_dir().join(name);
-        std::fs::write(&path, r#"{"version": 1, "path_tracing": true}"#).unwrap();
-        let kept = project::Settings::load(&path);
-        std::fs::remove_file(&path).unwrap();
-        let ctx = egui::Context::default();
-        recall_path_tracing(&ctx, kept.path_tracing);
-        assert!(path_tracing(&ctx) && iso_path_tracing(&ctx));
-        // From then on each has its own.
-        set_iso_path_tracing(&ctx, false);
         assert!(path_tracing(&ctx));
+        assert_eq!(look_row::iso_look(&ctx), Look::Preview);
+        recall_path_tracing(&ctx, false);
+        assert!(!path_tracing(&ctx));
+        recall_path_tracing(&ctx, true);
+        assert!(path_tracing(&ctx));
+        assert_eq!(look_row::iso_look(&ctx), Look::PathTracing);
     }
 }

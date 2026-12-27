@@ -32,6 +32,7 @@ use crate::focus::Keys;
 use crate::iso_worker::IsoWorker;
 use crate::light::{self, Light};
 use crate::look_hold;
+use crate::look_row::{self, Look};
 use crate::map_screen::{Kept, MapScreen};
 use crate::map_worker::{MapWorker, SharedPacks, load_packs};
 use crate::newer::{self, Newer};
@@ -187,7 +188,8 @@ pub struct App {
     flown: bool,
     /// Path tracing is on, for the next window.
     path_tracing: bool,
-    iso_path_tracing: bool,
+    /// The isometric view's look, for the next window.
+    iso_look: Look,
     /// The light of the map, as last seen, for the next window.
     light: Light,
     /// Shading is on, for the next window.
@@ -317,7 +319,7 @@ impl App {
             window: None,
             flown: false,
             path_tracing: false,
-            iso_path_tracing: false,
+            iso_look: Look::Preview,
             light: Light::default(),
             shading: true,
             chunk_grid: false,
@@ -419,7 +421,8 @@ impl App {
             ..Light::default()
         };
         light::set(ctx, light);
-        switch::recall_path_tracing(ctx, kept.path_tracing);
+        switch::set_path_tracing(ctx, kept.path_tracing);
+        look_row::set_iso_look(ctx, Look::of_iso(kept.iso_look));
         switch::set_shading(ctx, kept.iso_shading);
         switch::set_chunk_grid(ctx, kept.chunk_grid);
         switch::set_places(ctx, kept.places);
@@ -437,6 +440,7 @@ impl App {
             places: switch::places(ctx),
             iso_shading: switch::shading(ctx),
             path_tracing: switch::path_tracing(ctx),
+            iso_look: look_row::iso_look(ctx).iso(),
             remove_noise: switch::remove_noise(ctx),
             file: switch::render_file(ctx),
         });

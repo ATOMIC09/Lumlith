@@ -1,15 +1,16 @@
-//! The side column's parts of the isometric view: the time of day, the turning of the view,
-//! the sun dial, shading and path tracing. Time and sun are only there in the overworld.
+//! The side column's parts of the isometric view: the look, the time of day, the turning of the
+//! view, the sun dial and shading. Time and sun are only there in the overworld.
 
 use eframe::egui::{self, Align, CursorIcon, Pos2, Rect, Sense, pos2, vec2};
 use world::Dimension;
 
-use super::{IsoScreen, TURN_LEFT, TURN_RIGHT, dial};
+use super::{IsoScreen, Room, TURN_LEFT, TURN_RIGHT, dial};
 use crate::box_settings::has_time;
 use crate::focus::{self, Region};
 use crate::fonts::regular;
 use crate::iso_worker::scene_at;
 use crate::light;
+use crate::look_row;
 use crate::status::stroke;
 use crate::switch::{self, dimmed};
 use crate::{pixels, text, theme, time_strip};
@@ -28,27 +29,35 @@ fn looking(yaw: u16) -> &'static str {
 }
 
 impl IsoScreen {
-    /// The time of day strip, the turn row and the sun dial with the switches for shading and
-    /// path tracing at the top of `region`; returns the room below. Without shading the time,
-    /// the sun and path tracing change nothing, so they are dimmed. In a dimension `dim`
-    /// without a time of day the strip and the dial are left out.
+    /// The row of looks, the time of day strip, the turn row and the sun dial with the switches
+    /// for shading and places at the top of `region`, as close as `room` says; returns the room
+    /// below. Without shading the look, the time and the sun change nothing, so they are dimmed.
+    /// In a dimension `dim` without a time of day the strip and the dial are left out.
     pub fn controls(
         &mut self,
         ui: &mut egui::Ui,
         region: Rect,
         dim: Dimension,
+        room: Room,
         drawn: &mut Vec<String>,
     ) -> Rect {
         let shaded = switch::shading(ui.ctx());
         let timed = has_time(dim);
-        let mut turn_top = region.top();
+        let looks = Rect::from_min_size(region.min, vec2(region.width(), room.look));
+        let chosen = look_row::iso_look(ui.ctx());
+        let mut part = dimmed(ui, looks, shaded);
+        if let Some(look) = look_row::ui(&mut part, looks, chosen, drawn).clicked {
+            look_row::set_iso_look(ui.ctx(), look);
+            ui.ctx().request_repaint();
+        }
+        let mut turn_top = looks.bottom() + room.after_row;
         self.strip_held = false;
         if timed {
             // The strip measures from the side column's edges.
             let side = Rect::from_min_max(
                 pos2(
                     region.left() - theme::SIDE_PADDING,
-                    region.top() - theme::SIDE_PADDING,
+                    turn_top - theme::SIDE_PADDING,
                 ),
                 pos2(region.right() + theme::SIDE_PADDING, region.bottom()),
             );
@@ -62,7 +71,7 @@ impl IsoScreen {
             if let Some(ticks) = strip.picked {
                 self.ticks = ticks;
             }
-            turn_top = (strip.bottom + 20.0).round();
+            turn_top = (strip.bottom + room.after_strip).round();
         }
 
         let row = Rect::from_min_size(pos2(region.left(), turn_top), vec2(region.width(), BUTTON));
@@ -89,7 +98,7 @@ impl IsoScreen {
         }
         // The dial, and to its right the two switches; without it they have the whole width.
         let block = Rect::from_min_size(
-            pos2(region.left(), row.bottom() + 12.0),
+            pos2(region.left(), row.bottom() + room.after_turn),
             vec2(region.width(), light::HEIGHT),
         );
         let beside = if timed {
@@ -110,13 +119,10 @@ impl IsoScreen {
             let held = dial::ui(&mut part, square, self.yaw, self.ticks, &mut self.sun_turn);
             self.strip_held |= held;
         }
-        let row = first.translate(vec2(0.0, switch::HEIGHT));
-        let mut part = dimmed(ui, row, shaded);
-        switch::iso_path_row(&mut part, row, drawn);
-        let places = row.translate(vec2(0.0, switch::HEIGHT));
+        let places = first.translate(vec2(0.0, switch::HEIGHT));
         switch::places_row(ui, places, drawn);
         let mut below = region;
-        below.min.y = places.bottom() + 24.0;
+        below.min.y = block.bottom() + room.below_dial;
         below
     }
 }

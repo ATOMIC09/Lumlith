@@ -35,7 +35,7 @@ const REACH: f32 = 10.0;
 /// The least points between the middles of two fields.
 const APART: f32 = 38.0;
 /// Room above and below the scale for the numbers at its ends.
-const END_ROOM: f32 = 22.0;
+pub const END_ROOM: f32 = 22.0;
 /// Size of the number field.
 const FIELD: egui::Vec2 = vec2(66.0, 34.0);
 /// The most sample points along a side of the view.

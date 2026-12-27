@@ -16,6 +16,7 @@ use super::{App, Begin, Outcome};
 use crate::file_list::{FileList, Listed};
 use crate::fonts::regular;
 use crate::light::{self, Light};
+use crate::look_row::{self, Look};
 use crate::map_screen::Kept;
 use crate::map_worker::SharedPacks;
 use crate::opened::Tab;
@@ -80,8 +81,8 @@ pub struct Old {
     flown: bool,
     /// The switch of 3D that shows path tracing is on.
     path_tracing: bool,
-    /// The isometric view's path tracing switch is on.
-    iso_path_tracing: bool,
+    /// How the isometric view is lit.
+    iso_look: Look,
     /// The light of the map.
     light: Light,
     /// The shading switch is on.
@@ -150,7 +151,7 @@ impl App {
             ctx.data_mut(|d| d.insert_temp(flown(), true));
         }
         switch::set_path_tracing(ctx, old.path_tracing);
-        switch::set_iso_path_tracing(ctx, old.iso_path_tracing);
+        look_row::set_iso_look(ctx, old.iso_look);
         light::set(ctx, old.light);
         switch::set_shading(ctx, old.shading);
         switch::set_chunk_grid(ctx, old.chunk_grid);
@@ -240,7 +241,7 @@ impl App {
             interrupted: false,
             flown: self.flown,
             path_tracing: self.path_tracing,
-            iso_path_tracing: self.iso_path_tracing,
+            iso_look: self.iso_look,
             light: self.light,
             shading: self.shading,
             chunk_grid: self.chunk_grid,
@@ -273,7 +274,7 @@ impl App {
         });
         self.flown = ctx.data(|d| d.get_temp::<bool>(flown())).is_some();
         self.path_tracing = switch::path_tracing(ctx);
-        self.iso_path_tracing = switch::iso_path_tracing(ctx);
+        self.iso_look = look_row::iso_look(ctx);
         self.light = light::current(ctx);
         self.shading = switch::shading(ctx);
         self.chunk_grid = switch::chunk_grid(ctx);

@@ -5,7 +5,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use project::{RenderFile, Settings, WorldsTab};
+use project::{IsoLook, RenderFile, Settings, WorldsTab};
 
 use crate::ask_path::{AskPath, Reply, SaveAs};
 use crate::choose::Which;
@@ -43,8 +43,10 @@ pub struct Switches {
     pub places: bool,
     /// The isometric view's "Shading".
     pub iso_shading: bool,
-    /// Path tracing, in the isometric view and 3D.
+    /// "Show in 3D view" of 3D.
     pub path_tracing: bool,
+    /// How the isometric view is lit.
+    pub iso_look: IsoLook,
     /// "Remove noise" of 3D.
     pub remove_noise: bool,
     /// The kind of file 3D renders are written as.
@@ -182,6 +184,7 @@ impl Saving {
             places: kept.map.places,
             iso_shading: kept.isometric.shading,
             path_tracing: kept.path_tracing,
+            iso_look: kept.isometric.look,
             remove_noise: kept.render.remove_noise,
             file: kept.render.file,
         }
@@ -199,6 +202,7 @@ impl Saving {
         kept.map.places = now.places;
         kept.isometric.shading = now.iso_shading;
         kept.path_tracing = now.path_tracing;
+        kept.isometric.look = now.iso_look;
         kept.render.remove_noise = now.remove_noise;
         kept.render.file = now.file;
         self.store();

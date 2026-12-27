@@ -14,6 +14,7 @@ use crate::areas::message;
 use crate::column;
 use crate::iso_pick::Ask;
 use crate::iso_worker::{IsoOf, IsoWorker};
+use crate::look_row::{self, Look};
 use crate::map_layers::{Draw, draw_order};
 use crate::map_screen::points;
 use crate::script;
@@ -53,7 +54,7 @@ impl IsoScreen {
             return true;
         }
         // Without samples a tile is done with its quick picture.
-        let samples = if switch::iso_path_tracing(&ctx) {
+        let samples = if look_row::iso_look(&ctx) == Look::PathTracing {
             self.samples
         } else {
             0

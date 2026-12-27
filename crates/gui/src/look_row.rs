@@ -1,7 +1,7 @@
 //! The row of words that chooses how a scene is lit, its "look".
 
 use eframe::egui::{self, Align, CursorIcon, Rect, Sense, pos2, vec2};
-use project::SceneMode;
+use project::{IsoLook, SceneMode};
 
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
@@ -40,6 +40,37 @@ impl Look {
             Look::PathTracing => SceneMode::Path,
         }
     }
+
+    /// The look the settings file says for the isometric view.
+    pub fn of_iso(look: IsoLook) -> Look {
+        match look {
+            IsoLook::Preview => Look::Preview,
+            IsoLook::Path => Look::PathTracing,
+        }
+    }
+
+    /// What the settings file says for it in the isometric view.
+    pub fn iso(self) -> IsoLook {
+        match self {
+            Look::Preview => IsoLook::Preview,
+            Look::PathTracing => IsoLook::Path,
+        }
+    }
+}
+
+/// Where it is kept, for this run of the program, how the isometric view is lit.
+fn iso_id() -> egui::Id {
+    egui::Id::unique("isometric look")
+}
+
+/// How the isometric view is lit; the quick light until the user asks for another.
+pub fn iso_look(ctx: &egui::Context) -> Look {
+    ctx.data(|d| d.get_temp(iso_id())).unwrap_or(Look::Preview)
+}
+
+/// Lights the isometric view so, in every world.
+pub fn set_iso_look(ctx: &egui::Context, look: Look) {
+    ctx.data_mut(|d| d.insert_temp(iso_id(), look));
 }
 
 /// What the row tells.
@@ -76,7 +107,10 @@ pub fn ui(ui: &mut egui::Ui, rect: Rect, chosen: Look, drawn: &mut Vec<String>) 
         let segment = Rect::from_min_size(pos2(x, inner.top()), vec2(width, inner.height()));
         x += width;
         let response = ui.interact(segment, id(i), Sense::click());
-        focus::stop(ui.ctx(), Region::Side, response.id, segment);
+        // A dimmed one is not in the order of Tab, and has no pointing hand.
+        if ui.is_enabled() {
+            focus::stop(ui.ctx(), Region::Side, response.id, segment);
+        }
         let step = focus::arrows(ui, response.id, focus::ACROSS);
         let last = LOOKS.len() as i32 - 1;
         let to = focus::stepped(i as i32, step, [1, 1], (0, last)) as usize;
@@ -86,7 +120,7 @@ pub fn ui(ui: &mut egui::Ui, rect: Rect, chosen: Look, drawn: &mut Vec<String>) 
         }
         if response.hovered() {
             told.hovered = Some(look);
-            if look != chosen {
+            if look != chosen && ui.is_enabled() {
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             }
         }
@@ -157,5 +191,8 @@ mod tests {
             assert_eq!(Look::of(look.mode()), look);
         }
         assert_eq!(Look::default().mode(), SceneMode::Path);
+        for (look, _) in LOOKS {
+            assert_eq!(Look::of_iso(look.iso()), look);
+        }
     }
 }

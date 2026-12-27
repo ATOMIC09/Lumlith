@@ -7,6 +7,7 @@ use eframe::egui::{self, ViewportCommand};
 use eframe::wgpu;
 
 use super::App;
+use crate::look_row::{self, Look};
 use crate::map_screen::MapScreen;
 use crate::newer::{CURRENT, State, number};
 use crate::opened::Tab;
@@ -68,7 +69,7 @@ impl App {
         }
         // The line is of the screen on show, and each has a switch of its own.
         let path = if self.map.as_ref().is_some_and(|m| m.tab() == Tab::Iso) {
-            switch::iso_path_tracing(ctx)
+            look_row::iso_look(ctx) == Look::PathTracing
         } else {
             switch::path_tracing(ctx)
         };

@@ -8,7 +8,7 @@ use super::places::{first_view, pixel_area};
 use super::{MapScreen, shape_texture, veil};
 use crate::areas::Areas;
 use crate::column;
-use crate::iso_screen::Ground;
+use crate::iso_screen::{Ground, Room};
 use crate::theme;
 use crate::view::MapView;
 
@@ -122,12 +122,14 @@ impl MapScreen {
         changing || self.cut.waiting() || finding
     }
 
-    /// The dimension segments, the time of day, the turning and the height scale.
+    /// The dimension segments, the look, the time of day, the turning and the height scale.
     fn iso_column(&mut self, ui: &mut egui::Ui, side: Rect, drawn: &mut Vec<String>) {
-        let mut region = side.shrink(theme::SIDE_PADDING);
-        if self.dims.len() > 1 {
-            let rect = Rect::from_min_size(region.min, vec2(region.width(), 36.0));
-            region.min.y = rect.bottom() + 24.0;
+        let tabs = self.dims.len() > 1;
+        let room = Room::of(side.height(), self.of.dim, tabs);
+        let mut region = side.shrink2(vec2(theme::SIDE_PADDING, room.pad));
+        if tabs {
+            let rect = Rect::from_min_size(region.min, vec2(region.width(), Room::TABS));
+            region.min.y = rect.bottom() + room.after_tabs;
             if let Some(to) = column::segments(ui, rect, &self.dims, self.of.dim, drawn) {
                 let ctx = ui.ctx().clone();
                 // The map changes the dimension, at the place this view shows.
@@ -137,7 +139,7 @@ impl MapScreen {
                 ctx.request_repaint();
             }
         }
-        region = self.iso.controls(ui, region, self.of.dim, drawn);
+        region = self.iso.controls(ui, region, self.of.dim, room, drawn);
         let range = column::range(self.of.dim);
         let applied = self.of.cut.unwrap_or(range.1);
         let over = ui.input(|i| i.pointer.latest_pos());

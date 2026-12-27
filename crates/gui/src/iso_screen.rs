@@ -29,10 +29,13 @@ mod find;
 mod keys;
 mod makers;
 mod picture;
+mod room;
 mod side;
 mod swing;
 #[cfg(test)]
 mod tests;
+
+pub use room::Room;
 
 /// The most tiles the window holds, unless the view needs more.
 const TILES: usize = 128;

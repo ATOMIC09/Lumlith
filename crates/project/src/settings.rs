@@ -24,7 +24,7 @@ pub struct Settings {
     pub map: MapSwitches,
     /// The isometric view's switches.
     pub isometric: IsoSwitches,
-    /// The path tracing switch of the isometric view and 3D.
+    /// The path tracing switch of 3D; in a file before 1.3.0 also that of the isometric view.
     pub path_tracing: bool,
     /// How 3D renders.
     pub render: RenderSwitches,
@@ -87,6 +87,19 @@ pub struct MapSwitches {
 pub struct IsoSwitches {
     /// "Shading".
     pub shading: bool,
+    /// How the view is lit.
+    pub look: IsoLook,
+}
+
+/// How the isometric view is lit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IsoLook {
+    /// The quick light.
+    #[default]
+    Preview,
+    /// Path traced light.
+    Path,
 }
 
 /// The switches of a render.
@@ -115,7 +128,10 @@ impl Default for Settings {
                 chunk_grid: false,
                 places: true,
             },
-            isometric: IsoSwitches { shading: true },
+            isometric: IsoSwitches {
+                shading: true,
+                look: IsoLook::Preview,
+            },
             path_tracing: false,
             render: RenderSwitches {
                 remove_noise: true,
@@ -152,6 +168,7 @@ impl Settings {
             text.filter(|t| !t.is_empty()).map(PathBuf::from)
         };
         let usual = Settings::default();
+        let path_tracing = flag("/path_tracing", usual.path_tracing);
         Settings {
             check_for_updates: flag("/check_for_updates", usual.check_for_updates),
             folders: SavedFolders {
@@ -170,8 +187,15 @@ impl Settings {
             },
             isometric: IsoSwitches {
                 shading: flag("/isometric/shading", usual.isometric.shading),
+                look: match value.pointer("/isometric/look").and_then(Value::as_str) {
+                    Some("preview") => IsoLook::Preview,
+                    Some("path") => IsoLook::Path,
+                    // Before 1.3.0 one switch told it for this view and 3D.
+                    _ if path_tracing => IsoLook::Path,
+                    _ => IsoLook::Preview,
+                },
             },
-            path_tracing: flag("/path_tracing", usual.path_tracing),
+            path_tracing,
             render: RenderSwitches {
                 remove_noise: flag("/render/remove_noise", usual.render.remove_noise),
                 file: match value.pointer("/render/file").and_then(Value::as_str) {
@@ -287,7 +311,10 @@ mod tests {
                 chunk_grid: true,
                 places: false,
             },
-            isometric: IsoSwitches { shading: false },
+            isometric: IsoSwitches {
+                shading: false,
+                look: IsoLook::Path,
+            },
             path_tracing: true,
             render: RenderSwitches {
                 remove_noise: false,
@@ -329,7 +356,8 @@ mod tests {
     "places": true
   },
   "isometric": {
-    "shading": true
+    "shading": true,
+    "look": "preview"
   },
   "path_tracing": false,
   "render": {
@@ -389,7 +417,10 @@ mod tests {
                 chunk_grid: true,
                 places: true,
             },
-            isometric: IsoSwitches { shading: false },
+            isometric: IsoSwitches {
+                shading: false,
+                look: IsoLook::Path,
+            },
             path_tracing: true,
             render: RenderSwitches {
                 remove_noise: false,
@@ -429,8 +460,26 @@ mod tests {
             path_tracing: true,
             ..Settings::default()
         };
+        kept.isometric.look = IsoLook::Path;
         kept.folders.worlds = Some(PathBuf::from("w"));
         assert_eq!(Settings::load(&file), kept);
+    }
+
+    #[test]
+    fn the_isometric_look_is_told_by_the_old_switch_where_it_is_not_said() {
+        let temp = Temp::new("iso-look");
+        let file = temp.0.join("settings.json");
+        let look = |rest: &str| {
+            fs::write(&file, format!(r#"{{"version": 1{rest}}}"#)).unwrap();
+            Settings::load(&file).isometric.look
+        };
+        assert_eq!(look(""), IsoLook::Preview);
+        assert_eq!(look(r#", "path_tracing": true"#), IsoLook::Path);
+        let unknown = r#", "path_tracing": true, "isometric": {"look": "later"}"#;
+        assert_eq!(look(unknown), IsoLook::Path);
+        let said = r#", "path_tracing": true, "isometric": {"look": "preview"}"#;
+        assert_eq!(look(said), IsoLook::Preview);
+        assert_eq!(look(r#", "isometric": {"look": "path"}"#), IsoLook::Path);
     }
 
     #[test]
