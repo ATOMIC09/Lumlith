@@ -92,7 +92,8 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
                         --samples rays per pixel, 1 to 16 (default 16); 1 goes through the pixel's centre.
                         --save-scene writes it as the look Preview, which --scene draws this way by itself;
                         fancy (GPU only, also with --scene) is the game's own light without shaders: a fixed
-                        shade per side, soft corners and lamp light by levels, no shadows, 16 rays
+                        shade per side, soft corners and lamp light by levels, no shadows, 16 rays;
+                        --save-scene writes it as the look Fancy, which --scene draws this way by itself
   --game-brightness <n> render, --mode fancy: the game's brightness setting, 0 to 100 (default 50)
   --rays <n>            iso, in quick light: rays per pixel, 1 to 16 (default 16)
   --flat                iso: flat light, the plain colours of the blocks with a fixed shade per side; no sun,

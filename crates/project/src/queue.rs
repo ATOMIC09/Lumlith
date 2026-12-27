@@ -104,6 +104,8 @@ pub struct RenderRow {
     pub size: [u32; 2],
     /// Samples per pixel asked for.
     pub samples: u32,
+    /// The look.
+    pub mode: SceneMode,
     /// The order's picture, the picture so far of a watched render, or the result scaled down
     /// once done.
     pub picture: Option<Arc<Picture>>,
@@ -219,11 +221,12 @@ impl RenderQueue {
             id,
             name: order.name.clone(),
             size: [order.scene.image.width, order.scene.image.height],
-            // A preview has no samples to count.
+            // A preview and the game's own light have no samples to count.
             samples: match order.scene.render.mode {
-                SceneMode::Preview => 0,
+                SceneMode::Preview | SceneMode::Fancy => 0,
                 SceneMode::Albedo | SceneMode::Path => order.scene.render.samples,
             },
+            mode: order.scene.render.mode,
             picture: order.picture.clone(),
             state: RenderState::Waiting,
         };
@@ -518,6 +521,7 @@ mod tests {
             name: String::new(),
             size: [16, 16],
             samples: 1,
+            mode: SceneMode::Path,
             picture: Some(picture(1)),
             state,
         };

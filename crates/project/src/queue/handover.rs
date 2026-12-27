@@ -97,6 +97,7 @@ mod tests {
             name: String::new(),
             size: [16, 16],
             samples: 1,
+            mode: crate::SceneMode::Path,
             picture: None,
             state,
         }

@@ -138,10 +138,11 @@ fn write(path: &Path, file: RenderFile, result: &RenderResult) -> Result<(), Str
 /// Refuses an image that would not fit into one buffer of the device.
 fn check_size(scene: &SceneFile, gpu: &gpu::Gpu) -> Result<(), Error> {
     let limits = gpu.device.limits();
-    // Path and preview keep three sums per pixel, albedo one word.
+    // Path and preview keep three sums per pixel, the game's own light four, albedo one word.
     let bytes = match scene.mode() {
         Mode::Albedo => 4,
-        Mode::Path(_) | Mode::Preview(_) | Mode::Fancy(..) => 12,
+        Mode::Path(_) | Mode::Preview(_) => 12,
+        Mode::Fancy(..) => 16,
     };
     let most = limits
         .max_storage_buffer_binding_size

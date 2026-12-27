@@ -129,7 +129,7 @@ pub struct SceneImage {
 /// The settings of the renderer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneRender {
-    /// The look: albedo, path or preview.
+    /// The look: albedo, path, preview or fancy.
     pub mode: SceneMode,
     /// Samples per pixel.
     pub samples: u32,
@@ -165,6 +165,9 @@ pub enum SceneMode {
     Path,
     /// The quick light: without noise, done in one go.
     Preview,
+    /// The game's own light; [`SceneRender::exposure`] is its brightness setting, see
+    /// [`crate::game_brightness`].
+    Fancy,
 }
 
 /// The sun's place, by game time or by angles.
@@ -557,7 +560,7 @@ impl SceneFile {
 
     /// The oldest version of the file form that can say all this scene uses.
     fn needed_version(&self) -> u32 {
-        let newer = self.render.mode == SceneMode::Preview
+        let newer = matches!(self.render.mode, SceneMode::Preview | SceneMode::Fancy)
             || self.camera.blur != 0.0
             || self.camera.sharp_at.is_some()
             || self.camera.lens == Lens::Panorama
@@ -804,6 +807,10 @@ impl SceneFile {
             SceneMode::Albedo => Mode::Albedo,
             SceneMode::Path => Mode::Path(self.path_settings()),
             SceneMode::Preview => Mode::Preview(self.path_settings()),
+            SceneMode::Fancy => {
+                let brightness = crate::game_brightness(self.render.exposure);
+                Mode::Fancy(self.path_settings(), brightness)
+            }
         }
     }
 
@@ -1192,6 +1199,18 @@ mod tests {
         let lens = scene.view_scene(0).unwrap().camera.lens;
         assert!(matches!(lens, Lens::Perspective { fov, .. } if fov == 70.0));
         assert!(scene.view_scene(1).is_none());
+    }
+
+    #[test]
+    fn the_look_fancy_is_version_2_and_keeps_the_brightness_in_stops() {
+        let mut scene = sample();
+        scene.render.mode = SceneMode::Fancy;
+        scene.render.exposure = 1.5;
+        let text = scene.to_text().unwrap();
+        assert!(text.contains("\"mode\": \"fancy\"") && text.contains("\"version\": 2"));
+        let read = SceneFile::from_text(&text).unwrap();
+        assert_eq!(read.render, scene.render);
+        assert!(matches!(read.mode(), Mode::Fancy(_, brightness) if brightness == 0.75));
     }
 
     #[test]

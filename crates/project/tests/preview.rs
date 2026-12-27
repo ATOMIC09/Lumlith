@@ -7,7 +7,7 @@ use std::time::Instant;
 use project::Tints;
 use project::{
     Device, Folders, JobState, LoadedScene, Mode, OpenWorld, Outputs, Packs, PngDepth, Preview,
-    RenderJob, SceneBox, SceneFile, Sun,
+    RenderJob, SceneBox, SceneFile, SceneMode, Sun,
 };
 use world::Dimension;
 
@@ -54,7 +54,10 @@ fn job_bytes(
     let job = RenderJob {
         camera,
         settings,
-        mode: Mode::Path(scene.path_settings()),
+        mode: match scene.mode() {
+            fancy @ Mode::Fancy(..) => fancy,
+            _ => Mode::Path(scene.path_settings()),
+        },
         device: Device::Open(device.clone()),
         aimed: scene.render.aimed_rays,
         clean: true,
@@ -180,6 +183,22 @@ fn check(opened: &OpenWorld, packs: &Packs, tints: &Tints, device: &gpu::Gpu, sc
         assert_bytes(&got, &path_bytes(&mut fresh, 8), what);
         let want = job_bytes(&loaded, &view, size, 8, device);
         assert_bytes(&got, &want, what);
+    }
+
+    // The game's own light: the job's picture once all its rays are in, and at once again after
+    // another look.
+    let mut fancy = view.clone();
+    fancy.render.mode = SceneMode::Fancy;
+    for _ in 0..2 {
+        preview.set_view(&fancy, SIZE).unwrap();
+        preview.draw_quick().unwrap();
+        while preview.refine().unwrap().rays < preview.quick_rays() {}
+        let want = job_bytes(&loaded, &fancy, SIZE, 1, device);
+        assert_bytes(&preview.image().read().unwrap(), &want, "fancy");
+        preview.set_view(&view, SIZE).unwrap();
+        preview.draw_quick().unwrap();
+        let want = quick_bytes(&loaded, &view, device);
+        assert_bytes(&preview.image().read().unwrap(), &want, "quick light again");
     }
 
     let mut other = scene.clone();

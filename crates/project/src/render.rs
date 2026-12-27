@@ -210,7 +210,10 @@ impl RenderJob {
         if state.cancelled() {
             return Ok(None);
         }
-        state.set_stage(Stage::Rendering);
+        // The game's own light says it itself, after its levels.
+        if !matches!(self.mode, Mode::Fancy(..)) {
+            state.set_stage(Stage::Rendering);
+        }
         let mut tracer = loaded.tracer();
         // The quick light's lamps come from the lists of the aimed rays.
         if !self.aimed && !matches!(self.mode, Mode::Preview(_)) {

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use project::Tints;
 use project::{
-    Device, Error, Folders, JobState, LoadedScene, OpenWorld, Outputs, Packs, QueueHost,
+    Device, Error, Folders, JobState, Lens, LoadedScene, OpenWorld, Outputs, Packs, QueueHost,
     RenderFile, RenderId, RenderJob, RenderOrder, RenderQueue, RenderRow, RenderState, SceneBox,
     SceneFile, SceneMode, Watching,
 };
@@ -680,6 +680,46 @@ fn the_order_decides_the_kind_of_file() {
     assert_ne!(read(cleaned), plain);
     let rows = setup.queue.rows();
     assert!(failure(&rows, flat).contains("choose PNG"));
+}
+
+#[test]
+fn the_games_own_light_renders_as_a_job_of_it_and_has_no_samples() {
+    let _guard = gpu::test_lock();
+    let Some(setup) = setup() else {
+        return;
+    };
+    let dir = Temp::new("fancy");
+    let jobs = Temp::new("fancy-jobs");
+    let mut view = scene(64);
+    view.render.mode = SceneMode::Fancy;
+    view.render.exposure = 1.5;
+    let mut round = view.clone();
+    round.camera.lens = Lens::Panorama;
+    [round.image.width, round.image.height] = [320, 160];
+    let add = |stem: &str, scene: &SceneFile, file| {
+        setup.queue.add(order(&dir.0, stem, scene.clone(), file))
+    };
+    let plain = add("plain", &view, RenderFile::Png);
+    let deep = add("deep", &view, RenderFile::Png16);
+    let light = add("light", &view, RenderFile::Exr);
+    let around = add("around", &round, RenderFile::Png);
+    let gone = add("gone", &view, RenderFile::Png);
+    setup.queue.cancel(gone);
+    setup.finish();
+    let read = |id| std::fs::read(setup.done(id).0).unwrap();
+    assert_eq!(read(plain), job_png(&setup, &view, &jobs));
+    assert_eq!(read(light), job_file(&setup, &view, &jobs, false, true));
+    let mut sixteen = view.clone();
+    sixteen.image.bits = 16;
+    assert_eq!(read(deep), job_png(&setup, &sixteen, &jobs));
+    assert_ne!(read(around), read(plain));
+    let rows = setup.queue.rows();
+    for id in [plain, deep, light, around] {
+        assert_eq!(setup.done(id).1, 0);
+        assert_eq!(row(&rows, id).samples, 0);
+        assert_eq!(row(&rows, id).mode, SceneMode::Fancy);
+    }
+    assert!(rows.iter().all(|r| r.id != gone));
 }
 
 #[test]

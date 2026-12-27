@@ -3,11 +3,13 @@
 
 use std::time::Instant;
 
-use trace::PathSettings;
+use trace::{Levels, PathSettings, Place, Unwatched};
 use world::Dimension;
 
 use crate::queue_files::thumbnail;
-use crate::{Error, JobState, LoadedScene, OpenWorld, Packs, Picture, SceneBox, SceneFile, Tints};
+use crate::{
+    Error, JobState, LoadedScene, OpenWorld, Packs, Picture, SceneBox, SceneFile, SceneMode, Tints,
+};
 
 /// The least seconds of one round that measures the speed of path tracing.
 const ROUND_SECONDS: f64 = 0.05;
@@ -26,6 +28,8 @@ pub struct Preview {
     /// Kept for the sharp plane of a blurring lens, and for the fog colours in the Nether.
     loaded: LoadedScene,
     view: View,
+    /// The box's light levels on the card, made when the game's own light is first drawn.
+    fancy: Option<gpu::FancyPainter>,
     /// Built by the first pick.
     pick: Option<gpu::PickPass>,
     /// Path traced pictures have their noise taken out.
@@ -41,8 +45,15 @@ struct View {
     camera: gpu::CameraParams,
     path: PathSettings,
     seed: u64,
+    /// The game's brightness setting when the scene's look is the game's own light.
+    fancy: Option<f32>,
     /// The noise filter, while its buffers are needed.
     cleaner: Option<gpu::Cleaner>,
+}
+
+/// The game's brightness setting of a scene in the game's own light.
+fn fancy_of(scene: &SceneFile) -> Option<f32> {
+    (scene.render.mode == SceneMode::Fancy).then(|| crate::game_brightness(scene.render.exposure))
 }
 
 /// The camera, light and seed of `scene` for an image of `size`.
@@ -55,11 +66,15 @@ fn view_of(
     let mut camera = loaded.camera(scene);
     (camera.width, camera.height) = (width, height);
     camera.validate().map_err(Error::Other)?;
-    let path = loaded.path_settings(scene);
+    let mut path = loaded.path_settings(scene);
     if !path.exposure.is_finite() {
         return Err(Error::Other("the exposure must be finite".to_string()));
     }
     let camera = gpu::CameraParams::new(&camera, on_gpu.box_min());
+    // The game's own light has no exposure.
+    if scene.render.mode == SceneMode::Fancy {
+        path.exposure = 0.0;
+    }
     Ok((camera, path, scene.render.seed))
 }
 
@@ -77,6 +92,7 @@ impl View {
             camera,
             path,
             seed,
+            fancy: fancy_of(scene),
             cleaner: None,
         })
     }
@@ -133,6 +149,7 @@ impl Preview {
             aimed,
             loaded,
             view,
+            fancy: None,
             pick: None,
             clean: true,
             missing,
@@ -183,6 +200,7 @@ impl Preview {
         }
         .map_err(Error::Other)?;
         (view.camera, view.path, view.seed) = (camera, path, seed);
+        view.fancy = fancy_of(scene);
         Ok(())
     }
 
@@ -194,13 +212,40 @@ impl Preview {
         }
     }
 
-    /// Draws the quick light of the view into the image, one picture without noise; returns the
-    /// seconds taken.
+    /// Works out the box's light levels for the game's own light when the view first has that
+    /// look, which takes some tenths of a second.
+    fn prepare_fancy(&mut self) -> Result<(), Error> {
+        if self.view.fancy.is_none() || self.fancy.is_some() {
+            return Ok(());
+        }
+        let open_sky = self.view.path.place == Place::Overworld;
+        let (scene, registry) = (self.loaded.scene(), self.loaded.registry());
+        let levels = Levels::of(scene, registry, open_sky, &Unwatched)
+            .ok_or_else(|| Error::Other("the light levels were cancelled".to_string()))?;
+        let painter = gpu::FancyPainter::new(&self.scene, &levels).map_err(Error::Other)?;
+        self.fancy = Some(painter);
+        Ok(())
+    }
+
+    /// Draws the quick light of the view into the image, or the game's own light where the scene
+    /// asks for it, one picture without noise; returns the seconds taken.
     pub fn draw_quick(&mut self) -> Result<f64, Error> {
-        let view = &mut self.view;
-        view.image
-            .draw_quick(&self.scene, &view.camera, &view.path)
-            .map_err(Error::Other)
+        // Before the clock of the draw starts: the levels are not part of its speed.
+        self.prepare_fancy()?;
+        let (camera, path) = (self.view.camera, self.view.path);
+        let brightness = self.view.fancy;
+        let image = &mut self.view.image;
+        match (&self.fancy, brightness) {
+            (Some(painter), Some(brightness)) => {
+                let look = gpu::FancyLook {
+                    brightness,
+                    numbers: Default::default(),
+                };
+                image.draw_fancy(&self.scene, painter, &camera, &path, &look)
+            }
+            _ => image.draw_quick(&self.scene, &camera, &path),
+        }
+        .map_err(Error::Other)
     }
 
     /// The rays per pixel of this view's quick picture at rest.
@@ -212,14 +257,21 @@ impl Preview {
     /// per pixel; the image changes only where the answer says it is shown.
     pub fn refine(&mut self) -> Result<gpu::Refined, Error> {
         let view = &mut self.view;
-        view.image
-            .refine_quick(
-                &self.scene,
-                &view.camera,
-                &view.path,
-                gpu::quick_rays(&view.camera),
-            )
-            .map_err(Error::Other)
+        let rays = gpu::quick_rays(&view.camera);
+        match (&self.fancy, view.fancy) {
+            (Some(painter), Some(brightness)) => {
+                let look = gpu::FancyLook {
+                    brightness,
+                    numbers: Default::default(),
+                };
+                view.image
+                    .refine_fancy(&self.scene, painter, &view.camera, &view.path, &look, rays)
+            }
+            _ => view
+                .image
+                .refine_quick(&self.scene, &view.camera, &view.path, rays),
+        }
+        .map_err(Error::Other)
     }
 
     /// Adds one batch of samples that takes about `target_seconds`, never past `until` samples per

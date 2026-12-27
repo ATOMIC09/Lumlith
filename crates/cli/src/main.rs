@@ -137,7 +137,8 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
                         --samples rays per pixel, 1 to 16 (default 16); 1 goes through the pixel's centre.
                         --save-scene writes it as the look Preview, which --scene draws this way by itself;
                         fancy (GPU only, also with --scene) is the game's own light without shaders: a fixed
-                        shade per side, soft corners and lamp light by levels, no shadows, 16 rays
+                        shade per side, soft corners and lamp light by levels, no shadows, 16 rays;
+                        --save-scene writes it as the look Fancy, which --scene draws this way by itself
   --game-brightness <n> render, --mode fancy: the game's brightness setting, 0 to 100 (default 50)
   --rays <n>            iso, in quick light: rays per pixel, 1 to 16 (default 16)
   --flat                iso: flat light, the plain colours of the blocks with a fixed shade per side; no sun,
@@ -1681,8 +1682,7 @@ fn scene_from_options(spec: &str, opts: &Options) -> Result<SceneFile, String> {
         Some("albedo") => SceneMode::Albedo,
         Some("path") => SceneMode::Path,
         Some("quick") => SceneMode::Preview,
-        // A scene file does not hold this light; it takes the settings of a path render.
-        Some("fancy") => SceneMode::Path,
+        Some("fancy") => SceneMode::Fancy,
         _ => return Err("--mode must be albedo, path, quick or fancy".to_string()),
     };
     let sun = match (opts.sun_azimuth, opts.sun_altitude) {
@@ -1807,14 +1807,18 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
     }
     let camera = view.camera();
     camera.validate()?;
-    if opts.mode.as_deref() == Some("fancy") {
+    // A scene with the look Fancy, too, is drawn so without being asked.
+    let quick_asked = opts.mode.as_deref() == Some("quick");
+    if opts.mode.as_deref() == Some("fancy")
+        || (view.render.mode == SceneMode::Fancy && !quick_asked)
+    {
         return fancy::fancy_command(&view, opts);
     }
     if opts.game_brightness.is_some() || opts.fancy_params.is_some() || opts.facts.is_some() {
         return Err("--game-brightness, --fancy-params and --facts need --mode fancy".to_string());
     }
     // A scene with the look Preview is drawn in quick light without being asked.
-    if opts.mode.as_deref() == Some("quick") || view.render.mode == SceneMode::Preview {
+    if quick_asked || view.render.mode == SceneMode::Preview {
         return quick_command(&view, opts);
     }
     let settings = view.settings(opts.threads);
