@@ -40,10 +40,13 @@ It opens worlds of both Bedrock Edition and Java Edition.
 - Isometric view from four directions
 - 3D view with a path-traced preview
 - "Hide above" to cut away roofs and terrain at any height
+- Find blocks, biomes and signs, and save places with a name
 
 **Images**
 
 - Path tracing on the GPU, with a noise filter
+- A render shows itself while it runs and can be finished early
+- Saves PNG, 16-bit PNG and EXR; Ctrl+C copies the picture
 - Sun and moon, clouds with shadows at any height, and fog
 - The light and sky of the Nether and the End
 - Scenes can be saved and opened again
@@ -73,7 +76,7 @@ Textures and models are loaded from the installed game: Bedrock Edition's for Be
    ![The map with a box drawn around a part of the town](docs/images/window-map.jpg)
 
 3. Open **3D** and place the camera: drag to look around, fly with the keys below. Set the time of day, the resolution and the samples at the right.
-4. Press **Render**. The finished image appears below the button and is saved in the folder at **Save to**.
+4. Press **Render**. The picture so far appears below the button; a click on it shows it large. **Finish now** saves it as it is. The finished image is saved in the folder at **Save to**.
 
    ![The 3D view with a finished render below the button](docs/images/window-3d.jpg)
 
@@ -82,6 +85,8 @@ Textures and models are loaded from the installed game: Bedrock Edition's for Be
 ![The isometric view with path tracing on](docs/images/window-isometric.jpg)
 
 <sub>The screenshots of the window are from v1.1.0.</sub>
+
+**Find** on the map and the isometric view looks for blocks, biomes, signs and coordinates. A right click on the map saves a place with a name. Places are kept by Lumlith; nothing is written into the world.
 
 **Save** at the top keeps the box, the camera and everything else under **Scene** in a file, whose name then stands beside the world. A click on that name leads to **Save as** and **Open scene**.
 
@@ -95,6 +100,8 @@ At each start Lumlith asks GitHub for the newest version number. It sends only i
 | `E` / `Q` | Up / down (3D), turn the view (Isometric) |
 | `Ctrl` | Move faster |
 | `P` | Screenshot |
+| `Ctrl` + `C` | Copy the picture |
+| `Ctrl` + `F` | Find (Map, Isometric) |
 | `Home` | Back to the start |
 
 ### Java worlds

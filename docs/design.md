@@ -68,7 +68,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 - Enter and Space press the focused button. Left and right change a segment, a tab or the time of day (5 minutes, with Shift an hour); up and down change a height or a number by 1 (with Shift by 10).
 - In 3D W and S fly along the view, A and D sideways, E and Q (or Space and Shift) straight up and down, Ctrl makes it 5 times faster; with a focused button Space presses it.
 - On the map and in the isometric view W, A, S and D slide the view up, left, down and right on the screen while they are held: 0.6 of its longer side a second at every zoom, with Ctrl 5 times faster. They rest while a number is typed or a menu is open. The map does not turn: north stays up.
-- P takes a screenshot. Home goes back to the place a tab opened with; in the isometric view Q and E turn it. The wheel over the height scale moves a line by one block, with Shift by 10.
+- P takes a screenshot. Ctrl+C (Cmd+C on macOS) copies the same picture, and "Picture copied" stands in the top bar for 2 seconds; in a field it copies the text. Ctrl+F goes to "Find" on the map and the isometric view. Home goes back to the place a tab opened with; in the isometric view Q and E turn it. The wheel over the height scale moves a line by one block, with Shift by 10.
 - Escape first takes the focus away, then goes back one screen. The close question keeps the focus until it is answered.
 
 ## Screens, and the reason for each part
@@ -144,6 +144,11 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Part | Reason |
 | --- | --- |
 | Map, black where the world has nothing | The place to look around in |
+| "Find", a field at the top left, also on the isometric view; "Block, biome, sign, place or X Z" while it is in use. Empty, it lists the places | One field for all that can be looked for, so nobody has to choose a kind first |
+| Its list while one types: places, signs, biomes, blocks with their number, the nearest first; "3 more" where there is no room | Says what the world has before one goes there. The number tells a rare block from a common one |
+| After a choice: the marks on the map, a card with the number, the nearest one with its X, Y and Z, arrows to the next, "Hide blocks above it" | Leads from one find to the next. What lies under the ground is not seen until the blocks above it are hidden, so that stands beside it |
+| Pins with a name: "World spawn", "Your last position", and the places the user saved. A name that would lie over another pin or name is left out until the pointer is on its pin | The two places every world has, and those one wants to come back to. They are no part of a saved picture |
+| On a pin, right click: "Open 3D here", for a saved place also "Rename" and "Remove" | What one does with a place |
 | Grey shape of the world, until its map is drawn over it | Tells land still being read from land that does not exist |
 | Accent line under the top bar, while parts in view are missing | Shows whether to wait: a cut that has not reached a roof yet looks like a finished map |
 | "Draw box for 3D", the main button, until the dimension has a box, then "Draw new box for 3D"; "Drag on the map" while it waits | Starts a box; any other drag moves the map |
@@ -159,7 +164,7 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Shading", "Water depth" | Off shows the plain colours of the blocks, or the ground under the water |
 | "Chunk grid", off at first; dimmed while chunks are smaller than 16 points | Shows where chunks begin and end, to place a farm or to measure. "Screenshot" has the lines when they are on the screen |
 | X, Y and Z under the pointer, and the block's name | Finds a place by its coordinates; Y tells the height to cut at; the name says what one looks at |
-| Menu on right click: "Open 3D here", "Hide above this block", "Hide this block and above", "Copy coordinates" | Acts on the block under the pointer without a way through the side column; only entries that can act are listed |
+| Menu on right click: "Open 3D here", "Hide above this block", "Hide this block and above", "Copy coordinates", "Save this place" (then its name is typed at the pin; Escape leaves it) | Acts on the block under the pointer without a way through the side column; only entries that can act are listed |
 | Minus, length bar, plus | For those without a wheel; the bar shows how long 8 to 2048 blocks are on the screen, which gives the size of things. In a narrow window the bar is left out, the buttons stay |
 
 **Isometric.** The map's screen with another picture: the world from above at an angle of 30 degrees, path traced. Pan, zoom, dimensions, status bar and accent line are the map's; the place is shared with it.
@@ -196,9 +201,12 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Path traced preview" | Changes only the picture on screen; a render is always path traced. Off shows a quick light without noise and leaves the graphics card at rest; on shows the light of the render |
 | "Remove noise"; on at the first start, remembered | Takes the grain out of renders and of a path traced preview; off for those who clean pictures elsewhere or want the finest texture of light |
 | "Save to" and the folder's name, the whole path as a hint | Chooses where renders go; remembered. Screenshots and scenes have folders of their own, so that one of them does not send the next render elsewhere |
-| "About 8 s to render, path traced" | The user lowers resolution or samples when it is too long, and sees how the picture is made |
+| "File": "PNG", "PNG 16-bit", "EXR", each with a hint; remembered | For those who go on working on the picture: more steps between colours, or the whole light. The same for every scene, so it stands under "Settings"; a screenshot stays a PNG |
+| "About 8 s to render, path traced"; in the lowest window in the button, "Render, about 8 s" | The user lowers resolution or samples when it is too long, and sees how the picture is made |
 | Render | Starts a render; more clicks make a queue |
-| Queue row: picture (112 x 63), state, resolution and samples | Tells the renders apart |
+| Queue row: picture (112 x 63), state, resolution and samples; in the lowest window one line, 28 high | Tells the renders apart. The running one shows the picture so far: a wrong camera or time of day is seen after a second, not at the end |
+| A click on the picture of the running one (hint "Show large"): the render in place of the 3D picture, under it "576 of 1024 samples, about 37 s left", "Finish now" and "Back to 3D" (also Escape); once done "Open" | To judge it while it runs. Nothing opens by itself. "Screenshot" and Ctrl+C take this picture then |
+| "Finish now", from the first sample on | Good enough is good enough: it saves the picture as it is, and the row says how many samples it has. The "x" throws it away |
 | Progress bar with samples, on the running row only | Shows whether to wait |
 | Open and "Show in folder"; cancel; up and down | The actions of a done, a running or a waiting render |
 | "Samples 64 of 1024", or "Paused while a render runs", with path tracing on; left out first in a narrow window | Says how settled the preview is and why it stopped |
