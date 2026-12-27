@@ -57,6 +57,8 @@ pub enum Message {
         done: bool,
         /// Samples of a pixel per second the resting picture reached, once it is measured.
         rate: Option<f64>,
+        /// Rays of a pixel per second a quick picture of the view took, when one was drawn.
+        quick_rate: Option<f64>,
     },
     /// The speed of path tracing has been measured for a view that is not path traced.
     Rate {
@@ -305,6 +307,10 @@ struct Drawer {
     quick_of: Option<QuickOf>,
     /// That quick light has all its rays.
     refined: bool,
+    /// The seconds the steps towards all its rays have taken so far.
+    refine_seconds: f64,
+    /// The view of the last quick picture timed, and the fastest it was drawn.
+    fastest: Option<(ViewOf, f64)>,
     /// When the samples were last drawn into the image.
     drawn_at: Option<Instant>,
 }
@@ -380,11 +386,7 @@ impl Drawer {
         let done = self
             .measured
             .as_ref()
-            .is_some_and(|(job, camera, sun, size)| {
-                Arc::ptr_eq(job, &order.job)
-                    && (*camera, *sun, *size)
-                        == (want.scene.camera, want.scene.render.sun, want.size)
-            });
+            .is_some_and(|view| same_view(view, &view_of(order)));
         !want.path
             && want.scene.render.mode != SceneMode::Preview
             && !want.paused
@@ -404,9 +406,7 @@ impl Drawer {
         if rate.is_none() {
             return Ok(None);
         }
-        let want = &order.want;
-        let job = Arc::clone(&order.job);
-        self.measured = Some((job, want.scene.camera, want.scene.render.sun, want.size));
+        self.measured = Some(view_of(order));
         Ok(Some(Message::Rate {
             job: Arc::clone(&order.job),
             serial: order.serial,
@@ -428,13 +428,17 @@ impl Drawer {
         // While a render runs a resting picture stays as it is.
         let paused = want.paused && !want.quick;
         let mut rate = None;
+        let mut quick_rate = None;
         let done = if !want.path {
             // Drawn anew only when it would differ: a refined picture stays as it is.
             let of = QuickOf::new(order);
             if self.path_shown || self.quick_of.as_ref() != Some(&of) {
-                preview.draw_quick().map_err(|e| e.to_string())?;
+                let seconds = preview.draw_quick().map_err(|e| e.to_string())?;
+                let rate = rays_per_second(preview.image().size(), 1, seconds);
+                quick_rate = rate.map(|rate| fastest(&mut self.fastest, view_of(order), rate));
                 self.quick_of = Some(of);
                 self.refined = false;
+                self.refine_seconds = 0.0;
             }
             preview.release_cleaner();
             self.path_shown = false;
@@ -486,7 +490,7 @@ impl Drawer {
         // A picture still to be refined, or a speed still to be measured, keeps the request open,
         // for a script's `wait`.
         let done = done && self.settled(order);
-        let message = self.picture(order, done, rate);
+        let message = self.picture(order, done, (rate, quick_rate));
         // The quick light is one picture for each request, and while a render runs nothing
         // follows it.
         let more = want.path && !want.quick && !done && !want.paused;
@@ -510,7 +514,12 @@ impl Drawer {
     }
 
     /// The message that the picture has been drawn.
-    fn picture(&mut self, order: &Order, done: bool, rate: Option<f64>) -> Option<Message> {
+    fn picture(
+        &mut self,
+        order: &Order,
+        done: bool,
+        (rate, quick_rate): (Option<f64>, Option<f64>),
+    ) -> Option<Message> {
         let preview = self.preview.as_ref()?;
         let size = preview.image().size();
         let has = self
@@ -532,6 +541,7 @@ impl Drawer {
             samples,
             done,
             rate,
+            quick_rate,
         })
     }
 
@@ -540,14 +550,50 @@ impl Drawer {
         let Some(preview) = &mut self.preview else {
             return Ok(None);
         };
+        let began = Instant::now();
         let step = preview.refine().map_err(|e| e.to_string())?;
+        self.refine_seconds += began.elapsed().as_secs_f64();
         self.refined = step.rays >= gpu::QUICK_RAYS;
         if !step.shown {
             return Ok(None);
         }
+        // All rays say more of the speed than the one of the first picture.
+        let rate = self
+            .preview
+            .as_ref()
+            .filter(|_| self.refined)
+            .and_then(|p| rays_per_second(p.image().size(), gpu::QUICK_RAYS, self.refine_seconds));
+        let quick_rate = rate.map(|rate| fastest(&mut self.fastest, view_of(order), rate));
         let done = self.settled(order);
-        Ok(self.picture(order, done, None))
+        Ok(self.picture(order, done, (None, quick_rate)))
     }
+}
+
+/// What a speed measured for this order belongs to.
+fn view_of(order: &Order) -> ViewOf {
+    let want = &order.want;
+    let job = Arc::clone(&order.job);
+    (job, want.scene.camera, want.scene.render.sun, want.size)
+}
+
+/// Whether two speeds were measured for one view.
+fn same_view(a: &ViewOf, b: &ViewOf) -> bool {
+    Arc::ptr_eq(&a.0, &b.0) && (a.1, a.2, a.3) == (b.1, b.2, b.3)
+}
+
+/// The fastest speed `view` was drawn at, `rate` among them. A card that rested is slow for a
+/// while, and whatever else uses it only slows a picture down.
+fn fastest(kept: &mut Option<(ViewOf, f64)>, view: ViewOf, rate: f64) -> f64 {
+    let before = kept.as_ref().filter(|(of, _)| same_view(of, &view));
+    let best = before.map_or(rate, |(_, best)| best.max(rate));
+    *kept = Some((view, best));
+    best
+}
+
+/// Rays of a pixel per second of a picture of `size` with `rays` per pixel that took `seconds`.
+fn rays_per_second([width, height]: [u32; 2], rays: u32, seconds: f64) -> Option<f64> {
+    let work = f64::from(width) * f64::from(height) * f64::from(rays);
+    (seconds > 0.0).then(|| work / seconds)
 }
 
 /// One request after the other, until told to stop.
@@ -685,5 +731,34 @@ fn work(
             return;
         }
         ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::output_fields::estimate;
+
+    #[test]
+    fn a_larger_render_takes_longer_at_the_speed_of_the_quick_picture() {
+        // A picture of 1000 x 1000 with one ray in a tenth of a second.
+        let rate = rays_per_second([1000, 1000], 1, 0.1).unwrap();
+        let said = |size| estimate(rate, size, gpu::QUICK_RAYS);
+        assert_eq!(said([160, 90]), "About 1 s to render");
+        assert_eq!(said([1920, 1080]), "About 3 s to render");
+        assert_eq!(said([7680, 4320]), "About 53 s to render");
+        assert_eq!(rays_per_second([1000, 1000], 1, 0.0), None);
+    }
+
+    #[test]
+    fn a_slow_picture_of_the_same_view_does_not_slow_the_estimate() {
+        let scene = crate::iso_worker::scene_at(9000.0);
+        let job: Arc<JobState> = Arc::default();
+        let of = |size| (Arc::clone(&job), scene.camera, scene.render.sun, size);
+        let mut kept = None;
+        assert_eq!(fastest(&mut kept, of([8, 8]), 5.0), 5.0);
+        assert_eq!(fastest(&mut kept, of([8, 8]), 2.0), 5.0);
+        assert_eq!(fastest(&mut kept, of([8, 8]), 7.0), 7.0);
+        assert_eq!(fastest(&mut kept, of([9, 8]), 2.0), 2.0);
     }
 }

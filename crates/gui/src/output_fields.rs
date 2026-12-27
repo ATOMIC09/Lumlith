@@ -234,9 +234,6 @@ fn arrowed(value: i32, step: (i32, bool)) -> i32 {
     focus::stepped(value, step, [1, 10], (0, 999_999))
 }
 
-/// What is said for a look that is done in one go: a safe value, as nothing is measured for it.
-pub const QUICK_ESTIMATE: &str = "About 1 s to render";
-
 /// How long a render of `size` with `samples` takes at `rate` samples of a pixel per second.
 pub fn estimate(rate: f64, size: [u32; 2], samples: u32) -> String {
     let work = f64::from(size[0]) * f64::from(size[1]) * f64::from(samples);

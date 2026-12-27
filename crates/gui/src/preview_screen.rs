@@ -18,7 +18,7 @@ use crate::look_row::Look;
 use crate::map_screen::wheel_levels;
 use crate::map_worker::SharedPacks;
 use crate::opening::World;
-use crate::output_fields::{OutputFields, QUICK_ESTIMATE, estimate};
+use crate::output_fields::{OutputFields, estimate};
 use crate::preview_column::{self, Aside};
 use crate::preview_parts::{Plate, flown, status};
 use crate::preview_tabs::{self, View};
@@ -105,6 +105,8 @@ pub struct PreviewScreen {
     rendered: Option<SceneCamera>,
     /// Samples of a pixel per second the resting preview reached.
     rate: Option<f64>,
+    /// Rays of a pixel per second the view's last quick picture took.
+    quick_rate: Option<f64>,
     /// The block the camera turns around.
     around: Option<[i32; 3]>,
     /// The picks asked so far.
@@ -152,6 +154,7 @@ impl PreviewScreen {
             copied: false,
             rendered: None,
             rate: None,
+            quick_rate: None,
             around: None,
             picks: 0,
             asked: None,
@@ -286,8 +289,10 @@ impl PreviewScreen {
                     samples,
                     done,
                     rate,
+                    quick_rate,
                 }) if Arc::ptr_eq(&job, &self.job) && self.of.is_some() => {
                     self.rate = rate.or(self.rate);
+                    self.quick_rate = quick_rate.or(self.quick_rate);
                     if let Some((view, size)) = new {
                         self.drop_picture();
                         let texture = render.renderer.write().register_native_texture(
@@ -362,6 +367,7 @@ impl PreviewScreen {
             self.error = None;
             self.speed = fly::FIRST_SPEED;
             self.rate = None;
+            self.quick_rate = None;
             self.around = None;
             self.asked = None;
             self.clicked = None;
@@ -390,12 +396,13 @@ impl PreviewScreen {
             areas.side,
             rows.bottom,
             space,
-            match settings.look {
-                Look::Preview => Some(QUICK_ESTIMATE.to_string()),
-                Look::PathTracing => self.rate.map(|rate| {
-                    let size = [scene.image.width, scene.image.height];
-                    estimate(rate, size, scene.render.samples)
-                }),
+            {
+                let (rate, samples) = match settings.look {
+                    Look::Preview => (self.quick_rate, gpu::QUICK_RAYS),
+                    Look::PathTracing => (self.rate, scene.render.samples),
+                };
+                let size = [scene.image.width, scene.image.height];
+                rate.map(|rate| estimate(rate, size, samples))
             },
             rows.hint,
             drawn,
