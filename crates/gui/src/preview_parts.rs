@@ -68,42 +68,72 @@ impl Plate {
     }
 }
 
+/// What the status bar of the preview tells of.
+pub struct Bar<'a> {
+    /// The camera's eye.
+    pub camera: [f64; 3],
+    /// With path tracing, the samples so far and their goal.
+    pub path: Option<[u32; 2]>,
+    /// A render holds the samples up.
+    pub paused: bool,
+    /// The camera was moved, so there is a way back.
+    pub moved: bool,
+    /// The words of the button of the views, where it may show.
+    pub views: Option<&'a str>,
+}
+
+/// What the status bar leaves to its caller.
+pub struct Drawn {
+    /// "Show whole box" was clicked.
+    pub whole: bool,
+    /// Where the button of the views goes, if there is room.
+    pub views: Option<Rect>,
+}
+
+/// Where a button `width` wide goes left of `right` in the status bar `bar`, whose position
+/// ends at `taken`.
+fn views_at(bar: Rect, taken: f32, right: f32, width: f32) -> Option<Rect> {
+    let min = pos2(right - 4.0 - width, bar.center().y - 14.0).round();
+    (min.x >= taken + 8.0).then(|| Rect::from_min_size(min, vec2(width, 28.0)))
+}
+
 /// The block the camera is in; with path tracing, the samples so far and their goal or that a
-/// render holds them up, where there is room; and the button that puts the first camera back, true
-/// when that is clicked.
-pub fn status(
-    ui: &mut egui::Ui,
-    bar: Rect,
-    camera: [f64; 3],
-    path: Option<[u32; 2]>,
-    paused: bool,
-    moved: bool,
-    drawn: &mut Vec<String>,
-) -> bool {
+/// render holds them up, where there is room; the place of the button of the views; and the
+/// button that puts the first camera back.
+pub fn status(ui: &mut egui::Ui, bar: Rect, told: Bar<'_>, drawn: &mut Vec<String>) -> Drawn {
     let middle = bar.center().y;
-    position(ui, bar, camera.map(|v| Some(v.floor() as i32)), drawn);
+    let block = told.camera.map(|v| v.floor() as i32);
+    position(ui, bar, block.map(Some), drawn);
 
     let painter = ui.painter();
-    let button = moved.then(|| {
+    let button = told.moved.then(|| {
         let words = "Show whole box";
         let galley = painter.layout_no_wrap(words.to_string(), regular(14.0), theme::TEXT);
         let size = vec2(galley.size().x.ceil() + 16.0, 28.0);
         let min = pos2(bar.right() - 8.0 - size.x, middle - size.y / 2.0);
         (words, galley, Rect::from_min_size(min.round(), size))
     });
-    // A narrow bar leaves out the samples first.
-    let end = button.as_ref().map_or(bar.right() - 8.0, |b| b.2.left()) - 8.0;
-
     let lay = |words: &str, font, colour| painter.layout_no_wrap(words.to_string(), font, colour);
+    let right = button.as_ref().map_or(bar.right() - 4.0, |b| b.2.left());
+    let views = told.views.and_then(|words| {
+        let width = lay(words, regular(14.0), theme::TEXT).size().x.ceil() + 16.0;
+        // Z stands in the third slot, after its letter.
+        let z = lay(&block[2].to_string(), semibold(14.0), theme::TEXT);
+        let taken = bar.left() + AFTER_POSITION - 84.0 + z.size().x;
+        views_at(bar, taken, right, width)
+    });
+    // A narrow bar leaves out the samples first.
+    let end = views.map_or(right, |rect| rect.left()) - 8.0;
+
     let left = pos2(bar.left() + AFTER_POSITION, middle);
-    if path.is_some() && paused {
+    if told.path.is_some() && told.paused {
         let words = "Paused while a render runs";
         let galley = lay(words, regular(14.0), theme::QUIET);
         if left.x + galley.size().x <= end {
             text::galley(painter, left, Align::Min, galley, theme::QUIET);
             drawn.push(words.to_string());
         }
-    } else if let Some([samples, goal]) = path {
+    } else if let Some([samples, goal]) = told.path {
         // Fewer may be asked for than the picture has already.
         let value = format!("{} of {goal}", samples.min(goal));
         let name = lay("Samples", regular(14.0), theme::QUIET);
@@ -117,7 +147,10 @@ pub fn status(
     }
 
     let Some((words, galley, rect)) = button else {
-        return false;
+        return Drawn {
+            whole: false,
+            views,
+        };
     };
     let response = ui.interact(rect, egui::Id::unique("whole box"), Sense::click());
     focus::stop(ui.ctx(), Region::Status, response.id, rect);
@@ -128,7 +161,10 @@ pub fn status(
     }
     text::galley(painter, rect.center(), Align::Center, galley, theme::TEXT);
     drawn.push(words.to_string());
-    response.clicked()
+    Drawn {
+        whole: response.clicked(),
+        views,
+    }
 }
 
 /// What the picture says after the wheel changed the speed.
@@ -145,6 +181,16 @@ fn speed_text(speed: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_views_have_room_beside_whole_box_at_800_by_500() {
+        // The bar beside the column is 480 wide; "-1234" ends the position at 272, "Show
+        // whole box" begins near 358 and "Views 100" is at most 80 wide.
+        let bar = Rect::from_min_size(pos2(0.0, 464.0), vec2(480.0, 36.0));
+        let rect = views_at(bar, 272.0, 358.0, 72.0).unwrap();
+        assert_eq!((rect.left(), rect.right()), (282.0, 354.0));
+        assert_eq!(views_at(bar, 272.0, 358.0, 80.0), None);
+    }
 
     #[test]
     fn says_the_speed() {

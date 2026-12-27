@@ -143,6 +143,10 @@ impl MapScreen {
         if self.panel_open() {
             self.menu.close();
         }
+        if self.tab == Tab::Preview {
+            let covered = self.help.is_open() || self.panel_open();
+            self.preview.views_filter(ctx, raw, covered);
+        }
         // Last, so that what is open over the screen has its keys first.
         if self.tab != Tab::Preview && !self.help.is_open() && !self.panel_open() {
             self.pins.filter(raw);

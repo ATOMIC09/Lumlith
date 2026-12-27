@@ -193,7 +193,11 @@ mod tests {
         moved.bounds.min[0] -= 1;
         let mut cut = start();
         cut.bounds.max[1] -= 1;
+        let view = |name: &str| crate::views::view_from(name.to_string(), &start().camera, 70.0);
+        let mut viewed = start();
+        viewed.views.push(view("View 1"));
         vec![
+            ("view added", viewed),
             ("time", under(|s| s.time = Some(100.0))),
             ("clouds", under(|s| s.no_clouds = true)),
             ("cloud height", under(|s| s.cloud_height = Some(256.0))),
@@ -251,6 +255,20 @@ mod tests {
         }
         // Set and set back.
         assert!(!doc.unsaved(&start()));
+    }
+
+    #[test]
+    fn a_view_renamed_or_removed_is_a_change() {
+        let mut kept = start();
+        let view = crate::views::view_from("View 1".to_string(), &kept.camera, 70.0);
+        kept.views.push(view);
+        let mut doc = SceneDoc::default();
+        doc.opened(PathBuf::from("a.json"), kept.clone());
+        assert!(!doc.unsaved(&kept));
+        let mut renamed = kept.clone();
+        renamed.views[0].name = "Bridge".to_string();
+        assert!(doc.unsaved(&renamed));
+        assert!(doc.unsaved(&start()), "removed");
     }
 
     #[test]

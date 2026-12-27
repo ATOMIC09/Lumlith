@@ -25,6 +25,8 @@ pub enum Region {
     Side,
     /// The status bar.
     Status,
+    /// A box that hangs over the picture from the status bar.
+    Popup,
     /// The question before closing, which holds the focus alone.
     Question,
     /// A box over the window, which holds it alone too.
@@ -248,7 +250,7 @@ impl Keys {
         if !by_keys(ctx) && !question {
             return;
         }
-        let order = if over(stop.region) || stop.region == Region::Help {
+        let order = if over(stop.region) || matches!(stop.region, Region::Help | Region::Popup) {
             Order::Tooltip
         } else {
             Order::Middle

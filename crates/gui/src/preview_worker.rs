@@ -81,6 +81,15 @@ pub enum Message {
     },
     /// The blocks without files in a box just loaded, with their cells.
     Missing(Vec<(String, u64)>),
+    /// A small picture asked for with [`PreviewWorker::small`].
+    Small {
+        /// The job of the box.
+        job: Arc<JobState>,
+        /// The scene it shows.
+        scene: Box<SceneFile>,
+        /// `None` when it could not be drawn.
+        picture: Option<Arc<Picture>>,
+    },
     /// The answer to a pick.
     Picked {
         /// The job of the box.
@@ -112,6 +121,8 @@ struct Request {
     takes: Vec<Take>,
     /// The newest pick not yet answered: its number and pixel.
     pick: Option<(u64, [u32; 2])>,
+    /// The small picture asked for: its scene and size.
+    small: Option<(Box<SceneFile>, [u32; 2])>,
     /// The preview is not on screen.
     resting: bool,
     stop: bool,
@@ -130,6 +141,7 @@ enum Next {
     Take(Vec<Take>),
     New(Box<Order>),
     Pick(u64, [u32; 2]),
+    Small(Box<SceneFile>, [u32; 2]),
     /// More samples for the order in hand.
     More,
     /// Work a view without path tracing gets once it rests.
@@ -182,6 +194,10 @@ impl Shared {
             // After a new order, so that it asks about that view; before more samples.
             if let Some((id, pixel)) = request.pick.take() {
                 return Next::Pick(id, pixel);
+            }
+            // Small and quick to draw: it goes between two batches of the resting picture.
+            if let Some((scene, size)) = request.small.take() {
+                return Next::Small(scene, size);
             }
             if busy && !request.resting {
                 return Next::More;
@@ -248,6 +264,12 @@ impl PreviewWorker {
         self.shared.change(|r| r.pick = Some((id, pixel)));
     }
 
+    /// Asks for a small picture of `scene`, a scene of the box loaded.
+    pub fn small(&self, scene: SceneFile, size: [u32; 2]) {
+        self.shared
+            .change(|r| r.small = Some((Box::new(scene), size)));
+    }
+
     /// Hands the present picture to `take`, on the worker's thread.
     pub fn snapshot(&self, take: Snapshot) {
         self.shared.change(|r| r.snapshots.push(take));
@@ -263,6 +285,7 @@ impl PreviewWorker {
         self.shared.change(|r| {
             r.next = None;
             r.pick = None;
+            r.small = None;
             r.resting = true;
         });
     }
@@ -691,6 +714,24 @@ fn work(
                         }
                         ctx.request_repaint();
                     }
+                }
+                continue;
+            }
+            Next::Small(scene, size) => {
+                if let Some(order) = &order {
+                    let preview = drawer.preview.as_ref().filter(|p| p.fits(&scene));
+                    let picture =
+                        preview.and_then(|p| p.small_picture(&scene, size).ok().map(Arc::new));
+                    let job = Arc::clone(&order.job);
+                    let message = Message::Small {
+                        job,
+                        scene,
+                        picture,
+                    };
+                    if send.send(message).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
                 }
                 continue;
             }

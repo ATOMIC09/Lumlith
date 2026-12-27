@@ -248,6 +248,28 @@ impl Preview {
         .map_err(Error::Other)
     }
 
+    /// A picture of `scene`, which [`Preview::fits`], in quick light: an image of its own, so
+    /// that the preview's picture and samples stay.
+    pub fn small_picture(&self, scene: &SceneFile, size: [u32; 2]) -> Result<Picture, Error> {
+        let (camera, path, _) = view_of(&self.scene, scene, &self.loaded, size)?;
+        let mut image = gpu::ViewImage::new(&self.scene, size).map_err(Error::Other)?;
+        image
+            .draw_quick(&self.scene, &camera, &path)
+            .map_err(Error::Other)?;
+        let mut rays = 1;
+        while rays < gpu::QUICK_RAYS {
+            rays = image
+                .refine_quick(&self.scene, &camera, &path, gpu::QUICK_RAYS)
+                .map_err(Error::Other)?
+                .rays;
+        }
+        Ok(Picture {
+            width: size[0],
+            height: size[1],
+            rgba: image.read().map_err(Error::Other)?,
+        })
+    }
+
     /// The rays per pixel of this view's quick picture at rest.
     pub fn quick_rays(&self) -> u32 {
         gpu::quick_rays(&self.view.camera)

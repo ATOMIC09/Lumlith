@@ -99,6 +99,8 @@ mod uninstall;
 mod update_box;
 mod view;
 mod view_keys;
+mod views;
+mod views_box;
 mod wall;
 mod world_info;
 mod world_packs;

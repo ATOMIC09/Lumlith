@@ -1,5 +1,7 @@
 //! The preview tab: the render box in 3D, flown through with keys and pointer.
 
+mod saved;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -7,7 +9,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use eframe::egui::{self, Color32, Event, Key, Pos2, Rect, Sense, TextureId, pos2, vec2};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
-use project::{JobState, Lens, SceneBox, SceneCamera, SceneFile, Sun};
+use project::{JobState, Lens, Picture, SceneBox, SceneCamera, SceneFile, Sun};
 use world::Dimension;
 
 use crate::areas::{Areas, message};
@@ -20,13 +22,15 @@ use crate::map_worker::SharedPacks;
 use crate::opening::World;
 use crate::output_fields::{OutputFields, estimate};
 use crate::preview_column::{self, Aside};
-use crate::preview_parts::{Plate, flown, status};
+use crate::preview_parts::{Bar, Plate, flown, status};
 use crate::preview_tabs::{self, View};
 use crate::preview_worker::{Message, PreviewWorker, Want};
 use crate::save_picture::Take;
 use crate::switch;
 use crate::view_keys;
-use crate::{pixels, theme};
+use crate::views_box::ViewsBox;
+use crate::{focus, pixels, theme};
+use saved::{Glide, rename};
 
 /// The most samples the preview itself goes to.
 const MOST_SAMPLES: u32 = 1024;
@@ -112,6 +116,11 @@ pub struct PreviewScreen {
     quick_rate: Option<f64>,
     /// The block the camera turns around.
     around: Option<[i32; 3]>,
+    /// The box of the saved views.
+    views: ViewsBox,
+    /// Small pictures the worker has drawn, for the box.
+    arrived: Vec<(SceneFile, Option<Arc<Picture>>)>,
+    glide: Option<Glide>,
     /// The picks asked so far.
     picks: u64,
     /// The pick not yet answered, where the right click was and its ray.
@@ -159,6 +168,9 @@ impl PreviewScreen {
             rate: None,
             quick_rate: None,
             around: None,
+            views: ViewsBox::default(),
+            arrived: Vec::new(),
+            glide: None,
             picks: 0,
             asked: None,
             clicked: None,
@@ -220,14 +232,26 @@ impl PreviewScreen {
         self.keys_off = off;
     }
 
-    /// Whether a field of the column is being edited.
+    /// Whether a field of the column or a view's name is being edited.
     pub fn editing(&self) -> bool {
-        self.fields.editing()
+        self.fields.editing() || self.views.editing()
+    }
+
+    /// Takes what closes the box of the views out of a frame's input; `covered` says that
+    /// something else has opened over the screen, which closes it too.
+    pub fn views_filter(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput, covered: bool) {
+        self.views.filter(raw, focus::by_keys(ctx));
+        if covered && !self.views.editing() {
+            self.views.close();
+        }
     }
 
     /// Ends the editing of a field and keeps what was typed.
     pub fn finish_fields(&mut self, settings: &mut BoxSettings) {
         self.fields.finish(settings);
+        if let Some((n, name)) = self.views.close() {
+            rename(settings, n, name);
+        }
     }
 
     /// Leaves the screen: a box still loading is given up, a loaded one stays.
@@ -242,6 +266,10 @@ impl PreviewScreen {
         self.held.clear();
         self.asked = None;
         self.clicked = None;
+        self.glide = None;
+        // A name typed is kept by `finish_fields`, which comes before.
+        self.views.close();
+        self.views.give_up();
         self.speed_until = 0.0;
         self.dragged_at = f64::NEG_INFINITY;
         self.sun_at = f64::NEG_INFINITY;
@@ -314,6 +342,13 @@ impl PreviewScreen {
                     self.rate = rate.or(self.rate);
                     self.finished = Some(serial);
                 }
+                Ok(Message::Small {
+                    job,
+                    scene,
+                    picture,
+                }) if Arc::ptr_eq(&job, &self.job) => {
+                    self.arrived.push((*scene, picture));
+                }
                 Ok(Message::Picked { job, id, picked }) if Arc::ptr_eq(&job, &self.job) => {
                     if let Some((_, at, (eye, dir))) = self.asked.take_if(|asked| asked.0 == id) {
                         self.clicked = picked.map(|p| {
@@ -337,6 +372,7 @@ impl PreviewScreen {
                     // The next box gets a new worker.
                     self.worker = None;
                     self.asked = None;
+                    self.views.give_up();
                 }
             }
         }
@@ -360,6 +396,9 @@ impl PreviewScreen {
         let ppp = ctx.pixels_per_point();
         let now = ctx.input(|i| i.time);
         let area = areas.main;
+        for (of, picture) in self.arrived.drain(..) {
+            self.views.take(&ctx, of, picture);
+        }
         let mut scene = settings.scene(&self.world.named, of.0, of.1);
 
         if self.of != Some(of) {
@@ -377,6 +416,9 @@ impl PreviewScreen {
             self.around = None;
             self.asked = None;
             self.clicked = None;
+            self.glide = None;
+            self.views.close();
+            self.views.forget();
         }
 
         // A low window has the rows closer.
@@ -434,30 +476,66 @@ impl PreviewScreen {
             self.held.clear();
             false
         } else {
+            if self.glide_on(settings, now) {
+                scene = settings.scene(&self.world.named, of.0, of.1);
+                ctx.request_repaint();
+            }
             self.input(ui, area, &mut scene.camera, settings, now)
         };
+        // The user takes the camera over.
+        if moving {
+            self.glide = None;
+        }
         // The status bar first: its button moves the camera.
         let samples = self
             .goal
             .unwrap_or_else(|| scene.render.samples.min(MOST_SAMPLES));
         let paused = aside.renders.unfinished();
-        let moved = settings.camera.is_some();
-        if !large
-            && status(
-                ui,
-                areas.status,
-                scene.camera.eye,
-                path.then_some([self.samples, samples]),
+        if large {
+            self.views.close();
+        } else {
+            let words = match settings.views.len() {
+                0 => "Views".to_string(),
+                count => format!("Views {count}"),
+            };
+            let told = Bar {
+                camera: scene.camera.eye,
+                path: path.then_some([self.samples, samples]),
                 paused,
-                moved,
-                drawn,
-            )
-        {
-            settings.camera = None;
-            self.around = None;
-            scene = settings.scene(&self.world.named, of.0, of.1);
-            ctx.request_repaint();
+                moved: settings.camera.is_some(),
+                views: Some(&words),
+            };
+            let bar_drawn = status(ui, areas.status, told, drawn);
+            if bar_drawn.whole {
+                settings.camera = None;
+                self.around = None;
+                self.glide = None;
+                scene = settings.scene(&self.world.named, of.0, of.1);
+                ctx.request_repaint();
+            }
+            match bar_drawn.views {
+                Some(rect) => self.views.button(ui, rect, &words, drawn),
+                None => {
+                    self.views.close();
+                }
+            }
+            let marked = self.marked(settings, &scene, of);
+            let rects = (area, areas.status);
+            if let Some(asked) = self.views.ui(&ctx, rects, &scene, marked, drawn) {
+                self.act(&ctx, asked, settings, &scene, of, &aside);
+                scene = settings.scene(&self.world.named, of.0, of.1);
+                ctx.request_repaint();
+            }
+            // Drawn beside the picture's worker, once the box is loaded.
+            if self.shown.is_some()
+                && self.error.is_none()
+                && let Some((small, size)) = self.views.wanted(&scene, ppp)
+                && let Some((worker, _)) = &self.worker
+            {
+                worker.small(small, size);
+            }
         }
+        let gliding = self.glide.is_some();
         self.camera = Some(scene.camera);
         self.time = match scene.render.sun {
             Sun::Time(ticks) => Some(ticks),
@@ -490,6 +568,7 @@ impl PreviewScreen {
             ctx.request_repaint();
         }
         let mut wanted = scene;
+        let moving = moving || gliding;
         // A moving picture has one ray and no blur: the sharp plane need not be looked for.
         if moving || dragging {
             wanted.camera.blur = 0.0;
@@ -571,7 +650,8 @@ impl PreviewScreen {
             }
             ctx.request_repaint_after_secs(0.05);
         }
-        moving || self.shown.is_none() || self.finished != Some(self.serial) || self.asked.is_some()
+        let waiting = self.asked.is_some() || self.views.waiting();
+        moving || self.shown.is_none() || self.finished != Some(self.serial) || waiting
     }
 
     /// Asks which block the picture shows at the window's point `at`.
@@ -613,7 +693,7 @@ impl PreviewScreen {
         // A press on the picture takes the focus off a control; fields end as they always did.
         if response.is_pointer_button_down_on()
             && ctx.input(|i| i.pointer.any_pressed())
-            && !self.fields.editing()
+            && !self.editing()
             && let Some(held) = ctx.memory(|m| m.focused())
         {
             ctx.memory_mut(|m| m.surrender_focus(held));
@@ -645,7 +725,7 @@ impl PreviewScreen {
         let holding = response.dragged() && look_hold::keep(&ctx);
 
         // While a field is edited the keys belong to it, and none flies under the panel of "?".
-        let stopped = self.fields.editing() || self.keys_off;
+        let stopped = self.editing() || self.keys_off;
         // Space and Shift belong to a focused control; W A S D, E and Q still move.
         let focused = ctx.memory(|m| m.focused()).is_some();
         if focused {
@@ -707,7 +787,9 @@ impl PreviewScreen {
 
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         // A held pointer is not where it seems to be.
-        if holding || pointer.is_some_and(|p| area.contains(p)) {
+        let on_picture =
+            |p| area.contains(p) && !self.views.covers().is_some_and(|b| b.contains(p));
+        if holding || pointer.is_some_and(on_picture) {
             let notches = ctx.input(|i| wheel_levels(&mut self.wheel, &i.events));
             if notches != 0 {
                 if let Some(block) = self.around {
