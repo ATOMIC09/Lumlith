@@ -4,14 +4,15 @@
 use std::sync::Arc;
 
 use eframe::egui::{self, Align, Align2, CursorIcon, Rect, Sense, pos2, vec2};
-use project::{OpenWorld, RenderId, RenderQueue, SceneFile};
+use project::{OpenWorld, RenderFile, RenderId, RenderQueue, SceneFile};
 
+use crate::about;
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::output_fields::{LABEL, estimate};
 use crate::renders::Renders;
 use crate::saving::Saving;
-use crate::{folder_field, switch, text, theme};
+use crate::{file_row, folder_field, switch, text, theme};
 
 /// Said when there is no folder for the renders.
 const NO_FOLDER: &str = "No documents folder was found.";
@@ -133,6 +134,8 @@ pub struct Aside<'a> {
     pub renders: &'a mut Renders,
     /// The opened world, which a render holds on to.
     pub world: &'a Arc<OpenWorld>,
+    /// The number of the scene on screen.
+    pub scene: u64,
 }
 
 /// What the column's upper part leaves and tells.
@@ -172,6 +175,8 @@ pub fn upper(
     if folder_field::ui(ui, left, field, saving.folder(), drawn) {
         saving.want_folder();
     }
+    let field = field.translate(vec2(0.0, space.field + space.field_gap));
+    let hint = file_row::ui(ui, left, field, drawn);
     let top = field.bottom() + space.over_estimate;
 
     // The line keeps its room while there is nothing to say.
@@ -204,6 +209,12 @@ pub fn upper(
         theme::DARK,
     );
     drawn.push(words.to_string());
+    // Last, so that it lies over the button.
+    if let Some((anchor, says)) = hint {
+        // It is wider than the column, whose painter would cut it.
+        about::tip(&ui.ctx().layer_painter(ui.layer_id()), anchor, says);
+        drawn.push(says.to_string());
+    }
     Upper {
         path,
         add: response.clicked(),
@@ -214,13 +225,13 @@ pub fn upper(
 /// Adds the view `scene` to the queue, if there is a folder for it.
 pub fn add(
     scene: &SceneFile,
-    remove_noise: bool,
+    (remove_noise, file): (bool, RenderFile),
     aside: &Aside<'_>,
 ) -> Option<(RenderId, Arc<RenderQueue>)> {
     let folder = aside.saving.folder()?;
     let world = Arc::clone(aside.world);
     let renders = &aside.renders;
-    let order = (scene.clone(), remove_noise);
+    let order = (scene.clone(), remove_noise, file);
     Some(renders.add(order, aside.name, aside.scene_name, folder, world))
 }
 
@@ -229,7 +240,7 @@ pub fn lower(
     ui: &mut egui::Ui,
     side: Rect,
     mut top: f32,
-    aside: Aside<'_>,
+    aside: &mut Aside<'_>,
     drawn: &mut Vec<String>,
 ) {
     let left = side.left() + theme::SIDE_PADDING;

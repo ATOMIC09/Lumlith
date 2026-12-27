@@ -418,6 +418,7 @@ impl App {
         switch::set_shading(ctx, kept.iso_shading);
         switch::set_chunk_grid(ctx, kept.chunk_grid);
         switch::set_remove_noise(ctx, kept.remove_noise);
+        switch::set_render_file(ctx, kept.file);
     }
 
     /// Has the switches the user turned remembered.
@@ -430,6 +431,7 @@ impl App {
             iso_shading: switch::shading(ctx),
             path_tracing: switch::path_tracing(ctx),
             remove_noise: switch::remove_noise(ctx),
+            file: switch::render_file(ctx),
         });
     }
 
@@ -584,7 +586,9 @@ impl App {
             // for it. Then the map may have one.
             let editing = self.map.as_ref().is_some_and(MapScreen::editing);
             let taken = self.had_focus && !editing;
-            if escape && !taken && !self.map.as_mut().is_some_and(MapScreen::escape) {
+            // The large view goes first, whatever has the focus.
+            let back = escape && !editing && self.renders.close_large();
+            if escape && !back && !taken && !self.map.as_mut().is_some_and(MapScreen::escape) {
                 self.go_back();
             }
             // A world, a file of worlds or a scene file opens as on the first page; anything else is
@@ -967,6 +971,8 @@ impl eframe::App for App {
             || self.saving.map.busy()
             || self.choose.asking()
             || (self.map.is_some() && self.packs.get().is_none());
+        let large = self.map.as_mut().is_some_and(MapScreen::take_large_shown);
+        self.renders.end_frame(large);
         self.remember_switches(&ctx);
         // Before the system's windows open: "Save" may want one.
         self.show_scene_ask(&ctx);

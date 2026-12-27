@@ -5,14 +5,16 @@ use std::sync::Arc;
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    self, Align, Color32, ColorImage, CursorIcon, FontId, Painter, Pos2, Rect, Sense, Stroke,
-    TextFormat, TextureHandle, TextureOptions, pos2, vec2,
+    self, Align, Color32, ColorImage, CursorIcon, FontId, Painter, Rect, Sense, Stroke, TextFormat,
+    TextureHandle, TextureOptions, pos2, vec2,
 };
 use project::{Picture, RenderId, RenderRow, RenderState};
 
 use crate::about;
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
+use crate::row_button::{Face, button};
+pub(crate) use crate::row_button::{Icon, draw_icon};
 use crate::text::shown;
 use crate::{pixels, text, theme};
 
@@ -28,6 +30,8 @@ const BETWEEN: f32 = 10.0;
 pub const BAR: f32 = 4.0;
 /// What the folder button of a finished row does.
 const FOLDER_HINT: &str = "Show in folder";
+/// What a click on the running row's picture does.
+const LARGE_HINT: &str = "Show large";
 
 /// What a click on a row asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,22 +46,10 @@ pub enum Action {
     Open(RenderId),
     /// Show its file in its folder.
     Reveal(RenderId),
-}
-
-/// The small icons on the buttons.
-#[derive(Clone, Copy)]
-pub(crate) enum Icon {
-    Up,
-    Down,
-    Cross,
-    Folder,
-}
-
-/// What a button shows.
-#[derive(Clone, Copy)]
-enum Face {
-    Icon(Icon),
-    Word(&'static str),
+    /// Show the running render large.
+    Show(RenderId),
+    /// End the running render as it is.
+    Finish(RenderId),
 }
 
 /// The state of the list between frames.
@@ -71,8 +63,27 @@ pub struct QueueView {
     errors: HashMap<RenderId, String>,
     /// A button of the row in hand just got the focus.
     reveal: bool,
-    /// The folder button whose hint is to show.
-    hint: Option<Rect>,
+    /// The control whose hint is to show, and the hint.
+    hint: Option<(Rect, &'static str)>,
+    /// Something of the running row was on screen in the last call.
+    running_seen: bool,
+}
+
+/// Whether the queue works on a render in this state.
+pub fn running(state: &RenderState) -> bool {
+    matches!(
+        state,
+        RenderState::Loading(_) | RenderState::Rendering { .. } | RenderState::Writing
+    )
+}
+
+/// "1024 samples", or "612 of 1024 samples" for a render that has fewer than were asked for.
+pub fn samples_text(has: u32, asked: u32) -> String {
+    if has < asked {
+        format!("{has} of {asked} samples")
+    } else {
+        format!("{asked} samples")
+    }
 }
 
 /// The lines of a text no wider than `width`, at most `rows` of them, the rest cut with `…`.
@@ -111,14 +122,22 @@ impl QueueView {
         self.textures.remove(&id);
     }
 
-    /// Draws `rows` in `list`, which the wheel moves; returns what was clicked.
+    /// Whether the last call of [`QueueView::ui`] had the running row on screen.
+    pub fn running_seen(&self) -> bool {
+        self.running_seen
+    }
+
+    /// Draws `rows` in `list`, which the wheel moves; `large` is the render shown large.
+    /// Returns what was clicked.
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
         list: Rect,
         rows: &[RenderRow],
+        large: Option<RenderId>,
         drawn: &mut Vec<String>,
     ) -> Option<Action> {
+        self.running_seen = false;
         if list.height() <= 0.0 {
             return None;
         }
@@ -144,8 +163,17 @@ impl QueueView {
         let mut top = list.top() - self.offset;
         let mut height = 0.0;
         for row in rows {
-            let used = self.row(ui, row, &waiting, [list.left(), top], list, &mut action);
+            let at = [list.left(), top];
+            let used = self.row(ui, row, &waiting, large, at, list, &mut action);
             drawn.extend(used.1);
+            self.running_seen |=
+                running(&row.state) && top < list.bottom() && top + used.0 > list.top();
+            if large == Some(row.id) {
+                let field = Rect::from_min_size(pos2(list.left(), top).round(), PICTURE);
+                let line = Stroke::new(2.0, theme::ACCENT);
+                ui.painter()
+                    .rect_stroke(field, 2.0, line, egui::StrokeKind::Outside);
+            }
             // A row out of view is brought into view when its button gets the focus.
             if std::mem::take(&mut self.reveal) {
                 let shift = to_view([top, top + used.0], [list.top(), list.bottom()]);
@@ -159,9 +187,9 @@ impl QueueView {
         }
         ui.set_clip_rect(outer);
         // After all rows, so that it lies over them.
-        if let Some(anchor) = self.hint.take() {
-            about::tip(ui.painter(), anchor, FOLDER_HINT);
-            drawn.push(FOLDER_HINT.to_string());
+        if let Some((anchor, says)) = self.hint.take() {
+            about::tip(ui.painter(), anchor, says);
+            drawn.push(says.to_string());
         }
         let most = (height - BETWEEN - list.height()).max(0.0);
         let held = self.offset.clamp(0.0, most);
@@ -172,12 +200,14 @@ impl QueueView {
         action
     }
 
-    /// Draws one row from `at`; returns its height and its words.
+    /// Draws one row from `at`, `large` being the render shown large; returns its height and its words.
+    #[allow(clippy::too_many_arguments)]
     fn row(
         &mut self,
         ui: &mut egui::Ui,
         row: &RenderRow,
         waiting: &[RenderId],
+        large: Option<RenderId>,
         [left, top]: [f32; 2],
         list: Rect,
         action: &mut Option<Action>,
@@ -199,6 +229,8 @@ impl QueueView {
             ui.painter().image(texture.id(), shown, uv, Color32::WHITE);
         }
 
+        // The running row has its words closer and its buttons under the bar.
+        let busy = running(&row.state);
         let title = match row.state {
             RenderState::Waiting => "Waiting",
             RenderState::Loading(_) => "Loading",
@@ -207,7 +239,7 @@ impl QueueView {
             RenderState::Failed(_) => "Failed",
         };
         let name = galley(ui.painter(), title, semibold(14.0), theme::TEXT, room, 1);
-        let at = pos2(x, field.top() + BUTTON / 2.0);
+        let at = pos2(x, field.top() + if busy { 9.0 } else { BUTTON / 2.0 });
         text::galley(ui.painter(), at, Align::Min, name, theme::TEXT);
         words.push(title.to_string());
 
@@ -241,8 +273,27 @@ impl QueueView {
                     *action = Some(Action::Open(id));
                 }
             }
-            RenderState::Writing => {}
-            _ => faces.push((Face::Icon(Icon::Cross), Action::Remove(id), "cancel")),
+            _ => {}
+        }
+        // The picture of a render under way opens the large view.
+        if matches!(
+            row.state,
+            RenderState::Rendering { .. } | RenderState::Writing
+        ) {
+            let key = egui::Id::unique(("queue picture", id));
+            let response = ui.interact(field.intersect(list), key, Sense::click());
+            focus::stop_within(ui.ctx(), Region::Side, key, field, list.expand(6.0));
+            self.reveal |= focus::arrived(ui.ctx(), key);
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            // Nothing to say once it is shown.
+            if large != Some(id) && about::tip_wanted(ui.ctx(), &response) {
+                self.hint = Some((field, LARGE_HINT));
+            }
+            if response.clicked() {
+                *action = Some(Action::Show(id));
+            }
         }
         let mut right = list.right();
         for (face, asks, part) in faces {
@@ -253,12 +304,10 @@ impl QueueView {
             let rect = Rect::from_min_size(pos2(right - width, field.top()), vec2(width, BUTTON));
             right = rect.left();
             let id = egui::Id::unique(("queue button", id, part));
-            let response = button(ui, id, rect, list, face);
-            focus::stop_within(ui.ctx(), Region::Side, id, rect, list.expand(6.0));
-            self.reveal |= focus::arrived(ui.ctx(), id);
+            let response = self.control(ui, id, rect, list, face);
             let folder = matches!(asks, Action::Reveal(_));
             if folder && about::tip_wanted(ui.ctx(), &response) {
-                self.hint = Some(rect);
+                self.hint = Some((rect, FOLDER_HINT));
             }
             if response.clicked() {
                 *action = Some(asks);
@@ -268,7 +317,7 @@ impl QueueView {
             }
         }
 
-        let mut y = field.top() + BUTTON + 1.0;
+        let mut y = field.top() + if busy { 19.0 } else { BUTTON + 1.0 };
         let quiet = |ui: &egui::Ui, text: &str, y: &mut f32, rows| {
             let text = galley(ui.painter(), text, regular(14.0), theme::QUIET, room, rows);
             let height = text.size().y;
@@ -276,7 +325,14 @@ impl QueueView {
             *y += height;
         };
         let size = format!("{} x {}", row.size[0], row.size[1]);
-        let samples = format!("{} samples", row.samples);
+        let samples = match row.state {
+            RenderState::Done { samples, .. } => samples_text(samples, row.samples),
+            _ => format!("{} samples", row.samples),
+        };
+        if busy {
+            quiet(ui, &size, &mut y, 1);
+            words.push(size.clone());
+        }
         let share = match &row.state {
             RenderState::Waiting | RenderState::Done { .. } => {
                 let one = format!("{size}, {samples}");
@@ -296,7 +352,8 @@ impl QueueView {
             RenderState::Loading(share) => Some(*share),
             RenderState::Rendering { done, .. } => {
                 let text = format!("{done} of {samples}");
-                quiet(ui, &text, &mut y, 2);
+                // One line: the picture's height holds no more.
+                quiet(ui, &text, &mut y, 1);
                 words.push(text);
                 Some(*done as f32 / row.samples.max(1) as f32)
             }
@@ -312,16 +369,57 @@ impl QueueView {
             words.push(error.clone());
         }
         if let Some(share) = share {
-            // Where the rendering's line is, or would be.
-            let line = y.max(field.top() + BUTTON + 20.0) + 4.0;
-            let track = Rect::from_min_size(pos2(x, line).round(), vec2(room, BAR));
+            // Over the whole row, under the picture and the words.
+            let line = y.max(field.bottom()) + 8.0;
+            let wide = list.right() - field.left();
+            let track = Rect::from_min_size(pos2(field.left(), line).round(), vec2(wide, BAR));
             ui.painter().rect_filled(track, 0.0, theme::BACKGROUND);
-            let done = vec2(room * share.clamp(0.0, 1.0), BAR);
+            let done = vec2(wide * share.clamp(0.0, 1.0), BAR);
             let done = Rect::from_min_size(track.min, done);
             ui.painter().rect_filled(done, 0.0, theme::ACCENT);
             y = track.bottom();
         }
+        if matches!(
+            row.state,
+            RenderState::Loading(_) | RenderState::Rendering { .. }
+        ) {
+            let top = y + 6.0;
+            // From the first picture on, which comes with the first sample.
+            if matches!(row.state, RenderState::Rendering { done, .. } if done > 0) {
+                let rect = Rect::from_min_size(pos2(field.left(), top), vec2(90.0, BUTTON));
+                ui.painter().rect_filled(rect, 3.0, theme::BUTTON);
+                let key = egui::Id::unique(("queue button", id, "finish"));
+                let face = Face::Word("Finish now");
+                if self.control(ui, key, rect, list, face).clicked() {
+                    *action = Some(Action::Finish(id));
+                }
+                words.push("Finish now".to_string());
+            }
+            let rect = Rect::from_min_size(pos2(list.right() - BUTTON, top), vec2(BUTTON, BUTTON));
+            ui.painter().rect_filled(rect, 3.0, theme::BUTTON);
+            let key = egui::Id::unique(("queue button", id, "cancel"));
+            let face = Face::Icon(Icon::Cross);
+            if self.control(ui, key, rect, list, face).clicked() {
+                *action = Some(Action::Remove(id));
+            }
+            y = rect.bottom();
+        }
         (y.max(field.bottom()) - field.top(), words)
+    }
+
+    /// A button of a row, which Tab reaches.
+    fn control(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: egui::Id,
+        rect: Rect,
+        list: Rect,
+        face: Face,
+    ) -> egui::Response {
+        let response = button(ui, id, rect, list, face);
+        focus::stop_within(ui.ctx(), Region::Side, id, rect, list.expand(6.0));
+        self.reveal |= focus::arrived(ui.ctx(), id);
+        response
     }
 
     /// The texture of a row's picture, made when the picture is new.
@@ -354,76 +452,25 @@ fn to_view([top, bottom]: [f32; 2], [from, to]: [f32; 2]) -> f32 {
     }
 }
 
-/// A small button at `rect`, cut at `list`.
-fn button(ui: &mut egui::Ui, id: egui::Id, rect: Rect, list: Rect, face: Face) -> egui::Response {
-    let response = ui.interact(rect.intersect(list), id, Sense::click());
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        ui.painter().rect_filled(rect, 3.0, theme::BUTTON);
-    }
-    match face {
-        Face::Icon(icon) => {
-            let ppp = ui.ctx().pixels_per_point();
-            let at = rect.center() - vec2(8.0, 8.0);
-            let at = pos2(pixels::edge(ppp, at.x), pixels::edge(ppp, at.y));
-            draw_icon(ui.painter(), at, icon);
-        }
-        Face::Word(word) => {
-            text::line(
-                ui.painter(),
-                rect.center(),
-                Align::Center,
-                word,
-                regular(14.0),
-                theme::TEXT,
-            );
-        }
-    }
-    response
-}
-
-/// An icon in a 16 x 16 field at `at`, with round ends.
-pub(crate) fn draw_icon(painter: &Painter, at: Pos2, icon: Icon) {
-    let stroke = Stroke::new(1.6, theme::TEXT);
-    let line = |from: [f32; 2], to: [f32; 2]| {
-        let ends = [from, to].map(|[x, y]| at + vec2(x, y));
-        painter.line_segment(ends, stroke);
-        for end in ends {
-            painter.circle_filled(end, stroke.width / 2.0, stroke.color);
-        }
-    };
-    match icon {
-        Icon::Up => {
-            line([3.0, 10.0], [8.0, 5.0]);
-            line([8.0, 5.0], [13.0, 10.0]);
-        }
-        Icon::Down => {
-            line([3.0, 6.0], [8.0, 11.0]);
-            line([8.0, 11.0], [13.0, 6.0]);
-        }
-        Icon::Cross => {
-            line([3.0, 3.0], [13.0, 13.0]);
-            line([13.0, 3.0], [3.0, 13.0]);
-        }
-        Icon::Folder => {
-            let outline = [
-                [1.0, 3.5],
-                [6.0, 3.5],
-                [8.0, 5.5],
-                [15.0, 5.5],
-                [15.0, 13.0],
-                [1.0, 13.0],
-            ];
-            for (i, &from) in outline.iter().enumerate() {
-                line(from, outline[(i + 1) % outline.len()]);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::to_view;
+    use project::RenderState;
+
+    use super::{running, samples_text, to_view};
+
+    #[test]
+    fn fewer_samples_than_asked_are_said_so() {
+        assert_eq!(samples_text(612, 1024), "612 of 1024 samples");
+        assert_eq!(samples_text(1024, 1024), "1024 samples");
+    }
+
+    #[test]
+    fn a_render_under_way_is_running() {
+        assert!(running(&RenderState::Writing));
+        assert!(running(&RenderState::Loading(0.5)));
+        assert!(!running(&RenderState::Waiting));
+        assert!(!running(&RenderState::Failed(String::new())));
+    }
 
     #[test]
     fn a_row_comes_into_view() {

@@ -16,6 +16,7 @@ use crate::box_view;
 use crate::choose::{self, Choose, Which};
 use crate::chunk_grid;
 use crate::column::{self, Cut, Places};
+use crate::copy_picture;
 use crate::find::Finder;
 use crate::help::Help;
 use crate::iso_screen::{IsoKept, IsoScreen};
@@ -33,7 +34,7 @@ use crate::preview_screen::PreviewScreen;
 use crate::render_box::{BlockRect, Boxes, RenderBox};
 use crate::renders::Renders;
 use crate::save::Saved;
-use crate::save_picture::{SavedPicture, Saves};
+use crate::save_picture::{Pixels, SavedPicture, Saves};
 use crate::saving::Saving;
 use crate::scene_ask::NewBox;
 use crate::scene_doc::SceneDoc;
@@ -115,6 +116,13 @@ pub struct MapScreen {
     saved: Option<Saved>,
     /// The last picture saved.
     saved_picture: Option<SavedPicture>,
+    /// The picture was asked for the clipboard in this frame, and whether a script runs.
+    copy_wanted: bool,
+    scripted: bool,
+    /// The pixels on their way to the clipboard.
+    copying: Option<Receiver<Result<Pixels, String>>>,
+    /// What the top bar says of a copy, and until when.
+    copied: Option<(f64, String)>,
     /// The pictures on their way to files.
     saves: Saves,
     /// The scenes written since the window chose their place, each with its scene's number.
@@ -244,6 +252,10 @@ impl MapScreen {
             name,
             saved: None,
             saved_picture: None,
+            copy_wanted: false,
+            scripted: false,
+            copying: None,
+            copied: None,
             saves: Saves::default(),
             scenes_written: channel(),
             pending_picture: None,
@@ -364,6 +376,11 @@ impl MapScreen {
     /// The path of a scene or picture saved since the last call.
     pub fn take_saved(&mut self) -> Option<PathBuf> {
         self.printed.take()
+    }
+
+    /// Whether the large view of a render was drawn since the last call.
+    pub fn take_large_shown(&mut self) -> bool {
+        self.preview.take_large_shown()
     }
 
     /// The pictures the preview finished since the last call, while it is on screen.
@@ -491,6 +508,16 @@ impl MapScreen {
         }
 
         self.act(&ctx);
+        self.scripted = renders.scripted();
+        if copy_picture::wanted(&ctx) {
+            if renders.large_open() {
+                if renders.copy_large(&ctx) {
+                    self.say_copied(&ctx, copy_picture::COPIED);
+                }
+            } else {
+                self.copy_wanted = true;
+            }
+        }
         if self.tab == Tab::Preview && self.finished_box().is_none() && self.pending.is_none() {
             self.go_to(Tab::Map);
         }
@@ -531,9 +558,13 @@ impl MapScreen {
                 saving,
                 renders,
                 world: &self.world.open,
+                scene: self.doc.serial(),
             };
             self.preview.stop_keys(keys_taken);
             let changing = self.preview.ui(ui, &areas, bar, of, settings, aside, drawn);
+            if self.preview.take_copied() {
+                self.say_copied(&ctx, copy_picture::COPIED);
+            }
             if let Some(camera) = self.preview.take_rendered() {
                 self.doc.render_started(camera);
             }

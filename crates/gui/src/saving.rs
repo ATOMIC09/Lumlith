@@ -5,7 +5,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use project::{Settings, WorldsTab};
+use project::{RenderFile, Settings, WorldsTab};
 
 use crate::ask_path::{AskPath, Reply, SaveAs};
 use crate::choose::Which;
@@ -45,6 +45,8 @@ pub struct Switches {
     pub path_tracing: bool,
     /// "Remove noise" of 3D.
     pub remove_noise: bool,
+    /// The kind of file 3D renders are written as.
+    pub file: RenderFile,
 }
 
 /// Saves what it holds at the path chosen.
@@ -178,6 +180,7 @@ impl Saving {
             iso_shading: kept.isometric.shading,
             path_tracing: kept.path_tracing,
             remove_noise: kept.render.remove_noise,
+            file: kept.render.file,
         }
     }
 
@@ -193,6 +196,7 @@ impl Saving {
         kept.isometric.shading = now.iso_shading;
         kept.path_tracing = now.path_tracing;
         kept.render.remove_noise = now.remove_noise;
+        kept.render.file = now.file;
         self.store();
     }
 

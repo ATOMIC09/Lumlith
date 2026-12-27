@@ -100,6 +100,10 @@ pub struct PreviewScreen {
     time: Option<f64>,
     /// The resolution and samples fields.
     fields: OutputFields,
+    /// The large view of a render was drawn in the last frame.
+    large_shown: bool,
+    /// A copy that waited in the large view went to the clipboard.
+    copied: bool,
     /// The camera of a render added since it was last asked for.
     rendered: Option<SceneCamera>,
     /// Samples of a pixel per second the resting preview reached.
@@ -145,6 +149,8 @@ impl PreviewScreen {
             camera: None,
             time: None,
             fields: OutputFields::default(),
+            large_shown: false,
+            copied: false,
             rendered: None,
             rate: None,
             around: None,
@@ -152,6 +158,16 @@ impl PreviewScreen {
             asked: None,
             clicked: None,
         }
+    }
+
+    /// Whether the large view of a render was drawn since the last call.
+    pub fn take_large_shown(&mut self) -> bool {
+        std::mem::take(&mut self.large_shown)
+    }
+
+    /// Whether the large view copied its picture since the last call.
+    pub fn take_copied(&mut self) -> bool {
+        std::mem::take(&mut self.copied)
     }
 
     /// The camera of a render added since the last call.
@@ -462,23 +478,11 @@ impl PreviewScreen {
         );
         let path = column.path;
 
-        // Whole physical pixels, one for each pixel of the image.
-        let corner = [(area.left() * ppp).ceil(), (area.top() * ppp).ceil()];
-        let room = [
-            (area.right() * ppp - corner[0]).floor().max(0.0) as u32,
-            (area.bottom() * ppp - corner[1]).floor().max(0.0) as u32,
-        ];
-        let size = fit(room, [scene.image.width, scene.image.height]);
+        let (picture, size) = placed(area, ppp, [scene.image.width, scene.image.height]);
         if size.contains(&0) {
-            preview_column::lower(ui, areas.side, column.list_top, aside, drawn);
+            preview_column::lower(ui, areas.side, column.list_top, &mut { aside }, drawn);
             return false;
         }
-        let place = |size: [u32; 2]| {
-            let at = [0, 1].map(|i| corner[i] + (room[i].saturating_sub(size[i]) / 2) as f32);
-            let min = pos2(at[0] / ppp, at[1] / ppp);
-            Rect::from_min_size(min, vec2(size[0] as f32, size[1] as f32) / ppp)
-        };
-        let picture = place(size);
         self.rect = [
             (picture.left() * ppp).round() as u32,
             (picture.top() * ppp).round() as u32,
@@ -486,22 +490,31 @@ impl PreviewScreen {
             size[1],
         ];
 
-        let moving = self.input(ui, area, &mut scene.camera, settings, now);
+        // Under a render shown large the camera stays where it is.
+        let large = aside.renders.large_open();
+        let moving = if large {
+            self.held.clear();
+            false
+        } else {
+            self.input(ui, area, &mut scene.camera, settings, now)
+        };
         // The status bar first: its button moves the camera.
         let samples = self
             .goal
             .unwrap_or_else(|| scene.render.samples.min(MOST_SAMPLES));
         let paused = aside.renders.unfinished();
         let moved = settings.camera.is_some();
-        if status(
-            ui,
-            areas.status,
-            scene.camera.eye,
-            path.then_some([self.samples, samples]),
-            paused,
-            moved,
-            drawn,
-        ) {
+        if !large
+            && status(
+                ui,
+                areas.status,
+                scene.camera.eye,
+                path.then_some([self.samples, samples]),
+                paused,
+                moved,
+                drawn,
+            )
+        {
             settings.camera = None;
             self.around = None;
             scene = settings.scene(&self.world.named, of.0, of.1);
@@ -528,7 +541,8 @@ impl PreviewScreen {
         }
         let remove_noise = switch::remove_noise(&ctx);
         if column.add
-            && let Some((id, queue)) = preview_column::add(&scene, remove_noise, &aside)
+            && let Some((id, queue)) =
+                preview_column::add(&scene, (remove_noise, switch::render_file(&ctx)), &aside)
         {
             self.rendered = Some(scene.camera);
             // The row's picture follows once the worker has read the present one.
@@ -559,7 +573,22 @@ impl PreviewScreen {
             self.sent = Some(want);
         }
 
-        preview_column::lower(ui, areas.side, column.list_top, aside, drawn);
+        let over = (aside.scene, of.0, of.1);
+        let mut aside = aside;
+        preview_column::lower(ui, areas.side, column.list_top, &mut aside, drawn);
+
+        // The render's own shape, which the fields may no longer have.
+        if aside.renders.large_open()
+            && let Some(shape) = aside.renders.large_size()
+            && let Some(copied) =
+                aside
+                    .renders
+                    .large_ui(ui, placed(area, ppp, shape), area, over, drawn)
+        {
+            self.large_shown = true;
+            self.copied |= copied;
+            return moving || self.shown.is_none() || aside.renders.large_busy();
+        }
 
         if let Some(error) = &self.error {
             message(ui, area, error, theme::TEXT);
@@ -567,6 +596,8 @@ impl PreviewScreen {
             return false;
         }
         if let Some(shown) = &self.shown {
+            let (corner, room) = pixel_room(area, ppp);
+            let place = |size: [u32; 2]| centred(corner, room, size, ppp);
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             let rect = place(shown.size);
             ui.painter()
@@ -754,6 +785,31 @@ impl PreviewScreen {
             self.samples, camera.yaw, camera.pitch
         ))
     }
+}
+
+/// The first whole physical pixel of `area`, and how many it has.
+fn pixel_room(area: Rect, ppp: f32) -> ([f32; 2], [u32; 2]) {
+    let corner = [(area.left() * ppp).ceil(), (area.top() * ppp).ceil()];
+    let room = [
+        (area.right() * ppp - corner[0]).floor().max(0.0) as u32,
+        (area.bottom() * ppp - corner[1]).floor().max(0.0) as u32,
+    ];
+    (corner, room)
+}
+
+/// The rectangle of `size` pixels in the middle of the room.
+fn centred(corner: [f32; 2], room: [u32; 2], size: [u32; 2], ppp: f32) -> Rect {
+    let at = [0, 1].map(|i| corner[i] + (room[i].saturating_sub(size[i]) / 2) as f32);
+    let min = pos2(at[0] / ppp, at[1] / ppp);
+    Rect::from_min_size(min, vec2(size[0] as f32, size[1] as f32) / ppp)
+}
+
+/// Where a picture with the shape of `shape` goes in `area`, one pixel of the screen for each
+/// of the image, and its size in pixels.
+fn placed(area: Rect, ppp: f32, shape: [u32; 2]) -> (Rect, [u32; 2]) {
+    let (corner, room) = pixel_room(area, ppp);
+    let size = fit(room, shape);
+    (centred(corner, room, size, ppp), size)
 }
 
 /// The largest size with the shape of `shape` that goes into `room`.

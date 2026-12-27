@@ -1,13 +1,15 @@
 //! The picture of what is shown: asked for, waited for and put in a file.
 
 use std::path::Path;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use eframe::egui;
+use eframe::egui::{self, ColorImage};
 use map::TileKey;
 
 use super::MapScreen;
 use crate::chunk_grid;
+use crate::copy_picture;
 use crate::map_worker::MapPicture;
 use crate::opened::Tab;
 use crate::save_picture::{self, Of, Take};
@@ -72,6 +74,32 @@ impl MapScreen {
         let name = save_picture::picture_name(&self.name, &of, folder);
         let (take, write) = self.saves.take(of.clone(), ctx.clone());
         saving.want_save(Kind::Screenshot, name, write);
+        self.ask_pixels(of, take);
+        ctx.request_repaint();
+    }
+
+    /// Takes a screenshot's pixels for the clipboard.
+    pub(super) fn copy_picture(&mut self, ctx: &egui::Context) {
+        if self.pending_picture.is_some() || self.copying.is_some() {
+            return;
+        }
+        let Some(of) = self.pictured(ctx) else {
+            return;
+        };
+        let (send, receive) = channel();
+        let woken = ctx.clone();
+        let take: Take = Box::new(move |pixels| {
+            // The screen may be gone.
+            let _ = send.send(pixels);
+            woken.request_repaint();
+        });
+        self.copying = Some(receive);
+        self.ask_pixels(of, take);
+        ctx.request_repaint();
+    }
+
+    /// Has the pixels of `of` handed to `take`, once its tiles are there.
+    fn ask_pixels(&mut self, of: Of, take: Take) {
         let tiles = match of {
             Of::Map { .. } => self.view.as_ref().map(|view| view.wanted(None)),
             Of::Iso { .. } => Some(self.iso.wanted()),
@@ -88,6 +116,29 @@ impl MapScreen {
             }
             None => self.preview.save_picture(take),
         }
+    }
+
+    /// Puts a picture that has arrived on the clipboard.
+    pub(super) fn copy_step(&mut self, ctx: &egui::Context) {
+        let Some(Ok(pixels)) = self.copying.as_ref().map(Receiver::try_recv) else {
+            return;
+        };
+        self.copying = None;
+        match pixels {
+            Ok(pixels) => {
+                let size = pixels.size.map(|side| side as usize);
+                let image = ColorImage::from_rgb(size, &pixels.rgb);
+                copy_picture::copy(ctx, image, self.scripted);
+                self.say_copied(ctx, copy_picture::COPIED);
+            }
+            Err(e) => self.say_copied(ctx, &e),
+        }
+    }
+
+    /// Has the top bar say `words` about a copy for a moment.
+    pub(super) fn say_copied(&mut self, ctx: &egui::Context, words: &str) {
+        let until = ctx.input(|i| i.time) + copy_picture::SAYS_COPIED;
+        self.copied = Some((until, words.to_string()));
         ctx.request_repaint();
     }
 
@@ -159,6 +210,6 @@ impl MapScreen {
 
     /// Whether a picture is still on its way.
     pub(super) fn picture_coming(&self) -> bool {
-        self.pending_picture.is_some() || self.saves.writing()
+        self.pending_picture.is_some() || self.copying.is_some() || self.saves.writing()
     }
 }

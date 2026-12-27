@@ -5,12 +5,14 @@ use std::sync::{Arc, PoisonError};
 
 use std::time::{Duration, Instant};
 
-use eframe::egui;
+use eframe::egui::{self, ColorImage, Rect};
 use project::{
     Handover, OpenWorld, RenderFile, RenderId, RenderOrder, RenderQueue, RenderRow, RenderState,
-    SceneFile, file_stem, render_stem,
+    SceneFile, Watching, file_stem, render_stem,
 };
 
+use crate::copy_picture;
+use crate::large_view::{Asked, LargeView, Over};
 use crate::map_worker::SharedPacks;
 use crate::open_file::{Shown, open_file, show, what_to_show};
 use crate::queue_host::{CurrentPacks, Host};
@@ -24,6 +26,24 @@ pub struct Renders {
     view: QueueView,
     /// A script runs: no other program is started.
     scripted: bool,
+    /// The running render shown in place of the 3D picture.
+    large: Option<LargeView>,
+    /// The size in pixels the large view was drawn at in this frame.
+    large_drawn: Option<[u32; 2]>,
+    /// The running row was drawn in this frame.
+    row_seen: bool,
+    /// What the queue was last asked to show.
+    watched: Watching,
+}
+
+/// What the queue is to show: a large picture while the large view shows a render under way,
+/// else the small one while its row is on screen.
+fn watching(large: Option<[u32; 2]>, row_seen: bool) -> Watching {
+    match large {
+        Some(size) => Watching::Large(size),
+        None if row_seen => Watching::Small,
+        None => Watching::None,
+    }
 }
 
 impl Renders {
@@ -41,6 +61,106 @@ impl Renders {
             queue: Arc::new(RenderQueue::resume(host, gpu, rows)),
             view,
             scripted,
+            large: None,
+            large_drawn: None,
+            row_seen: false,
+            watched: Watching::None,
+        }
+    }
+
+    /// Whether a script runs.
+    pub fn scripted(&self) -> bool {
+        self.scripted
+    }
+
+    /// Whether the large view is open.
+    pub fn large_open(&self) -> bool {
+        self.large.is_some()
+    }
+
+    /// Goes back to the 3D picture; false if it was not open.
+    pub fn close_large(&mut self) -> bool {
+        self.large.take().is_some()
+    }
+
+    /// Whether the large view waits for the finished file.
+    pub fn large_busy(&self) -> bool {
+        self.large.as_ref().is_some_and(LargeView::busy)
+    }
+
+    /// Width and height of the render shown large.
+    pub fn large_size(&self) -> Option<[u32; 2]> {
+        let id = self.large.as_ref()?.id;
+        let rows = self.queue.rows();
+        Some(rows.iter().find(|r| r.id == id).map_or([16, 9], |r| r.size))
+    }
+
+    /// Copies the large view's picture; true if it went to the clipboard now.
+    pub fn copy_large(&mut self, ctx: &egui::Context) -> bool {
+        let image = self.large.as_mut().and_then(LargeView::copy);
+        self.copy(ctx, image)
+    }
+
+    fn copy(&self, ctx: &egui::Context, image: Option<ColorImage>) -> bool {
+        let Some(image) = image else {
+            return false;
+        };
+        copy_picture::copy(ctx, image, self.scripted);
+        true
+    }
+
+    /// Draws the large view in `picture`, within `area`, over the scene and box `over`;
+    /// returns whether a copy that was waiting went to the clipboard, or `None` once it has
+    /// closed. `size` is the picture's in pixels.
+    pub fn large_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        (picture, size): (Rect, [u32; 2]),
+        area: Rect,
+        over: Over,
+        drawn: &mut Vec<String>,
+    ) -> Option<bool> {
+        let rows = self.queue.rows();
+        let large = self.large.as_mut()?;
+        let row = rows.iter().find(|r| r.id == large.id);
+        let row = row.filter(|r| !matches!(r.state, RenderState::Failed(_)));
+        let (true, Some(row)) = (large.still_over(over), row) else {
+            self.large = None;
+            return None;
+        };
+        large.take(self.queue.large_picture(), row);
+        if let RenderState::Done { file, .. } = &row.state {
+            large.read_file(ui.ctx(), file, size);
+        } else {
+            self.large_drawn = Some(size);
+        }
+        large.paint(ui, picture);
+        let asked = LargeView::plate(ui, picture, area, row, drawn);
+        let waited = large.waiting_copy();
+        let copied = self.copy(ui.ctx(), waited);
+        match asked {
+            Some(Asked::Finish) => self.queue.finish(row.id),
+            Some(Asked::Open) => self.open(row.id, &rows),
+            Some(Asked::Back) => self.large = None,
+            None => return Some(copied),
+        }
+        ui.ctx().request_repaint();
+        Some(copied)
+    }
+
+    /// Ends a frame: the large view is closed if it was not drawn, and the queue is told what
+    /// is on screen.
+    pub fn end_frame(&mut self, large_shown: bool) {
+        if !large_shown {
+            self.large = None;
+        }
+        let want = watching(
+            self.large_drawn.take().filter(|_| self.large.is_some()),
+            std::mem::take(&mut self.row_seen),
+        );
+        if want != self.watched {
+            self.queue.watch(want);
+            self.watched = want;
         }
     }
 
@@ -79,7 +199,7 @@ impl Renders {
     /// Returns the queue, to give the row its picture later.
     pub fn add(
         &self,
-        (scene, remove_noise): (SceneFile, bool),
+        (scene, remove_noise, file): (SceneFile, bool, RenderFile),
         world_name: &str,
         scene_name: Option<&str>,
         folder: &Path,
@@ -93,7 +213,7 @@ impl Renders {
             folder: folder.to_path_buf(),
             stem,
             remove_noise,
-            file: RenderFile::Png,
+            file,
             picture: None,
             world: Some(world),
         });
@@ -110,7 +230,10 @@ impl Renders {
         {
             ui.ctx().request_repaint_after_secs(0.1);
         }
-        let Some(action) = self.view.ui(ui, list, &rows, drawn) else {
+        let large = self.large.as_ref().map(|large| large.id);
+        let action = self.view.ui(ui, list, &rows, large, drawn);
+        self.row_seen = self.view.running_seen();
+        let Some(action) = action else {
             return;
         };
         match action {
@@ -122,6 +245,8 @@ impl Renders {
             }
             Action::Open(id) => self.open(id, &rows),
             Action::Reveal(id) => self.reveal(id, &rows),
+            Action::Show(id) => self.large = Some(LargeView::new(id)),
+            Action::Finish(id) => self.queue.finish(id),
         }
         ui.ctx().request_repaint();
     }
@@ -202,4 +327,23 @@ fn line(row: &RenderRow) -> String {
     };
     let path = path.map_or("-".to_string(), |p| p.display().to_string());
     format!("\nrender {id} {state} {done}/{} {path}", row.samples)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_watched_follows_what_is_on_screen() {
+        assert_eq!(watching(None, false), Watching::None);
+        assert_eq!(watching(None, true), Watching::Small);
+        assert_eq!(
+            watching(Some([640, 360]), false),
+            Watching::Large([640, 360])
+        );
+        assert_eq!(
+            watching(Some([640, 360]), true),
+            Watching::Large([640, 360])
+        );
+    }
 }

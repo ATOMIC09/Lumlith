@@ -207,6 +207,8 @@ pub enum Step {
     NotesFail,
     /// Leaves "What's new" loading.
     NotesLoading,
+    /// Presses the keys that copy, as the system tells the window of them.
+    Copy,
     /// Gives the window the focus back.
     Focus,
     /// Asks the window to close, as its close button does.
@@ -300,6 +302,7 @@ fn step(word: &str, rest: &str) -> Option<Step> {
         "drag" => drag(rest),
         "press" => press(rest),
         "release" if rest.is_empty() => Some(Step::Release),
+        "copy" if rest.is_empty() => Some(Step::Copy),
         "notch" => rest
             .parse()
             .ok()
@@ -558,6 +561,7 @@ fn inputs(step: &Step) -> VecDeque<Input> {
             .map(|_| events(vec![wheel(MouseWheelUnit::Line, n.signum() as f32)]))
             .collect(),
         Step::Type(text) => [events(vec![Event::Text(text.clone())])].into(),
+        Step::Copy => [events(vec![Event::Copy])].into(),
         Step::Key(k, shift) => [
             events(vec![key(*k, true, *shift)]),
             events(vec![key(*k, false, *shift)]),

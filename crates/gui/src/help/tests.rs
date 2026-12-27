@@ -65,6 +65,13 @@ fn feed(help: &mut Help, events: Vec<Event>, typing: bool) -> usize {
     raw.events.len()
 }
 
+/// The row of the key that copies.
+const COPY: &str = if cfg!(target_os = "macos") {
+    "Copy the picture Cmd C"
+} else {
+    "Copy the picture Ctrl C"
+};
+
 #[test]
 fn each_tab_lists_its_own_keys() {
     let ctx = context();
@@ -81,6 +88,7 @@ fn each_tab_lists_its_own_keys() {
             "Flying speed Wheel",
             "Turn around a block Right click",
             "Screenshot P",
+            COPY,
             "Report a problem",
         ]
     );
@@ -94,6 +102,7 @@ fn each_tab_lists_its_own_keys() {
             "Menu for a block Right click",
             "Back to the start Home",
             "Screenshot P",
+            COPY,
             "Report a problem",
         ]
     );
@@ -108,6 +117,7 @@ fn each_tab_lists_its_own_keys() {
             "Menu for a block Right click",
             "Back to the start Home",
             "Screenshot P",
+            COPY,
             "Report a problem",
         ]
     );
@@ -228,6 +238,6 @@ fn a_build_without_a_source_has_no_report_row() {
     help.source = None;
     help.toggle();
     let drawn = draw(&ctx, &mut help, Tab::Map);
-    assert_eq!(drawn.last().unwrap(), "Screenshot P");
+    assert_eq!(drawn.last().unwrap(), COPY);
     assert_eq!(help.row, Rect::NOTHING);
 }

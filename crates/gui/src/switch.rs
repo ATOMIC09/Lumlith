@@ -3,6 +3,7 @@
 //! scene file, the End's purple glow and the chunk grid.
 
 use eframe::egui::{self, Align, CursorIcon, Rect, Sense, pos2, vec2};
+use project::RenderFile;
 use world::Dimension;
 
 use crate::focus::{self, Region};
@@ -177,6 +178,21 @@ pub fn sky_row(
     self::ui(ui, row, GLOW, &mut on, Region::Side, drawn);
     *off = !on;
     true
+}
+
+/// Where it is kept, for this run of the program, which kind of file renders are written as.
+fn file_id() -> egui::Id {
+    egui::Id::unique("render file")
+}
+
+/// The kind of file a new render writes; PNG until another is chosen.
+pub fn render_file(ctx: &egui::Context) -> RenderFile {
+    ctx.data(|d| d.get_temp(file_id())).unwrap_or_default()
+}
+
+/// Chooses the kind of file, in every world.
+pub fn set_render_file(ctx: &egui::Context, file: RenderFile) {
+    ctx.data_mut(|d| d.insert_temp(file_id(), file));
 }
 
 /// Where it is kept, for this run of the program, whether the chunk grid is on.

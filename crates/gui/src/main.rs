@@ -17,8 +17,10 @@ mod choose;
 mod chunk_grid;
 mod close_ask;
 mod column;
+mod copy_picture;
 mod dates;
 mod file_list;
+mod file_row;
 mod find;
 mod fly;
 mod focus;
@@ -29,6 +31,7 @@ mod icon;
 mod iso_pick;
 mod iso_screen;
 mod iso_worker;
+mod large_view;
 mod layout;
 mod leave;
 mod light;
@@ -64,6 +67,7 @@ mod renders;
 // The build script's writer of the icon and version details, here for its tests.
 #[cfg(test)]
 mod res;
+mod row_button;
 // The build script's check of the source's address, likewise.
 mod save;
 mod save_picture;

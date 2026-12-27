@@ -57,6 +57,13 @@ pub const REPORT_WORDS: &str = "Report a problem";
 /// An action and its keys.
 type Row = (&'static str, &'static [&'static str]);
 
+/// The keys that copy the picture.
+const COPY: &[&str] = if cfg!(target_os = "macos") {
+    &["Cmd", "C"]
+} else {
+    &["Ctrl", "C"]
+};
+
 /// The panel's heading and rows on a tab.
 fn rows(tab: Tab) -> (&'static str, &'static [Row]) {
     const MOVE: &[&str] = &["Drag", OR, "W", "A", "S", "D"];
@@ -71,6 +78,7 @@ fn rows(tab: Tab) -> (&'static str, &'static [Row]) {
                 ("Flying speed", &["Wheel"]),
                 ("Turn around a block", &["Right click"]),
                 ("Screenshot", &["P"]),
+                ("Copy the picture", COPY),
             ],
         ),
         Tab::Map => (
@@ -82,6 +90,7 @@ fn rows(tab: Tab) -> (&'static str, &'static [Row]) {
                 ("Menu for a block", &["Right click"]),
                 ("Back to the start", &["Home"]),
                 ("Screenshot", &["P"]),
+                ("Copy the picture", COPY),
             ],
         ),
         Tab::Iso => (
@@ -94,6 +103,7 @@ fn rows(tab: Tab) -> (&'static str, &'static [Row]) {
                 ("Menu for a block", &["Right click"]),
                 ("Back to the start", &["Home"]),
                 ("Screenshot", &["P"]),
+                ("Copy the picture", COPY),
             ],
         ),
     }
@@ -247,7 +257,7 @@ impl Help {
                 }
                 true
             }
-            Event::MouseWheel { .. } | Event::Zoom(_) => self.open,
+            Event::MouseWheel { .. } | Event::Zoom(_) | Event::Copy => self.open,
             // Releases pass, so that no key stays held.
             Event::Key {
                 key,

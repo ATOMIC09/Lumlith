@@ -191,6 +191,15 @@ impl MapScreen {
                 (saving.map.note()).map(|file| save::note(file.as_deref().map_err(String::as_str)))
             }
         };
+        // For its two seconds the copy is what was said last.
+        let now = ctx.input(|i| i.time);
+        let copied = self.copied.as_ref().filter(|c| now < c.0);
+        if let Some((until, _)) = copied {
+            ctx.request_repaint_after_secs((until - now) as f32 + 0.01);
+        }
+        let note = copied
+            .map(|c| (c.1.to_string(), crate::theme::QUIET))
+            .or(note);
         let note = note.as_ref().map(|(text, colour)| (text.as_str(), *colour));
         // Placed anew: the scene may have come or changed since the tabs were drawn.
         let share = saving.map.share();
@@ -294,6 +303,11 @@ impl MapScreen {
             self.finish_fields();
             self.save_picture(&ctx, saving);
         }
+        if std::mem::take(&mut self.copy_wanted) {
+            self.finish_fields();
+            self.copy_picture(&ctx);
+        }
+        self.copy_step(&ctx);
         if let Some((level, area)) = self.map_wanted.take() {
             self.save_map(&ctx, level, area, saving);
         }
