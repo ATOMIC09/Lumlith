@@ -203,6 +203,11 @@ impl Preview {
             .map_err(Error::Other)
     }
 
+    /// The rays per pixel of this view's quick picture at rest.
+    pub fn quick_rays(&self) -> u32 {
+        gpu::quick_rays(&self.view.camera)
+    }
+
     /// Takes one short step from the quick picture towards the mean of [`gpu::quick_rays`] rays
     /// per pixel; the image changes only where the answer says it is shown.
     pub fn refine(&mut self) -> Result<gpu::Refined, Error> {

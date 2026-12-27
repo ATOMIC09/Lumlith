@@ -10,6 +10,7 @@ use trace::{Camera, PathSettings, Tracer, Watch};
 use world::Dimension;
 
 use crate::edition::world_details;
+use crate::sharp;
 
 use crate::nether_fog::{self, FogGrid};
 use crate::smoke;
@@ -150,12 +151,13 @@ impl LoadedScene {
     }
 
     /// The camera of `scene` as it renders this box: with blur, the sharp plane goes through
-    /// `sharp_at`, or through what the middle of the picture shows.
+    /// `sharp_at`, else through what the middle of the picture shows, with sky there through the
+    /// first thing below.
     pub fn camera(&self, scene: &SceneFile) -> Camera {
         let mut camera = scene.camera();
         if camera.blur > 0.0 && camera.ortho.is_none() && !camera.panorama {
             let given = scene.camera.sharp_at.and_then(|p| camera.depth_of(p));
-            camera.sharp = given.unwrap_or_else(|| camera.middle_depth(&self.tracer()));
+            camera.sharp = given.unwrap_or_else(|| sharp::depth(&camera, &self.tracer()));
         }
         camera
     }
