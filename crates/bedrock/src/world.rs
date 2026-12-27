@@ -16,6 +16,7 @@ use crate::key::{
 use crate::level::LevelDat;
 use crate::maps;
 use crate::nbt::Tag;
+use crate::player::{LOCAL_PLAYER, player_of};
 use crate::snapshot::Hold;
 use crate::subchunk::decode_subchunk;
 
@@ -87,6 +88,7 @@ pub struct BedrockWorld {
     /// `db/CURRENT` and the names and lengths of the other files of `db/`, read once at open.
     stamp: Option<Vec<u8>>,
     spawn: Option<[i32; 2]>,
+    player: Option<(Dimension, [i32; 3])>,
 }
 
 /// x and z of the spawn point in the root of `level.dat`, if both are int tags.
@@ -168,10 +170,15 @@ impl BedrockWorld {
         let mut entity_lists = HashMap::new();
         let mut actors = HashMap::new();
         let mut maps = HashMap::new();
+        let mut player = None;
         for (key, entry) in index.iter() {
             // Before the chunk keys: a map's key can have the length and last byte of one.
             if let Some(id) = map_id(key) {
                 maps.insert(id, *entry);
+                continue;
+            }
+            if key == LOCAL_PLAYER {
+                player = db.value(key, entry).ok().and_then(|v| player_of(&v));
                 continue;
             }
             let Some(k) = parse_chunk_key(key) else {
@@ -212,6 +219,7 @@ impl BedrockWorld {
         Ok(BedrockWorld {
             maps: maps::Records::open(Arc::clone(&db), maps),
             spawn: spawn_of(&level.root),
+            player,
             version_name: level.last_opened_version(),
             level_name: level.level_name,
             db,
@@ -236,6 +244,11 @@ impl BedrockWorld {
     /// x and z of the spawn point from `level.dat`, if both are there.
     pub fn spawn(&self) -> Option<[i32; 2]> {
         self.spawn
+    }
+
+    /// The dimension and block where the player of this world was last, if the world says.
+    pub fn player(&self) -> Option<(Dimension, [i32; 3])> {
+        self.player
     }
 
     /// Statistics from reading the database.

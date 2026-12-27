@@ -7,7 +7,7 @@ mod spots;
 mod tests;
 
 pub use read::{BiomeHeld, BlockHeld, Holdings, SignHeld};
-pub use search::{Group, HIT_LIMIT, Hits, TypedPlace, parse_place};
+pub use search::{Group, HIT_LIMIT, Hits, TypedPlace, name_rank, parse_place};
 pub use spots::{MOST_SPOTS, Sought, Spots};
 
 use std::sync::atomic::{AtomicU64, Ordering};

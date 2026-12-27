@@ -35,6 +35,7 @@ mod nudge;
 mod older_tests;
 mod packed;
 mod pictures;
+mod player;
 mod quad;
 mod reach;
 pub mod region;

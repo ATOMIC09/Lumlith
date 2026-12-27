@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use bedrock::BedrockWorld;
 use bedrock::snapshot::{Marks as BedrockMarks, marks};
 use java::JavaWorld;
-use world::{SyntheticWorld, WorldSource};
+use world::{Dimension, SyntheticWorld, WorldSource};
 
 use crate::Edition;
 use crate::world_file::Held;
@@ -68,6 +68,16 @@ impl OpenWorld {
             Kind::Synthetic(_) => None,
             Kind::Bedrock(w, _) => w.spawn(),
             Kind::Java(w) => w.spawn(),
+        }
+    }
+
+    /// The dimension and block where the player whose world it is was last; `None` for the
+    /// synthetic world or when the world does not say.
+    pub fn player(&self) -> Option<(Dimension, [i32; 3])> {
+        match &self.kind {
+            Kind::Synthetic(_) => None,
+            Kind::Bedrock(w, _) => w.player(),
+            Kind::Java(w) => w.player(),
         }
     }
 

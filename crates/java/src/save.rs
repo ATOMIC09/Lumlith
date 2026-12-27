@@ -86,6 +86,8 @@ pub struct SignedChunk {
 pub struct JavaWorld {
     folders: [PathBuf; 3],
     level: Level,
+    /// Where the world's own player was last.
+    player: Option<crate::player::Position>,
     files: Files,
     /// The chunks the region tables listed at opening, sorted.
     chunks: [Vec<ChunkPos>; 3],
@@ -165,6 +167,7 @@ impl JavaWorld {
         );
         Ok(JavaWorld {
             folders,
+            player: crate::player::find(folder, &level.player),
             level,
             files: Files::new(FILES_OPEN),
             chunks,
@@ -244,6 +247,11 @@ impl JavaWorld {
     /// x and z of the spawn point, if it is in the overworld.
     pub fn spawn(&self) -> Option<[i32; 2]> {
         self.level.spawn
+    }
+
+    /// The dimension and block where the player of this world was last, if the world says.
+    pub fn player(&self) -> Option<(Dimension, [i32; 3])> {
+        self.player
     }
 
     fn file(&self, dim: Dimension, kind: &str, pos: ChunkPos) -> PathBuf {

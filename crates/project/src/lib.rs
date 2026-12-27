@@ -43,6 +43,7 @@ mod preview;
 mod queue;
 mod queue_files;
 mod render;
+mod saved_places;
 mod scene_file;
 mod scene_path;
 mod settings;
@@ -54,6 +55,7 @@ pub use column_tints::column_tints;
 pub use edition::{Cells, Edition, Packs, Tints, WorldBiomes};
 pub use facts::{Facts, Textures};
 pub use facts_count::Counts;
+pub use find::name_rank;
 pub use find::{
     BiomeHeld, BlockHeld, Group, HIT_LIMIT, Hits, Holdings, MOST_SPOTS, SignHeld, Sought, Spots,
     TypedPlace, parse_place,
@@ -87,6 +89,7 @@ pub use places::{Places, game_packs, has_worlds, java_folder};
 pub use preview::Preview;
 pub use queue::{Handover, QueueHost, RenderId, RenderOrder, RenderQueue, RenderRow, RenderState};
 pub use render::{Device, GpuStats, Mode, Outputs, Pace, PngDepth, RenderJob, RenderResult};
+pub use saved_places::{PLACES_FILE, PlaceStore, SavedPlace, places_file};
 pub use scene_file::{
     Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneImage, SceneMode, SceneRender, Sun,
     light_in, place_of,

@@ -34,8 +34,14 @@ fn rank(text: &str, typed: &str) -> u8 {
     }
 }
 
-/// The rank of a name whose words begin with every typed word.
-fn name_rank(name: &str, typed: &str) -> Option<u8> {
+/// The rank of a name whose words begin with every typed word, as blocks are found: 0 for the
+/// whole name, 1 for its beginning, 2 else; `None` for a name that does not fit or a blank text.
+pub fn name_rank(name: &str, typed: &str) -> Option<u8> {
+    let typed = fold(typed);
+    let typed = typed.as_str();
+    if typed.is_empty() {
+        return None;
+    }
     let name = fold(name);
     let begins = |word: &str| name.split(' ').any(|w| w.starts_with(word));
     typed.split(' ').all(begins).then(|| rank(&name, typed))

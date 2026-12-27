@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use bedrock::snapshot::{default_cache_root, delete_leftovers, leftovers_size};
 
+use crate::PLACES_FILE;
 use crate::world_file::{self, UNPACKED};
 use crate::{clear_map_caches, map_caches_size};
 
@@ -29,9 +30,9 @@ fn is_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
 }
 
-/// The size of the settings file in `folder`, if it is a plain file.
-fn settings_size(folder: &Path) -> Option<u64> {
-    let meta = fs::symlink_metadata(folder.join(SETTINGS)).ok()?;
+/// The size of the file `name` in `folder`, if it is a plain file.
+fn file_size(folder: &Path, name: &str) -> Option<u64> {
+    let meta = fs::symlink_metadata(folder.join(name)).ok()?;
     meta.is_file().then_some(meta.len())
 }
 
@@ -80,15 +81,17 @@ pub fn own_data_size(folder: &Path) -> Option<u64> {
     let unpacked = Some(unpacked).filter(|&n| n > 0);
     let update = update_files(&update_folder(folder));
     let update = update.into_iter().map(|(_, bytes)| bytes);
-    [caches, copies, unpacked, settings_size(folder)]
+    let settings = file_size(folder, SETTINGS);
+    let places = file_size(folder, PLACES_FILE);
+    [caches, copies, unpacked, settings, places]
         .into_iter()
         .flatten()
         .chain(update)
         .reduce(u64::saturating_add)
 }
 
-/// Deletes the map caches, the copies and unpacked worlds nobody holds, a downloaded update and the settings
-/// file in `folder`, then the folders that left empty.
+/// Deletes the map caches, the copies and unpacked worlds nobody holds, a downloaded update, the
+/// saved places and the settings file in `folder`, then the folders that left empty.
 ///
 /// No link or junction is followed, `folder` itself included; foreign files stay, and so does what
 /// cannot be deleted, without an error.
@@ -105,8 +108,10 @@ pub fn delete_own_data(folder: &Path) {
     let unpacked = folder.join(UNPACKED);
     world_file::delete_leftovers(&unpacked);
     delete_update(&update_folder(folder));
-    if settings_size(folder).is_some() {
-        let _ = fs::remove_file(folder.join(SETTINGS));
+    for name in [SETTINGS, PLACES_FILE] {
+        if file_size(folder, name).is_some() {
+            let _ = fs::remove_file(folder.join(name));
+        }
     }
     // `remove_dir` leaves a folder that holds something; a junction is not touched at all.
     for dir in [&maps, &snapshots, &unpacked, &folder.to_path_buf()] {
@@ -144,8 +149,8 @@ mod tests {
         fs::write(path, vec![b'x'; bytes]).unwrap();
     }
 
-    /// One cache file, one leftover copy and unpacked world, the settings and an update in
-    /// `folder`: 1 + 2 + 4 + 8 + 16 + 32 bytes.
+    /// One cache file, one leftover copy and unpacked world, the settings, the places and an
+    /// update in `folder`: 1 + 2 + 4 + 8 + 16 + 32 + 64 bytes.
     fn fill(folder: &Path) {
         file(folder.join("maps/town-01234567/overworld/r.0.0.map"), 1);
         file(folder.join("snapshots/town/level.dat"), 2);
@@ -153,6 +158,7 @@ mod tests {
         file(folder.join("unpacked/unpacked-1/db/CURRENT"), 32);
         file(folder.join("unpacked/unpacked-1.lock"), 0);
         file(folder.join(SETTINGS), 4);
+        file(folder.join(PLACES_FILE), 64);
         file(folder.join("update").join(UPDATE_INSTALLER), 8);
         file(folder.join("update").join(UPDATE_PROGRAM), 16);
     }
@@ -180,7 +186,7 @@ mod tests {
         let folder = tmp.0.join("data");
         assert_eq!(own_data_size(&folder), None);
         fill(&folder);
-        assert_eq!(own_data_size(&folder), Some(63));
+        assert_eq!(own_data_size(&folder), Some(127));
         delete_own_data(&folder);
         assert!(!folder.exists() && tmp.0.exists());
     }
@@ -225,7 +231,7 @@ mod tests {
             // Only what lies beside the link counts and goes.
             assert_eq!(own_data_size(&folder), None, "{part}");
             delete_own_data(&folder);
-            assert_eq!(own_data_size(&outside), Some(63), "{part}");
+            assert_eq!(own_data_size(&outside), Some(127), "{part}");
             assert!(at.exists(), "{part}: the junction stays");
         }
     }

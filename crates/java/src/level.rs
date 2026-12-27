@@ -7,6 +7,7 @@ use flate2::read::GzDecoder;
 use world::WorldError;
 
 use crate::nbt::{Tag, read_root};
+use crate::player::InLevel;
 
 /// The largest unpacked `level.dat` that is read.
 const MAX_LEVEL: u64 = 64 << 20;
@@ -19,6 +20,8 @@ pub(crate) struct Level {
     /// A snapshot of the game saved the world.
     pub snapshot: bool,
     pub spawn: Option<[i32; 2]>,
+    /// What it says of the world's own player.
+    pub player: InLevel,
     /// The mod loaders that have run the world.
     pub mods: Vec<&'static str>,
 }
@@ -102,6 +105,7 @@ impl Level {
                 .and_then(Tag::as_int)
                 == Some(1),
             spawn: spawn_of(data),
+            player: InLevel::of(data),
             mods: mods_of(data),
         })
     }
