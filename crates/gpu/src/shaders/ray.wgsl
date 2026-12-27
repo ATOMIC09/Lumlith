@@ -1,7 +1,7 @@
 // The way of a camera ray, front to back, that quick light and the game's own light share, with
 // what both need around it. Placed after `light.wgsl`; the file after this one says how a surface
 // is lit (`surface_light`, `hidden_light`), in what values the ray mixes (`in_mix`,
-// `deep_colour`) and what a finished ray gives (`finish_surface`, `finish_ray`).
+// `water_loss`, `deep_colour`) and what a finished ray gives (`finish_surface`, `finish_ray`).
 
 // The sum of the linear light of the sub-pictures of each pixel, three values per pixel.
 @group(0) @binding(7) var<storage, read_write> linear: array<f32>;
@@ -72,7 +72,7 @@ fn ray_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
             wet = min(reach, wet_to) - way;
         }
         if wet > 0.0 {
-            let t = exp(-wet * WATER_LOSS);
+            let t = exp(-wet * water_loss());
             var deep = deep_colour();
             var far = wet_fog;
             if hit.found {

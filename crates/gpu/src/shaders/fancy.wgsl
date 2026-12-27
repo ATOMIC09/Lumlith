@@ -8,12 +8,10 @@ struct FancyU {
     // The brightness of a side that looks up, north or south, west or east, and down.
     side: vec4<f32>,
     // The sky's colour at this time of day, then the game's brightness, 0 to 1.
-    day: vec4<f32>,
-    // The lamps' colour, then the openness of a cell that darkens corners.
-    lamp: vec4<f32>,
-    // The light of the sky levels and of the block levels 0 to 15.
-    sky_x: array<vec4<f32>, 4>,
-    block_x: array<vec4<f32>, 4>,
+    sky: vec4<f32>,
+    // The factor of the lamps, the openness of a cell that darkens corners, and the factors on
+    // water's loss per block and on its deep colour.
+    numbers: vec4<f32>,
     // Where the top grid and the pool of the levels begin in `levels`, the byte of open air
     // outside the box, and 1 to write the facts instead of the light.
     top_at: u32,
@@ -62,29 +60,32 @@ fn cell_levels(c: vec3<i32>) -> vec2<f32> {
     return vec2<f32>(f32(byte >> 4u), f32(byte & 15u));
 }
 
-// The light of a level between 0 and 15 in a table of 16.
-fn level_light(table: array<vec4<f32>, 4>, level: f32) -> f32 {
-    var t = table;
-    let low = u32(clamp(floor(level), 0.0, 15.0));
-    let high = min(low + 1u, 15u);
-    return mix(t[low >> 2u][low & 3u], t[high >> 2u][high & 3u], clamp(level - f32(low), 0.0, 1.0));
+// The share of a light level of the brightest, `fancy_curve`.
+fn curve(level: f32) -> f32 {
+    let f = level / 15.0;
+    return f / (4.0 - 3.0 * f);
 }
 
-// The game's brightness setting on a light of 0 to 1.
-fn shown(x: vec3<f32>) -> vec3<f32> {
-    let rest = vec3<f32>(1.0) - x;
-    return mix(x, vec3<f32>(1.0) - rest * rest * rest, fancy.day.w);
+// The game's brightness setting on a light, `fancy_shown`.
+fn shown(sum: vec3<f32>) -> vec3<f32> {
+    let x = clamp(sum * 0.96 + vec3<f32>(0.03), vec3<f32>(0.0), vec3<f32>(1.0));
+    let rest = (vec3<f32>(1.0) - x) * (vec3<f32>(1.0) - x);
+    let y = mix(x, vec3<f32>(1.0) - rest * rest, fancy.sky.w);
+    return clamp(y * 0.96 + vec3<f32>(0.03), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-// The light of a surface with the sky and block levels `l`; in the Nether and the End their even
-// light stands for the sky's.
-fn light_of_levels(l: vec2<f32>) -> vec3<f32> {
-    var sky = level_light(fancy.sky_x, l.x) * fancy.day.xyz;
+// The light of a surface with the sky and block levels `l`, the normal `n` and the brightness
+// `side`. In the Nether and the End an ambient light stands for the sky's, `fancy_even_ambient`.
+fn light_of_levels(l: vec2<f32>, n: vec3<f32>, side: f32) -> vec3<f32> {
+    var ambient = curve(l.x) * fancy.sky.xyz;
     if light.plain.w != 0.0 {
-        sky = encode(even_light(vec3<f32>(0.0, 1.0, 0.0)));
+        let wanted = encode(even_light(n)) / side;
+        let y = clamp((wanted - vec3<f32>(0.03)) / 0.96, vec3<f32>(0.0), vec3<f32>(1.0));
+        ambient = (vec3<f32>(1.0) - sqrt(sqrt(vec3<f32>(1.0) - y)) - vec3<f32>(0.03)) / 0.96;
     }
-    let lamps = level_light(fancy.block_x, l.y) * fancy.lamp.xyz;
-    return shown(min(sky + lamps, vec3<f32>(1.0)));
+    let h = fancy.numbers.x * curve(l.y) + 0.008 * min(l.y, 1.0);
+    let lamps = h * vec3<f32>(1.0, (h * 0.6 + 0.4) * 0.6 + 0.4, h * h * 0.6 + 0.4);
+    return shown(ambient + lamps);
 }
 
 // The levels and the openness at `point` on a face with normal `n`: each corner of the cell face
@@ -134,7 +135,7 @@ fn corner_light(point: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
             if k == 3u && walls == 2u {
                 flags = SOLID_CELL | DARK_CELL;
             }
-            open += select(1.0, fancy.lamp.w, (flags & DARK_CELL) != 0u);
+            open += select(1.0, fancy.numbers.y, (flags & DARK_CELL) != 0u);
             if (flags & SOLID_CELL) == 0u {
                 sum += cell_levels(c);
                 given += 1.0;
@@ -187,7 +188,7 @@ fn surface_light(hit: Hit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         g_side = 5.0;
         return texel;
     }
-    return texel * side * light_of_levels(at.xy) * at.z;
+    return texel * side * light_of_levels(at.xy, n, side) * at.z;
 }
 
 fn hidden_light() -> vec3<f32> {
@@ -198,9 +199,15 @@ fn in_mix(colour: vec3<f32>) -> vec3<f32> {
     return encode(colour);
 }
 
+fn water_loss() -> vec3<f32> {
+    return WATER_LOSS * fancy.numbers.z;
+}
+
 // The deep colour of water under the open sky's light.
 fn deep_colour() -> vec3<f32> {
-    return encode(WATER_DEEP) * light_of_levels(vec2<f32>(15.0, 0.0));
+    let up = vec3<f32>(0.0, 1.0, 0.0);
+    let lit = light_of_levels(vec2<f32>(15.0, 0.0), up, fancy.side.x);
+    return encode(WATER_DEEP) * lit * fancy.numbers.w;
 }
 
 // The ray mixes display values and gives linear light, as the sum of the sub-pictures holds.

@@ -7,7 +7,7 @@ use blocks::{Face, Family, Material, Model, ModelFace, Opacity, Part, Registry};
 use common::{atlas, camera};
 use gpu::{CameraParams, FancyLook, FancyNumbers, FancyPainter, GpuScene};
 use scene::{RenderBox, Scene};
-use trace::{Camera, Levels, PathSettings, Tracer, Unwatched};
+use trace::{Camera, Levels, PathSettings, Place, Tracer, Unwatched};
 use world::{BlockState, Dimension};
 
 const CUBE: u16 = 1;
@@ -160,5 +160,80 @@ fn the_sky_is_that_of_quick_light() {
             }
         }
         assert!(sky > 1000 && sky < fancy.met.len(), "{sky} sky pixels");
+    }
+}
+
+/// The display value of a linear one, and back.
+fn display(l: f32) -> f32 {
+    if l <= 0.003_130_8 {
+        l * 12.92
+    } else {
+        1.055 * l.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+#[test]
+fn the_shader_shows_the_law_of_trace() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let on_gpu = GpuScene::new(&device, &tracer.pack_without_lists().unwrap()).unwrap();
+    let mut view = camera([-6.0, 9.0, -6.0], 315.0, 35.0, None);
+    (view.width, view.height) = (SIZE, SIZE);
+    let params = CameraParams::new(&view, on_gpu.box_min());
+    for (place, time, brightness) in [
+        (Place::Overworld, 6000.0, 0.5),
+        (Place::Overworld, 12800.0, 0.0),
+        (Place::Overworld, 18000.0, 1.0),
+        (Place::NETHER, 6000.0, 0.5),
+        (Place::End { glow: true }, 6000.0, 1.0),
+    ] {
+        let open_sky = place == Place::Overworld;
+        let levels = Levels::of(&scene, &registry, open_sky, &Unwatched).unwrap();
+        let painter = FancyPainter::new(&on_gpu, &levels).unwrap();
+        let path = PathSettings {
+            sun: trace::sun_at_time(time),
+            place,
+            ..PathSettings::default()
+        };
+        let look = FancyLook {
+            brightness,
+            ..look()
+        };
+        // One ray through the middle of each pixel, as the facts have it.
+        let drawn = painter.sums(&params, &path, &look, 1, &Unwatched);
+        let drawn = drawn.unwrap().unwrap();
+        let facts = painter.facts(&params, &path, &look).unwrap();
+        let sky = trace::fancy_sky_colour(path.sun[1]);
+        let sides = trace::fancy_even_sides(place).unwrap_or(look.numbers.side);
+        let mut compared = 0;
+        for (p, f) in facts.as_chunks::<8>().0.iter().enumerate() {
+            // The sides of the facts: up, down, north or south, west or east.
+            let (n, side) = match f[3] as i32 {
+                0 => ([0.0, 1.0, 0.0], sides[0]),
+                1 => ([0.0, -1.0, 0.0], sides[3]),
+                2 => ([0.0, 0.0, 1.0], sides[1]),
+                3 => ([1.0, 0.0, 0.0], sides[2]),
+                _ => continue,
+            };
+            let ambient = trace::fancy_even_ambient(place, n, side)
+                .unwrap_or_else(|| sky.map(|c| c * trace::fancy_curve(f[4])));
+            let lamps = trace::fancy_lamps(f[5], look.numbers.lamp);
+            for c in 0..3 {
+                let want = f[c] * side * trace::fancy_shown(ambient[c] + lamps[c], brightness);
+                let got = display(drawn.sums[p * 3 + c]);
+                let want = want * f[6];
+                assert!(
+                    (got - want).abs() < 0.002,
+                    "{place:?} {time}: {got} instead of {want}"
+                );
+            }
+            compared += 1;
+        }
+        assert!(compared > 1000, "{compared} pixels");
     }
 }

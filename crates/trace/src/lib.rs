@@ -9,6 +9,7 @@ mod camera;
 mod colour;
 mod compiled;
 mod emitter;
+mod fancy;
 mod icon;
 mod levels;
 mod pack;
@@ -23,6 +24,9 @@ mod water;
 pub use camera::Camera;
 pub use colour::{SHOULDER_START, Tone, shoulder, to_linear, to_srgb};
 pub use emitter::{EMITTER_C, day_factor};
+pub use fancy::{
+    fancy_curve, fancy_even_ambient, fancy_even_sides, fancy_lamps, fancy_shown, fancy_sky_colour,
+};
 pub use icon::{Icon, IconLevel, IconTerm, SplitIcon, Vary, make_icon, make_split_icons};
 pub use levels::{DARK_CELL, Levels, SOLID_CELL};
 pub use pack::{

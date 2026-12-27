@@ -171,6 +171,10 @@ fn in_mix(colour: vec3<f32>) -> vec3<f32> {
     return colour;
 }
 
+fn water_loss() -> vec3<f32> {
+    return WATER_LOSS;
+}
+
 fn deep_colour() -> vec3<f32> {
     return WATER_DEEP * light.water.xyz;
 }

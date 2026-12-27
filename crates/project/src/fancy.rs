@@ -24,12 +24,10 @@ pub struct FancyExtra {
 #[serde(default, deny_unknown_fields)]
 struct Numbers {
     side: [f32; 4],
-    sky_x: [f32; 16],
-    block_x: [f32; 16],
-    day: [f32; 3],
-    night: [f32; 3],
-    lamp_colour: [f32; 3],
+    lamp: f32,
     dark_openness: f32,
+    water_loss: f32,
+    water_deep: f32,
 }
 
 impl Default for Numbers {
@@ -37,12 +35,10 @@ impl Default for Numbers {
         let n = gpu::FancyNumbers::default();
         Numbers {
             side: n.side,
-            sky_x: n.sky_x,
-            block_x: n.block_x,
-            day: n.day,
-            night: n.night,
-            lamp_colour: n.lamp_colour,
+            lamp: n.lamp,
             dark_openness: n.dark_openness,
+            water_loss: n.water_loss,
+            water_deep: n.water_deep,
         }
     }
 }
@@ -54,12 +50,10 @@ pub fn fancy_numbers(file: &Path) -> Result<gpu::FancyNumbers, Error> {
     let n: Numbers = serde_json::from_str(&text).map_err(|e| fail(e.to_string()))?;
     Ok(gpu::FancyNumbers {
         side: n.side,
-        sky_x: n.sky_x,
-        block_x: n.block_x,
-        day: n.day,
-        night: n.night,
-        lamp_colour: n.lamp_colour,
+        lamp: n.lamp,
         dark_openness: n.dark_openness,
+        water_loss: n.water_loss,
+        water_deep: n.water_deep,
     })
 }
 

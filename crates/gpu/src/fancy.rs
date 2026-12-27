@@ -11,49 +11,31 @@ use crate::scene::{private::Sealed, shader_source};
 
 const FANCY_WGSL: &str = shader_source!("box_scene.wgsl", "light.wgsl", "ray.wgsl", "fancy.wgsl");
 
-/// The numbers of the game's own light, all in display values of 0 to 1.
+/// The numbers of the game's own light that can be changed; the law is in `trace`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FancyNumbers {
-    /// The brightness of a side that looks up, north or south, west or east, and down.
+    /// The brightness of a side that looks up, north or south, west or east, and down, in the
+    /// overworld; the Nether and the End have their own.
     pub side: [f32; 4],
-    /// The light of the sky levels 0 to 15.
-    pub sky_x: [f32; 16],
-    /// The light of the block levels 0 to 15.
-    pub block_x: [f32; 16],
-    /// The sky's colour by day.
-    pub day: [f32; 3],
-    /// The sky's colour at midnight.
-    pub night: [f32; 3],
-    /// The lamps' colour.
-    pub lamp_colour: [f32; 3],
+    /// The factor of the lamps' light.
+    pub lamp: f32,
     /// The openness of a cell that darkens corners; other cells have 1.
     pub dark_openness: f32,
+    /// The factor on what water takes of the light per block.
+    pub water_loss: f32,
+    /// The factor on the deep colour of water.
+    pub water_deep: f32,
 }
 
 impl Default for FancyNumbers {
     fn default() -> FancyNumbers {
-        let levels = std::array::from_fn(|l| {
-            let f = l as f32 / 15.0;
-            f / (4.0 - 3.0 * f)
-        });
         FancyNumbers {
             side: [1.0, 0.8, 0.6, 0.5],
-            sky_x: levels,
-            block_x: levels,
-            day: [1.0; 3],
-            night: [0.18, 0.18, 0.32],
-            lamp_colour: [1.0; 3],
+            lamp: 1.9,
             dark_openness: 0.2,
+            water_loss: 1.0,
+            water_deep: 1.0,
         }
-    }
-}
-
-impl FancyNumbers {
-    /// The sky's colour for a sun at height `sun_y`: `night` to `day` as the day factor goes.
-    fn sky_colour(&self, sun_y: f64) -> [f32; 3] {
-        // The day factor runs from 0.005 to 1.
-        let t = (trace::day_factor(sun_y) - 0.005) / 0.995;
-        std::array::from_fn(|c| self.night[c] + (self.day[c] - self.night[c]) * t)
     }
 }
 
@@ -71,10 +53,8 @@ pub struct FancyLook {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct FancyParams {
     side: [f32; 4],
-    day: [f32; 4],
-    lamp: [f32; 4],
-    sky_x: [f32; 16],
-    block_x: [f32; 16],
+    sky: [f32; 4],
+    numbers: [f32; 4],
     top_at: u32,
     pool_at: u32,
     outside: u32,
@@ -151,14 +131,11 @@ impl<'a> FancyPainter<'a> {
     ) -> Result<Option<Vec<f32>>, String> {
         let n = &look.numbers;
         let len = path.sun.iter().map(|c| c * c).sum::<f64>().sqrt();
-        let [r, g, b] = n.sky_colour(path.sun[1] / len);
-        let [lr, lg, lb] = n.lamp_colour;
+        let [r, g, b] = trace::fancy_sky_colour(path.sun[1] / len);
         let params = FancyParams {
-            side: n.side,
-            day: [r, g, b, look.brightness.clamp(0.0, 1.0)],
-            lamp: [lr, lg, lb, n.dark_openness],
-            sky_x: n.sky_x,
-            block_x: n.block_x,
+            side: trace::fancy_even_sides(path.place).unwrap_or(n.side),
+            sky: [r, g, b, look.brightness.clamp(0.0, 1.0)],
+            numbers: [n.lamp, n.dark_openness, n.water_loss, n.water_deep],
             top_at: self.top_at,
             pool_at: self.pool_at,
             outside: self.outside,
