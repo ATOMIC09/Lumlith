@@ -38,7 +38,7 @@ pub struct Slider {
     /// The least steps an arrow moves, and with Shift.
     steps: [i32; 2],
     /// What is written beside the slider.
-    written: fn(f32) -> Option<String>,
+    written: fn(f32) -> String,
 }
 
 /// The brightness of the picture: the exposure in stops, by quarters.
@@ -52,15 +52,23 @@ pub const BRIGHTNESS: Slider = Slider {
     catch: None,
     per_unit: 4.0,
     steps: [1, 4],
-    // Nothing to say at 0.
-    written: |value| (value != 0.0).then(|| format!("{value:+}")),
+    written: stops_text,
 };
 
 /// [`BRIGHTNESS`] with the value the game gives its own brightness setting, for its own light.
 pub const GAME_BRIGHTNESS: Slider = Slider {
-    written: |stops| Some(game_text(stops)),
+    written: game_text,
     ..BRIGHTNESS
 };
+
+/// What is written beside the slider of the brightness: the stops, with a sign but at 0.
+fn stops_text(stops: f32) -> String {
+    if stops == 0.0 {
+        "0".to_string()
+    } else {
+        format!("{stops:+}")
+    }
+}
 
 /// What is written beside the slider of the game's brightness.
 fn game_text(stops: f32) -> String {
@@ -78,7 +86,7 @@ pub const FIELD_OF_VIEW: Slider = Slider {
     catch: None,
     per_unit: 1.0,
     steps: [1, 10],
-    written: |value| Some(format!("{}\u{b0}", value.round())),
+    written: |value| format!("{}\u{b0}", value.round()),
 };
 
 /// The blur of the lens in percent; 0 is off.
@@ -92,7 +100,7 @@ pub const BLUR: Slider = Slider {
     catch: None,
     per_unit: 1.0,
     steps: [1, 10],
-    written: |value| Some(percent_text(value)),
+    written: percent_text,
 };
 
 /// How strongly the light shows in the air, in percent; 0 is off.
@@ -123,7 +131,7 @@ pub const CLOUDS: Slider = Slider {
     per_unit: 1.0,
     // Eight places are 64 blocks.
     steps: [1, 8],
-    written: |place| Some(clouds_text(place)),
+    written: clouds_text,
 };
 
 /// The least height on the slider of the clouds, and the blocks between two places.
@@ -170,7 +178,7 @@ pub const FOG: Slider = Slider {
     per_unit: 1.0,
     // Ten places halve or double the distance.
     steps: [1, 10],
-    written: |place| Some(fog_text(place)),
+    written: fog_text,
 };
 
 /// The distances at the two ends of the fog slider, without "Off".
@@ -305,17 +313,16 @@ impl Slider {
             theme::TEXT,
         );
         drawn.push(self.label.to_string());
-        if let Some(number) = (self.written)(value) {
-            text::line(
-                painter,
-                pos2(slider.left() - 8.0, middle),
-                Align::Max,
-                &number,
-                regular(14.0),
-                theme::QUIET,
-            );
-            drawn.push(number);
-        }
+        let number = (self.written)(value);
+        text::line(
+            painter,
+            pos2(slider.left() - 8.0, middle),
+            Align::Max,
+            &number,
+            regular(14.0),
+            theme::QUIET,
+        );
+        drawn.push(number);
         let ppp = painter.ctx().pixels_per_point();
         let high = pixels::width(ppp, 2.0);
         let line = Rect::from_min_size(
@@ -380,11 +387,9 @@ mod tests {
     }
 
     #[test]
-    fn says_nothing_at_zero() {
-        assert_eq!((BRIGHTNESS.written)(0.0), None);
-        assert_eq!((BRIGHTNESS.written)(0.5), Some("+0.5".to_string()));
-        assert_eq!((BRIGHTNESS.written)(-1.25), Some("-1.25".to_string()));
-        assert_eq!((BRIGHTNESS.written)(2.0), Some("+2".to_string()));
+    fn the_brightness_is_written_in_stops_and_zero_without_a_sign() {
+        let written = [0.0, -0.0, 0.5, -1.25, 2.0].map(BRIGHTNESS.written);
+        assert_eq!(written, ["0", "0", "+0.5", "-1.25", "+2"]);
     }
 
     #[test]
@@ -510,7 +515,7 @@ mod tests {
         assert_eq!(fov.keyed(50.0, (1, false)), 51.0);
         assert_eq!(fov.keyed(50.0, (-1, true)), 40.0);
         assert_eq!(fov.keyed(110.0, (1, false)), 110.0);
-        assert_eq!((fov.written)(50.0), Some("50\u{b0}".to_string()));
+        assert_eq!((fov.written)(50.0), "50\u{b0}");
     }
 
     #[test]
