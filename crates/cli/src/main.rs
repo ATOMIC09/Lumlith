@@ -37,6 +37,7 @@ mod cutbench;
 mod cuttiles;
 mod entitylist;
 mod factlines;
+mod fancy;
 mod findlist;
 mod flatmap;
 mod isocheck;
@@ -59,7 +60,7 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
        lumlith neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--clouds-above] [--cloud-height <y>] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick|fancy [--game-brightness <0..100>] [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--clouds-above] [--cloud-height <y>] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--no-clean] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--water-depth <0 to 1>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -122,11 +123,14 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
   --fov <deg>           render: the vertical field of view, or the horizontal one with --hfov
   --ortho <blocks>      render: parallel rays; the image height spans this many blocks (--fov is ignored)
   --size <W>x<H>        render: the image size in pixels
-  --mode <mode>         render: albedo, path or quick; albedo is the texture colour of the first surface, no lighting; path is
+  --mode <mode>         render: albedo, path, quick or fancy; albedo is the texture colour of the first surface, no lighting; path is
                         sunlit diffuse surfaces with sky light, shadows and bounced light; quick (GPU only,
                         also with --scene) is lit by the sun, sky and glow, without noise: the mean of
                         --samples rays per pixel, 1 to 16 (default 16); 1 goes through the pixel's centre.
-                        --save-scene writes it as the look Preview, which --scene draws this way by itself
+                        --save-scene writes it as the look Preview, which --scene draws this way by itself;
+                        fancy (GPU only, also with --scene) is the game's own light without shaders: a fixed
+                        shade per side, soft corners and lamp light by levels, no shadows, 16 rays
+  --game-brightness <n> render, --mode fancy: the game's brightness setting, 0 to 100 (default 50)
   --rays <n>            iso, in quick light: rays per pixel, 1 to 16 (default 16)
   --flat                iso: flat light, the plain colours of the blocks with a fixed shade per side; no sun,
                         shadow or night, and no samples
@@ -287,6 +291,10 @@ struct Options {
     size: Option<(u32, u32)>,
     /// `--mode` for `render`.
     mode: Option<String>,
+    /// `--game-brightness`, `--fancy-params` and `--facts` for `render --mode fancy`.
+    game_brightness: Option<u32>,
+    fancy_params: Option<PathBuf>,
+    facts: Option<PathBuf>,
     /// `--samples`, `--seed` and `--threads` for `render`.
     samples: Option<u32>,
     /// `--samples quick` for `iso`.
@@ -450,13 +458,17 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--java-dir",
             "--worlds-dir",
             "--snapshot-dir",
+            "--game-brightness",
+            "--fancy-params",
+            "--facts",
         ];
         if command == Command::Render
             && opts.set_by_scene.is_none()
             && arg.starts_with("--")
             && !with_scene.contains(arg)
-            // Quick light is a way to draw, so it may go with a scene file.
-            && !(*arg == "--mode" && iter.clone().next() == Some(&"quick"))
+            // Quick light and the game's own light are ways to draw, so they may go with a scene
+            // file.
+            && !(*arg == "--mode" && matches!(iter.clone().next(), Some(&"quick" | &"fancy")))
             && !(*arg == "--samples" && quick_mode)
         {
             opts.set_by_scene = Some(arg.to_string());
@@ -691,6 +703,15 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.size = Some((w.parse().ok()?, h.parse().ok()?));
             }
             "--mode" if command == Command::Render => opts.mode = Some(iter.next()?.to_string()),
+            "--game-brightness" if command == Command::Render => {
+                opts.game_brightness = Some(iter.next()?.parse().ok()?);
+            }
+            "--fancy-params" if command == Command::Render => {
+                opts.fancy_params = Some(PathBuf::from(iter.next()?));
+            }
+            "--facts" if command == Command::Render => {
+                opts.facts = Some(PathBuf::from(iter.next()?));
+            }
             "--samples" if command == Command::Render => {
                 opts.samples = Some(iter.next()?.parse().ok()?);
             }
@@ -1635,7 +1656,9 @@ fn scene_from_options(spec: &str, opts: &Options) -> Result<SceneFile, String> {
         Some("albedo") => SceneMode::Albedo,
         Some("path") => SceneMode::Path,
         Some("quick") => SceneMode::Preview,
-        _ => return Err("--mode must be albedo, path or quick".to_string()),
+        // A scene file does not hold this light; it takes the settings of a path render.
+        Some("fancy") => SceneMode::Path,
+        _ => return Err("--mode must be albedo, path, quick or fancy".to_string()),
     };
     let sun = match (opts.sun_azimuth, opts.sun_altitude) {
         (Some(azimuth), Some(altitude)) => Sun::Angles { azimuth, altitude },
@@ -1721,6 +1744,12 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
     }
     let camera = view.camera();
     camera.validate()?;
+    if opts.mode.as_deref() == Some("fancy") {
+        return fancy::fancy_command(&view, opts);
+    }
+    if opts.game_brightness.is_some() || opts.fancy_params.is_some() || opts.facts.is_some() {
+        return Err("--game-brightness, --fancy-params and --facts need --mode fancy".to_string());
+    }
     // A scene with the look Preview is drawn in quick light without being asked.
     if opts.mode.as_deref() == Some("quick") || view.render.mode == SceneMode::Preview {
         return quick_command(&view, opts);
