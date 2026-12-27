@@ -8,21 +8,26 @@ override VIBRANT: bool = false;
 
 // The loss of light per block of water: red goes much faster than green, blue slowest, so that a
 // shallow bed looks cyan and a deep one blue. In place of `WATER_LOSS`.
-const VIB_LOSS: vec3<f32> = vec3<f32>(0.31, 0.075, 0.040);
+const VIB_LOSS: vec3<f32> = vec3<f32>(0.40, 0.11, 0.075);
 
 // The deep colour of water, in place of `WATER_DEEP`.
-const VIB_DEEP: vec3<f32> = vec3<f32>(0.030, 0.038, 0.135);
+const VIB_DEEP: vec3<f32> = vec3<f32>(0.038, 0.030, 0.095);
 
 // 1 while the sun is just below the horizon, 0 by day and deep in the night.
 fn vib_twilight() -> f32 {
     return smoothstep(-0.5, -0.15, light.seen.sun.y) * vib_parts().z;
 }
 
-// The even light under water by day and dusk, as a factor on the albedo, `depth` blocks down.
+// The even light under water by day and dusk, as a factor on the albedo, `depth` blocks down. At
+// a low sun it follows the light of the sky above, and so goes out with it.
 fn vib_under(depth: f32) -> vec3<f32> {
     let parts = vib_parts();
-    let low = (0.28 * parts.y + 0.4 * vib_twilight()) * vec3<f32>(0.80, 1.25, 0.65);
-    return exp(-max(depth, 0.0) * VIB_LOSS) * (vec3<f32>(0.08 * parts.x) + low);
+    let sky = dot(decode(vib_clear(vec3<f32>(0.0, 0.64, 0.768))), vec3<f32>(0.2126, 0.7152, 0.0722));
+    // Stronger while the sun is at the horizon and lights nothing under the water itself.
+    let y = light.seen.sun.y;
+    let at_horizon = (1.0 - smoothstep(0.0, 0.08, y)) * smoothstep(-0.08, 0.0, y);
+    let low = sky * (1.0 - parts.x) * (2.8 + 12.0 * at_horizon) * vec3<f32>(0.85, 1.20, 0.80);
+    return exp(-max(depth, 0.0) * VIB_LOSS) * (vec3<f32>(0.025 * parts.x) + low);
 }
 
 // The share of a water surface's own colour that is kept: less, so that what is under it shows.
@@ -214,7 +219,7 @@ fn vib_sun() -> vec3<f32> {
     }
     let tint = vib_tint(decode(vec3<f32>(1.0, 0.87, 0.71))) * parts.x
         + vib_tint(decode(vec3<f32>(1.0, 0.61, 0.33))) * (parts.y + parts.z);
-    return tint * (strength * (1.65 * parts.x + 0.28 * parts.y + 0.45 * parts.z));
+    return tint * (strength * (2.0 * parts.x + 0.28 * parts.y + 0.45 * parts.z));
 }
 
 // The factor on the sky's light: the colour of the sky above, and less of it by night.
@@ -225,11 +230,13 @@ fn vib_sky_tint() -> vec3<f32> {
     return tint * (1.8 * parts.x + 1.05 * parts.y + 0.6 * parts.z);
 }
 
-// The even light that lifts the shadows, as a factor on the albedo: the colour of the sky above.
+// The even light that lifts the shadows, as a factor on the albedo. Called once a way, at the
+// first surface that scatters.
 fn vib_floor() -> vec3<f32> {
     let parts = vib_parts();
     let above = vib_tint(decode(vib_clear(vec3<f32>(0.0, 0.64, 0.768))));
-    return mix(vec3<f32>(1.0), above, 0.5) * (0.14 * parts.x + 0.032 * parts.y + 0.012 * parts.z)
+    return mix(vec3<f32>(1.0), above, 0.5) * (0.012 * parts.z) + vec3<f32>(0.26, 0.34, 0.49) * parts.x
+        + vec3<f32>(0.075, 0.080, 0.125) * parts.y
         + vec3<f32>(0.130, 0.170, 0.260) * vib_twilight();
 }
 
@@ -241,7 +248,7 @@ fn vib_lamp() -> vec3<f32> {
         return warm * 0.8;
     }
     let parts = vib_parts();
-    return warm * (0.55 * (parts.x + parts.y) + 0.66 * parts.z);
+    return warm * (0.15 * parts.x + 0.42 * parts.y + 0.66 * parts.z);
 }
 
 // ---- Haze
@@ -249,10 +256,14 @@ fn vib_lamp() -> vec3<f32> {
 // The share of haze `distance` blocks away, and the light it has towards `dir`: the sky's at
 // the horizon behind.
 fn vib_haze(distance: f32, dir: vec3<f32>) -> vec4<f32> {
-    // A thin veil lies even over near things by day, which pales the shadows.
+    // A thin veil over everything by day, which mutes the colours as in the game, and on top of
+    // it haze that shows only several hundred blocks away.
+    // Towards a low sun the mist shows nearer: there it glows in the game.
     let parts = vib_parts();
-    let veil = 0.12 * parts.x + 0.035 * parts.y;
-    let share = 1.0 - (1.0 - veil) * exp(-max(distance - 40.0, 0.0) / 600.0);
+    let glow = parts.y * pow(max(dot(dir, light.seen.sun.xyz), 0.0), 6.0);
+    let far = distance / 700.0 * (1.0 + 1.0 * glow);
+    let veil = 0.09 * parts.x + 0.02 * parts.y;
+    let share = 1.0 - (1.0 - veil) * exp(-far * far);
     let level = normalize(vec3<f32>(dir.x, 0.02 * length(dir.xz) + 1e-4, dir.z));
     return vec4<f32>(vib_linear(vib_clear(level)), share);
 }
