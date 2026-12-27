@@ -37,6 +37,7 @@ mod leave;
 mod light;
 mod look_hold;
 mod look_row;
+mod look_sample;
 mod map_layers;
 mod map_save;
 mod map_saving;

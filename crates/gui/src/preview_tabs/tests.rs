@@ -249,6 +249,73 @@ fn with_the_quick_light_samples_and_noise_removal_rest() {
     assert!(!switch::remove_noise(&window.ctx));
 }
 
+/// The column's rows and button, `high`, with the pointer at `at`; also where the queue's list
+/// begins.
+fn column(high: f32, at: Option<Pos2>) -> (Rows, f32) {
+    let space = spacing(high);
+    let side = Rect::from_min_size(pos2(480.0, 48.0), egui::vec2(320.0, high));
+    let ctx = egui::Context::default();
+    ctx.set_fonts(crate::fonts::system_fonts().unwrap());
+    let mut got = (Rows::default(), 0.0);
+    for _ in 0..2 {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_max(Pos2::ZERO, side.max)),
+            events: at.map(Event::PointerMoved).into_iter().collect(),
+            ..RawInput::default()
+        };
+        let mut output = ctx.run_ui(raw, |root| {
+            let bounds = SceneBox {
+                min: [0, 0, 0],
+                max: [64, 64, 64],
+            };
+            let mut settings = BoxSettings::default();
+            let scene = settings.scene("w", Dimension::Overworld, bounds);
+            let view = View {
+                side,
+                space,
+                dim: Dimension::Overworld,
+                scene: &scene,
+                folder: None,
+            };
+            let drawn = &mut Vec::new();
+            let fields = &mut OutputFields::default();
+            let rows = ui(root, &view, &mut settings, fields, drawn);
+            let said = Some(estimate(1e7, [1920, 1080], 1024));
+            let below = preview_column::below(root, side, rows.bottom, space, said, None, drawn);
+            got = (rows, below.list_top);
+        });
+        output.textures_delta.clear();
+    }
+    got
+}
+
+#[test]
+fn the_picture_stands_above_the_row_where_the_column_is_high_enough() {
+    // The running row of a high window, with its picture, bar and buttons.
+    const RUNNING: f32 = 113.0;
+    // The column of a window of 1280 x 800.
+    for high in [748.0, 752.0] {
+        assert!(preview_column::picture_fits(high));
+        let (rows, list_top) = column(high, None);
+        let (rect, look) = rows.sample.unwrap();
+        assert_eq!((rect.top(), look), (48.0 + 56.0, Look::PathTracing));
+        let spare = 48.0 + high - list_top - RUNNING;
+        assert!(spare >= 32.0, "{spare}");
+    }
+    assert!(column(747.0, None).0.sample.is_none());
+}
+
+#[test]
+fn without_room_the_picture_is_a_box_beside_the_row_under_the_pointer() {
+    let space = spacing(SIDE.height());
+    let row = SIDE.top() + space.tabs + space.top + space.look / 2.0;
+    assert!(column(SIDE.height(), None).0.sample.is_none());
+    let (rows, _) = column(SIDE.height(), Some(pos2(SIDE.left() + 60.0, row)));
+    let (rect, look) = rows.sample.unwrap();
+    assert_eq!(look, Look::Preview);
+    assert_eq!(rect.right(), SIDE.left() - 6.0);
+}
+
 #[test]
 fn all_fits_the_lowest_window_with_the_full_spacing() {
     let space = spacing(620.0);

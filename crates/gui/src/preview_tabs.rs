@@ -11,8 +11,9 @@ use crate::box_settings::{BoxSettings, has_time};
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::look_row::{self, Look};
+use crate::look_sample::{self, View as Pictured};
 use crate::output_fields::{LABEL, OutputFields};
-use crate::preview_column::Spacing;
+use crate::preview_column::{self, Spacing};
 use crate::slider::{
     BRIGHTNESS, CLOUDS, FIELD_OF_VIEW, cloud_height, cloud_place, fog_blocks, fog_in, fog_place,
 };
@@ -132,6 +133,8 @@ pub struct Rows {
     pub folder_wanted: bool,
     /// The hint of a kind of file, to be drawn over what follows.
     pub hint: Option<(Rect, &'static str)>,
+    /// The look pictured, and where the picture or its box lies.
+    pub sample: Option<(Rect, Look)>,
 }
 
 /// Draws the tabs and the rows of the chosen one, which change `settings`.
@@ -176,10 +179,26 @@ fn scene_rows(
     let left = side.left() + theme::SIDE_PADDING;
     let high = space.row;
     let size = vec2(side.width() - 2.0 * theme::SIDE_PADDING, high);
-    let looks = Rect::from_min_size(pos2(left, top), vec2(size.x, space.look));
-    if let Some(look) = look_row::ui(ui, looks, settings.look, drawn).clicked {
+    let room = preview_column::picture_fits(side.height());
+    let mut min = pos2(left, top);
+    if room {
+        min.y += look_sample::SIZE.y + space.look_gap;
+    }
+    let looks = Rect::from_min_size(min, vec2(size.x, space.look));
+    let chosen = settings.look;
+    let told = look_row::ui(ui, looks, chosen, drawn);
+    if let Some(look) = told.clicked {
         settings.look = look;
         ui.ctx().request_repaint();
+    }
+    let pictured = look_sample::pictured(chosen, told, true);
+    if room {
+        let at = pos2(left, top);
+        look_sample::paint(ui.painter(), at, Pictured::Box, pictured);
+        rows.sample = Some((Rect::from_min_size(at, look_sample::SIZE), pictured));
+    } else if told.hovered.is_some() {
+        let rect = look_sample::beside(ui.ctx(), side.left(), looks, Pictured::Box, pictured);
+        rows.sample = Some((rect, pictured));
     }
     let below = pos2(left, looks.bottom() + space.look_gap);
     let mut row = Rect::from_min_size(below, size);

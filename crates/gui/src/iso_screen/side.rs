@@ -4,13 +4,14 @@
 use eframe::egui::{self, Align, CursorIcon, Pos2, Rect, Sense, pos2, vec2};
 use world::Dimension;
 
-use super::{IsoScreen, Room, TURN_LEFT, TURN_RIGHT, dial};
+use super::{IsoScreen, PICTURE_GAP, Room, TURN_LEFT, TURN_RIGHT, dial};
 use crate::box_settings::has_time;
 use crate::focus::{self, Region};
 use crate::fonts::regular;
 use crate::iso_worker::scene_at;
 use crate::light;
 use crate::look_row;
+use crate::look_sample::{self, View};
 use crate::status::stroke;
 use crate::switch::{self, dimmed};
 use crate::{pixels, text, theme, time_strip};
@@ -29,7 +30,7 @@ fn looking(yaw: u16) -> &'static str {
 }
 
 impl IsoScreen {
-    /// The row of looks, the time of day strip, the turn row and the sun dial with the switches
+    /// The picture of the look where `room` has a place for it, the row of looks, the time of day strip, the turn row and the sun dial with the switches
     /// for shading and places at the top of `region`, as close as `room` says; returns the room
     /// below. Without shading the look, the time and the sun change nothing, so they are dimmed.
     /// In a dimension `dim` without a time of day the strip and the dial are left out.
@@ -43,12 +44,24 @@ impl IsoScreen {
     ) -> Rect {
         let shaded = switch::shading(ui.ctx());
         let timed = has_time(dim);
-        let looks = Rect::from_min_size(region.min, vec2(region.width(), room.look));
+        let mut top = region.min;
+        if room.picture {
+            top.y += look_sample::SIZE.y + PICTURE_GAP;
+        }
+        let looks = Rect::from_min_size(top, vec2(region.width(), room.look));
         let chosen = look_row::iso_look(ui.ctx());
         let mut part = dimmed(ui, looks, shaded);
-        if let Some(look) = look_row::ui(&mut part, looks, chosen, drawn).clicked {
+        let told = look_row::ui(&mut part, looks, chosen, drawn);
+        if let Some(look) = told.clicked {
             look_row::set_iso_look(ui.ctx(), look);
             ui.ctx().request_repaint();
+        }
+        let pictured = look_sample::pictured(chosen, told, shaded);
+        if room.picture {
+            look_sample::paint(part.painter(), region.min, View::Isometric, pictured);
+        } else if shaded && told.hovered.is_some() {
+            let column = region.left() - theme::SIDE_PADDING;
+            look_sample::beside(ui.ctx(), column, looks, View::Isometric, pictured);
         }
         let mut turn_top = looks.bottom() + room.after_row;
         self.strip_held = false;

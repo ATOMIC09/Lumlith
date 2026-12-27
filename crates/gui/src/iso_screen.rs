@@ -35,7 +35,7 @@ mod swing;
 #[cfg(test)]
 mod tests;
 
-pub use room::Room;
+pub use room::{PICTURE_GAP, Room};
 
 /// The most tiles the window holds, unless the view needs more.
 const TILES: usize = 128;

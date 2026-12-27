@@ -93,6 +93,13 @@ pub fn spacing(height: f32) -> &'static Spacing {
     if height >= 620.0 { &ROOMY } else { &TIGHT }
 }
 
+/// Whether a column `height` points high has room for the sample picture of the look. Told by
+/// the fullest column, so that it moves neither between dimensions nor with the queue: the
+/// picture, the tab "Scene", a running row of the queue and 32 points for a row to come.
+pub fn picture_fits(height: f32) -> bool {
+    height >= 748.0
+}
+
 /// What the preview needs besides its own world to add renders.
 pub struct Aside<'a> {
     /// The world's name.

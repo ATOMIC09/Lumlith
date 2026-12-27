@@ -79,9 +79,9 @@ pub struct Told {
     /// Another look than the chosen one was asked for.
     pub clicked: Option<Look>,
     /// The word under the pointer.
-    // Only tests read it until a sample picture of each look is shown.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub hovered: Option<Look>,
+    /// The word the keyboard is on.
+    pub focused: Option<Look>,
 }
 
 /// Draws the words in `rect` with `chosen` marked; a click or an arrow asks for another.
@@ -117,6 +117,9 @@ pub fn ui(ui: &mut egui::Ui, rect: Rect, chosen: Look, drawn: &mut Vec<String>) 
         if to != i {
             ui.memory_mut(|m| m.request_focus(id(to)));
             told.clicked = Some(LOOKS[to].0);
+        }
+        if ui.memory(|m| m.has_focus(id(i))) && focus::by_keys(ui.ctx()) {
+            told.focused = Some(look);
         }
         if response.hovered() {
             told.hovered = Some(look);

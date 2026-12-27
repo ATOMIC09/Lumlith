@@ -4,7 +4,7 @@
 use world::Dimension;
 
 use crate::box_settings::has_time;
-use crate::{column, light};
+use crate::{column, light, look_sample};
 
 /// Height of the clock with its strip.
 const STRIP: f32 = 59.0;
@@ -14,8 +14,10 @@ const TURN: f32 = 36.0;
 const LEAST_SCALE: f32 = 100.0;
 /// The height the scale keeps at least beside a sample picture.
 const SCALE_BESIDE_PICTURE: f32 = 180.0;
-/// A sample picture of 280 x 140 with the gap under it.
-const PICTURE: f32 = 140.0 + 12.0;
+/// From a sample picture to the row of looks.
+pub const PICTURE_GAP: f32 = 12.0;
+/// A sample picture with the gap under it.
+const PICTURE: f32 = look_sample::SIZE.y + PICTURE_GAP;
 
 /// The distances of the column's rows.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,8 +37,6 @@ pub struct Room {
     /// From the dial to the height scale's part.
     pub below_dial: f32,
     /// A sample picture of the look has its place above the row.
-    // Nothing draws the picture yet.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub picture: bool,
 }
 
