@@ -9,6 +9,7 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
        lumlith census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith find <world> <text> [--dim overworld|nether|end] [--near <x> <z>] [--block <name>] [--biome <name>] [--limit <n>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith entities <world> [--dim overworld|nether|end|all] [--box <dim> <x0> <y0> <z0> <x1> <y1> <z1>] [--kind <k>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -36,6 +37,10 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder); Java worlds are read in place
   --java-dir <dir>      the Java game's folder or one of its jars (default: .minecraft); a Java world is drawn with
                         the newest installed release of 1.14 or newer
+                        find: prints the biomes, signs and blocks of one dimension (default: overworld) that
+                        the text finds, nearest to --near (default: the spawn point); with --block or --biome
+                        (no text needed) the total, the chunks, the time and the first --limit positions
+                        (default: 10)
                         entities: counts block entities and armor stands by kind; with --box (max exclusive) or
                         --kind it also prints one line per value
   --kind <k>            entities: this kind only, by its stored id (such as Sign or Bed) or ArmorStand

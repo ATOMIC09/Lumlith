@@ -37,6 +37,7 @@ mod cutbench;
 mod cuttiles;
 mod entitylist;
 mod factlines;
+mod findlist;
 mod flatmap;
 mod isocheck;
 mod isodraw;
@@ -52,6 +53,7 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
        lumlith census <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith blocks <world> [--dim overworld|nether|end|all] [--packs-dir <dir>] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith models <world> [--family <f>] [--name <block name>] [--limit <n>] [--dim overworld|nether|end|all] [--packs-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith find <world> <text> [--dim overworld|nether|end] [--near <x> <z>] [--block <name>] [--biome <name>] [--limit <n>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith entities <world> [--dim overworld|nether|end|all] [--box <dim> <x0> <y0> <z0> <x1> <y1> <z1>] [--kind <k>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith attach <world> --name <block name> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -79,6 +81,10 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
   --snapshot-dir <dir>  where snapshot copies are made (default: a cache folder); Java worlds are read in place
   --java-dir <dir>      the Java game's folder or one of its jars (default: .minecraft); a Java world is drawn with
                         the newest installed release of 1.14 or newer
+                        find: prints the biomes, signs and blocks of one dimension (default: overworld) that
+                        the text finds, nearest to --near (default: the spawn point); with --block or --biome
+                        (no text needed) the total, the chunks, the time and the first --limit positions
+                        (default: 10)
                         entities: counts block entities and armor stands by kind; with --box (max exclusive) or
                         --kind it also prints one line per value
   --kind <k>            entities: this kind only, by its stored id (such as Sign or Bed) or ArmorStand
@@ -321,6 +327,10 @@ struct Options {
     set_by_scene: Option<String>,
     /// `--count` for `info`.
     count: bool,
+    /// `--near` for `find`: x and z.
+    near: Option<[i32; 2]>,
+    /// `--block` for `find`.
+    block: Option<String>,
     /// `--verify` for `icons`.
     verify: bool,
     /// `--words` for `scene`.
@@ -393,6 +403,7 @@ enum Command {
     Census,
     Blocks,
     Entities,
+    Find,
     Models,
     Attach,
     Neighbours,
@@ -468,6 +479,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                     command,
                     Command::Worlds
                         | Command::Info
+                        | Command::Find
                         | Command::Scene
                         | Command::Render
                         | Command::Columns
@@ -512,6 +524,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                     Command::Census
                         | Command::Blocks
                         | Command::Entities
+                        | Command::Find
                         | Command::Models
                         | Command::Attach
                         | Command::Neighbours
@@ -529,7 +542,8 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                     "all"
                         if !matches!(
                             command,
-                            Command::Attach
+                            Command::Find
+                                | Command::Attach
                                 | Command::Neighbours
                                 | Command::Columns
                                 | Command::Map
@@ -588,6 +602,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 if matches!(
                     command,
                     Command::Tints
+                        | Command::Find
                         | Command::Render
                         | Command::Icons
                         | Command::Map
@@ -602,8 +617,16 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--name" if matches!(command, Command::Models | Command::Attach) => {
                 opts.name = Some(iter.next()?.to_string());
             }
-            "--limit" if command == Command::Models => {
+            "--limit" if matches!(command, Command::Models | Command::Find) => {
                 opts.limit = Some(iter.next()?.parse().ok()?);
+            }
+            "--near" if command == Command::Find => {
+                let x = iter.next()?.parse().ok()?;
+                let z = iter.next()?.parse().ok()?;
+                opts.near = Some([x, z]);
+            }
+            "--block" if command == Command::Find => {
+                opts.block = Some(iter.next()?.to_string());
             }
             "--kind" if command == Command::Entities => {
                 opts.kind = Some(iter.next()?.to_string());
@@ -862,6 +885,17 @@ fn main() -> ExitCode {
         ["entities", rest @ ..] => match parse_options(rest, Command::Entities) {
             Some(o) if o.positional.len() == 1 => {
                 entitylist::entities_command(&o.positional[0], &o)
+            }
+            _ => return usage_error(),
+        },
+        ["find", rest @ ..] => match parse_options(rest, Command::Find) {
+            // The text is left out only where --block or --biome says what to find.
+            Some(o)
+                if o.positional.len() == 2
+                    || o.positional.len() == 1 && (o.block.is_some() || o.biome.is_some()) =>
+            {
+                let text = o.positional.get(1).map_or("", String::as_str);
+                findlist::find_command(&o.positional[0], text, &o)
             }
             _ => return usage_error(),
         },
