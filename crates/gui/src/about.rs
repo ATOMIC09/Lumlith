@@ -910,6 +910,21 @@ pub(crate) fn tip(painter: &Painter, anchor: Rect, says: &str) {
     text::galley(painter, plate.center(), Align::Center, galley, theme::TEXT);
 }
 
+/// A hint beside `anchor` on its left, level with its middle.
+pub(crate) fn tip_left(painter: &Painter, anchor: Rect, says: &str) {
+    let ppp = painter.ctx().pixels_per_point();
+    let size = tip_plate(painter, anchor, says).0.size();
+    let min = pos2(
+        anchor.left() - 8.0 - size.x,
+        anchor.center().y - size.y / 2.0,
+    );
+    let plate = pixels::rect(ppp, Rect::from_min_size(min, size));
+    let galley = painter.layout_no_wrap(says.to_string(), regular(13.0), theme::TEXT);
+    let line = Stroke::new(pixels::width(ppp, 1.0), theme::BORDER);
+    painter.rect(plate, 4.0, theme::BACKGROUND, line, StrokeKind::Inside);
+    text::galley(painter, plate.center(), Align::Center, galley, theme::TEXT);
+}
+
 /// Where the plate of [`tip`] goes, and its words laid out.
 pub(crate) fn tip_plate(painter: &Painter, anchor: Rect, says: &str) -> (Rect, Arc<Galley>) {
     let ppp = painter.ctx().pixels_per_point();

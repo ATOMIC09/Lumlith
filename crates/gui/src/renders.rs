@@ -17,6 +17,7 @@ use crate::map_worker::SharedPacks;
 use crate::open_file::{Shown, open_file, show, what_to_show};
 use crate::queue_host::{CurrentPacks, Host};
 use crate::queue_view::{Action, QueueView};
+use crate::save_picture::Take;
 
 /// The queue and what the window knows about its rows.
 pub struct Renders {
@@ -101,6 +102,13 @@ impl Renders {
         self.copy(ctx, image)
     }
 
+    /// Hands the large view's picture to `take`, once its finished file is read.
+    pub fn large_pixels(&mut self, take: Take) {
+        if let Some(large) = &mut self.large {
+            large.want_pixels(take);
+        }
+    }
+
     fn copy(&self, ctx: &egui::Context, image: Option<ColorImage>) -> bool {
         let Some(image) = image else {
             return false;
@@ -134,6 +142,7 @@ impl Renders {
         } else {
             self.large_drawn = Some(size);
         }
+        large.give_pixels();
         large.paint(ui, picture);
         let asked = LargeView::plate(ui, picture, area, row, drawn);
         let waited = large.waiting_copy();
@@ -221,7 +230,13 @@ impl Renders {
     }
 
     /// The rows in `list`, and what a click on one of them does.
-    pub fn ui(&mut self, ui: &mut egui::Ui, list: egui::Rect, drawn: &mut Vec<String>) {
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        list: egui::Rect,
+        compact: bool,
+        drawn: &mut Vec<String>,
+    ) {
         let rows = self.queue.rows();
         // Only the loading's share changes without a word from the queue.
         if rows
@@ -231,7 +246,7 @@ impl Renders {
             ui.ctx().request_repaint_after_secs(0.1);
         }
         let large = self.large.as_ref().map(|large| large.id);
-        let action = self.view.ui(ui, list, &rows, large, drawn);
+        let action = self.view.ui(ui, list, &rows, large, compact, drawn);
         self.row_seen = self.view.running_seen();
         let Some(action) = action else {
             return;

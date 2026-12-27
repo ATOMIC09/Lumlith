@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui::{
     self, Align, Color32, ColorImage, CursorIcon, Rect, Sense, TextureHandle, TextureOptions, pos2,
@@ -15,6 +15,7 @@ use world::Dimension;
 use crate::focus::{self, Region};
 use crate::fonts::regular;
 use crate::queue_view::samples_text;
+use crate::save_picture::{Pixels, Take};
 use crate::{text, theme};
 
 /// What the view was opened over: the scene by its number, and the box.
@@ -23,6 +24,8 @@ pub type Over = (u64, Dimension, SceneBox);
 /// Space between the parts of the plate, and around them.
 const BETWEEN: f32 = 12.0;
 const MARGIN: f32 = 8.0;
+/// Said where there is no picture to save.
+const NO_PICTURE: &str = "The screenshot could not be taken.";
 /// Height of the plate's buttons.
 const BUTTON: f32 = 28.0;
 
@@ -48,15 +51,26 @@ pub struct LargeView {
     /// The render shown.
     pub id: RenderId,
     over: Option<Over>,
-    /// The newest picture of it.
-    last: Option<Arc<Picture>>,
     /// The texture of the picture drawn last, with that picture.
     texture: Option<(Arc<Picture>, TextureHandle)>,
-    /// The finished file, once it is asked for.
+    /// What there is to show, copy and save.
+    held: Held,
+}
+
+/// The pictures of the render shown large.
+#[derive(Default)]
+struct Held {
+    /// The newest one.
+    last: Option<Arc<Picture>>,
+    /// The finished file, while it is read.
     reading: Option<Receiver<Option<Full>>>,
     full: Option<Full>,
+    /// The finished file was read, or could not be.
+    tried: bool,
     /// A copy waits for the finished file.
     copy_wanted: bool,
+    /// A screenshot waits for its pixels.
+    take: Option<Take>,
 }
 
 /// "about 38 s left" after `seconds` for `done` of `samples`; nothing before the first.
@@ -123,10 +137,86 @@ fn read(file: &Path, size: [u32; 2]) -> Option<Full> {
     })
 }
 
+/// The red, green and blue of an opaque picture.
+fn pixels(image: ColorImage) -> Pixels {
+    let size = [image.width() as u32, image.height() as u32];
+    let bytes = image.as_raw().as_chunks::<4>().0.iter();
+    let rgb = bytes.flat_map(|&[r, g, b, _]| [r, g, b]);
+    Pixels {
+        size,
+        rgb: rgb.collect(),
+    }
+}
+
 /// The colour image of a picture.
 fn colour(picture: &Picture) -> ColorImage {
     let size = [picture.width as usize, picture.height as usize];
     ColorImage::from_rgba_unmultiplied(size, &picture.rgba)
+}
+
+impl Held {
+    /// Reads a finished PNG, once, on a thread of its own; an EXR's last picture stays.
+    fn read_file(&mut self, ctx: &egui::Context, file: &Path, size: [u32; 2]) {
+        let png = file.extension().is_some_and(|e| e == "png");
+        if png && !self.tried && self.reading.is_none() {
+            let (send, receive) = channel();
+            let (ctx, file) = (ctx.clone(), PathBuf::from(file));
+            std::thread::spawn(move || {
+                let _ = send.send(read(&file, size));
+                ctx.request_repaint();
+            });
+            self.reading = Some(receive);
+        }
+        let read = match self.reading.as_ref().map(Receiver::try_recv) {
+            Some(Ok(full)) => full,
+            Some(Err(TryRecvError::Disconnected)) => None,
+            _ => return,
+        };
+        // Once only: a file that cannot be read is not read again.
+        (self.full, self.reading, self.tried) = (read, None, true);
+    }
+
+    /// Whether the file is being read.
+    fn busy(&self) -> bool {
+        self.reading.is_some()
+    }
+
+    /// The picture to copy: the finished one whole, else the newest as it is; `None` while the
+    /// file is being read, in which case the copy is remembered.
+    fn copy(&mut self) -> Option<ColorImage> {
+        if let Some(full) = &self.full {
+            return Some(full.whole.clone());
+        }
+        if self.busy() {
+            self.copy_wanted = true;
+            return None;
+        }
+        self.last.as_deref().map(colour)
+    }
+
+    /// The picture for a copy that was waiting for the file.
+    fn waiting_copy(&mut self) -> Option<ColorImage> {
+        if !self.copy_wanted || self.busy() {
+            return None;
+        }
+        self.copy_wanted = false;
+        self.copy()
+    }
+
+    /// Serves a screenshot that waits, if the file is no longer being read.
+    fn give_pixels(&mut self) {
+        if self.busy() {
+            return;
+        }
+        let Some(take) = self.take.take() else {
+            return;
+        };
+        take(
+            self.copy()
+                .map(pixels)
+                .ok_or_else(|| NO_PICTURE.to_string()),
+        );
+    }
 }
 
 impl LargeView {
@@ -135,11 +225,8 @@ impl LargeView {
         LargeView {
             id,
             over: None,
-            last: None,
             texture: None,
-            reading: None,
-            full: None,
-            copy_wanted: false,
+            held: Held::default(),
         }
     }
 
@@ -150,71 +237,55 @@ impl LargeView {
 
     /// Takes the newest picture there is: of the running render, else the row's small one.
     pub fn take(&mut self, large: Option<(RenderId, u32, Arc<Picture>)>, row: &RenderRow) {
+        let last = &mut self.held.last;
         match large {
-            Some((id, _, picture)) if id == self.id => self.last = Some(picture),
+            Some((id, _, picture)) if id == self.id => *last = Some(picture),
             // Until the first large picture, or where there is none, the small one.
             _ => {
-                let small = self.last.as_ref().is_none_or(|p| p.width <= 224);
+                let small = last.as_ref().is_none_or(|p| p.width <= 224);
                 if small && let Some(picture) = &row.picture {
-                    self.last = Some(Arc::clone(picture));
+                    *last = Some(Arc::clone(picture));
                 }
             }
         }
     }
 
-    /// Reads a finished PNG, once, on a thread of its own; an EXR's last picture stays.
+    /// Reads the finished file, see [`Held::read_file`].
     pub fn read_file(&mut self, ctx: &egui::Context, file: &Path, size: [u32; 2]) {
-        let png = file.extension().is_some_and(|e| e == "png");
-        if png && self.full.is_none() && self.reading.is_none() {
-            let (send, receive) = channel();
-            let (ctx, file) = (ctx.clone(), PathBuf::from(file));
-            std::thread::spawn(move || {
-                let _ = send.send(read(&file, size));
-                ctx.request_repaint();
-            });
-            self.reading = Some(receive);
-        }
-        if let Some(Ok(full)) = self.reading.as_ref().map(Receiver::try_recv) {
-            self.full = full;
-            // Kept when it failed, so that the file is not read again.
-            if self.full.is_some() {
-                self.reading = None;
-            }
-        }
+        self.held.read_file(ctx, file, size);
     }
 
     /// Whether the file is being read.
     pub fn busy(&self) -> bool {
-        self.reading.is_some() && self.full.is_none()
+        self.held.busy()
     }
 
-    /// The picture to copy: the finished one whole, else the newest as it is; `None` while the
-    /// file is being read, in which case the copy is remembered.
+    /// The picture to copy now, if it is there.
     pub fn copy(&mut self) -> Option<ColorImage> {
-        if let Some(full) = &self.full {
-            return Some(full.whole.clone());
-        }
-        if self.reading.is_some() {
-            self.copy_wanted = true;
-            return None;
-        }
-        self.last.as_deref().map(colour)
+        self.held.copy()
     }
 
-    /// The finished picture for a copy that was waiting for it.
+    /// The picture for a copy that was waiting for the file.
     pub fn waiting_copy(&mut self) -> Option<ColorImage> {
-        if !self.copy_wanted {
-            return None;
-        }
-        let whole = self.full.as_ref()?.whole.clone();
-        self.copy_wanted = false;
-        Some(whole)
+        self.held.waiting_copy()
+    }
+
+    /// Hands the picture a copy would take to `take`, now or once the file is read.
+    pub fn want_pixels(&mut self, take: Take) {
+        self.held.take = Some(take);
+        self.held.give_pixels();
+    }
+
+    /// Serves a screenshot that waits for the file.
+    pub fn give_pixels(&mut self) {
+        self.held.give_pixels();
     }
 
     /// Draws the picture in `rect`.
     pub fn paint(&mut self, ui: &egui::Ui, rect: Rect) {
         ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
-        let shown = self.full.as_ref().map(|f| &f.shown).or(self.last.as_ref());
+        let held = &self.held;
+        let shown = held.full.as_ref().map(|f| &f.shown).or(held.last.as_ref());
         let Some(picture) = shown.map(Arc::clone) else {
             return;
         };
@@ -309,6 +380,37 @@ mod tests {
         assert_eq!(time_left(10, 1000, 10.0).unwrap(), "about 17 min left");
         assert_eq!(time_left(1, 7200, 1.0).unwrap(), "about 2 h left");
         assert_eq!(time_left(1024, 1024, 9.0).unwrap(), "about 1 s left");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_leaves_the_last_picture() {
+        let ctx = egui::Context::default();
+        let mut held = Held {
+            last: Some(Arc::new(Picture {
+                width: 1,
+                height: 1,
+                rgba: vec![1, 2, 3, 255],
+            })),
+            ..Held::default()
+        };
+        let gone = Path::new("no-such-folder/gone.png");
+        held.read_file(&ctx, gone, [1, 1]);
+        assert!(held.copy().is_none());
+        let started = std::time::Instant::now();
+        while held.busy() && started.elapsed().as_secs() < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            held.read_file(&ctx, gone, [1, 1]);
+        }
+        assert!(!held.busy());
+        assert!(held.waiting_copy().is_some());
+        held.read_file(&ctx, gone, [1, 1]);
+        assert!(!held.busy(), "the file is not read again");
+        let (send, receive) = channel();
+        held.take = Some(Box::new(move |pixels| {
+            let _ = send.send(pixels);
+        }));
+        held.give_pixels();
+        assert_eq!(receive.try_recv().unwrap().unwrap().rgb, [1, 2, 3]);
     }
 
     #[test]

@@ -49,6 +49,8 @@ pub struct Spacing {
     button: f32,
     /// From the button to the queue.
     under_button: f32,
+    /// The estimate is said on the button and each row of the queue is one line.
+    pub compact: bool,
 }
 
 /// Where all has its full room.
@@ -68,6 +70,7 @@ const ROOMY: Spacing = Spacing {
     estimate: 29.0,
     button: 36.0,
     under_button: 20.0,
+    compact: false,
 };
 /// A low window has the rows closer.
 const LOW: Spacing = Spacing {
@@ -99,6 +102,7 @@ const TIGHT: Spacing = Spacing {
     estimate: 21.0,
     button: 32.0,
     under_button: 8.0,
+    compact: true,
 };
 
 /// The spacing for a column `height` high.
@@ -179,36 +183,44 @@ pub fn upper(
     let hint = file_row::ui(ui, left, field, drawn);
     let top = field.bottom() + space.over_estimate;
 
-    // The line keeps its room while there is nothing to say.
-    if let Some(rate) = rate {
-        let text = estimate(rate, size, samples);
-        ui.painter().text(
-            pos2(left, top),
-            Align2::LEFT_TOP,
-            &text,
-            regular(14.0),
-            theme::QUIET,
-        );
-        drawn.push(text);
+    // The line keeps its room while there is nothing to say; the lowest window has no line.
+    let mut words = "Render".to_string();
+    let mut under = 0.0;
+    if space.compact {
+        if let Some(rate) = rate {
+            words = short_estimate(&estimate(rate, size, samples));
+        }
+    } else {
+        if let Some(rate) = rate {
+            let text = estimate(rate, size, samples);
+            ui.painter().text(
+                pos2(left, top),
+                Align2::LEFT_TOP,
+                &text,
+                regular(14.0),
+                theme::QUIET,
+            );
+            drawn.push(text);
+        }
+        under = space.estimate;
     }
-    let min = pos2(left, top + space.estimate).round();
+    let min = pos2(left, top + under).round();
     let button = Rect::from_min_size(min, vec2(width, space.button));
     let response = ui.interact(button, egui::Id::unique("render"), Sense::click());
     focus::stop(ui.ctx(), Region::Side, response.id, button);
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    let words = "Render";
     ui.painter().rect_filled(button, 3.0, theme::ACCENT);
     text::line(
         ui.painter(),
         button.center(),
         Align::Center,
-        words,
+        &words,
         semibold(14.0),
         theme::DARK,
     );
-    drawn.push(words.to_string());
+    drawn.push(words);
     // Last, so that it lies over the button.
     if let Some((anchor, says)) = hint {
         // It is wider than the column, whose painter would cut it.
@@ -220,6 +232,16 @@ pub fn upper(
         add: response.clicked(),
         list_top: button.bottom() + space.under_button,
     }
+}
+
+/// The button's words where the estimate, "About 3 min to render, path traced", has no line.
+fn short_estimate(estimate: &str) -> String {
+    let time = estimate.strip_prefix("About ");
+    let time = time.and_then(|t| t.split_once(" to render"));
+    time.map_or_else(
+        || "Render".to_string(),
+        |(time, _)| format!("Render, about {time}"),
+    )
 }
 
 /// Adds the view `scene` to the queue, if there is a folder for it.
@@ -240,6 +262,7 @@ pub fn lower(
     ui: &mut egui::Ui,
     side: Rect,
     mut top: f32,
+    space: &Spacing,
     aside: &mut Aside<'_>,
     drawn: &mut Vec<String>,
 ) {
@@ -257,5 +280,16 @@ pub fn lower(
     }
     let right = side.right() - theme::SIDE_PADDING;
     let list = Rect::from_min_max(pos2(left, top), pos2(right, side.bottom()));
-    aside.renders.ui(ui, list, drawn);
+    aside.renders.ui(ui, list, space.compact, drawn);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_button_says_the_estimate_where_it_has_no_line() {
+        let said = short_estimate(&estimate(1.0, [10, 6], 3));
+        assert_eq!(said, "Render, about 3 min");
+    }
 }

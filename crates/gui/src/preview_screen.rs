@@ -102,6 +102,10 @@ pub struct PreviewScreen {
     fields: OutputFields,
     /// The large view of a render was drawn in the last frame.
     large_shown: bool,
+    /// The large view covers the picture.
+    large_over: bool,
+    /// A screenshot of the large view, to be handed to it.
+    large_take: Option<Take>,
     /// A copy that waited in the large view went to the clipboard.
     copied: bool,
     /// The camera of a render added since it was last asked for.
@@ -150,6 +154,8 @@ impl PreviewScreen {
             time: None,
             fields: OutputFields::default(),
             large_shown: false,
+            large_over: false,
+            large_take: None,
             copied: false,
             rendered: None,
             rate: None,
@@ -180,9 +186,12 @@ impl PreviewScreen {
         self.shown.as_ref().map(|s| s.size)
     }
 
-    /// Hands the picture on screen, with its samples so far, to `take`.
-    pub fn save_picture(&self, take: Take) {
-        if let Some((worker, _)) = &self.worker {
+    /// Hands the picture on screen, with its samples so far, to `take`; under a large view
+    /// that is the render's.
+    pub fn save_picture(&mut self, take: Take) {
+        if self.large_over {
+            self.large_take = Some(take);
+        } else if let Some((worker, _)) = &self.worker {
             worker.picture(take);
         }
     }
@@ -480,7 +489,14 @@ impl PreviewScreen {
 
         let (picture, size) = placed(area, ppp, [scene.image.width, scene.image.height]);
         if size.contains(&0) {
-            preview_column::lower(ui, areas.side, column.list_top, &mut { aside }, drawn);
+            preview_column::lower(
+                ui,
+                areas.side,
+                column.list_top,
+                space,
+                &mut { aside },
+                drawn,
+            );
             return false;
         }
         self.rect = [
@@ -575,8 +591,9 @@ impl PreviewScreen {
 
         let over = (aside.scene, of.0, of.1);
         let mut aside = aside;
-        preview_column::lower(ui, areas.side, column.list_top, &mut aside, drawn);
+        preview_column::lower(ui, areas.side, column.list_top, space, &mut aside, drawn);
 
+        self.large_over = false;
         // The render's own shape, which the fields may no longer have.
         if aside.renders.large_open()
             && let Some(shape) = aside.renders.large_size()
@@ -586,7 +603,11 @@ impl PreviewScreen {
                     .large_ui(ui, placed(area, ppp, shape), area, over, drawn)
         {
             self.large_shown = true;
+            self.large_over = aside.renders.large_open();
             self.copied |= copied;
+            if let Some(take) = self.large_take.take() {
+                aside.renders.large_pixels(take);
+            }
             return moving || self.shown.is_none() || aside.renders.large_busy();
         }
 
