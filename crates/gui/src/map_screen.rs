@@ -121,8 +121,8 @@ pub struct MapScreen {
     scripted: bool,
     /// The pixels on their way to the clipboard.
     copying: Option<Receiver<Result<Pixels, String>>>,
-    /// What the top bar says of a copy, and until when.
-    copied: Option<(f64, String)>,
+    /// What the top bar says of a copy or a place, and until when.
+    said: Option<(f64, String)>,
     /// The pictures on their way to files.
     saves: Saves,
     /// The scenes written since the window chose their place, each with its scene's number.
@@ -255,7 +255,7 @@ impl MapScreen {
             copy_wanted: false,
             scripted: false,
             copying: None,
-            copied: None,
+            said: None,
             saves: Saves::default(),
             scenes_written: channel(),
             pending_picture: None,
@@ -508,11 +508,12 @@ impl MapScreen {
         }
 
         self.act(&ctx);
+        self.pins_news(&ctx);
         self.scripted = renders.scripted();
         if copy_picture::wanted(&ctx) {
             if renders.large_open() {
                 if renders.copy_large(&ctx) {
-                    self.say_copied(&ctx, copy_picture::COPIED);
+                    self.say(&ctx, copy_picture::COPIED, copy_picture::SAYS_COPIED);
                 }
             } else {
                 self.copy_wanted = true;
@@ -563,7 +564,7 @@ impl MapScreen {
             self.preview.stop_keys(keys_taken);
             let changing = self.preview.ui(ui, &areas, bar, of, settings, aside, drawn);
             if self.preview.take_copied() {
-                self.say_copied(&ctx, copy_picture::COPIED);
+                self.say(&ctx, copy_picture::COPIED, copy_picture::SAYS_COPIED);
             }
             if let Some(camera) = self.preview.take_rendered() {
                 self.doc.render_started(camera);

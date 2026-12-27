@@ -129,16 +129,16 @@ impl MapScreen {
                 let size = pixels.size.map(|side| side as usize);
                 let image = ColorImage::from_rgb(size, &pixels.rgb);
                 copy_picture::copy(ctx, image, self.scripted);
-                self.say_copied(ctx, copy_picture::COPIED);
+                self.say(ctx, copy_picture::COPIED, copy_picture::SAYS_COPIED);
             }
-            Err(e) => self.say_copied(ctx, &e),
+            Err(e) => self.say(ctx, &e, copy_picture::SAYS_COPIED),
         }
     }
 
-    /// Has the top bar say `words` about a copy for a moment.
-    pub(super) fn say_copied(&mut self, ctx: &egui::Context, words: &str) {
-        let until = ctx.input(|i| i.time) + copy_picture::SAYS_COPIED;
-        self.copied = Some((until, words.to_string()));
+    /// Has the top bar say `words` for this many seconds.
+    pub(super) fn say(&mut self, ctx: &egui::Context, words: &str, seconds: f64) {
+        let until = ctx.input(|i| i.time) + seconds;
+        self.said = Some((until, words.to_string()));
         ctx.request_repaint();
     }
 

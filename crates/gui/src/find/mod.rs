@@ -7,7 +7,7 @@ use std::sync::Arc;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{self, Context, Event, Id, Key, Pos2, Rect};
-use project::{BiomeHeld, Holdings, MOST_SPOTS, SignHeld, Sought, Spots, TypedPlace};
+use project::{BiomeHeld, Holdings, MOST_SPOTS, SavedPlace, SignHeld, Sought, Spots, TypedPlace};
 use world::{ChunkPos, Dimension};
 
 mod card;
@@ -22,7 +22,7 @@ use marks::{Dot, Marks};
 use rows::Pick;
 
 use crate::opening::World;
-use crate::pins::Pin;
+use crate::pins::{Kind, Pin};
 use crate::view_keys;
 
 /// The farthest a typed place is taken from the middle of a world.
@@ -149,6 +149,29 @@ impl Finder {
         self.text.clear();
         self.chosen = None;
         self.row = 0;
+    }
+
+    /// Follows the saved place `old` to its new name, or lets it go if it was removed.
+    pub fn place_changed(&mut self, old: &SavedPlace, name: Option<&str>) {
+        let Some(Chosen::Pin(pin)) = &mut self.chosen else {
+            return;
+        };
+        let same = matches!(pin.kind, Kind::Saved(_))
+            && pin.name == old.name
+            && (pin.x, pin.y, pin.z) == (old.x, Some(old.y), old.z);
+        if !same {
+            return;
+        }
+        match name {
+            Some(name) => {
+                pin.name = name.to_string();
+                self.text = name.to_string();
+            }
+            None => {
+                self.clear();
+                self.open = false;
+            }
+        }
     }
 
     /// Takes the field's keys out of a frame's input: Ctrl+F, Escape and, with the focus, Up,
@@ -432,6 +455,37 @@ mod tests {
         };
         finder.filter(ctx, &mut raw);
         raw.events.len()
+    }
+
+    #[test]
+    fn the_card_of_a_place_follows_its_name_and_its_removal() {
+        let place = |name: &str| SavedPlace {
+            name: name.to_string(),
+            dimension: Dimension::Overworld,
+            x: 1,
+            y: 2,
+            z: 3,
+        };
+        let pin = Pin {
+            kind: Kind::Saved(0),
+            name: "Mill".to_string(),
+            x: 1,
+            y: Some(2),
+            z: 3,
+        };
+        let mut finder = Finder {
+            text: "Mill".to_string(),
+            chosen: Some(Chosen::Pin(pin)),
+            ..Finder::default()
+        };
+        // Another place's change leaves it.
+        finder.place_changed(&place("Barn"), None);
+        assert_eq!(finder.text, "Mill");
+        finder.place_changed(&place("Mill"), Some("Farm"));
+        assert_eq!(finder.text, "Farm");
+        assert!(matches!(&finder.chosen, Some(Chosen::Pin(p)) if p.name == "Farm"));
+        finder.place_changed(&place("Farm"), None);
+        assert!(finder.text.is_empty() && finder.chosen.is_none());
     }
 
     #[test]

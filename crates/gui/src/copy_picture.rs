@@ -54,6 +54,54 @@ mod tests {
         assert_eq!(checksum(&solid), 0xd94d_1218_6c0f_2fb7);
     }
 
+    /// A frame with a copy and a text field, which has the keyboard or not: whether the picture
+    /// is asked for, and the text that goes to the clipboard.
+    fn copy_beside_a_field(ctx: &egui::Context, focused: bool) -> (bool, Option<String>) {
+        let id = egui::Id::unique("a field");
+        let mut text = "Old mill".to_string();
+        let mut frame = |events| {
+            let raw = RawInput {
+                events,
+                ..RawInput::default()
+            };
+            let mut asked = false;
+            let mut output = ctx.run_ui(raw, |ui| {
+                asked = wanted(ui.ctx());
+                ui.add(egui::TextEdit::singleline(&mut text).id(id));
+                if focused {
+                    ui.memory_mut(|m| m.request_focus(id));
+                } else {
+                    ui.memory_mut(|m| m.surrender_focus(id));
+                }
+            });
+            output.textures_delta.clear();
+            let copied = output.platform_output.commands.into_iter().find_map(|c| {
+                let egui::OutputCommand::CopyText(text) = c else {
+                    return None;
+                };
+                Some(text)
+            });
+            (asked, copied)
+        };
+        frame(Vec::new());
+        frame(vec![Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        }]);
+        frame(vec![Event::Copy])
+    }
+
+    #[test]
+    fn a_field_in_use_copies_its_text_and_not_the_picture() {
+        let ctx = egui::Context::default();
+        let in_use = copy_beside_a_field(&ctx, true);
+        assert_eq!(in_use, (false, Some("Old mill".to_string())));
+        assert_eq!(copy_beside_a_field(&ctx, false), (true, None));
+    }
+
     #[test]
     fn only_a_copy_asks_for_the_picture() {
         let ctx = egui::Context::default();

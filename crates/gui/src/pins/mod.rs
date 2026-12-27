@@ -51,6 +51,18 @@ impl Pin {
     }
 }
 
+/// What became of a change to the saved places.
+#[derive(Debug, PartialEq)]
+pub enum News {
+    /// The file did not take it; the words say so.
+    Failed(&'static str),
+    /// This place has another name now, or is gone.
+    Changed(SavedPlace, Option<String>),
+}
+
+const NOT_SAVED: &str = "The place could not be saved";
+const NOT_CHANGED: &str = "The place could not be changed";
+
 /// The places of one open world.
 pub struct Pins {
     store: PlaceStore,
@@ -62,6 +74,8 @@ pub struct Pins {
     shown: Vec<(Kind, Rect, Option<Rect>)>,
     /// The name being typed.
     naming: Option<Naming>,
+    /// What the screen has not yet heard of.
+    news: Option<News>,
 }
 
 impl Pins {
@@ -73,7 +87,13 @@ impl Pins {
             spawn_y: None,
             shown: Vec::new(),
             naming: None,
+            news: None,
         }
+    }
+
+    /// What became of the last change, told once.
+    pub fn take_news(&mut self) -> Option<News> {
+        self.news.take()
     }
 
     /// Whether places can be saved.
@@ -134,8 +154,10 @@ impl Pins {
     /// Removes a saved place.
     pub fn remove(&mut self, n: usize) {
         if let Some(place) = self.saved(n) {
-            // A file that turned bad shows as not readable.
-            let _ = self.store.remove(&self.world, &place);
+            self.news = Some(match self.store.remove(&self.world, &place) {
+                Ok(()) => News::Changed(place, None),
+                Err(_) => News::Failed(NOT_CHANGED),
+            });
         }
     }
 

@@ -1,13 +1,13 @@
 //! The pins on the map and the isometric view, their menu and the field for their names.
 
-use eframe::egui::{Painter, Pos2, Rect};
+use eframe::egui::{Context, Painter, Pos2, Rect};
 
 use super::MapScreen;
 use super::places::points;
 use super::right_click::block_entries;
 use crate::column;
 use crate::menu::{Action, Entry};
-use crate::pins::Kind;
+use crate::pins::{Kind, News};
 
 /// The entry that saves a block as a place.
 pub(super) fn save_entry(block: [i32; 3]) -> Entry {
@@ -27,7 +27,22 @@ fn saved_entries(n: usize) -> [Entry; 2] {
     })
 }
 
+/// Seconds the top bar says that a place was not written.
+const SAYS_FAILED: f64 = 4.0;
+
 impl MapScreen {
+    /// Passes on what became of a change to the places: to the top bar and to "Find".
+    pub(super) fn pins_news(&mut self, ctx: &Context) {
+        match self.pins.take_news() {
+            Some(News::Failed(words)) => self.say(ctx, words, SAYS_FAILED),
+            Some(News::Changed(old, name)) => {
+                self.finder.place_changed(&old, name.as_deref());
+                ctx.request_repaint();
+            }
+            None => {}
+        }
+    }
+
     /// Opens the menu of a pin; false when none is at `at`.
     pub(super) fn pin_menu(&mut self, at: Pos2) -> bool {
         let Some(kind) = self.pins.hit(at) else {

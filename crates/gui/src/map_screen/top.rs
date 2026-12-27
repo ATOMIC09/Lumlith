@@ -191,13 +191,13 @@ impl MapScreen {
                 (saving.map.note()).map(|file| save::note(file.as_deref().map_err(String::as_str)))
             }
         };
-        // For its two seconds the copy is what was said last.
+        // For its few seconds this is what was said last.
         let now = ctx.input(|i| i.time);
-        let copied = self.copied.as_ref().filter(|c| now < c.0);
-        if let Some((until, _)) = copied {
+        let said = self.said.as_ref().filter(|c| now < c.0);
+        if let Some((until, _)) = said {
             ctx.request_repaint_after_secs((until - now) as f32 + 0.01);
         }
-        let note = copied
+        let note = said
             .map(|c| (c.1.to_string(), crate::theme::QUIET))
             .or(note);
         let note = note.as_ref().map(|(text, colour)| (text.as_str(), *colour));

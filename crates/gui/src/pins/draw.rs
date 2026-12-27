@@ -44,17 +44,33 @@ fn shape(tip: Pos2) -> Rect {
     Rect::from_min_max(tip - vec2(HEAD, RISE + HEAD), tip + vec2(HEAD, 0.0))
 }
 
-/// For each name in turn, whether it lies clear of those before it that show.
-fn clear_names(names: &[Rect]) -> Vec<bool> {
-    let mut held: Vec<Rect> = Vec::new();
-    let show = |&name: &Rect| {
-        let free = !held.iter().any(|h| h.intersects(name));
-        if free {
+/// The head of a pin, which no other pin's name may cover.
+fn head(tip: Pos2) -> Rect {
+    Rect::from_center_size(tip - vec2(0.0, RISE), vec2(2.0 * HEAD, 2.0 * HEAD))
+}
+
+/// Which names show, of pins with these heads and names: each in turn that lies clear of the
+/// other heads and of the names before it that show. That of the pin `top` shows whatever it
+/// covers, and the others give way to it.
+fn clear_names(pins: &[(Rect, Option<Rect>)], top: Option<usize>) -> Vec<bool> {
+    let mut held: Vec<Rect> = top.and_then(|t| pins[t].1).into_iter().collect();
+    let mut show = vec![false; pins.len()];
+    for (i, &(_, name)) in pins.iter().enumerate() {
+        let Some(name) = name else {
+            continue;
+        };
+        if top == Some(i) {
+            show[i] = true;
+            continue;
+        }
+        let mut others = pins.iter().enumerate().filter(|p| p.0 != i);
+        show[i] =
+            !held.iter().any(|h| h.intersects(name)) && !others.any(|(_, p)| p.0.intersects(name));
+        if show[i] {
             held.push(name);
         }
-        free
-    };
-    names.iter().map(show).collect()
+    }
+    show
 }
 
 impl Pins {
@@ -69,6 +85,11 @@ impl Pins {
         place: impl Fn([f64; 3]) -> Pos2,
         drawn: &mut Vec<String>,
     ) {
+        // Of the pins as they were drawn last, the one the pointer is on.
+        let pointer = painter.ctx().input(|i| i.pointer.latest_pos());
+        let pointed = pointer
+            .filter(|&p| clip.contains(p))
+            .and_then(|p| self.hit(p));
         self.shown.clear();
         let painter = painter.with_clip_rect(clip);
         let renamed = self.naming.as_ref().and_then(|n| n.renames());
@@ -78,7 +99,6 @@ impl Pins {
             if !clip.expand(200.0).contains(tip) {
                 continue;
             }
-            self.pin(&painter, tip);
             let held = renamed.is_some_and(|n| pin.kind == super::Kind::Saved(n));
             let words = text::shown(&pin.name).into_owned();
             let galley = painter.layout_no_wrap(words, regular(13.0), theme::TEXT);
@@ -87,14 +107,24 @@ impl Pins {
             let name = Rect::from_center_size(middle.round(), size);
             laid.push((pin, tip, (!held).then_some((name, galley))));
         }
-        let names: Vec<Rect> = laid
+        // All pins under all names.
+        for &(_, tip, _) in &laid {
+            self.pin(&painter, tip);
+        }
+        let rooms: Vec<_> = laid
             .iter()
-            .filter_map(|l| l.2.as_ref().map(|n| n.0))
+            .map(|l| (head(l.1), l.2.as_ref().map(|n| n.0)))
             .collect();
-        let mut show = clear_names(&names).into_iter();
-        for (pin, tip, name) in laid {
-            let name = name.filter(|_| show.next().unwrap_or(false));
-            let rect = name.map(|(rect, galley)| {
+        let top = pointed.and_then(|kind| laid.iter().position(|l| l.0.kind == kind));
+        let show = clear_names(&rooms, top);
+        let mut laid: Vec<_> = laid.into_iter().zip(show).collect();
+        // The pointed one is drawn last, so that it lies on top.
+        if let Some(top) = top {
+            let pointed = laid.remove(top);
+            laid.push(pointed);
+        }
+        for ((pin, tip, name), show) in laid {
+            let rect = name.filter(|_| show).map(|(rect, galley)| {
                 painter.rect_filled(rect, 3.0, theme::BAR);
                 let at = pos2(rect.center().x, rect.center().y);
                 text::galley(&painter, at, Align::Center, galley, theme::TEXT);
@@ -129,14 +159,28 @@ impl Pins {
 mod tests {
     use super::*;
 
+    fn at(x: f32) -> Rect {
+        Rect::from_min_size(pos2(x, 0.0), vec2(40.0, 16.0))
+    }
+
     #[test]
     fn a_name_over_an_earlier_one_is_left_out() {
-        let at = |x| Rect::from_min_size(pos2(x, 0.0), vec2(40.0, 16.0));
+        let far = head(pos2(0.0, 500.0));
+        let names = [at(0.0), at(30.0), at(60.0)].map(|n| (far, Some(n)));
         // The third lies only over the second, which does not show.
-        assert_eq!(
-            clear_names(&[at(0.0), at(30.0), at(60.0)]),
-            [true, false, true]
-        );
+        assert_eq!(clear_names(&names, None), [true, false, true]);
+        assert_eq!(clear_names(&names, Some(1)), [false, true, false]);
+    }
+
+    #[test]
+    fn a_name_over_another_head_is_left_out_unless_pointed_at() {
+        let own = pos2(20.0, 45.0);
+        let other = pos2(30.0, 25.0);
+        let pins = [(head(own), Some(at(0.0))), (head(other), None)];
+        assert_eq!(clear_names(&pins, None), [false, false]);
+        assert_eq!(clear_names(&pins, Some(0)), [true, false]);
+        // Its own head does not count.
+        assert_eq!(clear_names(&[(head(other), Some(at(0.0)))], None), [true]);
     }
 
     #[test]

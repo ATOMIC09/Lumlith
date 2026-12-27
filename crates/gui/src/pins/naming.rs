@@ -9,7 +9,7 @@ use eframe::egui::{
 use project::SavedPlace;
 use world::Dimension;
 
-use super::Pins;
+use super::{NOT_CHANGED, NOT_SAVED, News, Pins};
 use crate::fonts::regular;
 use crate::text;
 use crate::theme;
@@ -106,14 +106,14 @@ impl Pins {
 
     /// Draws the field above its pin, within `area`, and keeps or drops what was typed.
     pub fn field(&mut self, ctx: &Context, area: Rect, drawn: &mut Vec<String>) {
+        if let Some(keep) = self.naming.as_mut().and_then(|n| n.done.take()) {
+            // The field stays for a name the file did not take.
+            self.finish(keep);
+            ctx.request_repaint();
+        }
         let Some(naming) = &mut self.naming else {
             return;
         };
-        if let Some(keep) = naming.done {
-            self.finish(keep);
-            ctx.request_repaint();
-            return;
-        }
         // The pin is of another dimension.
         let Some(tip) = naming.tip else {
             self.naming = None;
@@ -179,7 +179,7 @@ impl Pins {
         }
     }
 
-    /// Ends the typing; an empty name keeps nothing.
+    /// Ends the typing; an empty name keeps nothing. A name that cannot be written stays typed.
     fn finish(&mut self, keep: bool) {
         let Some(naming) = self.naming.take() else {
             return;
@@ -188,9 +188,11 @@ impl Pins {
         if !keep || name.is_empty() {
             return;
         }
-        // A file that turned bad shows as not readable.
-        let _ = match naming.held {
-            Some((_, place)) => self.store.rename(&self.world, &place, name),
+        let news = match &naming.held {
+            Some((_, place)) => match self.store.rename(&self.world, place, name) {
+                Ok(()) => Some(News::Changed(place.clone(), Some(name.to_string()))),
+                Err(_) => Some(News::Failed(NOT_CHANGED)),
+            },
             None => {
                 let [x, y, z] = naming.block;
                 let place = SavedPlace {
@@ -200,8 +202,71 @@ impl Pins {
                     y,
                     z,
                 };
-                self.store.add(&self.world, place)
+                let added = self.store.add(&self.world, place);
+                added.err().map(|_| News::Failed(NOT_SAVED))
             }
         };
+        if matches!(news, Some(News::Failed(_))) {
+            self.naming = Some(naming);
+        }
+        self.news = news;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use super::*;
+
+    /// A places file in a new folder, and what keeps it from being written while it is there.
+    fn places(tag: &str) -> (PathBuf, PathBuf) {
+        let name = format!("lumlith-pins-{tag}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // The file is written through this one, which a folder of the name keeps from being.
+        let part = dir.join(format!("places.json.{}.part", std::process::id()));
+        (dir.join("places.json"), part)
+    }
+
+    fn typed(pins: &mut Pins, name: &str) {
+        pins.naming.as_mut().unwrap().name = name.to_string();
+        pins.finish(true);
+    }
+
+    #[test]
+    fn a_name_that_cannot_be_written_stays_typed() {
+        let (file, blocker) = places("unwritable");
+        let mut pins = Pins::new(Some(file.clone()), "w");
+        fs::create_dir(&blocker).unwrap();
+        pins.name_new(Dimension::Overworld, [1, 2, 3]);
+        typed(&mut pins, "Mill");
+        assert_eq!(pins.take_news(), Some(News::Failed(NOT_SAVED)));
+        assert_eq!(pins.naming.as_ref().unwrap().name, "Mill");
+        assert!(pins.saved(0).is_none());
+        fs::remove_dir(&blocker).unwrap();
+        pins.finish(true);
+        assert!(!pins.typing() && pins.take_news().is_none());
+        let place = pins.saved(0).unwrap();
+
+        fs::create_dir(&blocker).unwrap();
+        pins.name_again(0);
+        typed(&mut pins, "Farm");
+        assert_eq!(pins.take_news(), Some(News::Failed(NOT_CHANGED)));
+        assert_eq!(pins.naming.as_ref().unwrap().name, "Farm");
+        pins.remove(0);
+        assert_eq!(pins.take_news(), Some(News::Failed(NOT_CHANGED)));
+        assert_eq!(pins.saved(0).as_ref(), Some(&place));
+
+        fs::remove_dir(&blocker).unwrap();
+        pins.finish(true);
+        let renamed = News::Changed(place, Some("Farm".to_string()));
+        assert_eq!(pins.take_news(), Some(renamed));
+        let place = pins.saved(0).unwrap();
+        pins.remove(0);
+        assert_eq!(pins.take_news(), Some(News::Changed(place, None)));
+        fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 }
