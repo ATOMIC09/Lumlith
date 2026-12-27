@@ -644,6 +644,12 @@ impl ViewImage {
         })
     }
 
+    /// Makes the next step of refining start the sum anew, for a scene whose light has changed;
+    /// the picture stays until there are enough rays to show the new one.
+    pub fn restart_refine(&mut self) {
+        self.refining = Refining::default();
+    }
+
     /// Frees the buffers of quick light, for an image that keeps its picture; the next quick draw
     /// makes them again.
     pub fn release_quick(&mut self) {

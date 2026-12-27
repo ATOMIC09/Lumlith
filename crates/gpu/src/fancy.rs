@@ -9,7 +9,13 @@ use crate::camera::CameraParams;
 use crate::quick::{Shader, draw_rays};
 use crate::scene::{private::Sealed, shader_source};
 
-const FANCY_WGSL: &str = shader_source!("box_scene.wgsl", "light.wgsl", "ray.wgsl", "fancy.wgsl");
+const FANCY_WGSL: &str = shader_source!(
+    "box_scene.wgsl",
+    "light.wgsl",
+    "ray.wgsl",
+    "fancy_box.wgsl",
+    "fancy.wgsl"
+);
 
 /// The numbers of the game's own light that can be changed; the law is in `trace`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,11 +72,11 @@ pub struct FancySums {
 /// The light levels of a scene on the card, with the shader that draws them.
 pub struct FancyPainter {
     pub(crate) pipeline: wgpu::ComputePipeline,
-    /// The flags of the scene ids, the top grid and the pool of the levels.
-    levels: wgpu::Buffer,
-    top_at: u32,
-    pool_at: u32,
-    outside: u32,
+    /// The levels and the flags of the scene ids, as the scene's shader file has them.
+    pub(crate) levels: wgpu::Buffer,
+    pub(crate) top_at: u32,
+    pub(crate) pool_at: u32,
+    pub(crate) outside: u32,
 }
 
 impl FancyPainter {

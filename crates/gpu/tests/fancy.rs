@@ -329,3 +329,110 @@ fn water_fades_only_what_shows_the_sky() {
         assert!((got[c] - want).abs() < 0.01, "{got:?}: {want}");
     }
 }
+
+/// A floor over one region, 16 blocks high, with a roof at y 12 and a lower one at y 4, each over
+/// part of it.
+fn floor_region(device: &gpu::Gpu) -> gpu::RegionScene {
+    let (_, registry) = scene_and_registry();
+    let atlas = atlas();
+    let tints = TintColours::default();
+    let (scene, _) = scene_and_registry();
+    let mut words = trace::model_words(&registry, scene.models(), &atlas, &tints);
+    for face in words.faces.chunks_mut(trace::FACE_WORDS) {
+        if face[0] != trace::NO_TEXTURE {
+            face[..2].fill(0);
+        }
+    }
+    let place = atlas.place(atlas.ids["pattern"]);
+    let row = place.w as usize * 4;
+    let mut rgba = Vec::new();
+    for y in place.y..place.y + place.h {
+        let at = (y as usize * atlas.width as usize + place.x as usize) * 4;
+        rgba.extend_from_slice(&atlas.levels[0][at..at + row]);
+    }
+    let image = gpu::Image {
+        width: place.w,
+        height: place.h,
+        rgba,
+    };
+    let region = gpu::PreparedRegion::new(
+        [0, 0],
+        2,
+        16,
+        |bx, by, bz, ids| {
+            ids.fill(0);
+            // Cells in the order y, z, x.
+            if by == 0 {
+                ids[..64].fill(CUBE);
+                if (2..4).contains(&bx) && (2..4).contains(&bz) {
+                    ids[4 * 64..5 * 64].fill(CUBE);
+                }
+            } else if bx < 2 {
+                ids[4 * 64..5 * 64].fill(CUBE);
+            }
+            (bx >= 8 || bz >= 8).then_some(0)
+        },
+        |_, _| [0; 5],
+    );
+    let mut regions = gpu::RegionScene::new(device, 0, 16, 1 << 22).unwrap();
+    regions.add_models(&words, &[image]).unwrap();
+    regions.add_model_flags(&[3, 3]).unwrap();
+    regions.add(&region).unwrap();
+    regions
+}
+
+/// The picture of the floor seen at a slant, in the game's own light.
+fn floor_picture(regions: &mut gpu::RegionScene) -> Vec<u8> {
+    let painter = regions.fancy_painter().unwrap();
+    let mut slant = camera([32.0, 40.0, -16.0], 0.0, 40.0, Some(48.0));
+    (slant.width, slant.height) = (SIZE, SIZE);
+    let params = CameraParams::new(&slant, regions.corner());
+    let mut image = gpu::ViewImage::new(regions, [SIZE, SIZE]).unwrap();
+    image
+        .draw_fancy(
+            regions,
+            &painter,
+            &params,
+            &PathSettings::default(),
+            &look(),
+        )
+        .unwrap();
+    image.read().unwrap()
+}
+
+/// Levels of one byte everywhere in the region at 0 0 of [`floor_region`].
+fn levels(byte: u32) -> gpu::PreparedLevels {
+    gpu::PreparedLevels::new([0, 0], &vec![0x8000_0000 | byte; 2 * 64 * 64], &[])
+}
+
+#[test]
+fn a_region_without_levels_is_under_the_open_sky_and_a_ceiling_lays_places_open() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let mut regions = floor_region(&device);
+    let none = floor_picture(&mut regions);
+    regions.add_levels(&levels(0xf0)).unwrap();
+    assert!(floor_picture(&mut regions) == none);
+    assert!(regions.remove_levels([0, 0]));
+    regions.add_levels(&levels(0)).unwrap();
+    let dark = floor_picture(&mut regions);
+    assert!(dark != none);
+    assert!(regions.remove_levels([0, 0]));
+    assert!(floor_picture(&mut regions) == none);
+
+    // Under a ceiling the upper roof is gone, and what sees straight up to it has the open sky.
+    // The cover of hidden bricks is an id that no cell here has.
+    regions.set_ceiling(Some((8, 2)));
+    let open = floor_picture(&mut regions);
+    regions.add_levels(&levels(0)).unwrap();
+    let cut = floor_picture(&mut regions);
+    let pixels = |a: &[u8], b: &[u8]| a.chunks(4).zip(b.chunks(4)).filter(|p| p.0 != p.1).count();
+    let shaded = pixels(&cut, &open);
+    assert!(shaded > 0, "the lower roof shades nothing");
+    assert!(
+        shaded < (SIZE * SIZE / 4) as usize,
+        "{shaded} pixels differ"
+    );
+}

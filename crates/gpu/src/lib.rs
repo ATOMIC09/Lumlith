@@ -16,6 +16,7 @@ mod quick;
 mod region_atlas;
 mod region_data;
 mod region_lamps;
+mod region_levels;
 mod region_store;
 mod region_table;
 mod regions;
@@ -41,6 +42,7 @@ pub use quick::{
 };
 pub use region_atlas::Image;
 pub use region_data::PreparedRegion;
+pub use region_levels::PreparedLevels;
 pub use regions::{RegionScene, RegionStats};
 pub use scene::Traceable;
 pub use session::{PathBatch, PathSession, WINDOW_TARGET_SECONDS};

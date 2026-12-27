@@ -40,14 +40,23 @@ use crate::albedo::build_pipeline;
 use crate::region_atlas::{Image, ImageAtlas};
 use crate::region_data::{BLOCK_HEAD, BRICK_WORDS, PreparedRegion, REGION_BRICKS};
 use crate::region_lamps::{Lamp, border_block, neighbours, reaches};
+use crate::region_levels::{LevelStore, PreparedLevels};
 use crate::region_store::{Pool, SharedTable, Words};
 use crate::region_table::{REGION_BLOCKS, TABLE_SIDE, table};
 use crate::scene::{private, shader_source};
+use crate::{FancyPainter, albedo::limit_error};
 
 const ALBEDO_WGSL: &str = shader_source!("region_scene.wgsl", "albedo.wgsl");
 const PATH_WGSL: &str = shader_source!("region_scene.wgsl", "light.wgsl", "even.wgsl", "path.wgsl");
 const QUICK_WGSL: &str =
     shader_source!("region_scene.wgsl", "light.wgsl", "ray.wgsl", "quick.wgsl");
+const FANCY_WGSL: &str = shader_source!(
+    "region_scene.wgsl",
+    "light.wgsl",
+    "ray.wgsl",
+    "fancy_region.wgsl",
+    "fancy.wgsl"
+);
 const GUIDES_WGSL: &str = shader_source!(
     "region_scene.wgsl",
     "light.wgsl",
@@ -120,6 +129,13 @@ pub struct RegionScene {
     clean_pipelines: std::sync::OnceLock<crate::clean::CleanPipelines>,
     /// The pipelines of [`crate::ViewImage`], built on first use.
     view_pipelines: std::sync::OnceLock<crate::view_image::ViewPipelines>,
+    fancy_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
+    /// The light levels of the regions, made at the first use of the game's own light.
+    levels: Option<LevelStore>,
+    /// Per scene id (0 is air) what the model does to light.
+    flags: Vec<u32>,
+    /// The most bytes the buffer of levels grows to.
+    levels_limit: u64,
     words: Words,
     /// Models, parts, faces, emit data, emit faces.
     tables: [SharedTable; 5],
@@ -186,6 +202,10 @@ impl RegionScene {
             quick_pipeline: std::sync::OnceLock::new(),
             clean_pipelines: std::sync::OnceLock::new(),
             view_pipelines: std::sync::OnceLock::new(),
+            fancy_pipeline: std::sync::OnceLock::new(),
+            levels: None,
+            flags: vec![0],
+            levels_limit: u64::MAX,
             words,
             tables,
             places,
@@ -251,6 +271,92 @@ impl RegionScene {
         }
         self.commit();
         Ok(())
+    }
+
+    /// Appends what the models of the last [`RegionScene::add_models`] do to light, one word per
+    /// model as [`trace::Levels::flags`] has them; the game's own light needs them.
+    pub fn add_model_flags(&mut self, flags: &[u32]) -> Result<(), String> {
+        self.flags.extend_from_slice(flags);
+        match &mut self.levels {
+            Some(levels) => levels.add_flags(flags),
+            None => Ok(()),
+        }
+    }
+
+    /// The levels' store, made at its first use.
+    fn level_store(&mut self) -> Result<&mut LevelStore, String> {
+        if self.levels.is_none() {
+            let mut store = LevelStore::new(&self.device, &self.queue)?;
+            store.limit_to(self.levels_limit);
+            store.add_flags(&self.flags)?;
+            self.levels = Some(store);
+        }
+        self.levels.as_mut().ok_or_else(|| "no levels".to_string())
+    }
+
+    /// Puts the light levels of a region on the card. They are apart from the region: they stay
+    /// until [`RegionScene::remove_levels`].
+    pub fn add_levels(&mut self, levels: &PreparedLevels) -> Result<(), String> {
+        if levels.bricks_y != self.bricks_y {
+            return Err("the levels have another height than the scene".to_string());
+        }
+        self.level_store()?.add(levels)?;
+        self.commit();
+        Ok(())
+    }
+
+    /// Takes the levels of a region out; false when they were not there.
+    pub fn remove_levels(&mut self, pos: [i32; 2]) -> bool {
+        let removed = self.levels.as_mut().is_some_and(|l| l.remove(pos));
+        if removed {
+            self.commit();
+        }
+        removed
+    }
+
+    /// The bytes of the buffer of levels.
+    pub fn levels_buffer_bytes(&self) -> u64 {
+        self.levels.as_ref().map_or(0, LevelStore::buffer_bytes)
+    }
+
+    /// Never makes the buffer of levels larger than `bytes` bytes (or what it has already).
+    pub fn limit_levels(&mut self, bytes: u64) {
+        self.levels_limit = bytes;
+        if let Some(levels) = &mut self.levels {
+            levels.limit_to(bytes);
+        }
+    }
+
+    /// The painter of the game's own light for what the scene holds now; take a new one after
+    /// models, regions or levels came or went. A region without levels counts as open sky without
+    /// lamps.
+    pub fn fancy_painter(&mut self) -> Result<FancyPainter, String> {
+        let pipeline = match self.fancy_pipeline.get() {
+            Some(pipeline) => pipeline.clone(),
+            None => {
+                let shift = self.pool.page_shift;
+                let built = build_pipeline(&self.device, "region fancy", FANCY_WGSL, shift)?;
+                self.fancy_pipeline.get_or_init(|| built).clone()
+            }
+        };
+        let first = self.levels.is_none();
+        let (levels, top_at) = self.level_store()?.bound();
+        if first {
+            // The new buffer has no place table yet.
+            self.commit();
+        }
+        limit_error(
+            "the buffer of light levels",
+            levels.size(),
+            self.device.limits().max_storage_buffer_binding_size,
+        )?;
+        Ok(FancyPainter {
+            pipeline,
+            levels,
+            top_at,
+            pool_at: 0,
+            outside: 0,
+        })
     }
 
     /// Adds a region whose models were added. An error, with nothing changed, when it is there
@@ -512,6 +618,9 @@ impl RegionScene {
         }
         let t = table(self.origin, &blocks);
         self.words.write(self.places, &t.places);
+        if let Some(levels) = &self.levels {
+            levels.write_places(self.origin);
+        }
         let lamps = self
             .lamp_blocks
             .iter()

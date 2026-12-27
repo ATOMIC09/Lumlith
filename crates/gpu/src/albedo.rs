@@ -528,6 +528,11 @@ mod tests {
             ("ray.wgsl", include_str!("shaders/ray.wgsl")),
             ("quick.wgsl", include_str!("shaders/quick.wgsl")),
             ("fancy.wgsl", include_str!("shaders/fancy.wgsl")),
+            ("fancy_box.wgsl", include_str!("shaders/fancy_box.wgsl")),
+            (
+                "fancy_region.wgsl",
+                include_str!("shaders/fancy_region.wgsl"),
+            ),
             ("albedo.wgsl", include_str!("shaders/albedo.wgsl")),
             ("view.wgsl", include_str!("shaders/view.wgsl")),
             ("guides.wgsl", include_str!("shaders/guides.wgsl")),
@@ -554,7 +559,9 @@ mod tests {
                 above = line;
             }
             assert!(
-                loops > 0 || name.ends_with("_scene.wgsl") || name == "light.wgsl",
+                loops > 0
+                    || name.ends_with("_scene.wgsl")
+                    || ["light.wgsl", "fancy_box.wgsl", "fancy_region.wgsl"].contains(&name),
                 "{name}: no loop found"
             );
         }

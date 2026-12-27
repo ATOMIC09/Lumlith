@@ -1,7 +1,9 @@
 // The game's own light: no sun or cloud shadows, one brightness per side, soft dark corners and
 // lamp light that fades from block to block, by the two light levels of every cell. All of it is
 // counted in display values: colour = texel x side x light. The walk is in `walk.wgsl`, the sky in
-// `light.wgsl` and the way of a ray in `ray.wgsl`, placed before this file with `box_scene.wgsl`.
+// `light.wgsl` and the way of a ray in `ray.wgsl`, placed before this file with a scene file and the
+// file that looks up the levels of that kind of scene (`fancy_box.wgsl`, `fancy_region.wgsl`):
+// `cell_flags`, `cell_levels` and `under_ceiling`.
 
 // The numbers of the look, filled by `fancy.rs`.
 struct FancyU {
@@ -11,16 +13,17 @@ struct FancyU {
     sky: vec4<f32>,
     // The factor of the lamps and the openness of a cell that darkens corners; the rest is unused.
     numbers: vec4<f32>,
-    // Where the top grid and the pool of the levels begin in `levels`, the byte of open air
-    // outside the box, and 1 to write the facts instead of the light.
+    // For a box, where the top grid and the pool of the levels begin in `levels` and the byte of
+    // open air outside it; for regions, `top_at` is where the flags of the scene ids begin and the
+    // two others are not used. Then 1 to write the facts instead of the light.
     top_at: u32,
     pool_at: u32,
     outside: u32,
     facts: u32,
 }
 
-// A word per scene id with what the model does to light (bit 0 nothing gets in, bit 1 darkens
-// corners), then the levels in bricks (`Levels` in levels.rs).
+// The levels of every cell and a word per scene id with what the model does to light (bit 0
+// nothing gets in, bit 1 darkens corners), as the scene's file says.
 @group(0) @binding(10) var<storage, read> levels: array<u32>;
 @group(0) @binding(11) var<uniform> fancy: FancyU;
 
@@ -37,27 +40,6 @@ var<private> g_wet: bool;
 var<private> g_record: array<f32, 8>;
 // Set when the ray met a surface: it is not the sky alone.
 var<private> g_met: bool;
-
-fn cell_flags(c: vec3<i32>) -> u32 {
-    return levels[scene_cell(c)];
-}
-
-// The sky and the block level of a cell; open air outside the box.
-fn cell_levels(c: vec3<i32>) -> vec2<f32> {
-    var byte = fancy.outside;
-    if all(c >= vec3<i32>(0)) && all(c < g_size) {
-        let b = c >> vec3<u32>(3u);
-        let entry = levels[fancy.top_at + u32((b.y * g_grid.z + b.z) * g_grid.x + b.x)];
-        if (entry & 0x80000000u) != 0u {
-            byte = entry & 0xffu;
-        } else {
-            let l = c & vec3<i32>(7);
-            let at = entry * 512u + u32((l.y << 6u) | (l.z << 3u) | l.x);
-            byte = (levels[fancy.pool_at + (at >> 2u)] >> (8u * (at & 3u))) & 0xffu;
-        }
-    }
-    return vec2<f32>(f32(byte >> 4u), f32(byte & 15u));
-}
 
 // The share of a light level of the brightest, `fancy_curve`.
 fn curve(level: f32) -> f32 {
@@ -150,6 +132,40 @@ fn corner_light(point: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return mixed;
 }
 
+// The see-through surfaces a ray up to a ceiling passes; the next one stops it.
+const SKY_CROSSINGS: u32 = 4u;
+
+// True when a ray straight up from `point` leaves the scene without meeting a full surface or
+// water, whose own levels are right with and without what a ceiling takes away; the ray starts out
+// ignoring the part (`cell`, `part`) when `skip`.
+fn sees_the_ceiling(point: vec3<f32>, skip: bool, cell: vec3<i32>, part: u32) -> bool {
+    var o = point;
+    let up = vec3<f32>(0.0, 1.0, 0.0);
+    g_skip_on = skip;
+    g_skip_cell = cell;
+    g_skip_part = part;
+    // Only the distance, the coverage and the spot are read here.
+    g_want_linear = false;
+    var open = false;
+    // Ends: `i` counts up to the fixed `SKY_CROSSINGS`.
+    for (var i = 0u; i <= SKY_CROSSINGS; i++) {
+        let hit = trace_counting(o, up);
+        if !hit.found {
+            open = true;
+            break;
+        }
+        if hit.coverage >= 1.0 || words[hit.pword + 2u] == 1u {
+            break;
+        }
+        o = o + up * hit.t;
+        g_skip_on = true;
+        g_skip_cell = hit.cell;
+        g_skip_part = hit.part;
+    }
+    g_want_linear = true;
+    return open;
+}
+
 // The display value of a surface met from `origin` along `dir`.
 fn surface_light(hit: Hit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     g_met = true;
@@ -171,6 +187,14 @@ fn surface_light(hit: Hit, origin: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         at = vec3<f32>(cell_levels(hit.cell), 1.0);
     } else {
         at = corner_light(point, hit.normal);
+    }
+    // The levels are those of the whole world: a ceiling lays places open to the sky.
+    // Not under water, where the level falls as before.
+    let above = point + hit.normal * OFFSET;
+    let under_water = !liquid && holds_water(scene_cell(vec3<i32>(floor(above))));
+    if under_ceiling() && !under_water && sees_the_ceiling(above, as_up, hit.cell, hit.part) {
+        // A water surface under the open sky has a step less in its own cell.
+        at.x = max(at.x, select(15.0, 14.0, liquid));
     }
     g_texel = texel;
     g_levels = at.xy;
@@ -267,6 +291,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             linear[i + k] = g_record[k];
         }
         return;
+    }
+    if g_hole {
+        // No light is below 0: `view.wgsl` draws this as transparent.
+        sum = vec4<f32>(-1.0);
     }
     linear[i] = sum.x;
     linear[i + 1u] = sum.y;

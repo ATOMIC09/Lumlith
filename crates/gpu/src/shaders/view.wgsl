@@ -100,6 +100,11 @@ fn fancy_image(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let i = (gid.y * view.size.x + gid.x) * 4u;
+    // A hole of a draft (`fancy.wgsl`).
+    if sums[i] < 0.0 {
+        textureStore(image, gid.xy, vec4<f32>(0.0));
+        return;
+    }
     let v = vec3<f32>(sums[i], sums[i + 1u], sums[i + 2u]) * view.above;
     var bytes: vec3<f32>;
     if sums[i + 3u] == 0.0 {
