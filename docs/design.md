@@ -14,7 +14,7 @@ The look of the window, picked by the user from the M6 T1 mockups (decision 121)
 
 **The window never sends anybody to the command line.** What is missing or was not found is chosen in the window, right where it says so.
 
-**A setting is in the scene or in the app, never in both.** The scene is what belongs to one picture: world, box, camera, time, clouds, brightness, field of view, fog, resolution, samples. It stands under "Scene" and in the scene file, and a newly opened world starts with the usual values. The settings are what belongs to the app: path tracing, remove noise, folders, shading, water depth, updates. They stand under "Settings" and in the menu, and are the same at the next start. Opening a scene never changes a setting.
+**A setting is in the scene or in the app, never in both.** The scene is what belongs to one picture: world, box, camera, look, time, clouds, brightness, field of view, fog, resolution, samples. It is in the scene file, and a newly opened world starts with the usual values. The settings are what belongs to the app: path tracing, remove noise, folders, shading, water depth, updates. They stand under "Settings" and in the menu, and are the same at the next start. Opening a scene never changes a setting.
 
 ## Colours
 
@@ -178,12 +178,13 @@ Everything but drawing and moving the box on the map works without a pointer.
 | Sky colour where no land is | Belongs to the time of day |
 | Time of day strip and clock, and the sun dial; only in the overworld | Sets sun, shadows and lamps; the Nether and the End have no sun |
 | "Shading" | Off shows the plain colours with a fixed shade per side |
-| "Path tracing", off at the first start, remembered | The light of a finished render; costs time and power, so only on request. One switch for this tab and 3D |
+| "Look" without a heading: "Preview", "Path tracing"; "Preview" at the first start, remembered apart from 3D; dimmed while "Shading" is off | How the picture is lit. "Path tracing" costs time and power, so only on request. The view is the look itself, so there is no "Show in 3D view" |
+| The sample picture above it, as in 3D, but the pond seen from above; there while the height scale keeps 180 points beside it | Says what a look does before the whole view is made anew |
 | Turn left, the direction one looks to ("North-west"), turn right | Shows what stands behind; the word says how the picture lies against the map. The picture spins the way the arrow points. The view swings round in 0.3 s, so that the eye can follow where each thing went |
 | Height scale with "Hide above" | Opens roofs; its value is the map's |
 | "This part is too dense for this zoom. Zoom in." | Says why a part stays empty |
 
-**3D.** The picture keeps the output's shape, as large as it fits; the controls of the render sit in the side column. The side column has what preview and render share at the top, then the preview's switch, a line, and the render; in a window too low for that its rows stand closer.
+**3D.** The picture keeps the output's shape, as large as it fits; the controls of the render sit in the side column, in two tabs; a line, the button "Render" and the queue stand under both. In a low window the rows stand closer.
 
 | Part | Reason |
 | --- | --- |
@@ -191,22 +192,23 @@ Everything but drawing and moving the box on the map works without a pointer.
 | "Drag to look, W A S D to fly, E and Q for up and down, Ctrl for faster", until a movement key was used once | The keys cannot be guessed |
 | "Speed: 40 blocks per second", for a moment after the wheel | Shows what the wheel did |
 | X, Y and Z of the camera, in whole blocks, at the left of the status bar | Says where one stands, as the map does under the pointer |
-| Heading "Scene" | Says what the scene's file keeps: all that stands below it down to the line, and the box |
+| Tabs "Scene" and "Render"; "Scene" at the start of the program, then the one used last | One column would no longer fit. "Scene" is how the picture looks, "Render" what file comes out |
+| **Scene:** the sample picture, a pond at dusk with torches, 280 x 140, in the look that is chosen or under the pointer | Water, lamps and mirrors show what a look does; the same place each time, so that only the look changes. A render by Lumlith that comes with the program. Where the column is too low it stands beside the row while the pointer rests on a word |
+| "Look" without a heading: "Preview", "Path tracing"; the second in a new scene | How the scene is lit, in the view, in the render and in the file. "Preview" is the quick light: real shadows of the sun, no noise, done in one go |
+| "Show in 3D view"; remembered; dimmed with "Preview" | Whether the view shows the look itself, or the light of "Preview" while one flies and builds: the graphics card rests then. With "Preview" both are the same |
 | Time of day strip and clock, in the overworld | Sets the sun; the colours show where night starts. The scene keeps the time in the other dimensions, which have no sun |
 | "Clouds", in the overworld: "Off", or their height, Y 64 to 1,024, with a mark at 192 and the hint "In the game: Y 192"; at 192 in a new scene, never changes by itself | A big box is seen from far above and a tall building reaches over them: there the clouds are in the way, or wanted at another height. One row like "Fog", so the column gets no higher |
 | "Purple glow", in the End, in the place of "Clouds"; on in a new scene | Whether the End's sky glows |
 | "Brightness" | Makes a dark place readable, or a bright one softer |
-| "Field of view", 30 to 110 degrees | How much of the scene the picture takes in; a wide angle for rooms, a narrow one for far buildings |
 | "Fog": "Off", or the distance where nothing but fog is left, 2048 to 64 blocks | Lets the cut edge of a box melt into the sky, and gives depth. Starts "Off" in every new box. In the Nether a mark and the hint "In the game: 96 blocks" give the game's own distance, to find and set it |
-| "Resolution", "Samples" | The output of this scene |
-| A line and the heading "Settings" | What stands below is the same for every scene |
-| "Path traced preview" | Changes only the picture on screen; a render is always path traced. Off shows a quick light without noise and leaves the graphics card at rest; on shows the light of the render |
-| "Remove noise"; on at the first start, remembered | Takes the grain out of renders and of a path traced preview; off for those who clean pictures elsewhere or want the finest texture of light |
+| "Field of view", 30 to 110 degrees | How much of the scene the picture takes in; a wide angle for rooms, a narrow one for far buildings |
+| **Render:** "Resolution", "Samples" | The output of this scene. "Samples" is dimmed with "Preview", which has none |
+| "Remove noise"; on at the first start, remembered; dimmed with "Preview" | Takes the grain out of renders and of the view; off for those who clean pictures elsewhere or want the finest texture of light |
 | "Save to" and the folder's name, the whole path as a hint | Chooses where renders go; remembered. Screenshots and scenes have folders of their own, so that one of them does not send the next render elsewhere |
-| "File": "PNG", "PNG 16-bit", "EXR", each with a hint; remembered | For those who go on working on the picture: more steps between colours, or the whole light. The same for every scene, so it stands under "Settings"; a screenshot stays a PNG |
-| "About 8 s to render, path traced"; in the lowest window in the button, "Render, about 8 s" | The user lowers resolution or samples when it is too long, and sees how the picture is made |
+| "File": "PNG", "PNG 16-bit", "EXR", each with a hint; remembered | For those who go on working on the picture: more steps between colours, or the whole light. The same for every scene; a screenshot stays a PNG |
+| **Under both:** "About 8 s to render"; in a low window in the button, "Render, about 8 s" | The user lowers resolution or samples when it is too long |
 | Render | Starts a render; more clicks make a queue |
-| Queue row: picture (112 x 63), state, resolution and samples; in the lowest window one line, 28 high | Tells the renders apart. The running one shows the picture so far: a wrong camera or time of day is seen after a second, not at the end |
+| Queue row: picture (112 x 63), state, resolution and samples, or "Preview"; in the lowest window one line, 28 high | Tells the renders apart. The running one shows the picture so far: a wrong camera or time of day is seen after a second, not at the end |
 | A click on the picture of the running one (hint "Show large"): the render in place of the 3D picture, under it "576 of 1024 samples, about 37 s left", "Finish now" and "Back to 3D" (also Escape); once done "Open" | To judge it while it runs. Nothing opens by itself. "Screenshot" and Ctrl+C take this picture then |
 | "Finish now", from the first sample on | Good enough is good enough: it saves the picture as it is, and the row says how many samples it has. The "x" throws it away |
 | Progress bar with samples, on the running row only | Shows whether to wait |

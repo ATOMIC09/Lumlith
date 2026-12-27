@@ -597,4 +597,10 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 - Not proved with a real world: the old flower names (375). A Java world in a `.zip` that keeps its player in a file of its own has no "Your last position".
 - Tests: all 73 programs on the state before the groups (1,784 tests, none failed), then all of `project`, `gui`, `cli` and `xtask` again on the last state (760, none failed; one crash, 381). Format, clippy, dependencies and licences are clean, all 19 world manifests right, no private words in the commits since 1.2.1. Compared with 1.2.1, 9 of 17 Bedrock pictures are the same to the byte, all maps among them; the others differ at plants and in the noise beside them.
 - Published on 2026-12-27. The text of a tag needs its headings (`## New`, `## Fixed`, see `docs/release.md`); they were missing here and were added in the draft.
-- Next: 1.3.0, not begun; the plan is private (303).
+- Next: 1.3.0; the plan is private (303).
+
+## 1.3.0, begun 2026-12-27
+
+- Part 1 is built: tabs "Scene" and "Render" in the column of 3D (382), the row "Look" with "Preview" and "Path tracing" in 3D and on Isometric, "Show in 3D view" (383), scene files of version 2 only where needed (384), sample pictures (385). `gui`: `preview_tabs.rs`, `look_row.rs`, `look_sample.rs`, `iso_screen/room.rs`; `project`: `SceneMode::Preview`, `Mode::Preview`; `gpu`: `render_quick_linear`.
+- Checked: tests of `project`, `gui` and `cli` (761, none failed), format, clippy; a render of each look from the window equals the command line; pictures of path tracing and Isometric equal 1.2.2 to the byte. The full test waits for the end of the version (359).
+- The user tries the first build. Then the next part, with the user's word.
