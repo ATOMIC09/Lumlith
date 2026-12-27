@@ -161,6 +161,7 @@ impl LoadedScene {
             Mode::Path(_) => Mode::Path(self.path_settings(scene)),
             Mode::Preview(_) => Mode::Preview(self.path_settings(scene)),
             Mode::Albedo => Mode::Albedo,
+            Mode::Fancy(_, brightness) => Mode::Fancy(self.path_settings(scene), brightness),
         }
     }
 

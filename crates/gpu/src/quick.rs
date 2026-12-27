@@ -115,14 +115,23 @@ pub(crate) struct QuickBuffers {
     light: wgpu::Buffer,
     /// The places in the pixel of the sub-pictures of a dispatch.
     places: wgpu::Buffer,
-    /// Three `f32` of linear light per pixel.
+    /// Three `f32` of linear light per pixel (more for the game's own light).
     pub linear: wgpu::Buffer,
 }
 
 impl QuickBuffers {
     /// Buffers for pictures of `size`.
     pub fn new(device: &wgpu::Device, size: [u32; 2]) -> Result<QuickBuffers, String> {
-        let bytes = u64::from(size[0]) * u64::from(size[1]) * 12;
+        QuickBuffers::with_floats(device, size, 3)
+    }
+
+    /// Buffers for pictures of `size` with `floats` numbers per pixel.
+    pub fn with_floats(
+        device: &wgpu::Device,
+        size: [u32; 2],
+        floats: u32,
+    ) -> Result<QuickBuffers, String> {
+        let bytes = u64::from(size[0]) * u64::from(size[1]) * u64::from(floats) * 4;
         let limits = device.limits();
         crate::albedo::limit_error(
             "the buffer of linear light",
@@ -193,25 +202,28 @@ impl QuickBuffers {
         bound: &private::Bound<'_>,
         pipeline: &wgpu::ComputePipeline,
         camera: &wgpu::Buffer,
+        more: &[wgpu::BindGroupEntry<'_>],
     ) -> wgpu::BindGroup {
         fn entry(binding: u32, resource: wgpu::BindingResource<'_>) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry { binding, resource }
         }
+        let mut entries = vec![
+            entry(0, camera.as_entire_binding()),
+            entry(1, bound.words.as_entire_binding()),
+            entry(2, bound.pages[0].as_entire_binding()),
+            entry(3, bound.pages[1].as_entire_binding()),
+            entry(4, bound.pages[2].as_entire_binding()),
+            entry(5, bound.pages[3].as_entire_binding()),
+            entry(6, wgpu::BindingResource::TextureView(bound.atlas)),
+            entry(7, self.linear.as_entire_binding()),
+            entry(8, self.places.as_entire_binding()),
+            entry(9, self.light.as_entire_binding()),
+        ];
+        entries.extend_from_slice(more);
         bound.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("quick"),
             layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                entry(0, camera.as_entire_binding()),
-                entry(1, bound.words.as_entire_binding()),
-                entry(2, bound.pages[0].as_entire_binding()),
-                entry(3, bound.pages[1].as_entire_binding()),
-                entry(4, bound.pages[2].as_entire_binding()),
-                entry(5, bound.pages[3].as_entire_binding()),
-                entry(6, wgpu::BindingResource::TextureView(bound.atlas)),
-                entry(7, self.linear.as_entire_binding()),
-                entry(8, self.places.as_entire_binding()),
-                entry(9, self.light.as_entire_binding()),
-            ],
+            entries: &entries,
         })
     }
 }
@@ -290,8 +302,7 @@ fn render_stepped(
         .rgb)
 }
 
-/// The sums of `rays` sub-pictures, `step` of them in a dispatch. With `watch` a dispatch draws a
-/// band of rows, is waited for and reported, and the draw can be cancelled before the next.
+/// The sums of `rays` sub-pictures in quick light, `step` of them in a dispatch.
 fn draw_sums(
     scene: &impl Traceable,
     camera: &CameraParams,
@@ -301,6 +312,39 @@ fn draw_sums(
     flat: bool,
     watch: Option<&dyn trace::Watch>,
 ) -> Result<Option<Vec<f32>>, String> {
+    let shader = Shader {
+        pipeline: scene.quick_pipeline()?,
+        floats: 3,
+        more: &[],
+        flat,
+        lamps: scene.bound().aims,
+    };
+    draw_rays(scene, camera, path, &shader, rays, step, watch)
+}
+
+/// A pipeline that draws pictures as quick light does, and what it needs beside it.
+pub(crate) struct Shader<'a> {
+    pub pipeline: &'a wgpu::ComputePipeline,
+    /// The numbers per pixel it writes.
+    pub floats: u32,
+    /// The bindings it has beside those of quick light.
+    pub more: &'a [wgpu::BindGroupEntry<'a>],
+    pub flat: bool,
+    /// Lamps light the surfaces near them.
+    pub lamps: bool,
+}
+
+/// The numbers of `rays` sub-pictures, `step` of them in a dispatch. With `watch` a dispatch draws
+/// a band of rows, is waited for and reported, and the draw can be cancelled before the next.
+pub(crate) fn draw_rays(
+    scene: &impl Traceable,
+    camera: &CameraParams,
+    path: &trace::PathSettings,
+    shader: &Shader<'_>,
+    rays: u32,
+    step: u32,
+    watch: Option<&dyn trace::Watch>,
+) -> Result<Option<Vec<f32>>, String> {
     let [width, height] = camera.size;
     if width == 0 || height == 0 {
         return Err("the size must not be zero".to_string());
@@ -308,8 +352,8 @@ fn draw_sums(
     check_rays(rays)?;
     let bound = scene.bound();
     let device = bound.device;
-    let pipeline = scene.quick_pipeline()?;
-    let quick = QuickBuffers::new(device, camera.size)?;
+    let pipeline = shader.pipeline;
+    let quick = QuickBuffers::with_floats(device, camera.size, shader.floats)?;
     let cam = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("camera"),
         contents: bytemuck::bytes_of(camera),
@@ -322,7 +366,7 @@ fn draw_sums(
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let group = quick.bind_group(&bound, pipeline, &cam);
+    let group = quick.bind_group(&bound, pipeline, &cam, shader.more);
     let step = step.clamp(1, PER_DISPATCH);
     let mut band = match watch {
         Some(_) => FIRST_BAND.min(height),
@@ -345,7 +389,14 @@ fn draw_sums(
                 rows: row..row.saturating_add(band).min(height),
             };
             let rows = part.rows.end - part.rows.start;
-            quick.write_light(bound.queue, path, bound.aims, &part, flat, bound.sky_at)?;
+            quick.write_light(
+                bound.queue,
+                path,
+                shader.lamps,
+                &part,
+                shader.flat,
+                bound.sky_at,
+            )?;
             let mut encoder = device.create_command_encoder(&Default::default());
             {
                 let mut pass = encoder.begin_compute_pass(&Default::default());

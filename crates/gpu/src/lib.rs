@@ -7,6 +7,7 @@ mod camera;
 mod clean;
 #[cfg(test)]
 mod even;
+mod fancy;
 mod map_draw;
 mod map_tiles;
 mod path;
@@ -26,6 +27,7 @@ mod wait;
 pub use albedo::{AlbedoImage, GpuScene, render_albedo, time_albedo};
 pub use camera::CameraParams;
 pub use clean::{CleanTimes, Cleaner};
+pub use fancy::{FancyLook, FancyNumbers, FancyPainter, FancySums};
 pub use map_draw::{BiomeColours, MapImage, MapRequest, MapScene, TintInput, draw_map};
 pub use map_tiles::{MapPainter, MapRegion, MapTile};
 pub use path::{

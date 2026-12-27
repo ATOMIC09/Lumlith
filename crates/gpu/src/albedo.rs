@@ -16,7 +16,7 @@ use crate::scene::{Traceable, private, shader_source};
 /// The albedo shader of one box.
 const ALBEDO_WGSL: &str = shader_source!("box_scene.wgsl", "albedo.wgsl");
 /// The quick light shader of one box.
-const QUICK_WGSL: &str = shader_source!("box_scene.wgsl", "light.wgsl", "quick.wgsl");
+const QUICK_WGSL: &str = shader_source!("box_scene.wgsl", "light.wgsl", "ray.wgsl", "quick.wgsl");
 /// The guides shader of one box, for the noise filter.
 const GUIDES_WGSL: &str = shader_source!(
     "box_scene.wgsl",
@@ -525,7 +525,9 @@ mod tests {
             ),
             ("path.wgsl", include_str!("shaders/path.wgsl")),
             ("light.wgsl", include_str!("shaders/light.wgsl")),
+            ("ray.wgsl", include_str!("shaders/ray.wgsl")),
             ("quick.wgsl", include_str!("shaders/quick.wgsl")),
+            ("fancy.wgsl", include_str!("shaders/fancy.wgsl")),
             ("albedo.wgsl", include_str!("shaders/albedo.wgsl")),
             ("view.wgsl", include_str!("shaders/view.wgsl")),
             ("guides.wgsl", include_str!("shaders/guides.wgsl")),

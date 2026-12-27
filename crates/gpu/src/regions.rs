@@ -46,7 +46,8 @@ use crate::scene::{private, shader_source};
 
 const ALBEDO_WGSL: &str = shader_source!("region_scene.wgsl", "albedo.wgsl");
 const PATH_WGSL: &str = shader_source!("region_scene.wgsl", "light.wgsl", "even.wgsl", "path.wgsl");
-const QUICK_WGSL: &str = shader_source!("region_scene.wgsl", "light.wgsl", "quick.wgsl");
+const QUICK_WGSL: &str =
+    shader_source!("region_scene.wgsl", "light.wgsl", "ray.wgsl", "quick.wgsl");
 const GUIDES_WGSL: &str = shader_source!(
     "region_scene.wgsl",
     "light.wgsl",

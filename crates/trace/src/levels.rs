@@ -33,7 +33,13 @@ pub struct Levels {
     outside: u8,
     top: Vec<u32>,
     pool: Vec<u8>,
+    flags: Vec<u32>,
 }
+
+/// In [`Levels::flags`]: nothing gets into the cell.
+pub const SOLID_CELL: u32 = 1;
+/// In [`Levels::flags`]: the cell darkens the corners around it.
+pub const DARK_CELL: u32 = 2;
 
 impl Levels {
     /// The levels of `scene`, whose models are those of `registry`; `None` when `watch` cancels.
@@ -53,6 +59,10 @@ impl Levels {
                     .iter()
                     .map(|&id| light_of(registry.get(id), registry.states(id))),
             )
+            .collect();
+        let flags = kinds
+            .iter()
+            .map(|k| (u32::from(k.loss >= SOLID) * SOLID_CELL) | (u32::from(k.darkens) * DARK_CELL))
             .collect();
         let grid = scene.grid();
         let outside = if open_sky { 15 << SKY } else { 0 };
@@ -81,7 +91,9 @@ impl Levels {
                 watch.progress(2 + 15 * channel as u64 + 16 - level, TOTAL);
             })?;
         }
-        Some(field.packed(outside))
+        let mut levels = field.packed(outside);
+        levels.flags = flags;
+        Some(levels)
     }
 
     /// The byte of the cell at world coordinates: `sky << 4 | block`; outside the box that of
@@ -100,6 +112,17 @@ impl Levels {
         }
         let at = ((y % BRICK) << 6) | ((z % BRICK) << 3) | (x % BRICK);
         self.pool[entry as usize * BRICK_CELLS + at]
+    }
+
+    /// What each scene id does to the light around it, bits [`SOLID_CELL`] and [`DARK_CELL`]; id 0
+    /// is air.
+    pub fn flags(&self) -> &[u32] {
+        &self.flags
+    }
+
+    /// The byte of open air outside the box.
+    pub fn outside(&self) -> u8 {
+        self.outside
     }
 
     /// One entry per brick of the scene, in its order: `UNIFORM_BIT | byte` for a brick of one
@@ -374,6 +397,7 @@ impl Field<'_> {
             outside,
             top,
             pool,
+            flags: Vec::new(),
         }
     }
 }

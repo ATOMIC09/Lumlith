@@ -24,7 +24,7 @@ pub use camera::Camera;
 pub use colour::{SHOULDER_START, Tone, shoulder, to_linear, to_srgb};
 pub use emitter::{EMITTER_C, day_factor};
 pub use icon::{Icon, IconLevel, IconTerm, SplitIcon, Vary, make_icon, make_split_icons};
-pub use levels::Levels;
+pub use levels::{DARK_CELL, Levels, SOLID_CELL};
 pub use pack::{
     FACE_WORDS, MAX_BUFFER_BYTES, MAX_PAGE_BYTES, MAX_PAGE_SHIFT, MAX_PAGES, MIN_PAGE_SHIFT,
     ModelWords, NO_TEXTURE, PART_WORDS, Packed, Unpacked, column_words, model_words, page_shift,

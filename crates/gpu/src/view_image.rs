@@ -452,7 +452,7 @@ impl ViewImage {
         self.write_steps(path.tone);
         let factor = trace::sample_scale(path.exposure.exp2(), 1);
         self.write_params(self.size[1], 0, [factor; 2]);
-        let group = quick.bind_group(&bound, pipeline, &self.camera);
+        let group = quick.bind_group(&bound, pipeline, &self.camera, &[]);
         let mut encoder = self.device.create_command_encoder(&Default::default());
         dispatch(&mut encoder, pipeline, &group, self.size);
         self.finish_sums(&mut encoder, &quick.linear, self.size[1]);
@@ -541,7 +541,7 @@ impl ViewImage {
         quick.write_light(&self.queue, path, bound.aims, &part, flat, bound.sky_at)?;
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
-        let group = quick.bind_group(&bound, pipeline, &self.camera);
+        let group = quick.bind_group(&bound, pipeline, &self.camera, &[]);
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let rows = part.rows.end - part.rows.start;
         dispatch(&mut encoder, pipeline, &group, [width, rows]);

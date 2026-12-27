@@ -4,16 +4,8 @@
 // glow. Where the sky is dark, the ambient does not fall below a least value and the lamps near a
 // surface light it, without shadows. With flat light (`light.seed_lo` not 0; quick light reads no
 // seed) there is no sun, sky or lamp: each surface shows its texel times a fixed factor for the way
-// it looks. The walk is in `walk.wgsl` and the camera and light in `light.wgsl`, placed before this
-// file with a scene file, which also says where the lamps are.
-
-// The sum of the linear light of the sub-pictures of each pixel, three values per pixel.
-@group(0) @binding(7) var<storage, read_write> linear: array<f32>;
-// Where in its pixel each sub-picture of this dispatch sends its rays (`quick.rs`). The dispatch
-// adds the sub-pictures `light.s0` to `light.s1`, at most 16, to the sum, which starts anew at 0,
-// for the rows from `light.row0` on. `places[0].z` is the linear light of a cell that was not read
-// (`hidden_cell`), which finishes to a plain grey.
-@group(0) @binding(8) var<uniform> places: array<vec4<f32>, 16>;
+// it looks. The walk is in `walk.wgsl` and the camera and light in `light.wgsl` and the way of a ray in
+// `ray.wgsl`, placed before this file with a scene file, which also says where the lamps are.
 
 // The sky's light by day on a face that looks up, to the side and down, as the factor on its albedo.
 // An open upward face gets 0.25 from the sky in the path tracer (`SKY_IRRADIANCE`); faces also get
@@ -51,18 +43,6 @@ const FLAT_UP: f32 = 1.0;
 const FLAT_NORTH: f32 = 0.8;
 const FLAT_WEST: f32 = 0.65;
 const FLAT_DOWN: f32 = 0.5;
-
-// A region not loaded leaves a hole when a ray passes it less than this many blocks above what it
-// meets behind: something there could hide that. Higher up, nearly nothing could.
-const HOLE_ABOVE: f32 = 32.0;
-// Set when a ray of this pixel went through a region not loaded: the pixel is left transparent.
-var<private> g_hole: bool = false;
-
-// The sRGB curve of `colour.rs`, from linear light to a value of 0 to 1.
-fn encode(l: vec3<f32>) -> vec3<f32> {
-    let hi = 1.055 * pow(l, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
-    return select(hi, l * 12.92, l <= vec3<f32>(0.0031308));
-}
 
 // The display (sRGB) value a surface has in flat light; a lamp and a fallback face as they are.
 fn flat_surface(hit: Hit) -> vec3<f32> {
@@ -185,115 +165,21 @@ fn hidden_light() -> vec3<f32> {
     return grey;
 }
 
-// The light along a camera ray: the surfaces front to back, each adding its coverage of what is
-// left, until a full-coverage surface, `MAX_PARTIAL` partial ones or the sky. In flat light all of
-// this is in display values, as the map mixes see-through blocks. Behind a water surface the light
-// fades along the straight ray and the deep colour takes its place; not so in flat light.
-fn quick_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
-    var origin = start;
-    var sum = vec3<f32>(0.0);
-    var left = vec3<f32>(1.0);
-    var skip = false;
-    var skip_cell = vec3<i32>(0);
-    var skip_part = 0u;
-    // The length of the way from the camera, see `way_start`; in the Nether it can be below 0.
-    var way = way_start(start, dir);
-    // Set when the ray went into water, and how far along that way the water last gone into
-    // reaches.
-    var met_water = false;
-    var wet_to = 0.0;
-    // The fog's share at the water's surface, for water with nothing behind it.
-    var wet_fog = 0.0;
-    // Set when a cloud lies in front of a surface: the sky behind has no second one.
-    var covered = false;
-    // Ends: `crossed` counts up to the fixed `MAX_PARTIAL`.
-    for (var crossed = 0u; crossed < MAX_PARTIAL; crossed++) {
-        g_skip_on = skip;
-        g_skip_cell = skip_cell;
-        g_skip_part = skip_part;
-        g_missing_y = NONE_MISSING;
-        let hit = trace_counting(origin, dir);
-        if g_missing_y != NONE_MISSING && (!hit.found || f32(g_missing_y) < origin.y + dir.y * hit.t + HOLE_ABOVE) {
-            g_hole = true;
-        }
-        // The water up to this surface or the sky, and its deep colour in the fog of that far end.
-        var reach = FAR;
-        if hit.found {
-            reach = way + hit.t;
-        }
-        if !covered && hit.found && light.seed_lo == 0u {
-            let cloud = cloud_before(start, dir, reach);
-            if cloud.w > 0.0 {
-                sum += left * cloud.xyz * cloud.w;
-                left *= 1.0 - cloud.w;
-                covered = true;
-            }
-        }
-        var wet = 0.0;
-        if met_water {
-            wet = min(reach, wet_to) - way;
-        }
-        if wet > 0.0 {
-            let t = exp(-wet * WATER_LOSS);
-            var deep = WATER_DEEP * light.water.xyz;
-            var far = wet_fog;
-            if hit.found {
-                far = fog_share(reach);
-            }
-            deep = deep * (1.0 - far) + light.fog.xyz * far;
-            sum += left * (vec3<f32>(1.0) - t) * deep;
-            left *= t;
-        }
-        if !hit.found {
-            break;
-        }
-        var colour = vec3<f32>(0.0);
-        if hidden_cell(hit.cell) {
-            colour = hidden_light();
-        } else {
-            colour = surface_light(hit, origin, dir);
-        }
-        way += hit.t;
-        let f = fog_share(way);
-        if f > 0.0 {
-            colour = colour * (1.0 - f) + light.fog.xyz * f;
-        }
-        if hit.coverage >= 1.0 {
-            return sum + left * colour;
-        }
-        let w = hit.coverage * left;
-        sum += w * colour;
-        left -= w;
-        origin = origin + dir * hit.t;
-        if light.seed_lo == 0u && words[hit.pword + 2u] == 1u && pf(hit.pword, 5u) > 0.0 {
-            met_water = true;
-            wet_to = way + water_length(origin, hit.normal, dir, FAR);
-            wet_fog = fog_share(way);
-        }
-        skip = true;
-        skip_cell = hit.cell;
-        skip_part = hit.part;
-    }
-    // Flat light and parallel rays show the plain sky; parallel rays also the sun's white disc.
-    var sky: vec3<f32>;
-    if light.seed_lo != 0u {
-        sky = encode(sky_radiance(dir.y) * light.consts.w);
-    } else if light.plain.w != 0.0 {
-        sky = other_sky(dir);
-    } else if cam.ortho == 0u {
-        if covered {
-            sky = decode(min(behind_clouds(dir), vec3<f32>(1.0)));
-        } else {
-            sky = seen_sky(start, dir);
-        }
-    } else if light.sun_up == 1u && dot(dir, light.sun.xyz) >= light.consts.x {
-        sky = vec3<f32>(1.0);
-    } else {
-        sky = sky_radiance(dir.y) * light.consts.w;
-    }
-    if met_water {
-        sky = sky * (1.0 - wet_fog) + light.fog.xyz * wet_fog;
-    }
+// The ray mixes what it meets in linear light; in flat light the surfaces and the sky are display
+// values already, and there are no clouds, water fading or fog.
+fn in_mix(colour: vec3<f32>) -> vec3<f32> {
+    return colour;
+}
+
+fn deep_colour() -> vec3<f32> {
+    return WATER_DEEP * light.water.xyz;
+}
+
+fn finish_surface(colour: vec3<f32>, way: f32) -> vec3<f32> {
+    return colour;
+}
+
+fn finish_ray(sum: vec3<f32>, left: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
     return sum + left * sky;
 }
 
@@ -317,7 +203,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var k = 0u; k < light.s1 - light.s0; k++) {
         let at = vec2<f32>(gid) + places[k].xy;
         let ray = camera_ray(at.x, at.y);
-        var seen = quick_light(ray[0], ray[1]);
+        var seen = ray_light(ray[0], ray[1]);
         if light.seed_lo != 0u {
             // The sum is of linear light in every light.
             seen = decode(seen);

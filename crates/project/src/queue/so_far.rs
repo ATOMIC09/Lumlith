@@ -53,7 +53,7 @@ impl<'a> Glimpses<'a> {
             state,
             size: [job.camera.width, job.camera.height],
             path: match job.mode {
-                Mode::Albedo | Mode::Preview(_) => None,
+                Mode::Albedo | Mode::Preview(_) | Mode::Fancy(..) => None,
                 Mode::Path(path) => Some(path),
             },
             last: None,

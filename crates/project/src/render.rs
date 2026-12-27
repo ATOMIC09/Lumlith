@@ -18,7 +18,14 @@ pub enum Mode {
     /// The quick light: [`gpu::QUICK_RAYS`] rays per pixel without noise, on a GPU only.
     /// Samples, seed, aimed rays and noise removal do not count.
     Preview(PathSettings),
+    /// The game's own light at its brightness setting, 0 to 1: [`gpu::QUICK_RAYS`] rays per pixel
+    /// without noise, on a GPU only. Samples, seed, aimed rays and noise removal do not count.
+    Fancy(PathSettings, f32),
 }
+
+/// Why the CPU refuses the game's own light.
+pub(crate) const FANCY_NEEDS_GPU: &str =
+    "the game's own light is drawn only on the GPU: the CPU cannot, add --gpu";
 
 /// What renders.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -214,6 +221,14 @@ impl RenderJob {
                 Mode::Albedo => self.gpu_albedo(&tracer, state)?,
                 Mode::Path(path) => self.gpu_path(&tracer, &path, state, pass_end)?,
                 Mode::Preview(path) => self.gpu_preview(&tracer, &path, state)?,
+                Mode::Fancy(path, brightness) => {
+                    let look = gpu::FancyLook {
+                        brightness,
+                        numbers: Default::default(),
+                    };
+                    self.gpu_fancy(loaded, &tracer, &path, &look, state, false)?
+                        .map(|(result, _)| result)
+                }
             }
         } else {
             self.cpu(&tracer, state)?
@@ -235,6 +250,9 @@ impl RenderJob {
             return Err(Error::Other(
                 "quick light is drawn only on the GPU: the CPU cannot, add --gpu".to_string(),
             ));
+        }
+        if !self.device.is_gpu() && matches!(self.mode, Mode::Fancy(..)) {
+            return Err(Error::Other(FANCY_NEEDS_GPU.to_string()));
         }
         if !self.device.is_gpu() || self.mode != Mode::Albedo {
             return Ok(());
@@ -258,7 +276,9 @@ impl RenderJob {
             Mode::Path(path) => {
                 trace::render_path_watched(tracer, &self.camera, &self.settings, path, state)
             }
-            Mode::Preview(_) => unreachable!("check_device refuses a preview on the CPU"),
+            Mode::Preview(_) | Mode::Fancy(..) => {
+                unreachable!("check_device refuses these on the CPU")
+            }
         }
         .map_err(Error::Other)?;
         Ok(drawn.map(|r| RenderResult {
@@ -469,7 +489,7 @@ impl RenderJob {
     }
 
     /// Writes the PNG and then the EXR.
-    fn write(&self, result: &RenderResult) -> Result<(), Error> {
+    pub(crate) fn write(&self, result: &RenderResult) -> Result<(), Error> {
         let (width, height) = (result.image.width, result.image.height);
         let missing = || Error::Other("the render has no such output".to_string());
         match self.outputs.depth {
@@ -489,7 +509,7 @@ impl RenderJob {
 }
 
 /// FNV-1a 64 over `bytes`, the checksum the CPU renders report.
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for &b in bytes {
         h ^= u64::from(b);

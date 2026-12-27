@@ -134,7 +134,7 @@ fn check_size(scene: &SceneFile, gpu: &gpu::Gpu) -> Result<(), Error> {
     // Path and preview keep three sums per pixel, albedo one word.
     let bytes = match scene.mode() {
         Mode::Albedo => 4,
-        Mode::Path(_) | Mode::Preview(_) => 12,
+        Mode::Path(_) | Mode::Preview(_) | Mode::Fancy(..) => 12,
     };
     let most = limits
         .max_storage_buffer_binding_size
