@@ -44,6 +44,14 @@ static HEIGHTS: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
 /// The share a script holds the isometric view's swing at.
 static SWING_HELD: Mutex<Option<f64>> = Mutex::new(None);
 
+/// The share of its time a script holds a flight at.
+static FLIGHT_HELD: Mutex<Option<f64>> = Mutex::new(None);
+
+/// The share of its time a flight of the view is to be held at.
+pub fn flight_held() -> Option<f64> {
+    *FLIGHT_HELD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// When a picture of a swing reached the screen, with the number of its turn and whether it was
 /// a half one, since the last mark.
 static SWINGS: Mutex<Vec<(u64, Instant, bool)>> = Mutex::new(Vec::new());
@@ -185,6 +193,8 @@ pub enum Step {
     SunTurn(u16),
     /// Holds the isometric view's swing at this share of its way, or no longer.
     Swing(Option<f64>),
+    /// Holds the view's flights at this share of their time, or no longer.
+    Flight(Option<f64>),
     /// Does nothing for this long.
     Sleep(Duration),
     /// Saves a screenshot.
@@ -325,6 +335,14 @@ fn step(word: &str, rest: &str) -> Option<Step> {
                 .ok()
                 .filter(|s| (0.0..=1.0).contains(s))
                 .map(|s| Step::Swing(Some(s))),
+        },
+        "flight" => match rest {
+            "off" => Some(Step::Flight(None)),
+            _ => rest
+                .parse()
+                .ok()
+                .filter(|s| (0.0..=1.0).contains(s))
+                .map(|s| Step::Flight(Some(s))),
         },
         "sunturn" => rest.parse().ok().map(|n: u16| Step::SunTurn(n % 360)),
         "sleep" => rest
@@ -619,6 +637,7 @@ fn inputs(step: &Step) -> VecDeque<Input> {
         | Step::PathTrace(_)
         | Step::SunTurn(_)
         | Step::Swing(_)
+        | Step::Flight(_)
         | Step::Sleep(_)
         | Step::Fault(_)
         | Step::Close
@@ -1002,6 +1021,10 @@ impl Script {
             }
             Step::SunTurn(degrees) => {
                 self.sun_turn = Some(*degrees);
+                Ok(true)
+            }
+            Step::Flight(share) => {
+                *FLIGHT_HELD.lock().unwrap_or_else(PoisonError::into_inner) = *share;
                 Ok(true)
             }
             Step::Swing(held) => {

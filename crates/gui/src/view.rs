@@ -3,12 +3,21 @@
 
 use map::{MapLevel, TILE_PIXELS, TileKey};
 
+mod flight;
+
 /// How long the view glides to a new zoom level, in seconds.
 const GLIDE: f64 = 0.12;
 
+/// How the shown view moves to the resting one.
+#[derive(Debug, Clone, Copy)]
+enum Motion {
+    Glide(Glide),
+    Flight(flight::Flight),
+}
+
 /// A running zoom motion.
 #[derive(Debug, Clone, Copy)]
-struct Motion {
+struct Glide {
     /// The scale shown when it began, in pixels per block.
     from: f64,
     /// The block that stays at `at`.
@@ -130,6 +139,7 @@ impl MapView {
 
     /// Goes `steps` levels closer (negative: farther), keeping the block under `at` there.
     pub fn zoom(&mut self, steps: i32, at: [f32; 2], now: f64) {
+        self.halt(now);
         let all = MapLevel::ALL;
         let index = all.iter().position(|&l| l == self.level).unwrap_or(0) as i32;
         let next = index.saturating_sub(steps).clamp(0, all.len() as i32 - 1);
@@ -143,23 +153,36 @@ impl MapView {
         let s = scale(self.level);
         self.origin = [0, 1].map(|i| (anchor[i] * s - at[i]).round() as i64);
         self.carry = [0.0; 2];
-        self.motion = Some(Motion {
-            from: shown.scale,
-            anchor,
-            at,
-            begun: now,
-        });
+        self.glide(shown.scale, anchor, at, now);
     }
 
-    /// Whether the view is still gliding.
+    /// Starts the glide from the scale `from` with the block `anchor` held at `at`.
+    fn glide(&mut self, from: f64, anchor: [f64; 2], at: [f64; 2], begun: f64) {
+        self.motion = Some(Motion::Glide(Glide {
+            from,
+            anchor,
+            at,
+            begun,
+        }));
+    }
+
+    /// Whether the view is still gliding or flying.
     pub fn moving(&self, now: f64) -> bool {
-        self.motion.is_some_and(|m| now - m.begun < GLIDE)
+        match self.motion {
+            Some(Motion::Glide(g)) => now - g.begun < GLIDE,
+            Some(Motion::Flight(f)) => f.share(now).is_some(),
+            None => false,
+        }
     }
 
     fn shown(&self, now: f64) -> Shown {
         let to = scale(self.level);
+        let rest = || Shown {
+            scale: to,
+            corner: self.origin.map(|o| o as f64 / to),
+        };
         match self.motion {
-            Some(m) if self.moving(now) => {
+            Some(Motion::Glide(m)) if self.moving(now) => {
                 let left = 1.0 - ((now - m.begun) / GLIDE).max(0.0);
                 let eased = 1.0 - left * left * left;
                 let scale = m.from * (to / m.from).powf(eased);
@@ -168,10 +191,11 @@ impl MapView {
                     corner: [0, 1].map(|i| m.anchor[i] - m.at[i] / scale),
                 }
             }
-            _ => Shown {
-                scale: to,
-                corner: self.origin.map(|o| o as f64 / to),
+            Some(Motion::Flight(f)) => match f.share(now) {
+                Some(share) => f.shown(share, self.size),
+                None => rest(),
             },
+            _ => rest(),
         }
     }
 

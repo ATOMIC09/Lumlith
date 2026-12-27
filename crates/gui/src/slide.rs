@@ -73,6 +73,7 @@ impl Slide {
         let by = travel(&self.held, ctrl, view.size(), seconds);
         // A drag ends a zoom's glide, so opposite keys must not make one.
         if by != [0.0; 2] {
+            view.halt(ctx.input(|i| i.time));
             view.drag(by);
             view.keep_near(bounds);
         }

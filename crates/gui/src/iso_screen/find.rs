@@ -16,12 +16,14 @@ impl IsoScreen {
         Some([focus[0], focus[2]])
     }
 
-    /// Puts a point of the world in the middle, at a pixel a block or closer.
-    pub fn show_at(&mut self, focus: [f64; 3]) {
-        if let Some(view) = &self.view {
+    /// Flies to have a point of the world in the middle, at a pixel a block or closer.
+    pub fn show_at(&mut self, focus: [f64; 3], now: f64) {
+        let plane = self.plane();
+        if let Some(view) = &mut self.view {
             let level = near_enough(view.level());
-            self.view = Some(MapView::new(level, [0; 2], view.size()));
-            self.centre_on(focus);
+            view.fly_to(level, plane.to_plane(focus), now);
+            self.focus = focus;
+            self.anchor = Some((view.level(), view.origin()));
         }
     }
 
@@ -31,6 +33,11 @@ impl IsoScreen {
         let view = self.view.clone().filter(|_| self.entering.is_none())?;
         let (_, clip) = self.screen(ppp, area);
         Some((self.plane(), view, clip))
+    }
+
+    /// The colour of the sky behind the picture.
+    pub fn sky(&self) -> [u8; 3] {
+        self.of.map_or([0; 3], |of| of.sky())
     }
 
     /// The left and top of the picture in physical pixels.

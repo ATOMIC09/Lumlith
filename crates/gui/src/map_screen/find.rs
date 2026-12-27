@@ -5,7 +5,6 @@ use eframe::egui::{self, Painter, Rect};
 use map::MapLevel;
 
 use super::MapScreen;
-use super::iso::at;
 use super::places::points;
 use crate::column;
 use crate::find::{Ask, Env, GROUND};
@@ -48,7 +47,7 @@ impl MapScreen {
         let busy = self.finder.ui(ctx, &env, &mut asks, drawn);
         for ask in asks {
             match ask {
-                Ask::GoTo(x, y, z) => self.find_go(x, y, z),
+                Ask::GoTo(x, y, z) => self.find_go(x, y, z, ctx.input(|i| i.time)),
                 Ask::HideAbove(y) => {
                     if self.tab == Tab::Iso {
                         self.iso.use_scale(ctx);
@@ -61,13 +60,13 @@ impl MapScreen {
         busy
     }
 
-    fn find_go(&mut self, x: i32, y: Option<i32>, z: i32) {
+    fn find_go(&mut self, x: i32, y: Option<i32>, z: i32, now: f64) {
         let column = [f64::from(x) + 0.5, f64::from(z) + 0.5];
         if self.tab == Tab::Iso {
             let height = f64::from(y.unwrap_or(GROUND)) + 1.0;
-            self.iso.show_at([column[0], height, column[1]]);
+            self.iso.show_at([column[0], height, column[1]], now);
         } else if let Some(view) = &mut self.view {
-            *view = at(near_enough(view.level()), column, view.size());
+            view.fly_to(near_enough(view.level()), column, now);
         }
     }
 

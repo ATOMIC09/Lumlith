@@ -308,6 +308,10 @@ impl IsoScreen {
 
     /// Looks from `by` degrees further round, keeping the block in the middle.
     fn turn(&mut self, by: u16) {
+        let now = self.ctx.input(|i| i.time);
+        if let Some(view) = &mut self.view {
+            view.halt(now);
+        }
         let Some(view) = &self.view else {
             return;
         };
@@ -377,6 +381,7 @@ impl IsoScreen {
         let Some(view) = &mut self.view else {
             return;
         };
+        view.settle(now);
         // Not in the order of Tab.
         let response = ui.interact(area, egui::Id::unique("isometric"), Sense::DRAG);
         // A press on the picture takes the focus off a button.
@@ -385,6 +390,10 @@ impl IsoScreen {
             && let Some(held) = ctx.memory(|m| m.focused())
         {
             ctx.memory_mut(|m| m.surrender_focus(held));
+        }
+        // A press on the picture ends a flight where it is.
+        if response.contains_pointer() && !under && ctx.input(|i| i.pointer.any_pressed()) {
+            view.halt(now);
         }
         // The press frame's movement is from wherever the pointer was before.
         if (response.dragged() || response.drag_stopped()) && !response.drag_started() {

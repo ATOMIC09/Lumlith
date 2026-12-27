@@ -608,11 +608,16 @@ impl MapScreen {
             return false;
         };
         view.resize(size);
+        view.settle(now);
         // The part of the area the map is drawn on.
         let clip = Rect::from_min_size(
             pos2(corner[0] / ppp, corner[1] / ppp),
             vec2(size[0] as f32, size[1] as f32) / ppp,
         );
+        // A press on the map ends a flight where it is.
+        if response.contains_pointer() && ctx.input(|i| i.pointer.any_pressed()) {
+            view.halt(now);
+        }
         // The box's button does not move the map.
         let holding = self.boxes.holding();
 
@@ -731,11 +736,16 @@ impl MapScreen {
         let Some(view) = &mut self.view else {
             return false;
         };
+        veil(&painter, clip, view.veil(now), Color32::BLACK);
         let moving = view.moving(now);
         if moving {
             ctx.request_repaint();
         }
-        self.ask(&ctx, unfinished, wanted);
+        // After the target's tiles, those that cover the way of a flight.
+        let mut tiles = unfinished;
+        let way = view.way(now).into_iter();
+        tiles.extend(way.filter(|&k| !self.shelf.finished((self.of, k))));
+        self.ask(&ctx, tiles, wanted);
 
         // While the height moves, only what shows nothing of it counts as missing.
         let there = if changing {
@@ -788,6 +798,13 @@ impl MapScreen {
             self.corner[1],
             self.of.light.line(),
         ))
+    }
+}
+
+/// Lays `colour` over the picture as far as a fade has hidden it.
+fn veil(painter: &egui::Painter, clip: Rect, hidden: f64, colour: Color32) {
+    if hidden > 0.0 {
+        painter.rect_filled(clip, 0.0, colour.gamma_multiply(hidden as f32));
     }
 }
 

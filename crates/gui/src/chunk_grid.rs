@@ -90,7 +90,7 @@ pub fn paint(
     now: f64,
     on: bool,
 ) -> bool {
-    let Some(lines) = lines(on, view.level(), ppp) else {
+    let Some(lines) = lines(on, view.shown_level(now), ppp) else {
         return false;
     };
     let wide = f64::from(lines.wide);

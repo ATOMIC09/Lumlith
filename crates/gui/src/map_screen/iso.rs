@@ -1,11 +1,11 @@
 //! The tab "Isometric" of an opened world: what it shares with the map, and its side column.
 
-use eframe::egui::{self, Rect, vec2};
+use eframe::egui::{self, Color32, Rect, vec2};
 use map::MapLevel;
 use world::RegionPos;
 
 use super::places::{first_view, pixel_area};
-use super::{MapScreen, shape_texture};
+use super::{MapScreen, shape_texture, veil};
 use crate::areas::Areas;
 use crate::column;
 use crate::iso_screen::Ground;
@@ -105,6 +105,17 @@ impl MapScreen {
         let now = ctx.input(|i| i.time);
         self.find_iso_marks(ui.painter(), areas.main, now);
         self.iso_pins(ui.painter(), areas.main, now, drawn);
+        let ppp = ctx.pixels_per_point();
+        if let Some((_, view, clip)) = self.iso.shown_in(areas.main, ppp) {
+            let [r, g, b] = self.iso.sky();
+            let sky = Color32::from_rgb(r, g, b);
+            veil(
+                &ui.painter().with_clip_rect(clip),
+                clip,
+                view.veil(now),
+                sky,
+            );
+        }
         changing || self.cut.waiting() || finding
     }
 

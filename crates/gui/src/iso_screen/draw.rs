@@ -115,6 +115,7 @@ impl IsoScreen {
             return false;
         };
         let wanted = view.wanted(None);
+        let way = view.way(now);
         let unfinished: Vec<TileKey> = wanted
             .iter()
             .copied()
@@ -268,6 +269,10 @@ impl IsoScreen {
         let beside = of.cut.is_some() || self.makers.spare();
         let ceiling = of.under(height);
         let held = ground.dragged.is_some() && beside;
+        // After the target's tiles, those that cover the way of a flight.
+        let mut unfinished = unfinished;
+        let way = way.into_iter();
+        unfinished.extend(way.filter(|&k| !self.shelf.finished((of, k))));
         let main = if ground.dragged.is_some() && !beside {
             (ceiling, under.clone(), false)
         } else {
