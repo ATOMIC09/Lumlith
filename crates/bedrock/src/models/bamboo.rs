@@ -3,7 +3,7 @@
 //! The stem image holds the four sides of the stalk as columns 3 texels wide from its left edge,
 //! and the two end caps as small squares at its right.
 
-use blocks::{Face, Material, Model, ModelFace, Opacity, Part};
+use blocks::{Face, Material, Model, ModelFace, Opacity, Part, Rgb, Shape, Tint};
 use world::BlockState;
 
 use super::openwork::planes;
@@ -36,6 +36,9 @@ fn stalk(image: &str, width: f32) -> Part {
     )
 }
 
+/// The tint of the leaves: the game shows them half as bright as their picture, in every light.
+const LEAF_TINT: Tint = Tint::Fixed(Rgb([128; 3]));
+
 /// The model of a bamboo state.
 pub(super) fn model(
     resolve: &dyn Fn(&str) -> Result<ResolvedBlock, TextureError>,
@@ -56,7 +59,12 @@ pub(super) fn model(
         _ => None,
     };
     if let Some(slot) = leaves {
-        parts.extend(planes(slot_image(&entry, slot, 0)?));
+        parts.extend(planes(slot_image(&entry, slot, 0)?).map(|mut part| {
+            if let Shape::Quad { face, .. } = &mut part.shape {
+                face.tint = LEAF_TINT;
+            }
+            part
+        }));
     }
     Some(parts_model(parts))
 }
@@ -96,7 +104,9 @@ mod tests {
                 assert_eq!(model.parts.len(), if image.is_some() { 3 } else { 1 });
                 for part in &model.parts[1..] {
                     assert_eq!(Some(image_of(part, Face::Up)), image);
+                    assert!(part.model_faces().all(|f| f.tint == LEAF_TINT));
                 }
+                assert!(model.parts[0].model_faces().all(|f| f.tint == Tint::None));
                 for part in &model.parts {
                     let (min, max) = bounds(part);
                     assert!(min.iter().all(|v| *v >= 0.0) && max.iter().all(|v| *v <= 16.0));
