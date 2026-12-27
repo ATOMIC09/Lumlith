@@ -72,6 +72,8 @@ pub struct Pins {
     spawn_y: Option<Option<i32>>,
     /// Where the pins and their names were drawn last.
     shown: Vec<(Kind, Rect, Option<Rect>)>,
+    /// The block of the place just saved, which shows while "Places" is off.
+    fresh: Option<(Dimension, [i32; 3])>,
     /// The name being typed.
     naming: Option<Naming>,
     /// What the screen has not yet heard of.
@@ -86,6 +88,7 @@ impl Pins {
             world: world.to_string(),
             spawn_y: None,
             shown: Vec::new(),
+            fresh: None,
             naming: None,
             news: None,
         }
@@ -146,6 +149,36 @@ impl Pins {
         pins
     }
 
+    /// Of `pins` those that show: all while "Places" is `on`, and else only the one `chosen` in
+    /// "Find" and the one just saved.
+    pub fn visible(
+        &mut self,
+        mut pins: Vec<Pin>,
+        dim: Dimension,
+        on: bool,
+        chosen: Option<&Pin>,
+    ) -> Vec<Pin> {
+        if on {
+            self.fresh = None;
+            return pins;
+        }
+        pins.retain(|p| {
+            let found =
+                chosen.is_some_and(|c| p.name == c.name && (p.x, p.y, p.z) == (c.x, c.y, c.z));
+            let saved = matches!(p.kind, Kind::Saved(_))
+                && self.fresh.is_some_and(|f| f == (dim, p.block()));
+            found || saved
+        });
+        pins
+    }
+
+    /// The picture was pressed at `at`: unless a pin is there, the one just saved goes.
+    pub fn pressed(&mut self, at: Pos2) {
+        if self.hit(at).is_none() {
+            self.fresh = None;
+        }
+    }
+
     /// The saved place of this number.
     fn saved(&self, n: usize) -> Option<SavedPlace> {
         self.store.of(&self.world).get(n).cloned()
@@ -172,6 +205,7 @@ impl Pins {
     /// Takes the pins off the screen; a name being typed is not kept.
     pub fn leave(&mut self) {
         self.shown.clear();
+        self.fresh = None;
         self.naming = None;
     }
 }
@@ -196,6 +230,32 @@ mod tests {
     use world::{BlockState, SectionLayer};
 
     use super::*;
+
+    #[test]
+    fn places_that_are_off_show_only_the_chosen_and_the_just_saved() {
+        let dim = Dimension::Overworld;
+        let pin = |kind, name: &str, x| Pin {
+            kind,
+            name: name.to_string(),
+            x,
+            y: Some(2),
+            z: 3,
+        };
+        let all = vec![
+            pin(Kind::Saved(0), "Mill", 1),
+            pin(Kind::Saved(1), "Barn", 4),
+            pin(Kind::Spawn, "World spawn", 9),
+        ];
+        let mut pins = Pins::new(None, "w");
+        assert!(pins.visible(all.clone(), dim, false, None).is_empty());
+        let chosen = pins.visible(all.clone(), dim, false, Some(&all[2]));
+        assert_eq!(chosen, all[2..]);
+        pins.fresh = Some((dim, [4, 2, 3]));
+        assert_eq!(pins.visible(all.clone(), dim, false, None), all[1..2]);
+        pins.pressed(Pos2::ZERO);
+        assert!(pins.visible(all.clone(), dim, false, None).is_empty());
+        assert_eq!(pins.visible(all.clone(), dim, true, None), all);
+    }
 
     #[test]
     fn the_top_is_the_highest_block_that_is_not_air() {

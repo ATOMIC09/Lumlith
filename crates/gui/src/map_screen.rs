@@ -202,6 +202,8 @@ pub struct MapScreen {
     info: WorldInfo,
     /// The field "Find" on the map and the isometric view.
     finder: Finder,
+    /// Where the isometric view lay last.
+    iso_area: Rect,
     /// The places with pins.
     pins: Pins,
     /// The keys held that slide the map and the isometric view.
@@ -259,6 +261,7 @@ impl MapScreen {
             saves: Saves::default(),
             scenes_written: channel(),
             pending_picture: None,
+            iso_area: Rect::NOTHING,
             names: Names::default(),
             printed: None,
             bar_drawn: false,
@@ -646,6 +649,7 @@ impl MapScreen {
         if let Some(view) = &mut self.view {
             self.slide.run(&ctx, view, self.bounds, stopped);
         }
+        self.pins_pressed(&ctx, clip);
         self.box_input(&response, clip, now);
         self.take_drawn();
         self.map_click(&response, now);

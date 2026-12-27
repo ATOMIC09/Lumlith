@@ -78,6 +78,8 @@ pub struct MapSwitches {
     pub water_depth: bool,
     /// "Chunk grid".
     pub chunk_grid: bool,
+    /// "Places": the pins of the map and the isometric view.
+    pub places: bool,
 }
 
 /// The switches of the isometric view.
@@ -111,6 +113,7 @@ impl Default for Settings {
                 shading: true,
                 water_depth: true,
                 chunk_grid: false,
+                places: true,
             },
             isometric: IsoSwitches { shading: true },
             path_tracing: false,
@@ -163,6 +166,7 @@ impl Settings {
                 shading: flag("/map/shading", usual.map.shading),
                 water_depth: flag("/map/water_depth", usual.map.water_depth),
                 chunk_grid: flag("/map/chunk_grid", usual.map.chunk_grid),
+                places: flag("/map/places", usual.map.places),
             },
             isometric: IsoSwitches {
                 shading: flag("/isometric/shading", usual.isometric.shading),
@@ -281,6 +285,7 @@ mod tests {
                 shading: false,
                 water_depth: false,
                 chunk_grid: true,
+                places: false,
             },
             isometric: IsoSwitches { shading: false },
             path_tracing: true,
@@ -320,7 +325,8 @@ mod tests {
   "map": {
     "shading": true,
     "water_depth": true,
-    "chunk_grid": false
+    "chunk_grid": false,
+    "places": true
   },
   "isometric": {
     "shading": true
@@ -381,6 +387,7 @@ mod tests {
                 shading: false,
                 water_depth: false,
                 chunk_grid: true,
+                places: true,
             },
             isometric: IsoSwitches { shading: false },
             path_tracing: true,
@@ -438,6 +445,23 @@ mod tests {
             fs::write(&file, format!(r#"{{"version": 1, "map": {map}}}"#)).unwrap();
             let kept = Settings::load(&file);
             assert_eq!(kept.map.chunk_grid, on, "{map}");
+            kept.save(&file).unwrap();
+            assert_eq!(Settings::load(&file), kept);
+        }
+    }
+
+    #[test]
+    fn places_are_on_unless_they_were_kept_off() {
+        let temp = Temp::new("places");
+        let file = temp.0.join("settings.json");
+        for (map, on) in [
+            (r#"{"shading": false}"#, true),
+            (r#"{"places": false}"#, false),
+            (r#"{"places": true}"#, true),
+        ] {
+            fs::write(&file, format!(r#"{{"version": 1, "map": {map}}}"#)).unwrap();
+            let kept = Settings::load(&file);
+            assert_eq!(kept.map.places, on, "{map}");
             kept.save(&file).unwrap();
             assert_eq!(Settings::load(&file), kept);
         }

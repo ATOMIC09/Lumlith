@@ -98,7 +98,8 @@ impl MapScreen {
         let block = Rect::from_min_size(region.min, vec2(region.width(), light::HEIGHT));
         // A third row under the light's two, beside no part of the dial.
         let grid = light::row(block, 2.0);
-        region.min.y = grid.bottom() + 24.0;
+        let places = light::row(block, 3.0);
+        region.min.y = places.bottom() + 24.0;
         let held_sun = light::ui(ui, block, drawn);
         self.light_ui(ui.ctx(), held_sun);
         let Some(view) = &self.view else {
@@ -107,6 +108,7 @@ impl MapScreen {
         let ppp = ui.ctx().pixels_per_point();
         let small = chunk_grid::strength(view.level(), ppp).is_none();
         switch::grid_row(ui, grid, small, drawn);
+        switch::places_row(ui, places, drawn);
         let range = column::range(self.of.dim);
         let of = self.of;
         let key = (view.area(), of.unlit(), self.tops.version());

@@ -130,6 +130,14 @@ impl Finder {
         self.rect.is_some_and(|r| r.contains(p))
     }
 
+    /// The place chosen, while its card is open.
+    pub fn chosen_pin(&self) -> Option<&Pin> {
+        match &self.chosen {
+            Some(Chosen::Pin(pin)) => Some(pin),
+            _ => None,
+        }
+    }
+
     /// Takes the field off the screen, as on the tab 3D; the search stays.
     pub fn leave(&mut self) {
         self.focused = false;

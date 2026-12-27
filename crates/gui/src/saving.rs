@@ -39,6 +39,8 @@ pub struct Switches {
     pub water_depth: bool,
     /// "Chunk grid" on the map.
     pub chunk_grid: bool,
+    /// "Places" of the map and the isometric view.
+    pub places: bool,
     /// The isometric view's "Shading".
     pub iso_shading: bool,
     /// Path tracing, in the isometric view and 3D.
@@ -177,6 +179,7 @@ impl Saving {
             shading: kept.map.shading,
             water_depth: kept.map.water_depth,
             chunk_grid: kept.map.chunk_grid,
+            places: kept.map.places,
             iso_shading: kept.isometric.shading,
             path_tracing: kept.path_tracing,
             remove_noise: kept.render.remove_noise,
@@ -193,6 +196,7 @@ impl Saving {
         kept.map.shading = now.shading;
         kept.map.water_depth = now.water_depth;
         kept.map.chunk_grid = now.chunk_grid;
+        kept.map.places = now.places;
         kept.isometric.shading = now.iso_shading;
         kept.path_tracing = now.path_tracing;
         kept.render.remove_noise = now.remove_noise;

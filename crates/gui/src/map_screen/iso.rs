@@ -67,6 +67,8 @@ impl MapScreen {
             self.enter_iso();
         }
         let finding = self.find_ui(&ctx, areas.main, drawn);
+        self.iso_area = areas.main;
+        self.pins_pressed(&ctx, areas.main);
         let under = ctx
             .input(|i| i.pointer.latest_pos())
             .is_some_and(|p| self.finder.covers(p));

@@ -1,6 +1,7 @@
 //! A switch: a row with a label on the left and, at its right end, a track whose knob lies to
 //! the right when on. And the settings that have one: shading, path tracing, remove noise, the
-//! scene file, the End's purple glow and the chunk grid.
+//! scene file, the End's purple glow, the chunk grid and
+//! the places.
 
 use eframe::egui::{self, Align, CursorIcon, Rect, Sense, pos2, vec2};
 use project::RenderFile;
@@ -28,6 +29,8 @@ const GLOW: &str = "Purple glow";
 const SHADING: &str = "Shading";
 /// What the chunk grid switch says.
 const CHUNK_GRID: &str = "Chunk grid";
+/// What the places switch says.
+const PLACES: &str = "Places";
 /// Said over the chunk grid switch while chunks are too small for lines.
 const TOO_FAR: &str = "Zoom in to see the chunks";
 
@@ -220,6 +223,29 @@ pub fn grid_row(ui: &mut egui::Ui, row: Rect, small: bool, drawn: &mut Vec<Strin
     if small {
         ui.interact(row, egui::Id::unique("chunk grid hint"), Sense::hover())
             .on_hover_text(TOO_FAR);
+    }
+}
+
+/// Where it is kept, for this run of the program, whether the places show.
+fn places_id() -> egui::Id {
+    egui::Id::unique("places")
+}
+
+/// Whether the map and the isometric view show the places' pins; on until turned off.
+pub fn places(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(places_id())).unwrap_or(true)
+}
+
+/// Shows or hides the pins, in every world.
+pub fn set_places(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(places_id(), on));
+}
+
+/// The places switch in `row`.
+pub fn places_row(ui: &mut egui::Ui, row: Rect, drawn: &mut Vec<String>) {
+    let mut on = places(ui.ctx());
+    if self::ui(ui, row, PLACES, &mut on, Region::Side, drawn) {
+        set_places(ui.ctx(), on);
     }
 }
 

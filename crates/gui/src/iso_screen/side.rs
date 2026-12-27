@@ -113,8 +113,10 @@ impl IsoScreen {
         let row = first.translate(vec2(0.0, switch::HEIGHT));
         let mut part = dimmed(ui, row, shaded);
         switch::path_row(&mut part, row, switch::PATH_TRACING, drawn);
+        let places = row.translate(vec2(0.0, switch::HEIGHT));
+        switch::places_row(ui, places, drawn);
         let mut below = region;
-        below.min.y = block.bottom() + 24.0;
+        below.min.y = places.bottom() + 24.0;
         below
     }
 }

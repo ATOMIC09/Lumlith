@@ -74,7 +74,7 @@ impl MapScreen {
         let name = save_picture::picture_name(&self.name, &of, folder);
         let (take, write) = self.saves.take(of.clone(), ctx.clone());
         saving.want_save(Kind::Screenshot, name, write);
-        self.ask_pixels(of, take);
+        self.ask_pixels(ctx, of, take);
         ctx.request_repaint();
     }
 
@@ -94,12 +94,12 @@ impl MapScreen {
             woken.request_repaint();
         });
         self.copying = Some(receive);
-        self.ask_pixels(of, take);
+        self.ask_pixels(ctx, of, take);
         ctx.request_repaint();
     }
 
     /// Has the pixels of `of` handed to `take`, once its tiles are there.
-    fn ask_pixels(&mut self, of: Of, take: Take) {
+    fn ask_pixels(&mut self, ctx: &egui::Context, of: Of, take: Take) {
         let tiles = match of {
             Of::Map { .. } => self.view.as_ref().map(|view| view.wanted(None)),
             Of::Iso { .. } => Some(self.iso.wanted()),
@@ -107,6 +107,15 @@ impl MapScreen {
         };
         match tiles {
             Some(tiles) => {
+                let take: Take = match self.picture_pins(ctx) {
+                    Some(layer) => Box::new(move |pixels| {
+                        take(pixels.map(|mut pixels| {
+                            layer.draw(&mut pixels);
+                            pixels
+                        }));
+                    }),
+                    None => take,
+                };
                 self.pending_picture = Some(Pending {
                     of,
                     tiles,

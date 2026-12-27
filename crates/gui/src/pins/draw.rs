@@ -145,6 +145,20 @@ impl Pins {
         }
     }
 
+    /// Paints as [`Pins::paint`] does, for a picture: what is on screen stays as it is.
+    pub fn paint_aside(
+        &mut self,
+        dim: Dimension,
+        pins: &[Pin],
+        painter: &Painter,
+        clip: Rect,
+        place: impl Fn([f64; 3]) -> Pos2,
+    ) {
+        let shown = self.shown.clone();
+        self.paint(dim, pins, painter, clip, place, &mut Vec::new());
+        self.shown = shown;
+    }
+
     fn pin(&self, painter: &Painter, tip: Pos2) {
         painter.add(Shape::convex_polygon(
             outline(tip, HEAD, RISE),

@@ -203,6 +203,9 @@ impl Pins {
                     z,
                 };
                 let added = self.store.add(&self.world, place);
+                if added.is_ok() {
+                    self.fresh = Some((naming.dim, naming.block));
+                }
                 added.err().map(|_| News::Failed(NOT_SAVED))
             }
         };
