@@ -15,7 +15,7 @@ use crate::look_sample::{self, View as Pictured};
 use crate::output_fields::{LABEL, OutputFields};
 use crate::preview_column::{self, Spacing};
 use crate::slider::{
-    BLUR, BRIGHTNESS, CLOUDS, FIELD_OF_VIEW, GAME_BRIGHTNESS, cloud_height, cloud_place,
+    BLUR, BRIGHTNESS, CLOUDS, FIELD_OF_VIEW, GAME_BRIGHTNESS, SUNBEAMS, cloud_height, cloud_place,
     fog_blocks, fog_in, fog_place,
 };
 use crate::{file_row, folder_field, picture_row, pixels, switch, text, theme, time_strip};
@@ -271,6 +271,18 @@ fn scene_rows(
     if new != percent {
         settings.blur = f64::from(new) / 100.0;
         rows.moved = true;
+    }
+    // Only where there is a sun.
+    if has_time(dim) {
+        row = row.translate(vec2(0.0, high));
+        let percent = settings.sunbeams * 100.0;
+        // Only path tracing draws them.
+        let mut part = switch::dimmed(ui, row, settings.look == Look::PathTracing);
+        let new = SUNBEAMS.ui(&mut part, row, percent, drawn);
+        if new != percent {
+            settings.sunbeams = new / 100.0;
+            rows.moved = true;
+        }
     }
     rows.bottom = row.bottom();
     rows

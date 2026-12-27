@@ -204,6 +204,7 @@ mod tests {
             ("brightness", under(|s| s.exposure = 0.5)),
             ("field of view", under(|s| s.fov = Some(70.0))),
             ("fog", under(|s| s.fog = 500.0)),
+            ("sunbeams", under(|s| s.sunbeams = 0.5)),
             ("resolution", under(|s| s.size = Some([1280, 720]))),
             ("samples", under(|s| s.samples = Some(64))),
             ("blur", under(|s| s.blur = 0.4)),

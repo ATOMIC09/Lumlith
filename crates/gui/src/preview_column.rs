@@ -53,19 +53,19 @@ pub struct Spacing {
 /// Where all has its full room.
 const ROOMY: Spacing = Spacing {
     tabs: 44.0,
-    top: 12.0,
+    top: 8.0,
     look: 36.0,
-    look_gap: 12.0,
-    clock_gap: 8.0,
-    above: 8.0,
+    look_gap: 8.0,
+    clock_gap: 4.0,
+    above: 4.0,
     row: switch::HEIGHT,
     field: 34.0,
     field_gap: 12.0,
-    over_line: 12.0,
-    over_estimate: 15.0,
+    over_line: 8.0,
+    over_estimate: 10.0,
     estimate: 29.0,
     button: 36.0,
-    under_button: 20.0,
+    under_button: 12.0,
     compact: false,
 };
 /// A low window has the rows closer, and lower tabs, fields and button.
@@ -95,7 +95,7 @@ pub fn spacing(height: f32) -> &'static Spacing {
 
 /// Whether a column `height` points high has room for the sample picture of the look. Told by
 /// the fullest column, so that it moves neither between dimensions nor with the queue: the
-/// picture, the tab "Scene", a running row of the queue and 32 points for a row to come.
+/// picture, the tab "Scene" and a running row of the queue.
 pub fn picture_fits(height: f32) -> bool {
     height >= 748.0
 }

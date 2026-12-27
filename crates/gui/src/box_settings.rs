@@ -32,6 +32,8 @@ pub struct BoxSettings {
     pub blur: f64,
     /// The point the sharp plane of the blur goes through, once "Sharp here" has chosen one.
     pub sharp_at: Option<[f64; 3]>,
+    /// How strongly the light of the sun or the moon shows in the air, 0 (not at all) to 1.
+    pub sunbeams: f32,
     /// The picture is the 360 degree one.
     pub panorama: bool,
     /// The width of the 360 degree picture, once set; `size` keeps the flat picture's.
@@ -78,6 +80,7 @@ impl BoxSettings {
             cloud_height: Some(scene.render.cloud_height),
             blur: scene.camera.blur,
             sharp_at: scene.camera.sharp_at,
+            sunbeams: scene.render.sunbeams,
             panorama,
             round_width: panorama.then_some(scene.image.width),
             views: scene.views.clone(),
@@ -85,8 +88,8 @@ impl BoxSettings {
     }
 
     /// What a new box in `to` takes from the scene before it, in `from`: all but where the
-    /// camera was, the fog, the height of the clouds, the blur with its sharp point and the
-    /// saved views.
+    /// camera was, the fog, the height of the clouds, the blur with its sharp point, the
+    /// sunbeams and the saved views.
     pub fn for_new_box(&self, from: Dimension, to: Dimension) -> BoxSettings {
         // In the End the switch for the clouds is another one, the purple glow, so it does not
         // go there or back: it starts on.
@@ -100,6 +103,7 @@ impl BoxSettings {
             cloud_height: None,
             blur: 0.0,
             sharp_at: None,
+            sunbeams: 0.0,
             views: Vec::new(),
             ..self.clone()
         }
@@ -158,6 +162,7 @@ impl BoxSettings {
         scene.render.mode = self.look.mode();
         scene.render.exposure = self.exposure;
         scene.render.fog = self.fog;
+        scene.render.sunbeams = self.sunbeams;
         scene.render.clouds = !self.no_clouds;
         if let Some(height) = self.cloud_height {
             scene.render.cloud_height = height;
@@ -493,6 +498,7 @@ mod tests {
         saved.camera.blur = 0.405;
         saved.camera.sharp_at = Some([1.0, 2.0, 3.0]);
         (saved.image.width, saved.image.height) = (1002, 501);
+        saved.render.sunbeams = 0.37;
         saved.views.push(SceneView {
             name: "Gate".to_string(),
             position: [4.0, 5.0, 6.0],
@@ -513,9 +519,32 @@ mod tests {
         assert!(matches!(flat.camera.lens, Lens::Perspective { .. }));
         assert_eq!([flat.image.width, flat.image.height], [1920, 1080]);
         assert_eq!(flat.camera.sharp_at, saved.camera.sharp_at);
-        // A new box starts without blur, its point and the views.
+        // A new box starts without blur, its point, sunbeams and the views.
         let new = settings.for_new_box(dim, dim).scene("w", dim, bounds);
+        assert_eq!(new.render.sunbeams, 0.0);
         assert_eq!((new.camera.blur, new.camera.sharp_at), (0.0, None));
         assert!(new.views.is_empty());
+    }
+
+    #[test]
+    fn a_scene_without_sunbeams_is_written_as_before() {
+        let bounds = SceneBox {
+            min: [0, 0, 0],
+            max: [16, 16, 16],
+        };
+        let mut settings = BoxSettings::default();
+        let dim = Dimension::Overworld;
+        let usual = settings.scene("w", dim, bounds).to_text().unwrap();
+        assert!(
+            usual.contains("\"version\": 1,") && !usual.contains("sunbeams"),
+            "{usual}"
+        );
+        settings.sunbeams = 0.5;
+        let beams = settings.scene("w", dim, bounds).to_text().unwrap();
+        assert!(beams.contains("\"sunbeams\": 0.5,"), "{beams}");
+        let read = SceneFile::from_text(&beams).unwrap();
+        assert_eq!(BoxSettings::of_scene(&read).sunbeams, 0.5);
+        settings.sunbeams = 0.0;
+        assert_eq!(settings.scene("w", dim, bounds).to_text().unwrap(), usual);
     }
 }

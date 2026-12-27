@@ -98,6 +98,8 @@ pub fn small_scene(scene: &SceneFile, n: usize) -> Option<SceneFile> {
     };
     small.camera.blur = 0.0;
     small.camera.sharp_at = None;
+    // The quick light has none.
+    small.render.sunbeams = 0.0;
     small.views.clear();
     small.world.clear();
     (small.image.width, small.image.height) = (16, 9);

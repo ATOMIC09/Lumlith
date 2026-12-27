@@ -1,4 +1,4 @@
-//! The sliders of the preview's side column: clouds, brightness, field of view, fog and blur.
+//! The sliders of the preview's side column: clouds, brightness, field of view, fog, blur and sunbeams.
 
 use eframe::egui::{self, Align, CursorIcon, LayerId, Order, Rect, Sense, pos2, vec2};
 use project::{BRIGHTNESS_STOPS, CLOUD_BASE};
@@ -92,11 +92,18 @@ pub const BLUR: Slider = Slider {
     catch: None,
     per_unit: 1.0,
     steps: [1, 10],
-    written: |value| Some(blur_text(value)),
+    written: |value| Some(percent_text(value)),
 };
 
-/// What is written beside the slider of the blur.
-fn blur_text(value: f32) -> String {
+/// How strongly the light shows in the air, in percent; 0 is off.
+pub const SUNBEAMS: Slider = Slider {
+    id: "sunbeams",
+    label: "Sunbeams",
+    ..BLUR
+};
+
+/// What is written beside the sliders of the blur and the sunbeams.
+fn percent_text(value: f32) -> String {
     match value.round() as u32 {
         0 => "Off".to_string(),
         percent => format!("{percent}%"),
@@ -484,7 +491,7 @@ mod tests {
         assert_eq!(BLUR.value_at(40.0, 0.0, 100.0), 40.0);
         assert_eq!(BLUR.value_at(900.0, 0.0, 100.0), 100.0);
         assert_eq!(
-            (blur_text(0.0), blur_text(1.0)),
+            (percent_text(0.0), percent_text(1.0)),
             ("Off".into(), "1%".into())
         );
         assert_eq!(BLUR.keyed(0.0, (1, true)), 10.0);

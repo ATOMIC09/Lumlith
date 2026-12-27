@@ -124,6 +124,7 @@ fn each_tab_has_its_parts_and_only_those() {
         "Fog",
         "Field of view",
         "Blur",
+        "Sunbeams",
     ];
     let render = [
         "Picture",
@@ -319,7 +320,7 @@ fn the_picture_stands_above_the_row_where_the_column_is_high_enough() {
         assert!(preview_column::picture_fits(high));
         let (rows, list_top) = column(high, None);
         let (rect, look) = rows.sample.unwrap();
-        assert_eq!((rect.top(), look), (48.0 + 56.0, Look::PathTracing));
+        assert_eq!((rect.top(), look), (48.0 + 52.0, Look::PathTracing));
         let spare = 48.0 + high - list_top - RUNNING;
         assert!(spare >= 0.0, "{spare}");
     }
@@ -392,4 +393,35 @@ fn with_the_360_picture_the_field_of_view_and_the_blur_keep_their_values() {
     window.click(RENDER_TAB);
     window.click(pos2(SIDE.left() + 120.0, row));
     assert!(!window.settings.panorama && window.says("800") && window.says("600"));
+}
+
+#[test]
+fn the_sunbeams_are_a_row_under_the_blur_where_there_is_a_sun() {
+    for dim in [Dimension::Nether, Dimension::End] {
+        assert!(!Window::new(dim).says("Sunbeams"));
+    }
+    let mut window = Window::new(Dimension::Overworld);
+    assert!(window.says("Sunbeams"));
+    // Tab goes on from "Blur" to it, and the arrows move it.
+    let id = |name: &'static str| egui::Id::unique(name);
+    let mut at = None;
+    for _ in 0..30 {
+        let next = window.press(Key::Tab);
+        if next == Some(id("sunbeams")) {
+            break;
+        }
+        at = next;
+    }
+    assert_eq!(at, Some(id("blur")));
+    window.press(Key::ArrowRight);
+    assert_eq!(window.settings.sunbeams, 0.01);
+    assert!(window.says("1%"));
+    // The quick light has none: the row rests and keeps its value.
+    for look in [Look::Preview, Look::Fancy] {
+        window.settings.look = look;
+        window.frame(Vec::new());
+        window.press(Key::ArrowRight);
+        assert!(window.says("Sunbeams") && window.says("1%"));
+        assert_eq!(window.settings.sunbeams, 0.01);
+    }
 }
