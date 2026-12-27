@@ -45,6 +45,7 @@ mod isodraw;
 mod isoregions;
 mod isoscan;
 mod isotiles;
+mod isowhole;
 mod mapcheck;
 mod maptiles;
 
@@ -67,7 +68,7 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
        lumlith map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--side <yaw>] [--threads <n>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--side <yaw>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick|fancy] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--no-clean] [--top <y>] [--ceiling <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h> | --whole) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick|fancy] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--no-clean] [--top <y>] [--ceiling <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith packs [--packs-dir <dir>] [--dump <texture>]
        lumlith biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -140,6 +141,8 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
                         shade per side, soft corners and lamp light by levels, no shadows, 16 rays;
                         --save-scene writes it as the look Fancy, which --scene draws this way by itself
   --game-brightness <n> render, --mode fancy: the game's brightness setting, 0 to 100 (default 50)
+  --whole               iso: all land of the dimension as one picture, drawn by tiles and written as it goes;
+                        with it only the look, --top, --budget and --no-clean of --tiles go
   --samples fancy       iso: the game's own light, at its middle brightness; draws by tiles
   --rays <n>            iso, in quick light and the game's own: rays per pixel, 1 to 16 (default 16)
   --flat                iso: flat light, the plain colours of the blocks with a fixed shade per side; no sun,
@@ -395,6 +398,8 @@ struct Options {
     compare: bool,
     /// `--tiles` for `map --gpu` and `iso`.
     tiles: bool,
+    /// `--whole` for `iso`.
+    whole: bool,
     /// `--budget`, `--pan` and `--compare` of `iso --tiles`.
     iso_tiles: isotiles::Tiled,
     /// `--bench` for `render --gpu`.
@@ -800,6 +805,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.compare = true;
             }
             "--tiles" if matches!(command, Command::Map | Command::Iso) => opts.tiles = true,
+            "--whole" if command == Command::Iso => opts.whole = true,
             "--budget" if command == Command::Iso => {
                 opts.iso_tiles.budget_mb = Some(iter.next()?.parse().ok()?);
             }
@@ -1026,7 +1032,11 @@ fn main() -> ExitCode {
                 if o.positional.len() == 1
                     && o.out.is_some()
                     && o.yaw.is_some()
-                    && o.area.is_some() != (o.centre.is_some() && o.size.is_some())
+                    && (if o.whole {
+                        o.area.is_none() && o.centre.is_none() && o.size.is_none()
+                    } else {
+                        o.area.is_some() != (o.centre.is_some() && o.size.is_some())
+                    })
                     && o.pixels_per_block.is_some() != o.blocks_per_pixel.is_some() =>
             {
                 iso_command(&o.positional[0], &o)
@@ -2739,6 +2749,7 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
                 height,
             }
         }
+        _ if opts.whole => isodraw::Framing::Area([0; 4]),
         _ => return Err("the area or size is empty".to_string()),
     };
     if opts.flat && opts.samples.unwrap_or(0) > 0 {
@@ -2747,7 +2758,7 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
     // Quick light: asked for, flat, or what tiles without samples are drawn in.
     // The game's own light is one of the tiles' lights; flat light goes before it.
     let fancy = opts.fancy && !opts.flat;
-    let tiles = opts.tiles || fancy;
+    let tiles = opts.tiles || opts.whole || fancy;
     if fancy && opts.iso_tiles.compare {
         return Err("--compare does not draw the game's own light".to_string());
     }
@@ -2776,6 +2787,10 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
     let opened = folders(opts).open_world(spec).map_err(error_text)?;
     let packs = folders(opts).packs_for(&opened).map_err(error_text)?;
     let biome_tints = packs.load_tints().map_err(error_text)?;
+    let t = opts.iso_tiles;
+    if opts.whole && (t.pan.is_some() || t.ceiling.is_some() || t.compare || opts.rays.is_some()) {
+        return Err("--whole takes no --pan, --compare, --ceiling or --rays".to_string());
+    }
     if tiles {
         let tiled = isotiles::Tiled {
             fancy,
@@ -2786,9 +2801,11 @@ fn iso_command(spec: &str, opts: &Options) -> Result<String, String> {
         if tiled.ceiling.is_some() && tiled.compare {
             return Err("--ceiling does not go with --compare".to_string());
         }
+        if opts.whole {
+            return isowhole::run(&opened, &packs, &biome_tints, &request, tiled);
+        }
         isotiles::run(&opened, &packs, &biome_tints, &request, tiled)
     } else {
-        let t = opts.iso_tiles;
         let tiles_only =
             t.budget_mb.is_some() || t.pan.is_some() || t.ceiling.is_some() || t.no_clean;
         if tiles_only || t.compare || opts.top.is_some() {

@@ -22,7 +22,7 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
        lumlith map-check <world> [--dim overworld|nether|end] (--area <x0> <z0> <x1> <z1> | --all) [--top <y>] [--biome <name>] [--threads <n>] [--packs-dir <dir>] [--worst <n>] [--out-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith iso-scan <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--top <y>] [--margin <n>] [--cache-dir <dir>] [--side <yaw>] [--threads <n>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith iso-check <world> [--dim overworld|nether|end] --area <x0> <z0> <x1> <z1> [--top <y>] [--margin <n>] [--from-cache --cache-dir <dir>] [--side <yaw>] [--pixels-per-block <n>] [--gpu] [--out <dir>] [--threads <n>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h>) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick|fancy] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--no-clean] [--top <y>] [--ceiling <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith iso <world> (--area <x0> <z0> <x1> <z1> | --center <x> <z> --size <w> <h> | --whole) --yaw 45|135|225|315 (--pixels-per-block <n> | --blocks-per-pixel <n>) [--samples <n>|quick|fancy] [--rays <n>] [--time <ticks>] [--sun-turn <degrees>] [--flat] [--cache-dir <dir>] [--tiles [--budget <MB>] [--pan <pixels>] [--compare] [--no-clean] [--top <y>] [--ceiling <y>]] --out <file> [--dim overworld|nether|end] [--threads <n>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith packs [--packs-dir <dir>] [--dump <texture>]
        lumlith biomes <world> [--dim overworld|nether|end|all] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith tints [--biome <name>] [--packs-dir <dir>] [--out <file>]
@@ -95,6 +95,8 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
                         shade per side, soft corners and lamp light by levels, no shadows, 16 rays;
                         --save-scene writes it as the look Fancy, which --scene draws this way by itself
   --game-brightness <n> render, --mode fancy: the game's brightness setting, 0 to 100 (default 50)
+  --whole               iso: all land of the dimension as one picture, drawn by tiles and written as it goes;
+                        with it only the look, --top, --budget and --no-clean of --tiles go
   --samples fancy       iso: the game's own light, at its middle brightness; draws by tiles
   --rays <n>            iso, in quick light and the game's own: rays per pixel, 1 to 16 (default 16)
   --flat                iso: flat light, the plain colours of the blocks with a fixed shade per side; no sun,

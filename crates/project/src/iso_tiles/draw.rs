@@ -250,6 +250,8 @@ impl IsoTiles {
                     // Levels came since: the sum starts anew, the picture stays meanwhile.
                     if e.lit != lit {
                         image.restart_refine();
+                        // What was drawn for the old levels is not what a finished tile takes.
+                        e.spent = Duration::ZERO;
                     }
                     image
                 }

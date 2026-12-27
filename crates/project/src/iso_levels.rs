@@ -135,6 +135,11 @@ impl LevelCache {
         tag
     }
 
+    /// Whether a file of the region's levels is there.
+    pub fn has(&self, dim: Dimension, pos: RegionPos) -> bool {
+        self.path(dim, pos).is_file()
+    }
+
     /// The levels from their file; `None` when there is no usable one.
     pub fn load(&self, dim: Dimension, pos: RegionPos) -> Option<RegionLevels> {
         let bytes = std::fs::read(self.path(dim, pos)).ok()?;

@@ -71,10 +71,19 @@ impl Limits {
     }
 }
 
+/// Room for the model images and for what the buffers hold beyond their regions.
+const OTHER: u64 = 32 << 20;
+/// [`SHARED_WORDS`] of a picture that is saved in the game's own light, and of one of the Nether.
+const SHARED_LEVEL_WORDS: u64 = 64 << 20;
+const SAVING_NETHER_WORDS: u64 = 96 << 20;
+
 /// The scene with its account of what it holds.
 pub(crate) struct IsoScene {
     pub scene: gpu::RegionScene,
     pub limits: Limits,
+    /// The most the word buffer may take. Told to the scene when the first region comes, as the
+    /// scene's limit can be lowered only.
+    word_room: u64,
     /// The regions held.
     held: HashMap<RegionPos, Held>,
     /// The direction the view looks in, as a bit of [`iso::Direction::bit`].
@@ -99,11 +108,11 @@ impl IsoScene {
     ) -> Result<Self, String> {
         let limits = Limits::of(budget);
         let mut scene = gpu::RegionScene::new(gpu, min_y, max_y, limits.bricks.max(1 << 20))?;
-        scene.limit_words(limits.words + SHARED_WORDS);
         scene.limit_levels(limits.levels);
         Ok(IsoScene {
             scene,
             limits,
+            word_room: limits.words + SHARED_WORDS,
             held: HashMap::new(),
             side,
             complete: false,
@@ -114,6 +123,34 @@ impl IsoScene {
             added: 0,
             removed: 0,
         })
+    }
+
+    /// The shares of `budget` for a picture that is saved. All that was loaded stays on the card
+    /// until something else needs the room, so the regions get less of the word buffer, which
+    /// leaves room for the tables all of them share. With `levels` the buffers, which do not
+    /// shrink, stay within the budget together also when all fill to their limits: a region's
+    /// words are few, and its levels a little less than its bricks. In the `nether` a region has
+    /// many times as many words as bricks, so they and the tables get more room.
+    pub fn shares_for_saving(&mut self, budget: u64, levels: bool, nether: bool) {
+        let shared = if nether {
+            self.limits.words = budget / 6;
+            SAVING_NETHER_WORDS
+        } else if levels {
+            self.limits.words = budget / 10;
+            SHARED_LEVEL_WORDS
+        } else {
+            self.limits.words -= self.limits.words * 3 / 8;
+            return;
+        };
+        let words = self.limits.words + shared;
+        self.word_room = words;
+        let rest = budget.saturating_sub(words + OTHER + self.limits.tiles / 2);
+        if levels {
+            (self.limits.bricks, self.limits.levels) = (rest / 9 * 5, rest / 9 * 4);
+            self.scene.limit_levels(self.limits.levels);
+        } else {
+            self.limits.bricks = rest;
+        }
     }
 
     /// True when the region on the card serves what is drawn now: it holds what the view's side
@@ -178,6 +215,7 @@ impl IsoScene {
         total: u64,
         rank: &dyn Fn(RegionPos) -> Rank,
     ) -> Result<bool, String> {
+        self.scene.limit_words(self.word_room);
         // Models come in the order they were made, so they are added in any case.
         if !prepared.images.is_empty() || !prepared.models.models.is_empty() {
             self.scene.add_models(&prepared.models, &prepared.images)?;

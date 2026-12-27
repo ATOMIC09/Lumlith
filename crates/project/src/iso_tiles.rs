@@ -131,6 +131,18 @@ pub struct IsoStats {
     pub peak_bytes: u64,
 }
 
+/// What the view has measured of the look it draws, each in seconds as time goes by; `None`
+/// where nothing was measured yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct IsoPace {
+    /// To draw one finished tile.
+    pub tile: Option<f64>,
+    /// To scan a region, to read its file, and to make its light levels.
+    pub scan: Option<f64>,
+    pub read: Option<f64>,
+    pub lit: Option<f64>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum State {
     #[default]
@@ -189,6 +201,8 @@ struct Entry {
     /// and whether it has all rays and waits for the others.
     lit: usize,
     waits: bool,
+    /// The time its picture has taken to draw.
+    spent: Duration,
 }
 
 /// The regions of one tile.
@@ -234,6 +248,14 @@ pub struct IsoTiles {
     stats: IsoStats,
     /// The blocks without files of the regions taken in.
     missing: BTreeSet<String>,
+    /// Regions are needed with all sides from the first picture on.
+    whole: bool,
+    /// The time spent drawing tiles of this look, and those finished.
+    drawing: Duration,
+    finished: u64,
+    /// The levels whose tiles a test says do not fit.
+    #[cfg(test)]
+    dense: Vec<map::MapLevel>,
 }
 
 /// Starts the threads that load regions, calls `work` with the tiles on the device `gpu`, and ends
@@ -335,6 +357,11 @@ pub fn with_iso_tiles_unless<R>(
             clock: 0,
             stats: IsoStats::default(),
             missing: BTreeSet::new(),
+            whole: false,
+            drawing: Duration::ZERO,
+            finished: 0,
+            #[cfg(test)]
+            dense: Vec::new(),
         };
         work(&mut tiles)
     })))
@@ -422,12 +449,14 @@ impl IsoTiles {
     /// Changes between flat light and the light given; the tiles are dropped, the regions stay.
     pub fn set_flat(&mut self, flat: bool) {
         self.flat = flat;
+        self.forget_pace();
         self.drop_tiles();
     }
 
     /// Changes between quick light and the game's own; the tiles are dropped, the regions stay.
     pub fn set_fancy(&mut self, fancy: bool) {
         self.fancy = fancy;
+        self.forget_pace();
         self.drop_tiles();
     }
 
@@ -546,6 +575,7 @@ impl IsoTiles {
     /// dropped, the regions stay.
     pub fn set_samples(&mut self, samples: u32) {
         self.samples = samples;
+        self.forget_pace();
         self.drop_tiles();
     }
 
@@ -601,6 +631,64 @@ impl IsoTiles {
         let image = image.filter(|e| !(e.quiet && e.state.is_open()));
         let image = image.and_then(|e| e.image.as_ref());
         image.map(|i| i.read().map_err(Error::Other)).transpose()
+    }
+
+    /// For a picture that is saved, before the first step: every region is loaded with all
+    /// sides, so that no tile is drawn from regions that lack some and none has to be drawn once
+    /// more; and the card's memory stays within the budget.
+    pub(crate) fn keep_whole(&mut self) {
+        self.whole = true;
+        let nether = self.dim == Dimension::Nether;
+        self.scene
+            .shares_for_saving(self.budget, self.fancy(), nether);
+    }
+
+    /// From now on a quarter of the samples per pixel, at least one, for tiles that are scaled
+    /// down to half their size: the samples fall at random places of a pixel, so four such
+    /// pixels make one as good as any other, with its grain. Gives the samples before. The rays
+    /// of pictures without samples have fixed places and stay. No tile may be under way.
+    pub(crate) fn quarter_samples(&mut self) -> u32 {
+        let was = self.samples;
+        // No samples stay none.
+        self.samples = was.div_ceil(4);
+        was
+    }
+
+    /// Takes back the samples [`IsoTiles::quarter_samples`] gave.
+    pub(crate) fn restore_samples(&mut self, samples: u32) {
+        self.samples = samples;
+    }
+
+    /// From now on the tiles of `levels` count as not fitting in the budget.
+    #[cfg(test)]
+    pub(crate) fn lack_room_for(&mut self, levels: &[map::MapLevel]) {
+        self.dense = levels.to_vec();
+        self.drop_tiles();
+    }
+
+    /// Counts `time` spent drawing the tile `key`, and the tile once it is finished.
+    fn spent(&mut self, key: TileKey, time: Duration) {
+        if let Some(e) = self.entries.get_mut(&key) {
+            e.spent += time;
+            if e.state == State::Finished {
+                self.drawing += std::mem::take(&mut e.spent);
+                self.finished += 1;
+            }
+        }
+    }
+
+    /// The time per tile starts anew, as another look takes another time.
+    fn forget_pace(&mut self) {
+        (self.drawing, self.finished) = (Duration::ZERO, 0);
+    }
+
+    /// What has been measured so far.
+    pub fn pace(&self) -> IsoPace {
+        let tile = (self.finished > 0).then(|| self.drawing.as_secs_f64() / self.finished as f64);
+        IsoPace {
+            tile,
+            ..self.loader.pace()
+        }
     }
 
     /// The counts and the memory so far.
@@ -703,7 +791,7 @@ impl IsoTiles {
 
         // Drawing once more asks for complete regions, as path samples do.
         let redoing = !redo.is_empty();
-        self.scene.complete = redoing || self.sampling(&needs);
+        self.scene.complete = self.whole || redoing || self.sampling(&needs);
         let mut worked = false;
         let mut stale = HashSet::new();
         // Another one only when there is time for one as long as the last, and for showing
@@ -711,7 +799,7 @@ impl IsoTiles {
         let mut last = Duration::ZERO;
         while !worked || Instant::now() + last + SHOWING * (stale.len() as u32) < deadline {
             // The samples need other regions than the quick pictures: from the next step on.
-            if (redoing || self.sampling(&needs)) != self.scene.complete {
+            if (self.whole || redoing || self.sampling(&needs)) != self.scene.complete {
                 break;
             }
             let Some(at) = self.pick(&needs) else {
@@ -720,12 +808,15 @@ impl IsoTiles {
             let started = Instant::now();
             self.draw(&needs[at], &mut stale)?;
             last = started.elapsed();
+            self.spent(needs[at].key, last);
             worked = true;
         }
         // Drafts only in time that no tile with all its regions has a use for.
         worked |= self.draft(&needs, deadline)?;
         for key in stale {
+            let started = Instant::now();
             self.show_samples(key)?;
+            self.spent(key, started.elapsed());
         }
         for key in fars {
             self.compose(key, &all)?;

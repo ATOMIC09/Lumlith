@@ -496,36 +496,26 @@ const CHUNK: usize = 1 << 20;
 /// The rows [`write_png_watched`] writes between two reports.
 const ROWS: usize = 16;
 
-/// Writes `image` as an RGB8 PNG row by row into the file, for a picture too large to be encoded
-/// in memory first: `watch` is told the rows done of all rows and asked between them whether to
-/// stop. `false` when it was stopped; then, as after an error, no part is left and an older file
-/// stays. The pixels are those [`write_png`] writes, the bytes of the file are not.
-pub fn write_png_watched(path: &Path, image: &Image, watch: &dyn Watch) -> Result<bool, String> {
-    let (width, height) = (image.width as usize, image.height as usize);
-    if width == 0 || height == 0 || image.rgb.len() != width * height * 3 {
-        return Err("the pixels do not match the size".to_string());
-    }
+/// Writes an RGB8 PNG of `width` x `height` whose pixels `fill` makes and writes a few rows at a
+/// time, so that the picture is never whole in memory. `fill` gives `false` to stop; then, as
+/// after an error, no part is left and an older file stays.
+pub fn write_png_rows(
+    path: &Path,
+    [width, height]: [u32; 2],
+    fill: &mut dyn FnMut(&mut dyn Write) -> Result<bool, String>,
+) -> Result<bool, String> {
     let mut stopped = false;
     let written = write_whole(path, |part| {
         let failed = |e: png::EncodingError| e.to_string();
         let file = std::fs::File::create(part).map_err(|e| e.to_string())?;
-        let mut encoder = png::Encoder::new(BufWriter::new(file), image.width, image.height);
+        let mut encoder = png::Encoder::new(BufWriter::new(file), width, height);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_compression(png::Compression::Balanced);
         encoder.set_filter(png::Filter::Adaptive);
         let mut writer = encoder.write_header().map_err(failed)?;
         let mut stream = writer.stream_writer_with_size(CHUNK).map_err(failed)?;
-        watch.progress(0, height as u64);
-        for (n, rows) in image.rgb.chunks(width * 3 * ROWS).enumerate() {
-            if watch.cancelled() {
-                break;
-            }
-            stream.write_all(rows).map_err(|e| e.to_string())?;
-            watch.progress((n * ROWS + rows.len() / (width * 3)) as u64, height as u64);
-        }
-        // Asked once more: nothing may take the place of an older file after a stop.
-        stopped = watch.cancelled();
+        stopped = !fill(&mut stream)?;
         if stopped {
             return Err(String::new());
         }
@@ -536,6 +526,29 @@ pub fn write_png_watched(path: &Path, image: &Image, watch: &dyn Watch) -> Resul
         return Ok(false);
     }
     written.map(|()| true)
+}
+
+/// Writes `image` as an RGB8 PNG row by row into the file, for a picture too large to be encoded
+/// in memory first: `watch` is told the rows done of all rows and asked between them whether to
+/// stop. `false` when it was stopped; then, as after an error, no part is left and an older file
+/// stays. The pixels are those [`write_png`] writes, the bytes of the file are not.
+pub fn write_png_watched(path: &Path, image: &Image, watch: &dyn Watch) -> Result<bool, String> {
+    let (width, height) = (image.width as usize, image.height as usize);
+    if width == 0 || height == 0 || image.rgb.len() != width * height * 3 {
+        return Err("the pixels do not match the size".to_string());
+    }
+    write_png_rows(path, [image.width, image.height], &mut |stream| {
+        watch.progress(0, height as u64);
+        for (n, rows) in image.rgb.chunks(width * 3 * ROWS).enumerate() {
+            if watch.cancelled() {
+                break;
+            }
+            stream.write_all(rows).map_err(|e| e.to_string())?;
+            watch.progress((n * ROWS + rows.len() / (width * 3)) as u64, height as u64);
+        }
+        // Asked once more: nothing may take the place of an older file after a stop.
+        Ok(!watch.cancelled())
+    })
 }
 
 #[cfg(test)]

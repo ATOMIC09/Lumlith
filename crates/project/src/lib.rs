@@ -28,6 +28,7 @@ mod iso_loader;
 mod iso_pick;
 mod iso_plane;
 mod iso_regions;
+mod iso_save;
 mod iso_scene;
 mod iso_tiles;
 mod job;
@@ -67,9 +68,13 @@ pub use find::{
 pub use iso_pick::{IsoBlocks, IsoHit, IsoTops};
 pub use iso_plane::{ISO_PITCH, IsoPlane};
 pub use iso_regions::{IsoLibrary, IsoPrepared};
+pub use iso_save::{
+    ISO_SAVE_BUDGET, IsoGround, IsoJob, IsoPlanned, IsoSaved, iso_picture_pixels, iso_planned,
+    iso_regions_kept, iso_seconds,
+};
 pub use iso_tiles::{
-    ISO_BUDGET, ISO_SAMPLES, IsoSettings, IsoStats, IsoStep, IsoTile, IsoTiles, IsoView, iso_sky,
-    iso_tile_seed, turn_sun, with_iso_tiles, with_iso_tiles_unless,
+    ISO_BUDGET, ISO_SAMPLES, IsoPace, IsoSettings, IsoStats, IsoStep, IsoTile, IsoTiles, IsoView,
+    iso_sky, iso_tile_seed, turn_sun, with_iso_tiles, with_iso_tiles_unless,
 };
 pub use job::{JobState, Stage};
 pub use loaded::LoadedScene;

@@ -12,11 +12,23 @@ pub(crate) fn children(key: TileKey) -> Option<[TileKey; 4]> {
         return None;
     }
     let level = MapLevel::new(n / 2, 1).ok()?;
-    Some([0, 1, 2, 3].map(|i| TileKey {
+    Some(quarters(key, level))
+}
+
+/// The level whose four tiles make up one of `level`: twice as near. `None` for the nearest.
+pub(crate) fn nearer(level: MapLevel) -> Option<MapLevel> {
+    let (n, p) = (level.blocks_per_pixel(), level.pixels_per_block());
+    let (n, p) = if n > 1 { (n / 2, 1) } else { (1, p * 2) };
+    MapLevel::new(n, p).ok()
+}
+
+/// The four tiles of `level` that cover the tile `key` of the level one farther, row by row.
+pub(crate) fn quarters(key: TileKey, level: MapLevel) -> [TileKey; 4] {
+    [0, 1, 2, 3].map(|i| TileKey {
         level,
         x: key.x * 2 + i % 2,
         z: key.z * 2 + i / 2,
-    }))
+    })
 }
 
 /// The linear light of a byte of a picture.

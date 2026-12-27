@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::Scope;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use blocks::Registry;
 use iso::{ALL_SIDES, DIRECTIONS, Direction, IsoCache, Region, ScanParams, Seen};
@@ -21,7 +21,7 @@ use scene::{CellModels, Watch};
 use world::{Dimension, RegionPos, WorldSource};
 
 use crate::iso_levels::{LevelCache, region_levels};
-use crate::{IsoLibrary, IsoPrepared, Packs, Tints};
+use crate::{IsoLibrary, IsoPace, IsoPrepared, Packs, Tints};
 
 /// The most regions read at once.
 const MAX_READERS: usize = 8;
@@ -141,6 +141,11 @@ struct Shared {
     hurried: AtomicBool,
     read: AtomicU64,
     scanned: AtomicU64,
+    /// Levels made, and the nanoseconds all scans, reads and levels took.
+    lit_made: AtomicU64,
+    scan_ns: AtomicU64,
+    read_ns: AtomicU64,
+    lit_ns: AtomicU64,
 }
 
 impl Shared {
@@ -220,7 +225,13 @@ fn lighter(
         let Some(pool) = &pool else {
             return;
         };
+        let started = Instant::now();
+        let kept = job.levels.is_some_and(|c| c.has(job.dim, pos));
         let made = pool.install(|| light(&job, pos, &go));
+        if !kept && matches!(made, Ok(Some(_))) {
+            shared.lit_made.fetch_add(1, Ordering::Relaxed);
+            add_time(&shared.lit_ns, started);
+        }
         if shared.stop.load(Ordering::Relaxed) {
             return;
         }
@@ -240,6 +251,27 @@ fn lighter(
             }
         }
     }
+}
+
+/// Adds the time since `started` to a sum of nanoseconds.
+fn add_time(sum: &AtomicU64, started: Instant) {
+    sum.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+}
+
+/// The region at `pos` with all sides, from its file or scanned and stored; an error when `go`
+/// says no during a scan.
+pub(crate) fn whole_region(
+    job: &LoadJob<'_>,
+    pos: RegionPos,
+    go: &(dyn Fn() -> bool + Sync),
+) -> Result<Region, String> {
+    let task = Task {
+        pos,
+        sides: ALL_SIDES,
+        completion: false,
+        again: false,
+    };
+    load(job, &Shared::default(), task, go)
 }
 
 /// The levels of a region from their file, or computed and stored; `None` when `go` says no.
@@ -272,7 +304,9 @@ fn load(
     go: &(dyn Fn() -> bool + Sync),
 ) -> Result<Region, String> {
     let pos = task.pos;
+    let started = Instant::now();
     if let Some((region, _)) = job.cache.and_then(|c| c.load(job.dim, pos)) {
+        add_time(&shared.read_ns, started);
         shared.read.fetch_add(1, Ordering::Relaxed);
         return Ok(region);
     }
@@ -311,6 +345,7 @@ fn load(
     }
     // A region counts once, however often it is scanned on the way.
     if !task.again {
+        add_time(&shared.scan_ns, started);
         shared.scanned.fetch_add(1, Ordering::Relaxed);
     }
     Ok(region)
@@ -403,6 +438,8 @@ pub(crate) struct Loader {
     ready: Option<Receiver<Result<IsoPrepared, String>>>,
     /// The levels made; `None` once stopped, too.
     lit: Option<Receiver<Result<gpu::PreparedLevels, String>>>,
+    /// The threads that read regions.
+    readers: usize,
 }
 
 impl Loader {
@@ -435,6 +472,7 @@ impl Loader {
             shared,
             ready: Some(ready),
             lit: Some(lit),
+            readers,
         }
     }
 
@@ -507,6 +545,22 @@ impl Loader {
         Ok(Some(got))
     }
 
+    /// The seconds per region so far; the readers work side by side.
+    pub fn pace(&self) -> IsoPace {
+        let of = |ns: &AtomicU64, n: &AtomicU64, side_by_side: usize| {
+            let n = n.load(Ordering::Relaxed);
+            let seconds = ns.load(Ordering::Relaxed) as f64 * 1e-9;
+            (n > 0).then(|| seconds / n as f64 / side_by_side as f64)
+        };
+        let shared = &self.shared;
+        IsoPace {
+            tile: None,
+            scan: of(&shared.scan_ns, &shared.scanned, self.readers),
+            read: of(&shared.read_ns, &shared.read, self.readers),
+            lit: of(&shared.lit_ns, &shared.lit_made, 1),
+        }
+    }
+
     /// The regions read from the cache and scanned so far.
     pub fn counts(&self) -> (u64, u64) {
         (
@@ -542,6 +596,7 @@ mod tests {
             shared: Arc::new(shared),
             ready: None,
             lit: None,
+            readers: 1,
         };
         loader.pause();
         let shared = &loader.shared;

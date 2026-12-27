@@ -195,6 +195,12 @@ impl IsoTiles {
             } else {
                 None
             };
+            #[cfg(test)]
+            let state = if self.dense.contains(&key.level) {
+                Some(State::TooLarge)
+            } else {
+                state
+            };
             match state {
                 Some(state) => self.mark(key, state),
                 None => needs.push(Need {
