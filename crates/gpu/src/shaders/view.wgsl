@@ -11,6 +11,9 @@ struct ViewU {
     below: f32,
     // The rows and columns of the sums left out on each side.
     skip: u32,
+    // The mood of the look Vibrant, see `vibrant.rs` of `trace`; a contrast of 0 for none.
+    contrast: f32,
+    saturation: f32,
 }
 
 @group(0) @binding(0) var<uniform> view: ViewU;
@@ -53,6 +56,14 @@ fn byte_of(v: f32) -> f32 {
     return f32(low);
 }
 
+// `grade` of `vibrant.rs` on the bytes of a pixel, as values of 0 to 1.
+fn grade(c: vec3<f32>) -> vec3<f32> {
+    let bend = 2.0 * (view.contrast - 1.0);
+    let grey = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let v = clamp(vec3<f32>(grey) + (c - vec3<f32>(grey)) * view.saturation, vec3<f32>(0.0), vec3<f32>(1.0));
+    return v + bend * v * (vec3<f32>(1.0) - v) * (2.0 * v - vec3<f32>(1.0));
+}
+
 // `path_image`: one multiplication per sum, then the byte of the result.
 @compute @workgroup_size(8, 8)
 fn path_image(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -71,7 +82,11 @@ fn path_image(@builtin(global_invocation_id) gid: vec3<u32>) {
         byte_of(sums[i + 1u] * factor),
         byte_of(sums[i + 2u] * factor),
     );
-    textureStore(image, gid.xy, vec4<f32>(bytes / 255.0, 1.0));
+    var shown = bytes / 255.0;
+    if view.contrast != 0.0 {
+        shown = grade(shown);
+    }
+    textureStore(image, gid.xy, vec4<f32>(shown, 1.0));
 }
 
 // `byte_of` without a tone curve.

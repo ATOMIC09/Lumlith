@@ -45,8 +45,13 @@ pub(crate) mod private {
     /// The part of [`super::Traceable`] that other crates cannot write.
     pub trait Sealed {
         fn bound(&self) -> Bound<'_>;
-        /// The path pipeline for renders with or without sunbeams, built on first use.
-        fn path_pipeline(&self, beams: bool) -> Result<&wgpu::ComputePipeline, String>;
+        /// The path pipeline for renders with or without sunbeams and the look Vibrant, built on
+        /// first use.
+        fn path_pipeline(
+            &self,
+            beams: bool,
+            vibrant: bool,
+        ) -> Result<&wgpu::ComputePipeline, String>;
         /// The quick light pipeline, built on first use.
         fn quick_pipeline(&self) -> Result<&wgpu::ComputePipeline, String>;
     }

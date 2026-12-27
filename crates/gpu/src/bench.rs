@@ -183,7 +183,7 @@ pub fn variant_pipeline(
 
 /// The unchanged pipeline of the path render, built if it is not yet.
 pub fn production_pipeline(scene: &GpuScene) -> Result<&wgpu::ComputePipeline, String> {
-    crate::scene::private::Sealed::path_pipeline(scene, false)
+    crate::scene::private::Sealed::path_pipeline(scene, false, false)
 }
 
 /// The counts of one ray kind, at one bounce or over all bounces.

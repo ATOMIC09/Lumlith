@@ -185,6 +185,22 @@ fn check(opened: &OpenWorld, packs: &Packs, tints: &Tints, device: &gpu::Gpu, sc
         assert_bytes(&got, &want, what);
     }
 
+    // The look Vibrant has a shader of its own, so the samples start again. The view grades the
+    // rounded bytes and the job the values before: a byte may differ by one.
+    let mut vibrant = view.clone();
+    vibrant.render.mode = SceneMode::Vibrant;
+    preview.set_view(&vibrant, SIZE).unwrap();
+    assert_eq!(preview.samples(), 0, "Vibrant");
+    let got = path_bytes(&mut preview, 8);
+    let want = job_bytes(&loaded, &vibrant, SIZE, 8, device);
+    let far = got.iter().zip(&want).filter(|(a, b)| a.abs_diff(**b) > 1);
+    assert_eq!((got.len(), far.count()), (want.len(), 0), "Vibrant");
+    preview.set_view(&view, SIZE).unwrap();
+    assert_eq!(preview.samples(), 0, "back to path tracing");
+    let got = path_bytes(&mut preview, 8);
+    let want = job_bytes(&loaded, &view, SIZE, 8, device);
+    assert_bytes(&got, &want, "back to path tracing");
+
     // The game's own light: the job's picture once all its rays are in, and at once again after
     // another look.
     let mut fancy = view.clone();

@@ -19,6 +19,7 @@ mod place;
 mod reach;
 mod render;
 mod sky;
+mod vibrant;
 mod walk;
 mod water;
 
@@ -52,5 +53,6 @@ pub use sky::{
     SkyLight, sky_k, sky_light, sky_luminance, sky_pictures, sky_radiance, sun_at_angles,
     sun_at_time, sun_light,
 };
+pub use vibrant::{VIBRANT_CONTRAST, VIBRANT_SATURATION};
 pub use walk::{Hit, Spot, Tracer};
 pub use water::{WATER_DEEP, WATER_LOSS, water_level};

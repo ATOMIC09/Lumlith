@@ -22,6 +22,7 @@ const GUIDES_WGSL: &str = shader_source!(
     "box_scene.wgsl",
     "light.wgsl",
     "even.wgsl",
+    "vibrant.wgsl",
     "path.wgsl",
     "guides.wgsl"
 );
@@ -97,29 +98,36 @@ pub(crate) fn stains(parts: &[u32]) -> bool {
         .any(|p| p[0] != 3 && p[1] == 2 && p[2] == 0)
 }
 
-/// The path pipelines of a scene, one for each mix of stained surfaces and sunbeams, built on
-/// first use: the code of what a render has not is left out, which makes it faster.
+/// The path pipelines of a scene, one for each mix of stained surfaces, sunbeams and the look
+/// Vibrant, built on first use: the code of what a render has not is left out, which makes it faster.
 #[derive(Default)]
-pub(crate) struct PathPipelines([std::sync::OnceLock<wgpu::ComputePipeline>; 4]);
+pub(crate) struct PathPipelines([std::sync::OnceLock<wgpu::ComputePipeline>; 8]);
 
 impl PathPipelines {
-    /// The pipeline of `source` with or without (`stains`, `beams`).
+    /// The pipeline of `source` with or without (`stains`, `beams`, `vibrant`).
     pub(crate) fn get(
         &self,
         device: &wgpu::Device,
         label: &str,
         source: &str,
         page_shift: u32,
-        (stains, beams): (bool, bool),
+        (stains, beams, vibrant): (bool, bool, bool),
     ) -> Result<&wgpu::ComputePipeline, String> {
-        let slot = &self.0[usize::from(stains) * 2 + usize::from(beams)];
+        let slot = &self.0[usize::from(vibrant) * 4 + usize::from(stains) * 2 + usize::from(beams)];
         if let Some(pipeline) = slot.get() {
             return Ok(pipeline);
         }
-        let flags = [
+        let mut flags = vec![
             ("STAINS", f64::from(u8::from(stains))),
             ("BEAMS", f64::from(u8::from(beams))),
         ];
+        if vibrant {
+            flags.extend([
+                ("VIBRANT", 1.0),
+                ("VIB_CONTRAST", f64::from(trace::VIBRANT_CONTRAST)),
+                ("VIB_SATURATION", f64::from(trace::VIBRANT_SATURATION)),
+            ]);
+        }
         let checks = Some(production_checks());
         let pipeline = compile(device, label, source, "main", page_shift, &flags, checks)?;
         Ok(slot.get_or_init(|| pipeline))
@@ -539,9 +547,9 @@ impl private::Sealed for GpuScene {
         }
     }
 
-    fn path_pipeline(&self, beams: bool) -> Result<&wgpu::ComputePipeline, String> {
+    fn path_pipeline(&self, beams: bool, vibrant: bool) -> Result<&wgpu::ComputePipeline, String> {
         let shift = self.page_shift;
-        let kind = (self.stains, beams);
+        let kind = (self.stains, beams, vibrant);
         self.path_pipelines
             .get(&self.device, "path", PATH_WGSL, shift, kind)
     }
@@ -567,6 +575,7 @@ mod tests {
                 include_str!("shaders/region_scene.wgsl"),
             ),
             ("path.wgsl", include_str!("shaders/path.wgsl")),
+            ("vibrant.wgsl", include_str!("shaders/vibrant.wgsl")),
             ("light.wgsl", include_str!("shaders/light.wgsl")),
             ("ray.wgsl", include_str!("shaders/ray.wgsl")),
             ("quick.wgsl", include_str!("shaders/quick.wgsl")),

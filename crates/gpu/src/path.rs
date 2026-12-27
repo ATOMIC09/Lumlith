@@ -14,8 +14,13 @@ use crate::scene::{Traceable, private, shader_source};
 use crate::session::{PathSession, WINDOW_TARGET_SECONDS};
 
 /// The path shader of one box.
-pub(crate) const PATH_WGSL: &str =
-    shader_source!("box_scene.wgsl", "light.wgsl", "even.wgsl", "path.wgsl");
+pub(crate) const PATH_WGSL: &str = shader_source!(
+    "box_scene.wgsl",
+    "light.wgsl",
+    "even.wgsl",
+    "vibrant.wgsl",
+    "path.wgsl"
+);
 
 /// How long one dispatch should take, in seconds.
 const TARGET_SECONDS: f64 = 0.15;
@@ -94,11 +99,11 @@ pub struct PathSums {
 }
 
 impl GpuScene {
-    /// Builds the path pipeline for renders with or without sunbeams if it is not built yet;
-    /// returns the milliseconds it took (about 0 when it was built before).
-    pub fn prepare_path(&self, sunbeams: bool) -> Result<f64, String> {
+    /// Builds the path pipeline for renders with or without sunbeams and the look Vibrant if it
+    /// is not built yet; returns the milliseconds it took (about 0 when it was built before).
+    pub fn prepare_path(&self, sunbeams: bool, vibrant: bool) -> Result<f64, String> {
         let started = Instant::now();
-        private::Sealed::path_pipeline(self, sunbeams)?;
+        private::Sealed::path_pipeline(self, sunbeams, vibrant)?;
         Ok(started.elapsed().as_secs_f64() * 1000.0)
     }
 }

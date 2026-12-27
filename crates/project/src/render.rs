@@ -23,9 +23,9 @@ pub enum Mode {
     Fancy(PathSettings, f32),
 }
 
-/// Why the CPU refuses the game's own light.
-pub(crate) const FANCY_NEEDS_GPU: &str =
-    "the game's own light is drawn only on the GPU: the CPU cannot, add --gpu";
+/// Why the CPU refuses the looks Fancy and Vibrant.
+pub(crate) const LOOK_NEEDS_GPU: &str =
+    "the looks Fancy and Vibrant are drawn only on a graphics card: the CPU cannot, add --gpu";
 
 /// What renders.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -254,8 +254,9 @@ impl RenderJob {
                 "quick light is drawn only on the GPU: the CPU cannot, add --gpu".to_string(),
             ));
         }
-        if !self.device.is_gpu() && matches!(self.mode, Mode::Fancy(..)) {
-            return Err(Error::Other(FANCY_NEEDS_GPU.to_string()));
+        let traced_look = matches!(self.mode, Mode::Path(path) if path.vibrant);
+        if !self.device.is_gpu() && (traced_look || matches!(self.mode, Mode::Fancy(..))) {
+            return Err(Error::Other(LOOK_NEEDS_GPU.to_string()));
         }
         if !self.device.is_gpu() || self.mode != Mode::Albedo {
             return Ok(());
@@ -372,7 +373,9 @@ impl RenderJob {
         let mut on_gpu = gpu::GpuScene::new(&device, &words).map_err(Error::Other)?;
         on_gpu.set_aimed_rays(self.aimed);
         let upload_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let pipeline_ms = on_gpu.prepare_path(path.sunbeams > 0.0).map_err(other)?;
+        let pipeline_ms = on_gpu
+            .prepare_path(path.sunbeams > 0.0, path.vibrant)
+            .map_err(other)?;
         let params = gpu::CameraParams::new(&self.camera, on_gpu.box_min());
         let start = Instant::now();
         let in_use = (self.pace == Pace::Window).then(|| state.in_use());

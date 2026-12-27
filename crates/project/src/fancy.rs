@@ -81,7 +81,7 @@ impl RenderJob {
             ));
         };
         if !self.device.is_gpu() {
-            return Err(Error::Other(crate::render::FANCY_NEEDS_GPU.to_string()));
+            return Err(Error::Other(crate::render::LOOK_NEEDS_GPU.to_string()));
         }
         let look = gpu::FancyLook {
             brightness,

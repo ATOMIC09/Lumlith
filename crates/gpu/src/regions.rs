@@ -47,7 +47,13 @@ use crate::scene::{private, shader_source};
 use crate::{FancyPainter, albedo::limit_error};
 
 const ALBEDO_WGSL: &str = shader_source!("region_scene.wgsl", "albedo.wgsl");
-const PATH_WGSL: &str = shader_source!("region_scene.wgsl", "light.wgsl", "even.wgsl", "path.wgsl");
+const PATH_WGSL: &str = shader_source!(
+    "region_scene.wgsl",
+    "light.wgsl",
+    "even.wgsl",
+    "vibrant.wgsl",
+    "path.wgsl"
+);
 const QUICK_WGSL: &str =
     shader_source!("region_scene.wgsl", "light.wgsl", "ray.wgsl", "quick.wgsl");
 const FANCY_WGSL: &str = shader_source!(
@@ -61,6 +67,7 @@ const GUIDES_WGSL: &str = shader_source!(
     "region_scene.wgsl",
     "light.wgsl",
     "even.wgsl",
+    "vibrant.wgsl",
     "path.wgsl",
     "guides.wgsl"
 );
@@ -564,7 +571,7 @@ impl RegionScene {
 
     /// Builds the pipeline of path sessions now, so that the first session does not wait for it.
     pub fn prepare_path(&self) -> Result<(), String> {
-        private::Sealed::path_pipeline(self, false).map(|_| ())
+        private::Sealed::path_pipeline(self, false, false).map(|_| ())
     }
 
     /// The block at the table's corner, at the dimension's lowest block: the origin of a camera's
@@ -680,9 +687,9 @@ impl private::Sealed for RegionScene {
         }
     }
 
-    fn path_pipeline(&self, beams: bool) -> Result<&wgpu::ComputePipeline, String> {
+    fn path_pipeline(&self, beams: bool, vibrant: bool) -> Result<&wgpu::ComputePipeline, String> {
         let shift = self.pool.page_shift;
-        let kind = (self.stains, beams);
+        let kind = (self.stains, beams, vibrant);
         self.path_pipelines
             .get(&self.device, "region path", PATH_WGSL, shift, kind)
     }

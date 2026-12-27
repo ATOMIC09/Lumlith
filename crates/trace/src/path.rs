@@ -39,6 +39,9 @@ pub struct PathSettings {
     pub place: Place,
     /// How strongly the light of the sun or the moon shows in the air, 0 (not at all) to 1.
     pub sunbeams: f32,
+    /// The look Vibrant: its sky, light and water in the path shader, its mood in the finishing.
+    /// Only a graphics card draws it.
+    pub vibrant: bool,
 }
 
 impl Default for PathSettings {
@@ -53,6 +56,7 @@ impl Default for PathSettings {
             cloud_height: CLOUD_BASE,
             place: Place::Overworld,
             sunbeams: 0.0,
+            vibrant: false,
         }
     }
 }
@@ -783,7 +787,7 @@ fn pixel(
             sum[k] += c[k];
         }
     }
-    let (rgb, rgb16, linear, clipped) = finish_pixel(sum, settings.samples, gain, tone);
+    let (rgb, rgb16, linear, clipped) = finish_pixel(sum, settings.samples, gain, tone, false);
     Pixel {
         rgb,
         rgb16,
@@ -800,14 +804,17 @@ type Finished = ([u8; 3], [u16; 3], [f32; 3], bool);
 
 /// Turns the sum of `samples` linear samples into the outputs of a pixel, with the exposure
 /// `gain` (a factor) and the tone curve.
-fn finish_pixel(sum: [f32; 3], samples: u32, gain: f32, tone: Tone) -> Finished {
+fn finish_pixel(sum: [f32; 3], samples: u32, gain: f32, tone: Tone, vibrant: bool) -> Finished {
     let n = samples as f32;
     let linear = sum.map(|v| v / n);
     // Scaled as before the tone curve existed, so `Tone::None` keeps its bytes.
     let scale = sample_scale(gain, samples);
     let v = sum.map(|s| s * scale);
     // Rounded values: the 8-bit and the 16-bit output come from the same tone-mapped number.
-    let encoded = v.map(|v| srgb_encode(tone_map(v, tone)));
+    let mut encoded = v.map(|v| srgb_encode(tone_map(v, tone)));
+    if vibrant {
+        encoded = crate::vibrant::grade(encoded);
+    }
     (
         encoded.map(|c| (c * 255.0).round() as u8),
         encoded.map(|c| (c * 65535.0).round() as u16),
@@ -827,7 +834,7 @@ pub fn sample_scale(gain: f32, samples: u32) -> f32 {
 /// below it. Infinity where no finite value reaches the byte.
 pub fn byte_steps(tone: Tone) -> [f32; 255] {
     // With one sample and no gain the scaled value is the sum itself.
-    let byte = |bits: u32| finish_pixel([f32::from_bits(bits); 3], 1, 1.0, tone).0[0];
+    let byte = |bits: u32| finish_pixel([f32::from_bits(bits); 3], 1, 1.0, tone, false).0[0];
     std::array::from_fn(|i| {
         // Bisection over the bit patterns, which are in the order of the values from 0 up.
         let (mut low, mut high) = (0, f32::INFINITY.to_bits());
@@ -884,7 +891,8 @@ pub fn finish_path(
         clipped: 0,
     };
     for s in sums.as_chunks::<3>().0 {
-        let (rgb, rgb16, linear, clipped) = finish_pixel(*s, samples, gain, path.tone);
+        let (rgb, rgb16, linear, clipped) =
+            finish_pixel(*s, samples, gain, path.tone, path.vibrant);
         out.image.rgb.extend(rgb);
         out.rgb16.extend(rgb16);
         out.linear.extend(linear);

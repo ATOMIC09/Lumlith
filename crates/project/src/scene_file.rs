@@ -171,6 +171,9 @@ pub enum SceneMode {
     /// The game's own light; [`SceneRender::exposure`] is its brightness setting, see
     /// [`crate::game_brightness`].
     Fancy,
+    /// The look Vibrant: path traced light with another sky, light, water and mood; on a graphics
+    /// card only.
+    Vibrant,
 }
 
 /// The sun's place, by game time or by angles.
@@ -569,8 +572,10 @@ impl SceneFile {
 
     /// The oldest version of the file form that can say all this scene uses.
     fn needed_version(&self) -> u32 {
-        let newer = matches!(self.render.mode, SceneMode::Preview | SceneMode::Fancy)
-            || self.camera.blur != 0.0
+        let newer = matches!(
+            self.render.mode,
+            SceneMode::Preview | SceneMode::Fancy | SceneMode::Vibrant
+        ) || self.camera.blur != 0.0
             || self.camera.sharp_at.is_some()
             || self.camera.lens == Lens::Panorama
             || self.render.sunbeams != 0.0
@@ -803,6 +808,7 @@ impl SceneFile {
             tone: self.render.tone,
             fog: self.render.fog,
             sunbeams: self.render.sunbeams,
+            vibrant: self.render.mode == SceneMode::Vibrant,
             clouds: self.clouds_shown(),
             cloud_height: self.render.cloud_height,
             place: match place_of(self.dimension) {
@@ -819,7 +825,7 @@ impl SceneFile {
     pub fn mode(&self) -> Mode {
         match self.render.mode {
             SceneMode::Albedo => Mode::Albedo,
-            SceneMode::Path => Mode::Path(self.path_settings()),
+            SceneMode::Path | SceneMode::Vibrant => Mode::Path(self.path_settings()),
             SceneMode::Preview => Mode::Preview(self.path_settings()),
             SceneMode::Fancy => {
                 let brightness = crate::game_brightness(self.render.exposure);
@@ -1417,6 +1423,19 @@ mod tests {
         assert_eq!(scene.path_settings().fog, 300.0);
         scene.render.fog = -1.0;
         assert!(scene.to_text().is_err());
+    }
+
+    #[test]
+    fn the_look_vibrant_is_version_2_and_path_traced() {
+        let mut scene = sample();
+        scene.render.mode = SceneMode::Vibrant;
+        let text = scene.to_text().unwrap();
+        assert!(text.contains("\"mode\": \"vibrant\"") && text.contains("\"version\": 2"));
+        let read = SceneFile::from_text(&text).unwrap();
+        assert_eq!(read.render, scene.render);
+        assert!(matches!(read.mode(), Mode::Path(path) if path.vibrant));
+        scene.render.mode = SceneMode::Path;
+        assert!(!scene.path_settings().vibrant);
     }
 
     #[test]

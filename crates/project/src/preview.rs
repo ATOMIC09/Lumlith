@@ -139,7 +139,8 @@ impl Preview {
         if state.cancelled() {
             return Ok(None);
         }
-        on_gpu.prepare_path(false).map_err(Error::Other)?;
+        let vibrant = scene.render.mode == SceneMode::Vibrant;
+        on_gpu.prepare_path(false, vibrant).map_err(Error::Other)?;
         let view = View::new(&on_gpu, scene, &loaded, [1, 1])?;
         Ok(Some(Preview {
             scene: on_gpu,
@@ -196,8 +197,11 @@ impl Preview {
         if camera == view.camera && same_light && seed == view.seed {
             view.session.set_display(path.exposure, path.tone)
         } else {
-            // A session built without sunbeams cannot take them on.
-            if path.sunbeams > 0.0 && view.path.sunbeams <= 0.0 {
+            // A session built without sunbeams cannot take them on, and the look Vibrant has a
+            // shader of its own.
+            if (path.sunbeams > 0.0 && view.path.sunbeams <= 0.0)
+                || path.vibrant != view.path.vibrant
+            {
                 gpu::PathSession::new(&self.scene, &camera, &path, seed)
                     .map(|session| view.session = session)
             } else {

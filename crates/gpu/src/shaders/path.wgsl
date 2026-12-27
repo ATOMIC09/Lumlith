@@ -128,7 +128,7 @@ fn stain(hit: Hit) -> vec4<f32> {
 // `Hit::through`.
 fn through_share(hit: Hit) -> vec3<f32> {
     let s = stain(hit);
-    return select(vec3<f32>(1.0 - hit.coverage), s.xyz, s.w != 0.0);
+    return select(vec3<f32>(1.0 - vib_coverage(hit)), s.xyz, s.w != 0.0);
 }
 
 // What the stained surfaces the last `first_stop` went on through change of the light.
@@ -160,7 +160,7 @@ fn transmittance(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: ve
         if STAINS {
             left *= through_share(hit);
         } else {
-            grey *= 1.0 - hit.coverage;
+            grey *= 1.0 - vib_coverage(hit);
         }
         o = o + dir * hit.t;
         g_skip_on = true;
@@ -440,7 +440,7 @@ fn aim(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip
             if STAINS {
                 through *= through_share(h);
             } else {
-                grey *= 1.0 - h.coverage;
+                grey *= 1.0 - vib_coverage(h);
             }
             travelled += h.t;
             origin = point + dir * travelled;
@@ -539,7 +539,11 @@ fn sunbeam(origin: vec3<f32>, dir: vec3<f32>, reach: f32, u: f32) -> vec3<f32> {
     let sky = transmittance(point, vec3<f32>(0.0, 1.0, 0.0), false, vec3<i32>(0), 0u);
     let open = select(1.0, OPEN, any(sky > vec3<f32>(0.0)));
     let w = open * BEAM_STRENGTH * light.sunbeams * beam_phase(dot(dir, sun)) * BEAM_DEPTH * share * cloud_shadow(point, sun);
-    return w * lit * light.sun_colour;
+    var colour = light.sun_colour;
+    if VIBRANT {
+        colour = vib_sun();
+    }
+    return w * lit * colour;
 }
 
 // `first_stop`: the first surface a ray stops at. `see` is set when the ray met a partial surface
@@ -576,22 +580,36 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
         }
         if hit.coverage < 1.0 {
             *see = true;
-            let n = hit.normal;
+            var n = hit.normal;
             let ior = pf(hit.pword, 5u);
+            // The look Vibrant tilts the top of water by its ripples.
+            if VIBRANT && ior > 0.0 && n.y > 0.7 && words[hit.pword + 2u] == 1u {
+                let dist = before + travelled + hit.t;
+                n = vib_ripple(base + d * (travelled + hit.t), dist);
+            }
             let b0 = base;
             let d0 = d;
             if ior > 0.0 {
                 let cos_i = clamp(-dot(d, n), 0.0, 1.0);
-                if random(key, bounce, 32u + crossed).x < schlick(ior, cos_i) {
+                var mirror = schlick(ior, cos_i);
+                if VIBRANT {
+                    mirror = min(mirror * VIB_MIRROR, 1.0);
+                }
+                if random(key, bounce, 32u + crossed).x < mirror {
                     let p = b0 + d0 * (travelled + hit.t);
                     let way = before + travelled + hit.t;
                     if water {
                         keep_water(b0, water_n, d0, travelled + hit.t);
                     }
-                    return Stop(2u, hit, p + n * OFFSET, reflect_dir(d, n), hit.cell, hit.part, way);
+                    var back = reflect_dir(d, n);
+                    if VIBRANT && hit.normal.y > 0.7 && back.y < 0.002 {
+                        // A tilted mirror must not look into the water.
+                        back = normalize(vec3<f32>(back.x, 0.002 - back.y, back.z));
+                    }
+                    return Stop(2u, hit, p + hit.normal * OFFSET, back, hit.cell, hit.part, way);
                 }
             }
-            if crossed < MAX_PARTIAL && random(key, bounce, 16u + crossed).x >= hit.coverage {
+            if crossed < MAX_PARTIAL && random(key, bounce, 16u + crossed).x >= vib_coverage(hit) {
                 crossed += 1u;
                 if STAINS {
                     let s = stain(hit);
@@ -691,6 +709,8 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
     var fallback = false;
     // True while the path has only been mirrored since the camera or a diffuse bounce.
     var specular = false;
+    // True when the last mirror was water.
+    var water_mirror = false;
     // True until a surface has scattered the path, and the length of its way up to then.
     var direct = true;
     var way = way_start(origin, dir);
@@ -729,12 +749,18 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         // into the water leaves the box, so that water in a cave stays dark.
         var wet_light = vec3<f32>(0.0);
         var wet_through = vec3<f32>(1.0);
+        // The look Vibrant: the water seen into lies under the open sky.
+        var wet_open = false;
         if g_wet_count > 0u {
             var glow = vec3<f32>(0.0);
             // Ends: `i` counts up to `g_wet_count`, at most `MAX_STRETCHES`.
             for (var i = 0u; i < g_wet_count; i++) {
                 let w = g_wet[i];
-                let t = exp(-water_length(w.base, w.n, w.d, w.most) * WATER_LOSS);
+                var loss = WATER_LOSS;
+                if VIBRANT {
+                    loss = VIB_LOSS;
+                }
+                let t = exp(-water_length(w.base, w.n, w.d, w.most) * loss);
                 glow += wet_through * (vec3<f32>(1.0) - t);
                 wet_through *= t;
             }
@@ -744,7 +770,12 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
             let up = vec3<f32>(r * cos(a), sqrt(max(1.0 - u.x, 0.0)), r * sin(a));
             let entry = g_wet[0].base + g_wet[0].n * OFFSET;
             if any(transmittance(entry, up, false, vec3<i32>(0), 0u) > vec3<f32>(0.0)) {
-                wet_light = WATER_DEEP * light.water.xyz * glow;
+                var deep = WATER_DEEP;
+                if VIBRANT {
+                    deep = VIB_DEEP * (1.0 - 0.5 * vib_parts().y);
+                    wet_open = true;
+                }
+                wet_light = deep * light.water.xyz * glow;
             }
         }
         // A cloud on the camera's direct way covers what is behind it, at its own distance: before
@@ -778,6 +809,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
             skip_cell = found.cell;
             skip_part = found.part;
             specular = true;
+            water_mirror = words[found.hit.pword + 2u] == 1u;
             from_on = false;
             continue;
         }
@@ -796,14 +828,19 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
             }
             sum += throughput * wet_light;
             throughput *= wet_through;
-            if bounce == 0u || specular {
+            if VIBRANT && light.plain.w == 0.0 && cam.ortho == 0u && (bounce == 0u || specular) {
+                sum += throughput * vib_seen(origin, md, specular, specular && water_mirror);
+            } else if bounce == 0u || specular {
                 let s = met_sky(origin, md);
                 // At the camera ray `sum` is 0 and `throughput` 1 but for water.
                 sum += throughput * s;
             } else {
                 // Light from the sky has the plain sky's luminance: grey by day, tinted by the
                 // moon at night.
-                let s = light.consts.z * sky_luminance(md.y) * light.sky_light.xyz;
+                var s = light.consts.z * sky_luminance(md.y) * light.sky_light.xyz;
+                if VIBRANT && light.plain.w == 0.0 {
+                    s *= vib_sky_tint();
+                }
                 sum += throughput * s;
             }
             break;
@@ -831,6 +868,15 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         }
         sum += throughput * wet_light;
         throughput *= wet_through;
+        if VIBRANT && first && light.plain.w == 0.0 {
+            var distance = way + found.way;
+            if g_wet_count > 0u {
+                distance = way + g_wet_way;
+            }
+            let haze = vib_haze(distance, dir);
+            sum += throughput * haze.xyz * haze.w;
+            throughput *= 1.0 - haze.w;
+        }
         let part_flags = words[hit.pword + 3u];
         if (part_flags & 2u) != 0u {
             // Seen: the texel as it is, nothing else. Cast: what a bounce ray from a surface
@@ -849,7 +895,11 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
                         w = p_b / (p_a + p_b);
                     }
                 }
-                sum += throughput * (pf(hit.pword, 6u) * hit.lum * w);
+                var cast_light = vec3<f32>(pf(hit.pword, 6u) * hit.lum * w);
+                if VIBRANT {
+                    cast_light *= vib_lamp();
+                }
+                sum += throughput * cast_light;
             }
             break;
         }
@@ -862,6 +912,13 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
         let point = found.o + found.d * hit.t + n * OFFSET;
         if first && light.plain.w != 0.0 {
             even = throughput * hit.albedo * even_light(shade);
+            even_waits = true;
+        } else if VIBRANT && first {
+            even = throughput * hit.albedo * vib_floor();
+            // Under water the light is even on every side, so nothing near takes from it.
+            if wet_open {
+                sum += throughput * hit.albedo * vib_under(g_wet[0].base.y - point.y);
+            }
             even_waits = true;
         }
 
@@ -881,7 +938,11 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
             }
             if any(lit > vec3<f32>(0.0)) {
                 let w = SUN_OVER_PI * cos_l * lit * cloud_shadow(point, l);
-                sum += throughput * hit.albedo * w * light.sun_colour;
+                var colour = light.sun_colour;
+                if VIBRANT {
+                    colour = vib_sun();
+                }
+                sum += throughput * hit.albedo * w * colour;
             }
         }
         if bounce == light.depth {
@@ -899,7 +960,11 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
             let c34 = draw(key, bounce, 3u);
             let w = aim(point, place, shade, up_plant, hit.cell, hit.part, vec4<f32>(c12, c34));
             if any(w > vec3<f32>(0.0)) {
-                sum += throughput * hit.albedo * w;
+                var cast_light = w;
+                if VIBRANT {
+                    cast_light *= vib_lamp();
+                }
+                sum += throughput * hit.albedo * cast_light;
             }
         }
         throughput *= hit.albedo;

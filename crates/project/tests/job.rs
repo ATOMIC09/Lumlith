@@ -76,6 +76,7 @@ fn job(dir: &Temp, device: Device, size: (u32, u32), samples: u32) -> RenderJob 
             fog: 0.0,
             place: Default::default(),
             sunbeams: 0.0,
+            vibrant: false,
         }),
         device,
         aimed: true,

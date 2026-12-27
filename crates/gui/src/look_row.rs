@@ -40,7 +40,7 @@ impl Look {
         match mode {
             SceneMode::Preview => Look::Preview,
             SceneMode::Fancy => Look::Fancy,
-            SceneMode::Path | SceneMode::Albedo => Look::PathTracing,
+            SceneMode::Path | SceneMode::Albedo | SceneMode::Vibrant => Look::PathTracing,
         }
     }
 

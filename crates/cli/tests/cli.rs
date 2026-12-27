@@ -15,7 +15,7 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
        lumlith neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] [--blur <0..100>] [--sharp-at <x> <y> <z>] [--360] --size <W>x<H> --mode albedo|path|quick|fancy [--game-brightness <0..100>] [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--sunbeams <0..100>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--clouds-above] [--cloud-height <y>] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] [--blur <0..100>] [--sharp-at <x> <y> <z>] [--360] --size <W>x<H> --mode albedo|path|quick|fancy|vibrant [--game-brightness <0..100>] [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--sunbeams <0..100>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--clouds-above] [--cloud-height <y>] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--no-clean] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--water-depth <0 to 1>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -86,14 +86,16 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
   --360                 render: the full sphere around the eye; --size must be W x W/2; --pitch and --fov do
                         not count
   --view <name|number>  render: with --scene, one of the views saved in the file (numbers from 1)
-  --mode <mode>         render: albedo, path, quick or fancy; albedo is the texture colour of the first surface, no lighting; path is
+  --mode <mode>         render: albedo, path, quick, fancy or vibrant; albedo is the texture colour of the first surface, no lighting; path is
                         sunlit diffuse surfaces with sky light, shadows and bounced light; quick (GPU only,
                         also with --scene) is lit by the sun, sky and glow, without noise: the mean of
                         --samples rays per pixel, 1 to 16 (default 16); 1 goes through the pixel's centre.
                         --save-scene writes it as the look Preview, which --scene draws this way by itself;
                         fancy (GPU only, also with --scene) is the game's own light without shaders: a fixed
                         shade per side, soft corners and lamp light by levels, no shadows, 16 rays;
-                        --save-scene writes it as the look Fancy, which --scene draws this way by itself
+                        --save-scene writes it as the look Fancy, which --scene draws this way by itself;
+                        vibrant (GPU only, also with --scene) is path tracing with another sky, light, water and
+                        mood; it takes what path takes, but --compare and --bench
   --game-brightness <n> render, --mode fancy: the game's brightness setting, 0 to 100 (default 50)
   --whole               iso: all land of the dimension as one picture, drawn by tiles and written as it goes;
                         with it only the look, --top, --budget and --no-clean of --tiles go

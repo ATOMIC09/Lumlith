@@ -224,7 +224,9 @@ impl RenderQueue {
             // A preview and the game's own light have no samples to count.
             samples: match order.scene.render.mode {
                 SceneMode::Preview | SceneMode::Fancy => 0,
-                SceneMode::Albedo | SceneMode::Path => order.scene.render.samples,
+                SceneMode::Albedo | SceneMode::Path | SceneMode::Vibrant => {
+                    order.scene.render.samples
+                }
             },
             mode: order.scene.render.mode,
             picture: order.picture.clone(),

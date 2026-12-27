@@ -77,7 +77,18 @@ struct ViewParams {
     below: f32,
     /// The rows and columns of the sums left out on each side.
     skip: u32,
-    pad: [u32; 2],
+    /// The contrast and saturation of the look Vibrant's mood; a contrast of 0 for none.
+    contrast: f32,
+    saturation: f32,
+}
+
+/// The mood a path traced picture is shown with, as [`ViewParams`] takes it.
+fn mood(path: &trace::PathSettings) -> [f32; 2] {
+    if path.vibrant {
+        [trace::VIBRANT_CONTRAST, trace::VIBRANT_SATURATION]
+    } else {
+        [0.0; 2]
+    }
 }
 
 /// The pipelines of [`ViewImage`] of a scene, built if they are not yet.
@@ -267,7 +278,7 @@ impl ViewImage {
             device,
         };
         // The new pixel words are zero, so this draws opaque black.
-        image.write_params(height, 0, [0.0; 2]);
+        image.write_params(height, 0, [0.0; 2], [0.0; 2]);
         let mut encoder = image.device.create_command_encoder(&Default::default());
         image.draw_pixels(&mut encoder);
         image.queue.submit([encoder.finish()]);
@@ -318,14 +329,21 @@ impl ViewImage {
         Ok(())
     }
 
-    fn write_params(&self, rows: u32, split: u32, [above, below]: [f32; 2]) {
+    fn write_params(
+        &self,
+        rows: u32,
+        split: u32,
+        [above, below]: [f32; 2],
+        [contrast, saturation]: [f32; 2],
+    ) {
         let params = ViewParams {
             size: [self.size[0], rows],
             split,
             above,
             below,
             skip: 0,
-            pad: [0; 2],
+            contrast,
+            saturation,
         };
         self.queue
             .write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
@@ -355,7 +373,7 @@ impl ViewImage {
         self.check_size("camera", camera.size)?;
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
-        self.write_params(self.size[1], 0, [0.0; 2]);
+        self.write_params(self.size[1], 0, [0.0; 2], [0.0; 2]);
         let bound = scene.bound();
         let group = bind_group(&bound, &self.camera, &self.pixels);
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -407,7 +425,8 @@ impl ViewImage {
             above: factor,
             below: factor,
             skip: margin,
-            pad: [0; 2],
+            contrast: mood(path)[0],
+            saturation: mood(path)[1],
         };
         self.queue
             .write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
@@ -437,7 +456,7 @@ impl ViewImage {
         };
         // A factor for no samples is infinite, and no row uses it.
         let factors = [above, done].map(|n| trace::sample_scale(gain, n));
-        self.write_params(rows, split, factors);
+        self.write_params(rows, split, factors, mood(path));
         let mut encoder = self.device.create_command_encoder(&Default::default());
         self.finish_sums(&mut encoder, sums, rows);
         submit_and_wait(&self.device, &self.queue, encoder)
@@ -502,7 +521,7 @@ impl ViewImage {
         let group = self.ray_group(&quick, &bound, pipeline, camera, path, &part, lit)?;
         self.write_steps(path.tone);
         let factor = trace::sample_scale(path.exposure.exp2(), 1);
-        self.write_params(self.size[1], 0, [factor; 2]);
+        self.write_params(self.size[1], 0, [factor; 2], [0.0; 2]);
         let mut encoder = self.device.create_command_encoder(&Default::default());
         dispatch(&mut encoder, pipeline, &group, self.size);
         self.finish_rays(&mut encoder, &quick.linear, self.size[1], lit);
@@ -627,7 +646,7 @@ impl ViewImage {
         if shown {
             self.write_steps(path.tone);
             let factor = trace::sample_scale(path.exposure.exp2(), at.done);
-            self.write_params(height, 0, [factor; 2]);
+            self.write_params(height, 0, [factor; 2], [0.0; 2]);
             self.finish_rays(&mut encoder, &quick.linear, height, lit);
         }
         self.quick = Some(quick);

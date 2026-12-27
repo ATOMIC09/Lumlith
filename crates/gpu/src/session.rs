@@ -163,7 +163,7 @@ impl PathSession {
             return Err("the size must not be zero".to_string());
         }
         let beams = path.sunbeams > 0.0;
-        let pipeline = scene.path_pipeline(beams)?.clone();
+        let pipeline = scene.path_pipeline(beams, path.vibrant)?.clone();
         let bound = scene.bound();
         let device = bound.device.clone();
         let pixels = u64::from(width) * u64::from(height);
@@ -231,7 +231,7 @@ impl PathSession {
     /// session, showing the same blocks.
     pub fn rebind(&mut self, scene: &impl Traceable) -> Result<(), String> {
         // Regions added since may have brought stained surfaces.
-        self.pipeline = scene.path_pipeline(self.beams)?.clone();
+        self.pipeline = scene.path_pipeline(self.beams, self.path.vibrant)?.clone();
         let buffers = [&self.camera, &self.sums, &self.flags, &self.light];
         let bound = scene.bound();
         self.bind_group = bind(&bound, &self.pipeline, buffers);
@@ -496,6 +496,9 @@ impl PathSession {
         }
         if path.sunbeams > 0.0 && !self.beams {
             return Err("a session without sunbeams cannot take them on".to_string());
+        }
+        if path.vibrant != self.path.vibrant {
+            return Err("a session cannot change to or from the look Vibrant".to_string());
         }
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));

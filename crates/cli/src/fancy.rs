@@ -13,7 +13,8 @@ use super::{Options, error_text, folders, scene_lines};
 fn check(opts: &Options) -> Result<(), String> {
     if !opts.gpu {
         return Err(
-            "the game's own light is drawn only on the GPU: the CPU cannot, add --gpu".to_string(),
+            "the looks Fancy and Vibrant are drawn only on a graphics card: the CPU cannot, add --gpu"
+                .to_string(),
         );
     }
     if opts.compare
