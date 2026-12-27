@@ -20,7 +20,7 @@ use blocks::{Context, Registry};
 use map::BiomeSource;
 use project::{
     Axis, Cells, Device, Edition, Folders, GpuStats, JobState, Lens, LoadedScene, MapJob, MapShade,
-    OpenWorld, Outputs, Packs, RenderJob, RenderResult, SceneBox, SceneCamera, SceneFile,
+    OpenWorld, Outputs, Packs, PngDepth, RenderJob, RenderResult, SceneBox, SceneCamera, SceneFile,
     SceneImage, SceneMode, SceneRender, Sun, dimension_name, folder_name, scan_start,
 };
 use scene::{CellModels, RenderBox, Scene};
@@ -125,7 +125,8 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
   --mode <mode>         render: albedo, path or quick; albedo is the texture colour of the first surface, no lighting; path is
                         sunlit diffuse surfaces with sky light, shadows and bounced light; quick (GPU only,
                         also with --scene) is lit by the sun, sky and glow, without noise: the mean of
-                        --samples rays per pixel, 1 to 16 (default 16); 1 goes through the pixel's centre
+                        --samples rays per pixel, 1 to 16 (default 16); 1 goes through the pixel's centre.
+                        --save-scene writes it as the look Preview, which --scene draws this way by itself
   --rays <n>            iso, in quick light: rays per pixel, 1 to 16 (default 16)
   --flat                iso: flat light, the plain colours of the blocks with a fixed shade per side; no sun,
                         shadow or night, and no samples
@@ -143,7 +144,7 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
   --bits <8|16>         render: PNG depth (default 8)
   --exr <file>          render: also write the linear light (before exposure and tone) as a 32-bit float EXR
   --save-scene <file>   render: also write the world and the view to a scene file
-  --scene <file>        render: draw the world and the view of a scene file; it takes the place of <world>
+  --scene <file>        render: draw the world and the view of a scene file, in its look; it takes the place of <world>
                         and of the options that set the view, so only those of its form can be added
   --samples <n>         render: samples per pixel (default 1, the pixel centre; more are jittered)
   --seed <n>            render: the seed of the jitter (default 0)
@@ -1632,8 +1633,8 @@ fn scene_from_options(spec: &str, opts: &Options) -> Result<SceneFile, String> {
         .ok_or("render needs --camera, --yaw, --pitch and --fov (or --ortho)")?;
     let mode = match opts.mode.as_deref() {
         Some("albedo") => SceneMode::Albedo,
-        // Quick light has the settings of a path render.
-        Some("path" | "quick") => SceneMode::Path,
+        Some("path") => SceneMode::Path,
+        Some("quick") => SceneMode::Preview,
         _ => return Err("--mode must be albedo, path or quick".to_string()),
     };
     let sun = match (opts.sun_azimuth, opts.sun_altitude) {
@@ -1720,7 +1721,8 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
     }
     let camera = view.camera();
     camera.validate()?;
-    if opts.mode.as_deref() == Some("quick") {
+    // A scene with the look Preview is drawn in quick light without being asked.
+    if opts.mode.as_deref() == Some("quick") || view.render.mode == SceneMode::Preview {
         return quick_command(&view, opts);
     }
     let settings = view.settings(opts.threads);
@@ -1935,15 +1937,8 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
     if !opts.gpu {
         return Err("quick light is drawn only on the GPU: the CPU cannot, add --gpu".to_string());
     }
-    if opts.compare
-        || opts.bench.is_some()
-        || opts.exr.is_some()
-        || opts.reference.is_some()
-        || opts.clean
-    {
-        return Err(
-            "--mode quick takes no --compare, --bench, --exr, --clean or --reference".to_string(),
-        );
+    if opts.compare || opts.bench.is_some() || opts.reference.is_some() || opts.clean {
+        return Err("quick light takes no --compare, --bench, --clean or --reference".to_string());
     }
     // A scene file's samples are those of path tracing: they do not count here.
     let rays = opts.samples.unwrap_or(gpu::QUICK_RAYS);
@@ -1953,6 +1948,9 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
     let packs = folders(opts).packs_for(&opened).map_err(error_text)?;
     let biome_tints = packs.load_tints().map_err(error_text)?;
     let tints = biome_tints.colours(view.biome.as_deref().unwrap_or("plains"))?;
+    if let Some(file) = &opts.save_scene {
+        view.save(file).map_err(error_text)?;
+    }
     let loaded = LoadedScene::load(
         &opened,
         &packs,
@@ -1985,9 +1983,13 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
     }
     // Timed with the shader built.
     let started = Instant::now();
-    let rgb = gpu::render_quick_rays(&scene, &params, &path, rays)?;
+    let sums = gpu::render_quick_linear(&scene, &params, &path, rays, &JobState::default())?
+        .ok_or("the render was cancelled")?;
     let took = started.elapsed().as_secs_f64();
-    let checksum = fnv(0xcbf2_9ce4_8422_2325, &rgb);
+    let (width, height) = (camera.width, camera.height);
+    let finished = trace::finish_path(width, height, &sums, rays, &path)?;
+    let rgb = &finished.image.rgb;
+    let checksum = fnv(0xcbf2_9ce4_8422_2325, rgb);
     let out = opts
         .out
         .clone()
@@ -1995,8 +1997,17 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let (width, height) = (camera.width, camera.height);
-    trace::write_png(&out, &trace::Image { width, height, rgb })?;
+    match view.png_depth() {
+        PngDepth::Eight => trace::write_png(&out, &finished.image),
+        PngDepth::Sixteen => trace::write_png16(&out, width, height, &finished.rgb16),
+    }?;
+    if let Some(file) = &opts.exr {
+        trace::write_exr(file, width, height, &finished.linear)?;
+    }
+    let scene_line = opts
+        .save_scene
+        .as_ref()
+        .map_or(String::new(), |f| format!("scene_file  {}\n", f.display()));
     Ok(format!(
         "size  {width}x{height}
 draw_albedo_ms {:.2}
@@ -2004,7 +2015,7 @@ draw_quick_ms {:.2}
 draw_one_sample_ms {:.2}
 rays {rays}  time_ms {:.2}
 checksum {checksum:016x}
-out  {}
+{scene_line}out  {}
 ",
         albedo * 1000.0,
         quick * 1000.0,

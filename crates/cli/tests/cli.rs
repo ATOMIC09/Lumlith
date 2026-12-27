@@ -81,7 +81,8 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
   --mode <mode>         render: albedo, path or quick; albedo is the texture colour of the first surface, no lighting; path is
                         sunlit diffuse surfaces with sky light, shadows and bounced light; quick (GPU only,
                         also with --scene) is lit by the sun, sky and glow, without noise: the mean of
-                        --samples rays per pixel, 1 to 16 (default 16); 1 goes through the pixel's centre
+                        --samples rays per pixel, 1 to 16 (default 16); 1 goes through the pixel's centre.
+                        --save-scene writes it as the look Preview, which --scene draws this way by itself
   --rays <n>            iso, in quick light: rays per pixel, 1 to 16 (default 16)
   --flat                iso: flat light, the plain colours of the blocks with a fixed shade per side; no sun,
                         shadow or night, and no samples
@@ -99,7 +100,7 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
   --bits <8|16>         render: PNG depth (default 8)
   --exr <file>          render: also write the linear light (before exposure and tone) as a 32-bit float EXR
   --save-scene <file>   render: also write the world and the view to a scene file
-  --scene <file>        render: draw the world and the view of a scene file; it takes the place of <world>
+  --scene <file>        render: draw the world and the view of a scene file, in its look; it takes the place of <world>
                         and of the options that set the view, so only those of its form can be added
   --samples <n>         render: samples per pixel (default 1, the pixel centre; more are jittered)
   --seed <n>            render: the seed of the jitter (default 0)
