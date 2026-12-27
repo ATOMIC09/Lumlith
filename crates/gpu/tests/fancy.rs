@@ -2,8 +2,9 @@
 
 mod common;
 
+use blocks::atlas::{Atlas, AtlasBuilder};
 use blocks::surface::TintColours;
-use blocks::{Face, Family, Material, Model, ModelFace, Opacity, Part, Registry};
+use blocks::{Face, Family, Material, Medium, Model, ModelFace, Opacity, Part, Registry};
 use common::{atlas, camera};
 use gpu::{CameraParams, FancyLook, FancyNumbers, FancyPainter, GpuScene};
 use scene::{RenderBox, Scene};
@@ -94,7 +95,7 @@ fn corners_darken_and_levels_fall_from_the_lamp() {
     (down.width, down.height) = (SIZE, SIZE);
     let params = CameraParams::new(&down, on_gpu.box_min());
     let path = PathSettings::default();
-    let facts = painter.facts(&params, &path, &look()).unwrap();
+    let facts = painter.facts(&on_gpu, &params, &path, &look()).unwrap();
 
     let open = fact(&down, &facts, 12.5, 3.5);
     assert_eq!(&open[3..5], &[0.0, 15.0]);
@@ -115,7 +116,7 @@ fn corners_darken_and_levels_fall_from_the_lamp() {
     // The same picture twice.
     let draw = || {
         painter
-            .sums(&params, &path, &look(), 16, &Unwatched)
+            .sums(&on_gpu, &params, &path, &look(), 16, &Unwatched)
             .unwrap()
             .unwrap()
     };
@@ -149,7 +150,7 @@ fn the_sky_is_that_of_quick_light() {
             .unwrap()
             .unwrap();
         let fancy = painter
-            .sums(&params, &path, &look(), 16, &Unwatched)
+            .sums(&on_gpu, &params, &path, &look(), 16, &Unwatched)
             .unwrap()
             .unwrap();
         let mut sky = 0;
@@ -205,9 +206,9 @@ fn the_shader_shows_the_law_of_trace() {
             ..look()
         };
         // One ray through the middle of each pixel, as the facts have it.
-        let drawn = painter.sums(&params, &path, &look, 1, &Unwatched);
+        let drawn = painter.sums(&on_gpu, &params, &path, &look, 1, &Unwatched);
         let drawn = drawn.unwrap().unwrap();
-        let facts = painter.facts(&params, &path, &look).unwrap();
+        let facts = painter.facts(&on_gpu, &params, &path, &look).unwrap();
         let sky = trace::fancy_sky_colour(path.sun[1]);
         let sides = trace::fancy_even_sides(place).unwrap_or(look.numbers.side);
         let mut compared = 0;
@@ -235,5 +236,96 @@ fn the_shader_shows_the_law_of_trace() {
             compared += 1;
         }
         assert!(compared > 1000, "{compared} pixels");
+    }
+}
+
+/// A box `high` cells tall with water from `low` up to below `top`, and below it the floor of
+/// cubes if `low` is not 0.
+fn water_scene(high: i32, low: i32, top: i32) -> (Scene, Registry) {
+    let mut registry = Registry::new();
+    let ids = [("cube", "pattern"), ("water", "clear")]
+        .into_iter()
+        .map(|(name, image)| {
+            let state = BlockState::new(format!("t:{name}"), vec![]);
+            registry.model(&state, |_| {
+                let mut material = Material::plain(Opacity::Opaque);
+                if name == "water" {
+                    material = Material::plain(Opacity::Blend);
+                    material.medium = Medium::Water;
+                    material.ior = 1.0;
+                }
+                let faces = Face::ALL.map(|_| Some(ModelFace::new(image)));
+                let part = Part::boxed([0.0; 3], [16.0; 3], faces, material);
+                let model = Model {
+                    parts: vec![part],
+                    fallback: false,
+                };
+                (Family::Cube, model)
+            })
+        })
+        .collect();
+    let bbox = RenderBox::new(Dimension::Overworld, [0; 3], [16, high, 16]).unwrap();
+    let scene = Scene::from_cells(bbox, ids, |_, y, _| match y {
+        y if y >= low && y < top => 2,
+        y if y < low => CUBE,
+        _ => 0,
+    })
+    .unwrap();
+    (scene, registry)
+}
+
+/// A floor of one colour and water all but clear.
+fn water_atlas() -> Atlas {
+    let mut b = AtlasBuilder::new();
+    let flat = |rgba: [u8; 4]| rgba.repeat(256);
+    b.add("pattern", 16, 16, flat([90, 60, 30, 255])).unwrap();
+    b.add("clear", 16, 16, flat([40, 90, 60, 1])).unwrap();
+    b.build(4)
+}
+
+#[test]
+fn water_fades_only_what_shows_the_sky() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let atlas = water_atlas();
+    let path = PathSettings::default();
+    let sky = trace::fancy_sky_colour(path.sun[1]);
+    let lit = |level: f32| sky.map(|c| trace::fancy_shown(c * trace::fancy_curve(level), 0.5));
+    // The display value of the middle pixel, looking straight down.
+    let seen = |scene: &Scene, registry: &Registry, height: f64| -> [f32; 3] {
+        let tracer = Tracer::new(scene, registry, &atlas, &TintColours::default());
+        let on_gpu = GpuScene::new(&device, &tracer.pack_without_lists().unwrap()).unwrap();
+        let levels = Levels::of(scene, registry, true, &Unwatched).unwrap();
+        let painter = FancyPainter::new(&on_gpu, &levels).unwrap();
+        let mut down = camera([8.3, height, 8.3], 0.0, 90.0, Some(4.0));
+        (down.width, down.height) = (64, 64);
+        let params = CameraParams::new(&down, on_gpu.box_min());
+        let drawn = painter.sums(&on_gpu, &params, &path, &look(), 1, &Unwatched);
+        let at = (32 * 64 + 32) * 3;
+        let sums = drawn.unwrap().unwrap().sums;
+        std::array::from_fn(|c| display(sums[at + c]))
+    };
+
+    // Under three cells of water the floor has the light of its level, and no deep colour.
+    let (scene, registry) = water_scene(8, 1, 4);
+    let levels = Levels::of(&scene, &registry, true, &Unwatched).unwrap();
+    let level = levels.get(8, 1, 8) >> 4;
+    assert!(level < 15, "level {level}");
+    let got = seen(&scene, &registry, 20.0);
+    let light = lit(f32::from(level));
+    for (c, texel) in [90.0, 60.0, 30.0].into_iter().enumerate() {
+        let want = texel / 255.0 * light[c];
+        assert!((got[c] - want).abs() < 0.01, "{got:?}: {want}");
+    }
+
+    // Water cut off by the box, with nothing behind it: the deep colour, not the sky.
+    let (scene, registry) = water_scene(128, 0, 127);
+    let got = seen(&scene, &registry, 140.0);
+    let light = lit(15.0);
+    for c in 0..3 {
+        let want = display(trace::WATER_DEEP[c]) * light[c];
+        assert!((got[c] - want).abs() < 0.01, "{got:?}: {want}");
     }
 }

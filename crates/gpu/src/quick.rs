@@ -129,11 +129,6 @@ pub(crate) struct QuickBuffers {
 }
 
 impl QuickBuffers {
-    /// Buffers for pictures of `size`.
-    pub fn new(device: &wgpu::Device, size: [u32; 2]) -> Result<QuickBuffers, String> {
-        QuickBuffers::with_floats(device, size, 3)
-    }
-
     /// Buffers for pictures of `size` with `floats` numbers per pixel.
     pub fn with_floats(
         device: &wgpu::Device,

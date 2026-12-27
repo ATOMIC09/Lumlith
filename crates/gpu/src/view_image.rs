@@ -6,6 +6,7 @@ use std::time::Instant;
 use crate::albedo::{bind_group, limit_error};
 use crate::camera::CameraParams;
 use crate::clean::Cleaner;
+use crate::fancy::{FancyLook, FancyPainter};
 use crate::quick::{PER_DISPATCH, Part, QuickBuffers, check_rays, flat_light};
 use crate::scene::{Traceable, private};
 use crate::session::PathSession;
@@ -42,6 +43,26 @@ const VIEW_WGSL: &str = include_str!("shaders/view.wgsl");
 pub struct ViewPipelines {
     albedo: wgpu::ComputePipeline,
     path: wgpu::ComputePipeline,
+    fancy: wgpu::ComputePipeline,
+}
+
+/// The light of a ray picture.
+#[derive(Clone, Copy)]
+enum Lit<'a> {
+    /// Quick light, or flat light.
+    Quick { flat: bool },
+    /// The game's own light.
+    Fancy(&'a FancyPainter, &'a FancyLook),
+}
+
+impl Lit<'_> {
+    /// The numbers its shader writes per pixel.
+    fn floats(self) -> u32 {
+        match self {
+            Lit::Quick { .. } => 3,
+            Lit::Fancy(..) => 4,
+        }
+    }
 }
 
 /// What a pass of `view.wgsl` draws; matches `ViewU`.
@@ -81,6 +102,7 @@ fn view_pipelines<'a>(bound: &private::Bound<'a>) -> Result<&'a ViewPipelines, S
     let built = ViewPipelines {
         albedo: pipeline("albedo_image"),
         path: pipeline("path_image"),
+        fancy: pipeline("fancy_image"),
     };
     if let Some(e) = pollster::block_on(scope.pop()) {
         return Err(format!("the view shader is not valid: {e}"));
@@ -108,11 +130,14 @@ pub struct ViewImage {
     view: wgpu::TextureView,
     albedo: wgpu::ComputePipeline,
     path: wgpu::ComputePipeline,
+    fancy: wgpu::ComputePipeline,
     camera: wgpu::Buffer,
     params: wgpu::Buffer,
     /// The pixel words the albedo shader writes.
     pixels: wgpu::Buffer,
     steps: wgpu::Buffer,
+    /// The byte steps without a tone curve, for the game's own light.
+    plain_steps: wgpu::Buffer,
     /// The tone curve `steps` holds.
     tone: Option<trace::Tone>,
     /// The light and the linear picture of quick light, made at its first draw.
@@ -194,6 +219,15 @@ impl ViewImage {
             size_of::<[f32; 255]>() as u64,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         );
+        let plain_steps = buffer(
+            "plain byte steps",
+            size_of::<[f32; 255]>() as u64,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        );
+        let plain = trace::byte_steps(trace::Tone::None);
+        bound
+            .queue
+            .write_buffer(&plain_steps, 0, bytemuck::cast_slice(&plain));
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("view image"),
             size: wgpu::Extent3d {
@@ -218,10 +252,12 @@ impl ViewImage {
             texture,
             albedo: pipelines.albedo.clone(),
             path: pipelines.path.clone(),
+            fancy: pipelines.fancy.clone(),
             camera,
             params,
             pixels,
             steps,
+            plain_steps,
             tone: None,
             quick: None,
             refining: Refining::default(),
@@ -413,7 +449,19 @@ impl ViewImage {
         camera: &CameraParams,
         path: &trace::PathSettings,
     ) -> Result<f64, String> {
-        self.draw_one_ray(scene, camera, path, false)
+        self.draw_one_ray(scene, camera, path, Lit::Quick { flat: false })
+    }
+
+    /// [`ViewImage::draw_quick`] in the game's own light; `painter` is that of `scene`.
+    pub fn draw_fancy(
+        &mut self,
+        scene: &impl Traceable,
+        painter: &FancyPainter,
+        camera: &CameraParams,
+        path: &trace::PathSettings,
+        look: &FancyLook,
+    ) -> Result<f64, String> {
+        self.draw_one_ray(scene, camera, path, Lit::Fancy(painter, look))
     }
 
     /// [`ViewImage::draw_quick`] in flat light ([`crate::flat_light`]).
@@ -422,7 +470,7 @@ impl ViewImage {
         scene: &impl Traceable,
         camera: &CameraParams,
     ) -> Result<f64, String> {
-        self.draw_one_ray(scene, camera, &flat_light(), true)
+        self.draw_one_ray(scene, camera, &flat_light(), Lit::Quick { flat: true })
     }
 
     fn draw_one_ray(
@@ -430,15 +478,18 @@ impl ViewImage {
         scene: &impl Traceable,
         camera: &CameraParams,
         path: &trace::PathSettings,
-        flat: bool,
+        lit: Lit<'_>,
     ) -> Result<f64, String> {
         self.check_size("camera", camera.size)?;
-        let quick = match self.quick.take() {
+        let quick = match self.take_buffers(lit.floats()) {
             Some(quick) => quick,
-            None => QuickBuffers::new(&self.device, self.size)?,
+            None => QuickBuffers::with_floats(&self.device, self.size, lit.floats())?,
         };
         let bound = scene.bound();
-        let pipeline = scene.quick_pipeline()?;
+        let pipeline = match lit {
+            Lit::Quick { .. } => scene.quick_pipeline()?,
+            Lit::Fancy(painter, _) => &painter.pipeline,
+        };
         let part = Part {
             subs: 0..1,
             of: 1,
@@ -446,16 +497,13 @@ impl ViewImage {
         };
         // The sum is this picture now: refining starts over.
         self.refining = Refining::default();
-        quick.write_light(&self.queue, path, bound.aims, &part, flat, bound.sky_at)?;
-        self.queue
-            .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
+        let group = self.ray_group(&quick, &bound, pipeline, camera, path, &part, lit)?;
         self.write_steps(path.tone);
         let factor = trace::sample_scale(path.exposure.exp2(), 1);
         self.write_params(self.size[1], 0, [factor; 2]);
-        let group = quick.bind_group(&bound, pipeline, &self.camera, &[]);
         let mut encoder = self.device.create_command_encoder(&Default::default());
         dispatch(&mut encoder, pipeline, &group, self.size);
-        self.finish_sums(&mut encoder, &quick.linear, self.size[1]);
+        self.finish_rays(&mut encoder, &quick.linear, self.size[1], lit);
         self.quick = Some(quick);
         let seconds = submit_and_wait(&self.device, &self.queue, encoder)?;
         self.ray_seconds = seconds;
@@ -473,7 +521,20 @@ impl ViewImage {
         path: &trace::PathSettings,
         rays: u32,
     ) -> Result<Refined, String> {
-        self.refine(scene, camera, path, rays, false)
+        self.refine(scene, camera, path, rays, Lit::Quick { flat: false })
+    }
+
+    /// [`ViewImage::refine_quick`] after [`ViewImage::draw_fancy`].
+    pub fn refine_fancy(
+        &mut self,
+        scene: &impl Traceable,
+        painter: &FancyPainter,
+        camera: &CameraParams,
+        path: &trace::PathSettings,
+        look: &FancyLook,
+        rays: u32,
+    ) -> Result<Refined, String> {
+        self.refine(scene, camera, path, rays, Lit::Fancy(painter, look))
     }
 
     /// [`ViewImage::refine_quick`] after [`ViewImage::draw_flat`].
@@ -483,7 +544,13 @@ impl ViewImage {
         camera: &CameraParams,
         rays: u32,
     ) -> Result<Refined, String> {
-        self.refine(scene, camera, &flat_light(), rays, true)
+        self.refine(
+            scene,
+            camera,
+            &flat_light(),
+            rays,
+            Lit::Quick { flat: true },
+        )
     }
 
     fn refine(
@@ -492,7 +559,7 @@ impl ViewImage {
         camera: &CameraParams,
         path: &trace::PathSettings,
         rays: u32,
-        flat: bool,
+        lit: Lit<'_>,
     ) -> Result<Refined, String> {
         self.check_size("camera", camera.size)?;
         check_rays(rays)?;
@@ -503,12 +570,12 @@ impl ViewImage {
                 shown: false,
             });
         }
-        let quick = match self.quick.take() {
+        let quick = match self.take_buffers(lit.floats()) {
             Some(quick) => quick,
             None => {
                 // The sum went with the buffers.
                 at = Refining::default();
-                QuickBuffers::new(&self.device, self.size)?
+                QuickBuffers::with_floats(&self.device, self.size, lit.floats())?
             }
         };
         let [width, height] = self.size;
@@ -537,11 +604,11 @@ impl ViewImage {
             rows: at.row..at.row.saturating_add(at.band).min(height),
         };
         let bound = scene.bound();
-        let pipeline = scene.quick_pipeline()?;
-        quick.write_light(&self.queue, path, bound.aims, &part, flat, bound.sky_at)?;
-        self.queue
-            .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
-        let group = quick.bind_group(&bound, pipeline, &self.camera, &[]);
+        let pipeline = match lit {
+            Lit::Quick { .. } => scene.quick_pipeline()?,
+            Lit::Fancy(painter, _) => &painter.pipeline,
+        };
+        let group = self.ray_group(&quick, &bound, pipeline, camera, path, &part, lit)?;
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let rows = part.rows.end - part.rows.start;
         dispatch(&mut encoder, pipeline, &group, [width, rows]);
@@ -557,7 +624,7 @@ impl ViewImage {
             self.write_steps(path.tone);
             let factor = trace::sample_scale(path.exposure.exp2(), at.done);
             self.write_params(height, 0, [factor; 2]);
-            self.finish_sums(&mut encoder, &quick.linear, height);
+            self.finish_rays(&mut encoder, &quick.linear, height, lit);
         }
         self.quick = Some(quick);
         let seconds = submit_and_wait(&self.device, &self.queue, encoder)?;
@@ -573,6 +640,67 @@ impl ViewImage {
     /// makes them again.
     pub fn release_quick(&mut self) {
         self.quick = None;
+    }
+
+    /// The kept buffers of a ray picture, if they hold `floats` numbers per pixel.
+    fn take_buffers(&mut self, floats: u32) -> Option<QuickBuffers> {
+        let bytes = u64::from(self.size[0]) * u64::from(self.size[1]) * u64::from(floats) * 4;
+        self.quick.take().filter(|q| q.linear.size() == bytes)
+    }
+
+    /// Puts the light, the places and the camera of one dispatch on the card; returns its
+    /// bindings.
+    #[allow(clippy::too_many_arguments)]
+    fn ray_group(
+        &self,
+        quick: &QuickBuffers,
+        bound: &private::Bound<'_>,
+        pipeline: &wgpu::ComputePipeline,
+        camera: &CameraParams,
+        path: &trace::PathSettings,
+        part: &Part,
+        lit: Lit<'_>,
+    ) -> Result<wgpu::BindGroup, String> {
+        self.queue
+            .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));
+        let (lamps, flat) = match lit {
+            Lit::Quick { flat } => (bound.aims, flat),
+            Lit::Fancy(..) => (false, false),
+        };
+        quick.write_light(&self.queue, path, lamps, part, flat, bound.sky_at)?;
+        Ok(match lit {
+            Lit::Quick { .. } => quick.bind_group(bound, pipeline, &self.camera, &[]),
+            Lit::Fancy(painter, look) => {
+                let params = painter.params(&self.device, path, look, false);
+                let more = painter.bindings(&params);
+                quick.bind_group(bound, pipeline, &self.camera, &more)
+            }
+        })
+    }
+
+    /// Adds the pass that finishes the sums of a ray picture into the top `rows` rows.
+    fn finish_rays(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        sums: &wgpu::Buffer,
+        rows: u32,
+        lit: Lit<'_>,
+    ) {
+        if matches!(lit, Lit::Quick { .. }) {
+            return self.finish_sums(encoder, sums, rows);
+        }
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("view fancy"),
+            layout: &self.fancy.get_bind_group_layout(0),
+            entries: &[
+                entry(0, self.params.as_entire_binding()),
+                entry(2, sums.as_entire_binding()),
+                entry(3, self.steps.as_entire_binding()),
+                entry(4, wgpu::BindingResource::TextureView(&self.view)),
+                entry(5, self.plain_steps.as_entire_binding()),
+            ],
+        });
+        dispatch(encoder, &self.fancy, &group, [self.size[0], rows]);
     }
 
     /// Puts the byte steps of `tone` on the card, if they are not there.

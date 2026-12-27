@@ -9,8 +9,7 @@ struct FancyU {
     side: vec4<f32>,
     // The sky's colour at this time of day, then the game's brightness, 0 to 1.
     sky: vec4<f32>,
-    // The factor of the lamps, the openness of a cell that darkens corners, and the factors on
-    // water's loss per block and on its deep colour.
+    // The factor of the lamps and the openness of a cell that darkens corners; the rest is unused.
     numbers: vec4<f32>,
     // Where the top grid and the pool of the levels begin in `levels`, the byte of open air
     // outside the box, and 1 to write the facts instead of the light.
@@ -199,15 +198,25 @@ fn in_mix(colour: vec3<f32>) -> vec3<f32> {
     return encode(colour);
 }
 
+// Water takes nothing from a surface seen through it: the level under water falls already. Only
+// the sky seen through water fades, over the whole length, so that a lake cut off at the box's side
+// does not show the sky.
+fn fade_from(found: bool, way: f32, entered: f32) -> f32 {
+    if found {
+        return FAR;
+    }
+    return entered;
+}
+
 fn water_loss() -> vec3<f32> {
-    return WATER_LOSS * fancy.numbers.z;
+    return WATER_LOSS;
 }
 
 // The deep colour of water under the open sky's light.
 fn deep_colour() -> vec3<f32> {
     let up = vec3<f32>(0.0, 1.0, 0.0);
     let lit = light_of_levels(vec2<f32>(15.0, 0.0), up, fancy.side.x);
-    return encode(WATER_DEEP) * lit * fancy.numbers.w;
+    return encode(WATER_DEEP) * lit;
 }
 
 // The ray mixes display values and gives linear light, as the sum of the sub-pictures holds.

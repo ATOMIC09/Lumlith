@@ -171,6 +171,11 @@ fn in_mix(colour: vec3<f32>) -> vec3<f32> {
     return colour;
 }
 
+// Water fades what is behind it, from one surface to the next.
+fn fade_from(found: bool, way: f32, entered: f32) -> f32 {
+    return way;
+}
+
 fn water_loss() -> vec3<f32> {
     return WATER_LOSS;
 }

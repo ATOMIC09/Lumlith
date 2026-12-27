@@ -8,7 +8,7 @@ use bedrock::BedrockWorld;
 use bedrock::discover::{default_worlds_dirs, is_inside};
 use bedrock::packs::{PackStack, default_packs_dir};
 use bedrock::snapshot::{default_snapshot_dir, snapshot_held};
-pub use fancy::{FancyExtra, fancy_numbers};
+pub use fancy::{BRIGHTNESS_STOPS, FancyExtra, brightness_stops, fancy_numbers, game_brightness};
 use java::JavaWorld;
 pub use java::discover::SavedBy;
 pub use java::versions::Version as JavaVersion;

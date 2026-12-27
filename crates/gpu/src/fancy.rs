@@ -21,10 +21,6 @@ pub struct FancyNumbers {
     pub lamp: f32,
     /// The openness of a cell that darkens corners; other cells have 1.
     pub dark_openness: f32,
-    /// The factor on what water takes of the light per block.
-    pub water_loss: f32,
-    /// The factor on the deep colour of water.
-    pub water_deep: f32,
 }
 
 impl Default for FancyNumbers {
@@ -33,8 +29,6 @@ impl Default for FancyNumbers {
             side: [1.0, 0.8, 0.6, 0.5],
             lamp: 1.9,
             dark_openness: 0.2,
-            water_loss: 1.0,
-            water_deep: 1.0,
         }
     }
 }
@@ -69,10 +63,9 @@ pub struct FancySums {
     pub met: Vec<bool>,
 }
 
-/// A scene with its light levels on the card.
-pub struct FancyPainter<'a> {
-    scene: &'a GpuScene,
-    pipeline: wgpu::ComputePipeline,
+/// The light levels of a scene on the card, with the shader that draws them.
+pub struct FancyPainter {
+    pub(crate) pipeline: wgpu::ComputePipeline,
     /// The flags of the scene ids, the top grid and the pool of the levels.
     levels: wgpu::Buffer,
     top_at: u32,
@@ -80,9 +73,10 @@ pub struct FancyPainter<'a> {
     outside: u32,
 }
 
-impl<'a> FancyPainter<'a> {
-    /// Builds the shader and uploads `levels`, which are those of the scene.
-    pub fn new(scene: &'a GpuScene, levels: &trace::Levels) -> Result<FancyPainter<'a>, String> {
+impl FancyPainter {
+    /// Builds the shader and uploads `levels`, which are those of `scene`; every later call takes
+    /// that scene.
+    pub fn new(scene: &GpuScene, levels: &trace::Levels) -> Result<FancyPainter, String> {
         let bound = scene.bound();
         let device = bound.device;
         let pipeline = build_pipeline(device, "fancy", FANCY_WGSL, bound.page_shift)?;
@@ -110,7 +104,6 @@ impl<'a> FancyPainter<'a> {
             usage: wgpu::BufferUsages::STORAGE,
         });
         Ok(FancyPainter {
-            scene,
             pipeline,
             levels: levels_buffer,
             top_at: top_at as u32,
@@ -119,38 +112,39 @@ impl<'a> FancyPainter<'a> {
         })
     }
 
-    /// The numbers per pixel of `rays` rays, or with `facts` of the middle ray.
-    fn draw(
+    /// `FancyU` for a draw of the light of `path` and `look`, on the card.
+    pub(crate) fn params(
         &self,
-        camera: &CameraParams,
+        device: &wgpu::Device,
         path: &trace::PathSettings,
         look: &FancyLook,
-        rays: u32,
         facts: bool,
-        watch: &dyn trace::Watch,
-    ) -> Result<Option<Vec<f32>>, String> {
+    ) -> wgpu::Buffer {
         let n = &look.numbers;
         let len = path.sun.iter().map(|c| c * c).sum::<f64>().sqrt();
         let [r, g, b] = trace::fancy_sky_colour(path.sun[1] / len);
         let params = FancyParams {
             side: trace::fancy_even_sides(path.place).unwrap_or(n.side),
             sky: [r, g, b, look.brightness.clamp(0.0, 1.0)],
-            numbers: [n.lamp, n.dark_openness, n.water_loss, n.water_deep],
+            numbers: [n.lamp, n.dark_openness, 0.0, 0.0],
             top_at: self.top_at,
             pool_at: self.pool_at,
             outside: self.outside,
             facts: u32::from(facts),
         };
-        let params =
-            self.scene
-                .bound()
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("fancy"),
-                    contents: bytemuck::bytes_of(&params),
-                    usage: wgpu::BufferUsages::UNIFORM,
-                });
-        let more = [
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("fancy"),
+            contents: bytemuck::bytes_of(&params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        })
+    }
+
+    /// The bindings beside those of quick light.
+    pub(crate) fn bindings<'a>(
+        &'a self,
+        params: &'a wgpu::Buffer,
+    ) -> [wgpu::BindGroupEntry<'a>; 2] {
+        [
             wgpu::BindGroupEntry {
                 binding: 10,
                 resource: self.levels.as_entire_binding(),
@@ -159,7 +153,23 @@ impl<'a> FancyPainter<'a> {
                 binding: 11,
                 resource: params.as_entire_binding(),
             },
-        ];
+        ]
+    }
+
+    /// The numbers per pixel of `rays` rays, or with `facts` of the middle ray.
+    #[allow(clippy::too_many_arguments)]
+    fn draw(
+        &self,
+        scene: &GpuScene,
+        camera: &CameraParams,
+        path: &trace::PathSettings,
+        look: &FancyLook,
+        rays: u32,
+        facts: bool,
+        watch: &dyn trace::Watch,
+    ) -> Result<Option<Vec<f32>>, String> {
+        let params = self.params(scene.bound().device, path, look, facts);
+        let more = self.bindings(&params);
         let shader = Shader {
             pipeline: &self.pipeline,
             floats: if facts { 8 } else { 4 },
@@ -167,19 +177,20 @@ impl<'a> FancyPainter<'a> {
             flat: false,
             lamps: false,
         };
-        draw_rays(self.scene, camera, path, &shader, rays, 1, Some(watch))
+        draw_rays(scene, camera, path, &shader, rays, 1, Some(watch))
     }
 
-    /// Draws `rays` rays per pixel in bands of rows; `None` when `watch` cancels.
+    /// Draws `rays` rays per pixel of `scene` in bands of rows; `None` when `watch` cancels.
     pub fn sums(
         &self,
+        scene: &GpuScene,
         camera: &CameraParams,
         path: &trace::PathSettings,
         look: &FancyLook,
         rays: u32,
         watch: &dyn trace::Watch,
     ) -> Result<Option<FancySums>, String> {
-        let Some(drawn) = self.draw(camera, path, look, rays, false, watch)? else {
+        let Some(drawn) = self.draw(scene, camera, path, look, rays, false, watch)? else {
             return Ok(None);
         };
         let pixels = drawn.as_chunks::<4>().0;
@@ -195,11 +206,12 @@ impl<'a> FancyPainter<'a> {
     /// the distance.
     pub fn facts(
         &self,
+        scene: &GpuScene,
         camera: &CameraParams,
         path: &trace::PathSettings,
         look: &FancyLook,
     ) -> Result<Vec<f32>, String> {
-        self.draw(camera, path, look, 1, true, &trace::Unwatched)?
+        self.draw(scene, camera, path, look, 1, true, &trace::Unwatched)?
             .ok_or_else(|| "the facts were cancelled".to_string())
     }
 }

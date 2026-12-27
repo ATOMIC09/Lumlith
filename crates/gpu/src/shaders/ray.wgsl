@@ -1,7 +1,8 @@
 // The way of a camera ray, front to back, that quick light and the game's own light share, with
 // what both need around it. Placed after `light.wgsl`; the file after this one says how a surface
 // is lit (`surface_light`, `hidden_light`), in what values the ray mixes (`in_mix`,
-// `water_loss`, `deep_colour`) and what a finished ray gives (`finish_surface`, `finish_ray`).
+// `water_loss`, `deep_colour`), from where water fades it (`fade_from`) and what a finished ray
+// gives (`finish_surface`, `finish_ray`).
 
 // The sum of the linear light of the sub-pictures of each pixel, three values per pixel.
 @group(0) @binding(7) var<storage, read_write> linear: array<f32>;
@@ -27,7 +28,7 @@ fn encode(l: vec3<f32>) -> vec3<f32> {
 // The light along a camera ray: the surfaces front to back, each adding its coverage of what is
 // left, until a full-coverage surface, `MAX_PARTIAL` partial ones or the sky. In flat light all of
 // this is in display values, as the map mixes see-through blocks. Behind a water surface the light
-// fades along the straight ray and the deep colour takes its place; not so in flat light.
+// may fade along the straight ray and the deep colour take its place; not so in flat light.
 fn ray_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     var origin = start;
     var sum = vec3<f32>(0.0);
@@ -41,6 +42,8 @@ fn ray_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     // reaches.
     var met_water = false;
     var wet_to = 0.0;
+    // Where along that way it was gone into.
+    var wet_from = 0.0;
     // The fog's share at the water's surface, for water with nothing behind it.
     var wet_fog = 0.0;
     // Set when a cloud lies in front of a surface: the sky behind has no second one.
@@ -70,7 +73,7 @@ fn ray_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         }
         var wet = 0.0;
         if met_water {
-            wet = min(reach, wet_to) - way;
+            wet = min(reach, wet_to) - fade_from(hit.found, way, wet_from);
         }
         if wet > 0.0 {
             let t = exp(-wet * water_loss());
@@ -107,6 +110,7 @@ fn ray_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         if light.seed_lo == 0u && words[hit.pword + 2u] == 1u && pf(hit.pword, 5u) > 0.0 {
             met_water = true;
             wet_to = way + water_length(origin, hit.normal, dir, FAR);
+            wet_from = way;
             wet_fog = fog_share(way);
         }
         skip = true;

@@ -21,6 +21,8 @@ struct ViewU {
 // `path_image`: `trace::byte_steps`, 255 rising values.
 @group(0) @binding(3) var<storage, read> steps: array<f32>;
 @group(0) @binding(4) var image: texture_storage_2d<rgba8unorm, write>;
+// `fancy_image`: `trace::byte_steps` without a tone curve.
+@group(0) @binding(5) var<storage, read> plain: array<f32>;
 
 // `albedo_image`: the colour of the word, opaque (the top byte of the word is a flag).
 @compute @workgroup_size(8, 8)
@@ -69,5 +71,41 @@ fn path_image(@builtin(global_invocation_id) gid: vec3<u32>) {
         byte_of(sums[i + 1u] * factor),
         byte_of(sums[i + 2u] * factor),
     );
+    textureStore(image, gid.xy, vec4<f32>(bytes / 255.0, 1.0));
+}
+
+// `byte_of` without a tone curve.
+fn plain_byte_of(v: f32) -> f32 {
+    var low = 0u;
+    var high = 255u;
+    // Ends: as in `byte_of`.
+    for (var i = 0u; i < 8u; i++) {
+        if low < high {
+            let mid = (low + high) / 2u;
+            if plain[mid] <= v {
+                low = mid + 1u;
+            } else {
+                high = mid;
+            }
+        }
+    }
+    return f32(low);
+}
+
+// The game's own light (`fancy.wgsl`): four numbers per pixel, the last the rays that met a
+// surface. A surface takes no tone curve; the sky alone is finished as in quick light.
+@compute @workgroup_size(8, 8)
+fn fancy_image(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if gid.x >= view.size.x || gid.y >= view.size.y {
+        return;
+    }
+    let i = (gid.y * view.size.x + gid.x) * 4u;
+    let v = vec3<f32>(sums[i], sums[i + 1u], sums[i + 2u]) * view.above;
+    var bytes: vec3<f32>;
+    if sums[i + 3u] == 0.0 {
+        bytes = vec3<f32>(byte_of(v.x), byte_of(v.y), byte_of(v.z));
+    } else {
+        bytes = vec3<f32>(plain_byte_of(v.x), plain_byte_of(v.y), plain_byte_of(v.z));
+    }
     textureStore(image, gid.xy, vec4<f32>(bytes / 255.0, 1.0));
 }
