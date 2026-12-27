@@ -593,4 +593,6 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 
 ## 1.2.2, see it and find it (begun 2026-12-27)
 
-- The user approved the drawings `design-28-find.png` and `design-29-render.png` (373). Two coders: the render queue (folder `k8`), finding blocks (folder `k9`). Both engines and the field "Find" are built and reviewed; the window of the render and saved places are being built. State in detail: `out/prompts/v122-state.md` (private). Then the shift of flowers in Bedrock.
+- On `main`, decisions 372 to 380, all built, reviewed and tried by the user in five builds: finding blocks, biomes and signs (`crates/project/src/find/`, `crates/gui/src/find/`, `lumlith find`), groups of blocks that stand close together (`find/groups.rs`), the flight to a find (`gui/src/view/flight.rs`), saved places with pins and their switch (`project/src/saved_places.rs`, `gui/src/pins/`), pins in screenshots and copied pictures (`gui/src/picture_layer.rs`), a render that shows itself while it runs and can be finished early, 16-bit PNG and EXR from the window (`gui/src/large_view.rs`, `file_row.rs`), Ctrl+C, plants beside the middle of their block in Bedrock (`blocks::nudge`, `bedrock/src/plant_moves.rs`), old flower names.
+- Not proved with a real world: the old flower names (375). A Java world in a `.zip` that keeps its player in a file of its own has no "Your last position".
+- Next: the release of 1.2.2 (one push with the tag, agreed), then 1.3.0; the plan is private (303).

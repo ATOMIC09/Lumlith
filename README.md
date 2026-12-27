@@ -86,7 +86,7 @@ Textures and models are loaded from the installed game: Bedrock Edition's for Be
 
 <sub>The screenshots of the window are from v1.1.0.</sub>
 
-**Find** on the map and the isometric view looks for blocks, biomes, signs and coordinates. A right click on the map saves a place with a name. Places are kept by Lumlith; nothing is written into the world.
+**Find** on the map and the isometric view looks for blocks, biomes, signs and coordinates. Blocks that stand close together are one group; the arrows lead from group to group, and from block to block inside one. A right click on the map saves a place with a name. Places are kept by Lumlith; nothing is written into the world. "Places" shows or hides them, also in screenshots.
 
 **Save** at the top keeps the box, the camera and everything else under **Scene** in a file, whose name then stands beside the world. A click on that name leads to **Save as** and **Open scene**.
 
