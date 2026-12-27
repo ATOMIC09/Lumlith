@@ -1,5 +1,7 @@
 //! The list of the licences of all libraries inside the two programs.
 
+#[cfg(test)]
+use std::collections::BTreeSet;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -63,6 +65,15 @@ impl Texts {
 
 /// Writes the list to [`FILE`] and says what it holds.
 pub fn write(workspace: &Workspace) -> Result<(), String> {
+    let (list, summary) = make(workspace)?;
+    std::fs::write(workspace.root.join(FILE), list)
+        .map_err(|e| format!("cannot write {FILE}: {e}"))?;
+    print!("{summary}");
+    Ok(())
+}
+
+/// Makes the text of the list and of what is said about it, and writes nothing.
+fn make(workspace: &Workspace) -> Result<(String, String), String> {
     let libraries = libraries(&workspace.metadata)?;
     let mut texts = Texts::default();
     let mut without = Vec::new();
@@ -148,24 +159,21 @@ pub fn write(workspace: &Workspace) -> Result<(), String> {
         }
         out += &format!("\n{text}\n");
     }
-    std::fs::write(workspace.root.join(FILE), &out)
-        .map_err(|e| format!("cannot write {FILE}: {e}"))?;
-
-    println!(
-        "{FILE}: {} crates, {} texts, {} bytes",
+    let mut summary = format!(
+        "{FILE}: {} crates, {} texts, {} bytes\n",
         libraries.len(),
         texts.all.len(),
         out.len()
     );
-    println!("crates without a licence file: {}", without.len());
+    summary += &format!("crates without a licence file: {}\n", without.len());
     for l in without {
         let under = used[&(&l.name, &l.version)];
-        println!(
-            "  {} {}: {}, used under {under}",
+        summary += &format!(
+            "  {} {}: {}, used under {under}\n",
             l.name, l.version, l.licence
         );
     }
-    Ok(())
+    Ok((out, summary))
 }
 
 /// The licences an expression lets one choose from.
@@ -426,6 +434,43 @@ fn unescape(text: &str) -> String {
     out + rest
 }
 
+/// What to say when the list in the file is not the one made now; `None` when it is.
+#[cfg(test)]
+fn difference(made: &str, file: &str) -> Option<String> {
+    // A checkout on Windows may end the lines with `\r\n`.
+    let file = file.replace("\r\n", "\n");
+    if made == file {
+        return None;
+    }
+    // Name and version of each line of the table of libraries.
+    fn table(list: &str) -> BTreeSet<String> {
+        list.lines()
+            .skip_while(|line| !line.starts_with("Libraries ("))
+            .skip(2)
+            .take_while(|line| !line.is_empty())
+            .map(|line| line.splitn(3, ", ").take(2).collect::<Vec<_>>().join(" "))
+            .collect()
+    }
+    let (now, before) = (table(made), table(&file));
+    let mut message = format!("{FILE} is out of date.\n");
+    for (what, one, other) in [
+        ("missing in the file", &now, &before),
+        ("no longer used", &before, &now),
+    ] {
+        let names: Vec<&str> = one.difference(other).map(String::as_str).collect();
+        if !names.is_empty() {
+            message += &format!("{what}: {}\n", names.join(", "));
+        }
+    }
+    if now == before {
+        let same = made.split('\n').zip(file.split('\n'));
+        let line = same.take_while(|(a, b)| a == b).count() + 1;
+        message += &format!("the first line that differs: {line}\n");
+    }
+    message += &format!("run `cargo run -p xtask -- licences` and commit {FILE}");
+    Some(message)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -481,6 +526,44 @@ mod tests {
             "Boost Software License - Version 1.0\n\nPermission"
         ));
         assert!(!plain_boost("Boost Software License\nCopyright (c) A"));
+    }
+
+    #[test]
+    fn the_list_is_up_to_date() {
+        let workspace = crate::workspace().unwrap();
+        let (made, _) = make(&workspace).unwrap();
+        let file = std::fs::read_to_string(workspace.root.join(FILE)).unwrap();
+        if let Some(message) = difference(&made, &file) {
+            panic!("{message}");
+        }
+    }
+
+    #[test]
+    fn what_differs_in_a_list() {
+        let list = |rows: &str, text: &str| {
+            format!("Head\n\nLibraries (name, version)\n\n{rows}\n{text}\n")
+        };
+        let made = list("a, 1.0, MIT\nb, 2.0, MIT\n", "words");
+        assert_eq!(difference(&made, &made), None);
+        assert_eq!(difference(&made, &made.replace('\n', "\r\n")), None);
+        let said = |file: String| {
+            let message = difference(&made, &file).unwrap();
+            let lines: Vec<&str> = message.lines().collect();
+            // Between the first line, which names the file, and the last, which says what to do.
+            lines[1..lines.len() - 1].join("\n")
+        };
+        assert_eq!(
+            said(list("a, 1.0, MIT\n", "words")),
+            "missing in the file: b 2.0"
+        );
+        assert_eq!(
+            said(list("a, 1.0, MIT\nb, 2.0, MIT\nc, 3.0, MIT\n", "words")),
+            "no longer used: c 3.0"
+        );
+        assert_eq!(
+            said(list("a, 1.0, MIT\nb, 2.0, MIT\n", "other words")),
+            "the first line that differs: 8"
+        );
     }
 
     #[test]
