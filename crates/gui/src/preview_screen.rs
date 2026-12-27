@@ -404,7 +404,7 @@ impl PreviewScreen {
             space,
             {
                 let (rate, samples) = match settings.look {
-                    Look::Preview => (self.quick_rate, quick_rays(&scene)),
+                    Look::Preview | Look::Fancy => (self.quick_rate, quick_rays(&scene)),
                     Look::PathTracing => (self.rate, scene.render.samples),
                 };
                 let size = [scene.image.width, scene.image.height];

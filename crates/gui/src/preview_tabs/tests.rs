@@ -169,6 +169,7 @@ fn tab_goes_through_the_tabs_first_and_enter_and_space_choose() {
     let look = |i: usize| egui::Id::unique(("look", i));
     assert_eq!(window.press(Key::Tab), Some(look(0)));
     assert_eq!(window.press(Key::Tab), Some(look(1)));
+    assert_eq!(window.press(Key::Tab), Some(look(2)));
     let path = egui::Id::unique(("switch", switch::SHOW_IN_VIEW));
     assert_eq!(window.press(Key::Tab), Some(path));
 
@@ -233,6 +234,20 @@ fn with_the_quick_light_the_switch_of_the_view_rests_and_keeps_its_value() {
     assert_eq!(window.settings.look, Look::PathTracing);
     window.click(switch_at);
     assert!(!switch::path_tracing(&window.ctx));
+}
+
+#[test]
+fn the_look_fancy_names_the_brightness_as_the_game_does() {
+    let mut window = Window::new(Dimension::Overworld);
+    assert!(!window.says("50%"));
+    window.settings.look = Look::Fancy;
+    window.frame(Vec::new());
+    assert!(window.says("Fancy") && window.says("50%"));
+    for (stops, said) in [(-3.0, "0%"), (3.0, "100%")] {
+        window.settings.exposure = stops;
+        window.frame(Vec::new());
+        assert!(window.says(said), "{:?}", window.drawn);
+    }
 }
 
 #[test]

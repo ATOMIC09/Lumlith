@@ -12,13 +12,22 @@ use crate::{text, theme};
 pub enum Look {
     /// The quick light: without noise, done in one go.
     Preview,
+    /// The game's own light.
+    Fancy,
     /// Path traced light.
     #[default]
     PathTracing,
 }
 
-/// The looks and their words, from the left.
-const LOOKS: [(Look, &str); 2] = [
+/// The looks of the 3D view and their words, from the left.
+pub const BOX_LOOKS: [(Look, &str); 3] = [
+    (Look::Preview, "Preview"),
+    (Look::Fancy, "Fancy"),
+    (Look::PathTracing, "Path tracing"),
+];
+
+/// The looks of the isometric view.
+pub const ISO_LOOKS: [(Look, &str); 2] = [
     (Look::Preview, "Preview"),
     (Look::PathTracing, "Path tracing"),
 ];
@@ -29,6 +38,7 @@ impl Look {
     pub fn of(mode: SceneMode) -> Look {
         match mode {
             SceneMode::Preview => Look::Preview,
+            SceneMode::Fancy => Look::Fancy,
             SceneMode::Path | SceneMode::Albedo => Look::PathTracing,
         }
     }
@@ -37,6 +47,7 @@ impl Look {
     pub fn mode(self) -> SceneMode {
         match self {
             Look::Preview => SceneMode::Preview,
+            Look::Fancy => SceneMode::Fancy,
             Look::PathTracing => SceneMode::Path,
         }
     }
@@ -49,10 +60,10 @@ impl Look {
         }
     }
 
-    /// What the settings file says for it in the isometric view.
+    /// What the settings file says for it in the isometric view, which has no Fancy.
     pub fn iso(self) -> IsoLook {
         match self {
-            Look::Preview => IsoLook::Preview,
+            Look::Preview | Look::Fancy => IsoLook::Preview,
             Look::PathTracing => IsoLook::Path,
         }
     }
@@ -84,25 +95,35 @@ pub struct Told {
     pub focused: Option<Look>,
 }
 
-/// Draws the words in `rect` with `chosen` marked; a click or an arrow asks for another.
-pub fn ui(ui: &mut egui::Ui, rect: Rect, chosen: Look, drawn: &mut Vec<String>) -> Told {
+/// Draws the words of `looks` in `rect` with `chosen` marked; a click or an arrow asks for
+/// another.
+pub fn ui(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    looks: &[(Look, &str)],
+    chosen: Look,
+    drawn: &mut Vec<String>,
+) -> Told {
     ui.painter().rect_filled(rect, 3.0, theme::BACKGROUND);
     let inner = rect.shrink(3.0);
-    let widths = LOOKS.map(|(_, word)| {
-        let galley = ui
-            .painter()
-            .layout_no_wrap(word.to_string(), semibold(14.0), theme::TEXT);
-        galley.size().x
-    });
+    let widths: Vec<f32> = looks
+        .iter()
+        .map(|&(_, word)| {
+            let galley = ui
+                .painter()
+                .layout_no_wrap(word.to_string(), semibold(14.0), theme::TEXT);
+            galley.size().x
+        })
+        .collect();
     // Equal parts where every word fits one; else the same room around each word.
-    let count = LOOKS.len() as f32;
+    let count = looks.len() as f32;
     let even = inner.width() / count;
     let around = (inner.width() - widths.iter().sum::<f32>()) / count;
     let equal = widths.iter().all(|w| w + 8.0 <= even);
     let id = |i: usize| egui::Id::unique(("look", i));
     let mut told = Told::default();
     let mut x = inner.left();
-    for (i, (look, word)) in LOOKS.into_iter().enumerate() {
+    for (i, &(look, word)) in looks.iter().enumerate() {
         let width = if equal { even } else { widths[i] + around };
         let segment = Rect::from_min_size(pos2(x, inner.top()), vec2(width, inner.height()));
         x += width;
@@ -112,11 +133,11 @@ pub fn ui(ui: &mut egui::Ui, rect: Rect, chosen: Look, drawn: &mut Vec<String>) 
             focus::stop(ui.ctx(), Region::Side, response.id, segment);
         }
         let step = focus::arrows(ui, response.id, focus::ACROSS);
-        let last = LOOKS.len() as i32 - 1;
+        let last = looks.len() as i32 - 1;
         let to = focus::stepped(i as i32, step, [1, 1], (0, last)) as usize;
         if to != i {
             ui.memory_mut(|m| m.request_focus(id(to)));
-            told.clicked = Some(LOOKS[to].0);
+            told.clicked = Some(looks[to].0);
         }
         if ui.memory(|m| m.has_focus(id(i))) && focus::by_keys(ui.ctx()) {
             told.focused = Some(look);
@@ -168,7 +189,7 @@ mod tests {
             };
             let mut told = Told::default();
             let mut output = ctx.run_ui(raw, |root| {
-                told = ui(root, rect, Look::PathTracing, &mut Vec::new());
+                told = ui(root, rect, &ISO_LOOKS, Look::PathTracing, &mut Vec::new());
             });
             output.textures_delta.clear();
             told
@@ -190,11 +211,11 @@ mod tests {
 
     #[test]
     fn a_look_and_its_mode_agree() {
-        for (look, _) in LOOKS {
+        for (look, _) in BOX_LOOKS {
             assert_eq!(Look::of(look.mode()), look);
         }
         assert_eq!(Look::default().mode(), SceneMode::Path);
-        for (look, _) in LOOKS {
+        for (look, _) in ISO_LOOKS {
             assert_eq!(Look::of_iso(look.iso()), look);
         }
     }

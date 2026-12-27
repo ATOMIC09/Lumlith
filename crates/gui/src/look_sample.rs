@@ -37,8 +37,12 @@ pub enum View {
 fn file(view: View, look: Look) -> &'static [u8] {
     match (view, look) {
         (View::Box, Look::Preview) => include_bytes!("../assets/looks/3d-preview.jpg"),
+        (View::Box, Look::Fancy) => include_bytes!("../assets/looks/3d-fancy.jpg"),
         (View::Box, Look::PathTracing) => include_bytes!("../assets/looks/3d-path.jpg"),
-        (View::Isometric, Look::Preview) => include_bytes!("../assets/looks/iso-preview.jpg"),
+        // The isometric view has no Fancy.
+        (View::Isometric, Look::Preview | Look::Fancy) => {
+            include_bytes!("../assets/looks/iso-preview.jpg")
+        }
         (View::Isometric, Look::PathTracing) => include_bytes!("../assets/looks/iso-path.jpg"),
     }
 }
@@ -70,11 +74,7 @@ struct Held {
 
 /// The texture of a picture at `size` physical pixels, so that it is sharp at any scale.
 fn texture(ctx: &Context, view: View, look: Look, size: [u32; 2]) -> Option<TextureHandle> {
-    let id = Id::unique((
-        "look sample",
-        view == View::Isometric,
-        look == Look::Preview,
-    ));
+    let id = Id::unique(("look sample", view == View::Isometric, look.mode() as u8));
     let mut held = match ctx.data(|d| d.get_temp::<Held>(id)) {
         Some(held) => held,
         None => Held {
@@ -127,6 +127,7 @@ pub fn beside(ctx: &Context, column: f32, row: Rect, view: View, look: Look) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::look_row::{BOX_LOOKS, ISO_LOOKS};
 
     #[test]
     fn the_pointer_comes_before_the_focus_and_the_focus_before_the_choice() {
@@ -163,8 +164,11 @@ mod tests {
     #[test]
     fn every_picture_is_read_at_each_display_scale() {
         let ctx = Context::default();
-        for view in [View::Box, View::Isometric] {
-            for look in [Look::Preview, Look::PathTracing] {
+        for (view, looks) in [
+            (View::Box, &BOX_LOOKS[..]),
+            (View::Isometric, &ISO_LOOKS[..]),
+        ] {
+            for &(look, _) in looks {
                 for size in [[280, 140], [420, 210]] {
                     let texture = texture(&ctx, view, look, size).unwrap();
                     assert_eq!(texture.resolution(), size.map(|s| s as usize));

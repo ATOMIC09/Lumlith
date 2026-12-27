@@ -16,7 +16,7 @@ use eframe::egui::{
     self, Align, Color32, ColorImage, FontId, Painter, Rect, Stroke, TextFormat, TextureHandle,
     TextureOptions, pos2, vec2,
 };
-use project::{Picture, RenderId, RenderRow, RenderState};
+use project::{Picture, RenderId, RenderRow, RenderState, SceneMode};
 
 use crate::about;
 use crate::focus::{self, Region};
@@ -86,10 +86,14 @@ pub fn running(state: &RenderState) -> bool {
 }
 
 /// "1024 samples", or "612 of 1024 samples" for a render that has fewer than were asked for;
-/// "Preview" for one with none to count.
-pub fn samples_text(has: u32, asked: u32) -> String {
+/// the word of its `look` for one with none to count.
+pub fn samples_text(has: u32, asked: u32, look: SceneMode) -> String {
     if asked == 0 {
-        "Preview".to_string()
+        match look {
+            SceneMode::Fancy => "Fancy",
+            _ => "Preview",
+        }
+        .to_string()
     } else if has < asked {
         format!("{has} of {asked} samples")
     } else {
@@ -289,8 +293,8 @@ impl QueueView {
         };
         let size = format!("{} x {}", row.size[0], row.size[1]);
         let samples = match row.state {
-            RenderState::Done { samples, .. } => samples_text(samples, row.samples),
-            _ => samples_text(row.samples, row.samples),
+            RenderState::Done { samples, .. } => samples_text(samples, row.samples, row.mode),
+            _ => samples_text(row.samples, row.samples, row.mode),
         };
         if busy {
             quiet(ui, &size, &mut y, 1);
@@ -421,15 +425,17 @@ fn to_view([top, bottom]: [f32; 2], [from, to]: [f32; 2]) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use project::RenderState;
+    use project::{RenderState, SceneMode};
 
     use super::{running, samples_text, to_view};
 
     #[test]
     fn fewer_samples_than_asked_are_said_so() {
-        assert_eq!(samples_text(612, 1024), "612 of 1024 samples");
-        assert_eq!(samples_text(1024, 1024), "1024 samples");
-        assert_eq!(samples_text(0, 0), "Preview");
+        let path = SceneMode::Path;
+        assert_eq!(samples_text(612, 1024, path), "612 of 1024 samples");
+        assert_eq!(samples_text(1024, 1024, path), "1024 samples");
+        assert_eq!(samples_text(0, 0, SceneMode::Preview), "Preview");
+        assert_eq!(samples_text(0, 0, SceneMode::Fancy), "Fancy");
     }
 
     #[test]

@@ -15,8 +15,8 @@ use crate::look_sample::{self, View as Pictured};
 use crate::output_fields::{LABEL, OutputFields};
 use crate::preview_column::{self, Spacing};
 use crate::slider::{
-    BLUR, BRIGHTNESS, CLOUDS, FIELD_OF_VIEW, cloud_height, cloud_place, fog_blocks, fog_in,
-    fog_place,
+    BLUR, BRIGHTNESS, CLOUDS, FIELD_OF_VIEW, GAME_BRIGHTNESS, cloud_height, cloud_place,
+    fog_blocks, fog_in, fog_place,
 };
 use crate::{file_row, folder_field, picture_row, pixels, switch, text, theme, time_strip};
 
@@ -187,7 +187,7 @@ fn scene_rows(
     }
     let looks = Rect::from_min_size(min, vec2(size.x, space.look));
     let chosen = settings.look;
-    let told = look_row::ui(ui, looks, chosen, drawn);
+    let told = look_row::ui(ui, looks, &look_row::BOX_LOOKS, chosen, drawn);
     if let Some(look) = told.clicked {
         settings.look = look;
         ui.ctx().request_repaint();
@@ -236,7 +236,12 @@ fn scene_rows(
     } else if switch::sky_row(ui, row, dim, &mut settings.no_clouds, drawn) {
         row = row.translate(vec2(0.0, high));
     }
-    settings.exposure = BRIGHTNESS.ui(ui, row, settings.exposure, drawn);
+    // Fancy names the brightness as the game does.
+    let brightness = match settings.look {
+        Look::Fancy => &GAME_BRIGHTNESS,
+        Look::Preview | Look::PathTracing => &BRIGHTNESS,
+    };
+    settings.exposure = brightness.ui(ui, row, settings.exposure, drawn);
     row = row.translate(vec2(0.0, high));
     let place = fog_place(scene.render.fog);
     let new = fog_in(dim).ui(ui, row, place, drawn);

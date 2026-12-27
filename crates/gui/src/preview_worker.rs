@@ -337,8 +337,9 @@ impl QuickOf {
     }
 }
 
-/// What the measured speed belongs to: the box's job, the camera, the sun and the size.
-type ViewOf = (Arc<JobState>, SceneCamera, Sun, [u32; 2]);
+/// What the measured speed belongs to: the box's job, the camera, the sun, the size and the
+/// look.
+type ViewOf = (Arc<JobState>, SceneCamera, Sun, [u32; 2], SceneMode);
 
 impl Drawer {
     /// Makes the preview fit the order; false if its loading was cancelled.
@@ -380,7 +381,7 @@ impl Drawer {
 
     /// Whether the speed of path tracing is still to be measured for this order's view: only
     /// without path tracing, at rest, while no render runs, and when there are no samples that
-    /// have told it already. Never for the look of the quick light, which takes no samples.
+    /// have told it already. Never for a look that takes no samples.
     fn wants_measure(&self, order: &Order) -> bool {
         let want = &order.want;
         let done = self
@@ -388,7 +389,10 @@ impl Drawer {
             .as_ref()
             .is_some_and(|view| same_view(view, &view_of(order)));
         !want.path
-            && want.scene.render.mode != SceneMode::Preview
+            && !matches!(
+                want.scene.render.mode,
+                SceneMode::Preview | SceneMode::Fancy
+            )
             && !want.paused
             && !done
             && self.preview.as_ref().is_some_and(|p| p.samples() == 0)
@@ -574,12 +578,13 @@ impl Drawer {
 fn view_of(order: &Order) -> ViewOf {
     let want = &order.want;
     let job = Arc::clone(&order.job);
-    (job, want.scene.camera, want.scene.render.sun, want.size)
+    let render = &want.scene.render;
+    (job, want.scene.camera, render.sun, want.size, render.mode)
 }
 
 /// Whether two speeds were measured for one view.
 fn same_view(a: &ViewOf, b: &ViewOf) -> bool {
-    Arc::ptr_eq(&a.0, &b.0) && (a.1, a.2, a.3) == (b.1, b.2, b.3)
+    Arc::ptr_eq(&a.0, &b.0) && (a.1, a.2, a.3, a.4) == (b.1, b.2, b.3, b.4)
 }
 
 /// The fastest speed `view` was drawn at, `rate` among them. A card that rested is slow for a
@@ -755,7 +760,8 @@ mod tests {
     fn a_slow_picture_of_the_same_view_does_not_slow_the_estimate() {
         let scene = crate::iso_worker::scene_at(9000.0);
         let job: Arc<JobState> = Arc::default();
-        let of = |size| (Arc::clone(&job), scene.camera, scene.render.sun, size);
+        let (camera, sun, mode) = (scene.camera, scene.render.sun, scene.render.mode);
+        let of = |size| (Arc::clone(&job), camera, sun, size, mode);
         let mut kept = None;
         assert_eq!(fastest(&mut kept, of([8, 8]), 5.0), 5.0);
         assert_eq!(fastest(&mut kept, of([8, 8]), 2.0), 5.0);

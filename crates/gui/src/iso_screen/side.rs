@@ -51,7 +51,7 @@ impl IsoScreen {
         let looks = Rect::from_min_size(top, vec2(region.width(), room.look));
         let chosen = look_row::iso_look(ui.ctx());
         let mut part = dimmed(ui, looks, shaded);
-        let told = look_row::ui(&mut part, looks, chosen, drawn);
+        let told = look_row::ui(&mut part, looks, &look_row::ISO_LOOKS, chosen, drawn);
         if let Some(look) = told.clicked {
             look_row::set_iso_look(ui.ctx(), look);
             ui.ctx().request_repaint();

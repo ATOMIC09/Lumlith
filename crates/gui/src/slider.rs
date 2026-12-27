@@ -1,7 +1,7 @@
 //! The sliders of the preview's side column: clouds, brightness, field of view, fog and blur.
 
 use eframe::egui::{self, Align, CursorIcon, LayerId, Order, Rect, Sense, pos2, vec2};
-use project::CLOUD_BASE;
+use project::{BRIGHTNESS_STOPS, CLOUD_BASE};
 use world::Dimension;
 
 use crate::about::{tip, tip_wanted};
@@ -45,8 +45,8 @@ pub struct Slider {
 pub const BRIGHTNESS: Slider = Slider {
     id: "brightness",
     label: "Brightness",
-    least: -3.0,
-    most: 3.0,
+    least: -BRIGHTNESS_STOPS,
+    most: BRIGHTNESS_STOPS,
     rest: 0.0,
     mark: None,
     catch: None,
@@ -55,6 +55,17 @@ pub const BRIGHTNESS: Slider = Slider {
     // Nothing to say at 0.
     written: |value| (value != 0.0).then(|| format!("{value:+}")),
 };
+
+/// [`BRIGHTNESS`] with the value the game gives its own brightness setting, for its own light.
+pub const GAME_BRIGHTNESS: Slider = Slider {
+    written: |stops| Some(game_text(stops)),
+    ..BRIGHTNESS
+};
+
+/// What is written beside the slider of the game's brightness.
+fn game_text(stops: f32) -> String {
+    format!("{}%", (project::game_brightness(stops) * 100.0).round())
+}
 
 /// The field of view in whole degrees.
 pub const FIELD_OF_VIEW: Slider = Slider {

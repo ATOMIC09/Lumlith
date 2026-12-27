@@ -9,7 +9,7 @@ use eframe::egui::{
     self, Align, Color32, ColorImage, CursorIcon, Rect, Sense, TextureHandle, TextureOptions, pos2,
     vec2,
 };
-use project::{Picture, RenderId, RenderRow, RenderState, SceneBox};
+use project::{Picture, RenderId, RenderRow, RenderState, SceneBox, SceneMode};
 use world::Dimension;
 
 use crate::focus::{self, Region};
@@ -91,16 +91,16 @@ fn time_left(done: u32, samples: u32, seconds: f64) -> Option<String> {
 }
 
 /// The plate's words, the fullest first; a narrow view loses the time left, then the words.
-fn words(state: &RenderState, samples: u32) -> Vec<String> {
+fn words(state: &RenderState, samples: u32, look: SceneMode) -> Vec<String> {
     match state {
-        RenderState::Rendering { .. } if samples == 0 => vec![samples_text(0, 0)],
+        RenderState::Rendering { .. } if samples == 0 => vec![samples_text(0, 0, look)],
         RenderState::Rendering { done, seconds } => {
             let short = format!("{done} of {samples} samples");
             let long = time_left(*done, samples, *seconds).map(|left| format!("{short}, {left}"));
             long.into_iter().chain([short]).collect()
         }
         RenderState::Done { samples: has, .. } => {
-            vec![format!("Done, {}", samples_text(*has, samples))]
+            vec![format!("Done, {}", samples_text(*has, samples, look))]
         }
         _ => Vec::new(),
     }
@@ -324,7 +324,7 @@ impl LargeView {
             })
             .collect();
         let wide: f32 = buttons.iter().map(|b| b.3 + BETWEEN).sum::<f32>() - BETWEEN;
-        let said = words(&row.state, row.samples)
+        let said = words(&row.state, row.samples, row.mode)
             .into_iter()
             .map(|w| (lay(&w), w))
             .find(|(g, _)| g.size().x.ceil() + BETWEEN + wide + 2.0 * MARGIN <= area.width());
@@ -416,15 +416,16 @@ mod tests {
 
     #[test]
     fn the_words_and_buttons_follow_the_state() {
+        let path = SceneMode::Path;
         let running = |done| RenderState::Rendering {
             done,
             seconds: 1.25,
         };
         assert_eq!(
-            words(&running(32), 1024),
+            words(&running(32), 1024, path),
             ["32 of 1024 samples, about 39 s left", "32 of 1024 samples"]
         );
-        assert_eq!(words(&running(0), 1024), ["0 of 1024 samples"]);
+        assert_eq!(words(&running(0), 1024, path), ["0 of 1024 samples"]);
         let asks = |state: &RenderState| -> Vec<Asked> {
             buttons(state).into_iter().map(|b| b.1).collect()
         };
@@ -436,11 +437,13 @@ mod tests {
             seconds: 1.0,
             longest_gpu_ms: None,
         };
-        assert_eq!(words(&done(1024), 1024), ["Done, 1024 samples"]);
-        assert_eq!(words(&done(612), 1024), ["Done, 612 of 1024 samples"]);
+        assert_eq!(words(&done(1024), 1024, path), ["Done, 1024 samples"]);
+        assert_eq!(words(&done(612), 1024, path), ["Done, 612 of 1024 samples"]);
         // A preview has no samples: it says what it is, and cannot be finished early.
-        assert_eq!(words(&running(0), 0), ["Preview"]);
-        assert_eq!(words(&done(0), 0), ["Done, Preview"]);
+        let quick = SceneMode::Preview;
+        assert_eq!(words(&running(0), 0, quick), ["Preview"]);
+        assert_eq!(words(&done(0), 0, quick), ["Done, Preview"]);
+        assert_eq!(words(&done(0), 0, SceneMode::Fancy), ["Done, Fancy"]);
         assert_eq!(asks(&done(612)), [Asked::Open, Asked::Back]);
     }
 }
