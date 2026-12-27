@@ -199,7 +199,7 @@ fn files_that_are_no_scenes_say_why() {
     let cases = [
         ("cut.json", "{\"version\": 1", "cannot read the JSON"),
         ("other.json", "{}", "not a Lumlith scene file"),
-        ("new.json", newer.as_str(), "newer than version 1"),
+        ("new.json", newer.as_str(), "newer than version 2"),
     ];
     let mut scenes = scenes();
     for (name, text, why) in cases {
@@ -285,6 +285,9 @@ fn what_the_command_line_alone_knows_is_named() {
     };
     assert_eq!(unshown(&all), None);
     assert!(matches!(all.mode(), Mode::Path(_)));
+    // The other look of the window.
+    all.render.mode = SceneMode::Preview;
+    assert_eq!(unshown(&all), None);
 }
 
 #[test]

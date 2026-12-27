@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use eframe::wgpu;
-use project::{JobState, Picture, Preview, SceneCamera, SceneFile, Sun};
+use project::{JobState, Picture, Preview, SceneCamera, SceneFile, SceneMode, Sun};
 
 use crate::map_worker::{MapPacks, SharedPacks};
 use crate::opening::World;
@@ -374,7 +374,7 @@ impl Drawer {
 
     /// Whether the speed of path tracing is still to be measured for this order's view: only
     /// without path tracing, at rest, while no render runs, and when there are no samples that
-    /// have told it already.
+    /// have told it already. Never for the look of the quick light, which takes no samples.
     fn wants_measure(&self, order: &Order) -> bool {
         let want = &order.want;
         let done = self
@@ -386,6 +386,7 @@ impl Drawer {
                         == (want.scene.camera, want.scene.render.sun, want.size)
             });
         !want.path
+            && want.scene.render.mode != SceneMode::Preview
             && !want.paused
             && !done
             && self.preview.as_ref().is_some_and(|p| p.samples() == 0)

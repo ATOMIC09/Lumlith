@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui;
-use project::{Axis, Lens, SceneFile, Sun};
+use project::{Axis, Lens, SceneFile, SceneMode, Sun};
 
 use crate::ask_path::AskPath;
 use crate::opening::{self, Answer, Held, Job, Opener, World};
@@ -246,7 +246,7 @@ fn unshown(scene: &SceneFile) -> Option<&'static str> {
     let angles = matches!(render.sun, Sun::Angles { .. });
     // By their names in the scene file.
     [
-        (render.mode != ours.mode, "mode"),
+        (render.mode == SceneMode::Albedo, "mode"),
         (orthographic, "orthographic_height"),
         (horizontal, "horizontal_field_of_view"),
         (scene.image.bits != usual.image.bits, "bits"),

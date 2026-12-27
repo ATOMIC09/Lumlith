@@ -53,7 +53,7 @@ impl IsoScreen {
             return true;
         }
         // Without samples a tile is done with its quick picture.
-        let samples = if switch::path_tracing(&ctx) {
+        let samples = if switch::iso_path_tracing(&ctx) {
             self.samples
         } else {
             0

@@ -85,9 +85,12 @@ pub fn running(state: &RenderState) -> bool {
     )
 }
 
-/// "1024 samples", or "612 of 1024 samples" for a render that has fewer than were asked for.
+/// "1024 samples", or "612 of 1024 samples" for a render that has fewer than were asked for;
+/// "Preview" for one with none to count.
 pub fn samples_text(has: u32, asked: u32) -> String {
-    if has < asked {
+    if asked == 0 {
+        "Preview".to_string()
+    } else if has < asked {
         format!("{has} of {asked} samples")
     } else {
         format!("{asked} samples")
@@ -287,7 +290,7 @@ impl QueueView {
         let size = format!("{} x {}", row.size[0], row.size[1]);
         let samples = match row.state {
             RenderState::Done { samples, .. } => samples_text(samples, row.samples),
-            _ => format!("{} samples", row.samples),
+            _ => samples_text(row.samples, row.samples),
         };
         if busy {
             quiet(ui, &size, &mut y, 1);
@@ -311,7 +314,11 @@ impl QueueView {
             }
             RenderState::Loading(share) => Some(*share),
             RenderState::Rendering { done, .. } => {
-                let text = format!("{done} of {samples}");
+                let text = if row.samples == 0 {
+                    samples.clone()
+                } else {
+                    format!("{done} of {samples}")
+                };
                 // One line: the picture's height holds no more.
                 quiet(ui, &text, &mut y, 1);
                 words.push(text);
@@ -422,6 +429,7 @@ mod tests {
     fn fewer_samples_than_asked_are_said_so() {
         assert_eq!(samples_text(612, 1024), "612 of 1024 samples");
         assert_eq!(samples_text(1024, 1024), "1024 samples");
+        assert_eq!(samples_text(0, 0), "Preview");
     }
 
     #[test]

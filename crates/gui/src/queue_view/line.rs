@@ -44,7 +44,13 @@ impl QueueView {
         let busy = running(&row.state);
         let size = format!("{} x {}", row.size[0], row.size[1]);
         let (says, mut hint) = match &row.state {
-            RenderState::Rendering { done, .. } => (format!("{done} of {}", row.samples), size),
+            RenderState::Rendering { done, .. } => {
+                let says = match row.samples {
+                    0 => super::samples_text(0, 0),
+                    samples => format!("{done} of {samples}"),
+                };
+                (says, size)
+            }
             RenderState::Done { samples, .. } => (
                 title(&row.state).to_string(),
                 format!("{size}, {}", super::samples_text(*samples, row.samples)),

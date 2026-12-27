@@ -14,10 +14,11 @@ use crate::areas::{Areas, message};
 use crate::box_settings::BoxSettings;
 use crate::fly;
 use crate::look_hold;
+use crate::look_row::Look;
 use crate::map_screen::wheel_levels;
 use crate::map_worker::SharedPacks;
 use crate::opening::World;
-use crate::output_fields::OutputFields;
+use crate::output_fields::{OutputFields, QUICK_ESTIMATE, estimate};
 use crate::preview_column::{self, Aside};
 use crate::preview_parts::{Plate, flown, status};
 use crate::preview_tabs::{self, View};
@@ -389,13 +390,17 @@ impl PreviewScreen {
             areas.side,
             rows.bottom,
             space,
-            [scene.image.width, scene.image.height],
-            scene.render.samples,
-            self.rate,
+            match settings.look {
+                Look::Preview => Some(QUICK_ESTIMATE.to_string()),
+                Look::PathTracing => self.rate.map(|rate| {
+                    let size = [scene.image.width, scene.image.height];
+                    estimate(rate, size, scene.render.samples)
+                }),
+            },
             rows.hint,
             drawn,
         );
-        let path = switch::path_tracing(&ctx);
+        let path = settings.look == Look::PathTracing && switch::path_tracing(&ctx);
         let time_held = rows.time_held;
 
         let (picture, size) = placed(area, ppp, [scene.image.width, scene.image.height]);

@@ -3,6 +3,8 @@
 use project::{Axis, Lens, SceneBox, SceneCamera, SceneFile, Sun};
 use world::Dimension;
 
+use crate::look_row::Look;
+
 /// The settings of the box of one dimension.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BoxSettings {
@@ -14,6 +16,8 @@ pub struct BoxSettings {
     pub size: Option<[u32; 2]>,
     /// The samples per pixel, once the user has set them.
     pub samples: Option<u32>,
+    /// How the scene is lit.
+    pub look: Look,
     /// The brightness in stops; 0 unless the user has moved it.
     pub exposure: f32,
     /// The vertical field of view in degrees, once the user has set it.
@@ -51,6 +55,7 @@ impl BoxSettings {
             time,
             size: Some([scene.image.width, scene.image.height]),
             samples: Some(scene.render.samples),
+            look: Look::of(scene.render.mode),
             exposure: scene.render.exposure,
             fov,
             fog: scene.render.fog,
@@ -110,6 +115,7 @@ impl BoxSettings {
         if let Some(samples) = self.samples {
             scene.render.samples = samples;
         }
+        scene.render.mode = self.look.mode();
         scene.render.exposure = self.exposure;
         scene.render.fog = self.fog;
         scene.render.clouds = !self.no_clouds;
@@ -127,6 +133,26 @@ mod tests {
     use project::CLOUD_BASE;
 
     use super::*;
+
+    #[test]
+    fn the_look_is_a_setting_of_the_scene() {
+        let bounds = SceneBox {
+            min: [0, 0, 0],
+            max: [16, 16, 16],
+        };
+        let mut settings = BoxSettings::default();
+        let dim = Dimension::Overworld;
+        let first = settings.scene("w", dim, bounds);
+        assert_eq!(first.render.mode, project::SceneMode::Path);
+        settings.look = Look::Preview;
+        let saved = settings.scene("w", dim, bounds);
+        assert_eq!(saved.render.mode, project::SceneMode::Preview);
+        assert_eq!(BoxSettings::of_scene(&saved).look, Look::Preview);
+        assert_eq!(
+            settings.for_new_box(dim, Dimension::End).look,
+            Look::Preview
+        );
+    }
 
     #[test]
     fn a_scene_taken_over_is_the_same_scene() {

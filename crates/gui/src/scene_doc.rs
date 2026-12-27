@@ -202,6 +202,7 @@ mod tests {
             ("fog", under(|s| s.fog = 500.0)),
             ("resolution", under(|s| s.size = Some([1280, 720]))),
             ("samples", under(|s| s.samples = Some(64))),
+            ("look", under(|s| s.look = crate::look_row::Look::Preview)),
             ("box moved", moved),
             ("box height", cut),
         ]

@@ -93,6 +93,7 @@ fn time_left(done: u32, samples: u32, seconds: f64) -> Option<String> {
 /// The plate's words, the fullest first; a narrow view loses the time left, then the words.
 fn words(state: &RenderState, samples: u32) -> Vec<String> {
     match state {
+        RenderState::Rendering { .. } if samples == 0 => vec![samples_text(0, 0)],
         RenderState::Rendering { done, seconds } => {
             let short = format!("{done} of {samples} samples");
             let long = time_left(*done, samples, *seconds).map(|left| format!("{short}, {left}"));
@@ -437,6 +438,9 @@ mod tests {
         };
         assert_eq!(words(&done(1024), 1024), ["Done, 1024 samples"]);
         assert_eq!(words(&done(612), 1024), ["Done, 612 of 1024 samples"]);
+        // A preview has no samples: it says what it is, and cannot be finished early.
+        assert_eq!(words(&running(0), 0), ["Preview"]);
+        assert_eq!(words(&done(0), 0), ["Done, Preview"]);
         assert_eq!(asks(&done(612)), [Asked::Open, Asked::Back]);
     }
 }

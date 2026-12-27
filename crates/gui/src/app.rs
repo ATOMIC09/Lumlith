@@ -187,6 +187,7 @@ pub struct App {
     flown: bool,
     /// Path tracing is on, for the next window.
     path_tracing: bool,
+    iso_path_tracing: bool,
     /// The light of the map, as last seen, for the next window.
     light: Light,
     /// Shading is on, for the next window.
@@ -316,6 +317,7 @@ impl App {
             window: None,
             flown: false,
             path_tracing: false,
+            iso_path_tracing: false,
             light: Light::default(),
             shading: true,
             chunk_grid: false,
@@ -417,7 +419,7 @@ impl App {
             ..Light::default()
         };
         light::set(ctx, light);
-        switch::set_path_tracing(ctx, kept.path_tracing);
+        switch::recall_path_tracing(ctx, kept.path_tracing);
         switch::set_shading(ctx, kept.iso_shading);
         switch::set_chunk_grid(ctx, kept.chunk_grid);
         switch::set_places(ctx, kept.places);

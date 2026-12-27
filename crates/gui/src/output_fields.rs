@@ -4,8 +4,8 @@ use eframe::egui::{self, Align, Rect, pos2, vec2};
 
 use crate::box_settings::BoxSettings;
 use crate::focus::{self, Region};
-use crate::fonts::regular;
-use crate::{number_field, text, theme};
+use crate::fonts::{regular, semibold};
+use crate::{number_field, switch, text, theme};
 
 /// The least and most pixels of a side of the picture.
 const SIDES: (u64, u64) = (16, 8192);
@@ -75,7 +75,8 @@ impl OutputFields {
     }
 
     /// The two rows from `top` down, with fields `high` and `gap` between the rows, for the
-    /// picture's `size` and `samples`; returns their lower edge.
+    /// picture's `size` and `samples`, the latter dimmed if `no_samples`; returns their lower
+    /// edge.
     #[allow(clippy::too_many_arguments)]
     pub fn ui(
         &mut self,
@@ -85,17 +86,32 @@ impl OutputFields {
         settings: &mut BoxSettings,
         size: [u32; 2],
         samples: u32,
+        no_samples: bool,
         drawn: &mut Vec<String>,
     ) -> f32 {
+        if no_samples
+            && self
+                .edit
+                .as_ref()
+                .is_some_and(|e| e.which == Which::Samples)
+        {
+            self.finish(settings);
+        }
         let second = top + high + gap;
         let field = |x, y| Rect::from_min_size(pos2(x, y), vec2(FIELD, high));
         let width = field(left + LABEL, top);
         let height = field(width.right() + 24.0, top);
         let count = field(left + LABEL, second);
+        // What has no meaning without samples is painted through a disabled part.
+        let part = switch::dimmed(ui, count, !no_samples);
         let painter = ui.painter();
         for (label, rect) in [("Resolution", width), ("Samples", count)] {
             text::line(
-                painter,
+                if rect == count {
+                    part.painter()
+                } else {
+                    painter
+                },
                 pos2(left, rect.center().y),
                 Align::Min,
                 label,
@@ -122,6 +138,22 @@ impl OutputFields {
         fields.sort_by_key(|f| Some(f.0) != edited);
         let mut size = size;
         for (which, rect, value) in fields {
+            if which == Which::Samples && no_samples {
+                number_field::frame(part.painter(), rect);
+                let middle = rect.center();
+                let number = value.to_string();
+                let font = semibold(14.0);
+                text::line(
+                    part.painter(),
+                    middle,
+                    Align::Center,
+                    &number,
+                    font,
+                    theme::TEXT,
+                );
+                drawn.push(number);
+                continue;
+            }
             number_field::frame(ui.painter(), rect);
             let name = match which {
                 Which::Width => "width",
@@ -202,6 +234,9 @@ fn arrowed(value: i32, step: (i32, bool)) -> i32 {
     focus::stepped(value, step, [1, 10], (0, 999_999))
 }
 
+/// What is said for a look that is done in one go: a safe value, as nothing is measured for it.
+pub const QUICK_ESTIMATE: &str = "About 1 s to render";
+
 /// How long a render of `size` with `samples` takes at `rate` samples of a pixel per second.
 pub fn estimate(rate: f64, size: [u32; 2], samples: u32) -> String {
     let work = f64::from(size[0]) * f64::from(size[1]) * f64::from(samples);
@@ -213,7 +248,7 @@ pub fn estimate(rate: f64, size: [u32; 2], samples: u32) -> String {
     } else {
         ((seconds / 3600.0).round(), "h")
     };
-    format!("About {number} {unit} to render, path traced")
+    format!("About {number} {unit} to render")
 }
 
 #[cfg(test)]
@@ -257,9 +292,9 @@ mod tests {
     #[test]
     fn says_how_long_it_takes() {
         let at = |samples| estimate(1000.0, [10, 100], samples);
-        assert_eq!(at(1), "About 1 s to render, path traced");
-        assert_eq!(at(8), "About 8 s to render, path traced");
-        assert_eq!(at(180), "About 3 min to render, path traced");
-        assert_eq!(at(7200), "About 2 h to render, path traced");
+        assert_eq!(at(1), "About 1 s to render");
+        assert_eq!(at(8), "About 8 s to render");
+        assert_eq!(at(180), "About 3 min to render");
+        assert_eq!(at(7200), "About 2 h to render");
     }
 }

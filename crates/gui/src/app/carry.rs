@@ -78,8 +78,10 @@ pub struct Old {
     interrupted: bool,
     /// A movement key was pressed once.
     flown: bool,
-    /// The path tracing switch is on.
+    /// The switch of 3D that shows path tracing is on.
     path_tracing: bool,
+    /// The isometric view's path tracing switch is on.
+    iso_path_tracing: bool,
     /// The light of the map.
     light: Light,
     /// The shading switch is on.
@@ -148,6 +150,7 @@ impl App {
             ctx.data_mut(|d| d.insert_temp(flown(), true));
         }
         switch::set_path_tracing(ctx, old.path_tracing);
+        switch::set_iso_path_tracing(ctx, old.iso_path_tracing);
         light::set(ctx, old.light);
         switch::set_shading(ctx, old.shading);
         switch::set_chunk_grid(ctx, old.chunk_grid);
@@ -237,6 +240,7 @@ impl App {
             interrupted: false,
             flown: self.flown,
             path_tracing: self.path_tracing,
+            iso_path_tracing: self.iso_path_tracing,
             light: self.light,
             shading: self.shading,
             chunk_grid: self.chunk_grid,
@@ -269,6 +273,7 @@ impl App {
         });
         self.flown = ctx.data(|d| d.get_temp::<bool>(flown())).is_some();
         self.path_tracing = switch::path_tracing(ctx);
+        self.iso_path_tracing = switch::iso_path_tracing(ctx);
         self.light = light::current(ctx);
         self.shading = switch::shading(ctx);
         self.chunk_grid = switch::chunk_grid(ctx);

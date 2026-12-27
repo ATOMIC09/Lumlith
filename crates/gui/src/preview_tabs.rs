@@ -10,6 +10,7 @@ use world::Dimension;
 use crate::box_settings::{BoxSettings, has_time};
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
+use crate::look_row::{self, Look};
 use crate::output_fields::{LABEL, OutputFields};
 use crate::preview_column::Spacing;
 use crate::slider::{
@@ -175,8 +176,16 @@ fn scene_rows(
     let left = side.left() + theme::SIDE_PADDING;
     let high = space.row;
     let size = vec2(side.width() - 2.0 * theme::SIDE_PADDING, high);
-    let mut row = Rect::from_min_size(pos2(left, top), size);
-    switch::path_row(ui, row, switch::PATH_PREVIEW, drawn);
+    let looks = Rect::from_min_size(pos2(left, top), vec2(size.x, space.look));
+    if let Some(look) = look_row::ui(ui, looks, settings.look, drawn).clicked {
+        settings.look = look;
+        ui.ctx().request_repaint();
+    }
+    let below = pos2(left, looks.bottom() + space.look_gap);
+    let mut row = Rect::from_min_size(below, size);
+    // With the quick light the view is the finished picture as it is.
+    let mut part = switch::dimmed(ui, row, settings.look == Look::PathTracing);
+    switch::path_row(&mut part, row, drawn);
     row = row.translate(vec2(0.0, high));
     // Without a time of day the rows close up.
     if has_time(dim) {
@@ -245,6 +254,7 @@ fn render_rows(
     } = *view;
     let left = side.left() + theme::SIDE_PADDING;
     let width = side.width() - 2.0 * theme::SIDE_PADDING;
+    let traced = settings.look == Look::PathTracing;
     let bottom = fields.ui(
         ui,
         [left, top],
@@ -252,10 +262,12 @@ fn render_rows(
         settings,
         [scene.image.width, scene.image.height],
         scene.render.samples,
+        !traced,
         drawn,
     );
     let row = Rect::from_min_size(pos2(left, bottom + space.field_gap), vec2(width, space.row));
-    switch::clean_row(ui, row, drawn);
+    let mut part = switch::dimmed(ui, row, traced);
+    switch::clean_row(&mut part, row, drawn);
     let field = Rect::from_min_max(
         pos2(left + LABEL, row.bottom() + space.field_gap),
         pos2(left + width, row.bottom() + space.field_gap + space.field),

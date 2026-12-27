@@ -3,6 +3,7 @@ use project::SceneBox;
 
 use super::*;
 use crate::focus::Keys;
+use crate::output_fields::estimate;
 use crate::preview_column::{self, spacing};
 use crate::queue_view::RUNNING_LINE;
 
@@ -65,15 +66,13 @@ impl Window {
             self.drawn.clear();
             let drawn = &mut self.drawn;
             let rows = ui(root, &view, &mut self.settings, &mut self.fields, drawn);
-            // A rate, so that the button says the estimate.
+            // An estimate, so that the button says it.
             let below = preview_column::below(
                 root,
                 SIDE,
                 rows.bottom,
                 view.space,
-                [1920, 1080],
-                1024,
-                Some(1e7),
+                Some(estimate(1e7, [1920, 1080], 1024)),
                 rows.hint,
                 drawn,
             );
@@ -117,7 +116,9 @@ impl Window {
 #[test]
 fn each_tab_has_its_parts_and_only_those() {
     let scene = [
-        "Path traced preview",
+        "Preview",
+        "Path tracing",
+        "Show in 3D view",
         "Clouds",
         "Brightness",
         "Fog",
@@ -146,8 +147,8 @@ fn all_fits_the_smallest_window_with_a_running_render() {
         for tab in [SCENE_TAB, RENDER_TAB] {
             window.click(tab);
             let end = window.list_top + RUNNING_LINE;
-            // With room for the row "Blur" and the row of the looks, which are to come.
-            let room = if tab == SCENE_TAB { 26.0 + 40.0 } else { 0.0 };
+            // With room for the row "Blur", which is to come.
+            let room = if tab == SCENE_TAB { 26.0 } else { 0.0 };
             assert!(end + room <= SIDE.bottom(), "{dim:?} {end}");
             assert!(window.drawn.iter().any(|d| d.starts_with("Render, about")));
         }
@@ -159,7 +160,10 @@ fn tab_goes_through_the_tabs_first_and_enter_and_space_choose() {
     let mut window = Window::new(Dimension::Overworld);
     assert_eq!(window.press(Key::Tab), Some(tab_id("Scene")));
     assert_eq!(window.press(Key::Tab), Some(tab_id("Render")));
-    let path = egui::Id::unique(("switch", switch::PATH_PREVIEW));
+    let look = |i: usize| egui::Id::unique(("look", i));
+    assert_eq!(window.press(Key::Tab), Some(look(0)));
+    assert_eq!(window.press(Key::Tab), Some(look(1)));
+    let path = egui::Id::unique(("switch", switch::SHOW_IN_VIEW));
     assert_eq!(window.press(Key::Tab), Some(path));
 
     let mut window = Window::new(Dimension::Overworld);
@@ -203,4 +207,82 @@ fn a_typed_number_is_taken_when_the_tab_changes() {
     window.click(SCENE_TAB);
     assert!(!window.fields.editing());
     assert_eq!(window.settings.size.map(|s| s[0]), Some(800));
+}
+
+#[test]
+fn with_the_quick_light_the_switch_of_the_view_rests_and_keeps_its_value() {
+    let mut window = Window::new(Dimension::Overworld);
+    let space = spacing(SIDE.height());
+    let top = SIDE.top() + space.tabs + space.top;
+    let row = top + space.look + space.look_gap + space.row / 2.0;
+    let switch_at = pos2(SIDE.right() - 30.0, row);
+    window.click(switch_at);
+    assert!(switch::path_tracing(&window.ctx));
+    // "Preview" is the left half of the row.
+    window.click(pos2(SIDE.left() + 60.0, top + space.look / 2.0));
+    assert_eq!(window.settings.look, Look::Preview);
+    window.click(switch_at);
+    assert!(switch::path_tracing(&window.ctx));
+    window.click(pos2(SIDE.right() - 60.0, top + space.look / 2.0));
+    assert_eq!(window.settings.look, Look::PathTracing);
+    window.click(switch_at);
+    assert!(!switch::path_tracing(&window.ctx));
+}
+
+#[test]
+fn with_the_quick_light_samples_and_noise_removal_rest() {
+    let mut window = Window::new(Dimension::Overworld);
+    window.settings.look = Look::Preview;
+    window.click(RENDER_TAB);
+    assert!(window.says("Samples") && window.says("1024"));
+    let space = spacing(SIDE.height());
+    let top = SIDE.top() + space.tabs + space.top;
+    let second = top + space.field + space.field_gap;
+    window.click(pos2(SIDE.left() + 136.0, second + space.field / 2.0));
+    assert!(!window.fields.editing());
+    let noise = second + space.field + space.field_gap + space.row / 2.0;
+    window.click(pos2(SIDE.right() - 30.0, noise));
+    assert!(switch::remove_noise(&window.ctx));
+    window.settings.look = Look::PathTracing;
+    window.frame(Vec::new());
+    window.click(pos2(SIDE.right() - 30.0, noise));
+    assert!(!switch::remove_noise(&window.ctx));
+}
+
+#[test]
+fn all_fits_the_lowest_window_with_the_full_spacing() {
+    let space = spacing(620.0);
+    assert!(!space.compact);
+    let side = Rect::from_min_max(pos2(480.0, 48.0), pos2(800.0, 668.0));
+    let ctx = egui::Context::default();
+    ctx.set_fonts(crate::fonts::system_fonts().unwrap());
+    let mut list_top = 0.0;
+    let mut output = ctx.run_ui(RawInput::default(), |root| {
+        let bounds = SceneBox {
+            min: [0, 0, 0],
+            max: [64, 64, 64],
+        };
+        let mut settings = BoxSettings::default();
+        let scene = settings.scene("w", Dimension::Overworld, bounds);
+        let view = View {
+            side,
+            space,
+            dim: Dimension::Overworld,
+            scene: &scene,
+            folder: None,
+        };
+        let drawn = &mut Vec::new();
+        let rows = ui(
+            root,
+            &view,
+            &mut settings,
+            &mut OutputFields::default(),
+            drawn,
+        );
+        let said = Some(estimate(1e7, [1920, 1080], 1024));
+        let below = preview_column::below(root, side, rows.bottom, space, said, None, drawn);
+        list_top = below.list_top;
+    });
+    output.textures_delta.clear();
+    assert!(list_top + RUNNING_LINE <= side.bottom(), "{list_top}");
 }

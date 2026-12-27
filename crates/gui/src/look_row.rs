@@ -1,0 +1,161 @@
+//! The row of words that chooses how a scene is lit, its "look".
+
+use eframe::egui::{self, Align, CursorIcon, Rect, Sense, pos2, vec2};
+use project::SceneMode;
+
+use crate::focus::{self, Region};
+use crate::fonts::{regular, semibold};
+use crate::{text, theme};
+
+/// How a scene is lit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    /// The quick light: without noise, done in one go.
+    Preview,
+    /// Path traced light.
+    #[default]
+    PathTracing,
+}
+
+/// The looks and their words, from the left.
+const LOOKS: [(Look, &str); 2] = [
+    (Look::Preview, "Preview"),
+    (Look::PathTracing, "Path tracing"),
+];
+
+impl Look {
+    /// The look of a scene file's mode; albedo, which the window does not open, has the usual
+    /// one.
+    pub fn of(mode: SceneMode) -> Look {
+        match mode {
+            SceneMode::Preview => Look::Preview,
+            SceneMode::Path | SceneMode::Albedo => Look::PathTracing,
+        }
+    }
+
+    /// The mode a scene file says for it.
+    pub fn mode(self) -> SceneMode {
+        match self {
+            Look::Preview => SceneMode::Preview,
+            Look::PathTracing => SceneMode::Path,
+        }
+    }
+}
+
+/// What the row tells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Told {
+    /// Another look than the chosen one was asked for.
+    pub clicked: Option<Look>,
+    /// The word under the pointer.
+    // Only tests read it until a sample picture of each look is shown.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub hovered: Option<Look>,
+}
+
+/// Draws the words in `rect` with `chosen` marked; a click or an arrow asks for another.
+pub fn ui(ui: &mut egui::Ui, rect: Rect, chosen: Look, drawn: &mut Vec<String>) -> Told {
+    ui.painter().rect_filled(rect, 3.0, theme::BACKGROUND);
+    let inner = rect.shrink(3.0);
+    let widths = LOOKS.map(|(_, word)| {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(word.to_string(), semibold(14.0), theme::TEXT);
+        galley.size().x
+    });
+    // Equal parts where every word fits one; else the same room around each word.
+    let count = LOOKS.len() as f32;
+    let even = inner.width() / count;
+    let around = (inner.width() - widths.iter().sum::<f32>()) / count;
+    let equal = widths.iter().all(|w| w + 8.0 <= even);
+    let id = |i: usize| egui::Id::unique(("look", i));
+    let mut told = Told::default();
+    let mut x = inner.left();
+    for (i, (look, word)) in LOOKS.into_iter().enumerate() {
+        let width = if equal { even } else { widths[i] + around };
+        let segment = Rect::from_min_size(pos2(x, inner.top()), vec2(width, inner.height()));
+        x += width;
+        let response = ui.interact(segment, id(i), Sense::click());
+        focus::stop(ui.ctx(), Region::Side, response.id, segment);
+        let step = focus::arrows(ui, response.id, focus::ACROSS);
+        let last = LOOKS.len() as i32 - 1;
+        let to = focus::stepped(i as i32, step, [1, 1], (0, last)) as usize;
+        if to != i {
+            ui.memory_mut(|m| m.request_focus(id(to)));
+            told.clicked = Some(LOOKS[to].0);
+        }
+        if response.hovered() {
+            told.hovered = Some(look);
+            if look != chosen {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+        }
+        if response.clicked() {
+            told.clicked = Some(look);
+        }
+        let font = if look == chosen {
+            ui.painter().rect_filled(segment, 2.0, theme::CHOSEN);
+            semibold(14.0)
+        } else {
+            regular(14.0)
+        };
+        text::line(
+            ui.painter(),
+            segment.center(),
+            Align::Center,
+            word,
+            font,
+            theme::TEXT,
+        );
+        drawn.push(word.to_string());
+    }
+    told.clicked = told.clicked.filter(|&look| look != chosen);
+    told
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{Event, Modifiers, PointerButton, RawInput};
+
+    use super::*;
+
+    #[test]
+    fn says_the_word_under_the_pointer_and_the_one_clicked() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts::system_fonts().unwrap());
+        let rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(280.0, 36.0));
+        let frame = |events| {
+            let raw = RawInput {
+                events,
+                ..RawInput::default()
+            };
+            let mut told = Told::default();
+            let mut output = ctx.run_ui(raw, |root| {
+                told = ui(root, rect, Look::PathTracing, &mut Vec::new());
+            });
+            output.textures_delta.clear();
+            told
+        };
+        // The left half.
+        let at = pos2(rect.left() + 20.0, rect.center().y);
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(Vec::new());
+        frame(vec![Event::PointerMoved(at), button(true)]);
+        let told = frame(vec![button(false)]);
+        assert_eq!(told.clicked, Some(Look::Preview));
+        assert_eq!(frame(Vec::new()).hovered, Some(Look::Preview));
+    }
+
+    #[test]
+    fn a_look_and_its_mode_agree() {
+        for (look, _) in LOOKS {
+            assert_eq!(Look::of(look.mode()), look);
+        }
+        assert_eq!(Look::default().mode(), SceneMode::Path);
+    }
+}

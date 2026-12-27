@@ -9,7 +9,6 @@ use project::{OpenWorld, RenderFile, RenderId, RenderQueue, SceneFile};
 use crate::about;
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
-use crate::output_fields::estimate;
 use crate::renders::Renders;
 use crate::saving::Saving;
 use crate::{pixels, switch, text, theme};
@@ -23,6 +22,10 @@ pub struct Spacing {
     pub tabs: f32,
     /// From the tabs to the first row.
     pub top: f32,
+    /// Height of the row of the looks.
+    pub look: f32,
+    /// From the row of the looks to the next.
+    pub look_gap: f32,
     /// From the row above to the clock.
     pub clock_gap: f32,
     /// From the time strip to the row below it.
@@ -51,6 +54,8 @@ pub struct Spacing {
 const ROOMY: Spacing = Spacing {
     tabs: 44.0,
     top: 12.0,
+    look: 36.0,
+    look_gap: 12.0,
     clock_gap: 8.0,
     above: 8.0,
     row: switch::HEIGHT,
@@ -67,6 +72,8 @@ const ROOMY: Spacing = Spacing {
 const TIGHT: Spacing = Spacing {
     tabs: 36.0,
     top: 8.0,
+    look: 32.0,
+    look_gap: 4.0,
     clock_gap: 2.0,
     above: 4.0,
     row: 26.0,
@@ -110,17 +117,14 @@ pub struct Below {
     pub list_top: f32,
 }
 
-/// The line under the tab's rows, which end at `bottom`; how long a render of `size` with
-/// `samples` takes at `rate`; the button; and over it `hint`.
-#[allow(clippy::too_many_arguments)]
+/// The line under the tab's rows, which end at `bottom`; the `estimate` of how long a render
+/// takes, once it can be told; the button; and over it `hint`.
 pub fn below(
     ui: &mut egui::Ui,
     side: Rect,
     bottom: f32,
     space: &Spacing,
-    size: [u32; 2],
-    samples: u32,
-    rate: Option<f64>,
+    estimate: Option<String>,
     hint: Option<(Rect, &'static str)>,
     drawn: &mut Vec<String>,
 ) -> Below {
@@ -137,11 +141,10 @@ pub fn below(
     // The line keeps its room while there is nothing to say; the lowest window has no line.
     let mut words = "Render".to_string();
     if space.compact {
-        if let Some(rate) = rate {
-            words = short_estimate(&estimate(rate, size, samples));
+        if let Some(text) = &estimate {
+            words = short_estimate(text);
         }
-    } else if let Some(rate) = rate {
-        let text = estimate(rate, size, samples);
+    } else if let Some(text) = estimate {
         ui.painter().text(
             pos2(left, top),
             Align2::LEFT_TOP,
@@ -180,7 +183,7 @@ pub fn below(
     }
 }
 
-/// The button's words where the estimate, "About 3 min to render, path traced", has no line.
+/// The button's words where the estimate, "About 3 min to render", has no line.
 fn short_estimate(estimate: &str) -> String {
     let time = estimate.strip_prefix("About ");
     let time = time.and_then(|t| t.split_once(" to render"));
@@ -232,6 +235,7 @@ pub fn lower(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::output_fields::estimate;
 
     #[test]
     fn the_button_says_the_estimate_where_it_has_no_line() {

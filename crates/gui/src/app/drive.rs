@@ -9,6 +9,7 @@ use eframe::wgpu;
 use super::App;
 use crate::map_screen::MapScreen;
 use crate::newer::{CURRENT, State, number};
+use crate::opened::Tab;
 use crate::script::{Fault, Shown};
 use crate::switch;
 
@@ -65,7 +66,12 @@ impl App {
             script.heights(map.take_heights());
             script.lights(map.take_lights());
         }
-        let path = switch::path_tracing(ctx);
+        // The line is of the screen on show, and each has a switch of its own.
+        let path = if self.map.as_ref().is_some_and(|m| m.tab() == Tab::Iso) {
+            switch::iso_path_tracing(ctx)
+        } else {
+            switch::path_tracing(ctx)
+        };
         let map = self.map.as_ref().and_then(|m| m.line(&self.renders, path));
         // A script waits for the queue too.
         let changing = changing || self.renders.unfinished();
@@ -96,7 +102,7 @@ impl App {
             None => {}
         }
         if let Some(on) = script.take_path_tracing() {
-            switch::set_path_tracing(ctx, on);
+            switch::recall_path_tracing(ctx, on);
         }
         match script.take_fault() {
             Some(Fault::Lose) => {
