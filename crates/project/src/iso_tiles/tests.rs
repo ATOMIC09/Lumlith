@@ -66,6 +66,7 @@ fn another_number_of_samples_needs_no_region_again() {
         cache_dir: None,
         sun_turn: 0,
         flat: false,
+        fancy: false,
         budget: ISO_BUDGET,
         threads: None,
     };
@@ -143,6 +144,7 @@ fn print_the_smoothness_of_the_isometric_view() {
         cache_dir: None,
         sun_turn: 0,
         flat: false,
+        fancy: false,
         budget: ISO_BUDGET,
         threads: None,
     };
@@ -207,6 +209,7 @@ fn flat_light_loads_no_region_again_and_fewer_at_first() {
         },
         sun_turn: 0,
         flat: false,
+        fancy: false,
         samples: 0,
         clean: true,
         cache_dir: None,
@@ -314,6 +317,7 @@ fn a_draft_has_holes_until_all_regions_are_there() {
         light: trace::PathSettings::default(),
         sun_turn: 0,
         flat: false,
+        fancy: false,
         samples: 0,
         clean: true,
         cache_dir: None,
@@ -393,6 +397,7 @@ fn a_tile_of_one_side_regions_is_drawn_once_more() {
         },
         sun_turn: 0,
         flat: false,
+        fancy: false,
         samples: 0,
         clean: true,
         cache_dir: None,
@@ -477,6 +482,7 @@ fn the_picture_of_a_whole_view_lies_on_the_pixels_of_the_tiles() {
             cache_dir: None,
             sun_turn: 0,
             flat: false,
+            fancy: false,
             budget: ISO_BUDGET,
             threads: None,
         };

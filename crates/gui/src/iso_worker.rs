@@ -56,6 +56,8 @@ pub struct IsoOf {
     pub turn: u16,
     /// Flat light: shading is off.
     pub flat: bool,
+    /// The game's own light, which the sun's turn changes nothing in.
+    pub fancy: bool,
 }
 
 /// The time of day, in game ticks, that flat light stands for: noon.
@@ -76,12 +78,23 @@ impl IsoOf {
             samples,
             turn: 0,
             flat: false,
+            fancy: false,
         }
     }
 
     /// The same looked at from `yaw`.
     pub fn seen_from(self, yaw: u16) -> IsoOf {
         IsoOf { yaw, ..self }
+    }
+
+    /// The same in the game's own light, without samples or a turned sun.
+    pub fn fancy(self) -> IsoOf {
+        IsoOf {
+            samples: 0,
+            turn: 0,
+            fancy: true,
+            ..self
+        }
     }
 
     /// The same with the sun turned by `degrees`.
@@ -108,6 +121,7 @@ impl IsoOf {
             samples: 0,
             turn: 0,
             flat: true,
+            fancy: false,
             ..self
         }
     }
@@ -435,6 +449,7 @@ fn work(
             light: project::light_in(scene_at(of.ticks()).path_settings(), of.dim()),
             sun_turn: of.turn,
             flat: of.flat,
+            fancy: of.fancy,
             samples: of.samples,
             clean: true,
             cache_dir: cache_dir.clone(),
@@ -555,6 +570,9 @@ fn serve(
         }
         if now.flat != of.flat {
             tiles.set_flat(now.flat);
+        }
+        if now.fancy != of.fancy {
+            tiles.set_fancy(now.fancy);
         }
         of = now;
         if held_back {

@@ -21,6 +21,8 @@ pub(crate) struct Known {
     pub words: u64,
     /// The block y just above its highest block that a ray can see.
     pub top: i32,
+    /// Bytes of its light levels, 0 when they were never on the card.
+    pub levels: u64,
 }
 
 /// A region on the card.
@@ -29,6 +31,8 @@ struct Held {
     size: Known,
     /// The directions it holds.
     sides: u8,
+    /// Bytes of its light levels on the card, 0 without them.
+    levels: u64,
 }
 
 /// The most the regions may take.
@@ -37,6 +41,8 @@ pub(crate) struct Limits {
     /// For stored bricks, and for the other words.
     pub bricks: u64,
     pub words: u64,
+    /// For the light levels, which only the game's own light loads.
+    pub levels: u64,
     /// For the tiles' images and sums; sums are not started beyond it.
     pub tiles: u64,
 }
@@ -46,16 +52,20 @@ const TILE_SHARE: u64 = 64 << 20;
 /// Room of the word buffer above the words of the regions, for the models and tables all regions
 /// share. Such a table moves to a free block of its own when it grows.
 const SHARED_WORDS: u64 = 24 << 20;
+/// The bytes of the light levels of a region that was never loaded.
+const LEVELS_GUESS: u64 = 16 << 20;
 
 impl Limits {
     /// The shares of a budget: a fifth for the words of the regions, [`SHARED_WORDS`] on top, a
-    /// tenth (at least [`TILE_SHARE`]) for the tile images and sums, and the rest for bricks.
+    /// tenth (at least [`TILE_SHARE`]) for the tile images and sums, and the rest for bricks. Light
+    /// levels may take half; all of it together stays below the budget.
     pub fn of(budget: u64) -> Limits {
         let words = budget / 5;
         let tiles = (budget / 10).max(TILE_SHARE);
         Limits {
             bricks: budget.saturating_sub(words + SHARED_WORDS + tiles),
             words,
+            levels: budget / 2,
             tiles,
         }
     }
@@ -75,6 +85,7 @@ pub(crate) struct IsoScene {
     pub known: HashMap<RegionPos, Known>,
     bricks: u64,
     words: u64,
+    levels: u64,
     pub added: u64,
     pub removed: u64,
 }
@@ -89,6 +100,7 @@ impl IsoScene {
         let limits = Limits::of(budget);
         let mut scene = gpu::RegionScene::new(gpu, min_y, max_y, limits.bricks.max(1 << 20))?;
         scene.limit_words(limits.words + SHARED_WORDS);
+        scene.limit_levels(limits.levels);
         Ok(IsoScene {
             scene,
             limits,
@@ -98,6 +110,7 @@ impl IsoScene {
             known: HashMap::new(),
             bricks: 0,
             words: 0,
+            levels: 0,
             added: 0,
             removed: 0,
         })
@@ -118,16 +131,24 @@ impl IsoScene {
             .is_some_and(|h| h.sides == iso::ALL_SIDES)
     }
 
+    /// True when the region's light levels are on the card.
+    pub fn lit(&self, pos: RegionPos) -> bool {
+        self.held.get(&pos).is_some_and(|h| h.levels > 0)
+    }
+
     /// The regions on the card that hold all sides.
     pub fn complete_regions(&self) -> impl Iterator<Item = RegionPos> + '_ {
         let all = self.held.iter().filter(|h| h.1.sides == iso::ALL_SIDES);
         all.map(|(&pos, _)| pos)
     }
 
-    /// The bytes on the card: pool pages, word buffer and atlas.
+    /// The bytes on the card: pool pages, word buffer, atlas and light levels.
     pub fn card_bytes(&self) -> u64 {
         let s = self.scene.stats();
-        s.page_bytes + s.word_buffer_bytes + u64::from(s.atlas[0]) * u64::from(s.atlas[1]) * 4
+        s.page_bytes
+            + s.word_buffer_bytes
+            + u64::from(s.atlas[0]) * u64::from(s.atlas[1]) * 4
+            + self.scene.levels_buffer_bytes()
     }
 
     /// The mean bytes of a region, for one that was never loaded.
@@ -139,6 +160,13 @@ impl IsoScene {
         let sum = self.known.values();
         let sum = sum.fold((0, 0), |s, k| (s.0 + k.bricks, s.1 + k.words));
         (sum.0 / n, sum.1 / n)
+    }
+
+    /// The mean bytes of the light levels of a region.
+    pub fn mean_levels(&self) -> u64 {
+        let known = self.known.values().map(|k| k.levels).filter(|&l| l > 0);
+        let (sum, n) = known.fold((0, 0), |s, l| (s.0 + l, s.1 + 1));
+        sum.checked_div(n).unwrap_or(LEVELS_GUESS)
     }
 
     /// Adds the models of `prepared`, and the region if it can be given room: regions less urgent
@@ -154,6 +182,9 @@ impl IsoScene {
         if !prepared.images.is_empty() || !prepared.models.models.is_empty() {
             self.scene.add_models(&prepared.models, &prepared.images)?;
         }
+        if !prepared.flags.is_empty() {
+            self.scene.add_model_flags(&prepared.flags)?;
+        }
         let region = &prepared.region;
         let [x, z] = region.pos();
         let pos = RegionPos { x, z };
@@ -161,7 +192,10 @@ impl IsoScene {
             bricks: region.brick_bytes(),
             words: region.word_bytes(),
             top: region.top(),
+            levels: self.known.get(&pos).map_or(0, |k| k.levels),
         };
+        // The levels of a region that is replaced stay on the card.
+        let mut levels = 0;
         if let Some(&old) = self.held.get(&pos) {
             // A region with more sides takes the place of one with fewer; what was drawn
             // stays right. It does not push out a region that serves the view as it is.
@@ -171,10 +205,11 @@ impl IsoScene {
             let words = self.words - old.size.words + new.words;
             let fits = bricks <= self.limits.bricks
                 && words <= self.limits.words
-                && bricks + words <= total;
+                && bricks + words + self.levels <= total;
             if !more || (self.holds(pos) && !fits) {
                 return Ok(true);
             }
+            levels = old.levels;
             self.held.remove(&pos);
             self.scene.remove([pos.x, pos.z]);
             self.bricks -= old.size.bricks;
@@ -188,14 +223,19 @@ impl IsoScene {
             let (bricks, words) = (self.bricks + new.bricks, self.words + new.words);
             let fits = bricks <= self.limits.bricks
                 && words <= self.limits.words
-                && bricks + words <= total;
+                && bricks + words + self.levels <= total;
             // The scene may still refuse: its buffers can be cut up.
             if fits && self.scene.add(region).is_ok() {
                 // Now, so that the next picture does not pay for the upload.
                 self.scene.wait()?;
                 (self.bricks, self.words) = (bricks, words);
                 let sides = prepared.sides;
-                self.held.insert(pos, Held { size: new, sides });
+                let held = Held {
+                    size: new,
+                    sides,
+                    levels,
+                };
+                self.held.insert(pos, held);
                 return Ok(true);
             }
             let held = self.held.keys().map(|&p| (rank(p), p.x, p.z));
@@ -204,8 +244,52 @@ impl IsoScene {
                 _ => {
                     // It did not get onto the card after all.
                     self.added -= 1;
+                    if levels > 0 {
+                        self.scene.remove_levels([x, z]);
+                        self.levels -= levels;
+                    }
                     return Ok(false);
                 }
+            }
+        }
+    }
+
+    /// Adds the light levels of a region that is held, making room as [`IsoScene::add`] does;
+    /// false when they cannot be given room. Those of a region that is gone are dropped.
+    pub fn add_levels(
+        &mut self,
+        prepared: &gpu::PreparedLevels,
+        total: u64,
+        rank: &dyn Fn(RegionPos) -> Rank,
+    ) -> Result<bool, String> {
+        let [x, z] = prepared.pos();
+        let pos = RegionPos { x, z };
+        if !self.held.get(&pos).is_some_and(|h| h.levels == 0) {
+            return Ok(true);
+        }
+        let size = prepared.bytes();
+        if let Some(known) = self.known.get_mut(&pos) {
+            known.levels = size;
+        }
+        let own = rank(pos);
+        loop {
+            let levels = self.levels + size;
+            // The buffer may still refuse: it can be cut up.
+            if levels <= self.limits.levels
+                && self.bricks + self.words + levels <= total
+                && self.scene.add_levels(prepared).is_ok()
+            {
+                self.scene.wait()?;
+                self.levels = levels;
+                if let Some(held) = self.held.get_mut(&pos) {
+                    held.levels = size;
+                }
+                return Ok(true);
+            }
+            let held = self.held.keys().map(|&p| (rank(p), p.x, p.z));
+            match held.max() {
+                Some((victim, x, z)) if victim > own => self.remove(RegionPos { x, z }),
+                _ => return Ok(false),
             }
         }
     }
@@ -213,8 +297,10 @@ impl IsoScene {
     pub fn remove(&mut self, pos: RegionPos) {
         if let Some(held) = self.held.remove(&pos) {
             self.scene.remove([pos.x, pos.z]);
+            self.scene.remove_levels([pos.x, pos.z]);
             self.bricks -= held.size.bricks;
             self.words -= held.size.words;
+            self.levels -= held.levels;
             self.removed += 1;
         }
     }

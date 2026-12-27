@@ -23,6 +23,7 @@ mod fancy;
 mod find;
 mod game_folder;
 mod iso_far;
+mod iso_levels;
 mod iso_loader;
 mod iso_pick;
 mod iso_plane;

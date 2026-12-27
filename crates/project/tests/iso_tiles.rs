@@ -71,6 +71,7 @@ fn settings(samples: u32) -> IsoSettings {
         cache_dir: None,
         sun_turn: 0,
         flat: false,
+        fancy: false,
         budget: ISO_BUDGET,
         threads: None,
     }
@@ -282,4 +283,36 @@ fn a_town_tile_does_not_depend_on_what_was_loaded_before() {
     let took = started.elapsed();
     eprintln!("ending in the middle of the scans took {took:?}");
     assert!(took < Duration::from_secs(1), "ending took {took:?}");
+}
+
+#[test]
+fn the_games_own_light_is_the_same_when_its_levels_are_made_anew() {
+    let _guard = gpu::test_lock();
+    let (Some(setup), Some(gpu)) = (Setup::new(None), device()) else {
+        return;
+    };
+    let wanted = four(1, 4);
+    let fancy = IsoSettings {
+        fancy: true,
+        ..settings(0)
+    };
+    let drawn = |settings: &IsoSettings| {
+        setup.with(&gpu, settings, |tiles| {
+            finish(tiles, &wanted);
+            bytes(tiles, &wanted)
+        })
+    };
+    let first = drawn(&fancy);
+    let quick = drawn(&settings(0));
+    assert!(differing(&first, &quick) > 0);
+    // After a change from quick light and back in one view.
+    let again = setup.with(&gpu, &fancy, |tiles| {
+        tiles.set_fancy(false);
+        finish(tiles, &wanted);
+        tiles.set_fancy(true);
+        finish(tiles, &wanted);
+        bytes(tiles, &wanted)
+    });
+    let off = differing(&first, &again);
+    assert!(off < 50, "{off} pixels differ");
 }

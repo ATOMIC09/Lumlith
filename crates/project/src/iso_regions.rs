@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use blocks::atlas::{Atlas, models_image_keys};
+use blocks::light::{SOLID, light_of};
 use blocks::surface::TintColours;
 use blocks::{ModelId, Registry};
 use iso::{Region, RegionBrick};
@@ -15,6 +16,8 @@ use crate::{Packs, Tints};
 pub struct IsoPrepared {
     /// The models no region before this one had, as [`gpu::RegionScene::add_models`] takes them.
     pub models: trace::ModelWords,
+    /// What each of those models does to light, as [`gpu::RegionScene::add_model_flags`] takes it.
+    pub flags: Vec<u32>,
     /// The images no region before this one had.
     pub images: Vec<gpu::Image>,
     /// The directions the region holds, as [`iso::Region::sides`].
@@ -72,6 +75,7 @@ impl<'a> IsoLibrary<'a> {
     pub fn prepare(&mut self, region: &Region) -> Result<IsoPrepared, String> {
         let mut missing = Vec::new();
         let lut = self.ids_of(region, &mut missing)?;
+        let flags = self.new_flags();
         let (models, images) = self.new_models()?;
 
         let bbox = region.bbox();
@@ -98,6 +102,7 @@ impl<'a> IsoLibrary<'a> {
         prepared.find_lamps(|id| emits[usize::from(id) - 1]);
         Ok(IsoPrepared {
             models,
+            flags,
             images,
             sides: region.sides(),
             tops: crate::iso_pick::column_tops(region),
@@ -133,6 +138,18 @@ impl<'a> IsoLibrary<'a> {
             lut.push(id);
         }
         Ok(lut)
+    }
+
+    /// The light flags of the models not handed out yet.
+    fn new_flags(&self) -> Vec<u32> {
+        self.models[self.sent..]
+            .iter()
+            .map(|&id| {
+                let kind = light_of(self.registry.get(id), self.registry.states(id));
+                let solid = u32::from(kind.loss >= SOLID) * trace::SOLID_CELL;
+                solid | (u32::from(kind.darkens) * trace::DARK_CELL)
+            })
+            .collect()
     }
 
     /// The words of the models not handed out yet, with face places turned into image numbers,

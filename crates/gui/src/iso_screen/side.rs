@@ -10,7 +10,7 @@ use crate::focus::{self, Region};
 use crate::fonts::regular;
 use crate::iso_worker::scene_at;
 use crate::light;
-use crate::look_row;
+use crate::look_row::{self, Look};
 use crate::look_sample::{self, View};
 use crate::status::stroke;
 use crate::switch::{self, dimmed};
@@ -32,7 +32,8 @@ fn looking(yaw: u16) -> &'static str {
 impl IsoScreen {
     /// The picture of the look where `room` has a place for it, the row of looks, the time of day strip, the turn row and the sun dial with the switches
     /// for shading and places at the top of `region`, as close as `room` says; returns the room
-    /// below. Without shading the look, the time and the sun change nothing, so they are dimmed.
+    /// below. Without shading the look, the time and the sun change nothing, so they are dimmed;
+    /// Fancy has no shadows, so the sun dial is dimmed with it too.
     /// In a dimension `dim` without a time of day the strip and the dial are left out.
     pub fn controls(
         &mut self,
@@ -128,7 +129,8 @@ impl IsoScreen {
         if timed {
             let square = Rect::from_min_size(block.min, vec2(light::HEIGHT, light::HEIGHT));
             let day = !dial::night(self.ticks);
-            let mut part = dimmed(ui, block, shaded && day);
+            let shadows = look_row::iso_look(ui.ctx()) != Look::Fancy;
+            let mut part = dimmed(ui, block, shaded && day && shadows);
             let held = dial::ui(&mut part, square, self.yaw, self.ticks, &mut self.sun_turn);
             self.strip_held |= held;
         }

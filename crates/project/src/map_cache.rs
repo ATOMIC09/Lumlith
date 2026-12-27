@@ -69,10 +69,10 @@ fn is_cut_folder(name: &str) -> bool {
 }
 
 /// True for the name of a region's cache file or its unfinished copy:
-/// `r.<x>.<z>.map` or `.iso`, then nothing, `.tmp` or `.<process>.<write>.tmp`.
+/// `r.<x>.<z>.map`, `.iso` or `.lit`, then nothing, `.tmp` or `.<process>.<write>.tmp`.
 fn is_region_file(name: &str) -> bool {
     let parts: Vec<&str> = name.split('.').collect();
-    let ["r", x, z, "map" | "iso", ref unfinished @ ..] = parts[..] else {
+    let ["r", x, z, "map" | "iso" | "lit", ref unfinished @ ..] = parts[..] else {
         return false;
     };
     is_number(x)
@@ -351,6 +351,7 @@ mod tests {
         let own = [
             "r.0.0.map",
             "r.-1.2.iso",
+            "r.-1.2.lit",
             "r.0.0.map.tmp",
             "r.0.0.iso.tmp",
             "r.0.0.map.4711.0.tmp",

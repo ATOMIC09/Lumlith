@@ -29,9 +29,12 @@ fn draw_quick(
     camera: &gpu::CameraParams,
     light: &trace::PathSettings,
     flat: bool,
+    painter: Option<&gpu::FancyPainter>,
 ) -> Result<(), String> {
     if flat {
         image.draw_flat(scene, camera)?;
+    } else if let Some(painter) = painter {
+        image.draw_fancy(scene, painter, camera, light, &IsoTiles::look())?;
     } else {
         image.draw_quick(scene, camera, light)?;
     }
@@ -63,9 +66,20 @@ impl IsoTiles {
                     .is_some_and(|e| e.session.is_some());
                 waiting || started || room || self.samples() == 0
             })
+            // A picture with all its rays waits for the levels that are still to come.
+            .filter(|(_, n)| {
+                let entry = self.entries.get(&n.key);
+                entry.is_none_or(|e| !e.waits || e.lit != self.lit_of(n))
+            })
             .filter(|(_, n)| n.all.iter().all(|&r| self.scene.holds(r)))
             .min_by_key(|(i, n)| (phase_now(n), *i))
             .map(|(i, _)| i)
+    }
+
+    /// The regions of the tile whose light levels are on the card; 0 in other light.
+    fn lit_of(&self, need: &Need) -> usize {
+        let lit = need.all.iter().filter(|&&r| self.scene.lit(r));
+        if self.fancy() { lit.count() } else { 0 }
     }
 
     /// True when the sums of one more tile may be started: within the tiles' share of the
@@ -150,6 +164,7 @@ impl IsoTiles {
                 .collect();
             let camera = self.aim(need, &held, Some(&missing), 0)?;
             let (light, flat) = (self.light(), self.flat);
+            let painter = self.painter()?;
             let scene = &self.scene.scene;
             let Some(e) = self.entries.get_mut(&need.key) else {
                 continue;
@@ -161,7 +176,8 @@ impl IsoTiles {
                     none.insert(gpu::ViewImage::new(scene, [side; 2]).map_err(Error::Other)?)
                 }
             };
-            draw_quick(image, scene, &camera, &light, flat).map_err(Error::Other)?;
+            draw_quick(image, scene, &camera, &light, flat, painter.as_ref())
+                .map_err(Error::Other)?;
             e.drafts += 1;
             e.drafted = showing;
             e.drafted_at = Some(Instant::now());
@@ -193,9 +209,15 @@ impl IsoTiles {
             camera = camera.placed_at([at(key.x), at(key.z)]);
             seed = iso_tile_seed(TileKey { x: 0, z: 0, ..key });
         }
-        // Under a ceiling and with samples the last picture does not stay as it is.
+        let lit = self.lit_of(need);
+        let whole = !self.fancy() || lit == need.all.len();
+        let painter = self.painter()?;
+        let painter = painter.as_ref();
+        // Under a ceiling and with samples the last picture does not stay as it is, and the
+        // game's own light has no shadows.
         let rough = samples == 0
             && !flat
+            && painter.is_none()
             && self.ceiling.is_none()
             && need.all.iter().any(|&r| !self.scene.complete_at(r));
         let scene = &self.scene.scene;
@@ -212,9 +234,10 @@ impl IsoTiles {
                     gpu::ViewImage::new(scene, [side; 2]).map_err(Error::Other)?
                 }
             };
-            draw_quick(&mut image, scene, &camera, &light, flat).map_err(Error::Other)?;
+            draw_quick(&mut image, scene, &camera, &light, flat, painter).map_err(Error::Other)?;
             e.image = Some(image);
-            e.state = if samples == 0 && rays <= 1 {
+            (e.lit, e.waits) = (lit, false);
+            e.state = if samples == 0 && rays <= 1 && whole {
                 State::Finished
             } else {
                 State::Shown
@@ -223,22 +246,34 @@ impl IsoTiles {
             self.stats.quick += 1;
         } else if samples == 0 {
             let image = match &mut e.image {
-                Some(image) => image,
+                Some(image) => {
+                    // Levels came since: the sum starts anew, the picture stays meanwhile.
+                    if e.lit != lit {
+                        image.restart_refine();
+                    }
+                    image
+                }
                 // A part of a far tile gave its image up: it needs a picture again at once.
                 none => {
                     let side = TILE_PIXELS as u32;
                     let mut image = gpu::ViewImage::new(scene, [side; 2]).map_err(Error::Other)?;
-                    draw_quick(&mut image, scene, &camera, &light, flat).map_err(Error::Other)?;
+                    draw_quick(&mut image, scene, &camera, &light, flat, painter)
+                        .map_err(Error::Other)?;
                     none.insert(image)
                 }
             };
+            e.lit = lit;
             let step = if flat {
                 image.refine_flat(scene, &camera, rays)
+            } else if let Some(painter) = painter {
+                let look = IsoTiles::look();
+                image.refine_fancy(scene, painter, &camera, &light, &look, rays)
             } else {
                 image.refine_quick(scene, &camera, &light, rays)
             };
             let step = step.map_err(Error::Other)?;
-            if step.rays >= rays {
+            e.waits = step.rays >= rays && !whole;
+            if step.rays >= rays && whole {
                 image.release_quick();
                 e.state = State::Finished;
             }

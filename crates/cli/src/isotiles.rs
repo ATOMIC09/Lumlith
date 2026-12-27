@@ -36,6 +36,8 @@ pub struct Tiled {
     pub ceiling: Option<i32>,
     /// Leave the noise in the tiles of path samples.
     pub no_clean: bool,
+    /// Draw in the game's own light.
+    pub fancy: bool,
 }
 
 /// The image on the plane: its left and top edge in pixels, and its size.
@@ -260,6 +262,7 @@ pub fn run(
         },
         sun_turn: request.sun_turn,
         flat: request.flat,
+        fancy: tiled.fancy,
         samples: request.samples,
         // The check compares with unfiltered pictures.
         clean: !(tiled.no_clean || tiled.compare),

@@ -372,6 +372,7 @@ fn isometric_tiles_are_only_taken_from_the_game_they_were_made_with() {
             cache_dir: Some(cache.to_path_buf()),
             sun_turn: 0,
             flat: false,
+            fancy: false,
             budget: ISO_BUDGET,
             threads: None,
         };

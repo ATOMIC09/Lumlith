@@ -16,6 +16,7 @@ mod swing;
 
 pub use swing::IsoView;
 
+use crate::iso_levels::LevelCache;
 use crate::iso_loader::{LoadJob, Loader};
 use crate::iso_pick::IsoTops;
 use crate::iso_plane::{ISO_PITCH, IsoPlane};
@@ -30,6 +31,8 @@ pub const ISO_SAMPLES: u32 = 64;
 const LONGEST_WAIT: Duration = Duration::from_millis(10);
 /// About what it takes to draw the sums of one tile into its image.
 const SHOWING: Duration = Duration::from_millis(5);
+/// The game's brightness setting of the game's own light, which this view has no slider for.
+const BRIGHTNESS: f32 = 0.5;
 /// The samples all wanted tiles get before any gets more.
 const FIRST_SAMPLES: u32 = 4;
 /// The pixels around a tile that are traced with it for the noise filter and then left out, and
@@ -63,6 +66,9 @@ pub struct IsoSettings {
     /// Flat light ([`gpu::flat_light`]) in place of `light`: the plain colours of the blocks. No
     /// samples are taken then.
     pub flat: bool,
+    /// The game's own light in place of quick light, at the brightness of the middle. No samples
+    /// are taken then; flat light goes before it.
+    pub fancy: bool,
     /// The samples of a finished tile; 0 draws quick pictures only.
     pub samples: u32,
     /// Takes the noise out of the pictures of path samples.
@@ -179,6 +185,10 @@ struct Entry {
     rough: bool,
     /// Being drawn once more: nothing of it is shown until it is finished.
     quiet: bool,
+    /// In the game's own light: the regions of the tile whose levels the picture was drawn with,
+    /// and whether it has all rays and waits for the others.
+    lit: usize,
+    waits: bool,
 }
 
 /// The regions of one tile.
@@ -200,6 +210,7 @@ pub struct IsoTiles {
     given: trace::PathSettings,
     sun_turn: u16,
     flat: bool,
+    fancy: bool,
     samples: u32,
     clean: bool,
     /// The noise filter, made at its first use; all tiles share it.
@@ -253,9 +264,13 @@ pub fn with_iso_tiles_unless<R>(
     let heights = iso::heights(settings.dim, settings.cut).map_err(Error::Other)?;
     let view = opened.view_source(packs);
     let source: &dyn WorldSource = &*view;
-    let cache = match (&settings.cache_dir, packs.cache_stamp(source)) {
-        (Some(dir), Some(stamp)) => Some(iso::IsoCache::new(dir, stamp, settings.cut, iso::MARGIN)),
-        _ => None,
+    let (cache, levels) = match (&settings.cache_dir, packs.cache_stamp(source)) {
+        (Some(dir), Some(stamp)) => {
+            let cache = iso::IsoCache::new(dir, stamp.clone(), settings.cut, iso::MARGIN);
+            let levels = LevelCache::new(cache.clone(), stamp, settings.cut);
+            (Some(cache), Some(levels))
+        }
+        _ => (None, None),
     };
     let chunks = source.chunks(settings.dim).map_err(other)?;
     let mut existing: Vec<RegionPos> = chunks.iter().map(|c| c.region()).collect();
@@ -264,7 +279,7 @@ pub fn with_iso_tiles_unless<R>(
 
     let plane = IsoPlane::new(settings.yaw);
     let side = side_of(settings.yaw)?;
-    let scene = IsoScene::new(gpu, heights, settings.budget, side).map_err(Error::Other)?;
+    let mut scene = IsoScene::new(gpu, heights, settings.budget, side).map_err(Error::Other)?;
     // The pipelines take a moment to build; no step should wait for that.
     if stop() {
         return Ok(None);
@@ -274,6 +289,10 @@ pub fn with_iso_tiles_unless<R>(
         return Ok(None);
     }
     scene.scene.prepare_path().map_err(Error::Other)?;
+    // That of the game's own light too, when it is the look from the start.
+    if settings.fancy {
+        scene.scene.fancy_painter().map_err(Error::Other)?;
+    }
     if stop() {
         return Ok(None);
     }
@@ -288,6 +307,7 @@ pub fn with_iso_tiles_unless<R>(
         dim: settings.dim,
         cut: settings.cut,
         cache: cache.as_ref(),
+        levels: levels.as_ref(),
         threads: settings.threads,
     };
     Ok(Some(std::thread::scope(|scope| {
@@ -298,6 +318,7 @@ pub fn with_iso_tiles_unless<R>(
             given: settings.light,
             sun_turn: settings.sun_turn,
             flat: settings.flat,
+            fancy: settings.fancy,
             samples: settings.samples,
             clean: settings.clean,
             cleaner: None,
@@ -404,20 +425,53 @@ impl IsoTiles {
         self.drop_tiles();
     }
 
+    /// Changes between quick light and the game's own; the tiles are dropped, the regions stay.
+    pub fn set_fancy(&mut self, fancy: bool) {
+        self.fancy = fancy;
+        self.drop_tiles();
+    }
+
+    /// Whether the tiles are drawn in the game's own light.
+    fn fancy(&self) -> bool {
+        self.fancy && !self.flat
+    }
+
+    /// How the game's own light is drawn.
+    fn look() -> gpu::FancyLook {
+        gpu::FancyLook {
+            brightness: BRIGHTNESS,
+            numbers: gpu::FancyNumbers::default(),
+        }
+    }
+
+    /// The painter of the game's own light for what the card holds now; `None` in other light.
+    fn painter(&mut self) -> Result<Option<gpu::FancyPainter>, Error> {
+        let painter = self.fancy().then(|| self.scene.scene.fancy_painter());
+        painter.transpose().map_err(Error::Other)
+    }
+
     /// The light the tiles are drawn in.
     fn light(&self) -> trace::PathSettings {
         if self.flat {
             return gpu::flat_light();
         }
-        trace::PathSettings {
+        let light = trace::PathSettings {
             sun: turn_sun(self.given.sun, self.sun_turn),
             ..self.given
+        };
+        if self.fancy() {
+            // The game's own light has no exposure.
+            return trace::PathSettings {
+                exposure: 0.0,
+                ..light
+            };
         }
+        light
     }
 
-    /// The samples of a finished tile: none in flat light or under a ceiling.
+    /// The samples of a finished tile: none in flat light, in the game's own or under a ceiling.
     fn samples(&self) -> u32 {
-        if self.flat || self.ceiling.is_some() {
+        if self.flat || self.fancy || self.ceiling.is_some() {
             0
         } else {
             self.samples
@@ -679,8 +733,9 @@ impl IsoTiles {
         self.account();
 
         let hurried = self.ceiling.is_some();
+        let (wanted_regions, lit) = self.requests(&needs);
         self.loader
-            .want(self.requests(&needs), self.scene.complete, hurried);
+            .want(wanted_regions, self.scene.complete, hurried, lit);
         let lacking = |quiet: bool| -> HashSet<RegionPos> {
             needs
                 .iter()
@@ -689,7 +744,7 @@ impl IsoTiles {
                     entry.is_some_and(|e| e.state.is_open() && (quiet || !e.quiet))
                 })
                 .flat_map(|n| n.all.iter().copied())
-                .filter(|&r| !self.scene.holds(r))
+                .filter(|&r| !self.scene.holds(r) || self.fancy() && !self.scene.lit(r))
                 .collect()
         };
         // What is drawn once more is waited for, but not told of.

@@ -11,6 +11,9 @@ use crate::Error;
 use crate::iso_plane::{IsoPlane, shadow_reach};
 use crate::iso_scene::{NOT_NEEDED, Rank};
 
+/// The blocks beyond a tile whose light a surface in it can take.
+const TOUCH: f64 = 2.0;
+
 /// Puts the regions that show first, the nearest first: `shows` gives how far one is, or `None`
 /// for a region that does not show. Those keep their order.
 pub(super) fn view_first(wanted: &mut [RegionPos], shows: impl Fn(RegionPos) -> Option<u64>) {
@@ -22,6 +25,18 @@ fn distance(plane: IsoPlane, region: RegionPos, key: TileKey) -> u64 {
     let side = f64::from(key.level.tile_blocks());
     let [u, v] = plane.region_centre(region);
     (u - (f64::from(key.x) + 0.5) * side).hypot(v - (f64::from(key.z) + 0.5) * side) as u64
+}
+
+/// How urgent the region `r` is.
+fn rank(
+    plane: IsoPlane,
+    needs: &[Need],
+    ranks: &HashMap<RegionPos, (u8, usize)>,
+    r: RegionPos,
+) -> Rank {
+    let (phase, index) = ranks.get(&r).copied().unwrap_or((NOT_NEEDED, 0));
+    let distance = needs.iter().map(|n| distance(plane, r, n.key)).min();
+    (phase, index, distance.unwrap_or(0))
 }
 
 impl IsoTiles {
@@ -150,9 +165,14 @@ impl IsoTiles {
                 .iter()
                 .filter(|&&r| {
                     !view.is_empty()
-                        // Flat light has no shadows, lamps or bounced light.
                         && (view.contains(&r)
-                            || !self.flat && self.plane.lights(key, pad, r, (min_y, high), shadow))
+                            || if self.fancy() {
+                                // The light of a surface at a border is partly the neighbour's.
+                                self.plane.shows(key, pad + TOUCH, r, min_y, high)
+                            } else {
+                                // Flat light has no shadows, lamps or bounced light.
+                                !self.flat && self.plane.lights(key, pad, r, (min_y, high), shadow)
+                            })
                 })
                 .copied()
                 .collect();
@@ -162,9 +182,15 @@ impl IsoTiles {
                 .iter()
                 .filter_map(|r| self.scene.known.get(r))
                 .fold((0, 0), |s, k| (s.0 + k.bricks, s.1 + k.words));
+            let levels: u64 = all
+                .iter()
+                .filter(|_| self.fancy())
+                .filter_map(|r| self.scene.known.get(r))
+                .map(|k| k.levels)
+                .sum();
             let state = if view.is_empty() {
                 Some(State::Empty)
-            } else if bricks > limits.bricks || words > limits.words {
+            } else if bricks > limits.bricks || words > limits.words || levels > limits.levels {
                 Some(State::TooLarge)
             } else {
                 None
@@ -214,7 +240,7 @@ impl IsoTiles {
         ranks: &HashMap<RegionPos, (u8, usize)>,
     ) -> Result<bool, Error> {
         let Some(prepared) = self.loader.receive(wait).map_err(Error::Other)? else {
-            return Ok(false);
+            return self.receive_levels(needs, ranks);
         };
         let total = self.budget.saturating_sub(self.tile_bytes());
         let [x, z] = prepared.region.pos();
@@ -223,17 +249,41 @@ impl IsoTiles {
             tops.put((self.dim, self.cut), pos, &prepared.tops);
         }
         let plane = self.plane;
-        let rank = |r: RegionPos| -> Rank {
-            let (phase, index) = ranks.get(&r).copied().unwrap_or((NOT_NEEDED, 0));
-            let distance = needs.iter().map(|n| distance(plane, r, n.key)).min();
-            (phase, index, distance.unwrap_or(0))
-        };
+        let rank = |r: RegionPos| rank(plane, needs, ranks, r);
         self.missing.extend(prepared.missing.iter().cloned());
         let added = self
             .scene
             .add(&prepared, total, &rank)
             .map_err(Error::Other)?;
-        // When the most urgent tile cannot be given its region, it never can.
+        self.too_large_unless(added, pos, needs);
+        self.account();
+        Ok(true)
+    }
+
+    /// Takes the light levels of one region onto the card; false when none came.
+    fn receive_levels(
+        &mut self,
+        needs: &[Need],
+        ranks: &HashMap<RegionPos, (u8, usize)>,
+    ) -> Result<bool, Error> {
+        let Some(prepared) = self.loader.receive_levels().map_err(Error::Other)? else {
+            return Ok(false);
+        };
+        let total = self.budget.saturating_sub(self.tile_bytes());
+        let plane = self.plane;
+        let rank = |r: RegionPos| rank(plane, needs, ranks, r);
+        let added = self
+            .scene
+            .add_levels(&prepared, total, &rank)
+            .map_err(Error::Other)?;
+        let [x, z] = prepared.pos();
+        self.too_large_unless(added, RegionPos { x, z }, needs);
+        self.account();
+        Ok(true)
+    }
+
+    /// When the most urgent tile cannot be given its region, it never can.
+    fn too_large_unless(&mut self, added: bool, pos: RegionPos, needs: &[Need]) {
         let first = needs.iter().enumerate().min_by_key(|(i, n)| (n.phase, *i));
         if let Some((_, need)) = first
             && !added
@@ -241,14 +291,13 @@ impl IsoTiles {
         {
             self.mark(need.key, State::TooLarge);
         }
-        self.account();
-        Ok(true)
     }
 
     /// The regions to load: those the tiles lack, as long as the tiles' regions fit together.
     /// First those that show in a tile, the nearest to the middle of the view first, then those
     /// that only shade or light one.
-    pub(super) fn requests(&self, needs: &[Need]) -> Vec<RegionPos> {
+    /// The second list has those whose light levels are lacking, in the same order.
+    pub(super) fn requests(&self, needs: &[Need]) -> (Vec<RegionPos>, Vec<RegionPos>) {
         let mut order: Vec<(u8, usize)> = needs
             .iter()
             .enumerate()
@@ -258,9 +307,12 @@ impl IsoTiles {
         order.sort_unstable();
         let mean = self.scene.mean_size();
         let limits = self.scene.limits;
-        let (mut bricks, mut words) = (0, 0);
+        let (mut bricks, mut words, mut levels) = (0, 0, 0);
+        let mean_levels = self.scene.mean_levels();
+        let fancy = self.fancy();
         let mut counted = HashSet::new();
         let mut wanted = Vec::new();
+        let mut lit = Vec::new();
         'tiles: for (n, &(_, i)) in order.iter().enumerate() {
             for &r in &needs[i].all {
                 if !counted.insert(r) {
@@ -270,12 +322,23 @@ impl IsoTiles {
                 let size = size.map_or(mean, |k| (k.bricks, k.words));
                 bricks += size.0;
                 words += size.1;
+                if fancy {
+                    let known = self.scene.known.get(&r).map_or(0, |k| k.levels);
+                    levels += if known > 0 { known } else { mean_levels };
+                }
                 // The first tile is asked for as a whole, whatever the estimate says.
-                if n > 0 && (bricks > limits.bricks || words > limits.words) {
+                let full = bricks > limits.bricks
+                    || words > limits.words
+                    || levels > limits.levels
+                    || fancy && bricks + words + levels > self.budget;
+                if n > 0 && full {
                     break 'tiles;
                 }
                 if !self.scene.holds(r) {
                     wanted.push(r);
+                }
+                if fancy && !self.scene.lit(r) {
+                    lit.push(r);
                 }
             }
         }
@@ -290,11 +353,13 @@ impl IsoTiles {
             middle[0] += (f64::from(needs[i].key.x) + 0.5) * side;
             middle[1] += (f64::from(needs[i].key.z) + 0.5) * side;
         }
-        view_first(&mut wanted, |r| {
+        let shows = |r| {
             let [u, v] = self.plane.region_centre(r);
             let away = (u - middle[0]).hypot(v - middle[1]) as u64;
             views.contains(&r).then_some(away)
-        });
-        wanted
+        };
+        view_first(&mut wanted, shows);
+        view_first(&mut lit, shows);
+        (wanted, lit)
     }
 }

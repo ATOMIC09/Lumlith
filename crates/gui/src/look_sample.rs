@@ -39,10 +39,8 @@ fn file(view: View, look: Look) -> &'static [u8] {
         (View::Box, Look::Preview) => include_bytes!("../assets/looks/3d-preview.jpg"),
         (View::Box, Look::Fancy) => include_bytes!("../assets/looks/3d-fancy.jpg"),
         (View::Box, Look::PathTracing) => include_bytes!("../assets/looks/3d-path.jpg"),
-        // The isometric view has no Fancy.
-        (View::Isometric, Look::Preview | Look::Fancy) => {
-            include_bytes!("../assets/looks/iso-preview.jpg")
-        }
+        (View::Isometric, Look::Preview) => include_bytes!("../assets/looks/iso-preview.jpg"),
+        (View::Isometric, Look::Fancy) => include_bytes!("../assets/looks/iso-fancy.jpg"),
         (View::Isometric, Look::PathTracing) => include_bytes!("../assets/looks/iso-path.jpg"),
     }
 }

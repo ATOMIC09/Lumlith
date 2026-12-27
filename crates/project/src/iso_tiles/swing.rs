@@ -109,9 +109,12 @@ impl IsoTiles {
         let camera = gpu::CameraParams::on_plane(&camera, self.scene.scene.corner(), top)
             .map_err(Error::Other)?;
         let light = self.light();
+        let painter = self.painter()?;
         let scene = &self.scene.scene;
         let taken = if self.flat {
             image.draw_flat(scene, &camera)
+        } else if let Some(painter) = &painter {
+            image.draw_fancy(scene, painter, &camera, &light, &Self::look())
         } else {
             image.draw_quick(scene, &camera, &light)
         };
@@ -124,7 +127,8 @@ impl IsoTiles {
         let (leaves, _) = self.want(wanted);
         let needs = self.plan(&leaves);
         self.scene.complete = false;
-        self.loader.want(self.requests(&needs), false, true);
+        let (wanted, lit) = self.requests(&needs);
+        self.loader.want(wanted, false, true, lit);
     }
 
     /// Takes onto the card what has been loaded for the tiles `wanted`, for about `for_how_long`
@@ -140,7 +144,8 @@ impl IsoTiles {
         }
         if taken {
             let needs = self.plan(&leaves);
-            self.loader.want(self.requests(&needs), false, true);
+            let (wanted, lit) = self.requests(&needs);
+            self.loader.want(wanted, false, true, lit);
         }
         Ok(())
     }

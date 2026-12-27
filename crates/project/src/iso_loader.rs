@@ -17,9 +17,10 @@ use std::time::Duration;
 use blocks::Registry;
 use iso::{ALL_SIDES, DIRECTIONS, Direction, IsoCache, Region, ScanParams, Seen};
 use map::BiomeSource;
-use scene::CellModels;
+use scene::{CellModels, Watch};
 use world::{Dimension, RegionPos, WorldSource};
 
+use crate::iso_levels::{LevelCache, region_levels};
 use crate::{IsoLibrary, IsoPrepared, Packs, Tints};
 
 /// The most regions read at once.
@@ -37,6 +38,7 @@ pub(crate) struct LoadJob<'a> {
     pub dim: Dimension,
     pub cut: Option<i32>,
     pub cache: Option<&'a IsoCache>,
+    pub levels: Option<&'a LevelCache>,
     pub threads: Option<usize>,
 }
 
@@ -57,6 +59,10 @@ struct Queue {
     paused: bool,
     /// The view follows the pointer: no region is finished for the other sides meanwhile.
     hurried: bool,
+    /// The regions whose light levels are wanted, most urgent first, and those being made or
+    /// waiting to be received.
+    lit: Vec<RegionPos>,
+    lighting: HashSet<RegionPos>,
 }
 
 /// A region for a reader to load.
@@ -76,6 +82,17 @@ impl Queue {
     fn give_up(&mut self, task: Task) {
         self.taken.remove(&task.pos);
         self.completing -= usize::from(task.completion);
+    }
+
+    /// The next region to make the levels of: one that is not still to be loaded itself.
+    fn take_lit(&mut self) -> Option<RegionPos> {
+        if self.paused {
+            return None;
+        }
+        let ready = |p: &&RegionPos| !self.lighting.contains(p) && !self.wanted.contains(p);
+        let pos = *self.lit.iter().find(ready)?;
+        self.lighting.insert(pos);
+        Some(pos)
     }
 
     /// The next thing to do: a wanted region, else, when none is missing, a partial one.
@@ -149,6 +166,101 @@ impl Shared {
                 .unwrap_or_else(PoisonError::into_inner);
         }
     }
+}
+
+/// The `go` of a task that a pause or the end stops, as [`Levels`](trace::Levels) asks it.
+struct Go<'a>(&'a (dyn Fn() -> bool + Sync));
+
+impl Watch for Go<'_> {
+    fn cancelled(&self) -> bool {
+        !(self.0)()
+    }
+
+    fn progress(&self, _done: u64, _total: u64) {}
+}
+
+/// Makes the light levels of the regions asked for, one at a time and with all the cores, until
+/// told to stop.
+fn lighter(
+    job: LoadJob<'_>,
+    threads: usize,
+    shared: &Shared,
+    out: &SyncSender<Result<gpu::PreparedLevels, String>>,
+) {
+    // Made at the first task, as most views never ask for levels.
+    let mut pool = None;
+    loop {
+        let (pos, pauses) = {
+            let mut queue = shared.queue();
+            loop {
+                if shared.stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                if let Some(pos) = queue.take_lit() {
+                    break (pos, shared.pauses.load(Ordering::Relaxed));
+                }
+                queue = shared
+                    .changed
+                    .wait(queue)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+        let go = || {
+            !shared.stop.load(Ordering::Relaxed) && shared.pauses.load(Ordering::Relaxed) == pauses
+        };
+        if pool.is_none() {
+            match rayon::ThreadPoolBuilder::new().num_threads(threads).build() {
+                Ok(made) => pool = Some(made),
+                Err(e) => {
+                    let _ = out.send(Err(e.to_string()));
+                    return;
+                }
+            }
+        }
+        let Some(pool) = &pool else {
+            return;
+        };
+        let made = pool.install(|| light(&job, pos, &go));
+        if shared.stop.load(Ordering::Relaxed) {
+            return;
+        }
+        match made {
+            Ok(Some(levels)) => {
+                if out.send(Ok(levels)).is_err() {
+                    return;
+                }
+            }
+            // A pause: it is taken again when more is wanted.
+            Ok(None) => {
+                shared.queue().lighting.remove(&pos);
+            }
+            Err(e) => {
+                let _ = out.send(Err(e));
+                return;
+            }
+        }
+    }
+}
+
+/// The levels of a region from their file, or computed and stored; `None` when `go` says no.
+fn light(
+    job: &LoadJob<'_>,
+    pos: RegionPos,
+    go: &(dyn Fn() -> bool + Sync),
+) -> Result<Option<gpu::PreparedLevels>, String> {
+    if let Some(levels) = job.levels.and_then(|c| c.load(job.dim, pos)) {
+        return Ok(Some(levels.prepared()));
+    }
+    let watch = Go(go);
+    let Some(levels) = region_levels(job.source, job.packs, job.dim, job.cut, pos, &watch)? else {
+        return Ok(None);
+    };
+    if let Some(cache) = job.levels {
+        cache
+            .store(job.dim, &levels)
+            .map_err(|e| format!("cannot write the cache: {e}"))?;
+    }
+    Ok(Some(levels.prepared()))
 }
 
 /// The region from the cache, or scanned for the task's sides while `go` says yes; a complete one
@@ -289,6 +401,8 @@ pub(crate) struct Loader {
     shared: Arc<Shared>,
     /// `None` once stopped, which frees the threads that wait to send.
     ready: Option<Receiver<Result<IsoPrepared, String>>>,
+    /// The levels made; `None` once stopped, too.
+    lit: Option<Receiver<Result<gpu::PreparedLevels, String>>>,
 }
 
 impl Loader {
@@ -314,9 +428,13 @@ impl Loader {
             scope.spawn(move || reader(job, threads, most, &shared, &out));
         }
         scope.spawn(move || packer(job, &read_in, &out));
+        let (lit_out, lit) = sync_channel(WAITING);
+        let own = shared.clone();
+        scope.spawn(move || lighter(job, cores, &own, &lit_out));
         Loader {
             shared,
             ready: Some(ready),
+            lit: Some(lit),
         }
     }
 
@@ -327,10 +445,11 @@ impl Loader {
 
     /// What to load from now on, most urgent first, with all sides if `whole`. A region being
     /// loaded is finished anyway, unless `hurried` and it is only finished for the other sides:
-    /// none of those is started or gone on with then.
-    pub fn want(&self, wanted: Vec<RegionPos>, whole: bool, hurried: bool) {
+    /// none of those is started or gone on with then. `lit` are the regions whose light levels
+    /// are wanted, most urgent first.
+    pub fn want(&self, wanted: Vec<RegionPos>, whole: bool, hurried: bool, lit: Vec<RegionPos>) {
         let mut queue = self.shared.queue();
-        (queue.wanted, queue.whole) = (wanted, whole);
+        (queue.wanted, queue.whole, queue.lit) = (wanted, whole, lit);
         (queue.paused, queue.hurried) = (false, hurried);
         self.shared.hurried.store(hurried, Ordering::Relaxed);
         drop(queue);
@@ -370,6 +489,24 @@ impl Loader {
         Ok(Some(got))
     }
 
+    /// The next levels made, without waiting.
+    pub fn receive_levels(&self) -> Result<Option<gpu::PreparedLevels>, String> {
+        let Some(lit) = &self.lit else {
+            return Ok(None);
+        };
+        // Its end shows at the regions' channel.
+        let Ok(got) = lit.try_recv() else {
+            return Ok(None);
+        };
+        let got = got?;
+        let [x, z] = got.pos();
+        let pos = RegionPos { x, z };
+        let mut queue = self.shared.queue();
+        queue.lighting.remove(&pos);
+        queue.lit.retain(|&p| p != pos);
+        Ok(Some(got))
+    }
+
     /// The regions read from the cache and scanned so far.
     pub fn counts(&self) -> (u64, u64) {
         (
@@ -383,6 +520,7 @@ impl Drop for Loader {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
         self.ready = None;
+        self.lit = None;
         // The lock makes sure that no reader is between its check and its wait.
         drop(self.shared.queue());
         self.shared.changed.notify_all();
@@ -403,18 +541,19 @@ mod tests {
         let loader = Loader {
             shared: Arc::new(shared),
             ready: None,
+            lit: None,
         };
         loader.pause();
         let shared = &loader.shared;
         assert_ne!(shared.pauses.load(Ordering::Relaxed), pauses);
         assert!(shared.queue().take(1).is_none());
         shared.queue().give_up(task);
-        loader.want(Vec::new(), false, true);
+        loader.want(Vec::new(), false, true, Vec::new());
         assert!(
             shared.queue().take(1).is_none(),
             "nothing is finished in a hurry"
         );
-        loader.want(Vec::new(), false, false);
+        loader.want(Vec::new(), false, false, Vec::new());
         assert_eq!(shared.next(1).map(|(t, _)| t.pos), Some(a));
     }
 

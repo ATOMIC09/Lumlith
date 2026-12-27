@@ -27,8 +27,9 @@ pub const BOX_LOOKS: [(Look, &str); 3] = [
 ];
 
 /// The looks of the isometric view.
-pub const ISO_LOOKS: [(Look, &str); 2] = [
+pub const ISO_LOOKS: [(Look, &str); 3] = [
     (Look::Preview, "Preview"),
+    (Look::Fancy, "Fancy"),
     (Look::PathTracing, "Path tracing"),
 ];
 
@@ -56,14 +57,16 @@ impl Look {
     pub fn of_iso(look: IsoLook) -> Look {
         match look {
             IsoLook::Preview => Look::Preview,
+            IsoLook::Fancy => Look::Fancy,
             IsoLook::Path => Look::PathTracing,
         }
     }
 
-    /// What the settings file says for it in the isometric view, which has no Fancy.
+    /// What the settings file says for it in the isometric view.
     pub fn iso(self) -> IsoLook {
         match self {
-            Look::Preview | Look::Fancy => IsoLook::Preview,
+            Look::Preview => IsoLook::Preview,
+            Look::Fancy => IsoLook::Fancy,
             Look::PathTracing => IsoLook::Path,
         }
     }

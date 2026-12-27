@@ -61,6 +61,9 @@ impl IsoScreen {
         };
         let mut of =
             IsoOf::new(ground.dim, ground.cut, self.yaw, self.ticks, samples).turned(self.sun_turn);
+        if look_row::iso_look(&ctx) == Look::Fancy {
+            of = of.fancy();
+        }
         if !switch::shading(&ctx) {
             of = of.flat();
         }
@@ -86,9 +89,9 @@ impl IsoScreen {
         match self.of {
             // Only the light changed: the old picture stays until the new one is there.
             Some(old) if old != of && old.same_plane(&of) && old.cut == of.cut => {
-                // Tiles of other samples or shading stay: they come back when the switch is
+                // Tiles of another look or shading stay: they come back when the switch is
                 // turned again.
-                if old.samples == of.samples && old.flat == of.flat {
+                if old.samples == of.samples && old.flat == of.flat && old.fancy == of.fancy {
                     self.fresh.clear();
                     self.shelf.rename(old, of);
                     let moved: Vec<_> =

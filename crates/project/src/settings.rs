@@ -98,6 +98,8 @@ pub enum IsoLook {
     /// The quick light.
     #[default]
     Preview,
+    /// The game's own light.
+    Fancy,
     /// Path traced light.
     Path,
 }
@@ -189,6 +191,7 @@ impl Settings {
                 shading: flag("/isometric/shading", usual.isometric.shading),
                 look: match value.pointer("/isometric/look").and_then(Value::as_str) {
                     Some("preview") => IsoLook::Preview,
+                    Some("fancy") => IsoLook::Fancy,
                     Some("path") => IsoLook::Path,
                     // Before 1.3.0 one switch told it for this view and 3D.
                     _ if path_tracing => IsoLook::Path,
@@ -479,6 +482,7 @@ mod tests {
         assert_eq!(look(unknown), IsoLook::Path);
         let said = r#", "path_tracing": true, "isometric": {"look": "preview"}"#;
         assert_eq!(look(said), IsoLook::Preview);
+        assert_eq!(look(r#", "isometric": {"look": "fancy"}"#), IsoLook::Fancy);
         assert_eq!(look(r#", "isometric": {"look": "path"}"#), IsoLook::Path);
     }
 
