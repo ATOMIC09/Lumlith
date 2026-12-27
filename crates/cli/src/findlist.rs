@@ -65,7 +65,7 @@ fn hits(
     Ok(())
 }
 
-/// The number and first positions of a block or biome.
+/// The number, groups and first positions of a block or biome.
 fn spots(
     world: &OpenWorld,
     dim: Dimension,
@@ -83,10 +83,18 @@ fn spots(
     };
     let time = start.elapsed().as_secs_f64();
     out.push_str(&format!(
-        "total  {} in {} chunks\ntime  {time:.2} s\n",
+        "total  {} in {} chunks\n",
         spots.total,
         spots.chunks.len()
     ));
+    if matches!(sought, Sought::Block(_)) {
+        out.push_str(&format!("groups  {}\n", spots.groups.len()));
+        for group in spots.groups.iter().take(limit) {
+            let [x, y, z] = group.nearest;
+            out.push_str(&format!("group  {}  {x},{y},{z}\n", group.number));
+        }
+    }
+    out.push_str(&format!("time  {time:.2} s\n"));
     for [x, y, z] in spots.nearest.iter().take(limit) {
         out.push_str(&format!("{x},{y},{z}\n"));
     }

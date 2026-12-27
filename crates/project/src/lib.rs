@@ -57,8 +57,8 @@ pub use facts::{Facts, Textures};
 pub use facts_count::Counts;
 pub use find::name_rank;
 pub use find::{
-    BiomeHeld, BlockHeld, Group, HIT_LIMIT, Hits, Holdings, MOST_SPOTS, SignHeld, Sought, Spots,
-    TypedPlace, parse_place,
+    BiomeHeld, BlockGroup, BlockHeld, Group, HIT_LIMIT, Hits, Holdings, MOST_SPOTS, SignHeld,
+    Sought, Spots, TypedPlace, parse_place,
 };
 pub use iso_pick::{IsoBlocks, IsoHit, IsoTops};
 pub use iso_plane::{ISO_PITCH, IsoPlane};

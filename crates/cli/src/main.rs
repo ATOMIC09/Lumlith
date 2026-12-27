@@ -83,8 +83,9 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
                         the newest installed release of 1.14 or newer
                         find: prints the biomes, signs and blocks of one dimension (default: overworld) that
                         the text finds, nearest to --near (default: the spawn point); with --block or --biome
-                        (no text needed) the total, the chunks, the time and the first --limit positions
-                        (default: 10)
+                        (no text needed) the total, the chunks, with --block the groups of blocks that stand
+                        close together (number and nearest block), the time and the first --limit
+                        positions; --limit (default: 10) holds for the groups too
                         entities: counts block entities and armor stands by kind; with --box (max exclusive) or
                         --kind it also prints one line per value
   --kind <k>            entities: this kind only, by its stored id (such as Sign or Bed) or ArmorStand

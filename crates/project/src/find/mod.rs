@@ -1,11 +1,13 @@
 //! Finding blocks, biomes and signs in one dimension of a world.
 
+mod groups;
 mod read;
 mod search;
 mod spots;
 #[cfg(test)]
 mod tests;
 
+pub use groups::BlockGroup;
 pub use read::{BiomeHeld, BlockHeld, Holdings, SignHeld};
 pub use search::{Group, HIT_LIMIT, Hits, TypedPlace, name_rank, parse_place};
 pub use spots::{MOST_SPOTS, Sought, Spots};

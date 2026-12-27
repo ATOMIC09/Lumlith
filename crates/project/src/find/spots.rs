@@ -4,11 +4,12 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ::bedrock::biomes::read_chunk_biomes;
-use world::{ChunkPos, Dimension, Section, WorldSource};
+use world::{ChunkPos, Dimension, Section, SectionLayer, WorldSource};
 
+use super::groups::{BlockGroup, Columns, Part, cell_masks, each_block, join, split};
 use super::read::biome_numbers;
 use super::{bedrock_biome, block_name, chunks_of, fold, for_chunks, split_id, words};
-use crate::facts_count::{cells_of, is_block};
+use crate::facts_count::is_block;
 use crate::{Error, JobState, Kind, OpenWorld};
 
 /// The most positions [`OpenWorld::spots`] gives.
@@ -33,10 +34,15 @@ pub struct Spots {
     pub nearest: Vec<[i32; 3]>,
     /// Every chunk that has some, with its number, in order of position.
     pub chunks: Vec<(ChunkPos, u32)>,
+    /// For a block all groups of blocks that stand close together, by their nearest block;
+    /// their numbers add up to `total`. Empty for a biome.
+    pub groups: Vec<BlockGroup>,
+    /// The x and z asked from.
+    pub(super) near: [i32; 2],
 }
 
 /// The square of the distance, then x, z and y, so that equals have one order.
-type Key = (u64, i32, i32, i32);
+pub(super) type Key = (u64, i32, i32, i32);
 
 /// What one thread has found. The nearest are cut back before they are twice too many.
 #[derive(Default)]
@@ -44,6 +50,7 @@ pub(super) struct Found {
     total: u64,
     nearest: Vec<Key>,
     chunks: Vec<(ChunkPos, u32)>,
+    parts: Vec<Part>,
     /// Which ids and biome names are the sought one, so each is worked out once.
     matches: HashMap<String, bool>,
 }
@@ -77,7 +84,26 @@ impl Found {
         }
     }
 
-    fn push(&mut self, [x, y, z]: [i32; 3], near: [i32; 2], bound: &AtomicU64) {
+    /// For each entry of the palette of a layer whether it is a sought block.
+    pub(super) fn wanted(&mut self, layer: &SectionLayer, is: &dyn Fn(&str) -> bool) -> Vec<bool> {
+        layer
+            .palette
+            .iter()
+            .map(|state| {
+                let name = state.name.as_str();
+                match self.matches.get(name) {
+                    Some(&yes) => yes,
+                    None => {
+                        let yes = is_block(name) && is(name);
+                        self.matches.insert(name.to_owned(), yes);
+                        yes
+                    }
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn push(&mut self, [x, y, z]: [i32; 3], near: [i32; 2], bound: &AtomicU64) {
         let axis = |v: i32, at: i32| square(i64::from(v) - i64::from(at));
         let distance = axis(x, near[0]).saturating_add(axis(z, near[1]));
         if distance <= bound.load(Ordering::Relaxed) {
@@ -98,7 +124,7 @@ impl Found {
 }
 
 /// The blocks of layer 0 of a chunk whose ids `is` says yes to.
-fn find_blocks(
+pub(super) fn find_blocks(
     found: &mut Found,
     sections: &[Section],
     pos: ChunkPos,
@@ -107,54 +133,61 @@ fn find_blocks(
     is: &dyn Fn(&str) -> bool,
 ) {
     let mut number = 0;
-    // Positions of a chunk that is too far are not looked at, only counted.
+    // Positions of a chunk that is too far are not listed, only counted and grouped.
     let close = chunk_distance(pos, near) <= bound.load(Ordering::Relaxed);
+    let mut columns = None;
     for section in sections {
         let Some(layer) = section.layers.first() else {
             continue;
         };
-        let wanted: Vec<bool> = layer
-            .palette
-            .iter()
-            .map(|state| {
-                let name = state.name.as_str();
-                match found.matches.get(name) {
-                    Some(&yes) => yes,
-                    None => {
-                        let yes = is_block(name) && is(name);
-                        found.matches.insert(name.to_owned(), yes);
-                        yes
-                    }
-                }
-            })
-            .collect();
+        let wanted = found.wanted(layer, is);
         if !wanted.contains(&true) {
             continue;
         }
-        let cells = cells_of(layer);
-        number += cells
-            .iter()
-            .zip(&wanted)
-            .filter(|(_, yes)| **yes)
-            .map(|(n, _)| n)
-            .sum::<u64>();
-        if !close {
-            continue;
-        }
-        let bottom = i32::from(section.y) * 16;
-        for cell in 0..4096usize {
-            let entry = layer.indices.get(cell).copied().unwrap_or(0);
-            if wanted.get(usize::from(entry)) == Some(&true) {
-                let at = [
-                    pos.x * 16 + (cell & 15) as i32,
-                    bottom + (cell >> 8) as i32,
-                    pos.z * 16 + (cell >> 4 & 15) as i32,
-                ];
-                found.push(at, near, bound);
+        let cells = cell_masks(&layer.indices, &wanted);
+        number += cells.iter().map(|m| u64::from(m.count_ones())).sum::<u64>();
+        let y = i32::from(section.y);
+        let columns = columns.get_or_insert_with(|| Columns::new(pos, near));
+        split(&cells, columns, [pos.x, y, pos.z], &mut found.parts);
+        if close {
+            let base = [pos.x * 16, y * 16, pos.z * 16];
+            for (cell, &mask) in cells.iter().enumerate() {
+                each_block(base, cell, mask, |at| found.push(at, near, bound));
             }
         }
     }
     found.add_chunk(pos, number);
+}
+
+/// Says of a block id whether it is the sought block.
+pub(super) fn is_sought<'a>(
+    world: &'a OpenWorld,
+    what: &'a str,
+) -> impl Fn(&str) -> bool + Send + Sync + 'a {
+    let (space, path) = split_id(what);
+    let name = fold(&block_name(world, what));
+    let typed = fold(path);
+    move |id: &str| {
+        let held = fold(&block_name(world, id));
+        split_id(id).0 == space && (held == name || held == typed)
+    }
+}
+
+/// The sections of a chunk, when it can be read.
+pub(super) fn sections_of(
+    world: &OpenWorld,
+    dim: Dimension,
+    pos: ChunkPos,
+) -> Option<Vec<Section>> {
+    match &world.kind {
+        Kind::Java(w) => w.stored_chunk(dim, pos).ok().flatten().map(|c| c.0),
+        _ => world
+            .source()
+            .read_chunk(dim, pos)
+            .ok()
+            .flatten()
+            .map(|c| c.sections),
+    }
 }
 
 /// The height of the highest block of each column of a chunk, index `(z << 4) | x`.
@@ -237,24 +270,9 @@ impl OpenWorld {
         let bound = AtomicU64::new(u64::MAX);
         let parts = match sought {
             Sought::Block(what) => {
-                let (space, path) = split_id(what);
-                let name = fold(&block_name(self, what));
-                let typed = fold(path);
-                let is = |id: &str| {
-                    let held = fold(&block_name(self, id));
-                    split_id(id).0 == space && (held == name || held == typed)
-                };
+                let is = is_sought(self, what);
                 for_chunks(&chunks, state, |found: &mut Found, pos| {
-                    let sections = match &self.kind {
-                        Kind::Java(w) => w.stored_chunk(dim, pos).ok().flatten().map(|c| c.0),
-                        _ => self
-                            .source()
-                            .read_chunk(dim, pos)
-                            .ok()
-                            .flatten()
-                            .map(|c| c.sections),
-                    };
-                    if let Some(sections) = sections {
+                    if let Some(sections) = sections_of(self, dim, pos) {
                         find_blocks(found, &sections, pos, near, &bound, &is);
                     }
                 })
@@ -313,7 +331,10 @@ impl OpenWorld {
                 })
             }
         };
-        Ok(parts.map(|parts| gather(parts, &bound)))
+        Ok(parts.map(|parts| Spots {
+            near,
+            ..gather(parts, &bound)
+        }))
     }
 }
 
@@ -324,6 +345,7 @@ pub(super) fn gather(parts: Vec<Found>, bound: &AtomicU64) -> Spots {
         all.total += part.total;
         all.nearest.extend(part.nearest);
         all.chunks.extend(part.chunks);
+        all.parts.extend(part.parts);
         all.cut(bound);
     }
     all.nearest.sort_unstable();
@@ -332,5 +354,7 @@ pub(super) fn gather(parts: Vec<Found>, bound: &AtomicU64) -> Spots {
         total: all.total,
         nearest: all.nearest.iter().map(|&(_, x, z, y)| [x, y, z]).collect(),
         chunks: all.chunks,
+        groups: join(all.parts),
+        near: [0; 2],
     }
 }

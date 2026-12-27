@@ -222,3 +222,140 @@ fn cancelling_gives_nothing() {
     let spots = world.spots(dim, Sought::Block("stone"), [0, 0], &state);
     assert_eq!(spots.unwrap(), None);
 }
+
+/// The groups of single blocks of stone, asked from 0 0, as number and nearest block.
+fn groups_of(blocks: &[[i32; 3]]) -> Vec<(u64, [i32; 3])> {
+    let mut chunks: std::collections::BTreeMap<(i32, i32), Vec<Section>> = Default::default();
+    for &[x, y, z] in blocks {
+        let sections = chunks.entry((x >> 4, z >> 4)).or_default();
+        let sy = (y >> 4) as i8;
+        let at = sections.iter().position(|s| s.y == sy).unwrap_or_else(|| {
+            let palette = [AIR, "minecraft:stone"].map(|n| BlockState::new(n, vec![]));
+            sections.push(Section {
+                y: sy,
+                layers: vec![SectionLayer {
+                    palette: palette.to_vec(),
+                    indices: vec![0; 4096],
+                }],
+            });
+            sections.len() - 1
+        });
+        let cell = (y & 15) << 8 | (z & 15) << 4 | (x & 15);
+        sections[at].layers[0].indices[cell as usize] = 1;
+    }
+    let bound = std::sync::atomic::AtomicU64::new(u64::MAX);
+    let mut found = Default::default();
+    for ((x, z), sections) in &chunks {
+        let pos = ChunkPos { x: *x, z: *z };
+        spots::find_blocks(&mut found, sections, pos, [0, 0], &bound, &|id| {
+            id == "minecraft:stone"
+        });
+    }
+    let spots = spots::gather(vec![found], &bound);
+    spots.groups.iter().map(|g| (g.number, g.nearest)).collect()
+}
+
+#[test]
+fn cells_that_touch_by_a_corner_are_one_group() {
+    // In one section, and across a section's and a chunk's border, on both sides of 0.
+    for (a, b) in [
+        ([3, 3, 3], [4, 4, 4]),
+        ([15, 15, 15], [16, 16, 16]),
+        ([0, 0, 0], [-1, -1, -1]),
+        ([-17, -17, -17], [-16, -16, -16]),
+        ([15, 0, 0], [16, -1, -1]),
+        ([0, 0, 15], [-1, 0, 16]),
+    ] {
+        let groups = groups_of(&[a, b]);
+        assert_eq!(groups.len(), 1, "{a:?} {b:?}");
+        assert_eq!(groups[0].0, 2);
+    }
+}
+
+#[test]
+fn a_gap_of_one_empty_cell_parts_groups() {
+    // Two parts of one section, the nearer first.
+    assert_eq!(
+        groups_of(&[[8, 0, 0], [9, 0, 0], [0, 0, 0]]),
+        [(1, [0, 0, 0]), (2, [8, 0, 0])]
+    );
+    for far in [[0, 8, 0], [0, 0, 8], [24, 0, 0], [-5, 0, 0], [0, 24, 0]] {
+        assert_eq!(groups_of(&[[0, 0, 0], far]).len(), 2, "{far:?}");
+    }
+    // Neighbouring sections whose cells do not touch.
+    assert_eq!(groups_of(&[[11, 0, 0], [16, 0, 0]]).len(), 2);
+    assert_eq!(groups_of(&[[12, 0, 0], [16, 0, 0]]).len(), 1);
+}
+
+fn spots_of(world: &OpenWorld, what: &str) -> Spots {
+    let state = JobState::default();
+    let dim = Dimension::Overworld;
+    world
+        .spots(dim, Sought::Block(what), [3, -5], &state)
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn groups_do_not_depend_on_the_threads() {
+    let world = demo();
+    let on = |threads| {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+        pool.build()
+            .unwrap()
+            .install(|| ["stone", "oak fence"].map(|what| spots_of(&world, what)))
+    };
+    assert_eq!(on(1), on(8));
+}
+
+#[test]
+fn the_blocks_of_a_group_are_the_same_read_or_held() {
+    let world = demo();
+    let dim = Dimension::Overworld;
+    let sought = Sought::Block("oak fence");
+    let held = spots_of(&world, "oak fence");
+    let numbers = held.groups.iter().map(|g| g.number).sum::<u64>();
+    assert_eq!(numbers, held.total);
+    // Told that not all are held, it reads the chunks.
+    let read = Spots {
+        total: MOST_SPOTS as u64 + 1,
+        ..held.clone()
+    };
+    for (index, group) in held.groups.iter().enumerate() {
+        let [a, b] = [&held, &read].map(|spots| {
+            let state = JobState::default();
+            world
+                .group_blocks(dim, sought, spots, index, &state)
+                .unwrap()
+                .unwrap()
+        });
+        assert_eq!(a, b);
+        assert_eq!(a.len() as u64, group.number);
+        assert_eq!(a[0], group.nearest);
+    }
+    let state = JobState::default();
+    state.cancel();
+    for spots in [&held, &read] {
+        let blocks = world.group_blocks(dim, sought, spots, 0, &state);
+        assert_eq!(blocks.unwrap(), None);
+    }
+}
+
+#[test]
+fn a_group_of_more_than_the_most_spots_gives_the_nearest() {
+    let world = demo();
+    let spots = spots_of(&world, "stone");
+    assert_eq!(spots.groups.len(), 1);
+    assert_eq!(spots.groups[0].number, spots.total);
+    let blocks = world
+        .group_blocks(
+            Dimension::Overworld,
+            Sought::Block("stone"),
+            &spots,
+            0,
+            &JobState::default(),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(blocks, spots.nearest);
+}
