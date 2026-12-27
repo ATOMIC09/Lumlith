@@ -9,7 +9,7 @@ Agreed with the user on 2026-12-24 and 2026-12-25. Version 1.0.0 was built by ha
 - **Patch** (1.0.**1**): fixes and small features. A feature fits in a patch when it can be explained in one line, saved scenes keep their look apart from fixed or missing details, and the scene file gets no new setting, because older versions refuse a scene with a setting they do not know (299).
 - **Major** (**2**.0.0) is kept for the day something old stops working: scene files, settings, or scripts that use the command line. A feature, however big, is no reason for it (299).
 - New versions always open the scene and settings files of older ones. When a file form changes, its own `version` goes up and the older form is still read (299).
-- Before the tag, everything the checks on GitHub do is done here too, also what the full test leaves out: `cargo run -p xtask -- licences` must leave `THIRD-PARTY-LICENCES.txt` as it is. After a new dependency it does not (371).
+- Before the tag, everything the checks on GitHub do is done here too. The full test also looks at the list of licences: it fails when `THIRD-PARTY-LICENCES.txt` does not fit the libraries in use, and names them (371, 372). Then `cargo run -p xtask -- licences` writes the file anew.
 - One commit, `chore: version 1.1.0`. The tag is `v1.1.0` on the commit the files are built from. It has to look exactly like this: the look for updates passes over any other form, and the licence links in the panel lead to the files at that tag.
 - The main session may make the commit and the tag. The user pushes both: `git push origin main v1.1.0`.
 
