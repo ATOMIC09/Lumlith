@@ -18,6 +18,9 @@ use crate::script;
 const SAMPLES_TO_SHOW: u32 = 4;
 /// How long a view without path tracing rests before its picture gets more rays per pixel.
 const BEFORE_REFINING: Duration = Duration::from_millis(150);
+/// While a render runs, a step of refining starts no sooner than this many times the card's time
+/// of the one before after it: the render keeps about nine tenths of the card.
+const SPREAD_BESIDE_A_RENDER: u32 = 10;
 /// The least time between two pictures without noise while samples come in: the filter takes
 /// about as long as a batch of samples.
 const BETWEEN_CLEANED: Duration = Duration::from_millis(100);
@@ -309,6 +312,8 @@ struct Drawer {
     refined: bool,
     /// The seconds the steps towards all its rays have taken so far.
     refine_seconds: f64,
+    /// When the next step towards all its rays may start beside a render.
+    next_step: Option<Instant>,
     /// The view of the last quick picture timed, and the fastest it was drawn.
     fastest: Option<(ViewOf, f64)>,
     /// When the samples were last drawn into the image.
@@ -559,6 +564,7 @@ impl Drawer {
         self.refine_seconds += began.elapsed().as_secs_f64();
         let rays = preview.quick_rays();
         self.refined = step.rays >= rays;
+        self.next_step = Some(began + step.took * SPREAD_BESIDE_A_RENDER);
         if !step.shown {
             return Ok(None);
         }
@@ -666,7 +672,11 @@ fn work(
                     let message = match message {
                         // The next step follows at once, unless something else came.
                         Ok(message) => {
-                            later = drawer.rest_work(order).map(|rest| (Instant::now(), rest));
+                            let at = drawer
+                                .next_step
+                                .filter(|_| order.want.paused)
+                                .unwrap_or_else(Instant::now);
+                            later = drawer.rest_work(order).map(|rest| (at, rest));
                             message
                         }
                         Err(error) => {

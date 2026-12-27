@@ -2,9 +2,9 @@
 //! presenting a window's picture needs that lock: the window would stand still as long as any
 //! worker waits. So a wait here only looks, in a loop, and sleeps between two looks.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 /// For so long a wait looks without sleeping, only giving way to other threads: the batches beside
@@ -39,6 +39,33 @@ pub fn wait(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), String> {
     let theirs = done.clone();
     queue.on_submitted_work_done(move || theirs.store(true, Ordering::Release));
     until(device, || done.load(Ordering::Acquire).then_some(()))
+}
+
+/// Submits `work`, waits for it and gives the time the card took for it alone: whatever other
+/// threads had submitted before is done first and does not count, unlike in the time waited.
+pub fn submit_timed(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    work: wgpu::CommandBuffer,
+) -> Result<Duration, String> {
+    // An empty submission ends when all that was before it ends. Ours follows at once, so that
+    // the time between the two ends is that of the work.
+    let marked = || {
+        let done = Arc::new(OnceLock::new());
+        let theirs = done.clone();
+        queue.on_submitted_work_done(move || {
+            let _ = theirs.set(Instant::now());
+        });
+        done
+    };
+    queue.submit([]);
+    let before = marked();
+    queue.submit([work]);
+    let after = marked();
+    until(device, || {
+        let (before, after) = (before.get()?, after.get()?);
+        Some(after.saturating_duration_since(*before))
+    })
 }
 
 /// Waits for the mapping of a read-back buffer whose callback sends to `mapped`.

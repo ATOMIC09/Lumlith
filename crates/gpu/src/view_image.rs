@@ -1,7 +1,7 @@
 //! The picture a window shows, kept on the GPU: albedo, quick light or the present state of a path
 //! session, drawn into an `Rgba8Unorm` texture without a read-back (`shaders/view.wgsl`).
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::albedo::{bind_group, limit_error};
 use crate::camera::CameraParams;
@@ -24,6 +24,8 @@ pub struct Refined {
     pub rays: u32,
     /// The texture now shows the mean of `rays` rays.
     pub shown: bool,
+    /// The time the card took for the step itself, without what it waited for.
+    pub took: Duration,
 }
 
 /// How far the refining of a quick picture is.
@@ -143,7 +145,7 @@ pub struct ViewImage {
     /// The light and the linear picture of quick light, made at its first draw.
     quick: Option<QuickBuffers>,
     refining: Refining,
-    /// The seconds one ray per pixel of the whole image last took, as far as known.
+    /// The seconds of the card one ray per pixel of the whole image last took, as far as known.
     ray_seconds: f64,
 }
 
@@ -505,9 +507,10 @@ impl ViewImage {
         dispatch(&mut encoder, pipeline, &group, self.size);
         self.finish_rays(&mut encoder, &quick.linear, self.size[1], lit);
         self.quick = Some(quick);
-        let seconds = submit_and_wait(&self.device, &self.queue, encoder)?;
-        self.ray_seconds = seconds;
-        Ok(seconds)
+        let started = Instant::now();
+        let own = crate::wait::submit_timed(&self.device, &self.queue, encoder.finish())?;
+        self.ray_seconds = own.as_secs_f64();
+        Ok(started.elapsed().as_secs_f64())
     }
 
     /// Takes one short step from the picture of [`ViewImage::draw_quick`] towards the mean of
@@ -568,6 +571,7 @@ impl ViewImage {
             return Ok(Refined {
                 rays: at.done,
                 shown: false,
+                took: Duration::ZERO,
             });
         }
         let quick = match self.take_buffers(lit.floats()) {
@@ -627,12 +631,16 @@ impl ViewImage {
             self.finish_rays(&mut encoder, &quick.linear, height, lit);
         }
         self.quick = Some(quick);
-        let seconds = submit_and_wait(&self.device, &self.queue, encoder)?;
-        self.ray_seconds = seconds * f64::from(height) / f64::from(rows) / f64::from(count);
+        // Not the time waited: beside a render that is mostly its batches, and steps sized by it
+        // would shrink to nothing.
+        let took = crate::wait::submit_timed(&self.device, &self.queue, encoder.finish())?;
+        self.ray_seconds =
+            took.as_secs_f64() * f64::from(height) / f64::from(rows) / f64::from(count);
         self.refining = at;
         Ok(Refined {
             rays: at.done,
             shown,
+            took,
         })
     }
 
