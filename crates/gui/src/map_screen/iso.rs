@@ -72,6 +72,12 @@ impl MapScreen {
             .is_some_and(|p| self.finder.covers(p));
         self.iso
             .input(ui, areas.main, self.bounds, self.of.dim, under);
+        // A right click on a pin is the pin's, not the block's behind it.
+        if let Some(at) = self.iso.right_clicked(&ctx)
+            && self.pin_menu(at)
+        {
+            self.iso.forget_click();
+        }
         let stopped = self.keys_stopped();
         self.iso
             .slide(&ctx, &mut self.slide, self.bounds, self.of.dim, stopped);
@@ -96,7 +102,9 @@ impl MapScreen {
         let changing = self
             .iso
             .draw(ui, areas.main, bar, &ground, rendering, drawn);
-        self.find_iso_marks(ui.painter(), areas.main, ctx.input(|i| i.time));
+        let now = ctx.input(|i| i.time);
+        self.find_iso_marks(ui.painter(), areas.main, now);
+        self.iso_pins(ui.painter(), areas.main, now, drawn);
         changing || self.cut.waiting() || finding
     }
 

@@ -27,6 +27,7 @@ use crate::missing::Tally;
 use crate::missing::panel::Missing;
 use crate::opened::{Tab, tabs};
 use crate::opening::World;
+use crate::pins::Pins;
 use crate::preview_column::Aside;
 use crate::preview_screen::PreviewScreen;
 use crate::render_box::{BlockRect, Boxes, RenderBox};
@@ -49,6 +50,7 @@ mod follow;
 mod home;
 mod iso;
 mod picture;
+mod pins;
 mod places;
 mod progress;
 mod right_click;
@@ -192,6 +194,8 @@ pub struct MapScreen {
     info: WorldInfo,
     /// The field "Find" on the map and the isometric view.
     finder: Finder,
+    /// The places with pins.
+    pins: Pins,
     /// The keys held that slide the map and the isometric view.
     slide: Slide,
     /// The text for the clipboard.
@@ -211,6 +215,7 @@ impl MapScreen {
         packs: SharedPacks,
         gpu: gpu::Gpu,
         ctx: egui::Context,
+        places: Option<PathBuf>,
     ) -> MapScreen {
         let source = world.open.source();
         let mut dims = source.dimensions();
@@ -233,6 +238,7 @@ impl MapScreen {
             gpu.clone(),
             ctx.clone(),
         );
+        let pins = Pins::new(places, &world.named);
         let mut screen = MapScreen {
             world,
             name,
@@ -291,6 +297,7 @@ impl MapScreen {
             missing: Missing::default(),
             info,
             finder: Finder::default(),
+            pins,
             slide: Slide::default(),
             copy: None,
             pending: None,
@@ -401,6 +408,7 @@ impl MapScreen {
             light: self.of.light,
         };
         self.finder.switched();
+        self.pins.leave();
         self.load();
         self.shape = shape_texture(ctx, &self.chunks);
         let Some(view) = &mut self.view else {
@@ -686,6 +694,7 @@ impl MapScreen {
         }
 
         self.find_marks(&painter, clip, now);
+        self.map_pins(&painter, clip, now, drawn);
         let Some(view) = &mut self.view else {
             return false;
         };

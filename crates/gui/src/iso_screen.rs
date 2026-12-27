@@ -432,6 +432,17 @@ impl IsoScreen {
         }
     }
 
+    /// Where the picture was right clicked in this frame.
+    pub fn right_clicked(&self, ctx: &egui::Context) -> Option<Pos2> {
+        let clicked = ctx.input(|i| i.pointer.secondary_clicked());
+        self.menu_at.filter(|_| clicked)
+    }
+
+    /// Drops the right click that awaits its block.
+    pub fn forget_click(&mut self) {
+        self.menu_at = None;
+    }
+
     /// The place and block of a right click answered since the last call.
     pub fn take_click(&mut self) -> Option<(Pos2, [i32; 3])> {
         self.clicked.take()

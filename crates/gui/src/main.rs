@@ -51,6 +51,7 @@ mod opening;
 mod options;
 mod output_fields;
 mod pictures;
+mod pins;
 mod pixels;
 mod preview_column;
 mod preview_parts;

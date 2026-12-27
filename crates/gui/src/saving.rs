@@ -87,6 +87,11 @@ pub struct Saving {
 }
 
 impl Saving {
+    /// The file of the saved places, beside the settings file.
+    pub fn places_file(&self) -> Option<PathBuf> {
+        self.file.as_deref().map(project::places_file)
+    }
+
     /// The folder is `option`, else the one remembered in `file`, else `usual`.
     pub fn new(
         option: Option<PathBuf>,

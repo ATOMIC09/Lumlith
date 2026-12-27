@@ -32,6 +32,12 @@ pub enum Action {
     OpenHere([i32; 3]),
     /// Hides the blocks above this height.
     Cut(i32),
+    /// Asks for a name and saves the block as a place.
+    SavePlace([i32; 3]),
+    /// Asks for another name of the saved place of this number.
+    Rename(usize),
+    /// Removes the saved place of this number.
+    Remove(usize),
     /// Puts the block's coordinates on the clipboard.
     Copy([i32; 3]),
     /// Turns the 3D camera around the block from now on.

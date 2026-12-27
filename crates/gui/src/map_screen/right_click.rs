@@ -74,7 +74,7 @@ fn copy(block: [i32; 3]) -> Entry {
 
 /// The entries for a block of the map or the isometric view, shown cut above `cut` in a
 /// dimension with the heights `range`, with the box at `held`.
-fn block_entries(
+pub(super) fn block_entries(
     block: [i32; 3],
     cut: Option<i32>,
     (min, max): (i32, i32),
@@ -139,6 +139,7 @@ impl MapScreen {
         }
         // Last, so that what is open over the screen has its keys first.
         if self.tab != Tab::Preview && !self.help.is_open() && !self.panel_open() {
+            self.pins.filter(raw);
             self.finder.filter(ctx, raw);
         }
     }
@@ -222,6 +223,9 @@ impl MapScreen {
         match action {
             Action::OpenHere(block) => self.open_here(block),
             Action::Cut(y) => self.hide_above(ctx, y),
+            Action::SavePlace(block) => self.pins.name_new(self.of.dim, block),
+            Action::Rename(n) => self.pins.name_again(n),
+            Action::Remove(n) => self.pins.remove(n),
             Action::Copy(block) => self.copy = Some(coordinates(block)),
             Action::TurnAround(block) => self.preview.turn_around(Some(block)),
             Action::LookFree => self.preview.turn_around(None),
@@ -247,8 +251,11 @@ impl MapScreen {
     pub(super) fn block_menu(&mut self, at: Pos2, block: [i32; 3]) {
         let held = self.boxes.get(self.of.dim).map(|b| b.area);
         let range = column::range(self.of.dim);
-        self.menu
-            .open(at, block_entries(block, self.of.cut, range, held));
+        let mut entries = block_entries(block, self.of.cut, range, held);
+        if self.pins.readable() {
+            entries.insert(1, super::pins::save_entry(block));
+        }
+        self.menu.open(at, entries);
     }
 
     /// Opens the menu for a block of the 3D picture.
@@ -264,12 +271,15 @@ impl MapScreen {
             let p = &i.pointer;
             (p.secondary_clicked(), p.latest_pos())
         });
-        let (true, Some(at), Some(view)) = (clicked, pointer, &self.view) else {
+        let (true, Some(at)) = (clicked, pointer) else {
             return;
         };
-        if !response.contains_pointer() || self.boxes.holding() {
+        if !response.contains_pointer() || self.boxes.holding() || self.pin_menu(at) {
             return;
         }
+        let Some(view) = &self.view else {
+            return;
+        };
         let ppp = ctx.pixels_per_point();
         let pixel = [at.x * ppp - self.corner[0], at.y * ppp - self.corner[1]];
         let [x, z] = view.block_at(pixel, now);

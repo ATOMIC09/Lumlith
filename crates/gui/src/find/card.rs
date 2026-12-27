@@ -6,9 +6,10 @@ use eframe::egui::{
     self, Align, CursorIcon, Galley, Painter, Pos2, Rect, Sense, Stroke, pos2, vec2,
 };
 use project::MOST_SPOTS;
+use world::{ChunkPos, Section};
 
 use super::draw::{BUTTON, SIDE, Under};
-use super::{Ask, Chosen, Env, Finder};
+use super::{Ask, Chosen, Env, Finder, is_air};
 use crate::box_view::text_button;
 use crate::focus::{self, Region};
 use crate::fonts::regular;
@@ -44,6 +45,24 @@ impl Card {
 }
 
 impl Finder {
+    /// Whether a higher block lies over the block at `at`.
+    fn covered(&mut self, env: &Env<'_>, at: [i32; 3]) -> bool {
+        if let Some((_, yes)) = self.covered.filter(|c| c.0 == at) {
+            return yes;
+        }
+        let chunk = ChunkPos {
+            x: at[0].div_euclid(16),
+            z: at[2].div_euclid(16),
+        };
+        let read = env.world.open.source().read_chunk(env.dim, chunk);
+        let yes = read
+            .ok()
+            .flatten()
+            .is_some_and(|c| lies_over(&c.sections, at));
+        self.covered = Some((at, yes));
+        yes
+    }
+
     pub(super) fn card(&mut self, env: &Env<'_>) -> Under {
         let xyz = |[x, y, z]: [i32; 3]| vec![("X", x), ("Y", y), ("Z", z)];
         let mut card = Card::default();
@@ -90,6 +109,14 @@ impl Finder {
                 card.place = vec![("X", p.x), ("Z", p.z)];
                 if let Some(y) = p.y {
                     card.place.insert(1, ("Y", y));
+                }
+            }
+            Some(Chosen::Pin(pin)) => {
+                card.words = Some(pin.name.clone());
+                card.place = vec![("X", pin.x), ("Z", pin.z)];
+                if let Some(y) = pin.y {
+                    card.place.insert(1, ("Y", y));
+                    hide_at = Some(pin.block());
                 }
             }
             None => return Under::Nothing,
@@ -220,8 +247,27 @@ fn arrow(ui: &mut egui::Ui, rect: Rect, on: bool, usable: bool) -> bool {
     usable && response.clicked()
 }
 
+/// Whether a block of these sections lies above `at` in its column.
+fn lies_over(sections: &[Section], [x, y, z]: [i32; 3]) -> bool {
+    let column = (z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize;
+    sections.iter().any(|section| {
+        let bottom = i32::from(section.y) * 16;
+        let Some(layer) = section.layers.first() else {
+            return false;
+        };
+        (bottom.max(y.saturating_add(1))..bottom + 16).any(|above| {
+            let cell = (above - bottom) as usize * 256 + column;
+            let entry = layer.indices.get(cell).copied().unwrap_or(0);
+            let state = layer.palette.get(usize::from(entry));
+            state.is_some_and(|s| !is_air(&s.name))
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use world::{BlockState, SectionLayer};
+
     use super::*;
 
     #[test]
@@ -235,5 +281,25 @@ mod tests {
         assert_eq!(card.height(0.0), 120.0);
         card.hide = None;
         assert_eq!(card.height(0.0), 80.0);
+    }
+
+    #[test]
+    fn a_block_is_covered_only_by_one_higher_up() {
+        let mut indices = vec![0; 4096];
+        indices[3 * 256 + 2 * 16 + 1] = 1;
+        indices[9 * 256 + 2 * 16 + 1] = 1;
+        let sections = [Section {
+            y: -1,
+            layers: vec![SectionLayer {
+                palette: vec![
+                    BlockState::new(world::AIR, Vec::new()),
+                    BlockState::new("minecraft:stone", Vec::new()),
+                ],
+                indices,
+            }],
+        }];
+        assert!(lies_over(&sections, [1, -13, -14]));
+        assert!(!lies_over(&sections, [1, -7, -14]));
+        assert!(!lies_over(&sections, [2, -13, -14]));
     }
 }

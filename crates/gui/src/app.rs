@@ -528,6 +528,7 @@ impl App {
                 world.packs(&self.packs),
                 self.gpu.clone(),
                 ctx.clone(),
+                self.saving.places_file(),
             ));
             if std::mem::take(&mut self.reread)
                 && let Some(map) = &mut self.map

@@ -33,7 +33,10 @@ impl MapScreen {
             Tab::Iso => self.iso.middle(),
             _ => self.view.as_ref().map(|v| v.centre()),
         };
+        let places = self.pins.of(self.of.dim, &self.world.open);
         let env = Env {
+            places: &places,
+            readable: self.pins.readable(),
             world: &self.world,
             dim: self.of.dim,
             near: middle.map_or([0; 2], |m| m.map(|c| c.floor() as i32)),

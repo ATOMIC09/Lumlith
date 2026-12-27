@@ -1,10 +1,14 @@
 //! What the list under the field "Find" holds: its groups and rows and their texts.
 
 use project::{
-    BiomeHeld, BlockHeld, Group, HIT_LIMIT, Holdings, SignHeld, TypedPlace, parse_place,
+    BiomeHeld, BlockHeld, Group, Holdings, SignHeld, TypedPlace, name_rank, parse_place,
 };
 
+use crate::pins::Pin;
 use crate::world_info::commas;
+
+/// The most places the list of an empty field has.
+pub const MOST_PLACES: usize = 10;
 
 /// The height of a row, of a group's heading and of the row that says how many more there are.
 pub const ROW: f32 = 34.0;
@@ -21,6 +25,7 @@ pub enum Pick {
     Sign(SignHeld),
     Block(BlockHeld),
     Place(TypedPlace),
+    Pin(Pin),
 }
 
 /// A row of the list.
@@ -69,6 +74,34 @@ pub fn typed(text: &str) -> Option<Section> {
             pick: Pick::Place(place),
         }],
         more: 0,
+    })
+}
+
+/// The group of the places, nearest first: all of them for a blank text, without a heading,
+/// else those whose name fits, as blocks are found.
+pub fn places(pins: &[Pin], text: &str, near: [i32; 2], most: usize) -> Option<Section> {
+    let blank = text.trim().is_empty();
+    let mut fit: Vec<(u64, &Pin)> = pins
+        .iter()
+        .filter(|p| blank || name_rank(&p.name, text.trim()).is_some())
+        .map(|p| (distance([p.x, p.z], near), p))
+        .collect();
+    // Stable, so equals keep their order.
+    fit.sort_by_key(|f| f.0);
+    let rows: Vec<Row> = fit
+        .iter()
+        .take(most)
+        .map(|&(far, pin)| Row {
+            label: pin.name.clone(),
+            right: Some(blocks_text(far)),
+            pick: Pick::Pin(pin.clone()),
+        })
+        .collect();
+    let more = fit.len() - rows.len();
+    (!rows.is_empty()).then_some(Section {
+        heading: if blank { "" } else { "Places" },
+        rows,
+        more,
     })
 }
 
@@ -129,9 +162,9 @@ pub fn height(sections: &[Section]) -> f32 {
     2.0 * EDGE + lines + sections.iter().map(one).sum::<f32>()
 }
 
-/// The list with as many rows a group as `room` holds, at least one.
-pub fn fitted(room: f32, make: impl Fn(usize) -> Vec<Section>) -> Vec<Section> {
-    let mut most = HIT_LIMIT;
+/// The list with as many rows a group as `room` holds, at most `start` and at least one.
+pub fn fitted(room: f32, start: usize, make: impl Fn(usize) -> Vec<Section>) -> Vec<Section> {
+    let mut most = start;
     loop {
         let made = make(most);
         if most == 1 || height(&made) <= room {
@@ -196,10 +229,32 @@ mod tests {
     fn a_low_window_has_fewer_rows_and_says_how_many_more() {
         let make = |most| sections(&holdings(), "cherry", [0, 0], |_| None, most);
         let all = height(&make(5));
-        assert_eq!(fitted(all, make)[2].rows.len(), 5);
-        let less = fitted(all - 1.0, make);
+        assert_eq!(fitted(all, 5, make)[2].rows.len(), 5);
+        let less = fitted(all - 1.0, 5, make);
         assert_eq!((less[2].rows.len(), less[2].more), (4, 4));
-        assert_eq!(fitted(0.0, make)[2].rows.len(), 1);
+        assert_eq!(fitted(0.0, 5, make)[2].rows.len(), 1);
+    }
+
+    #[test]
+    fn places_are_the_nearest_first_and_ten_at_most() {
+        let pin = |name: &str, x| Pin {
+            kind: crate::pins::Kind::Saved(0),
+            name: name.to_string(),
+            x,
+            y: None,
+            z: 0,
+        };
+        let mut pins = vec![pin("Old house", 400), pin("Cherry hill", -10)];
+        let all = places(&pins, "  ", [0, 0], MOST_PLACES).unwrap();
+        let names: Vec<_> = all.rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!((all.heading, names), ("", vec!["Cherry hill", "Old house"]));
+        assert_eq!(all.rows[1].right.as_deref(), Some("400 blocks"));
+        let fit = places(&pins, "hou", [0, 0], 5).unwrap();
+        assert_eq!((fit.heading, fit.rows.len()), ("Places", 1));
+        assert!(places(&pins, "ouse", [0, 0], 5).is_none());
+        pins.extend((0..11).map(|i| pin("Camp", i)));
+        let all = places(&pins, "", [0, 0], MOST_PLACES).unwrap();
+        assert_eq!((all.rows.len(), all.more), (10, 3));
     }
 
     #[test]

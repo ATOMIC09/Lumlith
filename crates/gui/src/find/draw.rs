@@ -7,6 +7,7 @@ use super::rows::{self, BETWEEN, EDGE, HEADING, MORE, Pick, ROW, Section};
 use super::{Ask, Env, Finder, Press, field_id};
 use crate::focus::{self, Region};
 use crate::fonts::regular;
+use crate::pins::icon;
 use crate::text;
 use crate::theme;
 use crate::world_info::commas;
@@ -15,6 +16,7 @@ use eframe::egui::{
     self, Align, Color32, CursorIcon, Frame, Galley, Margin, Order, Painter, Rect, Sense, Stroke,
     StrokeKind, TextEdit, TextFormat, pos2, vec2,
 };
+use project::HIT_LIMIT;
 
 /// The room to the picture's edges, the field's size and the room under it.
 const INSET: f32 = 16.0;
@@ -111,6 +113,10 @@ impl Finder {
                 }
             });
         self.close_when_left(ctx);
+        // It is said once: until the list that says it closes.
+        if self.telling && !(self.open && self.text.is_empty() && self.chosen.is_none()) {
+            self.told = true;
+        }
         busy
     }
 
@@ -155,7 +161,7 @@ impl Finder {
         });
         let right = cross.map_or(rect.right() - 8.0, |c| c.left() - 2.0);
         let hint = if focused {
-            "Block, biome, sign or X Z"
+            "Block, biome, sign, place or X Z"
         } else {
             "Find"
         };
@@ -225,6 +231,10 @@ impl Finder {
             return Under::List(vec![place]);
         }
         self.read(ctx, env);
+        // The places do not wait for the world to be read.
+        if self.text.trim().is_empty() {
+            return self.places_alone(env, room);
+        }
         let Some(job) = self.holdings.get(&env.dim) else {
             return Under::Nothing;
         };
@@ -234,12 +244,11 @@ impl Finder {
             None if job.slow() => return Under::Words(job.words()),
             None => return Under::Nothing,
         };
-        if self.text.trim().is_empty() {
-            return Under::Nothing;
-        }
         let far = |id: &str| self.biome_distance(env.dim, id, env.near);
-        let list = rows::fitted(room, |most| {
-            rows::sections(holdings, &self.text, env.near, far, most)
+        let list = rows::fitted(room, HIT_LIMIT, |most| {
+            let places = rows::places(env.places, &self.text, env.near, most);
+            let held = rows::sections(holdings, &self.text, env.near, far, most);
+            places.into_iter().chain(held).collect()
         });
         if list.is_empty() {
             return Under::Words("Nothing found".to_string());
@@ -254,6 +263,33 @@ impl Finder {
             .collect();
         self.measure(ctx, env, &biomes);
         Under::List(list)
+    }
+
+    /// The list of an empty field.
+    fn places_alone(&mut self, env: &Env<'_>, room: f32) -> Under {
+        let tell = !env.readable && !self.told;
+        self.telling |= tell;
+        let list = rows::fitted(room, rows::MOST_PLACES, |most| {
+            let places = rows::places(env.places, "", env.near, most);
+            let mut list: Vec<Section> = places.into_iter().collect();
+            if tell {
+                let heading = "The places could not be read.";
+                match list.first_mut() {
+                    Some(first) => first.heading = heading,
+                    None => list.push(Section {
+                        heading,
+                        rows: Vec::new(),
+                        more: 0,
+                    }),
+                }
+            }
+            list
+        });
+        if list.is_empty() {
+            Under::Nothing
+        } else {
+            Under::List(list)
+        }
     }
 
     fn under_height(&self, painter: &Painter, under: &Under, width: f32) -> Option<f32> {
@@ -279,21 +315,10 @@ impl Finder {
             }
             return;
         }
-        let Under::List(list) = self.under(ctx, env, f32::INFINITY) else {
-            return;
-        };
         // As many rows as were drawn.
         let room = env.area.bottom() - env.area.top() - 2.0 * INSET - HIGH - APART;
-        let list = match rows::typed(&self.text) {
-            Some(_) => list,
-            None => {
-                let Some(Ok(holdings)) = self.holdings.get(&env.dim).and_then(|j| j.get()) else {
-                    return;
-                };
-                rows::fitted(room, |most| {
-                    rows::sections(holdings, &self.text, env.near, |_| None, most)
-                })
-            }
+        let Under::List(list) = self.under(ctx, env, room) else {
+            return;
         };
         let mut all: Vec<_> = list.into_iter().flat_map(|s| s.rows).collect();
         match press {
@@ -401,7 +426,12 @@ impl Finder {
                     );
                     end = drawn_at.left() - GAP;
                 }
-                let begin = if section.heading.is_empty() {
+                let pinned = matches!(row.pick, Pick::Pin(_));
+                if pinned {
+                    let at = pos2(left + 6.0, shape.center().y);
+                    icon(ui.painter(), at, theme::TEXT);
+                }
+                let begin = if section.heading.is_empty() && !pinned {
                     left
                 } else {
                     words

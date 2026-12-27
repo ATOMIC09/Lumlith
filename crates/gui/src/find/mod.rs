@@ -8,7 +8,7 @@ use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{self, Context, Event, Id, Key, Pos2, Rect};
 use project::{BiomeHeld, Holdings, MOST_SPOTS, SignHeld, Sought, Spots, TypedPlace};
-use world::{ChunkPos, Dimension, Section};
+use world::{ChunkPos, Dimension};
 
 mod card;
 mod draw;
@@ -22,6 +22,7 @@ use marks::{Dot, Marks};
 use rows::Pick;
 
 use crate::opening::World;
+use crate::pins::Pin;
 use crate::view_keys;
 
 /// The farthest a typed place is taken from the middle of a world.
@@ -52,6 +53,10 @@ pub struct Env<'a> {
     pub highest: i32,
     /// The picture the field lies on.
     pub area: Rect,
+    /// The places of the dimension.
+    pub places: &'a [Pin],
+    /// False when the saved places could not be read.
+    pub readable: bool,
 }
 
 /// A hit that was chosen.
@@ -68,6 +73,8 @@ enum Chosen {
     },
     Sign(SignHeld),
     Place(TypedPlace),
+    /// One of the places with a pin.
+    Pin(Pin),
 }
 
 /// A key the field takes while it has the focus.
@@ -107,6 +114,9 @@ pub struct Finder {
     rect: Option<Rect>,
     /// The picture of a point on the map.
     dot: Dot,
+    /// The list has said that the places could not be read.
+    telling: bool,
+    told: bool,
 }
 
 impl Finder {
@@ -291,6 +301,11 @@ impl Finder {
                 asks.push(Ask::GoTo(x, Some(y), z));
                 Chosen::Sign(sign)
             }
+            Pick::Pin(pin) => {
+                self.text.clone_from(&pin.name);
+                asks.push(Ask::GoTo(pin.x, pin.y, pin.z));
+                Chosen::Pin(pin)
+            }
             Pick::Place(place) => {
                 let held = |v: i32| v.clamp(-FARTHEST, FARTHEST);
                 let place = TypedPlace {
@@ -343,24 +358,6 @@ impl Finder {
         }
     }
 
-    /// Whether a higher block lies over the block at `at`.
-    fn covered(&mut self, env: &Env<'_>, at: [i32; 3]) -> bool {
-        if let Some((_, yes)) = self.covered.filter(|c| c.0 == at) {
-            return yes;
-        }
-        let chunk = ChunkPos {
-            x: at[0].div_euclid(16),
-            z: at[2].div_euclid(16),
-        };
-        let read = env.world.open.source().read_chunk(env.dim, chunk);
-        let yes = read
-            .ok()
-            .flatten()
-            .is_some_and(|c| lies_over(&c.sections, at));
-        self.covered = Some((at, yes));
-        yes
-    }
-
     /// Draws what the chosen hit marks on the picture; `place` gives where a point of the
     /// world is on the screen.
     pub fn paint(
@@ -397,40 +394,25 @@ impl Finder {
             }
             Some(Chosen::Sign(sign)) => marks.ring = Some(sign.pos),
             Some(Chosen::Place(p)) => marks.ring = Some([p.x, p.y.unwrap_or(GROUND), p.z]),
-            None => {}
+            // Its pin marks it.
+            Some(Chosen::Pin(_)) | None => {}
         }
         marks
     }
 }
 
-/// Whether a block of these sections lies above `at` in its column.
-fn lies_over(sections: &[Section], [x, y, z]: [i32; 3]) -> bool {
-    let column = (z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize;
-    sections.iter().any(|section| {
-        let bottom = i32::from(section.y) * 16;
-        let Some(layer) = section.layers.first() else {
-            return false;
-        };
-        (bottom.max(y.saturating_add(1))..bottom + 16).any(|above| {
-            let cell = (above - bottom) as usize * 256 + column;
-            let entry = layer.indices.get(cell).copied().unwrap_or(0);
-            let state = layer.palette.get(usize::from(entry));
-            state.is_some_and(|s| {
-                !matches!(
-                    s.name.as_str(),
-                    "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air" | world::AIR
-                )
-            })
-        })
-    })
+/// Whether a block of this name is air.
+pub fn is_air(name: &str) -> bool {
+    matches!(
+        name,
+        "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air" | world::AIR
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::{Modifiers, RawInput};
-    use world::{BlockState, SectionLayer};
-
     use super::*;
+    use eframe::egui::{Modifiers, RawInput};
 
     fn key(key: Key, modifiers: Modifiers) -> Event {
         Event::Key {
@@ -473,25 +455,5 @@ mod tests {
         assert_eq!(filtered(&mut finder, &ctx, key(Key::Enter, none)), 1);
         assert_eq!(filtered(&mut finder, &ctx, key(Key::F, Modifiers::CTRL)), 0);
         assert!(finder.wanted);
-    }
-
-    #[test]
-    fn a_block_is_covered_only_by_one_higher_up() {
-        let mut indices = vec![0; 4096];
-        indices[3 * 256 + 2 * 16 + 1] = 1;
-        indices[9 * 256 + 2 * 16 + 1] = 1;
-        let sections = [Section {
-            y: -1,
-            layers: vec![SectionLayer {
-                palette: vec![
-                    BlockState::new(world::AIR, Vec::new()),
-                    BlockState::new("minecraft:stone", Vec::new()),
-                ],
-                indices,
-            }],
-        }];
-        assert!(lies_over(&sections, [1, -13, -14]));
-        assert!(!lies_over(&sections, [1, -7, -14]));
-        assert!(!lies_over(&sections, [2, -13, -14]));
     }
 }
