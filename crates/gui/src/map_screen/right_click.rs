@@ -124,7 +124,7 @@ fn picture_entries(block: [i32; 3], turning: bool) -> Vec<Entry> {
 impl MapScreen {
     /// Takes the input of the menu and of the panel under "?" out of a frame's, before
     /// anything sees it.
-    pub fn menu_filter(&mut self, raw: &mut egui::RawInput) {
+    pub fn menu_filter(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.menu.filter(raw);
         let typing = self.editing();
         self.help.filter(raw, typing);
@@ -136,6 +136,10 @@ impl MapScreen {
         self.info.panel.filter(raw);
         if self.panel_open() {
             self.menu.close();
+        }
+        // Last, so that what is open over the screen has its keys first.
+        if self.tab != Tab::Preview && !self.help.is_open() && !self.panel_open() {
+            self.finder.filter(ctx, raw);
         }
     }
 
@@ -217,13 +221,7 @@ impl MapScreen {
         };
         match action {
             Action::OpenHere(block) => self.open_here(block),
-            Action::Cut(y) => {
-                self.finish_fields();
-                if self.tab == Tab::Map {
-                    self.follow.keep.used(ctx.input(|i| i.time));
-                }
-                self.apply_cut(y);
-            }
+            Action::Cut(y) => self.hide_above(ctx, y),
             Action::Copy(block) => self.copy = Some(coordinates(block)),
             Action::TurnAround(block) => self.preview.turn_around(Some(block)),
             Action::LookFree => self.preview.turn_around(None),
@@ -234,6 +232,15 @@ impl MapScreen {
             Action::Heading | Action::Line => {}
         }
         ctx.request_repaint();
+    }
+
+    /// Hides the blocks above `y`, as the menu's entries do.
+    pub(super) fn hide_above(&mut self, ctx: &egui::Context, y: i32) {
+        self.finish_fields();
+        if self.tab == Tab::Map {
+            self.follow.keep.used(ctx.input(|i| i.time));
+        }
+        self.apply_cut(y);
     }
 
     /// Opens the menu for a block of the map or the isometric view.

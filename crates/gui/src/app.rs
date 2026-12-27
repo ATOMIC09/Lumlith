@@ -923,7 +923,7 @@ impl eframe::App for App {
             if blocked {
                 map.close_menu();
             }
-            map.menu_filter(raw);
+            map.menu_filter(ctx, raw);
         }
     }
 

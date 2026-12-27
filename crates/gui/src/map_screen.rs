@@ -16,6 +16,7 @@ use crate::box_view;
 use crate::choose::{self, Choose, Which};
 use crate::chunk_grid;
 use crate::column::{self, Cut, Places};
+use crate::find::Finder;
 use crate::help::Help;
 use crate::iso_screen::{IsoKept, IsoScreen};
 use crate::light;
@@ -42,6 +43,7 @@ use crate::theme;
 use crate::view::MapView;
 use crate::world_info::{self, WorldInfo};
 
+mod find;
 mod flow;
 mod follow;
 mod home;
@@ -54,6 +56,7 @@ mod scene;
 mod side;
 mod top;
 
+pub(crate) use find::near_enough;
 use follow::Follow;
 use places::{blocks, box_text, first_view, unseen_target};
 pub use places::{pixel_area, points, wheel_levels};
@@ -187,6 +190,8 @@ pub struct MapScreen {
     missing: Missing,
     /// The panel under the world's name.
     info: WorldInfo,
+    /// The field "Find" on the map and the isometric view.
+    finder: Finder,
     /// The keys held that slide the map and the isometric view.
     slide: Slide,
     /// The text for the clipboard.
@@ -285,6 +290,7 @@ impl MapScreen {
             help: Help::default(),
             missing: Missing::default(),
             info,
+            finder: Finder::default(),
             slide: Slide::default(),
             copy: None,
             pending: None,
@@ -394,6 +400,7 @@ impl MapScreen {
             cut: self.cuts.get(&to).copied().flatten(),
             light: self.of.light,
         };
+        self.finder.switched();
         self.load();
         self.shape = shape_texture(ctx, &self.chunks);
         let Some(view) = &mut self.view else {
@@ -553,6 +560,7 @@ impl MapScreen {
             self.view = Some(view);
             self.shape = shape_texture(&ctx, &self.chunks);
         }
+        let finding = self.find_ui(&ctx, clip_of(area, ppp), drawn);
         self.home_key(&ctx);
         let stopped = self.keys_stopped();
         let Some(view) = &mut self.view else {
@@ -580,7 +588,7 @@ impl MapScreen {
             ctx.set_cursor_icon(CursorIcon::Grabbing);
         }
         let pointer = ctx.input(|i| i.pointer.latest_pos());
-        if let Some(at) = pointer.filter(|&p| area.contains(p)) {
+        if let Some(at) = pointer.filter(|&p| area.contains(p) && !self.finder.covers(p)) {
             let steps = ctx.input(|i| wheel_levels(&mut self.wheel, &i.events));
             if steps != 0 {
                 let at = [at.x * ppp - corner[0], at.y * ppp - corner[1]];
@@ -677,6 +685,10 @@ impl MapScreen {
             box_view::paint(&painter, clip, shape, area.size(), shade, drawn);
         }
 
+        self.find_marks(&painter, clip, now);
+        let Some(view) = &mut self.view else {
+            return false;
+        };
         let moving = view.moving(now);
         if moving {
             ctx.request_repaint();
@@ -697,6 +709,7 @@ impl MapScreen {
             || self.follow.lighting
             || self.names.waiting(now)
             || self.picture_coming()
+            || finding
     }
 
     /// Whether parts of the map in view are still missing.
@@ -734,6 +747,15 @@ impl MapScreen {
             self.of.light.line(),
         ))
     }
+}
+
+/// The part of `area` the picture is drawn on, in points.
+fn clip_of(area: Rect, ppp: f32) -> Rect {
+    let (corner, size) = pixel_area(area, ppp);
+    Rect::from_min_size(
+        pos2(corner[0] / ppp, corner[1] / ppp),
+        vec2(size[0] as f32, size[1] as f32) / ppp,
+    )
 }
 
 #[cfg(test)]

@@ -25,6 +25,7 @@ mod cover;
 mod dial;
 mod draw;
 mod feed;
+mod find;
 mod keys;
 mod makers;
 mod picture;
@@ -334,7 +335,15 @@ impl IsoScreen {
 
     /// Takes the place to show and the area's size, and lets the pointer move the view.
     /// Called before the side column, which may turn it.
-    pub fn input(&mut self, ui: &mut egui::Ui, area: Rect, bounds: [i32; 4], dim: Dimension) {
+    pub fn input(
+        &mut self,
+        ui: &mut egui::Ui,
+        area: Rect,
+        bounds: [i32; 4],
+        dim: Dimension,
+        // The pointer is on something that lies over the view.
+        under: bool,
+    ) {
         let ctx = ui.ctx().clone();
         let ppp = ctx.pixels_per_point();
         let (size, _) = self.screen(ppp, area);
@@ -389,7 +398,7 @@ impl IsoScreen {
             ctx.set_cursor_icon(CursorIcon::Grabbing);
         }
         let pointer = ctx.input(|i| i.pointer.latest_pos());
-        if let Some(at) = pointer.filter(|&p| area.contains(p)) {
+        if let Some(at) = pointer.filter(|&p| area.contains(p) && !under) {
             let steps = ctx.input(|i| wheel_levels(&mut self.wheel, &i.events));
             if steps != 0 {
                 let at = [at.x * ppp - self.corner[0], at.y * ppp - self.corner[1]];

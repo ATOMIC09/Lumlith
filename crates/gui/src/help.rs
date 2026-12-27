@@ -78,6 +78,7 @@ fn rows(tab: Tab) -> (&'static str, &'static [Row]) {
             &[
                 ("Move the map", MOVE),
                 ("Zoom", &["Wheel"]),
+                ("Find", &["Ctrl", "F"]),
                 ("Menu for a block", &["Right click"]),
                 ("Back to the start", &["Home"]),
                 ("Screenshot", &["P"]),
@@ -89,6 +90,7 @@ fn rows(tab: Tab) -> (&'static str, &'static [Row]) {
                 ("Move the view", MOVE),
                 ("Zoom", &["Wheel"]),
                 ("Turn left and right", &["Q", "E"]),
+                ("Find", &["Ctrl", "F"]),
                 ("Menu for a block", &["Right click"]),
                 ("Back to the start", &["Home"]),
                 ("Screenshot", &["P"]),

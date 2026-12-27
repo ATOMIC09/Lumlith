@@ -65,7 +65,7 @@ impl MapScreen {
 
     /// Whether a field of this screen is being edited.
     pub fn editing(&self) -> bool {
-        self.cut.editing() || self.preview.editing()
+        self.cut.editing() || self.preview.editing() || self.finder.typing()
     }
 
     /// Whether the keys do not slide the view: a field or the menu has them.
@@ -83,6 +83,9 @@ impl MapScreen {
         self.close_panels();
         self.slide.clear();
         self.pending = None;
+        if tab == Tab::Preview {
+            self.finder.leave();
+        }
         // The map takes over the place of the view that is left.
         if self.tab == Tab::Iso {
             self.finish_fields();

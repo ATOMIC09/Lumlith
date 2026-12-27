@@ -66,7 +66,12 @@ impl MapScreen {
         if !self.iso.entered() {
             self.enter_iso();
         }
-        self.iso.input(ui, areas.main, self.bounds, self.of.dim);
+        let finding = self.find_ui(&ctx, areas.main, drawn);
+        let under = ctx
+            .input(|i| i.pointer.latest_pos())
+            .is_some_and(|p| self.finder.covers(p));
+        self.iso
+            .input(ui, areas.main, self.bounds, self.of.dim, under);
         let stopped = self.keys_stopped();
         self.iso
             .slide(&ctx, &mut self.slide, self.bounds, self.of.dim, stopped);
@@ -91,7 +96,8 @@ impl MapScreen {
         let changing = self
             .iso
             .draw(ui, areas.main, bar, &ground, rendering, drawn);
-        changing || self.cut.waiting()
+        self.find_iso_marks(ui.painter(), areas.main, ctx.input(|i| i.time));
+        changing || self.cut.waiting() || finding
     }
 
     /// The dimension segments, the time of day, the turning and the height scale.

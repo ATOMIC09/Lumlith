@@ -19,6 +19,7 @@ mod close_ask;
 mod column;
 mod dates;
 mod file_list;
+mod find;
 mod fly;
 mod focus;
 mod folder_field;

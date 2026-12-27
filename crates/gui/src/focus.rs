@@ -19,6 +19,8 @@ pub enum Region {
     Bar,
     /// The panel under "?", which lies over what comes after.
     Help,
+    /// The field "Find" on the picture and what hangs under it.
+    Find,
     /// The side column.
     Side,
     /// The status bar.
