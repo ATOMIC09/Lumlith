@@ -3,13 +3,13 @@
 use std::path::PathBuf;
 
 use eframe::egui::{self, Rect, pos2};
-use map::MapLevel;
 use project::{SceneBox, SceneFile};
 
 use super::MapScreen;
 use crate::box_view::{self, Arrow, Ends};
 use crate::help;
-use crate::map_save::{self, Request, Size};
+use crate::iso_screen::{Offer, duration_words};
+use crate::map_save::{self, Request, Size, What};
 use crate::menu::{Action, Entry};
 use crate::opened::{Tab, tabs_width};
 use crate::save;
@@ -22,6 +22,8 @@ use crate::scene_bar::{self, Places};
 const MENU: f32 = 188.0;
 /// That of the menu under the arrow beside "Screenshot".
 const SIZES: f32 = 288.0;
+/// That of the isometric view's sizes, whose notes tell the time too.
+const ISO_SIZES: f32 = 368.0;
 
 /// The menu of the map's sizes: those of the part in view, `area`, and those of the whole map.
 fn size_entries(view: &[Size], area: [i32; 4], whole: &[Size]) -> Vec<Entry> {
@@ -46,6 +48,44 @@ fn size_entries(view: &[Size], area: [i32; 4], whole: &[Size]) -> Vec<Entry> {
         }
         entries.push(plain("Whole map", Action::Heading));
         entries.extend(whole.iter().map(|s| size(s, None)));
+    }
+    entries
+}
+
+/// The menu of the isometric view's sizes, each with its pixels and the time it takes where
+/// that is known.
+fn iso_entries(view: &[Offer], whole: &[Offer]) -> Vec<Entry> {
+    let plain = |label: &'static str, action| Entry {
+        label: label.into(),
+        note: None,
+        action,
+    };
+    let entry = |o: &Offer| {
+        let [w, h] = o.size.pixels;
+        // All the land is measured only as it is saved.
+        // One "about" a line: for the pixels of all the land, else for the time.
+        let (about, soon) = match o.area {
+            None => ("about ", ""),
+            Some(_) => ("", "about "),
+        };
+        let time = o.seconds.map(|s| format!(" · {soon}{}", duration_words(s)));
+        Entry {
+            label: o.size.label().into(),
+            note: Some(format!("{about}{w} x {h}{}", time.unwrap_or_default())),
+            action: Action::SaveIso(o.size.level, o.area),
+        }
+    };
+    let mut entries = Vec::new();
+    if !view.is_empty() {
+        entries.push(plain("In view", Action::Heading));
+        entries.extend(view.iter().map(entry));
+    }
+    if !whole.is_empty() {
+        if !entries.is_empty() {
+            entries.push(plain("", Action::Line));
+        }
+        entries.push(plain("Whole map", Action::Heading));
+        entries.extend(whole.iter().map(entry));
     }
     entries
 }
@@ -154,7 +194,7 @@ impl MapScreen {
     pub(super) fn bar_places(&self, ui: &egui::Ui, bar: Rect, saving: bool) -> Places {
         let painter = ui.painter();
         let scene = self.doc_scene().map(|_| self.doc.name());
-        let arrow = self.tab == Tab::Map;
+        let arrow = self.tab != Tab::Preview;
         let right = box_view::ends_left(painter, bar, scene.is_none(), arrow, saving);
         let tabs = tabs_width(painter);
         let mut wants = scene_bar::widths(painter, &self.name, scene.as_deref(), tabs);
@@ -205,9 +245,13 @@ impl MapScreen {
         let share = saving.map.share();
         let places = self.bar_places(ui, bar, share.is_some());
         let least = places.tabs + tabs_width(ui.painter()) + 16.0;
-        let arrow = (self.tab == Tab::Map).then(|| Arrow {
+        let pictured = self.tab != Tab::Iso || self.iso.save_of().is_some();
+        let arrow = (self.tab != Tab::Preview).then(|| Arrow {
             // The bounds are all zero while they are not known.
-            usable: !saving.map.busy() && !self.chunks.is_empty() && self.bounds != [0; 4],
+            usable: !saving.map.busy()
+                && !self.chunks.is_empty()
+                && self.bounds != [0; 4]
+                && pictured,
             open: self.menu.hangs_right(),
         });
         let ends = Ends {
@@ -215,6 +259,7 @@ impl MapScreen {
             help: self.help.is_open(),
             arrow,
             share,
+            left: saving.map.left(),
             note,
         };
         let right = box_view::screenshot_button(ui, bar, ends, least, drawn);
@@ -309,7 +354,15 @@ impl MapScreen {
         }
         self.copy_step(&ctx);
         if let Some((level, area)) = self.map_wanted.take() {
-            self.save_map(&ctx, level, area, saving);
+            let of = self.of;
+            let what = What::Map { of, area, level };
+            self.save_map(&ctx, what, saving);
+        }
+        if let Some((level, area)) = self.iso_wanted.take()
+            && let Some(of) = self.iso.save_of()
+        {
+            let what = What::Iso { of, level, area };
+            self.save_map(&ctx, what, saving);
         }
         self.picture_step(&ctx);
         let save_as = std::mem::take(&mut self.save_as_wanted);
@@ -318,10 +371,18 @@ impl MapScreen {
         }
     }
 
-    /// Opens the menu of the sizes the map can be saved at, under the arrow's right end `at`.
+    /// Opens the menu of the sizes the tab's picture can be saved at, under the arrow's right
+    /// end `at`.
     fn open_sizes(&mut self, at: egui::Pos2) {
         // What is still being typed is part of what is shown.
         self.finish_fields();
+        if self.tab == Tab::Iso {
+            let cache = self.world.cache.as_deref();
+            let (view, whole) = self.iso.save_sizes(&self.chunks, cache);
+            let entries = iso_entries(&view, &whole);
+            self.menu.open_under_right(at, entries, ISO_SIZES);
+            return;
+        }
         let (area, view) = match &self.view {
             Some(view) => {
                 let area = map_save::view_area(view, self.bounds);
@@ -333,14 +394,8 @@ impl MapScreen {
         self.menu.open_under_right(at, entries, SIZES);
     }
 
-    /// Asks where to save the map as it is now, at `level`, and has the job started there.
-    fn save_map(
-        &mut self,
-        ctx: &egui::Context,
-        level: MapLevel,
-        area: Option<[i32; 4]>,
-        saving: &mut Saving,
-    ) {
+    /// Asks where to save the picture `what`, and has the job started there.
+    fn save_map(&mut self, ctx: &egui::Context, what: What, saving: &mut Saving) {
         if !saving.free() || saving.map.busy() {
             return;
         }
@@ -349,14 +404,15 @@ impl MapScreen {
         let folder = saving
             .screenshot_folder()
             .unwrap_or(std::path::Path::new(""));
-        let name = save_picture::map_name(&self.name, folder);
+        let name = match what {
+            What::Map { .. } => save_picture::map_name(&self.name, folder),
+            What::Iso { .. } => save_picture::iso_name(&self.name, folder),
+        };
         let write = saving.map.write(Request {
             world: std::sync::Arc::clone(&self.world),
             packs: std::sync::Arc::clone(&self.packs),
             gpu: self.gpu.clone(),
-            of: self.of,
-            area,
-            level,
+            what,
             // The one chosen takes its place.
             path: PathBuf::new(),
         });
@@ -404,6 +460,8 @@ impl MapScreen {
 
 #[cfg(test)]
 mod tests {
+    use map::MapLevel;
+
     use super::*;
     use crate::view::MapView;
 

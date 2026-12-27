@@ -30,12 +30,14 @@ mod keys;
 mod makers;
 mod picture;
 mod room;
+mod save;
 mod side;
 mod swing;
 #[cfg(test)]
 mod tests;
 
 pub use room::{PICTURE_GAP, Room};
+pub use save::{Offer, duration_words, time_words};
 
 /// The most tiles the window holds, unless the view needs more.
 const TILES: usize = 128;
@@ -145,6 +147,8 @@ pub struct IsoScreen {
     waiting: [bool; 4],
     /// Where the right click was that awaits its block.
     menu_at: Option<Pos2>,
+    /// What the makers have measured, for the time a saving takes.
+    paces: save::Paces,
     /// That click with its block, for the menu.
     clicked: Option<(Pos2, [i32; 3])>,
 }
@@ -198,6 +202,7 @@ impl IsoScreen {
             counts: Vec::new(),
             waiting: [false; 4],
             menu_at: None,
+            paces: Default::default(),
             clicked: None,
         }
     }

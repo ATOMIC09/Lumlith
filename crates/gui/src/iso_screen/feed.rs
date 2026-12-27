@@ -19,7 +19,15 @@ impl IsoScreen {
         let (messages, ended) = self.makers.take();
         for message in messages {
             match message {
-                Message::Step { of, tiles, missing } => self.put(render, of, tiles, missing),
+                Message::Step {
+                    of,
+                    tiles,
+                    missing,
+                    pace,
+                } => {
+                    self.measured(of, pace);
+                    self.put(render, of, tiles, missing);
+                }
                 Message::Swing {
                     id,
                     image,

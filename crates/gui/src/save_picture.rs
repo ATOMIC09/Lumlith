@@ -244,6 +244,11 @@ pub fn map_name(world_name: &str, folder: &Path) -> String {
     file_name(world_name, "map", folder)
 }
 
+/// The same for a picture of the isometric view.
+pub fn iso_name(world_name: &str, folder: &Path) -> String {
+    file_name(world_name, "isometric", folder)
+}
+
 /// The world's name is made valid before the kind is added, so that a long one keeps the kind.
 fn file_name(world_name: &str, kind: &str, folder: &Path) -> String {
     let stem = format!("{} {kind}", file_stem(world_name));

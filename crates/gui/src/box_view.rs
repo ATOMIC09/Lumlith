@@ -10,6 +10,7 @@ use crate::about::{tip, tip_wanted};
 use crate::focus::{self, Region};
 use crate::fonts::{regular, semibold};
 use crate::help;
+use crate::iso_screen::time_words;
 use crate::queue_view::{Icon, draw_icon};
 use crate::render_box::{GRIP, grip_centre, handles, label_places, size_text};
 use crate::scene_bar;
@@ -129,6 +130,8 @@ pub struct Ends<'a> {
     pub arrow: Option<Arrow>,
     /// How much of the map is saved, while it is being saved.
     pub share: Option<f32>,
+    /// The seconds the saving still takes, where that can be told.
+    pub left: Option<f64>,
     /// What became of the last save, and in which colour.
     pub note: Option<(&'a str, Color32)>,
 }
@@ -248,14 +251,18 @@ pub fn screenshot_button(
         text::line(ui.painter(), at, Align::Max, &done, font, theme::TEXT);
         right = number - percent_width(ui.painter());
         end = right - APART;
+        let words = match ends.left {
+            Some(left) => format!("{SAVING}, {} left", time_words(left).to_lowercase()),
+            None => SAVING.to_string(),
+        };
         let galley = ui
             .painter()
-            .layout_no_wrap(SAVING.to_string(), regular(14.0), theme::QUIET);
+            .layout_no_wrap(words.clone(), regular(14.0), theme::QUIET);
         let width = galley.size().x.ceil();
         if end - width >= least {
             let at = pos2(end, middle);
             text::galley(ui.painter(), at, Align::Max, galley, theme::QUIET);
-            drawn.push(SAVING.to_string());
+            drawn.push(words);
             end -= width + APART;
         }
         drawn.push(done);
@@ -488,6 +495,7 @@ mod tests {
                     open: false,
                 }),
                 share: Some(0.425),
+                left: None,
                 note: None,
             };
             let least = places.tabs + tabs + 16.0;

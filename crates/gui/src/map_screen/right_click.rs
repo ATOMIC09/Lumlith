@@ -245,6 +245,7 @@ impl MapScreen {
             Action::SaveAs => self.save_as_wanted = true,
             Action::OpenScene => self.open_scene_wanted = true,
             Action::SaveMap(level, area) => self.map_wanted = Some((level, area)),
+            Action::SaveIso(level, area) => self.iso_wanted = Some((level, area)),
             // Never chosen.
             Action::Heading | Action::Line => {}
         }

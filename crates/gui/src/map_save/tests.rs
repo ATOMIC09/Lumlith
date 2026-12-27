@@ -177,13 +177,15 @@ impl Setup {
             world: Arc::clone(&self.world),
             packs: Arc::clone(&self.packs),
             gpu: self.gpu.clone(),
-            of: MapOf {
-                dim: Dimension::Overworld,
-                cut: None,
-                light: Light::default(),
+            what: What::Map {
+                of: MapOf {
+                    dim: Dimension::Overworld,
+                    cut: None,
+                    light: Light::default(),
+                },
+                area: None,
+                level: MapLevel::new(1, 4).unwrap(),
             },
-            area: None,
-            level: MapLevel::new(1, 4).unwrap(),
             path,
         }
     }
@@ -231,14 +233,13 @@ fn the_picture_is_that_of_the_map_job_and_the_share_rises_to_1() {
     assert!(shares.windows(2).all(|w| w[0] <= w[1]), "{shares:?}");
 
     let packs = setup.packs.wait().as_ref().ok().unwrap();
-    let request = setup.request(path.clone());
     let job = MapJob {
         dim: Dimension::Overworld,
         start: project::scan_start(Dimension::Overworld, None),
         area: None,
         blocks_per_pixel: 1,
         pixels_per_block: 4,
-        shade: request.of.light.shade(request.level),
+        shade: Light::default().shade(MapLevel::new(1, 4).unwrap()),
         biome_colours: false,
         empty: map::Empty::Black,
         column_tints: true,
@@ -346,13 +347,15 @@ fn a_whole_overworld_is_saved_and_timed() {
         }),
         packs: load_packs(folders.clone(), egui::Context::default()),
         gpu,
-        of: MapOf {
-            dim: Dimension::Overworld,
-            cut: None,
-            light: Light::default(),
+        what: What::Map {
+            of: MapOf {
+                dim: Dimension::Overworld,
+                cut: None,
+                light: Light::default(),
+            },
+            area: None,
+            level: MapLevel::ONE,
         },
-        area: None,
-        level: MapLevel::ONE,
         path: out.join("job.png"),
     };
     // The packs are not part of the job's time: the window has them.
@@ -427,13 +430,15 @@ fn a_job_outlives_its_world_and_ends_with_the_program() {
         world: Arc::clone(&world),
         packs: SharedPacks::default(),
         gpu,
-        of: MapOf {
-            dim: Dimension::Overworld,
-            cut: None,
-            light: Light::default(),
+        what: What::Map {
+            of: MapOf {
+                dim: Dimension::Overworld,
+                cut: None,
+                light: Light::default(),
+            },
+            area: None,
+            level: MapLevel::ONE,
         },
-        area: None,
-        level: MapLevel::ONE,
         path: PathBuf::new(),
     });
     saving.poll(&ctx);

@@ -144,6 +144,8 @@ pub struct MapScreen {
     wants_box: Option<NewBox>,
     /// The size of the map chosen in the arrow's menu, with the part of it, if not all.
     map_wanted: Option<(MapLevel, Option<[i32; 4]>)>,
+    /// The same for the isometric view.
+    iso_wanted: Option<(MapLevel, Option<[i64; 4]>)>,
     /// What a job that draws the map needs beside the world.
     packs: SharedPacks,
     gpu: gpu::Gpu,
@@ -270,6 +272,7 @@ impl MapScreen {
             open_scene_wanted: false,
             wants_box: None,
             map_wanted: None,
+            iso_wanted: None,
             packs,
             gpu,
             resume: None,

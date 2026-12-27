@@ -1,6 +1,7 @@
 //! The thread that makes the isometric tiles of an opened world.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -9,7 +10,7 @@ use std::time::Duration;
 use eframe::egui;
 use map::TileKey;
 use project::{
-    ISO_BUDGET, IsoSettings, IsoTile, IsoTiles, IsoTops, IsoView, SceneBox, SceneFile, Sun,
+    ISO_BUDGET, IsoPace, IsoSettings, IsoTile, IsoTiles, IsoTops, IsoView, SceneBox, SceneFile, Sun,
 };
 use world::Dimension;
 
@@ -154,6 +155,29 @@ impl IsoOf {
     }
 }
 
+/// What the tiles of `of` are made of.
+pub fn settings_of(
+    of: IsoOf,
+    cache_dir: Option<PathBuf>,
+    budget: u64,
+    threads: usize,
+) -> IsoSettings {
+    IsoSettings {
+        dim: of.dim(),
+        cut: of.cut,
+        yaw: f64::from(of.yaw),
+        light: project::light_in(scene_at(of.ticks()).path_settings(), of.dim()),
+        sun_turn: of.turn,
+        flat: of.flat,
+        fancy: of.fancy,
+        samples: of.samples,
+        clean: true,
+        cache_dir,
+        budget,
+        threads: Some(threads),
+    }
+}
+
 /// The scene whose sun is that of a time of day.
 pub fn scene_at(ticks: f64) -> SceneFile {
     let bounds = SceneBox {
@@ -187,6 +211,8 @@ pub enum Message {
         tiles: Vec<(TileKey, Drawn)>,
         /// The regions the wanted tiles still lack.
         missing: usize,
+        /// What has been measured of this look so far.
+        pace: IsoPace,
     },
     /// The blocks without files of the regions read so far, when there are more of them.
     Missing(Vec<String>),
@@ -442,20 +468,7 @@ fn work(
         let Some(of) = next else {
             return Ok(());
         };
-        let settings = IsoSettings {
-            dim: of.dim(),
-            cut: of.cut,
-            yaw: f64::from(of.yaw),
-            light: project::light_in(scene_at(of.ticks()).path_settings(), of.dim()),
-            sun_turn: of.turn,
-            flat: of.flat,
-            fancy: of.fancy,
-            samples: of.samples,
-            clean: true,
-            cache_dir: cache_dir.clone(),
-            budget: ISO_BUDGET,
-            threads: Some(threads),
-        };
+        let settings = settings_of(of, cache_dir.clone(), ISO_BUDGET, threads);
         project::with_iso_tiles_unless(
             &world.open,
             &packs.packs,
@@ -712,6 +725,7 @@ fn serve(
             of,
             tiles: states,
             missing: step.missing,
+            pace: tiles.pace(),
         };
         if send.send(message).is_err() {
             return Ok(());

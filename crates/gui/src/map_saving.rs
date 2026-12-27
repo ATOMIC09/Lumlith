@@ -78,6 +78,11 @@ impl MapSaving {
         Some(job.share())
     }
 
+    /// The seconds the job still takes, where it can tell them.
+    pub fn left(&self) -> Option<f64> {
+        self.job.as_ref().filter(|_| !self.stopped)?.left()
+    }
+
     /// Whether a map would be lost if the program ended now.
     pub fn running(&self) -> bool {
         self.share().is_some()

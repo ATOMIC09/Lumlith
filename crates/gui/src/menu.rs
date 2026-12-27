@@ -52,6 +52,8 @@ pub enum Action {
     OpenScene,
     /// Saves the map at this scale; all of the dimension without an area.
     SaveMap(MapLevel, Option<[i32; 4]>),
+    /// Saves the isometric view at this scale; all of the land without an area of its plane.
+    SaveIso(MapLevel, Option<[i64; 4]>),
     /// Heads the rows below it; cannot be chosen.
     Heading,
     /// A line between two groups; cannot be chosen.
