@@ -589,4 +589,8 @@ Known nit for later: `SectionLayer::get` and `Chunk::block` do not check that x 
 - The first run of the tag stopped before the draft (371). With the user's word the tag was moved to `fa8a1c5` and pushed once more; GitHub built the draft from it. The draft is checked: checksums, update signature (another version and a changed byte are refused), no private paths, Defender finds nothing, the window works in both editions. One of 70 scanners marks the command line by a guess (Trapmine, `suspicious.low.ml.score`); window and installer are clean. The release files built here from that state open worlds of both editions, also out of a `.zip`.
 - After the tag, on `main` only: a test that fails when the list of licences is out of date (372).
 - Published by the user on 2026-12-27; the public installer and text pass the check of the self-update.
-- Next: the user decides what comes now; the plan is private (303).
+- Next: 1.2.2 (373); the plan is private (303).
+
+## 1.2.2, see it and find it (begun 2026-12-27)
+
+- The user approved the drawings `design-28-find.png` and `design-29-render.png` (373). Two coders: the render queue (folder `k8`), finding blocks (folder `k9`). Both engines and the field "Find" are built and reviewed; the window of the render and saved places are being built. State in detail: `out/prompts/v122-state.md` (private). Then the shift of flowers in Bedrock.
