@@ -40,7 +40,7 @@ struct CleanParams {
     end: u32,
     spread: u32,
     most: f32,
-    pad: u32,
+    beams: u32,
 }
 
 /// The milliseconds the last cleaning took.
@@ -137,6 +137,8 @@ struct Filter {
     rounds: usize,
     /// `most` of `clean.wgsl`.
     most: f32,
+    /// 1 when the render has sunbeams.
+    beams: u32,
 }
 
 /// The rows of the picture one window writes and reads.
@@ -233,6 +235,7 @@ impl Filter {
             window,
             rounds: STEPS.len(),
             most: ALL_BACK,
+            beams: 0,
         })
     }
 
@@ -258,7 +261,7 @@ impl Filter {
                 end: window.end - window.top,
                 spread: STEPS[self.rounds - 3],
                 most: self.most,
-                pad: 0,
+                beams: self.beams,
             };
             self.queue
                 .write_buffer(buffer, 0, bytemuck::bytes_of(&params));
@@ -312,6 +315,7 @@ impl Filter {
                 (0, camera),
                 (1, first),
                 (2, sums),
+                (3, flags),
                 (4, guides),
                 (5, if self.rounds % 2 == 1 { b } else { a }),
                 (7, &self.out),
@@ -414,6 +418,7 @@ impl Cleaner {
         let whole = self.filter.band >= height;
         let fresh = !whole || self.guides_of != Some(session.view());
         let mut times = CleanTimes::default();
+        self.filter.beams = u32::from(session.settings().sunbeams > 0.0);
         for window in windows(height, self.filter.band) {
             // Rows without a sample below the split need nothing.
             if done == 0 && window.first >= split {

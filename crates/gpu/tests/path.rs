@@ -844,3 +844,53 @@ fn the_gpu_sees_the_cpus_sky_in_the_end() {
         assert!(other * 50 < quick.len(), "glow {glow}: quick {other}");
     }
 }
+
+#[test]
+fn the_gpu_has_the_cpus_sunbeams() {
+    let _guard = gpu::test_lock();
+    let Some(device) = open_gpu() else {
+        return;
+    };
+    let (scene, registry) = scene_and_registry();
+    let atlas = atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default())
+        .with_column_tints(column_tints());
+    let on_gpu = gpu::GpuScene::new(&device, &tracer.pack().unwrap()).unwrap();
+    let settings = Settings {
+        samples: 256,
+        seed: 3,
+        threads: None,
+    };
+    let path = PathSettings {
+        sun: trace::sun_at_angles(120.0, 50.0),
+        sunbeams: 1.0,
+        ..PathSettings::default()
+    };
+    let cam = camera([-5.0, 9.0, -5.0], -45.0, 35.0, None);
+    let cpu = trace::render_path(&tracer, &cam, &settings, &path).unwrap();
+    let params = gpu::CameraParams::new(&cam, on_gpu.box_min());
+    let out = gpu::render_path(&on_gpu, &params, &settings, &path).unwrap();
+    let (c, g) = (mean(&cpu.linear, 1), mean(&out.sums, 256));
+    for k in 0..3 {
+        let ratio = g[k] / c[k];
+        eprintln!("channel {k}: mean ratio {ratio:.5}");
+        assert!((ratio - 1.0).abs() < 0.01, "channel {k}: {ratio}");
+    }
+    // The noise filter leaves the beams' light out of its work and adds it back.
+    let cleaned = gpu::render_path_cleaned(
+        &on_gpu,
+        &params,
+        &settings,
+        &path,
+        None,
+        &trace::Unwatched,
+        &mut |_| false,
+    )
+    .unwrap()
+    .unwrap();
+    let filtered = mean(&cleaned.cleaned, 256);
+    for k in 0..3 {
+        let ratio = filtered[k] / g[k];
+        assert!((ratio - 1.0).abs() < 0.03, "channel {k}: {ratio}");
+    }
+}

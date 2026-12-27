@@ -61,6 +61,8 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
         // What the clouds passed leave of the way, and their light on it.
         var clear = 1.0;
         var clouds = vec3<f32>(0.0);
+        // The colour of the stained glass seen through, on light seen without noise.
+        g_stain = vec3<f32>(1.0);
         // Ends: `bounce` counts up to `light.depth`, kept below the u32 maximum by the CPU.
         for (var bounce = 0u; bounce <= light.depth; bounce++) {
             let found = first_stop(origin, dir, skip_on, skip_cell, skip_part, key, bounce, &through);
@@ -80,7 +82,7 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
                 continue;
             }
             if found.kind == 0u {
-                own += clouds + clear * met_sky(origin, found.d);
+                own += clouds + clear * g_stain * met_sky(origin, found.d);
                 break;
             }
             let hit = found.hit;
@@ -95,7 +97,7 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
                 if bounce != 0u {
                     glow = vec3<f32>(pf(hit.pword, 6u) * hit.lum);
                 }
-                own += clear * (glow * (1.0 - f) + light.fog.xyz * f);
+                own += clear * (g_stain * glow * (1.0 - f) + light.fog.xyz * f);
                 break;
             }
             var n = hit.normal;

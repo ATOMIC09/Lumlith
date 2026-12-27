@@ -123,6 +123,8 @@ pub struct PathSession {
     light: wgpu::Buffer,
     sums: wgpu::Buffer,
     flags: wgpu::Buffer,
+    /// Built with sunbeams: the pipeline has their code and `flags` room for their sums.
+    beams: bool,
     size: [u32; 2],
     path: trace::PathSettings,
     seed: u64,
@@ -160,7 +162,8 @@ impl PathSession {
         if width == 0 || height == 0 {
             return Err("the size must not be zero".to_string());
         }
-        let pipeline = scene.path_pipeline()?.clone();
+        let beams = path.sunbeams > 0.0;
+        let pipeline = scene.path_pipeline(beams)?.clone();
         let bound = scene.bound();
         let device = bound.device.clone();
         let pixels = u64::from(width) * u64::from(height);
@@ -193,16 +196,18 @@ impl PathSession {
             })
         };
         let sums = storage("sums", pixels * 12);
-        // Per pixel a word of flags and, behind them all, the sum of the squared luminances of
-        // its samples.
-        limit_error("the flag buffer", pixels * 8, max_buffer)?;
-        let flags = storage("flags", pixels * 8);
+        // Per pixel a word of flags; behind them all the sum of the squared luminances of its
+        // samples; with sunbeams, behind those their three sums.
+        let flag_bytes = pixels * if beams { 20 } else { 8 };
+        limit_error("the flag buffer", flag_bytes, max_buffer)?;
+        let flags = storage("flags", flag_bytes);
         let bind_group = bind(&bound, &pipeline, [&cam, &sums, &flags, &light]);
         Ok(PathSession {
             queue: bound.queue.clone(),
             aim: bound.aims,
             sky_at: bound.sky_at,
             device,
+            beams,
             pipeline,
             bind_group,
             camera: cam,
@@ -224,11 +229,14 @@ impl PathSession {
     /// Binds the buffers of `scene` anew, keeping the samples: for a scene whose buffers may have
     /// changed, such as a [`crate::RegionScene`] after adding regions. It must be the scene of the
     /// session, showing the same blocks.
-    pub fn rebind(&mut self, scene: &impl Traceable) {
+    pub fn rebind(&mut self, scene: &impl Traceable) -> Result<(), String> {
+        // Regions added since may have brought stained surfaces.
+        self.pipeline = scene.path_pipeline(self.beams)?.clone();
         let buffers = [&self.camera, &self.sums, &self.flags, &self.light];
         let bound = scene.bound();
         self.bind_group = bind(&bound, &self.pipeline, buffers);
         self.sky_at = bound.sky_at;
+        Ok(())
     }
 
     /// Samples every pixel has.
@@ -485,6 +493,9 @@ impl PathSession {
                 "the session's image is {} x {}, not {} x {}",
                 self.size[0], self.size[1], camera.size[0], camera.size[1]
             ));
+        }
+        if path.sunbeams > 0.0 && !self.beams {
+            return Err("a session without sunbeams cannot take them on".to_string());
         }
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(camera));

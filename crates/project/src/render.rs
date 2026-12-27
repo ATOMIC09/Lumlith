@@ -372,7 +372,7 @@ impl RenderJob {
         let mut on_gpu = gpu::GpuScene::new(&device, &words).map_err(Error::Other)?;
         on_gpu.set_aimed_rays(self.aimed);
         let upload_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let pipeline_ms = on_gpu.prepare_path().map_err(other)?;
+        let pipeline_ms = on_gpu.prepare_path(path.sunbeams > 0.0).map_err(other)?;
         let params = gpu::CameraParams::new(&self.camera, on_gpu.box_min());
         let start = Instant::now();
         let in_use = (self.pace == Pace::Window).then(|| state.in_use());

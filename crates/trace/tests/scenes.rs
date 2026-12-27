@@ -336,11 +336,11 @@ fn a_flat_quad_blocks_light_from_below_only_at_its_opaque_texel() {
         let o = [8.0 + (tx + 0.5) / 16.0, 8.001, 8.0 + (tz + 0.5) / 16.0];
         tracer.transmittance(o, up, None)
     };
-    assert_eq!(under(2.0, 3.0), 0.0);
+    assert_eq!(under(2.0, 3.0), [0.0; 3]);
     // The mirrored texel and others are clear.
-    assert_eq!(under(13.0, 3.0), 1.0);
-    assert_eq!(under(2.0, 12.0), 1.0);
-    assert_eq!(under(8.0, 8.0), 1.0);
+    assert_eq!(under(13.0, 3.0), [1.0; 3]);
+    assert_eq!(under(2.0, 12.0), [1.0; 3]);
+    assert_eq!(under(8.0, 8.0), [1.0; 3]);
 }
 
 #[test]
@@ -1324,12 +1324,12 @@ fn a_shadow_ray_keeps_the_light_a_partial_surface_lets_through() {
     let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
     // One water cell above: 0.35 of the light.
     let lit = tracer.transmittance([8.5, 8.5, 8.5], up, None);
-    assert!((lit - 0.35).abs() < 1e-6, "{lit}");
+    assert!(lit.iter().all(|v| (v - 0.35).abs() < 1e-6), "{lit:?}");
     // Free sky: all of it. An opaque cell: none.
-    assert_eq!(tracer.transmittance([2.5, 8.5, 2.5], up, None), 1.0);
+    assert_eq!(tracer.transmittance([2.5, 8.5, 2.5], up, None), [1.0; 3]);
     let (scene, registry) = scene_of(&[("w", [8, 10, 8]), ("blue", [8, 12, 8])], models, 16);
     let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
-    assert_eq!(tracer.transmittance([8.5, 8.5, 8.5], up, None), 0.0);
+    assert_eq!(tracer.transmittance([8.5, 8.5, 8.5], up, None), [0.0; 3]);
 }
 
 #[test]
@@ -1757,4 +1757,146 @@ fn a_waterfall_counts_only_its_own_block_and_not_the_air_behind() {
         .collect();
     let cam = narrow([16.5, 8.5, 6.5], 0.0, 0.0);
     assert_water(through_water(&water, &wall, &cam), 1.0, 1.0);
+}
+
+#[test]
+fn panes_behind_each_other_multiply_the_colour_of_their_light() {
+    let models = vec![("s", blend_cube("stained", Medium::None))];
+    let (scene, registry) = scene_of(&[("s", [8, 10, 8]), ("s", [8, 12, 8])], models, 16);
+    let atlas = see_atlas();
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let up = [0.0, 1.0, 0.0];
+    let both = tracer.transmittance([8.5, 8.5, 8.5], up, None);
+    let one = tracer.transmittance([8.5, 11.5, 8.5], up, None);
+    // Red passes more than the rest, and two panes take twice.
+    assert!(one[0] > 0.5 && one[1] < 0.2 && one[1] == one[2], "{one:?}");
+    for k in 0..3 {
+        assert!((both[k] - one[k] * one[k]).abs() < 1e-6, "{both:?} {one:?}");
+    }
+}
+
+#[test]
+fn sunbeams_add_light_where_the_sun_gets_into_the_air() {
+    let atlas = atlas();
+    let cam = narrow([8.5, 9.5, 2.5], 0.0, 0.0);
+    let shot = |blocks: &[(&'static str, [i32; 3])], sunbeams: f32| {
+        let models = vec![("blue", cube("blue", Opacity::Opaque))];
+        let (scene, registry) = scene_of(blocks, models, 16);
+        let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+        let path = PathSettings {
+            sun: trace::sun_at_angles(180.0, 60.0),
+            sunbeams,
+            ..PathSettings::default()
+        };
+        let settings = Settings {
+            samples: 16,
+            ..Settings::default()
+        };
+        render_path(&tracer, &cam, &settings, &path).unwrap().linear
+    };
+    let open = [("blue", [8, 9, 12])];
+    let (off, on) = (shot(&open, 0.0), shot(&open, 1.0));
+    assert!(off.iter().zip(&on).all(|(a, b)| b > a), "{off:?} {on:?}");
+    // A roof over the whole way leaves the air dark.
+    let mut roofed: Vec<(&'static str, [i32; 3])> = open.to_vec();
+    for x in 0..16 {
+        for z in 0..16 {
+            roofed.push(("blue", [x, 14, z]));
+        }
+    }
+    let (off, on) = (shot(&roofed, 0.0), shot(&roofed, 1.0));
+    assert_eq!(off, on);
+}
+
+#[test]
+fn the_camera_sees_the_colour_of_stained_glass_in_full() {
+    // A lamp seen through two red glass blocks, a pane each; at midnight nothing else
+    // that counts lights the sides of the glass the camera sees.
+    let (scene, registry) = scene_of(
+        &[("s", [8, 8, 5]), ("s", [8, 8, 7]), ("lamp", [8, 8, 9])],
+        vec![
+            ("s", blend_cube("stained", Medium::None)),
+            ("lamp", lamp(1.0)),
+        ],
+        16,
+    );
+    let mut b = AtlasBuilder::new();
+    b.add("stained", 16, 16, solid([200, 20, 20, 102])).unwrap();
+    b.add("white", 16, 16, solid([255; 4])).unwrap();
+    let atlas = b.build(4);
+    let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+    let path = PathSettings {
+        sun: trace::sun_at_time(18000.0),
+        clouds: false,
+        ..PathSettings::default()
+    };
+    let settings = Settings {
+        samples: 4000,
+        seed: 3,
+        threads: None,
+    };
+    let cam = narrow([8.5, 8.5, 3.0], 0.0, 0.0);
+    let out = render_path(&tracer, &cam, &settings, &path).unwrap();
+    // Red: all of its hue passes, as much as of the light that gets through. Two panes multiply.
+    let hue = (linear(20) / linear(200)) as f32;
+    for (k, t) in [1.0, hue, hue].into_iter().enumerate() {
+        let want = t * t;
+        let got = out.linear[12 + k];
+        assert!((got - want).abs() < 0.03, "channel {k}: {got}, {want}");
+    }
+}
+
+#[test]
+fn sunbeams_are_strong_under_a_roof_and_weak_under_the_open_sky() {
+    // A level ray into the sky; the sun is low in +x and passes beside the roof above the ray.
+    let beam = |roof: bool, walls: bool, altitude: f64| {
+        let mut blocks = vec![("white", [0, 0, 0])];
+        if walls {
+            // High beside the ray, low enough for a high sun to pass over them.
+            for x in [4, 12] {
+                for y in 0..13 {
+                    for z in 0..16 {
+                        blocks.push(("white", [x, y, z]));
+                    }
+                }
+            }
+        }
+        if roof {
+            for x in 5..11 {
+                for z in 0..16 {
+                    blocks.push(("white", [x, 12, z]));
+                }
+            }
+        }
+        let models = vec![("white", cube("white", Opacity::Opaque))];
+        let (scene, registry) = scene_of(&blocks, models, 16);
+        let atlas = atlas();
+        let tracer = Tracer::new(&scene, &registry, &atlas, &TintColours::default());
+        let light = |sunbeams| {
+            let path = PathSettings {
+                sun: trace::sun_at_angles(90.0, altitude),
+                clouds: false,
+                sunbeams,
+                ..PathSettings::default()
+            };
+            let settings = Settings {
+                samples: 4000,
+                seed: 3,
+                threads: None,
+            };
+            let cam = narrow([8.5, 8.5, 0.5], 0.0, 0.0);
+            render_path(&tracer, &cam, &settings, &path).unwrap().linear[13]
+        };
+        light(1.0) - light(0.0)
+    };
+    let (open, roofed) = (beam(false, false, 30.0), beam(true, false, 30.0));
+    assert!(open > 0.0, "{open}");
+    // Much of the sky is hidden by the roof, and there the air counts twenty times as much.
+    assert!(
+        roofed > 4.0 * open && roofed < 20.0 * open,
+        "{roofed}, {open}"
+    );
+    // Walls around leave the sky above, so the air counts as under the open sky.
+    let (open, walled) = (beam(false, false, 80.0), beam(false, true, 80.0));
+    assert!((walled / open - 1.0).abs() < 0.01, "{walled}, {open}");
 }

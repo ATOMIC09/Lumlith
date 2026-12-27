@@ -36,7 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use crate::Gpu;
-use crate::albedo::build_pipeline;
+use crate::albedo::{PathPipelines, build_pipeline, stains};
 use crate::region_atlas::{Image, ImageAtlas};
 use crate::region_data::{BLOCK_HEAD, BRICK_WORDS, PreparedRegion, REGION_BRICKS};
 use crate::region_lamps::{Lamp, border_block, neighbours, reaches};
@@ -123,7 +123,9 @@ pub struct RegionScene {
     device: wgpu::Device,
     queue: wgpu::Queue,
     albedo: wgpu::ComputePipeline,
-    path_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
+    path_pipelines: PathPipelines,
+    /// Some model has surfaces that colour the light that gets through them.
+    stains: bool,
     quick_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
     /// The noise filter's pipelines, built on first use.
     clean_pipelines: std::sync::OnceLock<crate::clean::CleanPipelines>,
@@ -198,7 +200,8 @@ impl RegionScene {
             device,
             queue,
             albedo,
-            path_pipeline: std::sync::OnceLock::new(),
+            path_pipelines: PathPipelines::default(),
+            stains: false,
             quick_pipeline: std::sync::OnceLock::new(),
             clean_pipelines: std::sync::OnceLock::new(),
             view_pipelines: std::sync::OnceLock::new(),
@@ -248,6 +251,7 @@ impl RegionScene {
         for m in models.chunks_mut(2) {
             m[0] += first_part;
         }
+        self.stains |= stains(&words.parts);
         let mut parts = words.parts.clone();
         for p in parts.chunks_mut(trace::PART_WORDS) {
             p[7] += first_face;
@@ -560,7 +564,7 @@ impl RegionScene {
 
     /// Builds the pipeline of path sessions now, so that the first session does not wait for it.
     pub fn prepare_path(&self) -> Result<(), String> {
-        private::Sealed::path_pipeline(self).map(|_| ())
+        private::Sealed::path_pipeline(self, false).map(|_| ())
     }
 
     /// The block at the table's corner, at the dimension's lowest block: the origin of a camera's
@@ -676,13 +680,11 @@ impl private::Sealed for RegionScene {
         }
     }
 
-    fn path_pipeline(&self) -> Result<&wgpu::ComputePipeline, String> {
-        if let Some(pipeline) = self.path_pipeline.get() {
-            return Ok(pipeline);
-        }
+    fn path_pipeline(&self, beams: bool) -> Result<&wgpu::ComputePipeline, String> {
         let shift = self.pool.page_shift;
-        let pipeline = build_pipeline(&self.device, "region path", PATH_WGSL, shift)?;
-        Ok(self.path_pipeline.get_or_init(|| pipeline))
+        let kind = (self.stains, beams);
+        self.path_pipelines
+            .get(&self.device, "region path", PATH_WGSL, shift, kind)
     }
 
     fn quick_pipeline(&self) -> Result<&wgpu::ComputePipeline, String> {

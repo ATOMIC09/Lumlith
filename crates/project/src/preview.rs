@@ -139,7 +139,7 @@ impl Preview {
         if state.cancelled() {
             return Ok(None);
         }
-        on_gpu.prepare_path().map_err(Error::Other)?;
+        on_gpu.prepare_path(false).map_err(Error::Other)?;
         let view = View::new(&on_gpu, scene, &loaded, [1, 1])?;
         Ok(Some(Preview {
             scene: on_gpu,
@@ -196,7 +196,13 @@ impl Preview {
         if camera == view.camera && same_light && seed == view.seed {
             view.session.set_display(path.exposure, path.tone)
         } else {
-            view.session.reset(&camera, &path, seed)
+            // A session built without sunbeams cannot take them on.
+            if path.sunbeams > 0.0 && view.path.sunbeams <= 0.0 {
+                gpu::PathSession::new(&self.scene, &camera, &path, seed)
+                    .map(|session| view.session = session)
+            } else {
+                view.session.reset(&camera, &path, seed)
+            }
         }
         .map_err(Error::Other)?;
         (view.camera, view.path, view.seed) = (camera, path, seed);

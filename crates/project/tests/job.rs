@@ -75,6 +75,7 @@ fn job(dir: &Temp, device: Device, size: (u32, u32), samples: u32) -> RenderJob 
             cloud_height: trace::CLOUD_BASE,
             fog: 0.0,
             place: Default::default(),
+            sunbeams: 0.0,
         }),
         device,
         aimed: true,

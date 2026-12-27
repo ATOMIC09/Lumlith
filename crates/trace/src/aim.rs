@@ -300,17 +300,17 @@ impl Tracer<'_> {
         shade: [f64; 3],
         skip: Option<Spot>,
         u: [f64; 4],
-    ) -> f64 {
+    ) -> [f64; 3] {
         let list = self.reach().candidates(place);
         if list.is_empty() {
-            return 0.0;
+            return [0.0; 3];
         }
         let min = self.scene.bbox().min;
         let rel: [f64; 3] = std::array::from_fn(|a| point[a] - f64::from(min[a]));
         let weight = |i: u32| self.candidate_weight(i, rel, shade);
         let total: f64 = list.iter().map(|&i| weight(i)).sum();
         if total <= 0.0 {
-            return 0.0;
+            return [0.0; 3];
         }
         let target = u[0] * total;
         let mut acc = 0.0;
@@ -325,7 +325,7 @@ impl Tracer<'_> {
         }
         // Rounding alone can leave the last one, which may have no weight.
         if chosen.1 <= 0.0 {
-            return 0.0;
+            return [0.0; 3];
         }
         let p_j = chosen.1 / total;
         let e = self.emitters.emitters[chosen.0 as usize];
@@ -341,42 +341,42 @@ impl Tracer<'_> {
             position,
         }) = model.face_point(ef, a, b)
         else {
-            return 0.0;
+            return [0.0; 3];
         };
         let world: [f64; 3] = std::array::from_fn(|k| e.cell[k] as f64 + local[k] / 16.0);
         let v: [f64; 3] = std::array::from_fn(|k| world[k] - rel[k]);
         let dist2 = dot(v, v);
         if dist2 < 1e-12 {
-            return 0.0;
+            return [0.0; 3];
         }
         let dist = dist2.sqrt();
         let dir = v.map(|c| c / dist);
         let cos_x = dot(shade, dir);
         if cos_x <= 0.0 {
-            return 0.0;
+            return [0.0; 3];
         }
         let mut cos_e = -dot(n_e, dir);
         if ef.face.is_none() {
             cos_e = cos_e.abs();
         }
         if cos_e <= 0.0 {
-            return 0.0;
+            return [0.0; 3];
         }
         let position = match &part.shape {
             CShape::Quad { corners, .. } => quad_position(corners, dir.map(|c| c as f32), a, b),
             _ => position,
         };
         let Some(surface) = self.colour(cface, part, position, e.cell) else {
-            return 0.0;
+            return [0.0; 3];
         };
         let cast = f64::from(part.cast_scale) * f64::from(surface.luminance);
         if cast <= 0.0 {
-            return 0.0;
+            return [0.0; 3];
         }
         // The shadow ray must meet the emitter's cell at the chosen point first.
         // Partial surfaces on the way let part of the light through.
         let (mut from, mut skip, mut travelled, mut crossed) = (point, skip, 0.0, 0);
-        let mut through = 1.0f64;
+        let mut through = [1.0f64; 3];
         loop {
             match self.trace_skipping(from, dir, skip) {
                 Some(h)
@@ -387,13 +387,15 @@ impl Tracer<'_> {
                     break;
                 }
                 Some(h) if h.coverage < 1.0 && crossed < MAX_PARTIAL => {
-                    through *= f64::from(1.0 - h.coverage);
+                    for (all, one) in through.iter_mut().zip(h.through()) {
+                        *all *= f64::from(one);
+                    }
                     travelled += h.t;
                     from = std::array::from_fn(|a| point[a] + dir[a] * travelled);
                     skip = Some(h.spot);
                     crossed += 1;
                 }
-                _ => return 0.0,
+                _ => return [0.0; 3],
             }
         }
         // Balance heuristic against the cosine-weighted bounce ray, which can meet the same
@@ -401,6 +403,6 @@ impl Tracer<'_> {
         // keeps the estimate finite where the point is close to the emitter.
         let p_a = p_j * dist2 / (model.emit_area * cos_e);
         let p_b = cos_x / std::f64::consts::PI;
-        cast * p_b / (p_a + p_b) * through
+        through.map(|t| cast * p_b / (p_a + p_b) * t)
     }
 }

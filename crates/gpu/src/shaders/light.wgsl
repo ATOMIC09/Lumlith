@@ -74,6 +74,8 @@ struct LightU {
     sun_up: u32,
     // 1 when aimed emitter rays are on and the scene has emitters (`Tracer::aims`).
     aim: u32,
+    // `PathSettings::sunbeams`.
+    sunbeams: f32,
     // The first image row of the batch.
     row0: u32,
 }

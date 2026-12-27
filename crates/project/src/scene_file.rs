@@ -147,6 +147,9 @@ pub struct SceneRender {
     pub aimed_rays: bool,
     /// The distance in blocks from which on nothing but fog is seen; 0: no fog.
     pub fog: f32,
+    /// How strongly the light of the sun or the moon shows in the air, 0 (not at all) to 1;
+    /// only path traced pictures have it.
+    pub sunbeams: f32,
     /// The clouds are in the sky; in the End, which has none, the purple glow is.
     pub clouds: bool,
     /// The clouds are drawn also when the eye is above them; see [`SceneFile::clouds_shown`].
@@ -219,6 +222,9 @@ struct Form {
     brightness: f32,
     #[serde(serialize_with = "whole_fog")]
     fog: f32,
+    /// Left out without them, so that other files keep their form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sunbeams: Option<f32>,
     output: OutputForm,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     views: Vec<SceneView>,
@@ -389,6 +395,7 @@ impl Form {
             cloud_height: differs(render.cloud_height, CLOUD_BASE),
             brightness: render.exposure,
             fog: render.fog,
+            sunbeams: differs(render.sunbeams, 0.0),
             output: OutputForm {
                 resolution: [scene.image.width, scene.image.height],
                 samples: render.samples,
@@ -473,6 +480,7 @@ impl Form {
                 tone: advanced.tone.map_or(USUAL_TONE, |tone| tone.0),
                 aimed_rays: advanced.aimed_rays.unwrap_or(USUAL_AIMED_RAYS),
                 fog: self.fog,
+                sunbeams: self.sunbeams.unwrap_or(0.0),
                 clouds: self.clouds,
                 clouds_above: self.clouds_above,
                 cloud_height: self.cloud_height.unwrap_or(CLOUD_BASE),
@@ -547,6 +555,7 @@ impl SceneFile {
                 tone: USUAL_TONE,
                 aimed_rays: USUAL_AIMED_RAYS,
                 fog: 0.0,
+                sunbeams: 0.0,
                 clouds: true,
                 clouds_above: false,
                 cloud_height: CLOUD_BASE,
@@ -564,6 +573,7 @@ impl SceneFile {
             || self.camera.blur != 0.0
             || self.camera.sharp_at.is_some()
             || self.camera.lens == Lens::Panorama
+            || self.render.sunbeams != 0.0
             || !self.views.is_empty();
         if newer { 2 } else { VERSION }
     }
@@ -731,6 +741,9 @@ impl SceneFile {
         if !(self.render.fog.is_finite() && self.render.fog >= 0.0) {
             return fail("fog must be a number of blocks, 0 or more".to_string());
         }
+        if !(0.0..=1.0).contains(&self.render.sunbeams) {
+            return fail("sunbeams must be a number from 0 to 1".to_string());
+        }
         if !(LEAST_CLOUD_HEIGHT..=MOST_CLOUD_HEIGHT).contains(&self.render.cloud_height) {
             return fail(format!(
                 "cloud_height must be a number from {LEAST_CLOUD_HEIGHT} to {MOST_CLOUD_HEIGHT}"
@@ -789,6 +802,7 @@ impl SceneFile {
             exposure: self.render.exposure,
             tone: self.render.tone,
             fog: self.render.fog,
+            sunbeams: self.render.sunbeams,
             clouds: self.clouds_shown(),
             cloud_height: self.render.cloud_height,
             place: match place_of(self.dimension) {
@@ -1032,6 +1046,24 @@ mod tests {
     }
 
     #[test]
+    fn sunbeams_are_written_only_when_there_are_some() {
+        let mut scene = sample();
+        let usual = scene.to_text().unwrap();
+        assert!(!usual.contains("sunbeams"), "{usual}");
+        scene.render.sunbeams = 0.5;
+        let text = scene.to_text().unwrap();
+        assert!(text.contains("\"sunbeams\": 0.5,"), "{text}");
+        assert!(text.contains("\"version\": 2,"), "{text}");
+        let read = SceneFile::from_text(&text).unwrap();
+        assert_eq!(read.render.sunbeams, 0.5);
+        assert_eq!(read.path_settings().sunbeams, 0.5);
+        for wrong in [-0.1, 1.5, f32::NAN] {
+            scene.render.sunbeams = wrong;
+            assert!(scene.to_text().is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
     fn clouds_above_are_shown_only_when_asked_for() {
         let bounds = SceneBox {
             min: [0; 3],
@@ -1272,6 +1304,7 @@ mod tests {
                 tone: Tone::Shoulder,
                 aimed_rays: true,
                 fog: 0.0,
+                sunbeams: 0.0,
                 clouds: true,
                 clouds_above: false,
                 cloud_height: CLOUD_BASE,

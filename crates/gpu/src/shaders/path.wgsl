@@ -8,7 +8,12 @@
 // All maths is f32.
 
 @group(0) @binding(7) var<storage, read_write> sums: array<f32>;
+// Per pixel a word of flags; behind them the sums of the squared luminances; with sunbeams,
+// behind those three sums per pixel of the light the air added, which the noise filter leaves out.
 @group(0) @binding(8) var<storage, read_write> flags: array<u32>;
+
+// False in the path pipeline of a render without sunbeams, which leaves their code out.
+override BEAMS: bool = true;
 
 const TAU: f32 = 6.283185307179586;
 
@@ -106,11 +111,36 @@ fn refract_dir(d: vec3<f32>, n: vec3<f32>, ior: f32) -> vec3<f32> {
     return normalize(eta * d + k * n);
 }
 
+// `Hit::stain`: the light that gets through a partial surface of stained stuff, with `w` 1; all
+// 0 for other surfaces and for grey glass, which let `1 - coverage` of every channel pass.
+fn stain(hit: Hit) -> vec4<f32> {
+    let c = hit.albedo;
+    let most = max(c.x, max(c.y, c.z));
+    // Blend, and no liquid.
+    if !STAINS || words[hit.pword + 1u] != 2u || words[hit.pword + 2u] != 0u || most <= 0.0 || (c.x == c.y && c.y == c.z) {
+        return vec4<f32>(0.0);
+    }
+    let hue = c / most;
+    let k = min((1.0 - hit.coverage) / dot(hue, vec3<f32>(0.2126, 0.7152, 0.0722)), 1.0);
+    return vec4<f32>(hue * k, 1.0);
+}
+
+// `Hit::through`.
+fn through_share(hit: Hit) -> vec3<f32> {
+    let s = stain(hit);
+    return select(vec3<f32>(1.0 - hit.coverage), s.xyz, s.w != 0.0);
+}
+
+// What the stained surfaces the last `first_stop` went on through change of the light.
+var<private> g_stain: vec3<f32>;
+
 // `Tracer::transmittance`: the fraction of light that gets along a ray through see-through
 // surfaces; the ray starts out ignoring the part (`skip_cell`, `skip_part`) when `skip_on`.
-fn transmittance(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<i32>, skip_part: u32) -> f32 {
+fn transmittance(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<i32>, skip_part: u32) -> vec3<f32> {
     var o = origin;
-    var left = 1.0;
+    var left = vec3<f32>(1.0);
+    // The same where no surface is stained: one number, which is faster.
+    var grey = 1.0;
     g_skip_on = skip_on;
     g_skip_cell = skip_cell;
     g_skip_part = skip_part;
@@ -121,20 +151,24 @@ fn transmittance(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: ve
         let hit = trace_counting(o, dir);
         if !hit.found {
             g_want_linear = true;
-            return left;
+            return select(vec3<f32>(grey), left, STAINS);
         }
         if hit.coverage >= 1.0 {
             g_want_linear = true;
-            return 0.0;
+            return vec3<f32>(0.0);
         }
-        left *= 1.0 - hit.coverage;
+        if STAINS {
+            left *= through_share(hit);
+        } else {
+            grey *= 1.0 - hit.coverage;
+        }
         o = o + dir * hit.t;
         g_skip_on = true;
         g_skip_cell = hit.cell;
         g_skip_part = hit.part;
     }
     g_want_linear = true;
-    return 0.0;
+    return vec3<f32>(0.0);
 }
 
 // ---- Aimed rays: aim.rs
@@ -208,10 +242,10 @@ fn aim_density(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, cell: vec3<
 // `Tracer::aim`: the grey radiance factor of one aimed ray from `point` (shading normal `shade`, in
 // `place`) to a candidate emitter, for the light of the emitter chosen with `u`. The ray ignores the
 // part `skip_cell`, `skip_part` when `skip_on`.
-fn aim(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip_cell: vec3<i32>, skip_part: u32, u: vec4<f32>) -> f32 {
+fn aim(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip_cell: vec3<i32>, skip_part: u32, u: vec4<f32>) -> vec3<f32> {
     let range = path_range(place);
     if range.x == range.y {
-        return 0.0;
+        return vec3<f32>(0.0);
     }
     var total = 0.0;
     // Ends: `k` counts up to `range.y`, a list end from our tables.
@@ -219,7 +253,7 @@ fn aim(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip
         total += candidate_weight(list_emitter(k), point, shade);
     }
     if total <= 0.0 {
-        return 0.0;
+        return vec3<f32>(0.0);
     }
     // The emitter: the first whose running weight passes `u.x * total`, else the last.
     let target_w = u.x * total;
@@ -239,7 +273,7 @@ fn aim(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip
     }
     // Rounding alone can leave the last one, which may have no weight.
     if chosen_w <= 0.0 {
-        return 0.0;
+        return vec3<f32>(0.0);
     }
     let p_j = chosen_w / total;
     let cell = emitter_cell(chosen);
@@ -249,7 +283,7 @@ fn aim(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip
     let face_count = words[rec + 1u];
     let emit_area = pf(rec, 2u);
     if face_count == 0u {
-        return 0.0;
+        return vec3<f32>(0.0);
     }
     // A face in proportion to its area, then a uniform point on it.
     var left = u.y * emit_area;
@@ -285,7 +319,7 @@ fn aim(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip
         let mx = pv(part, 12u);
         local = mn + fr * (mx - mn);
         if !has_face(part, face) {
-            return 0.0;
+            return vec3<f32>(0.0);
         }
         n_e = face_normal(face);
         cface = face_base(part, face);
@@ -300,7 +334,7 @@ fn aim(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip
     } else if shape == 2u && face < 6u {
         // `liquid_face_point`
         if !has_face(part, face) {
-            return 0.0;
+            return vec3<f32>(0.0);
         }
         let h = vec4<f32>(pf(part, 9u), pf(part, 10u), pf(part, 11u), pf(part, 12u));
         n_e = face_normal(face);
@@ -352,34 +386,34 @@ fn aim(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip
         }
         cface = face_base(part, face);
     } else {
-        return 0.0;
+        return vec3<f32>(0.0);
     }
     let world = vec3<f32>(cell) + local / 16.0;
     let v = world - point;
     let dist2 = dot(v, v);
     if dist2 < 1e-12 {
-        return 0.0;
+        return vec3<f32>(0.0);
     }
     let dist = sqrt(dist2);
     let dir = v / dist;
     let cos_x = dot(shade, dir);
     if cos_x <= 0.0 {
-        return 0.0;
+        return vec3<f32>(0.0);
     }
     var cos_e = -dot(n_e, dir);
     if shape == 1u {
         cos_e = abs(cos_e);
     }
     if cos_e <= 0.0 {
-        return 0.0;
+        return vec3<f32>(0.0);
     }
     let surface = colour(cface, part, pos, cell);
     if !surface.ok {
-        return 0.0;
+        return vec3<f32>(0.0);
     }
     let cast_k = pf(part, 6u) * surface.lum;
     if cast_k <= 0.0 {
-        return 0.0;
+        return vec3<f32>(0.0);
     }
     // The shadow ray must meet the emitter's cell at the chosen point first. Partial surfaces on the
     // way let part of the light through.
@@ -389,7 +423,8 @@ fn aim(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip
     var sk_part = skip_part;
     var travelled = 0.0;
     var crossed = 0u;
-    var through = 1.0;
+    var through = vec3<f32>(1.0);
+    var grey = 1.0;
     // Only distances, coverages and spots are read.
     g_want_linear = false;
     // Ends: every pass breaks, returns or adds 1 to `crossed`, which it does only below `MAX_PARTIAL`.
@@ -402,7 +437,11 @@ fn aim(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip
             break;
         }
         if h.found && h.coverage < 1.0 && crossed < MAX_PARTIAL {
-            through *= 1.0 - h.coverage;
+            if STAINS {
+                through *= through_share(h);
+            } else {
+                grey *= 1.0 - h.coverage;
+            }
             travelled += h.t;
             origin = point + dir * travelled;
             sk_on = true;
@@ -411,14 +450,14 @@ fn aim(point: vec3<f32>, place: vec3<i32>, shade: vec3<f32>, skip_on: bool, skip
             crossed += 1u;
         } else {
             g_want_linear = true;
-            return 0.0;
+            return vec3<f32>(0.0);
         }
     }
     g_want_linear = true;
     // Balance heuristic against the cosine-weighted bounce ray, which can meet the same point.
     let p_a = p_j * dist2 / (emit_area * cos_e);
     let p_b = cos_x / PI;
-    return cast_k * p_b / (p_a + p_b) * through;
+    return cast_k * p_b / (p_a + p_b) * select(vec3<f32>(grey), through, STAINS);
 }
 
 // What a ray met, see `Stop` in path.rs: kind 0 is `Miss` (`d` is the direction), 1 is `Hit` (the
@@ -457,6 +496,50 @@ fn keep_water(base: vec3<f32>, n: vec3<f32>, d: vec3<f32>, most: f32) {
         g_wet[g_wet_count] = Stretch(base, n, d, most);
         g_wet_count += 1u;
     }
+}
+
+// ---- Sunbeams: `sunbeam` in path.rs
+
+const BEAM_STRENGTH: f32 = 0.05;
+const OPEN: f32 = 0.05;
+const BEAM_DEPTH: f32 = 12.0;
+const BEAM_REACH: f32 = 256.0;
+const BEAM_EVEN: f32 = 0.2;
+const BEAM_FORWARD: f32 = 0.5;
+
+// `beam_phase`.
+fn beam_phase(cos_angle: f32) -> f32 {
+    let g = BEAM_FORWARD;
+    let x = 1.0 + g * g - 2.0 * g * cos_angle;
+    let forward = (1.0 - g * g) / (x * sqrt(x));
+    return BEAM_EVEN + (1.0 - BEAM_EVEN) * forward;
+}
+
+// The light the air adds on the camera's way from `origin` along `dir`, `reach` blocks long, by
+// one shadow ray from the point of the way that `u` (0 to 1) says; a second ray straight up says
+// whether the point is under the open sky.
+fn sunbeam(origin: vec3<f32>, dir: vec3<f32>, reach: f32, u: f32) -> vec3<f32> {
+    // Parallel rays may start far outside the box; the way is then counted from where they enter.
+    var start = 0.0;
+    if cam.ortho != 0u {
+        let cl = clip(origin, dir, vec3<f32>(g_size));
+        start = select(0.0, cl.t0, cl.ok);
+    }
+    let len = min(reach - start, BEAM_REACH);
+    if len <= 0.0 || holds_water(scene_cell(vec3<i32>(floor(origin)))) {
+        return vec3<f32>(0.0);
+    }
+    let share = 1.0 - exp(-len / BEAM_DEPTH);
+    let point = origin + dir * (start - BEAM_DEPTH * log(1.0 - u * share));
+    let sun = light.sun.xyz;
+    let lit = transmittance(point, sun, false, vec3<i32>(0), 0u);
+    if all(lit == vec3<f32>(0.0)) {
+        return vec3<f32>(0.0);
+    }
+    let sky = transmittance(point, vec3<f32>(0.0, 1.0, 0.0), false, vec3<i32>(0), 0u);
+    let open = select(1.0, OPEN, any(sky > vec3<f32>(0.0)));
+    let w = open * BEAM_STRENGTH * light.sunbeams * beam_phase(dot(dir, sun)) * BEAM_DEPTH * share * cloud_shadow(point, sun);
+    return w * lit * light.sun_colour;
 }
 
 // `first_stop`: the first surface a ray stops at. `see` is set when the ray met a partial surface
@@ -510,6 +593,12 @@ fn first_stop(origin: vec3<f32>, dir: vec3<f32>, skip_on: bool, skip_cell: vec3<
             }
             if crossed < MAX_PARTIAL && random(key, bounce, 16u + crossed).x >= hit.coverage {
                 crossed += 1u;
+                if STAINS {
+                    let s = stain(hit);
+                    if s.w != 0.0 {
+                        g_stain *= s.xyz / (1.0 - hit.coverage);
+                    }
+                }
                 travelled += hit.t;
                 sk_on = true;
                 sk_cell = hit.cell;
@@ -567,6 +656,10 @@ struct Radiance {
     see: bool,
 }
 
+// The light the air added to the last `radiance`, not part of its `sum`. A field of `Radiance`
+// would cost time where there are no sunbeams.
+var<private> g_beam: vec3<f32>;
+
 // The camera ray of sample `s` through (`px`, `py`); with a lens it goes through a point of it,
 // even over the samples.
 fn sample_ray(px: f32, py: f32, s: u32) -> array<vec3<f32>, 2> {
@@ -589,6 +682,12 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
     var skip_part = 0u;
     var throughput = vec3<f32>(1.0);
     var sum = vec3<f32>(0.0);
+    if BEAMS {
+        g_beam = vec3<f32>(0.0);
+    }
+    if STAINS {
+        g_stain = vec3<f32>(1.0);
+    }
     var fallback = false;
     // True while the path has only been mirrored since the camera or a diffuse bounce.
     var specular = false;
@@ -644,12 +743,21 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
             let a = u.y * TAU;
             let up = vec3<f32>(r * cos(a), sqrt(max(1.0 - u.x, 0.0)), r * sin(a));
             let entry = g_wet[0].base + g_wet[0].n * OFFSET;
-            if transmittance(entry, up, false, vec3<i32>(0), 0u) > 0.0 {
+            if any(transmittance(entry, up, false, vec3<i32>(0), 0u) > vec3<f32>(0.0)) {
                 wet_light = WATER_DEEP * light.water.xyz * glow;
             }
         }
         // A cloud on the camera's direct way covers what is behind it, at its own distance: before
         // the fog and the water of what it covers. Against the sky it is part of the sky.
+        if BEAMS && bounce == 0u && light.sunbeams > 0.0 && sun_up {
+            var reach = FAR;
+            if g_wet_count > 0u {
+                reach = g_wet_way;
+            } else if found.kind != 0u {
+                reach = found.way;
+            }
+            g_beam = sunbeam(origin, dir, reach, draw(key, 0u, 5u).x);
+        }
         if direct && (found.kind != 0u || g_wet_count > 0u) {
             var reach = found.way;
             if g_wet_count > 0u {
@@ -683,6 +791,9 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
                     throughput *= 1.0 - f;
                 }
             }
+            if STAINS {
+                throughput *= g_stain;
+            }
             sum += throughput * wet_light;
             throughput *= wet_through;
             if bounce == 0u || specular {
@@ -711,6 +822,12 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
                 sum += throughput * light.fog.xyz * f;
                 throughput *= 1.0 - f;
             }
+        }
+        // The stained glass on the way here; after the fog, which is as grey behind it as beside
+        // it.
+        if STAINS {
+            throughput *= g_stain;
+            g_stain = vec3<f32>(1.0);
         }
         sum += throughput * wet_light;
         throughput *= wet_through;
@@ -758,11 +875,11 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
             let c = cos(a);
             let l = sun * cos_t + (frame_t(sun) * c + frame_b(sun) * s) * sin_t;
             let cos_l = dot(shade, l);
-            var lit = 0.0;
+            var lit = vec3<f32>(0.0);
             if cos_l > 0.0 {
                 lit = transmittance(point, l, up_plant, hit.cell, hit.part);
             }
-            if lit > 0.0 {
+            if any(lit > vec3<f32>(0.0)) {
                 let w = SUN_OVER_PI * cos_l * lit * cloud_shadow(point, l);
                 sum += throughput * hit.albedo * w * light.sun_colour;
             }
@@ -781,7 +898,7 @@ fn radiance(px: f32, py: f32, key: u32) -> Radiance {
             let c12 = draw(key, bounce, 2u);
             let c34 = draw(key, bounce, 3u);
             let w = aim(point, place, shade, up_plant, hit.cell, hit.part, vec4<f32>(c12, c34));
-            if w > 0.0 {
+            if any(w > vec3<f32>(0.0)) {
                 sum += throughput * hit.albedo * w;
             }
         }
@@ -825,6 +942,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     // For the noise filter: the sum of the squared luminances of the samples, behind the flags.
     let m = cam.size.x * cam.size.y + index;
     var squares = bitcast<f32>(flags[m]);
+    let beams = BEAMS && light.sunbeams > 0.0;
+    let b = 2u * cam.size.x * cam.size.y + index * 3u;
+    var air = vec3<f32>(0.0);
+    if beams {
+        air = vec3<f32>(bitcast<f32>(flags[b]), bitcast<f32>(flags[b + 1u]), bitcast<f32>(flags[b + 2u]));
+    }
     // Ends: `s` counts up to `light.s1`, fixed for the dispatch.
     for (var s = light.s0; s < light.s1; s++) {
         let key = make_key(noise, s);
@@ -842,10 +965,19 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             flags[index] = u32(r.fallback) | (u32(r.see) << 1u);
         }
         sum += r.sum;
+        if beams {
+            sum += g_beam;
+            air += g_beam;
+        }
         let lum = dot(r.sum, vec3<f32>(0.2126, 0.7152, 0.0722));
         squares += lum * lum;
     }
     flags[m] = bitcast<u32>(squares);
+    if beams {
+        flags[b] = bitcast<u32>(air.x);
+        flags[b + 1u] = bitcast<u32>(air.y);
+        flags[b + 2u] = bitcast<u32>(air.z);
+    }
     sums[index * 3u] = sum.x;
     sums[index * 3u + 1u] = sum.y;
     sums[index * 3u + 2u] = sum.z;

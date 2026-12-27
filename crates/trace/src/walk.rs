@@ -76,6 +76,30 @@ pub struct Hit {
     pub ior: f32,
     /// True when the part holds water.
     pub water: bool,
+    /// True when the part blends and holds no liquid, as stained glass does: light that gets
+    /// through takes its colour.
+    pub stains: bool,
+}
+
+impl Hit {
+    /// The light that gets through a partial surface of stained stuff, per channel: the hue of
+    /// its texel with the luminance `1 - coverage`, as far as the hue allows. `None` for other
+    /// surfaces and for grey glass, which let `1 - coverage` of every channel pass.
+    pub(crate) fn stain(&self) -> Option<[f32; 3]> {
+        let c = self.albedo;
+        let most = c[0].max(c[1]).max(c[2]);
+        if !self.stains || most <= 0.0 || (c[0] == c[1] && c[1] == c[2]) {
+            return None;
+        }
+        let hue = c.map(|v| v / most);
+        let k = ((1.0 - self.coverage) / luminance(hue) as f32).min(1.0);
+        Some(hue.map(|v| v * k))
+    }
+
+    /// The share of the light that gets through a partial surface, per channel.
+    pub(crate) fn through(&self) -> [f32; 3] {
+        self.stain().unwrap_or([1.0 - self.coverage; 3])
+    }
 }
 
 /// A part of a model in a cell of the scene.
@@ -362,6 +386,7 @@ impl<'a> Tracer<'a> {
                     coverage: surface.coverage,
                     ior: cand.part.ior,
                     water: cand.part.medium == Medium::Water,
+                    stains: cand.part.opacity == Opacity::Blend && cand.part.medium == Medium::None,
                 });
             }
             after = (cand.t, cand.index);
@@ -456,7 +481,7 @@ impl<'a> Tracer<'a> {
     }
 
     /// True when the cell at world coordinates holds water, also beside a plant or in a block.
-    fn holds_water(&self, cell: [i64; 3]) -> bool {
+    pub(crate) fn holds_water(&self, cell: [i64; 3]) -> bool {
         let id = self
             .scene
             .cell(cell[0] as i32, cell[1] as i32, cell[2] as i32);
@@ -503,23 +528,26 @@ impl<'a> Tracer<'a> {
         length
     }
 
-    /// The fraction of light that gets along a ray through see-through surfaces: each partial
-    /// surface met lets (1 - coverage) pass. A coverage-1 surface, or more than 16 partial
-    /// ones, block (0). `skip` is the part the ray starts out ignoring.
-    pub fn transmittance(&self, origin: [f64; 3], dir: [f64; 3], skip: Option<Spot>) -> f32 {
-        let (mut o, mut skip, mut left) = (origin, skip, 1.0f32);
+    /// The fraction of light that gets along a ray through see-through surfaces, per channel:
+    /// each partial surface met lets (1 - coverage) pass, stained glass in its colour. A
+    /// coverage-1 surface, or more than 16 partial ones, block (0). `skip` is the part the ray
+    /// starts out ignoring.
+    pub fn transmittance(&self, origin: [f64; 3], dir: [f64; 3], skip: Option<Spot>) -> [f32; 3] {
+        let (mut o, mut skip, mut left) = (origin, skip, [1.0f32; 3]);
         for _ in 0..=MAX_PARTIAL {
             let Some(hit) = self.trace_skipping(o, dir, skip) else {
                 return left;
             };
             if hit.coverage >= 1.0 {
-                return 0.0;
+                return [0.0; 3];
             }
-            left *= 1.0 - hit.coverage;
+            for (l, t) in left.iter_mut().zip(hit.through()) {
+                *l *= t;
+            }
             o = std::array::from_fn(|a| o[a] + dir[a] * hit.t);
             skip = Some(hit.spot);
         }
-        0.0
+        [0.0; 3]
     }
 
     /// The colour of `face` of `part` at `position`, `None` when the texel is see-through.
@@ -1061,5 +1089,49 @@ mod tests {
             n += 1;
         }
         assert_eq!((n, dda.cell[0]), (4, -1));
+    }
+
+    /// A partial surface of stained stuff with the linear colour `albedo`.
+    fn pane(albedo: [f32; 3], coverage: f32) -> Hit {
+        Hit {
+            t: 1.0,
+            rgb: [0; 3],
+            fallback: false,
+            albedo,
+            normal: [0.0, 1.0, 0.0],
+            shade_normal: [0.0, 1.0, 0.0],
+            spot: Spot {
+                cell: [0; 3],
+                part: 0,
+            },
+            emits: false,
+            cast: 0.0,
+            coverage,
+            ior: 0.0,
+            water: false,
+            stains: true,
+        }
+    }
+
+    #[test]
+    fn stained_glass_lets_as_much_light_through_in_its_colour() {
+        // Red: the grey share would be 0.6, more than its hue can carry, so it is the hue.
+        assert_eq!(pane([0.4, 0.0, 0.0], 0.4).through(), [1.0, 0.0, 0.0]);
+        // A light red keeps the luminance 1 - a.
+        let t = pane([0.8, 0.2, 0.2], 0.8).through();
+        assert!((luminance(t) - 0.2).abs() < 1e-6, "{t:?}");
+        assert!((t[0] / t[1] - 4.0).abs() < 1e-5 && t[1] == t[2], "{t:?}");
+        // White and grey glass let grey light through, as does a surface that stains nothing.
+        for albedo in [[0.9; 3], [0.1; 3], [0.0; 3]] {
+            assert_eq!(pane(albedo, 0.4).through(), [1.0 - 0.4; 3]);
+            assert_eq!(pane(albedo, 0.4).stain(), None);
+        }
+        let mut water = pane([0.8, 0.2, 0.2], 0.4);
+        water.stains = false;
+        assert_eq!(water.through(), [1.0 - 0.4; 3]);
+        // Tinted glass is dense and barely coloured: little light, a little of its colour.
+        let t = pane([0.02, 0.015, 0.025], 0.9).through();
+        assert!((luminance(t) - 0.1).abs() < 1e-6, "{t:?}");
+        assert!(t[2] > t[0] && t[0] > t[1], "{t:?}");
     }
 }

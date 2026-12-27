@@ -4,7 +4,7 @@
 //! is an `Rgba8Unorm` texture read with `textureLoad`. The shader is a port of the CPU tracer
 //! (`shaders/albedo.wgsl`).
 
-use crate::path::SkyAt;
+use crate::path::{PATH_WGSL, SkyAt};
 use std::time::Instant;
 
 use wgpu::util::DeviceExt;
@@ -33,8 +33,10 @@ pub struct GpuScene {
     pub(crate) pipeline: wgpu::ComputePipeline,
     /// The pipelines of [`crate::ViewImage`], built on first use.
     pub(crate) view_pipelines: std::sync::OnceLock<crate::view_image::ViewPipelines>,
-    /// The path pipeline, built on first use (see `GpuScene::prepare_path`).
-    pub(crate) path_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
+    /// The path pipelines, built on first use (see `GpuScene::prepare_path`).
+    pub(crate) path_pipelines: PathPipelines,
+    /// The scene has surfaces that colour the light that gets through them.
+    pub(crate) stains: bool,
     quick_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
     /// The noise filter's pipelines, built on first use.
     pub(crate) clean_pipelines: std::sync::OnceLock<crate::clean::CleanPipelines>,
@@ -85,6 +87,45 @@ pub(crate) fn production_checks() -> wgpu::ShaderRuntimeChecks {
     checks
 }
 
+/// Whether a part of `parts` (the words of a parts table) blends and holds no liquid; records of
+/// shape 3 stand for groups of parts.
+pub(crate) fn stains(parts: &[u32]) -> bool {
+    parts
+        .as_chunks::<{ trace::PART_WORDS }>()
+        .0
+        .iter()
+        .any(|p| p[0] != 3 && p[1] == 2 && p[2] == 0)
+}
+
+/// The path pipelines of a scene, one for each mix of stained surfaces and sunbeams, built on
+/// first use: the code of what a render has not is left out, which makes it faster.
+#[derive(Default)]
+pub(crate) struct PathPipelines([std::sync::OnceLock<wgpu::ComputePipeline>; 4]);
+
+impl PathPipelines {
+    /// The pipeline of `source` with or without (`stains`, `beams`).
+    pub(crate) fn get(
+        &self,
+        device: &wgpu::Device,
+        label: &str,
+        source: &str,
+        page_shift: u32,
+        (stains, beams): (bool, bool),
+    ) -> Result<&wgpu::ComputePipeline, String> {
+        let slot = &self.0[usize::from(stains) * 2 + usize::from(beams)];
+        if let Some(pipeline) = slot.get() {
+            return Ok(pipeline);
+        }
+        let flags = [
+            ("STAINS", f64::from(u8::from(stains))),
+            ("BEAMS", f64::from(u8::from(beams))),
+        ];
+        let checks = Some(production_checks());
+        let pipeline = compile(device, label, source, "main", page_shift, &flags, checks)?;
+        Ok(slot.get_or_init(|| pipeline))
+    }
+}
+
 /// Like [`build_pipeline`] with the entry point `entry`.
 pub(crate) fn build_entry_pipeline(
     device: &wgpu::Device,
@@ -94,7 +135,7 @@ pub(crate) fn build_entry_pipeline(
     page_shift: u32,
 ) -> Result<wgpu::ComputePipeline, String> {
     let checks = Some(production_checks());
-    compile(device, label, source, entry, page_shift, checks)
+    compile(device, label, source, entry, page_shift, &[], checks)
 }
 
 /// Like [`build_pipeline`] with `checks` as the shader's run-time checks; `None` for all of them
@@ -106,7 +147,7 @@ pub(crate) fn build_pipeline_with(
     page_shift: u32,
     checks: Option<wgpu::ShaderRuntimeChecks>,
 ) -> Result<wgpu::ComputePipeline, String> {
-    compile(device, label, source, "main", page_shift, checks)
+    compile(device, label, source, "main", page_shift, &[], checks)
 }
 
 fn compile(
@@ -115,6 +156,7 @@ fn compile(
     source: &str,
     entry: &str,
     page_shift: u32,
+    flags: &[(&str, f64)],
     checks: Option<wgpu::ShaderRuntimeChecks>,
 ) -> Result<wgpu::ComputePipeline, String> {
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -135,7 +177,7 @@ fn compile(
         module: &module,
         entry_point: Some(entry),
         compilation_options: wgpu::PipelineCompilationOptions {
-            constants: &[("PAGE_SHIFT", f64::from(page_shift))],
+            constants: &[&[("PAGE_SHIFT", f64::from(page_shift))], flags].concat(),
             ..Default::default()
         },
         cache: None,
@@ -303,7 +345,8 @@ impl GpuScene {
             queue,
             pipeline,
             view_pipelines: std::sync::OnceLock::new(),
-            path_pipeline: std::sync::OnceLock::new(),
+            path_pipelines: PathPipelines::default(),
+            stains: stains(packed.section(3)?),
             quick_pipeline: std::sync::OnceLock::new(),
             clean_pipelines: std::sync::OnceLock::new(),
             words,
@@ -496,11 +539,11 @@ impl private::Sealed for GpuScene {
         }
     }
 
-    fn path_pipeline(&self) -> Result<&wgpu::ComputePipeline, String> {
-        self.prepare_path()?;
-        self.path_pipeline
-            .get()
-            .ok_or_else(|| "the path pipeline is missing".to_string())
+    fn path_pipeline(&self, beams: bool) -> Result<&wgpu::ComputePipeline, String> {
+        let shift = self.page_shift;
+        let kind = (self.stains, beams);
+        self.path_pipelines
+            .get(&self.device, "path", PATH_WGSL, shift, kind)
     }
 
     fn quick_pipeline(&self) -> Result<&wgpu::ComputePipeline, String> {

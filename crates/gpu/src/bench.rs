@@ -114,12 +114,12 @@ pub const COUNT_CHANGES: &[(&str, &str)] = &[
         "see: ptr<function, bool>) -> Stop {\n    b_select(0u);\n",
     ),
     (
-        "skip_cell: vec3<i32>, skip_part: u32) -> f32 {\n    var o = origin;\n",
-        "skip_cell: vec3<i32>, skip_part: u32) -> f32 {\n    b_select(1u);\n    var o = origin;\n",
+        "skip_cell: vec3<i32>, skip_part: u32) -> vec3<f32> {\n    var o = origin;\n",
+        "skip_cell: vec3<i32>, skip_part: u32) -> vec3<f32> {\n    b_select(1u);\n    var o = origin;\n",
     ),
     (
-        "skip_part: u32, u: vec4<f32>) -> f32 {\n",
-        "skip_part: u32, u: vec4<f32>) -> f32 {\n    b_select(2u);\n",
+        "skip_part: u32, u: vec4<f32>) -> vec3<f32> {\n",
+        "skip_part: u32, u: vec4<f32>) -> vec3<f32> {\n    b_select(2u);\n",
     ),
     (
         "dist: f32, cos_e: f32) -> f32 {\n",
@@ -128,8 +128,8 @@ pub const COUNT_CHANGES: &[(&str, &str)] = &[
     // The emitter list entries visited: the sum and the choice of `aim`, the search and the sum
     // of `aim_density`.
     (
-        "if range.x == range.y {\n        return 0.0;\n    }\n    var total = 0.0;\n    // Ends: `k` counts up to `range.y`, a list end from our tables.\n    for (var k = range.x; k < range.y; k++) {\n",
-        "if range.x == range.y {\n        return 0.0;\n    }\n    var total = 0.0;\n    // Ends: `k` counts up to `range.y`, a list end from our tables.\n    for (var k = range.x; k < range.y; k++) {\n        b_add(8u);\n",
+        "if range.x == range.y {\n        return vec3<f32>(0.0);\n    }\n    var total = 0.0;\n    // Ends: `k` counts up to `range.y`, a list end from our tables.\n    for (var k = range.x; k < range.y; k++) {\n",
+        "if range.x == range.y {\n        return vec3<f32>(0.0);\n    }\n    var total = 0.0;\n    // Ends: `k` counts up to `range.y`, a list end from our tables.\n    for (var k = range.x; k < range.y; k++) {\n        b_add(8u);\n",
     ),
     (
         "let e = list_emitter(k);\n        let w = candidate_weight(e, point, shade);\n",
@@ -183,11 +183,7 @@ pub fn variant_pipeline(
 
 /// The unchanged pipeline of the path render, built if it is not yet.
 pub fn production_pipeline(scene: &GpuScene) -> Result<&wgpu::ComputePipeline, String> {
-    scene.prepare_path()?;
-    scene
-        .path_pipeline
-        .get()
-        .ok_or_else(|| "the path pipeline is missing".to_string())
+    crate::scene::private::Sealed::path_pipeline(scene, false)
 }
 
 /// The counts of one ray kind, at one bounce or over all bounces.

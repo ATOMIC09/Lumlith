@@ -7,10 +7,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use crate::albedo::{GpuScene, build_pipeline};
+use crate::albedo::GpuScene;
 use crate::camera::CameraParams;
 use crate::clean::{CleanTimes, Cleaner};
-use crate::scene::{Traceable, shader_source};
+use crate::scene::{Traceable, private, shader_source};
 use crate::session::{PathSession, WINDOW_TARGET_SECONDS};
 
 /// The path shader of one box.
@@ -66,8 +66,12 @@ pub(crate) struct LightParams {
     pub(crate) sun_up: u32,
     /// 1 when aimed emitter rays are on and the scene has emitters.
     aim: u32,
+    /// `PathSettings::sunbeams`.
+    sunbeams: f32,
     /// The first image row of the batch.
     pub(crate) row0: u32,
+    /// The size of a uniform is a multiple of 16 bytes.
+    pad: [u32; 3],
 }
 
 /// A path render on the GPU: the sums of the samples per pixel.
@@ -90,15 +94,11 @@ pub struct PathSums {
 }
 
 impl GpuScene {
-    /// Builds the path pipeline if it is not built yet; returns the milliseconds it took (0 when
-    /// it was built before).
-    pub fn prepare_path(&self) -> Result<f64, String> {
-        if self.path_pipeline.get().is_some() {
-            return Ok(0.0);
-        }
+    /// Builds the path pipeline for renders with or without sunbeams if it is not built yet;
+    /// returns the milliseconds it took (about 0 when it was built before).
+    pub fn prepare_path(&self, sunbeams: bool) -> Result<f64, String> {
         let started = Instant::now();
-        let pipeline = build_pipeline(&self.device, "path", PATH_WGSL, self.page_shift)?;
-        let _ = self.path_pipeline.set(pipeline);
+        private::Sealed::path_pipeline(self, sunbeams)?;
         Ok(started.elapsed().as_secs_f64() * 1000.0)
     }
 }
@@ -120,8 +120,15 @@ pub(crate) fn light_params(
     sky_at: SkyAt,
 ) -> Result<LightParams, String> {
     let len = path.sun.iter().map(|c| c * c).sum::<f64>().sqrt();
-    if !(len.is_finite() && len > 0.0) || !path.exposure.is_finite() || !path.fog.is_finite() {
-        return Err("the sun direction, the exposure and the fog must be finite".to_string());
+    if !(len.is_finite() && len > 0.0)
+        || !path.exposure.is_finite()
+        || !path.fog.is_finite()
+        || !(0.0..=1.0).contains(&path.sunbeams)
+    {
+        return Err(
+            "the sun direction, the exposure and the fog must be finite, sunbeams 0 to 1"
+                .to_string(),
+        );
     }
     let sun = path.sun.map(|c| c / len);
     let cos_radius = trace::SUN_RADIUS_DEGREES.to_radians().cos();
@@ -148,6 +155,8 @@ pub(crate) fn light_params(
         sun_up: from_sky.lamp as u32,
         aim: u32::from(aim),
         row0: 0,
+        sunbeams: path.sunbeams,
+        pad: [0; 3],
         fog: [r, g, b, path.fog],
         sun_colour: from_sky.colour,
         sky_light: v4(from_sky.sky),

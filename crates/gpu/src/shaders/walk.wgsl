@@ -16,6 +16,10 @@
 @group(0) @binding(5) var<storage, read> pool3: array<u32>;
 @group(0) @binding(6) var atlas: texture_2d<f32>;
 
+// False in a path pipeline of a scene without stained surfaces, which leaves their code out: it
+// costs time even where none is met.
+override STAINS: bool = true;
+
 // A page of the pool holds `1 << PAGE_SHIFT` bricks (`Packed::page_shift`).
 override PAGE_SHIFT: u32 = 17u;
 
@@ -472,7 +476,9 @@ fn colour(face: u32, part: u32, position: vec2<f32>, cell: vec3<i32>) -> Surface
     }
     var albedo = vec3<f32>(0.0);
     var lum = 0.0;
-    if g_want_linear {
+    // A surface that blends and holds no liquid takes its colour from the light that gets through
+    // (`stain` in path.wgsl), so shadow rays need it too.
+    if g_want_linear || (STAINS && opacity == 2u && words[part + 2u] == 0u) {
         let plain = to_linear(texel.rgb);
         albedo = plain;
         if !(overlay && texel.a == 0u) {

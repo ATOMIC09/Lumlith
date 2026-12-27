@@ -644,8 +644,8 @@ mod tests {
         let density = |shade| tracer.aim_density(at, place, shade, [3, 5, 3], 3.0, 1.0);
         // The floor below the lamp aims at it; a ceiling there does not.
         assert!(density([0.0, 1.0, 0.0]) > 0.0);
-        assert!(tracer.aim(at, place, [0.0, 1.0, 0.0], None, u) > 0.0);
+        assert!(tracer.aim(at, place, [0.0, 1.0, 0.0], None, u)[0] > 0.0);
         assert_eq!(density([0.0, -1.0, 0.0]), 0.0);
-        assert_eq!(tracer.aim(at, place, [0.0, -1.0, 0.0], None, u), 0.0);
+        assert_eq!(tracer.aim(at, place, [0.0, -1.0, 0.0], None, u), [0.0; 3]);
     }
 }

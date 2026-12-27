@@ -32,6 +32,8 @@ struct CleanU {
     // The most of the light cut off dots and spread that `finish` gives back to a pixel, in that
     // pixel's own smoothed light.
     most: f32,
+    // 1 when the render has sunbeams: their sums are left out of the filter and added back.
+    beams: u32,
 }
 
 // A pixel between the passes: the light without texture and the variance of its luminance (below
@@ -45,7 +47,8 @@ struct Px {
 @group(0) @binding(1) var<uniform> clean: CleanU;
 // Three sums per image pixel.
 @group(0) @binding(2) var<storage, read> sums: array<f32>;
-// Behind one word of flags per image pixel: the sum of the squared luminances of its samples.
+// Behind one word of flags per image pixel: the sum of the squared luminances of its samples;
+// with sunbeams, behind those three sums of the light the air added (see `path.wgsl`).
 @group(0) @binding(3) var<storage, read> moments: array<u32>;
 // Two values per window pixel (`guides.wgsl`).
 @group(0) @binding(4) var<storage, read> guides: array<vec4<f32>>;
@@ -55,6 +58,15 @@ struct Px {
 @group(0) @binding(7) var<storage, read_write> out: array<f32>;
 
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
+
+// The sums of the sunbeams of the image pixel `index`.
+fn beam_sum(index: u32) -> vec3<f32> {
+    if clean.beams == 0u {
+        return vec3<f32>(0.0);
+    }
+    let b = 2u * cam.size.x * cam.size.y + index * 3u;
+    return vec3<f32>(bitcast<f32>(moments[b]), bitcast<f32>(moments[b + 1u]), bitcast<f32>(moments[b + 2u]));
+}
 // The least albedo divided by.
 const FLOOR: f32 = 0.02;
 // How many spreads of its neighbours a pixel may stand above their mean.
@@ -134,7 +146,7 @@ fn prepare(@builtin(global_invocation_id) id: vec3<u32>) {
     var px = Px(vec4<f32>(0.0, 0.0, 0.0, -1.0), vec4<f32>(0.0));
     if samples != 0u && !own_only(p) {
         let n = f32(samples);
-        let mean = vec3<f32>(sums[index * 3u], sums[index * 3u + 1u], sums[index * 3u + 2u]) / n;
+        let mean = (vec3<f32>(sums[index * 3u], sums[index * 3u + 1u], sums[index * 3u + 2u]) - beam_sum(index)) / n;
         let squares = bitcast<f32>(moments[cam.size.x * cam.size.y + index]) / n;
         let lum = dot(mean, LUMA);
         // With very few samples nothing is known: as noisy as it is bright.
@@ -326,7 +338,7 @@ fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
         back *= most / more;
     }
     let value = guides[p * 2u].xyz + albedo_of(p) * (px.light.xyz + back);
-    let sum = max(value, vec3<f32>(0.0)) * samples;
+    let sum = max(value, vec3<f32>(0.0)) * samples + beam_sum(y * cam.size.x + id.x);
     out[index] = sum.x;
     out[index + 1u] = sum.y;
     out[index + 2u] = sum.z;

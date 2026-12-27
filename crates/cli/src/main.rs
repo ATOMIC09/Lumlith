@@ -61,7 +61,7 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
        lumlith neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] [--blur <0..100>] [--sharp-at <x> <y> <z>] [--360] --size <W>x<H> --mode albedo|path|quick|fancy [--game-brightness <0..100>] [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--clouds-above] [--cloud-height <y>] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] [--blur <0..100>] [--sharp-at <x> <y> <z>] [--360] --size <W>x<H> --mode albedo|path|quick|fancy [--game-brightness <0..100>] [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--sunbeams <0..100>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--clouds-above] [--cloud-height <y>] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--no-clean] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--water-depth <0 to 1>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -158,6 +158,8 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
   --tone <curve>        render, path: shoulder (default; highlights above 0.8 roll off towards 1) or none (clamp)
   --fog <blocks>        render, path or quick: the distance fades into the colour of the horizon, nothing
                         else is left from this many blocks on (default 0: no fog)
+  --sunbeams <0..100>   render, path: how strongly the light of the sun or the moon shows in the air
+                        (default: the scene file's, else 0)
   --bits <8|16>         render: PNG depth (default 8)
   --exr <file>          render: also write the linear light (before exposure and tone) as a 32-bit float EXR
   --save-scene <file>   render: also write the world and the view to a scene file
@@ -330,6 +332,8 @@ struct Options {
     exposure: Option<f32>,
     /// `--fog` for `render`: the distance of the full fog in blocks.
     fog: Option<f32>,
+    /// `--sunbeams` for `render`, of 100.
+    sunbeams: Option<f32>,
     /// `--tone`, `--bits` and `--exr` for `render`.
     tone: Option<String>,
     bits: Option<u32>,
@@ -779,6 +783,9 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
                 opts.exposure = Some(iter.next()?.parse().ok()?);
             }
             "--fog" if command == Command::Render => opts.fog = Some(iter.next()?.parse().ok()?),
+            "--sunbeams" if command == Command::Render => {
+                opts.sunbeams = Some(iter.next()?.parse().ok()?)
+            }
             "--tone" if command == Command::Render => opts.tone = Some(iter.next()?.to_string()),
             "--bits" if command == Command::Render => opts.bits = Some(iter.next()?.parse().ok()?),
             "--exr" if command == Command::Render => {
@@ -1773,6 +1780,7 @@ fn scene_from_options(spec: &str, opts: &Options) -> Result<SceneFile, String> {
             tone,
             aimed_rays: !opts.no_aim,
             fog,
+            sunbeams: 0.0,
             clouds: true,
             clouds_above: false,
             cloud_height: project::CLOUD_BASE,
@@ -1815,6 +1823,10 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
     // A saved scene keeps it.
     view.render.clouds &= !opts.no_clouds;
     view.render.clouds_above |= opts.clouds_above;
+    if let Some(sunbeams) = opts.sunbeams {
+        view.render.sunbeams = sunbeams / 100.0;
+        view.validate().map_err(error_text)?;
+    }
     if let Some(height) = opts.cloud_height {
         view.render.cloud_height = height;
         view.validate().map_err(error_text)?;

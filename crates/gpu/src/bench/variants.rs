@@ -276,12 +276,12 @@ const SHORT_BOUNCES: Changes = &[
         "see: ptr<function, bool>) -> Stop {\n    b_limit = select(64.0, FAR, bounce == 0u);\n",
     ),
     (
-        "skip_cell: vec3<i32>, skip_part: u32) -> f32 {\n    var o = origin;\n",
-        "skip_cell: vec3<i32>, skip_part: u32) -> f32 {\n    b_limit = 64.0;\n    var o = origin;\n",
+        "skip_cell: vec3<i32>, skip_part: u32) -> vec3<f32> {\n    var o = origin;\n",
+        "skip_cell: vec3<i32>, skip_part: u32) -> vec3<f32> {\n    b_limit = 64.0;\n    var o = origin;\n",
     ),
     (
-        "skip_part: u32, u: vec4<f32>) -> f32 {\n",
-        "skip_part: u32, u: vec4<f32>) -> f32 {\n    b_limit = 64.0;\n",
+        "skip_part: u32, u: vec4<f32>) -> vec3<f32> {\n",
+        "skip_part: u32, u: vec4<f32>) -> vec3<f32> {\n    b_limit = 64.0;\n",
     ),
     (
         "const NO_PART: u32 = 0xffffffffu;\n",

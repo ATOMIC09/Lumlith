@@ -290,7 +290,7 @@ impl IsoTiles {
                 }
             };
             // Regions that came since, or the lamp lists of `show`, may have moved the buffers.
-            session.rebind(scene);
+            session.rebind(scene).map_err(Error::Other)?;
             let until = if e.samples < FIRST_SAMPLES {
                 FIRST_SAMPLES.min(samples)
             } else {

@@ -37,6 +37,8 @@ pub struct PathSettings {
     pub cloud_height: f64,
     /// The dimension; the sun, the clouds and the seen sky count only in the overworld.
     pub place: Place,
+    /// How strongly the light of the sun or the moon shows in the air, 0 (not at all) to 1.
+    pub sunbeams: f32,
 }
 
 impl Default for PathSettings {
@@ -50,6 +52,7 @@ impl Default for PathSettings {
             clouds: true,
             cloud_height: CLOUD_BASE,
             place: Place::Overworld,
+            sunbeams: 0.0,
         }
     }
 }
@@ -115,6 +118,8 @@ struct Light {
     water: [f32; 3],
     /// Parallel rays see the plain sky.
     parallel: bool,
+    /// [`PathSettings::sunbeams`].
+    sunbeams: f32,
 }
 
 /// Two uniform values in [0, 1) for one use at one bounce of a sample; a pure function of its
@@ -159,13 +164,84 @@ enum Stop {
     Mirror(V3, V3, Spot, f64),
 }
 
+/// How much the air adds, per block of lit way at full strength and a phase of 1.
+const BEAM_STRENGTH: f32 = 0.05;
+/// The share of that which air under the open sky adds: beams show where there is a roof, and
+/// the open is not veiled.
+const OPEN: f32 = 0.05;
+/// The way (in blocks) over which the air's own light is thinned to 1/e on its way to the camera,
+/// so that the long ways of the open do not drown the picture while a short beam still shows.
+/// The scene behind is not dimmed.
+const BEAM_DEPTH: f64 = 12.0;
+/// The farthest (in blocks) the air is looked at.
+const BEAM_REACH: f64 = 256.0;
+/// The share of the air's light that goes evenly to all sides; the rest goes mostly forward.
+const BEAM_EVEN: f64 = 0.2;
+/// How narrowly the rest goes forward (Henyey-Greenstein).
+const BEAM_FORWARD: f64 = 0.5;
+
+/// How much of the light the air sends to the camera when `cos` is the cosine between the camera
+/// ray and the way to the sun; its mean over all directions is 1.
+fn beam_phase(cos: f64) -> f64 {
+    let g = BEAM_FORWARD;
+    let forward = (1.0 - g * g) / (1.0 + g * g - 2.0 * g * cos).powf(1.5);
+    BEAM_EVEN + (1.0 - BEAM_EVEN) * forward
+}
+
+/// The light the air adds on the camera's way from `origin` along `dir`, `reach` blocks long, by
+/// one shadow ray from the point of the way that `u` (0 to 1) says. A second ray from there,
+/// straight up, says whether the point is under the open sky.
+fn sunbeam(
+    tracer: &Tracer<'_>,
+    light: &Light,
+    origin: V3,
+    dir: V3,
+    reach: f64,
+    u: f64,
+) -> [f32; 3] {
+    // Parallel rays may start far outside the box; the way is then counted from where they enter.
+    let start = if light.parallel {
+        tracer.entry_distance(origin, dir)
+    } else {
+        0.0
+    };
+    let length = (reach - start).min(BEAM_REACH);
+    let eye = origin.map(|c| c.floor() as i64);
+    if length <= 0.0 || tracer.holds_water(eye) {
+        return [0.0; 3];
+    }
+    // What the whole way counts for, and a point of it, near ones more often, as they count more.
+    let share = 1.0 - (-length / BEAM_DEPTH).exp();
+    let at = start - BEAM_DEPTH * (1.0 - u * share).ln();
+    let point: V3 = std::array::from_fn(|a| origin[a] + dir[a] * at);
+    let lit = tracer.transmittance(point, light.towards, None);
+    if lit == [0.0; 3] {
+        return [0.0; 3];
+    }
+    let past_clouds = if light.parallel {
+        1.0
+    } else {
+        light
+            .seen
+            .cloud_shadow(point, light.towards, tracer.sky_pictures())
+    };
+    let phase = beam_phase(dot(dir, light.towards));
+    let sky = tracer.transmittance(point, [0.0, 1.0, 0.0], None) != [0.0; 3];
+    let open = if sky { OPEN } else { 1.0 };
+    let w = BEAM_STRENGTH * light.sunbeams * (phase * BEAM_DEPTH * share) as f32 * past_clouds;
+    let w = w * open;
+    std::array::from_fn(|k| w * lit[k] * light.colour[k])
+}
+
 /// The first surface a ray stops at. A surface with coverage `c` below 1 stops it with chance
 /// `c` (a draw of usage 16 plus the number of partial surfaces already crossed); otherwise the
 /// ray goes on from there, ignoring that surface. After 16 crossings the next partial surface
 /// stops it. On a part with an index of refraction the ray is first mirrored with the Fresnel
 /// chance (a draw of usage 32 plus the crossings); a ray that goes on through water bends. `see`
 /// is set when the ray met a partial surface or skipped a same-medium face. With `wet`, the water
-/// the ray goes through from where it bends into it is added to it.
+/// the ray goes through from where it bends into it is added to it. `stain` is multiplied by
+/// what each stained surface the ray goes on through changes of the light.
+#[allow(clippy::too_many_arguments)]
 fn first_stop(
     tracer: &Tracer<'_>,
     origin: V3,
@@ -174,6 +250,7 @@ fn first_stop(
     (key, bounce): (u64, u32),
     see: &mut bool,
     mut wet: Option<&mut Wet>,
+    stain: &mut [f32; 3],
 ) -> Stop {
     // The segment: where it starts, where it points and how far the ray has gone along it.
     let (mut base, mut dir, mut skip, mut travelled) = (origin, dir, skip, 0.0f64);
@@ -215,6 +292,11 @@ fn first_stop(
                 && random(key, bounce, 16 + crossed).0 >= f64::from(hit.coverage)
             {
                 crossed += 1;
+                if let Some(through) = hit.stain() {
+                    for k in 0..3 {
+                        stain[k] *= through[k] / (1.0 - hit.coverage);
+                    }
+                }
                 travelled += hit.t;
                 skip = Some(hit.spot);
                 from = at(travelled);
@@ -257,6 +339,16 @@ fn add_fog(light: &Light, f: f32, throughput: &mut [f32; 3], sum: &mut [f32; 3])
     }
 }
 
+/// The path takes the colour of the stained glass passed; none is left to take after it.
+fn stain_path(throughput: &mut [f32; 3], stain: &mut [f32; 3]) {
+    for (t, s) in throughput
+        .iter_mut()
+        .zip(std::mem::replace(stain, [1.0; 3]))
+    {
+        *t *= s;
+    }
+}
+
 /// Takes the water of a segment into the path: its deep colour is seen when a ray upward from
 /// where the path went into it leaves the box, so that water in a cave stays dark.
 fn through_water(
@@ -278,7 +370,7 @@ fn through_water(
     let r = u1.sqrt();
     let (s, c) = (u2 * TAU).sin_cos();
     let up = [r * c, (1.0 - u1).max(0.0).sqrt(), r * s];
-    if tracer.transmittance(entry, up, None) > 0.0 {
+    if tracer.transmittance(entry, up, None) != [0.0; 3] {
         for k in 0..3 {
             sum[k] += throughput[k] * WATER_DEEP[k] * light.water[k] * wet.glow[k];
         }
@@ -319,6 +411,8 @@ fn radiance(
     // The even light of the first surface that scatters, waiting for the length of its bounce ray.
     let mut even: Option<[f32; 3]> = None;
     let aims = tracer.aims();
+    // The colour of the stained glass passed since the last surface that scattered.
+    let mut stain = [1f32; 3];
     for bounce in 0..=light.depth {
         // Only the camera ray (bounce 0) counts for the see-through statistic.
         let mut seen = false;
@@ -332,6 +426,7 @@ fn radiance(
             (key, bounce),
             &mut seen,
             wet.as_mut(),
+            &mut stain,
         );
         see |= seen && bounce == 0;
         if let Some(term) = even.take() {
@@ -352,6 +447,14 @@ fn radiance(
                 Stop::Miss(_) => None,
             },
         };
+        if bounce == 0 && light.sunbeams > 0.0 && light.lamp != Lamp::None {
+            let u = random(key, 0, 5).0;
+            let reach = reach.unwrap_or(f64::INFINITY);
+            let beam = sunbeam(tracer, light, origin, dir, reach, u);
+            for k in 0..3 {
+                sum[k] += beam[k];
+            }
+        }
         if way.is_some()
             && !light.parallel
             && let Some(reach) = reach
@@ -375,6 +478,8 @@ fn radiance(
                     let f = fog_share((way + length) as f32, light.fog);
                     add_fog(light, f, &mut throughput, &mut sum);
                 }
+                // After the fog, which is as grey behind the glass as beside it.
+                stain_path(&mut throughput, &mut stain);
                 let at = (key, bounce);
                 through_water(tracer, light, wet, at, &mut throughput, &mut sum);
                 (hit, o, d)
@@ -399,6 +504,7 @@ fn radiance(
                     let f = fog_share((way + to_water) as f32, light.fog);
                     add_fog(light, f, &mut throughput, &mut sum);
                 }
+                stain_path(&mut throughput, &mut stain);
                 let at = (key, bounce);
                 through_water(tracer, light, wet, at, &mut throughput, &mut sum);
                 if bounce == 0 || specular {
@@ -492,14 +598,16 @@ fn radiance(
                 } else {
                     light.seen.cloud_shadow(point, l, tracer.sky_pictures())
                 };
-                tracer.transmittance(point, l, skip_here) * past_clouds
+                tracer
+                    .transmittance(point, l, skip_here)
+                    .map(|t| t * past_clouds)
             } else {
-                0.0
+                [0.0; 3]
             };
-            if lit > 0.0 {
-                let w = (SUN_IRRADIANCE / std::f64::consts::PI * cos_l) as f32 * lit;
+            if lit != [0.0; 3] {
+                let w = (SUN_IRRADIANCE / std::f64::consts::PI * cos_l) as f32;
                 for k in 0..3 {
-                    sum[k] += throughput[k] * hit.albedo[k] * w * light.colour[k];
+                    sum[k] += throughput[k] * hit.albedo[k] * (w * lit[k]) * light.colour[k];
                 }
             }
         }
@@ -513,10 +621,11 @@ fn radiance(
             from = Some((place, point, shade));
             let (c1, c2) = random(key, bounce, 2);
             let (c3, c4) = random(key, bounce, 3);
-            let w = tracer.aim(point, place, shade, skip_here, [c1, c2, c3, c4]) as f32;
-            if w > 0.0 {
+            let w = tracer.aim(point, place, shade, skip_here, [c1, c2, c3, c4]);
+            let w = w.map(|w| w as f32);
+            if w != [0.0; 3] {
                 for k in 0..3 {
-                    sum[k] += throughput[k] * hit.albedo[k] * w;
+                    sum[k] += throughput[k] * hit.albedo[k] * w[k];
                 }
             }
         }
@@ -571,8 +680,15 @@ pub fn render_path_watched(
         return Err("samples must be at least 1".to_string());
     }
     let len = dot(path.sun, path.sun).sqrt();
-    if !(len.is_finite() && len > 0.0) || !path.exposure.is_finite() || !path.fog.is_finite() {
-        return Err("the sun direction, the exposure and the fog must be finite".to_string());
+    if !(len.is_finite() && len > 0.0)
+        || !path.exposure.is_finite()
+        || !path.fog.is_finite()
+        || !(0.0..=1.0).contains(&path.sunbeams)
+    {
+        return Err(
+            "the sun direction, the exposure and the fog must be finite, sunbeams 0 to 1"
+                .to_string(),
+        );
     }
     let sun = unit(path.sun);
     let from_sky = path.place.sky_light(sun);
@@ -597,6 +713,7 @@ pub fn render_path_watched(
         place: path.place,
         water: water_level(path.place, sun),
         parallel: camera.ortho.is_some(),
+        sunbeams: path.sunbeams,
     };
     let gain = path.exposure.exp2();
     // The lamp lists of the aimed rays are made here, with all cores, before the threads of the
