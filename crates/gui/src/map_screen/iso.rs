@@ -107,6 +107,7 @@ impl MapScreen {
         let now = ctx.input(|i| i.time);
         self.find_iso_marks(ui.painter(), areas.main, now);
         self.iso_pins(ui.painter(), areas.main, now, drawn);
+        self.find_iso_ring(ui.painter(), areas.main, now);
         let ppp = ctx.pixels_per_point();
         if let Some((_, view, clip)) = self.iso.shown_in(areas.main, ppp) {
             let [r, g, b] = self.iso.sky();

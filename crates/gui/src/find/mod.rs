@@ -10,6 +10,7 @@ use eframe::egui::{self, Context, Event, Id, Key, Pos2, Rect};
 use project::{BiomeHeld, Holdings, MOST_SPOTS, SavedPlace, SignHeld, Sought, Spots, TypedPlace};
 use world::{ChunkPos, Dimension};
 
+mod aim;
 mod card;
 mod draw;
 mod job;
@@ -395,7 +396,17 @@ impl Finder {
         }
     }
 
-    /// Draws what the chosen hit marks on the picture; `place` gives where a point of the
+    /// Draws the ring of the chosen hit, which goes over the pins.
+    pub fn paint_ring(
+        &self,
+        dim: Dimension,
+        painter: &egui::Painter,
+        place: impl Fn([f64; 3]) -> Pos2,
+    ) {
+        self.marks(dim).paint_ring(painter, place);
+    }
+
+    /// Draws what the chosen hit tints and dots on the picture; `place` gives where a point of the
     /// world is on the screen.
     pub fn paint(
         &mut self,

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use super::aim;
 use super::card::{Card, wrapped};
 use super::rows::{self, BETWEEN, EDGE, HEADING, MORE, Pick, ROW, Section};
 use super::{Ask, Env, Finder, Press, field_id};
@@ -13,8 +14,8 @@ use crate::theme;
 use crate::world_info::commas;
 use eframe::egui::text::LayoutJob;
 use eframe::egui::{
-    self, Align, Color32, CursorIcon, Frame, Galley, Margin, Order, Painter, Rect, Sense, Stroke,
-    StrokeKind, TextEdit, TextFormat, pos2, vec2,
+    self, Align, Color32, CursorIcon, Frame, Galley, LayerId, Margin, Order, Painter, Rect, Sense,
+    Stroke, StrokeKind, TextEdit, TextFormat, Vec2, pos2, vec2,
 };
 use project::HIT_LIMIT;
 
@@ -40,6 +41,13 @@ pub(super) enum Under {
     Words(String),
     List(Vec<Section>),
     Card(Card),
+}
+
+/// The text field's place in the picture.
+fn field_in(area: Rect) -> Rect {
+    let width = (area.width() - 2.0 * INSET).clamp(NARROWEST, WIDTH);
+    let min = (area.min + vec2(INSET, INSET)).round();
+    Rect::from_min_size(min, vec2(width, HIGH))
 }
 
 /// One line of `words` at most `width` wide, cut with "…".
@@ -87,9 +95,8 @@ impl Finder {
             self.press(ctx, env, press, asks);
         }
         busy |= self.follow(ctx, env);
-        let width = (env.area.width() - 2.0 * INSET).clamp(NARROWEST, WIDTH);
-        let min = (env.area.min + vec2(INSET, INSET)).round();
-        let field = Rect::from_min_size(min, vec2(width, HIGH));
+        let field = field_in(env.area);
+        let (min, width) = (field.min, field.width());
         let room = env.area.bottom() - INSET - field.bottom() - APART;
         egui::Area::new(egui::Id::unique("find"))
             .order(Order::Middle)
@@ -119,6 +126,20 @@ impl Finder {
             self.told = true;
         }
         busy
+    }
+
+    /// Where the block of a chosen hit is to lie, from the middle of the picture: clear of the
+    /// field and its card as they are now, which may not be what was drawn last.
+    pub fn aside(&mut self, ctx: &egui::Context, env: &Env<'_>) -> Vec2 {
+        let mut all = field_in(env.area);
+        if self.chosen.is_some() {
+            let under = self.card(env);
+            let painter = ctx.layer_painter(LayerId::background());
+            if let Some(high) = self.under_height(&painter, &under, all.width()) {
+                all.max.y += APART + high;
+            }
+        }
+        aim::aside(env.area, all)
     }
 
     /// The list closes when the focus goes elsewhere or the picture is pressed.

@@ -13,6 +13,8 @@ use crate::theme;
 const POINT: f32 = 7.0;
 /// The radius of the chosen place's ring, to the middle of its accent line.
 const RING: f32 = 9.5;
+/// How far the ring reaches from its middle, its dark edge included.
+pub const REACH: f32 = RING + 3.0;
 /// The height of a place whose height is not known, and of the tinted chunks.
 pub const GROUND: i32 = 63;
 /// The share of the accent over a tinted chunk.
@@ -77,7 +79,8 @@ impl Dot {
 }
 
 impl Marks<'_> {
-    /// Draws them within `clip`; `place` gives where a point of the world is on the screen.
+    /// Draws the tint and the points within `clip`; `place` gives where a point of the world is
+    /// on the screen. The ring is apart, as it lies over the pins.
     pub fn paint(
         &self,
         painter: &Painter,
@@ -85,10 +88,9 @@ impl Marks<'_> {
         dot: &mut Dot,
         place: impl Fn([f64; 3]) -> Pos2,
     ) {
-        let ppp = painter.ctx().pixels_per_point();
-        let snap = |p: Pos2| pos2((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp);
         self.tint(painter, clip, &place);
         if !self.points.is_empty() {
+            let ppp = painter.ctx().pixels_per_point();
             let (texture, side) = dot.get(painter.ctx());
             let around = clip.expand(side);
             let mut mesh = egui::Mesh::with_texture(texture);
@@ -99,7 +101,7 @@ impl Marks<'_> {
                 if !around.contains(at) {
                     continue;
                 }
-                let min = snap(at - vec2(side, side) / 2.0);
+                let min = snap(at - vec2(side, side) / 2.0, ppp);
                 // Blocks above one another share a point.
                 if taken.insert([min.x.to_bits(), min.y.to_bits()]) {
                     let rect = Rect::from_min_size(min, vec2(side, side));
@@ -108,8 +110,12 @@ impl Marks<'_> {
             }
             painter.add(mesh);
         }
+    }
+
+    /// Draws the ring of the chosen place.
+    pub fn paint_ring(&self, painter: &Painter, place: impl Fn([f64; 3]) -> Pos2) {
         if let Some(at) = self.ring {
-            let at = snap(place(top_of(at)));
+            let at = snap(place(top_of(at)), painter.ctx().pixels_per_point());
             let [r, g, b] = [theme::ACCENT.r(), theme::ACCENT.g(), theme::ACCENT.b()];
             let inside = Color32::from_rgba_unmultiplied(r, g, b, 64);
             painter.circle_filled(at, RING, inside);
@@ -175,6 +181,11 @@ impl Marks<'_> {
         }
         painter.add(mesh);
     }
+}
+
+/// `p` on a whole physical pixel.
+fn snap(p: Pos2, ppp: f32) -> Pos2 {
+    pos2((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp)
 }
 
 /// The chunks as strips from north to south: x, the first z and the one past the last. They

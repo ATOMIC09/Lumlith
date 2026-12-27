@@ -5,7 +5,7 @@ use eframe::egui::Rect;
 use project::IsoPlane;
 
 use super::IsoScreen;
-use crate::map_screen::near_enough;
+use crate::map_screen::{middle_for, near_enough};
 use crate::view::MapView;
 
 impl IsoScreen {
@@ -16,13 +16,20 @@ impl IsoScreen {
         Some([focus[0], focus[2]])
     }
 
-    /// Flies to have a point of the world in the middle, at a pixel a block or closer.
-    pub fn show_at(&mut self, focus: [f64; 3], now: f64) {
+    /// Flies to have a point of the world `aside` physical pixels from the middle, at a pixel a
+    /// block or closer.
+    pub fn show_at(&mut self, focus: [f64; 3], aside: [f64; 2], now: f64) {
         let plane = self.plane();
         if let Some(view) = &mut self.view {
             let level = near_enough(view.level());
-            view.fly_to(level, plane.to_plane(focus), now);
-            self.focus = focus;
+            let middle = middle_for(plane.to_plane(focus), aside, level);
+            view.fly_to(level, middle, now);
+            // The point in the middle, which turning and resizing keep there.
+            self.focus = if aside == [0.0; 2] {
+                focus
+            } else {
+                plane.at_height(middle, focus[1])
+            };
             self.anchor = Some((view.level(), view.origin()));
         }
     }

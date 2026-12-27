@@ -59,7 +59,7 @@ mod scene;
 mod side;
 mod top;
 
-pub(crate) use find::near_enough;
+pub(crate) use find::{middle_for, near_enough};
 use follow::Follow;
 use places::{blocks, box_text, first_view, unseen_target};
 pub use places::{pixel_area, points, wheel_levels};
@@ -737,6 +737,8 @@ impl MapScreen {
 
         self.find_marks(&painter, clip, now);
         self.map_pins(&painter, clip, now, drawn);
+        // Over the pins and their names, so that nothing hides the chosen find.
+        self.find_ring(&painter, clip, now);
         let Some(view) = &mut self.view else {
             return false;
         };
