@@ -247,6 +247,9 @@ const BIOMES: &[(&str, &str)] = &[
 /// The name of a block for people: of its stored kind, of its id, or the words of its id.
 pub fn block(state: &BlockState) -> String {
     let id = state.name.strip_prefix("minecraft:").unwrap_or(&state.name);
+    if let Some(kind) = crate::plant_moves::flower(state) {
+        return words(kind);
+    }
     if let Some(name) = of_kind(id, state).or_else(|| find(BLOCKS, id)) {
         return name.to_string();
     }

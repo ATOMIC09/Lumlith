@@ -429,6 +429,14 @@ fn build_plain(
     state: &BlockState,
     ctx: u32,
 ) -> Built {
+    // Old chunks hold several flowers under one name; each is built as its own.
+    if let Some(kind) = crate::plant_moves::flower(state) {
+        let state = BlockState {
+            name: format!("minecraft:{kind}"),
+            properties: Vec::new(),
+        };
+        return build_plain(resolve, &state, ctx);
+    }
     let name = short_name(&state.name);
     let ok = |family, model| Built {
         family,

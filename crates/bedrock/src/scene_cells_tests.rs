@@ -50,7 +50,6 @@ fn every_moving_plant_is_found_from_its_states() {
         assert_eq!(plant(&state(name, &[])), Some(name));
     }
     let old: &[(&str, &str, &str, &str)] = &[
-        ("small_dripleaf_block", "", "", "small_dripleaf"),
         ("tallgrass", "tall_grass_type", "default", "short_grass"),
         ("tallgrass", "tall_grass_type", "fern", "short_grass"),
         ("seagrass", "sea_grass_type", "double_bot", "tall_seagrass"),

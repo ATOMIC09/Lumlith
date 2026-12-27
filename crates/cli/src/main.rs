@@ -2194,7 +2194,7 @@ fn icons_command(spec: &str, opts: &Options) -> Result<String, String> {
     let tint_colours = packs.load_tints().map_err(error_text)?.colours(biome)?;
     let source = opened.source();
     let mut registry = Registry::new();
-    let mut cells = BedrockCells::new(stack, &mut registry);
+    let mut cells = BedrockCells::centred(stack, &mut registry);
     let (scene, _) = scene::build(source, bbox, &mut cells).map_err(|e| e.to_string())?;
     let keys = atlas::model_image_keys(&registry);
     let packed = atlas::build_atlas(stack, &keys);

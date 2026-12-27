@@ -275,7 +275,7 @@ fn check_area(
     // The reference: the scene of the area, seen from above, one pixel per texel.
     let started = Instant::now();
     let mut registry = Registry::new();
-    let mut cells = packs.cells(&mut registry);
+    let mut cells = packs.map_cells(&mut registry);
     let bbox = RenderBox::new(request.dim, [x0, y_range.0, z0], [x1, y_range.1, z1])
         .map_err(|e| e.to_string())?;
     let (scene, _) = scene::build(source, bbox, &mut cells).map_err(|e| e.to_string())?;
