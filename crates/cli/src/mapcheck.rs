@@ -302,6 +302,9 @@ fn check_area(
         width: width as u32,
         height: height as u32,
         ortho: Some(f64::from(z1 - z0)),
+        blur: 0.0,
+        sharp: f64::INFINITY,
+        panorama: false,
     };
     camera.validate()?;
     let settings = Settings {

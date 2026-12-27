@@ -65,6 +65,9 @@ pub fn centre_camera(request: &Request, x: i32, z: i32, width: u32, height: u32)
         width,
         height,
         ortho: Some(f64::from(height) / request.pixels_per_block),
+        blur: 0.0,
+        sharp: f64::INFINITY,
+        panorama: false,
     };
     let forward = camera.forward();
     let centre = [f64::from(x), CENTRE_Y, f64::from(z)];

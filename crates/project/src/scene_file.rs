@@ -37,6 +37,27 @@ pub struct SceneFile {
     pub render: SceneRender,
     /// One biome to tint everything with; `None` takes the world's own biomes.
     pub biome: Option<String>,
+    /// Other places to look from, saved with the scene.
+    pub views: Vec<SceneView>,
+}
+
+/// A named camera saved with a scene.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneView {
+    /// What the user calls it; need not be unique.
+    pub name: String,
+    /// The eye, in block coordinates.
+    pub position: [f64; 3],
+    /// Yaw in degrees.
+    pub yaw: f64,
+    /// Pitch in degrees; positive looks down.
+    pub pitch: f64,
+    /// The vertical field of view in degrees.
+    pub field_of_view: f64,
+    /// A point the sharp plane goes through, with blur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sharp_at: Option<[f64; 3]>,
 }
 
 /// The corners of the render box.
@@ -60,6 +81,10 @@ pub struct SceneCamera {
     pub pitch: f64,
     /// The kind of rays.
     pub lens: Lens,
+    /// The blur of a perspective lens, 0 (none) to 1.
+    pub blur: f64,
+    /// A point the sharp plane goes through; `None` takes what the middle of the picture shows.
+    pub sharp_at: Option<[f64; 3]>,
 }
 
 /// The kind of rays a camera casts.
@@ -77,6 +102,8 @@ pub enum Lens {
         /// How many blocks the image height spans.
         height: f64,
     },
+    /// The full sphere around the eye, in a picture twice as wide as high.
+    Panorama,
 }
 
 /// The direction of a field of view.
@@ -190,6 +217,8 @@ struct Form {
     #[serde(serialize_with = "whole_fog")]
     fog: f32,
     output: OutputForm,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    views: Vec<SceneView>,
     #[serde(default, skip_serializing_if = "Advanced::is_empty")]
     advanced: Advanced,
 }
@@ -203,6 +232,10 @@ struct CameraForm {
     /// The vertical one; left out when `advanced` has another lens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     field_of_view: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blur: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sharp_at: Option<[f64; 3]>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -210,6 +243,16 @@ struct CameraForm {
 struct OutputForm {
     resolution: [u32; 2],
     samples: u32,
+    /// Only written for a picture that is not the usual flat one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    picture: Option<PictureForm>,
+}
+
+/// The kinds of picture with a name in the file.
+#[derive(Serialize, Deserialize)]
+enum PictureForm {
+    #[serde(rename = "360")]
+    Panorama,
 }
 
 /// What the window has no control for; only what differs from the usual is written.
@@ -316,7 +359,9 @@ impl Form {
                 axis: Axis::Horizontal,
             } => (None, Some(fov), None),
             Lens::Orthographic { height } => (None, None, Some(height)),
+            Lens::Panorama => (None, None, None),
         };
+        let picture = (scene.camera.lens == Lens::Panorama).then_some(PictureForm::Panorama);
         let (time, sun) = match render.sun {
             Sun::Time(ticks) => (Some(ticks), None),
             Sun::Angles { azimuth, altitude } => (None, Some(Angles { azimuth, altitude })),
@@ -332,6 +377,8 @@ impl Form {
                 yaw: scene.camera.yaw,
                 pitch: scene.camera.pitch,
                 field_of_view,
+                blur: differs(scene.camera.blur, 0.0),
+                sharp_at: scene.camera.sharp_at,
             },
             time,
             clouds: render.clouds,
@@ -342,7 +389,9 @@ impl Form {
             output: OutputForm {
                 resolution: [scene.image.width, scene.image.height],
                 samples: render.samples,
+                picture,
             },
+            views: scene.views.clone(),
             advanced: Advanced {
                 mode: differs(render.mode, USUAL_MODE),
                 seed: differs(render.seed, USUAL_SEED),
@@ -370,21 +419,27 @@ impl Form {
             }
         };
         let perspective = |fov, axis| Lens::Perspective { fov, axis };
-        let lens = match (
+        let flat = match (
             self.camera.field_of_view,
             advanced.horizontal_field_of_view,
             advanced.orthographic_height,
         ) {
-            (Some(fov), None, None) => perspective(fov, Axis::Vertical),
-            (None, Some(fov), None) => perspective(fov, Axis::Horizontal),
-            (None, None, Some(height)) => Lens::Orthographic { height },
-            (None, None, None) => return Err("missing field `field_of_view`".to_string()),
+            (Some(fov), None, None) => Some(perspective(fov, Axis::Vertical)),
+            (None, Some(fov), None) => Some(perspective(fov, Axis::Horizontal)),
+            (None, None, Some(height)) => Some(Lens::Orthographic { height }),
+            (None, None, None) => None,
             _ => {
                 return Err("only one of camera.field_of_view, \
                     advanced.horizontal_field_of_view and advanced.orthographic_height \
                     can be given"
                     .to_string());
             }
+        };
+        // A 360 picture needs none of these; what a file says of them does not count.
+        let lens = match (self.output.picture, flat) {
+            (Some(PictureForm::Panorama), _) => Lens::Panorama,
+            (None, Some(lens)) => lens,
+            (None, None) => return Err("missing field `field_of_view`".to_string()),
         };
         let [width, height] = self.output.resolution;
         Ok(SceneFile {
@@ -397,6 +452,8 @@ impl Form {
                 yaw: self.camera.yaw,
                 pitch: self.camera.pitch,
                 lens,
+                blur: self.camera.blur.unwrap_or(0.0),
+                sharp_at: self.camera.sharp_at,
             },
             image: SceneImage {
                 width,
@@ -418,6 +475,7 @@ impl Form {
                 cloud_height: self.cloud_height.unwrap_or(CLOUD_BASE),
             },
             biome: advanced.biome,
+            views: self.views,
         })
     }
 }
@@ -468,6 +526,8 @@ impl SceneFile {
                     fov: 50.0,
                     axis: Axis::Vertical,
                 },
+                blur: 0.0,
+                sharp_at: None,
             },
             image: SceneImage {
                 width: 1920,
@@ -489,6 +549,7 @@ impl SceneFile {
                 cloud_height: CLOUD_BASE,
             },
             biome: None,
+            views: Vec::new(),
         };
         scene.frame_box();
         scene
@@ -496,10 +557,30 @@ impl SceneFile {
 
     /// The oldest version of the file form that can say all this scene uses.
     fn needed_version(&self) -> u32 {
-        match self.render.mode {
-            SceneMode::Albedo | SceneMode::Path => VERSION,
-            SceneMode::Preview => 2,
+        let newer = self.render.mode == SceneMode::Preview
+            || self.camera.blur != 0.0
+            || self.camera.sharp_at.is_some()
+            || self.camera.lens == Lens::Panorama
+            || !self.views.is_empty();
+        if newer { 2 } else { VERSION }
+    }
+
+    /// The scene seen from view `n` (from 0), with its camera; `None` when there is no such view.
+    /// A 360 picture stays one.
+    pub fn view_scene(&self, n: usize) -> Option<SceneFile> {
+        let view = self.views.get(n)?;
+        let mut scene = self.clone();
+        scene.camera.eye = view.position;
+        scene.camera.yaw = view.yaw;
+        scene.camera.pitch = view.pitch;
+        scene.camera.sharp_at = view.sharp_at;
+        if scene.camera.lens != Lens::Panorama {
+            scene.camera.lens = Lens::Perspective {
+                fov: view.field_of_view,
+                axis: Axis::Vertical,
+            };
         }
+        Some(scene)
     }
 
     /// Whether the eye is above the clouds' under side, where they show only when asked for.
@@ -586,6 +667,43 @@ impl SceneFile {
         if let Err(e) = self.camera().validate() {
             return fail(format!("camera: {e}"));
         }
+        if !(0.0..=1.0).contains(&self.camera.blur) {
+            return fail("camera.blur must be a number from 0 to 1".to_string());
+        }
+        let finite = |p: Option<[f64; 3]>| p.is_none_or(|p| p.iter().all(|v| v.is_finite()));
+        if !finite(self.camera.sharp_at) {
+            return fail("camera.sharp_at must be finite numbers".to_string());
+        }
+        let SceneImage { width, height, .. } = self.image;
+        if self.camera.lens == Lens::Panorama && u64::from(width) != 2 * u64::from(height) {
+            return fail(format!(
+                "a 360 picture must be twice as wide as high, not {width} x {height}"
+            ));
+        }
+        if self.views.len() > MOST_VIEWS {
+            return fail(format!("views: at most {MOST_VIEWS}"));
+        }
+        for (n, view) in self.views.iter().enumerate() {
+            let at = format!("views[{n}]");
+            if !(1..=MOST_NAME).contains(&view.name.chars().count()) {
+                return fail(format!("{at}.name must have 1 to {MOST_NAME} characters"));
+            }
+            if !finite(view.sharp_at) {
+                return fail(format!("{at}.sharp_at must be finite numbers"));
+            }
+            let camera = Camera {
+                eye: view.position,
+                yaw: view.yaw,
+                pitch: view.pitch,
+                fov: view.field_of_view,
+                ortho: None,
+                panorama: false,
+                ..self.camera()
+            };
+            if let Err(e) = camera.validate() {
+                return fail(format!("{at}: {e}"));
+            }
+        }
         if self.render.samples == 0 {
             return fail("output.samples must be at least 1".to_string());
         }
@@ -629,6 +747,7 @@ impl SceneFile {
             Lens::Perspective { fov, axis } => (fov, axis == Axis::Horizontal, None),
             // Parallel rays have no field of view; any valid one will do.
             Lens::Orthographic { height } => (60.0, false, Some(height)),
+            Lens::Panorama => (60.0, false, None),
         };
         Camera {
             eye: self.camera.eye,
@@ -639,6 +758,10 @@ impl SceneFile {
             width: self.image.width,
             height: self.image.height,
             ortho,
+            blur: self.camera.blur,
+            // Everything sharp until `LoadedScene::camera` finds the sharp plane.
+            sharp: f64::INFINITY,
+            panorama: self.camera.lens == Lens::Panorama,
         }
     }
 
@@ -710,6 +833,11 @@ pub fn light_in(light: PathSettings, dimension: Dimension) -> PathSettings {
         ..light
     }
 }
+
+/// The most views of one scene.
+const MOST_VIEWS: usize = 100;
+/// The most characters of a view's name.
+const MOST_NAME: usize = 60;
 
 /// The lowest height a scene's clouds may have.
 const LEAST_CLOUD_HEIGHT: f64 = -64.0;
@@ -1029,6 +1157,67 @@ mod tests {
         }
     }
 
+    #[test]
+    fn blur_a_full_sphere_and_views_go_round() {
+        let mut scene = sample();
+        let plain = scene.to_text().unwrap();
+        for word in ["blur", "sharp_at", "picture", "views", "\"version\": 2"] {
+            assert!(!plain.contains(word), "{word}");
+        }
+        scene.version = 2;
+        scene.camera.blur = 0.4;
+        scene.camera.sharp_at = Some([1.0, 2.5, -3.0]);
+        scene.camera.lens = Lens::Panorama;
+        scene.image.height = 640;
+        scene.views.push(SceneView {
+            name: "Gate".to_string(),
+            position: [4.0, 5.0, 6.0],
+            yaw: 90.0,
+            pitch: 10.0,
+            field_of_view: 70.0,
+            sharp_at: None,
+        });
+        let text = scene.to_text().unwrap();
+        assert!(text.contains("\"picture\": \"360\"") && text.contains("\"version\": 2"));
+        assert_eq!(SceneFile::from_text(&text).unwrap(), scene);
+        let camera = scene.camera();
+        assert!(camera.panorama && camera.blur == 0.4);
+        let view = scene.view_scene(0).unwrap();
+        assert_eq!(view.camera.eye, [4.0, 5.0, 6.0]);
+        assert_eq!(
+            (view.camera.lens, view.camera.sharp_at),
+            (Lens::Panorama, None)
+        );
+        scene.camera.lens = Lens::Orthographic { height: 3.0 };
+        let lens = scene.view_scene(0).unwrap().camera.lens;
+        assert!(matches!(lens, Lens::Perspective { fov, .. } if fov == 70.0));
+        assert!(scene.view_scene(1).is_none());
+    }
+
+    #[test]
+    fn what_a_lens_and_a_view_cannot_be() {
+        let refused = |change: fn(&mut SceneFile)| {
+            let mut scene = sample();
+            change(&mut scene);
+            scene.validate().unwrap_err().to_string()
+        };
+        assert!(refused(|s| s.camera.blur = 1.5).contains("blur"));
+        assert!(refused(|s| s.camera.lens = Lens::Panorama).contains("twice as wide"));
+        fn view(name: &str) -> SceneView {
+            SceneView {
+                name: name.to_string(),
+                position: [0.0; 3],
+                yaw: 0.0,
+                pitch: 0.0,
+                field_of_view: 60.0,
+                sharp_at: None,
+            }
+        }
+        assert!(refused(|s| s.views = vec![view("a"); 101]).contains("100"));
+        assert!(refused(|s| s.views = vec![view("")]).contains("name"));
+        assert!(refused(|s| s.views = vec![view(&"a".repeat(61))]).contains("name"));
+    }
+
     fn sample() -> SceneFile {
         SceneFile {
             version: 1,
@@ -1046,6 +1235,8 @@ mod tests {
                     fov: 104.0,
                     axis: Axis::Vertical,
                 },
+                blur: 0.0,
+                sharp_at: None,
             },
             image: SceneImage {
                 width: 1280,
@@ -1067,6 +1258,7 @@ mod tests {
                 cloud_height: CLOUD_BASE,
             },
             biome: None,
+            views: Vec::new(),
         }
     }
 

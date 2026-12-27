@@ -65,7 +65,7 @@ pub(super) fn render(
     let tag = NEXT_PART.fetch_add(1, Ordering::Relaxed);
     let parts = Parts::new(&order.folder, &order.stem, order.file, tag);
     let job = RenderJob {
-        camera: scene.camera(),
+        camera: loaded.camera(scene),
         settings: scene.settings(None),
         mode: loaded.mode(scene),
         device: Device::Open(gpu.clone()),
@@ -85,7 +85,14 @@ pub(super) fn render(
         return Ok(None);
     };
     drop(loaded);
-    write(&parts.path, order.file, &result).map_err(|e| {
+    let marked = write(&parts.path, order.file, &result).and_then(|()| {
+        if job.camera.panorama && order.file != RenderFile::Exr {
+            trace::mark_panorama(&parts.path)
+        } else {
+            Ok(())
+        }
+    });
+    marked.map_err(|e| {
         Error::Other(format!(
             "cannot write the picture: {e}; choose another folder"
         ))

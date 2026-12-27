@@ -245,7 +245,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     // Ends: `k` counts up to `light.s1 - light.s0`, fixed for the dispatch.
     for (var k = 0u; k < light.s1 - light.s0; k++) {
         let at = vec2<f32>(gid) + places[k].xy;
-        let ray = camera_ray(at.x, at.y);
+        let ray = pixel_ray(at, light.s0 + k, gid);
         g_met = false;
         g_wet = false;
         g_record = array<f32, 8>(0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0);

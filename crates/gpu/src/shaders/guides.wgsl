@@ -49,7 +49,7 @@ fn guides_main(@builtin(global_invocation_id) id: vec3<u32>) {
         if s != 0u {
             at = vec2<f32>(gid) + even_point(s, hash32(g_even_seed + hash32((0xffffu << 8u) | 255u)));
         }
-        let ray = camera_ray(at.x, at.y);
+        let ray = sample_ray(at.x, at.y, s);
         var origin = ray[0];
         var dir = ray[1];
         var skip_on = false;

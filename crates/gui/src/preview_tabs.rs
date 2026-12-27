@@ -247,7 +247,7 @@ fn scene_rows(
     let fov = match scene.camera.lens {
         Lens::Perspective { fov, .. } => fov as f32,
         // The window makes no such scene.
-        Lens::Orthographic { .. } => 50.0,
+        Lens::Orthographic { .. } | Lens::Panorama => 50.0,
     };
     let new = FIELD_OF_VIEW.ui(ui, row, fov, drawn);
     if new != fov {

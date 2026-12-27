@@ -946,6 +946,9 @@ mod tests {
                 width: 1,
                 height: 1,
                 ortho: None,
+                blur: 0.0,
+                sharp: f64::INFINITY,
+                panorama: false,
             };
             camera.forward()
         };

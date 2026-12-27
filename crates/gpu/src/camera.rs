@@ -5,11 +5,12 @@
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CameraParams {
-    /// The eye (perspective) or the centre of the image plane (orthographic); the last is unused.
+    /// The eye (perspective) or the centre of the image plane (orthographic); then the radius of
+    /// the lens, 0 for none.
     pub eye: [f32; 4],
-    /// The unit vector the camera looks along.
+    /// The unit vector the camera looks along; then the distance of the sharp plane with a lens.
     pub forward: [f32; 4],
-    /// The unit vector to the right of the image.
+    /// The unit vector to the right of the image; then 1 for a panorama.
     pub right: [f32; 4],
     /// The unit vector to the top of the image.
     pub up: [f32; 4],
@@ -48,17 +49,32 @@ impl CameraParams {
                 (e, 0)
             }
         };
-        CameraParams {
+        let mut params = CameraParams {
             eye: v4(eye),
             forward: v4(camera.forward()),
             right: v4(camera.right()),
             up: v4(camera.up()),
-            step: [(2.0 * extent[0] / w) as f32, (2.0 * extent[1] / h) as f32],
+            // A panorama steps by angles, in radians.
+            step: if camera.panorama {
+                [
+                    (std::f64::consts::TAU / w) as f32,
+                    (std::f64::consts::PI / h) as f32,
+                ]
+            } else {
+                [(2.0 * extent[0] / w) as f32, (2.0 * extent[1] / h) as f32]
+            },
             size: [camera.width, camera.height],
             ortho,
             place: [0; 2],
             placed: 0,
+        };
+        let radius = camera.lens_radius();
+        if radius > 0.0 {
+            params.eye[3] = radius as f32;
+            params.forward[3] = camera.sharp as f32;
         }
+        params.right[3] = f32::from(u8::from(camera.panorama));
+        params
     }
 
     /// The camera of a part of a larger picture whose first pixel lies at `place` there: the noise

@@ -446,7 +446,10 @@ pub fn write_exr(path: &Path, width: u32, height: u32, linear: &[f32]) -> Result
 
 /// Lets `write` fill `<path>.part` and renames that to `path`, so the file at `path` is either
 /// complete or not written at all. Creates the folder of `path` if it is missing.
-fn write_whole(path: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+pub(crate) fn write_whole(
+    path: &Path,
+    write: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     make_dir(path)?;
     let failed = |e: String| format!("{}: {e}", path.display());
     let mut name = path

@@ -567,11 +567,21 @@ struct Radiance {
     see: bool,
 }
 
+// The camera ray of sample `s` through (`px`, `py`); with a lens it goes through a point of it,
+// even over the samples.
+fn sample_ray(px: f32, py: f32, s: u32) -> array<vec3<f32>, 2> {
+    let ray = camera_ray(px, py);
+    if cam.eye.w == 0.0 {
+        return ray;
+    }
+    return lens_ray(ray, even_point(s, hash32(g_even_seed + hash32(4u))));
+}
+
 // `radiance`: light arriving along one camera ray, in linear RGB, whether its first hit was a
 // fallback and whether the ray met a see-through surface.
 fn radiance(px: f32, py: f32, key: u32) -> Radiance {
     var see = false;
-    let ray = camera_ray(px, py);
+    let ray = sample_ray(px, py, g_sample);
     var origin = ray[0];
     var dir = ray[1];
     var skip_on = false;

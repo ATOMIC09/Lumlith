@@ -6,7 +6,6 @@ use std::time::Instant;
 use trace::PathSettings;
 use world::Dimension;
 
-use crate::nether_fog::{self, FogGrid};
 use crate::queue_files::thumbnail;
 use crate::{Error, JobState, LoadedScene, OpenWorld, Packs, Picture, SceneBox, SceneFile, Tints};
 
@@ -24,8 +23,8 @@ pub struct Preview {
     bounds: SceneBox,
     biome: Option<String>,
     aimed: bool,
-    /// The fog colours of the biomes; only in the Nether.
-    fog: Option<FogGrid>,
+    /// Kept for the sharp plane of a blurring lens, and for the fog colours in the Nether.
+    loaded: LoadedScene,
     view: View,
     /// Built by the first pick.
     pick: Option<gpu::PickPass>,
@@ -50,13 +49,13 @@ struct View {
 fn view_of(
     on_gpu: &gpu::GpuScene,
     scene: &SceneFile,
-    fog: Option<&FogGrid>,
+    loaded: &LoadedScene,
     [width, height]: [u32; 2],
 ) -> Result<(gpu::CameraParams, PathSettings, u64), Error> {
-    let mut camera = scene.camera();
+    let mut camera = loaded.camera(scene);
     (camera.width, camera.height) = (width, height);
     camera.validate().map_err(Error::Other)?;
-    let path = nether_fog::path_settings(scene, fog);
+    let path = loaded.path_settings(scene);
     if !path.exposure.is_finite() {
         return Err(Error::Other("the exposure must be finite".to_string()));
     }
@@ -68,10 +67,10 @@ impl View {
     fn new(
         on_gpu: &gpu::GpuScene,
         scene: &SceneFile,
-        fog: Option<&FogGrid>,
+        loaded: &LoadedScene,
         size: [u32; 2],
     ) -> Result<View, Error> {
-        let (camera, path, seed) = view_of(on_gpu, scene, fog, size)?;
+        let (camera, path, seed) = view_of(on_gpu, scene, loaded, size)?;
         Ok(View {
             image: gpu::ViewImage::new(on_gpu, size).map_err(Error::Other)?,
             session: gpu::PathSession::new(on_gpu, &camera, &path, seed).map_err(Error::Other)?,
@@ -113,9 +112,7 @@ impl Preview {
         tracer.set_aimed_rays(aimed);
         let words = tracer.pack().map_err(Error::Other)?;
         drop(tracer);
-        let fog = loaded.fog_grid().cloned();
         let missing = loaded.stats().missing_blocks.clone();
-        drop(loaded);
         if state.cancelled() {
             return Ok(None);
         }
@@ -127,14 +124,14 @@ impl Preview {
             return Ok(None);
         }
         on_gpu.prepare_path().map_err(Error::Other)?;
-        let view = View::new(&on_gpu, scene, fog.as_ref(), [1, 1])?;
+        let view = View::new(&on_gpu, scene, &loaded, [1, 1])?;
         Ok(Some(Preview {
             scene: on_gpu,
             dimension: scene.dimension,
             bounds: scene.bounds,
             biome: scene.biome.clone(),
             aimed,
-            fog,
+            loaded,
             view,
             pick: None,
             clean: true,
@@ -167,10 +164,10 @@ impl Preview {
             ));
         }
         if size != self.view.image.size() {
-            self.view = View::new(&self.scene, scene, self.fog.as_ref(), size)?;
+            self.view = View::new(&self.scene, scene, &self.loaded, size)?;
             return Ok(());
         }
-        let (camera, path, seed) = view_of(&self.scene, scene, self.fog.as_ref(), size)?;
+        let (camera, path, seed) = view_of(&self.scene, scene, &self.loaded, size)?;
         let view = &mut self.view;
         // The sums do not depend on the exposure and the tone curve.
         let same_light = view.path
@@ -206,12 +203,17 @@ impl Preview {
             .map_err(Error::Other)
     }
 
-    /// Takes one short step from the quick picture towards the mean of [`gpu::QUICK_RAYS`] rays
+    /// Takes one short step from the quick picture towards the mean of [`gpu::quick_rays`] rays
     /// per pixel; the image changes only where the answer says it is shown.
     pub fn refine(&mut self) -> Result<gpu::Refined, Error> {
         let view = &mut self.view;
         view.image
-            .refine_quick(&self.scene, &view.camera, &view.path, gpu::QUICK_RAYS)
+            .refine_quick(
+                &self.scene,
+                &view.camera,
+                &view.path,
+                gpu::quick_rays(&view.camera),
+            )
             .map_err(Error::Other)
     }
 

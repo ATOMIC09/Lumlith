@@ -25,7 +25,9 @@ fn main() {
     let y = (0.5 * f32(cam.size.y) - f32(pixel.y) - 0.5) * cam.step.y;
     var o = cam.eye.xyz;
     var d = cam.forward.xyz;
-    if cam.ortho == 0u {
+    if cam.right.w != 0.0 {
+        d = (cam.forward.xyz * cos(x) + cam.right.xyz * sin(x)) * cos(y) + cam.up.xyz * sin(y);
+    } else if cam.ortho == 0u {
         d = normalize(cam.forward.xyz + cam.right.xyz * x + cam.up.xyz * y);
     } else {
         o = o + cam.right.xyz * x + cam.up.xyz * y;

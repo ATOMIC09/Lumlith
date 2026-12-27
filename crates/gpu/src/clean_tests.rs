@@ -74,6 +74,9 @@ fn clean(pixel: impl Fn(u32, u32) -> Pixel, window_pixels: u64) -> Option<(Vec<f
         width: W,
         height: H,
         ortho: Some(f64::from(H) / 16.0),
+        blur: 0.0,
+        sharp: f64::INFINITY,
+        panorama: false,
     };
     let camera = buffer(
         bytemuck::bytes_of(&CameraParams::new(&camera, [0; 3])),

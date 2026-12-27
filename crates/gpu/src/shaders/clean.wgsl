@@ -98,7 +98,11 @@ fn place(x: u32, y: u32) -> Place {
     let t = guides[p * 2u].w;
     var point: vec3<f32>;
     var wide = cam.step.y;
-    if cam.ortho == 0u {
+    if cam.right.w != 0.0 {
+        let d = (cam.forward.xyz * cos(u) + cam.right.xyz * sin(u)) * cos(v) + cam.up.xyz * sin(v);
+        point = cam.eye.xyz + d * t;
+        wide *= t;
+    } else if cam.ortho == 0u {
         point = cam.eye.xyz + normalize(cam.forward.xyz + cam.right.xyz * u + cam.up.xyz * v) * t;
         wide *= t;
     } else {

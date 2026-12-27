@@ -60,7 +60,7 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
        lumlith neighbours <world> [--dim overworld|nether|end] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith icons <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--biome <name>] [--packs-dir <dir>] [--verify] [--out <file>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith scene <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> [--probe <x>,<y>,<z>]... [--words] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
-       lumlith render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] --size <W>x<H> --mode albedo|path|quick|fancy [--game-brightness <0..100>] [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--clouds-above] [--cloud-height <y>] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
+       lumlith render <world> --box <dim> <x0> <y0> <z0> <x1> <y1> <z1> --camera <x> <y> <z> --yaw <deg> --pitch <deg> --fov <deg> [--hfov] [--ortho <blocks>] [--blur <0..100>] [--sharp-at <x> <y> <z>] [--360] --size <W>x<H> --mode albedo|path|quick|fancy [--game-brightness <0..100>] [--samples <n>] [--seed <n>] [--threads <n>] [--depth <n>] [--time <ticks>] [--sun-azimuth <deg> --sun-altitude <deg>] [--exposure <stops>] [--tone shoulder|none] [--fog <blocks>] [--bits 8|16] [--exr <file>] [--no-aim] [--clean] [--no-clean] [--no-clouds] [--clouds-above] [--cloud-height <y>] [--reference <file.exr>] [--biome <name>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--save-scene <file>] [--out <file>] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith render --scene <file> [--out <file>] [--exr <file>] [--threads <n>] [--no-clean] [--reference <file.exr>] [--gpu [--adapter <text>] [--compare] [--bench counts|times|variants|session]] [--packs-dir <dir>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith columns <world> [--dim overworld|nether|end] [--region <rx> <rz>] [--probe <x> <z>]... [--top <y>] [--bench cuts] [--packs-dir <dir>] [--threads <n>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
        lumlith map <world> [--dim overworld|nether|end] [--area <x0> <z0> <x1> <z1>] [--blocks-per-pixel <n>] [--pixels-per-block <n>] [--top <y>] [--shade] [--biome-colours] [--empty black|transparent|grey] [--biome <name>] [--sun-azimuth <deg>] [--sun-altitude <deg>] [--water-depth <0 to 1>] [--no-water-depth] [--cache-dir <dir>] [--no-cache] [--threads <n>] [--gpu [--adapter <text>] [--compare] [--tiles]] [--packs-dir <dir>] [--out <file>] [--java-dir <dir>] [--worlds-dir <dir>] [--snapshot-dir <dir>]
@@ -123,6 +123,14 @@ usage: lumlith worlds [--java-dir <dir>] [--worlds-dir <dir>]
   --fov <deg>           render: the vertical field of view, or the horizontal one with --hfov
   --ortho <blocks>      render: parallel rays; the image height spans this many blocks (--fov is ignored)
   --size <W>x<H>        render: the image size in pixels
+  --blur <0..100>       render, path or quick: a lens that blurs what is not at the sharp distance; a point
+                        infinitely far becomes a disc of up to 8% of the picture's height (default 0: off).
+                        With blur quick light takes 256 rays per pixel
+  --sharp-at <x> <y> <z>  render: a point the sharp plane of --blur goes through; without it, or behind the
+                        eye, what the middle of the picture shows (the sky: everything sharp)
+  --360                 render: the full sphere around the eye; --size must be W x W/2; --pitch and --fov do
+                        not count
+  --view <name|number>  render: with --scene, one of the views saved in the file (numbers from 1)
   --mode <mode>         render: albedo, path, quick or fancy; albedo is the texture colour of the first surface, no lighting; path is
                         sunlit diffuse surfaces with sky light, shadows and bounced light; quick (GPU only,
                         also with --scene) is lit by the sun, sky and glow, without noise: the mean of
@@ -287,6 +295,11 @@ struct Options {
     hfov: bool,
     /// `--ortho` for `render`: blocks spanned by the image height.
     ortho: Option<f64>,
+    /// `--blur`, `--sharp-at`, `--360` and `--view` for `render`.
+    blur: Option<f64>,
+    sharp_at: Option<[f64; 3]>,
+    panorama: bool,
+    view: Option<String>,
     /// `--size` for `render`: width and height.
     size: Option<(u32, u32)>,
     /// `--mode` for `render`.
@@ -445,6 +458,7 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
         // The options that say how and where to draw may go with `--scene`; all others may not.
         let with_scene = [
             "--scene",
+            "--view",
             "--out",
             "--exr",
             "--threads",
@@ -690,6 +704,16 @@ fn parse_options(args: &[&str], command: Command) -> Option<Options> {
             "--ortho" if command == Command::Render => {
                 opts.ortho = Some(iter.next()?.parse().ok()?)
             }
+            "--blur" if command == Command::Render => opts.blur = Some(iter.next()?.parse().ok()?),
+            "--sharp-at" if command == Command::Render => {
+                let mut p = [0f64; 3];
+                for v in &mut p {
+                    *v = iter.next()?.parse().ok()?;
+                }
+                opts.sharp_at = Some(p);
+            }
+            "--360" if command == Command::Render => opts.panorama = true,
+            "--view" if command == Command::Render => opts.view = Some(iter.next()?.to_string()),
             "--adapter"
                 if matches!(
                     command,
@@ -959,8 +983,8 @@ fn main() -> ExitCode {
                     && o.bbox.is_some()
                     && o.camera.is_some()
                     && o.yaw.is_some()
-                    && o.pitch.is_some()
-                    && (o.fov.is_some() || o.ortho.is_some())
+                    && (o.pitch.is_some() || o.panorama)
+                    && (o.fov.is_some() || o.ortho.is_some() || o.panorama)
                     && o.size.is_some()
                     && o.mode.is_some() =>
             {
@@ -1643,12 +1667,13 @@ fn neighbours_command(spec: &str, opts: &Options) -> Result<String, String> {
 fn scene_from_options(spec: &str, opts: &Options) -> Result<SceneFile, String> {
     let (dimension, min, max) = opts.bbox.ok_or("render needs --box")?;
     let (width, height) = opts.size.ok_or("render needs --size")?;
-    // With --ortho the field of view is ignored, so it may be left out.
-    let fov = opts.fov.or(opts.ortho.map(|_| 60.0));
+    // With --ortho the field of view is ignored, so it may be left out; with --360 the pitch too.
+    let ignored = opts.ortho.is_some() || opts.panorama;
+    let fov = opts.fov.or(ignored.then_some(60.0));
     let (eye, yaw, pitch, fov) = opts
         .camera
         .zip(opts.yaw)
-        .zip(opts.pitch)
+        .zip(opts.pitch.or(opts.panorama.then_some(0.0)))
         .zip(fov)
         .map(|(((eye, yaw), pitch), fov)| (eye, yaw, pitch, fov))
         .ok_or("render needs --camera, --yaw, --pitch and --fov (or --ortho)")?;
@@ -1681,8 +1706,22 @@ fn scene_from_options(spec: &str, opts: &Options) -> Result<SceneFile, String> {
     if fog > 0.0 && mode == SceneMode::Albedo {
         return Err("--fog needs --mode path or quick".to_string());
     }
+    let blur = opts.blur.unwrap_or(0.0);
+    if !(0.0..=100.0).contains(&blur) {
+        return Err("--blur must be a number from 0 to 100".to_string());
+    }
+    if blur > 0.0 && (mode == SceneMode::Albedo || opts.ortho.is_some()) {
+        return Err("--blur needs --mode path or quick, without --ortho".to_string());
+    }
+    if opts.panorama && opts.ortho.is_some() {
+        return Err("--360 and --ortho cannot both be given".to_string());
+    }
+    if opts.panorama && u64::from(width) != 2 * u64::from(height) {
+        return Err("--360 needs a --size twice as wide as high".to_string());
+    }
     let lens = match opts.ortho {
         Some(height) => Lens::Orthographic { height },
+        None if opts.panorama => Lens::Panorama,
         None => Lens::Perspective {
             fov,
             axis: if opts.hfov {
@@ -1702,6 +1741,8 @@ fn scene_from_options(spec: &str, opts: &Options) -> Result<SceneFile, String> {
             yaw,
             pitch,
             lens,
+            blur: blur / 100.0,
+            sharp_at: opts.sharp_at,
         },
         image: SceneImage {
             width,
@@ -1723,7 +1764,23 @@ fn scene_from_options(spec: &str, opts: &Options) -> Result<SceneFile, String> {
             cloud_height: project::CLOUD_BASE,
         },
         biome: opts.biome.clone(),
+        views: Vec::new(),
     })
+}
+
+/// The scene seen from the view that `--view` names, by its name or else its number from 1.
+fn scene_of_view(scene: &SceneFile, wanted: &str) -> Result<SceneFile, String> {
+    let by_name = scene.views.iter().position(|v| v.name == wanted);
+    let by_number = || wanted.parse::<usize>().ok()?.checked_sub(1);
+    by_name
+        .or_else(by_number)
+        .and_then(|n| scene.view_scene(n))
+        .ok_or_else(|| {
+            format!(
+                "the scene file has no view {wanted}: it has {} views",
+                scene.views.len()
+            )
+        })
 }
 
 /// Builds the text printed by `lumlith render` and writes the image.
@@ -1735,6 +1792,12 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
         (None, Some(file)) => SceneFile::load(file).map_err(error_text)?,
         (None, None) => return Err("render needs a world or --scene".to_string()),
     };
+    if let Some(wanted) = &opts.view {
+        if opts.scene.is_none() || spec.is_some() {
+            return Err("--view needs --scene".to_string());
+        }
+        view = scene_of_view(&view, wanted)?;
+    }
     // A saved scene keeps it.
     view.render.clouds &= !opts.no_clouds;
     view.render.clouds_above |= opts.clouds_above;
@@ -1870,6 +1933,7 @@ fn render_command(spec: Option<&str>, opts: &Options) -> Result<String, String> 
     if let Some(what) = opts.bench.as_deref() {
         return bench::bench_command(what, &loaded, &view, opts);
     }
+    let camera = loaded.camera(&view);
     let job = RenderJob {
         camera,
         settings,
@@ -1969,9 +2033,6 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
     if opts.compare || opts.bench.is_some() || opts.reference.is_some() || opts.clean {
         return Err("quick light takes no --compare, --bench, --clean or --reference".to_string());
     }
-    // A scene file's samples are those of path tracing: they do not count here.
-    let rays = opts.samples.unwrap_or(gpu::QUICK_RAYS);
-    check_rays("--samples", rays)?;
     let bbox = view.render_box().map_err(error_text)?;
     let opened = folders(opts).open_world(&view.world).map_err(error_text)?;
     let packs = folders(opts).packs_for(&opened).map_err(error_text)?;
@@ -1993,8 +2054,14 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
     .ok_or("the render was cancelled")?;
     let device = gpu::Gpu::open(opts.adapter.as_deref())?;
     let scene = gpu::GpuScene::new(&device, &loaded.tracer().pack()?)?;
-    let camera = view.camera();
+    let camera = loaded.camera(view);
     let params = gpu::CameraParams::new(&camera, scene.box_min());
+    // A scene file's samples are those of path tracing: they do not count here.
+    let most = gpu::quick_rays(&params);
+    let rays = opts.samples.unwrap_or(most);
+    if !(1..=most).contains(&rays) {
+        return Err(format!("--samples must be 1 to {most}"));
+    }
     let path = loaded.path_settings(view);
     let size = [camera.width, camera.height];
     let mut image = gpu::ViewImage::new(&scene, size)?;
@@ -2030,6 +2097,9 @@ fn quick_command(view: &SceneFile, opts: &Options) -> Result<String, String> {
         PngDepth::Eight => trace::write_png(&out, &finished.image),
         PngDepth::Sixteen => trace::write_png16(&out, width, height, &finished.rgb16),
     }?;
+    if camera.panorama {
+        trace::mark_panorama(&out)?;
+    }
     if let Some(file) = &opts.exr {
         trace::write_exr(file, width, height, &finished.linear)?;
     }
@@ -2316,6 +2386,9 @@ checksum  {checksum:016x}
             width: 16,
             height: 16,
             ortho: Some(1.0),
+            blur: 0.0,
+            sharp: f64::INFINITY,
+            panorama: false,
         };
         let (mut compared, mut differ) = (0usize, 0usize);
         for (icon, &model) in icons.iter().zip(scene.models()) {

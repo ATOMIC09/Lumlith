@@ -19,6 +19,15 @@ use crate::session::WINDOW_TARGET_SECONDS;
 /// The rays per pixel of a quick picture at rest.
 pub const QUICK_RAYS: u32 = 16;
 
+/// The rays per pixel of a quick picture at rest of `camera`: more with a blurring lens.
+pub fn quick_rays(camera: &CameraParams) -> u32 {
+    if camera.eye[3] > 0.0 {
+        MOST_RAYS
+    } else {
+        QUICK_RAYS
+    }
+}
+
 /// The most sub-pictures of one dispatch, as `places` in the shader holds.
 pub(crate) const PER_DISPATCH: u32 = 16;
 
@@ -192,6 +201,7 @@ impl QuickBuffers {
             *at = [x, y, 0.0, 0.0];
         }
         places[0][2] = hidden_linear(path);
+        places[0][3] = f32::from(u8::from(part.of > 1));
         queue.write_buffer(&self.places, 0, bytemuck::cast_slice(&places));
         Ok(())
     }

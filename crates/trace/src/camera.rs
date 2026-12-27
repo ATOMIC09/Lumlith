@@ -1,6 +1,9 @@
-//! The pinhole camera.
+//! The camera: a pinhole, a thin lens in front of it, parallel rays or the full sphere.
 
-/// A pinhole camera looking along a yaw and pitch.
+use crate::Tracer;
+use crate::walk::MAX_PARTIAL;
+
+/// A camera looking along a yaw and pitch.
 ///
 /// Angles are in degrees with the game's convention: yaw 0 looks south (+z), 90 west (-x), 180
 /// north (-z), 270 east (+x); a positive pitch looks down. Pixel (0, 0) is the top left.
@@ -22,7 +25,20 @@ pub struct Camera {
     pub height: u32,
     /// When set, parallel rays: the number of blocks the image height spans. `fov` is then ignored.
     pub ortho: Option<f64>,
+    /// The blur of the lens, 0 (none) to 1; not with parallel rays or a panorama.
+    pub blur: f64,
+    /// How far along the view the sharp plane lies, in blocks; infinite: everything is sharp.
+    pub sharp: f64,
+    /// The full sphere: columns are directions of a full turn with the yaw in the middle, rows
+    /// heights from 90 degrees up to 90 down. Pitch, field of view and blur do not count.
+    pub panorama: bool,
 }
+
+/// The share of the picture's height the disc of a point infinitely far away spans at blur 1.
+const BLUR_DISC: f64 = 0.08;
+
+/// The least distance of a point that the sharp plane can go through.
+const NEAREST_SHARP: f64 = 0.1;
 
 fn normalised(v: [f64; 3]) -> [f64; 3] {
     let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
@@ -55,10 +71,81 @@ impl Camera {
         Ok(())
     }
 
+    /// The pitch that counts: none in a panorama, whose horizon is level.
+    fn level_pitch(&self) -> f64 {
+        if self.panorama { 0.0 } else { self.pitch }
+    }
+
+    /// The tangents of the half field of view across and down.
+    fn half_tangents(&self) -> (f64, f64) {
+        let (w, h) = (f64::from(self.width), f64::from(self.height));
+        let half = (self.fov.to_radians() / 2.0).tan();
+        if self.horizontal_fov {
+            (half, half * h / w)
+        } else {
+            (half * w / h, half)
+        }
+    }
+
+    /// The radius of the lens in blocks; 0 for a pinhole.
+    pub fn lens_radius(&self) -> f64 {
+        let lens = self.ortho.is_none() && !self.panorama && self.sharp.is_finite();
+        if !(lens && self.blur > 0.0) {
+            return 0.0;
+        }
+        // A point at infinity is shifted by up to radius / sharp in the tangents of the picture,
+        // whose height is twice the tangent down.
+        BLUR_DISC * self.blur * self.half_tangents().1 * self.sharp
+    }
+
+    /// How far along the view `point` lies; `None` when less than 0.1 block before the eye.
+    pub fn depth_of(&self, point: [f64; 3]) -> Option<f64> {
+        let forward = self.forward();
+        let depth: f64 = (0..3).map(|k| (point[k] - self.eye[k]) * forward[k]).sum();
+        (depth >= NEAREST_SHARP).then_some(depth)
+    }
+
+    /// How far the middle ray of the picture goes to a full-coverage surface or water; infinite
+    /// for the sky.
+    pub fn middle_depth(&self, tracer: &Tracer<'_>) -> f64 {
+        let dir = self.forward();
+        let (mut origin, mut skip, mut way) = (self.eye, None, 0.0);
+        for _ in 0..MAX_PARTIAL {
+            let Some(hit) = tracer.trace_skipping(origin, dir, skip) else {
+                return f64::INFINITY;
+            };
+            way += hit.t;
+            if hit.coverage >= 1.0 || hit.water {
+                break;
+            }
+            origin = std::array::from_fn(|k| origin[k] + dir[k] * hit.t);
+            skip = Some(hit.spot);
+        }
+        way.max(NEAREST_SHARP)
+    }
+
+    /// [`Camera::ray_from`] through the point of the lens that `on_lens` (two values in [0, 1))
+    /// says; the ray meets the pinhole's ray on the sharp plane.
+    pub fn lens_ray(&self, px: f64, py: f64, on_lens: (f64, f64)) -> ([f64; 3], [f64; 3]) {
+        let (origin, dir) = self.ray_from(px, py);
+        let radius = self.lens_radius();
+        if radius == 0.0 {
+            return (origin, dir);
+        }
+        let (sin, cos) = (std::f64::consts::TAU * on_lens.1).sin_cos();
+        let r = radius * on_lens.0.sqrt();
+        let (forward, right, up) = (self.forward(), self.right(), self.up());
+        let along: f64 = (0..3).map(|k| dir[k] * forward[k]).sum();
+        let from: [f64; 3] =
+            std::array::from_fn(|k| origin[k] + right[k] * r * cos + up[k] * r * sin);
+        let to = |k: usize| origin[k] + dir[k] * self.sharp / along;
+        (from, normalised(std::array::from_fn(|k| to(k) - from[k])))
+    }
+
     /// The unit vector the camera looks along.
     pub fn forward(&self) -> [f64; 3] {
         let (sy, cy) = self.yaw.to_radians().sin_cos();
-        let (sp, cp) = self.pitch.to_radians().sin_cos();
+        let (sp, cp) = self.level_pitch().to_radians().sin_cos();
         [-sy * cp, -sp, cy * cp]
     }
 
@@ -71,7 +158,7 @@ impl Camera {
     /// The unit vector to the top of the image.
     pub fn up(&self) -> [f64; 3] {
         let (sy, cy) = self.yaw.to_radians().sin_cos();
-        let (sp, cp) = self.pitch.to_radians().sin_cos();
+        let (sp, cp) = self.level_pitch().to_radians().sin_cos();
         [-sy * sp, cp, cy * sp]
     }
 
@@ -96,12 +183,14 @@ impl Camera {
     /// the top left corner: pixel (0, 0) has its centre at (0.5, 0.5).
     pub fn ray(&self, px: f64, py: f64) -> [f64; 3] {
         let (w, h) = (f64::from(self.width), f64::from(self.height));
-        let half = (self.fov.to_radians() / 2.0).tan();
-        let (tx, ty) = if self.horizontal_fov {
-            (half, half * h / w)
-        } else {
-            (half * w / h, half)
-        };
+        if self.panorama {
+            let turn = (px / w - 0.5) * std::f64::consts::TAU;
+            let (sl, cl) = ((0.5 - py / h) * std::f64::consts::PI).sin_cos();
+            let (st, ct) = turn.sin_cos();
+            let (f, r, u) = (self.forward(), self.right(), self.up());
+            return [0, 1, 2].map(|k| (f[k] * ct + r[k] * st) * cl + u[k] * sl);
+        }
+        let (tx, ty) = self.half_tangents();
         let x = (px / w * 2.0 - 1.0) * tx;
         let y = (1.0 - py / h * 2.0) * ty;
         let (f, r, u) = (self.forward(), self.right(), self.up());
@@ -123,7 +212,59 @@ mod tests {
             width: 100,
             height: 100,
             ortho: None,
+            blur: 0.0,
+            sharp: f64::INFINITY,
+            panorama: false,
         }
+    }
+
+    #[test]
+    fn the_disc_of_a_far_point_follows_the_blur() {
+        let mut c = Camera {
+            blur: 0.5,
+            sharp: 10.0,
+            ..camera(0.0, 0.0)
+        };
+        // The ray from the lens' edge through the middle of the picture.
+        let (from, dir) = c.lens_ray(50.0, 50.0, (1.0, 0.0));
+        let r = c.lens_radius();
+        assert!((dist(from, [0.0; 3]) - r).abs() < 1e-9);
+        // It meets the pinhole's ray on the sharp plane.
+        let t = 10.0 / dir[2];
+        assert!(near(
+            [0, 1, 2].map(|k| from[k] + dir[k] * t),
+            [0.0, 0.0, 10.0]
+        ));
+        // At infinity it is off by r / sharp in tangents, in a picture 2 tangents high.
+        assert!(((dir[0] / dir[2]).abs() - r / 10.0).abs() < 1e-9);
+        assert!((2.0 * r / 10.0 / 2.0 - 0.08 * 0.5).abs() < 1e-9);
+        c.sharp = f64::INFINITY;
+        assert_eq!(c.lens_radius(), 0.0);
+        assert_eq!(c.depth_of([0.0, 0.0, 5.0]), Some(5.0));
+        assert_eq!(c.depth_of([0.0, 0.0, 0.05]), None);
+        assert_eq!(c.depth_of([0.0, 0.0, -5.0]), None);
+    }
+
+    fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
+        (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
+    }
+
+    #[test]
+    fn a_panorama_goes_all_round() {
+        let c = Camera {
+            panorama: true,
+            width: 200,
+            height: 100,
+            ..camera(0.0, 40.0)
+        };
+        // The yaw in the middle and level, whatever the pitch.
+        assert!(near(c.ray(100.0, 50.0), [0.0, 0.0, 1.0]));
+        // Three quarters across is a quarter turn to the right (west), the edges are behind.
+        assert!(near(c.ray(150.0, 50.0), [-1.0, 0.0, 0.0]));
+        assert!(near(c.ray(0.0, 50.0), [0.0, 0.0, -1.0]));
+        assert!(near(c.ray(200.0, 50.0), [0.0, 0.0, -1.0]));
+        assert!(near(c.ray(37.0, 0.0), [0.0, 1.0, 0.0]));
+        assert!(near(c.ray(37.0, 100.0), [0.0, -1.0, 0.0]));
     }
 
     fn near(a: [f64; 3], b: [f64; 3]) -> bool {

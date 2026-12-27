@@ -505,10 +505,23 @@ fn camera_ray(px: f32, py: f32) -> array<vec3<f32>, 2> {
     let y = (0.5 * h - py) * cam.step.y;
     var o = cam.eye.xyz;
     var d = cam.forward.xyz;
-    if cam.ortho == 0u {
+    if cam.right.w != 0.0 {
+        // A panorama: `x` and `y` are the angles.
+        d = (cam.forward.xyz * cos(x) + cam.right.xyz * sin(x)) * cos(y) + cam.up.xyz * sin(y);
+    } else if cam.ortho == 0u {
         d = normalize(cam.forward.xyz + cam.right.xyz * x + cam.up.xyz * y);
     } else {
         o = o + cam.right.xyz * x + cam.up.xyz * y;
     }
     return array<vec3<f32>, 2>(o, d);
+}
+
+// `Camera::lens_ray`: the pinhole's `ray` moved to the point of the lens that `u` says, to meet it
+// on the sharp plane. `eye.w` is the radius of the lens, `forward.w` the distance of the plane.
+fn lens_ray(ray: array<vec3<f32>, 2>, u: vec2<f32>) -> array<vec3<f32>, 2> {
+    let r = cam.eye.w * sqrt(u.x);
+    let turn = 6.283185307179586 * u.y;
+    let o = ray[0] + cam.right.xyz * (r * cos(turn)) + cam.up.xyz * (r * sin(turn));
+    let to = ray[0] + ray[1] * (cam.forward.w / dot(ray[1], cam.forward.xyz));
+    return array<vec3<f32>, 2>(o, normalize(to - o));
 }

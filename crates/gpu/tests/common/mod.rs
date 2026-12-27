@@ -525,6 +525,9 @@ pub fn camera(eye: [f64; 3], yaw: f64, pitch: f64, ortho: Option<f64>) -> Camera
         width: 200,
         height: 150,
         ortho,
+        blur: 0.0,
+        sharp: f64::INFINITY,
+        panorama: false,
     }
 }
 

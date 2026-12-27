@@ -97,8 +97,8 @@ pub use render::{
 };
 pub use saved_places::{PLACES_FILE, PlaceStore, SavedPlace, places_file};
 pub use scene_file::{
-    Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneImage, SceneMode, SceneRender, Sun,
-    light_in, place_of,
+    Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneImage, SceneMode, SceneRender, SceneView,
+    Sun, light_in, place_of,
 };
 pub use scene_path::{file_stem, numbered_name, render_stem, scenes_dir};
 pub use settings::{

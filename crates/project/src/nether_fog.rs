@@ -120,7 +120,7 @@ impl FogGrid {
 /// view with parallel rays, whose eye says nothing about a place, keeps the plain fog.
 pub(crate) fn path_settings(scene: &SceneFile, grid: Option<&FogGrid>) -> PathSettings {
     let mut path = scene.path_settings();
-    let perspective = matches!(scene.camera.lens, Lens::Perspective { .. });
+    let perspective = !matches!(scene.camera.lens, Lens::Orthographic { .. });
     let [x, _, z] = scene.camera.eye;
     if let Some(colour) = grid.filter(|_| perspective).and_then(|g| g.around(x, z)) {
         path.place = Place::Nether {

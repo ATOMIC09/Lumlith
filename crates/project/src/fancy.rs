@@ -126,7 +126,7 @@ impl RenderJob {
         let pipeline_ms = on_gpu.pipeline_ms + start.elapsed().as_secs_f64() * 1000.0;
         let params = gpu::CameraParams::new(&self.camera, on_gpu.box_min());
         let start = Instant::now();
-        let rays = gpu::QUICK_RAYS;
+        let rays = gpu::quick_rays(&params);
         let drawn = painter.sums(&params, &path, look, rays, state);
         let Some(drawn) = drawn.map_err(Error::Other)? else {
             return Ok(None);

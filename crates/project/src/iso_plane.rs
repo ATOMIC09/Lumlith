@@ -45,6 +45,9 @@ fn camera(yaw: f64, [width, height]: [u32; 2], blocks_high: f64) -> Camera {
         width,
         height,
         ortho: Some(blocks_high),
+        blur: 0.0,
+        sharp: f64::INFINITY,
+        panorama: false,
     }
 }
 

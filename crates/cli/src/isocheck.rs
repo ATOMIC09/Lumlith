@@ -111,6 +111,9 @@ pub fn camera(min: [f64; 3], max: [f64; 3], yaw: f64, pixels_per_block: f64) -> 
         width: 1,
         height: 1,
         ortho: Some(1.0),
+        blur: 0.0,
+        sharp: f64::INFINITY,
+        panorama: false,
     };
     let centre: [f64; 3] = std::array::from_fn(|a| (min[a] + max[a]) / 2.0);
     let dot = |v: [f64; 3], w: [f64; 3]| v[0] * w[0] + v[1] * w[1] + v[2] * w[2];

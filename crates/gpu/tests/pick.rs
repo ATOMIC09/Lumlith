@@ -25,9 +25,14 @@ fn a_pick_is_the_first_hit_of_the_tracer() {
     let on_gpu = gpu::GpuScene::new(&device, &tracer.pack().unwrap()).unwrap();
     let pass = gpu::PickPass::new(&on_gpu).unwrap();
     let min = scene.bbox().min;
+    let round = trace::Camera {
+        panorama: true,
+        ..camera([5.013, 6.0, 0.507], 1.0, 35.0, None)
+    };
     let cameras = [
         camera([-5.013, 9.02, -5.007], -45.0, 35.0, None),
         camera([5.013, 6.0, 0.507], 1.0, 35.0, None),
+        round,
     ];
     let (mut hits, mut sky) = (0, 0);
     for mut cam in cameras {

@@ -6,7 +6,7 @@ use blocks::Registry;
 use blocks::surface::{ColumnTints, TintColours};
 use scene::{BuildStats, RenderBox, Scene, drop_aside};
 use std::collections::BTreeMap;
-use trace::{PathSettings, Tracer, Watch};
+use trace::{Camera, PathSettings, Tracer, Watch};
 use world::Dimension;
 
 use crate::edition::world_details;
@@ -149,6 +149,17 @@ impl LoadedScene {
         }
     }
 
+    /// The camera of `scene` as it renders this box: with blur, the sharp plane goes through
+    /// `sharp_at`, or through what the middle of the picture shows.
+    pub fn camera(&self, scene: &SceneFile) -> Camera {
+        let mut camera = scene.camera();
+        if camera.blur > 0.0 && camera.ortho.is_none() && !camera.panorama {
+            let given = scene.camera.sharp_at.and_then(|p| camera.depth_of(p));
+            camera.sharp = given.unwrap_or_else(|| camera.middle_depth(&self.tracer()));
+        }
+        camera
+    }
+
     /// The path settings of `scene`, in the Nether with the fog colour of the biomes around its
     /// camera.
     pub fn path_settings(&self, scene: &SceneFile) -> PathSettings {
@@ -163,11 +174,6 @@ impl LoadedScene {
             Mode::Albedo => Mode::Albedo,
             Mode::Fancy(_, brightness) => Mode::Fancy(self.path_settings(scene), brightness),
         }
-    }
-
-    /// The fog colours, for a holder that drops the scene.
-    pub(crate) fn fog_grid(&self) -> Option<&FogGrid> {
-        self.fog.as_ref()
     }
 
     /// The scene.
@@ -262,6 +268,9 @@ mod tests {
             width: 48,
             height: 16,
             ortho: Some(1.0),
+            blur: 0.0,
+            sharp: f64::INFINITY,
+            panorama: false,
         };
         let whole = |rgb: &[u8]| {
             for (i, p) in rgb.as_chunks::<3>().0.iter().enumerate() {
@@ -347,6 +356,9 @@ mod tests {
             width: 32,
             height: 32,
             ortho: Some(2.0),
+            blur: 0.0,
+            sharp: f64::INFINITY,
+            panorama: false,
         };
         let cpu = trace::render(&tracer, &camera, &trace::Settings::default()).unwrap();
         for (i, p) in cpu.image.rgb.as_chunks::<3>().0.iter().enumerate() {

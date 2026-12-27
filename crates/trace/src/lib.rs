@@ -13,6 +13,7 @@ mod fancy;
 mod icon;
 mod levels;
 mod pack;
+mod panorama;
 mod path;
 mod place;
 mod reach;
@@ -34,6 +35,7 @@ pub use pack::{
     ModelWords, NO_TEXTURE, PART_WORDS, Packed, Unpacked, column_words, model_words, page_shift,
     too_large, unpack,
 };
+pub use panorama::mark_panorama;
 pub use path::{
     PathOutput, PathSettings, byte_steps, finish_path, render_path, render_path_watched,
     sample_scale,

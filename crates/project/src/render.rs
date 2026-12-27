@@ -15,7 +15,7 @@ pub enum Mode {
     Albedo,
     /// Path traced light.
     Path(PathSettings),
-    /// The quick light: [`gpu::QUICK_RAYS`] rays per pixel without noise, on a GPU only.
+    /// The quick light: [`gpu::quick_rays`] rays per pixel without noise, on a GPU only.
     /// Samples, seed, aimed rays and noise removal do not count.
     Preview(PathSettings),
     /// The game's own light at its brightness setting, 0 to 1: [`gpu::QUICK_RAYS`] rays per pixel
@@ -452,7 +452,7 @@ impl RenderJob {
         let upload_ms = start.elapsed().as_secs_f64() * 1000.0;
         let params = gpu::CameraParams::new(&self.camera, on_gpu.box_min());
         let start = Instant::now();
-        let rays = gpu::QUICK_RAYS;
+        let rays = gpu::quick_rays(&params);
         let drawn = gpu::render_quick_linear(&on_gpu, &params, path, rays, state);
         let Some(sums) = drawn.map_err(Error::Other)? else {
             return Ok(None);
@@ -500,6 +500,9 @@ impl RenderJob {
             }
         }
         .map_err(Error::Other)?;
+        if self.camera.panorama {
+            trace::mark_panorama(&self.outputs.png).map_err(Error::Other)?;
+        }
         if let Some(exr) = &self.outputs.exr {
             let linear = result.linear.as_deref().ok_or_else(missing)?;
             trace::write_exr(exr, width, height, linear).map_err(Error::Other)?;

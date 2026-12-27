@@ -58,6 +58,9 @@ fn job(dir: &Temp, device: Device, size: (u32, u32), samples: u32) -> RenderJob 
             width: size.0,
             height: size.1,
             ortho: None,
+            blur: 0.0,
+            sharp: f64::INFINITY,
+            panorama: false,
         },
         settings: Settings {
             samples,

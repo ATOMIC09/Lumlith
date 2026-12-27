@@ -508,6 +508,9 @@ fn camera(w: u32, h: u32) -> Camera {
         width: w,
         height: h,
         ortho: None,
+        blur: 0.0,
+        sharp: f64::INFINITY,
+        panorama: false,
     }
 }
 
@@ -563,6 +566,9 @@ fn sky_and_magenta_in_a_render() {
         width: 21,
         height: 21,
         ortho: None,
+        blur: 0.0,
+        sharp: f64::INFINITY,
+        panorama: false,
     };
     let out = render(&tracer, &cam, &Settings::default()).unwrap();
     let at = |x: usize, y: usize| {
@@ -635,6 +641,9 @@ fn narrow(eye: [f64; 3], yaw: f64, pitch: f64) -> Camera {
         width: 3,
         height: 3,
         ortho: None,
+        blur: 0.0,
+        sharp: f64::INFINITY,
+        panorama: false,
     }
 }
 
@@ -1078,6 +1087,9 @@ fn aimed_rays_keep_the_mean_light_of_a_small_emitter() {
         width: 8,
         height: 8,
         ortho: None,
+        blur: 0.0,
+        sharp: f64::INFINITY,
+        panorama: false,
     };
     let path = PathSettings {
         depth: 3,
@@ -1271,6 +1283,9 @@ fn albedo_mixes_the_surfaces_front_to_back() {
         width: 1,
         height: 1,
         ortho: None,
+        blur: 0.0,
+        sharp: f64::INFINITY,
+        panorama: false,
     };
     let out = render(&tracer, &cam, &Settings::default()).unwrap();
     // 0.65 of the water, then 0.35 of the blue block behind it.
@@ -1450,6 +1465,9 @@ fn an_orthographic_top_view_shows_the_top_texels_one_to_one() {
         width: 16,
         height: 16,
         ortho: Some(1.0),
+        blur: 0.0,
+        sharp: f64::INFINITY,
+        panorama: false,
     };
     let out = render(&tracer, &cam, &Settings::default()).unwrap();
     let mut differ = 0;

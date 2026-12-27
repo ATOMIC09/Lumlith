@@ -8,7 +8,8 @@
 // Where in its pixel each sub-picture of this dispatch sends its rays (`quick.rs`). The dispatch
 // adds the sub-pictures `light.s0` to `light.s1`, at most 16, to the sum, which starts anew at 0,
 // for the rows from `light.row0` on. `places[0].z` is the linear light of a cell that was not read
-// (`hidden_cell`), which finishes to a plain grey.
+// (`hidden_cell`), which finishes to a plain grey. `places[0].w` is 1 when the picture has more
+// than one ray per pixel, which a lens needs.
 @group(0) @binding(8) var<uniform> places: array<vec4<f32>, 16>;
 
 // A region not loaded leaves a hole when a ray passes it less than this many blocks above what it
@@ -133,4 +134,22 @@ fn ray_light(start: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         sky = sky * (1.0 - wet_fog) + light.fog.xyz * wet_fog;
     }
     return finish_ray(sum, left, sky);
+}
+
+// The point of the lens of sub-picture `k` in the pixel `gid`: points that fill the disc evenly
+// for any number of them, turned by a chance of the pixel so that no ghost pictures show.
+fn lens_point(k: u32, gid: vec2<u32>) -> vec2<f32> {
+    var h = (gid.x * 0x9e3779b9u) ^ (gid.y * 0x85ebca6bu);
+    h = (h ^ (h >> 16u)) * 0x7feb352du;
+    let turn = f32(h >> 8u) * (1.0 / 16777216.0);
+    return fract(vec2<f32>(0.5) + f32(k) * vec2<f32>(0.7548776662, 0.5698402909) + vec2<f32>(0.0, turn));
+}
+
+// The camera ray through `at` of sub-picture `k` in the pixel `gid`, through the lens if there is one.
+fn pixel_ray(at: vec2<f32>, k: u32, gid: vec2<u32>) -> array<vec3<f32>, 2> {
+    let ray = camera_ray(at.x, at.y);
+    if cam.eye.w > 0.0 && places[0].w != 0.0 {
+        return lens_ray(ray, lens_point(k, gid));
+    }
+    return ray;
 }
