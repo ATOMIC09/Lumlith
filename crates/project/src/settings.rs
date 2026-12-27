@@ -7,6 +7,8 @@ use std::{fs, io};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::RenderFile;
+
 /// The version of the file's layout.
 const VERSION: u32 = 1;
 
@@ -90,6 +92,14 @@ pub struct IsoSwitches {
 pub struct RenderSwitches {
     /// "Remove noise".
     pub remove_noise: bool,
+    /// The kind of file; written only when it is not the usual PNG.
+    #[serde(skip_serializing_if = "is_usual")]
+    pub file: RenderFile,
+}
+
+/// Whether the kind of file is the usual one.
+fn is_usual(file: &RenderFile) -> bool {
+    *file == RenderFile::default()
 }
 
 impl Default for Settings {
@@ -104,7 +114,10 @@ impl Default for Settings {
             },
             isometric: IsoSwitches { shading: true },
             path_tracing: false,
-            render: RenderSwitches { remove_noise: true },
+            render: RenderSwitches {
+                remove_noise: true,
+                file: RenderFile::Png,
+            },
             window: WindowChoices::default(),
         }
     }
@@ -157,6 +170,11 @@ impl Settings {
             path_tracing: flag("/path_tracing", usual.path_tracing),
             render: RenderSwitches {
                 remove_noise: flag("/render/remove_noise", usual.render.remove_noise),
+                file: match value.pointer("/render/file").and_then(Value::as_str) {
+                    Some("png16") => RenderFile::Png16,
+                    Some("exr") => RenderFile::Exr,
+                    _ => RenderFile::Png,
+                },
             },
             window: WindowChoices {
                 worlds: match value.pointer("/window/worlds").and_then(Value::as_str) {
@@ -268,6 +286,7 @@ mod tests {
             path_tracing: true,
             render: RenderSwitches {
                 remove_noise: false,
+                file: RenderFile::Exr,
             },
             window: WindowChoices {
                 worlds: WorldsTab::Java,
@@ -367,6 +386,7 @@ mod tests {
             path_tracing: true,
             render: RenderSwitches {
                 remove_noise: false,
+                file: RenderFile::Png,
             },
             window: WindowChoices::default(),
         };
@@ -438,6 +458,26 @@ mod tests {
             fs::write(&file, text).unwrap();
             let kept = Settings::load(&file);
             assert_eq!(kept.window.worlds, tab, "{window}");
+            kept.save(&file).unwrap();
+            assert_eq!(Settings::load(&file), kept);
+        }
+    }
+
+    #[test]
+    fn the_kind_of_file_is_kept() {
+        let temp = Temp::new("kind");
+        let file = temp.0.join("settings.json");
+        for (render, kind) in [
+            (r#"{}"#, RenderFile::Png),
+            (r#"{"file": "png16"}"#, RenderFile::Png16),
+            (r#"{"file": "exr"}"#, RenderFile::Exr),
+            (r#"{"file": "tiff"}"#, RenderFile::Png),
+            (r#"{"file": 16}"#, RenderFile::Png),
+        ] {
+            let text = format!(r#"{{"version": 1, "render": {render}}}"#);
+            fs::write(&file, text).unwrap();
+            let kept = Settings::load(&file);
+            assert_eq!(kept.render.file, kind, "{render}");
             kept.save(&file).unwrap();
             assert_eq!(Settings::load(&file), kept);
         }

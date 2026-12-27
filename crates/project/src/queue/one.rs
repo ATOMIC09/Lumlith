@@ -1,16 +1,18 @@
 //! One render of the queue, from its order to its files.
 
 use std::any::Any;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use trace::Watch;
 
+use super::so_far::Glimpses;
 use super::{QueueHost, RenderOrder, Shared};
 use crate::queue_files::{Parts, thumbnail};
 use crate::{
-    Device, Error, JobState, LoadedScene, Mode, Outputs, Pace, Picture, RenderJob, SceneFile, Stage,
+    Device, Error, JobState, LoadedScene, Mode, Outputs, Pace, Picture, PngDepth, RenderFile,
+    RenderJob, RenderResult, SceneFile,
 };
 
 /// The text with a capital first letter.
@@ -24,12 +26,13 @@ pub(super) fn sentence(text: &str) -> String {
 
 /// What a finished render left.
 pub(super) struct Written {
-    pub(super) png: PathBuf,
+    pub(super) file: PathBuf,
+    pub(super) samples: u32,
     pub(super) picture: Picture,
     pub(super) longest_gpu_ms: Option<f64>,
 }
 
-/// Renders one order and writes its files; `None` when it was cancelled or the device is lost.
+/// Renders one order and writes its file; `None` when it was cancelled or the device is lost.
 pub(super) fn render(
     shared: &Shared,
     host: &dyn QueueHost,
@@ -40,6 +43,11 @@ pub(super) fn render(
     let scene = &order.scene;
     scene.validate()?;
     check_size(scene, gpu)?;
+    if order.file != RenderFile::Png && scene.mode() == Mode::Albedo {
+        return Err(Error::Other(
+            "an albedo picture can only be saved as an 8-bit PNG; choose PNG".to_string(),
+        ));
+    }
     std::fs::create_dir_all(&order.folder).map_err(|e| {
         Error::Other(format!(
             "cannot make the folder {}: {e}; choose another folder",
@@ -55,7 +63,7 @@ pub(super) fn render(
     // Not the row's number: a render given up on a lost device may still hold its files.
     static NEXT_PART: AtomicU64 = AtomicU64::new(0);
     let tag = NEXT_PART.fetch_add(1, Ordering::Relaxed);
-    let parts = Parts::new(&order.folder, &order.stem, tag);
+    let parts = Parts::new(&order.folder, &order.stem, order.file, tag);
     let job = RenderJob {
         camera: scene.camera(),
         settings: scene.settings(None),
@@ -63,26 +71,25 @@ pub(super) fn render(
         device: Device::Open(gpu.clone()),
         aimed: scene.render.aimed_rays,
         clean: order.remove_noise,
+        // Not written by the job: the file is written here, by the order's kind.
         outputs: Outputs {
-            png: parts.png.clone(),
-            depth: scene.png_depth(),
+            png: parts.path.clone(),
+            depth: PngDepth::Eight,
             exr: None,
         },
         pace: Pace::Window,
     };
-    let result = job.run(&loaded, state).map_err(|e| {
-        if state.stage() == Stage::Writing {
-            Error::Other(format!(
-                "cannot write the picture: {e}; choose another folder"
-            ))
-        } else {
-            e
-        }
-    })?;
+    let mut glimpses = Glimpses::new(shared, host, state, &job);
+    let result = job.render(&loaded, state, &mut |so_far| glimpses.pass_end(so_far))?;
     let Some(result) = result else {
         return Ok(None);
     };
     drop(loaded);
+    write(&parts.path, order.file, &result).map_err(|e| {
+        Error::Other(format!(
+            "cannot write the picture: {e}; choose another folder"
+        ))
+    })?;
     // A lost device may have left the image wrong.
     if host.device_lost() {
         return Ok(None);
@@ -93,12 +100,32 @@ pub(super) fn render(
     }
     let image = &result.image;
     let picture = thumbnail(image.width, image.height, &image.rgb);
-    let png = parts.place(&order.folder, &order.stem)?;
+    let file = parts.place(&order.folder, &order.stem)?;
     Ok(Some(Written {
-        png,
+        file,
+        samples: result.samples,
         picture,
         longest_gpu_ms: result.gpu.and_then(|g| g.longest_ms),
     }))
+}
+
+/// Writes the render as the kind of file asked for.
+fn write(path: &Path, file: RenderFile, result: &RenderResult) -> Result<(), String> {
+    let (width, height) = (result.image.width, result.image.height);
+    let missing = || "the render has no such output".to_string();
+    match file {
+        RenderFile::Png => trace::write_png(path, &result.image),
+        RenderFile::Png16 => {
+            let rgb16 = result.rgb16.as_deref().ok_or_else(missing)?;
+            trace::write_png16(path, width, height, rgb16)
+        }
+        // With the noise removed, the light without noise.
+        RenderFile::Exr => {
+            let cleaned = result.cleaned.as_ref().map(|(linear, _)| linear);
+            let linear = cleaned.or(result.linear.as_ref()).ok_or_else(missing)?;
+            trace::write_exr(path, width, height, linear)
+        }
+    }
 }
 
 /// Refuses an image that would not fit into one buffer of the device.

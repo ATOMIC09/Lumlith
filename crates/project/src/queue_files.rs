@@ -1,30 +1,35 @@
-//! The files of a queued render, and the small picture of its result.
+//! The file of a queued render, and the small picture of its result.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use crate::{Error, Picture};
+use crate::{Error, Picture, RenderFile};
 
 /// The most pixels of the small picture across and down.
-const THUMB: [u32; 2] = [224, 126];
+pub(crate) const THUMB: [u32; 2] = [224, 126];
 
 /// The temporary file of one render, removed when dropped if it is still there.
 pub(crate) struct Parts {
-    /// Where the PNG is written first.
-    pub(crate) png: PathBuf,
+    /// Where the file is written first.
+    pub(crate) path: PathBuf,
+    /// Its ending once named.
+    extension: &'static str,
 }
 
 impl Parts {
     /// A name in `folder` that no other render uses; `tag` tells the renders of this process apart.
-    pub(crate) fn new(folder: &Path, stem: &str, tag: u64) -> Parts {
+    pub(crate) fn new(folder: &Path, stem: &str, file: RenderFile, tag: u64) -> Parts {
+        let extension = file.extension();
+        let id = std::process::id();
         Parts {
-            png: folder.join(format!("{stem}.{}-{tag}.png.part", std::process::id())),
+            path: folder.join(format!("{stem}.{id}-{tag}.{extension}.part")),
+            extension,
         }
     }
 
-    /// Gives the written PNG its name, `<stem>.png`, with a number behind the stem when that is
-    /// taken; returns the path.
+    /// Gives the written file its name, `<stem>.png` or `<stem>.exr`, with a number behind the
+    /// stem when either of the two is taken; returns the path.
     pub(crate) fn place(&self, folder: &Path, stem: &str) -> Result<PathBuf, Error> {
         let failed = |e: io::Error| {
             Error::Other(format!(
@@ -33,18 +38,22 @@ impl Parts {
             ))
         };
         for number in 1u32.. {
-            let png = match number {
-                1 => folder.join(format!("{stem}.png")),
-                n => folder.join(format!("{stem} {n}.png")),
+            let name = match number {
+                1 => stem.to_string(),
+                n => format!("{stem} {n}"),
             };
-            if png.try_exists().map_err(failed)? {
+            let named = |ext: &str| folder.join(format!("{name}.{ext}"));
+            if named("png").try_exists().map_err(failed)?
+                || named("exr").try_exists().map_err(failed)?
+            {
                 continue;
             }
-            match move_new(&self.png, &png) {
+            let file = named(self.extension);
+            match move_new(&self.path, &file) {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
                 moved => moved.map_err(failed)?,
             }
-            return Ok(png);
+            return Ok(file);
         }
         Err(Error::Other("no file name is free".to_string()))
     }
@@ -53,7 +62,7 @@ impl Parts {
 impl Drop for Parts {
     fn drop(&mut self) {
         // Best effort; after a success it is gone already.
-        let _ = fs::remove_file(&self.png);
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -132,6 +141,7 @@ mod tests {
     use std::fs;
 
     use super::{Parts, thumbnail};
+    use crate::RenderFile;
 
     #[test]
     fn a_taken_name_gets_a_number_and_a_scene_file_takes_none() {
@@ -140,15 +150,18 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let place = |tag| {
-            let parts = Parts::new(&dir, "w 1", tag);
-            fs::write(&parts.png, "png").unwrap();
-            let png = parts.place(&dir, "w 1").unwrap();
-            png.file_name().unwrap().to_string_lossy().into_owned()
+            let file = [RenderFile::Png, RenderFile::Exr, RenderFile::Png16][tag as usize];
+            let parts = Parts::new(&dir, "w 1", file, tag);
+            fs::write(&parts.path, "png").unwrap();
+            let named = parts.place(&dir, "w 1").unwrap();
+            named.file_name().unwrap().to_string_lossy().into_owned()
         };
         // The scene "w 1" may be saved in the folder of the renders.
         fs::write(dir.join("w 1.json"), "x").unwrap();
         assert_eq!(place(0), "w 1.png");
-        assert_eq!(place(1), "w 1 2.png");
+        // A name taken with one ending is taken with both.
+        assert_eq!(place(1), "w 1 2.exr");
+        assert_eq!(place(2), "w 1 3.png");
         // No temporary file stays.
         let parts = |e: fs::DirEntry| e.path().extension().is_some_and(|x| x == "part");
         assert!(!fs::read_dir(&dir).unwrap().any(|e| parts(e.unwrap())));

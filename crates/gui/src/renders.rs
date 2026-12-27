@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use project::{
-    Handover, OpenWorld, RenderId, RenderOrder, RenderQueue, RenderRow, RenderState, SceneFile,
-    file_stem, numbered_name,
+    Handover, OpenWorld, RenderFile, RenderId, RenderOrder, RenderQueue, RenderRow, RenderState,
+    SceneFile, file_stem, render_stem,
 };
 
 use crate::map_worker::SharedPacks;
@@ -86,14 +86,14 @@ impl Renders {
         world: Arc<OpenWorld>,
     ) -> (RenderId, Arc<RenderQueue>) {
         let after = file_stem(scene_name.unwrap_or(world_name));
-        let name = numbered_name(folder, &after, "png", &self.queue.names_taken(folder));
-        let stem = name.strip_suffix(".png").unwrap_or(&name).to_string();
+        let stem = render_stem(folder, &after, &self.queue.names_taken(folder));
         let id = self.queue.add(RenderOrder {
             scene,
             name: world_name.to_string(),
             folder: folder.to_path_buf(),
             stem,
             remove_noise,
+            file: RenderFile::Png,
             picture: None,
             world: Some(world),
         });
@@ -175,7 +175,7 @@ impl Renders {
 /// The picture of the row `id`, if its render is finished.
 fn finished(id: RenderId, rows: &[RenderRow]) -> Option<&Path> {
     match &rows.iter().find(|r| r.id == id)?.state {
-        RenderState::Done { png, .. } => Some(png),
+        RenderState::Done { file, .. } => Some(file),
         _ => None,
     }
 }
@@ -197,7 +197,7 @@ fn line(row: &RenderRow) -> String {
         RenderState::Loading(_) => ("loading", 0, None),
         RenderState::Rendering { done, .. } => ("rendering", *done, None),
         RenderState::Writing => ("writing", row.samples, None),
-        RenderState::Done { png, .. } => ("done", row.samples, Some(png)),
+        RenderState::Done { file, samples, .. } => ("done", *samples, Some(file)),
         RenderState::Failed(_) => ("failed", 0, None),
     };
     let path = path.map_or("-".to_string(), |p| p.display().to_string());

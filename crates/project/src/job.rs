@@ -60,6 +60,7 @@ pub struct JobState {
     total: AtomicU64,
     share: AtomicU32,
     cancel: AtomicBool,
+    finish: AtomicBool,
     on_change: OnChange,
     /// Set from outside while a window on the same device is in use.
     in_use: Arc<AtomicBool>,
@@ -114,6 +115,16 @@ impl JobState {
     /// Asks the job to stop. It stays asked.
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// Asks a render to end at its next whole pass, with what it has.
+    pub(crate) fn ask_finish(&self) {
+        self.finish.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether [`JobState::ask_finish`] was called.
+    pub(crate) fn finish_asked(&self) -> bool {
+        self.finish.load(Ordering::Relaxed)
     }
 
     /// Starts a stage with done and total at 0.

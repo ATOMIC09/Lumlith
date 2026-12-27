@@ -74,14 +74,25 @@ pub fn file_stem(name: &str) -> String {
 /// among the files of `dir` and the names in `taken`, whose files may not be there yet. A stem
 /// that ends in a number of its own gets `<stem>-<number>.<ext>`.
 pub fn numbered_name(dir: &Path, stem: &str, ext: &str, taken: &[String]) -> String {
+    format!("{}.{ext}", numbered(dir, stem, &[ext], taken))
+}
+
+/// The stem of a new render's file in `dir`: like [`numbered_name`], numbered after the names of
+/// both kinds of file a render writes, PNG and EXR.
+pub fn render_stem(dir: &Path, stem: &str, taken: &[String]) -> String {
+    numbered(dir, stem, &["png", "exr"], taken)
+}
+
+/// The stem with the number after the highest in use with any of the endings `exts`.
+fn numbered(dir: &Path, stem: &str, exts: &[&str], taken: &[String]) -> String {
     let numbered = stem.rsplit_once(' ').is_some_and(|(_, last)| digits(last));
     let between = if numbered { '-' } else { ' ' };
     // Windows does not tell upper and lower case apart.
     let before = format!("{stem}{between}").to_lowercase();
-    let after = format!(".{ext}").to_lowercase();
     let number = |name: &str| {
         let name = name.to_lowercase();
-        let number = name.strip_prefix(&before)?.strip_suffix(&after)?;
+        let (number, ext) = name.strip_prefix(&before)?.rsplit_once('.')?;
+        exts.iter().find(|e| e.eq_ignore_ascii_case(ext))?;
         digits(number).then(|| number.parse::<u64>().ok())?
     };
     // A folder that cannot be read, or is not there yet, has no names in use.
@@ -91,7 +102,7 @@ pub fn numbered_name(dir: &Path, stem: &str, ext: &str, taken: &[String]) -> Str
         .chain(taken.iter().filter_map(|name| number(name)))
         .max();
     let next = highest.map_or(1, |n| n.saturating_add(1));
-    format!("{stem}{between}{next}.{ext}")
+    format!("{stem}{between}{next}")
 }
 
 /// Whether `text` is a number written in digits alone.
@@ -222,6 +233,14 @@ mod tests {
             assert_eq!(name, want);
             taken.push(name);
         }
+    }
+
+    #[test]
+    fn a_render_takes_no_name_of_either_kind() {
+        let temp = Temp::new("render", &["Town 3.exr", "Town 2.png", "Town 9.json"]);
+        assert_eq!(render_stem(&temp.0, "Town", &[]), "Town 4");
+        let taken = ["Town 6.exr".to_string()];
+        assert_eq!(render_stem(&temp.0, "Town", &taken), "Town 7");
     }
 
     #[test]

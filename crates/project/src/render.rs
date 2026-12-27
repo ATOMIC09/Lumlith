@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use trace::{Camera, Image, PathSettings, Settings, Tracer, Watch};
 
 use crate::{Error, JobState, LoadedScene, Stage, other};
@@ -63,6 +64,29 @@ pub enum PngDepth {
     Eight,
     /// 16 bits.
     Sixteen,
+}
+
+/// The kind of file a queued render writes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RenderFile {
+    /// A PNG of 8 bits per channel.
+    #[default]
+    Png,
+    /// A PNG of 16 bits per channel.
+    Png16,
+    /// The linear light, 32-bit float.
+    Exr,
+}
+
+impl RenderFile {
+    /// The ending of its file name, without the dot.
+    pub fn extension(self) -> &'static str {
+        match self {
+            RenderFile::Png | RenderFile::Png16 => "png",
+            RenderFile::Exr => "exr",
+        }
+    }
 }
 
 /// The files a render writes.
@@ -157,6 +181,21 @@ impl RenderJob {
         loaded: &LoadedScene,
         state: &JobState,
     ) -> Result<Option<RenderResult>, Error> {
+        let Some(result) = self.render(loaded, state, &mut |_| false)? else {
+            return Ok(None);
+        };
+        self.write(&result)?;
+        Ok(Some(result))
+    }
+
+    /// Like [`RenderJob::run`] without writing the files; `pass_end` is that of
+    /// [`gpu::render_path_paced`], called by a path render on the GPU with [`Pace::Window`].
+    pub(crate) fn render(
+        &self,
+        loaded: &LoadedScene,
+        state: &JobState,
+        pass_end: &mut dyn FnMut(gpu::SoFar<'_>) -> bool,
+    ) -> Result<Option<RenderResult>, Error> {
         self.check_device()?;
         if state.cancelled() {
             return Ok(None);
@@ -169,7 +208,7 @@ impl RenderJob {
         let result = if self.device.is_gpu() {
             match self.mode {
                 Mode::Albedo => self.gpu_albedo(&tracer, state)?,
-                Mode::Path(path) => self.gpu_path(&tracer, &path, state)?,
+                Mode::Path(path) => self.gpu_path(&tracer, &path, state, pass_end)?,
             }
         } else {
             self.cpu(&tracer, state)?
@@ -182,7 +221,6 @@ impl RenderJob {
         if state.cancelled() {
             return Ok(None);
         }
-        self.write(&result)?;
         Ok(Some(result))
     }
 
@@ -289,6 +327,7 @@ impl RenderJob {
         tracer: &Tracer<'_>,
         path: &PathSettings,
         state: &JobState,
+        pass_end: &mut dyn FnMut(gpu::SoFar<'_>) -> bool,
     ) -> Result<Option<RenderResult>, Error> {
         let start = Instant::now();
         let words = tracer.pack().map_err(Error::Other)?;
@@ -305,10 +344,11 @@ impl RenderJob {
         let in_use = (self.pace == Pace::Window).then(|| state.in_use());
         let drawn = if self.clean {
             let settings = &self.settings;
-            gpu::render_path_cleaned(&on_gpu, &params, settings, path, in_use, state)
+            gpu::render_path_cleaned(&on_gpu, &params, settings, path, in_use, state, pass_end)
                 .map(|drawn| drawn.map(|d| (d.sums, d.longest, Some((d.cleaned, d.times)))))
         } else if let Some(in_use) = in_use {
-            gpu::render_path_paced(&on_gpu, &params, &self.settings, path, in_use, state)
+            let settings = &self.settings;
+            gpu::render_path_paced(&on_gpu, &params, settings, path, in_use, state, pass_end)
                 .map(|sums| sums.map(|(sums, longest)| (sums, Some(longest), None)))
         } else {
             gpu::render_path_watched(&on_gpu, &params, &self.settings, path, None, state)

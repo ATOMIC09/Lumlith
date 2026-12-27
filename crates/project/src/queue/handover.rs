@@ -113,6 +113,7 @@ mod tests {
             folder: PathBuf::new(),
             stem: String::new(),
             remove_noise: true,
+            file: Default::default(),
             picture: None,
             world: None,
         }
@@ -132,6 +133,7 @@ mod tests {
                 state: Arc::new(JobState::default()),
                 rendering_since: None,
                 cancelled,
+                large: None,
             }),
             finished: vec![row(0, RenderState::Failed(String::new()))],
             next_id: 3,

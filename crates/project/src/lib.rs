@@ -87,14 +87,18 @@ pub use own_data::{
 pub use picture::{Picture, load_picture};
 pub use places::{Places, game_packs, has_worlds, java_folder};
 pub use preview::Preview;
-pub use queue::{Handover, QueueHost, RenderId, RenderOrder, RenderQueue, RenderRow, RenderState};
-pub use render::{Device, GpuStats, Mode, Outputs, Pace, PngDepth, RenderJob, RenderResult};
+pub use queue::{
+    Handover, QueueHost, RenderId, RenderOrder, RenderQueue, RenderRow, RenderState, Watching,
+};
+pub use render::{
+    Device, GpuStats, Mode, Outputs, Pace, PngDepth, RenderFile, RenderJob, RenderResult,
+};
 pub use saved_places::{PLACES_FILE, PlaceStore, SavedPlace, places_file};
 pub use scene_file::{
     Axis, Lens, SceneBox, SceneCamera, SceneFile, SceneImage, SceneMode, SceneRender, Sun,
     light_in, place_of,
 };
-pub use scene_path::{file_stem, numbered_name, scenes_dir};
+pub use scene_path::{file_stem, numbered_name, render_stem, scenes_dir};
 pub use settings::{
     IsoSwitches, MapSwitches, RenderSwitches, SavedFolders, Settings, WindowChoices, WorldsTab,
     settings_path,

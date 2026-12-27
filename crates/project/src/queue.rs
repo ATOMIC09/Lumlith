@@ -2,6 +2,7 @@
 
 mod handover;
 mod one;
+mod so_far;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -11,8 +12,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub use handover::Handover;
+pub use so_far::Watching;
 
-use crate::{Error, JobState, OpenWorld, Packs, Picture, SceneFile, Stage, Tints};
+use crate::{Error, JobState, OpenWorld, Packs, Picture, RenderFile, SceneFile, Stage, Tints};
 use one::{panic_text, render, sentence};
 
 /// What the queue needs from the program around it; called on the queue's thread only.
@@ -43,12 +45,14 @@ pub struct RenderOrder {
     pub scene: SceneFile,
     /// The name to show.
     pub name: String,
-    /// The folder the PNG goes to; it is created.
+    /// The folder the file goes to; it is created.
     pub folder: PathBuf,
-    /// The PNG's name without its extension.
+    /// The file's name without its extension.
     pub stem: String,
     /// Whether the noise is taken out of the picture.
     pub remove_noise: bool,
+    /// The kind of file written; the scene's `image.bits` is not looked at.
+    pub file: RenderFile,
     /// A picture to show until there is a result.
     pub picture: Option<Arc<Picture>>,
     /// The opened world the render reads, as it was then; `None` opens the scene's world when
@@ -72,10 +76,12 @@ pub enum RenderState {
     },
     /// Writing the files.
     Writing,
-    /// The files are written.
+    /// The file is written.
     Done {
-        /// The PNG.
-        png: PathBuf,
+        /// The file.
+        file: PathBuf,
+        /// Samples per pixel it has: fewer than asked for when it was finished early.
+        samples: u32,
         /// Seconds the whole job took.
         seconds: f64,
         /// The longest wait for the GPU in milliseconds; `None` for albedo.
@@ -96,7 +102,8 @@ pub struct RenderRow {
     pub size: [u32; 2],
     /// Samples per pixel asked for.
     pub samples: u32,
-    /// The order's picture, or the result scaled down once done.
+    /// The order's picture, the picture so far of a watched render, or the result scaled down
+    /// once done.
     pub picture: Option<Arc<Picture>>,
     /// Where it stands.
     pub state: RenderState,
@@ -118,6 +125,8 @@ struct Running {
     rendering_since: Option<Instant>,
     /// Cancelled: it is not shown any more and will write nothing.
     cancelled: bool,
+    /// The large picture so far and its samples, while it is watched large.
+    large: Option<(u32, Arc<Picture>)>,
 }
 
 #[derive(Default)]
@@ -130,6 +139,8 @@ struct Lists {
     quit: bool,
     /// A running render was put back to wait for another device.
     interrupted: bool,
+    /// What the window wants to see of the running render.
+    watching: Watching,
 }
 
 impl Lists {
@@ -231,7 +242,41 @@ impl RenderQueue {
             .collect()
     }
 
-    /// The PNG names that renders still to be written will take in `folder`.
+    /// Says what the window wants to see of the running render: its row's picture then shows the
+    /// samples done so far, renewed about once a second and seldom enough to cost about 3 % of
+    /// the render's time. It starts as [`Watching::None`], which costs nothing, and holds for
+    /// the renders that follow.
+    pub fn watch(&self, want: Watching) {
+        let mut lists = self.shared.lock();
+        lists.watching = want;
+        if !matches!(want, Watching::Large(_))
+            && let Some(running) = &mut lists.running
+        {
+            running.large = None;
+        }
+    }
+
+    /// The newest large picture of the running render: its id, the samples in it, the picture.
+    pub fn large_picture(&self) -> Option<(RenderId, u32, Arc<Picture>)> {
+        let lists = self.shared.lock();
+        let running = lists.running.as_ref().filter(|r| !r.cancelled)?;
+        let (samples, picture) = running.large.as_ref()?;
+        Some((running.row.id, *samples, Arc::clone(picture)))
+    }
+
+    /// Ends the running render `id` at its next whole pass; it is then written as it is and is
+    /// done. Without effect while it loads or is written, and for other rows.
+    pub fn finish(&self, id: RenderId) {
+        let lists = self.shared.lock();
+        let running = lists.running.as_ref().filter(|r| r.row.id == id);
+        if let Some(running) = running
+            && matches!(running_state(running), RenderState::Rendering { .. })
+        {
+            running.state.ask_finish();
+        }
+    }
+
+    /// The file names that renders still to be written will take in `folder`.
     pub fn names_taken(&self, folder: &Path) -> Vec<String> {
         let lists = self.shared.lock();
         let running = lists.running.iter().filter(|r| !r.cancelled);
@@ -239,7 +284,7 @@ impl RenderQueue {
             .map(|r| &r.order)
             .chain(lists.waiting.iter().map(|w| &w.order))
             .filter(|order| order.folder == folder)
-            .map(|order| format!("{}.png", order.stem))
+            .map(|order| format!("{}.{}", order.stem, order.file.extension()))
             .collect()
     }
 
@@ -376,6 +421,7 @@ fn work(shared: &Arc<Shared>, host: &Arc<dyn QueueHost>, gpu: &gpu::Gpu) {
             state: Arc::clone(&state),
             rendering_since: None,
             cancelled: false,
+            large: None,
         });
         drop(lists);
         host.changed();
@@ -409,7 +455,8 @@ fn work(shared: &Arc<Shared>, host: &Arc<dyn QueueHost>, gpu: &gpu::Gpu) {
             Ok(Some(written)) => {
                 row.picture = Some(Arc::new(written.picture));
                 row.state = RenderState::Done {
-                    png: written.png,
+                    file: written.file,
+                    samples: written.samples,
                     seconds: started.elapsed().as_secs_f64(),
                     longest_gpu_ms: written.longest_gpu_ms,
                 };
@@ -469,7 +516,8 @@ mod tests {
             state,
         };
         let done = RenderState::Done {
-            png: PathBuf::new(),
+            file: PathBuf::new(),
+            samples: 1,
             seconds: 0.0,
             longest_gpu_ms: None,
         };

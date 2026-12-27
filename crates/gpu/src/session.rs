@@ -404,6 +404,16 @@ impl PathSession {
         Ok((sums, longest))
     }
 
+    /// The sums alone, `piece` bytes per submission; an error in the middle of a pass.
+    pub(crate) fn read_sums(&self, piece: u64) -> Result<Vec<f32>, String> {
+        if self.next_row != 0 {
+            return Err("the sums cannot be read in the middle of a pass".to_string());
+        }
+        let [width, height] = self.size;
+        let size = u64::from(width) * u64::from(height) * 12;
+        self.read_buffer(&self.sums, size, piece, &mut 0.0)
+    }
+
     /// The `size` bytes of a buffer of the session, read `piece` bytes at a time; raises
     /// `longest` to the longest submission and wait, in seconds.
     fn read_buffer<T: bytemuck::Pod>(

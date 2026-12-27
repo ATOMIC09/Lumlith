@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use project::Tints;
 use project::{
-    Device, Error, Folders, JobState, LoadedScene, OpenWorld, Outputs, Packs, QueueHost, RenderId,
-    RenderJob, RenderOrder, RenderQueue, RenderRow, RenderState, SceneBox, SceneFile, SceneMode,
+    Device, Error, Folders, JobState, LoadedScene, OpenWorld, Outputs, Packs, QueueHost,
+    RenderFile, RenderId, RenderJob, RenderOrder, RenderQueue, RenderRow, RenderState, SceneBox,
+    SceneFile, SceneMode, Watching,
 };
 use world::Dimension;
 
@@ -154,15 +155,29 @@ impl Setup {
     }
 
     fn add(&self, folder: &Path, stem: &str, scene: SceneFile) -> RenderId {
-        self.queue.add(RenderOrder {
-            scene,
-            name: stem.to_string(),
-            folder: folder.to_path_buf(),
-            stem: stem.to_string(),
-            remove_noise: true,
-            picture: None,
-            world: None,
-        })
+        self.queue.add(order(folder, stem, scene, RenderFile::Png))
+    }
+
+    /// The file and the samples of the finished render `id`.
+    fn done(&self, id: RenderId) -> (PathBuf, u32) {
+        let rows = self.queue.rows();
+        match &row(&rows, id).state {
+            RenderState::Done { file, samples, .. } => (file.clone(), *samples),
+            state => panic!("not done: {state:?}"),
+        }
+    }
+}
+
+fn order(folder: &Path, stem: &str, scene: SceneFile, file: RenderFile) -> RenderOrder {
+    RenderOrder {
+        scene,
+        name: stem.to_string(),
+        folder: folder.to_path_buf(),
+        stem: stem.to_string(),
+        remove_noise: true,
+        file,
+        picture: None,
+        world: None,
     }
 }
 
@@ -199,6 +214,11 @@ fn endless() -> SceneFile {
 
 /// The PNG a render job on the same device writes, as `render --scene --gpu` does.
 fn job_png(setup: &Setup, scene: &SceneFile, dir: &Temp) -> Vec<u8> {
+    job_file(setup, scene, dir, true, false)
+}
+
+/// The PNG, or the EXR, a render job writes.
+fn job_file(setup: &Setup, scene: &SceneFile, dir: &Temp, clean: bool, exr: bool) -> Vec<u8> {
     let state = JobState::default();
     let opened = setup.folders.open_world(&scene.world).unwrap();
     let colours = setup.tints.colours("plains").unwrap();
@@ -215,22 +235,23 @@ fn job_png(setup: &Setup, scene: &SceneFile, dir: &Temp) -> Vec<u8> {
     .unwrap()
     .unwrap();
     let png = dir.0.join("job.png");
+    let light = dir.0.join("job.exr");
     let job = RenderJob {
         camera: scene.camera(),
         settings: scene.settings(None),
         mode: scene.mode(),
         device: Device::Open(setup.device.clone()),
         aimed: scene.render.aimed_rays,
-        clean: true,
+        clean,
         outputs: Outputs {
             png: png.clone(),
             depth: scene.png_depth(),
-            exr: None,
+            exr: exr.then(|| light.clone()),
         },
         pace: Default::default(),
     };
     job.run(&loaded, &state).unwrap().unwrap();
-    std::fs::read(png).unwrap()
+    std::fs::read(if exr { light } else { png }).unwrap()
 }
 
 /// Queues the scenes and compares their files with the jobs'.
@@ -240,13 +261,22 @@ fn check_files(setup: &Setup, scenes: &[SceneFile], tag: &str) {
     // A folder that is not there yet.
     let folder = dir.0.join("new");
     let added: Vec<RenderId> = (0..scenes.len())
-        .map(|i| setup.add(&folder, &format!("r{i}"), scenes[i].clone()))
+        .map(|i| {
+            let file = match scenes[i].image.bits {
+                16 => RenderFile::Png16,
+                _ => RenderFile::Png,
+            };
+            let stem = format!("r{i}");
+            let added = order(&folder, &stem, scenes[i].clone(), file);
+            setup.queue.add(added)
+        })
         .collect();
     let rows = setup.finish();
     for (i, (id, scene)) in added.iter().zip(scenes).enumerate() {
         let row = row(&rows, *id);
         let RenderState::Done {
-            png,
+            file: png,
+            samples,
             longest_gpu_ms,
             ..
         } = &row.state
@@ -254,6 +284,7 @@ fn check_files(setup: &Setup, scenes: &[SceneFile], tag: &str) {
             panic!("{:?}", row.state);
         };
         assert_eq!(*png, folder.join(format!("r{i}.png")));
+        assert_eq!(*samples, scene.render.samples);
         assert_eq!(
             std::fs::read(png).unwrap(),
             job_png(setup, scene, &jobs),
@@ -339,6 +370,7 @@ fn a_render_reads_the_world_it_was_added_with() {
         folder: dir.0.clone(),
         stem: stem.to_string(),
         remove_noise: true,
+        file: RenderFile::Png,
         picture: None,
         world: Some(Arc::clone(&held)),
     };
@@ -382,10 +414,10 @@ fn switching_between_in_use_and_not_keeps_the_bytes() {
     });
     println!("switched {} times", switches.get());
     assert!(switches.get() >= 4, "{}", switches.get());
-    let RenderState::Done { png, .. } = &row(&rows, id).state else {
+    let RenderState::Done { file, .. } = &row(&rows, id).state else {
         panic!("{:?}", row(&rows, id).state);
     };
-    assert_eq!(std::fs::read(png).unwrap(), job_png(&setup, &view, &jobs));
+    assert_eq!(std::fs::read(file).unwrap(), job_png(&setup, &view, &jobs));
 }
 
 #[test]
@@ -507,10 +539,10 @@ fn taken_names_get_a_number() {
     setup.queue.cancel(running);
     let rows = setup.finish();
     for (id, name) in [(first, "view 2.png"), (second, "view 3.png")] {
-        let RenderState::Done { png, .. } = &row(&rows, id).state else {
+        let RenderState::Done { file, .. } = &row(&rows, id).state else {
             panic!("{:?}", row(&rows, id).state);
         };
-        assert_eq!(*png, dir.0.join(name));
+        assert_eq!(*file, dir.0.join(name));
     }
     assert_eq!(
         dir.names(),
@@ -536,4 +568,116 @@ fn dropping_the_queue_ends_the_running_render() {
     println!("drop: {took:?}");
     assert!(took < Duration::from_secs(1), "{took:?}");
     assert!(dir.names().is_empty(), "{:?}", dir.names());
+}
+
+#[test]
+fn watching_shows_the_render_and_leaves_its_bytes() {
+    let _guard = gpu::test_lock();
+    let Some(setup) = setup() else {
+        return;
+    };
+    let dir = Temp::new("watch");
+    let jobs = Temp::new("watch-jobs");
+    let view = scene(3000);
+    for (stem, clean) in [("cleaned", true), ("plain", false)] {
+        setup.queue.watch(Watching::Large([160, 160]));
+        let mut added = order(&dir.0, stem, view.clone(), RenderFile::Png);
+        added.remove_noise = clean;
+        let id = setup.queue.add(added);
+        let seen = std::cell::RefCell::new(Vec::new());
+        setup.wait(|rows| {
+            if let Some((of, samples, large)) = setup.queue.large_picture() {
+                assert_eq!(of, id);
+                assert_eq!((large.width, large.height), (160, 90));
+                seen.borrow_mut().push(samples);
+            }
+            let shown = row(rows, id);
+            matches!(
+                shown.state,
+                RenderState::Done { .. } | RenderState::Failed(_)
+            )
+        });
+        let seen = seen.into_inner();
+        assert!(!seen.is_empty(), "no picture so far");
+        assert!(seen.iter().all(|&s| s > 0 && s < 3000), "{seen:?}");
+        assert!(setup.queue.large_picture().is_none());
+        let (file, _) = setup.done(id);
+        let job = job_file(&setup, &view, &jobs, clean, false);
+        assert_eq!(std::fs::read(file).unwrap(), job, "{stem}");
+    }
+
+    // Small gives the row a picture and no large one.
+    setup.queue.watch(Watching::Small);
+    let id = setup.add(&dir.0, "small", endless());
+    let rows = setup.wait(|rows| row(rows, id).picture.is_some());
+    let picture = row(&rows, id).picture.as_ref().unwrap();
+    assert_eq!((picture.width, picture.height), (224, 126));
+    assert!(setup.queue.large_picture().is_none());
+    setup.queue.cancel(id);
+}
+
+#[test]
+fn a_render_finished_early_equals_one_ordered_with_its_samples() {
+    let _guard = gpu::test_lock();
+    let Some(setup) = setup() else {
+        return;
+    };
+    let dir = Temp::new("early");
+    let jobs = Temp::new("early-jobs");
+    let first = setup.add(&dir.0, "early", endless());
+    let waiting = setup.add(&dir.0, "next", scene(4));
+    // Neither a waiting row nor one that loads is finished.
+    setup.queue.finish(waiting);
+    setup.queue.finish(first);
+    setup.wait_rendering(first);
+    setup.queue.finish(waiting);
+    setup.queue.finish(first);
+    setup.finish();
+    let (file, samples) = setup.done(first);
+    println!("finished early with {samples} samples");
+    assert!((1..1_000_000).contains(&samples), "{samples}");
+    assert_eq!(setup.done(waiting).1, 4);
+    let rows = setup.queue.rows();
+    assert_eq!(row(&rows, first).samples, 1_000_000);
+    let job = job_png(&setup, &scene(samples), &jobs);
+    assert_eq!(std::fs::read(file).unwrap(), job);
+}
+
+#[test]
+fn the_order_decides_the_kind_of_file() {
+    let _guard = gpu::test_lock();
+    let Some(setup) = setup() else {
+        return;
+    };
+    let dir = Temp::new("kinds");
+    let jobs = Temp::new("kinds-jobs");
+    let view = scene(8);
+    let add = |stem: &str, file, clean| {
+        let mut added = order(&dir.0, stem, view.clone(), file);
+        added.remove_noise = clean;
+        setup.queue.add(added)
+    };
+    let deep = add("deep", RenderFile::Png16, true);
+    let light = add("light", RenderFile::Exr, false);
+    let cleaned = add("cleaned", RenderFile::Exr, true);
+    let mut flat = scene(1);
+    flat.render.mode = SceneMode::Albedo;
+    let flat = setup
+        .queue
+        .add(order(&dir.0, "flat", flat, RenderFile::Exr));
+    setup.finish();
+    assert_eq!(
+        dir.names(),
+        ["cleaned.exr", "deep.png", "light.exr"],
+        "one file each"
+    );
+    let mut sixteen = view.clone();
+    sixteen.image.bits = 16;
+    let read = |id| std::fs::read(setup.done(id).0).unwrap();
+    assert_eq!(read(deep), job_png(&setup, &sixteen, &jobs));
+    let plain = job_file(&setup, &view, &jobs, false, true);
+    assert_eq!(read(light), plain);
+    assert_ne!(read(cleaned), plain);
+    let rows = setup.queue.rows();
+    assert!(failure(&rows, flat).contains("choose PNG"));
 }

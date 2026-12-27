@@ -259,11 +259,51 @@ fn add_all(
     Ok(true)
 }
 
+/// A paced render at the end of a pass, when every pixel has the same number of samples and more
+/// are to come.
+pub struct SoFar<'a> {
+    session: &'a PathSession,
+    /// The scene and the render's noise filter, made when first needed, of a render that cleans.
+    filter: Option<(&'a GpuScene, &'a mut Option<Cleaner>)>,
+}
+
+impl SoFar<'_> {
+    /// Samples every pixel has.
+    pub fn samples(&self) -> u32 {
+        self.session.samples()
+    }
+
+    /// The sums now, three values per pixel, cleaned of noise if the render cleans; with them
+    /// the seconds of work done now that the end of the render would have done. Reading changes
+    /// nothing in the render.
+    pub fn read(&mut self) -> Result<(Vec<f32>, f64), String> {
+        let Some((scene, cleaner)) = &mut self.filter else {
+            return Ok((self.session.read_sums(PIECE_BYTES)?, 0.0));
+        };
+        // Making the filter and its guides is done once: the end of the render takes them over.
+        let started = Instant::now();
+        let first = cleaner.is_none();
+        if first {
+            **cleaner = Some(Cleaner::new(*scene, self.session.size())?);
+        }
+        let made = started.elapsed().as_secs_f64();
+        let cleaner = cleaner.as_mut().ok_or("no noise filter")?;
+        let times = cleaner.run(*scene, self.session)?;
+        let kept = if first {
+            made + times.guides_ms / 1000.0
+        } else {
+            0.0
+        };
+        Ok((cleaner.read()?, kept))
+    }
+}
+
 /// Like [`render_path_watched`] for a device that a window draws with too: a batch takes about
 /// [`WINDOW_TARGET_SECONDS`] when `in_use` says before it that the window is in use, else about
 /// 0.05 s, and the result is read in small pieces. Neither changes the samples (see
 /// [`PathSession`]). Also gives the longest submission and wait of the batches made in use and of
-/// the pieces, in seconds.
+/// the pieces, in seconds. `pass_end` is called between passes; `true` ends the render there,
+/// with the samples every pixel then has.
 pub fn render_path_paced(
     scene: &impl Traceable,
     camera: &CameraParams,
@@ -271,12 +311,20 @@ pub fn render_path_paced(
     path: &trace::PathSettings,
     in_use: &AtomicBool,
     watch: &dyn trace::Watch,
+    pass_end: &mut dyn FnMut(SoFar<'_>) -> bool,
 ) -> Result<Option<(PathSums, f64)>, String> {
     if settings.samples == 0 {
         return Err("samples must be at least 1".to_string());
     }
     let mut session = PathSession::new(scene, camera, path, settings.seed)?;
-    let Some(mut longest) = add_paced(&mut session, settings.samples, in_use, watch)? else {
+    let mut plain = |session: &PathSession| {
+        pass_end(SoFar {
+            session,
+            filter: None,
+        })
+    };
+    let longest = add_paced(&mut session, settings.samples, in_use, watch, &mut plain)?;
+    let Some(mut longest) = longest else {
         return Ok(None);
     };
     let (sums, read) = session.read_in_pieces(PIECE_BYTES)?;
@@ -291,6 +339,7 @@ fn add_paced(
     until: u32,
     in_use: &AtomicBool,
     watch: &dyn trace::Watch,
+    pass_end: &mut dyn FnMut(&PathSession) -> bool,
 ) -> Result<Option<f64>, String> {
     let [width, height] = session.size();
     let pixels = u64::from(width) * u64::from(height);
@@ -315,6 +364,10 @@ fn add_paced(
         }
         // Whole samples only: a pass in progress does not count.
         watch.progress(pixels * u64::from(session.samples()), total);
+        let between = session.next_row() == 0 && session.samples() < until;
+        if between && pass_end(session) {
+            break;
+        }
     }
     Ok(Some(longest))
 }
@@ -333,7 +386,7 @@ pub struct Cleaned {
 }
 
 /// Like [`render_path_watched`], or [`render_path_paced`] with `in_use`, and then cleans the
-/// picture of noise on the card.
+/// picture of noise on the card. `pass_end` is called only of a paced render.
 pub fn render_path_cleaned(
     scene: &GpuScene,
     camera: &CameraParams,
@@ -341,14 +394,24 @@ pub fn render_path_cleaned(
     path: &trace::PathSettings,
     in_use: Option<&AtomicBool>,
     watch: &dyn trace::Watch,
+    pass_end: &mut dyn FnMut(SoFar<'_>) -> bool,
 ) -> Result<Option<Cleaned>, String> {
     if settings.samples == 0 {
         return Err("samples must be at least 1".to_string());
     }
     let mut session = PathSession::new(scene, camera, path, settings.seed)?;
+    let mut cleaner = None;
     let (sums, longest) = match in_use {
         Some(in_use) => {
-            let Some(longest) = add_paced(&mut session, settings.samples, in_use, watch)? else {
+            let mut filtered = |session: &PathSession| {
+                pass_end(SoFar {
+                    session,
+                    filter: Some((scene, &mut cleaner)),
+                })
+            };
+            let until = settings.samples;
+            let longest = add_paced(&mut session, until, in_use, watch, &mut filtered)?;
+            let Some(longest) = longest else {
                 return Ok(None);
             };
             let (sums, read) = session.read_in_pieces(PIECE_BYTES)?;
@@ -361,7 +424,10 @@ pub fn render_path_cleaned(
             (session.read()?, None)
         }
     };
-    let mut cleaner = Cleaner::new(scene, camera.size)?;
+    let mut cleaner = match cleaner {
+        Some(cleaner) => cleaner,
+        None => Cleaner::new(scene, camera.size)?,
+    };
     let times = cleaner.run(scene, &session)?;
     Ok(Some(Cleaned {
         sums,

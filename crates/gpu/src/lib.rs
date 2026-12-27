@@ -29,8 +29,8 @@ pub use clean::{CleanTimes, Cleaner};
 pub use map_draw::{BiomeColours, MapImage, MapRequest, MapScene, TintInput, draw_map};
 pub use map_tiles::{MapPainter, MapRegion, MapTile};
 pub use path::{
-    Cleaned, PathSums, render_path, render_path_batched, render_path_cleaned, render_path_paced,
-    render_path_watched,
+    Cleaned, PathSums, SoFar, render_path, render_path_batched, render_path_cleaned,
+    render_path_paced, render_path_watched,
 };
 pub use pick::{PickPass, Picked};
 pub use quick::{
