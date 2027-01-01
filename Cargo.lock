@@ -1166,18 +1166,23 @@ name = "gui"
 version = "1.3.0"
 dependencies = [
  "bedrock",
+ "calloop 0.14.5",
+ "calloop-wayland-source 0.4.2",
  "eframe",
  "fontique",
  "gpu",
  "image",
  "jiff",
  "map",
+ "percent-encoding",
  "project",
+ "raw-window-handle",
  "rfd",
  "serde_json",
  "unicode-general-category",
  "update",
  "ureq",
+ "wayland-client",
  "windows-sys 0.61.2",
  "world",
 ]

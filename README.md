@@ -22,6 +22,9 @@ It opens worlds of both Bedrock Edition and Java Edition.
 - [Portable for Windows](../../releases/latest/download/lumlith-app-windows-x64.exe)
 - [Command line for Windows](../../releases/latest/download/lumlith-cli-windows-x64.exe)
 
+**Linux x86-64** has separate AppImages for the window and command line.
+[Build them from source](#linux-appimages) for now. The latest release has Windows files only.
+
 ## Features
 
 **Worlds**
@@ -68,13 +71,15 @@ Textures and models are loaded from the installed game: Bedrock Edition's for Be
 
 ## Requirements
 
-- Windows 10 or 11, 64 bit
-- A graphics card with Vulkan
-- Minecraft, installed. For Bedrock worlds: Minecraft for Windows. For Java worlds: Java Edition 1.14 or newer, started at least once
+- Windows 10 or 11, 64 bit, or Linux x86-64. The Linux window runs on Wayland and X11.
+- A graphics card with Vulkan for the window and GPU rendering
+- For Java worlds, Java Edition 1.14 or newer, started at least once
+- For Bedrock worlds, Minecraft for Windows or the [Bedrock game files on Linux](docs/appimage.md#minecraft-bedrock-on-linux). Lumlith looks for native and Flatpak installs of mcpelauncher.
 
 ## Usage
 
 1. Close the world in Minecraft, then open it from the list at the start. Other world folders, `.mcworld` and `.zip` files can be dropped into the window.
+   On Linux, close Minecraft and use a copy of the world. Lumlith cannot tell whether the game has it open.
 2. On **Map**, press **Draw box for 3D** and drag over the part you want to render.
 
    ![The map with a box drawn around a part of the town](docs/images/window-map.jpg)
@@ -116,7 +121,9 @@ At each start Lumlith asks GitHub for the newest version number. It sends only i
 
 ### Command line
 
-Download `lumlith-cli` from the [latest release](../../releases/latest) and rename it to `lumlith.exe`. Then open a terminal in its folder:
+On Linux, run `./out/appimage/Lumlith-CLI-x86_64.AppImage` in place of `.\lumlith` below.
+
+On Windows, download `lumlith-cli` from the [latest release](../../releases/latest), rename it to `lumlith.exe` and open a terminal in its folder.
 
 ```
 .\lumlith worlds
@@ -129,13 +136,31 @@ The window writes scene files with **Save**. `.\lumlith --help` lists all comman
 
 ## Build
 
-Needs a current stable [Rust](https://rustup.rs).
+Install [Rust with rustup](https://rustup.rs) to use the toolchain in `rust-toolchain.toml`.
+On Linux, install the [build dependencies](docs/appimage.md#build-and-package) first.
 
 ```
 cargo build --release
 ```
 
 This builds `lumlith-app` (window) and `lumlith` (command line) in `target/release`. The structure of the code is described in [docs/architecture.md](docs/architecture.md).
+
+### Linux AppImages
+
+After installing the [build packages](docs/appimage.md#build-and-package), run this from the repository root on x86-64 Linux.
+
+```sh
+bash crates/xtask/appimage.sh
+```
+
+Each program works on its own. To keep an earlier build, pass a new output folder as the last argument.
+
+| Program | Run from the repository root |
+| --- | --- |
+| Window | `./out/appimage/Lumlith-x86_64.AppImage` |
+| Command line | `./out/appimage/Lumlith-CLI-x86_64.AppImage worlds` |
+
+See the [Linux guide](docs/appimage.md) for build packages, checksums, running without FUSE and finding game files.
 
 ## Licence
 

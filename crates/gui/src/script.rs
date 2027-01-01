@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, DroppedFile, DroppedFileHandle, Event, HoveredFile, Key, Modifiers, MouseWheelSource,
-    MouseWheelUnit, PointerButton, Pos2, TouchPhase, pos2, vec2,
+    self, Event, HoveredFile, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton,
+    Pos2, TouchPhase, pos2, vec2,
 };
 
 /// The display scales a script can set.
@@ -479,20 +479,6 @@ fn paths(rest: &str) -> Option<Vec<PathBuf>> {
         .collect()
 }
 
-/// A file as the script drops it.
-#[derive(Debug)]
-struct Dropped(PathBuf);
-
-impl DroppedFile for Dropped {
-    fn path(&self) -> &Path {
-        &self.0
-    }
-
-    fn bytes(&self) -> Result<Vec<u8>, String> {
-        std::fs::read(&self.0).map_err(|e| e.to_string())
-    }
-}
-
 /// The input of one frame.
 #[derive(Default)]
 struct Input {
@@ -838,7 +824,7 @@ impl Script {
         raw.dropped_files = input
             .dropped
             .into_iter()
-            .map(|p| Arc::new(Dropped(p)) as DroppedFileHandle)
+            .map(crate::app::dropped_file)
             .collect();
     }
 

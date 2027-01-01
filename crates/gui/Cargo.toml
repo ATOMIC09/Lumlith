@@ -32,6 +32,14 @@ ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no
 update = { path = "../update" }
 world = { path = "../world" }
 
+# Native Wayland file drops, until winit delivers them along with X11 drops.
+[target.'cfg(target_os = "linux")'.dependencies]
+calloop = "0.14.5"
+calloop-wayland-source = "0.4.2"
+percent-encoding = "2.3.2"
+raw-window-handle = "0.6.2"
+wayland-client = { version = "0.31.15", features = ["dlopen", "system"] }
+
 # The shell's way to show a file selected in its folder, the calls of `--uninstall`, and the
 # registry's note of where the program is installed.
 [target.'cfg(windows)'.dependencies]

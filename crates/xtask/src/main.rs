@@ -13,6 +13,7 @@ use std::process::{Command, ExitCode};
 const USAGE: &str = "\
 usage: cargo run -p xtask -- <command>
   licences          writes THIRD-PARTY-LICENCES.txt in the workspace's root
+  licences-linux    prints the Linux library notices for the AppImage builder
   release           writes that list, builds both programs, checks them and copies them to
                     out/release/<version>, with the version and the system in their names, with
                     the installer (a Windows Installer package)
@@ -30,6 +31,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let done = match args.first().map(String::as_str) {
         Some("licences") if args.len() == 1 => workspace().and_then(|w| licences::write(&w)),
+        Some("licences-linux") if args.len() == 1 => {
+            workspace_for("x86_64-unknown-linux-gnu").and_then(|w| licences::print(&w))
+        }
         Some("release") if args.len() == 1 => workspace().and_then(|w| release::run(&w)),
         Some("setup-test") if args.len() <= 3 => workspace().and_then(|w| {
             let version = args.get(1).map(String::as_str);
@@ -62,13 +66,17 @@ struct Workspace {
 }
 
 fn workspace() -> Result<Workspace, String> {
+    workspace_for(TARGET)
+}
+
+fn workspace_for(target: &str) -> Result<Workspace, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let text = output(Command::new(cargo).args([
         "metadata",
         "--format-version",
         "1",
         "--filter-platform",
-        TARGET,
+        target,
     ]))?;
     let metadata: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("cannot read cargo metadata: {e}"))?;

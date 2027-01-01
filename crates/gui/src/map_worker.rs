@@ -21,8 +21,11 @@ use crate::save_picture::{self, Take};
 use crate::shelf::RegionHeights;
 
 /// Said when the game's packs cannot be opened.
-pub const NO_PACKS: &str =
-    "Minecraft for Windows was not found. Lumlith takes the textures from it.";
+pub const NO_PACKS: &str = if cfg!(target_os = "linux") {
+    "Could not open Minecraft Bedrock's textures. Choose the game's resource_packs folder."
+} else {
+    "Minecraft for Windows was not found. Lumlith takes the textures from it."
+};
 
 /// How long one step paints.
 const PAINT_FOR: Duration = Duration::from_millis(50);

@@ -102,6 +102,8 @@ mod view_keys;
 mod views;
 mod views_box;
 mod wall;
+#[cfg(target_os = "linux")]
+mod wayland_drop;
 mod world_info;
 mod world_packs;
 
