@@ -281,8 +281,11 @@ pub struct PackInfo {
 
 /// The version of a folder named `vanilla_<numbers>`; `None` for any other name.
 pub fn pack_version(name: &str) -> Option<Vec<u32>> {
-    let rest = name.strip_prefix("vanilla_")?;
-    rest.split('.')
+    version_numbers(name.strip_prefix("vanilla_")?)
+}
+
+fn version_numbers(name: &str) -> Option<Vec<u32>> {
+    name.split('.')
         .map(|part| {
             if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
                 None
@@ -372,10 +375,39 @@ pub struct PackStack {
     pub(crate) view: ViewCache,
 }
 
+/// A newer download can be incomplete. Keep looking for an installed game with
+/// both kinds of packs. For the same version prefer the first launcher root.
+fn launcher_packs(roots: &[PathBuf]) -> Option<PathBuf> {
+    let mut newest = None;
+    for root in roots {
+        let Ok(versions) = std::fs::read_dir(root.join("versions")) else {
+            continue;
+        };
+        for entry in versions.flatten() {
+            let Some(version) = entry.file_name().to_str().and_then(version_numbers) else {
+                continue;
+            };
+            let assets = entry.path().join("assets/assets");
+            let packs = assets.join("resource_packs");
+            if packs.join("vanilla/blocks.json").is_file()
+                && packs
+                    .join("vanilla/textures/terrain_texture.json")
+                    .is_file()
+                && assets.join("behavior_packs/vanilla").is_dir()
+                && newest.as_ref().is_none_or(|(best, _)| version > *best)
+            {
+                newest = Some((version, packs));
+            }
+        }
+    }
+    newest.map(|(_, path)| path)
+}
+
 /// The game's resource packs folder on this machine, if there is one.
-///
-/// Only Windows has a default; elsewhere this is `None`.
 pub fn default_packs_dir() -> Option<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return launcher_packs(&crate::discover::mcpelauncher_roots());
+    }
     if !cfg!(windows) {
         return None;
     }
@@ -948,6 +980,33 @@ mod tests {
     fn write(path: &Path, bytes: &[u8]) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn launcher_uses_latest_installed_game() {
+        let tmp = Temp::new("launcher");
+        let roots = [tmp.0.join("native"), tmp.0.join("flatpak")];
+        let install = |root: &Path, name: &str| {
+            let assets = root.join("versions").join(name).join("assets/assets");
+            let packs = assets.join("resource_packs");
+            write(&packs.join("vanilla/blocks.json"), b"{}");
+            write(&packs.join("vanilla/textures/terrain_texture.json"), b"{}");
+            std::fs::create_dir_all(assets.join("behavior_packs/vanilla")).unwrap();
+            packs
+        };
+        install(&roots[1], "99.0.partial");
+        let partial = roots[0].join("versions/1.27.0/assets/assets/resource_packs");
+        write(&partial.join("vanilla/blocks.json"), b"{}");
+        write(
+            &partial.join("vanilla/textures/terrain_texture.json"),
+            b"{}",
+        );
+        assert_eq!(launcher_packs(&roots), None);
+        let flatpak = install(&roots[1], "1.26.10.0");
+        install(&roots[0], "1.26.9.9");
+        assert_eq!(launcher_packs(&roots), Some(flatpak));
+        let native = install(&roots[0], "1.26.10.0");
+        assert_eq!(launcher_packs(&roots), Some(native));
     }
 
     #[test]

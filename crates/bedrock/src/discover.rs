@@ -20,10 +20,33 @@ pub struct WorldEntry {
     pub picture: Option<PathBuf>,
 }
 
+/// Native and Flatpak data roots, in preference order. Ignore relative XDG paths.
+fn launcher_roots(home: Option<PathBuf>, data: Option<PathBuf>) -> Vec<PathBuf> {
+    let home = home.filter(|p| p.is_absolute());
+    let native = data
+        .filter(|p| p.is_absolute())
+        .or_else(|| home.as_ref().map(|p| p.join(".local/share")))
+        .map(|p| p.join("mcpelauncher"));
+    let flatpak = home.map(|p| p.join(".var/app/io.mrarm.mcpelauncher/data/mcpelauncher"));
+    let mut roots: Vec<_> = native.into_iter().chain(flatpak).collect();
+    roots.dedup();
+    roots
+}
+
+pub(crate) fn mcpelauncher_roots() -> Vec<PathBuf> {
+    let dir = |name| std::env::var_os(name).map(PathBuf::from);
+    launcher_roots(dir("HOME"), dir("XDG_DATA_HOME"))
+}
+
 /// The game's worlds folders that exist on this machine.
-///
-/// Only Windows has defaults; elsewhere the list is empty.
 pub fn default_worlds_dirs() -> Vec<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return mcpelauncher_roots()
+            .into_iter()
+            .map(|root| root.join("games/com.mojang/minecraftWorlds"))
+            .filter(|dir| dir.is_dir())
+            .collect();
+    }
     let mut found = Vec::new();
     if !cfg!(windows) {
         return found;
@@ -162,6 +185,29 @@ mod tests {
         if let Some(n) = name {
             std::fs::write(dir.join("levelname.txt"), format!("{n}\n")).unwrap();
         }
+    }
+
+    #[test]
+    fn launcher_data_locations() {
+        let tmp = Temp::new("launcher");
+        let home = &tmp.0;
+        let native = home.join(".local/share/mcpelauncher");
+        let flatpak_data = home.join(".var/app/io.mrarm.mcpelauncher/data");
+        let flatpak = flatpak_data.join("mcpelauncher");
+        let roots = |data| launcher_roots(Some(home.clone()), data);
+        assert_eq!(roots(None), [native.clone(), flatpak.clone()]);
+        assert_eq!(roots(Some("relative".into())), [native, flatpak.clone()]);
+        let custom = home.join("game data");
+        assert_eq!(
+            roots(Some(custom.clone())),
+            [custom.join("mcpelauncher"), flatpak.clone()]
+        );
+        assert_eq!(roots(Some(flatpak_data)), [flatpak]);
+        assert_eq!(
+            launcher_roots(None, Some(custom.clone())),
+            [custom.join("mcpelauncher")]
+        );
+        assert!(launcher_roots(None, None).is_empty());
     }
 
     #[test]

@@ -72,6 +72,14 @@ pub fn write(workspace: &Workspace) -> Result<(), String> {
     Ok(())
 }
 
+/// Packages for another platform must leave the tracked Windows list alone.
+pub fn print(workspace: &Workspace) -> Result<(), String> {
+    let (list, summary) = make(workspace)?;
+    print!("{list}");
+    eprint!("{summary}");
+    Ok(())
+}
+
 /// Makes the text of the list and of what is said about it, and writes nothing.
 fn make(workspace: &Workspace) -> Result<(String, String), String> {
     let libraries = libraries(&workspace.metadata)?;

@@ -49,7 +49,7 @@ pub(crate) fn game_folders() -> Vec<PathBuf> {
     windows::family_folders("Microsoft.MinecraftUWP_8wekyb3d8bbwe")
 }
 
-/// Only Windows knows where the game is.
+/// Other systems use the default packs lookup instead of the Windows package registry.
 #[cfg(not(windows))]
 pub(crate) fn game_folders() -> Vec<PathBuf> {
     Vec::new()

@@ -54,6 +54,23 @@ use crate::theme;
 use crate::update_box::UpdateBox;
 use crate::wall::WallView;
 
+/// A path supplied by a script or a desktop that winit does not handle.
+pub fn dropped_file(path: PathBuf) -> egui::DroppedFileHandle {
+    #[derive(Debug)]
+    struct Dropped(PathBuf);
+
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            std::fs::read(&self.0).map_err(|e| e.to_string())
+        }
+    }
+    Arc::new(Dropped(path))
+}
+
 /// How a script run ended.
 pub type Outcome = Arc<Mutex<Option<Result<(), String>>>>;
 
@@ -109,6 +126,8 @@ const IN_USE: Duration = Duration::from_secs(1);
 
 /// The window's state.
 pub struct App {
+    #[cfg(target_os = "linux")]
+    wayland_drop: Option<crate::wayland_drop::FileDrops>,
     render: RenderState,
     gpu: gpu::Gpu,
     saving: Saving,
@@ -264,6 +283,12 @@ impl App {
             outcome: Arc::clone(&begin.outcome),
         };
         let mut app = App {
+            #[cfg(target_os = "linux")]
+            wayland_drop: if begin.script.is_none() {
+                crate::wayland_drop::FileDrops::new(cc)
+            } else {
+                None
+            },
             render,
             gpu,
             scenes: Scenes::new(begin.saving.ask_beside()),
@@ -277,8 +302,10 @@ impl App {
             java_found: None,
             pictures: Pictures::default(),
             scanner,
-            // Only Windows has folders of the game to look in.
-            wall: WallView::new(cfg!(windows) && lasting.places.folders.worlds_dir.is_none()),
+            wall: WallView::new(
+                cfg!(any(windows, target_os = "linux"))
+                    && lasting.places.folders.worlds_dir.is_none(),
+            ),
             about,
             screen: Screen::Wall,
             file: None,
@@ -900,6 +927,10 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        #[cfg(target_os = "linux")]
+        if let Some(drops) = &mut self.wayland_drop {
+            drops.feed(raw);
+        }
         if let Some(script) = &mut self.script {
             script.feed(raw);
         }
